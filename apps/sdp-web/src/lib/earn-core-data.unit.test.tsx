@@ -302,6 +302,39 @@ it("drops an older page that lands after a refresh, so polls keep reading new hi
   expect(transport.mock.calls).toHaveLength(before + 2);
 });
 
+it("holds Load more while a refresh reads the newest page, then pages from it", async () => {
+  const refreshed = deferred<Response>();
+  let historyReads = 0;
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    if (query.has("cursor")) return page([historyOperation("old-history")], null);
+    historyReads += 1;
+    return historyReads === 1 ? page([historyOperation("recent")], "history-2") : refreshed.promise;
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.hasMore).toBe(true));
+  let refreshing: Promise<unknown> | undefined;
+  act(() => {
+    refreshing = result.current.stamp.refresh();
+  });
+  await waitFor(() => expect(result.current.list.isRefreshingHistory).toBe(true));
+
+  await act(() => result.current.list.loadMore());
+  expect(transport.mock.calls.some(([path]) => String(path).includes("cursor="))).toBe(false);
+
+  await act(async () => {
+    refreshed.resolve(page([historyOperation("newest")], "history-3"));
+    await refreshing;
+  });
+  expect(result.current.list.isRefreshingHistory).toBe(false);
+  await act(() => result.current.list.loadMore());
+  expect(transport.mock.calls.some(([path]) => String(path).includes("cursor=history-3"))).toBe(
+    true
+  );
+  expect(result.current.list.operations?.map(({ id }) => id)).toContain("old-history");
+});
+
 it("keeps existing history visible when a background read fails", async () => {
   let failed = false;
   transport.mockImplementation(async (path: string) => {

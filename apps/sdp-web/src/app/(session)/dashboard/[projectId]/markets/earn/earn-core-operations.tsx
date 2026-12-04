@@ -87,7 +87,8 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   withdrawalRecovery?: EarnWithdrawalRecovery<RecoverablePosition>;
 }) {
   const t = useTranslations();
-  const { operations, error, hasMore, isLoadingMore, loadMore } = useEarnOperations();
+  const { operations, error, hasMore, isLoadingMore, isRefreshingHistory, loadMore } =
+    useEarnOperations();
   const linkedParam = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
   // The mark outlives the param, which its row drops once shown, and follows a newer link.
   const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
@@ -139,7 +140,12 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
         );
       })}
       {hasMore ? (
-        <Button variant="secondary" loading={isLoadingMore} onClick={() => void loadMore()}>
+        <Button
+          variant="secondary"
+          disabled={isRefreshingHistory}
+          loading={isLoadingMore}
+          onClick={() => void loadMore()}
+        >
           {t("Shared.SharedComponents.loadMore")}
         </Button>
       ) : null}

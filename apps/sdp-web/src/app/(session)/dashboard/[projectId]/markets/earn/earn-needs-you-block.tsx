@@ -69,14 +69,23 @@ export function EarnNeedsYou({
     const { operation } = item;
     const { intent } = operation;
     let name: string;
-    if (intent.kind === "earn.deposit") {
-      name =
-        strategies?.find(({ id }) => id === intent.strategyId)?.name ??
-        t("DashboardEarn.core.deposit");
-    } else {
-      const positionIds = new Set(earnWithdrawalPositionIds(operation));
-      name =
-        positions?.find(({ id }) => positionIds.has(id))?.label ?? t("DashboardEarn.core.withdraw");
+    switch (intent.kind) {
+      case "earn.deposit":
+        name =
+          strategies?.find(({ id }) => id === intent.strategyId)?.name ??
+          t("DashboardEarn.core.deposit");
+        break;
+      case "earn.withdraw": {
+        const positionIds = new Set(earnWithdrawalPositionIds(operation));
+        name =
+          positions?.find(({ id }) => positionIds.has(id))?.label ??
+          t("DashboardEarn.core.withdraw");
+        break;
+      }
+      default: {
+        const exhaustive: never = intent;
+        throw new Error(`Unhandled Earn intent: ${JSON.stringify(exhaustive)}`);
+      }
     }
     return {
       id: operation.id,

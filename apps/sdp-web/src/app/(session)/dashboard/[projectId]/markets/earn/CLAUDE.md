@@ -54,7 +54,8 @@ The default activity view polls active work and the newest 50 history entries.
 Older pages load on demand and keep their snapshot while expanded; the tab
 row's read stamp returns the list to the newest page. Paging state lives in one
 cache key every reader shares (the stamp refreshes the workspace's reader, not
-the list's), so a refresh clears a failed page and drops one still loading. Retain a pending row until shared observation
+the list's), so a refresh clears a failed page, drops one still loading, and
+holds Load more until the newest page is read. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
 either feed or detail must refresh holdings on Strategies, Cash and Movements
 alike: the holdings workspace watches the feed
@@ -108,12 +109,14 @@ recovery its owner opened for that position.
 Needs you (`earn-needs-you.ts`, drawn under the Strategies summary for members
 who can write) lists what waits on a person, derived from the operations feed
 with no store of its own, where only the latest attempt counts: the latest
-deposit from a wallet into a strategy failed, or the latest withdrawal from a
-position waits on a recovery route (`select_option`). An item leaves on the
-read that resolves it or brings a newer attempt. A preparation closed unsigned
-is not listed: closing the dialog leaves it `prepared`, and nothing moved. Each
-row opens its Movements row. The feed holds the newest page of history, so an
-older failure drops out. A queued request past its payment date is not listed:
+deposit from a wallet into a strategy failed (one its owner cancelled does not
+count), or the latest withdrawal from a position waits on a recovery route
+(`select_option`). An item leaves on the read that resolves it or brings a
+newer attempt. A preparation closed unsigned is not listed: closing the dialog
+leaves it `prepared`, and nothing moved. Each row opens its Movements row. The
+feed holds the newest page of history and any older page a reader loaded, so
+an older failure appears only once Movements loads its page. A queued request
+past its payment date is not listed:
 every open request reads `settling` (PRO-2695).
 
 The read stamp in the tab row (`ReadStamp`, the Wallets row's `RefreshStamp`)

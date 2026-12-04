@@ -69,6 +69,11 @@ describe("earnNeedsYouItems", () => {
     );
   });
 
+  it("skips a deposit its owner cancelled, even when it ends failed", () => {
+    const cancelled = failedDeposit({ cancelRequestedAt: "2026-11-12T00:01:00Z" });
+    expect(earnNeedsYouItems([cancelled])).toEqual([]);
+  });
+
   it("keeps a failure that a deposit from another wallet or into another strategy doesn't touch", () => {
     const otherWallet = operation({
       id: "other-wallet",

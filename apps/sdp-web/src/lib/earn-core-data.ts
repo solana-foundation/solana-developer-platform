@@ -41,17 +41,27 @@ export interface EarnOperationsFeed {
 }
 
 /**
+ * Where history paging stands: `refreshing` while a refresh reads the newest page (Load more
+ * waits, so that page is kept), `loading` while an older page is read, and `failed` with that
+ * page's error until the next page or refresh.
+ */
+type EarnOperationsPagingStage =
+  | { kind: "idle" }
+  | { kind: "refreshing" }
+  | { kind: "loading" }
+  | { kind: "failed"; error: Error };
+
+/**
  * History paging that every reader of the feed shares, so a refresh from any of them resets it:
  * the tab row's read stamp refreshes the workspace's reader while Movements pages its own.
  */
 interface EarnOperationsPaging {
   /** Bumped by each refresh; an older page requested before the bump is dropped when it lands. */
   generation: number;
-  loading: boolean;
-  error: Error | undefined;
+  stage: EarnOperationsPagingStage;
 }
 
-const IDLE_PAGING: EarnOperationsPaging = { generation: 0, loading: false, error: undefined };
+const IDLE_PAGING: EarnOperationsPaging = { generation: 0, stage: { kind: "idle" } };
 
 /** Keep the strongest server observation when list and detail reads overlap. */
 function preferredObservation(previous: Operation | undefined, incoming: Operation): Operation {
@@ -220,17 +230,25 @@ export function useEarnOperations() {
       expanded,
     };
   }
-  const { data, error, isLoading, isValidating, mutate } = useSWR(key, () => readFeed(), {
+  const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
     refreshInterval: 15_000,
     revalidateOnFocus: true,
   });
   async function loadMore(): Promise<void> {
     const cursor = currentFeed()?.nextCursor;
-    const { generation, loading } = currentPaging();
-    if (cursor === null || cursor === undefined || loading) return;
+    const { generation, stage } = currentPaging();
+    // One page at a time, and none while a refresh reads the newest page it would follow.
+    if (
+      cursor === null ||
+      cursor === undefined ||
+      stage.kind === "loading" ||
+      stage.kind === "refreshing"
+    )
+      return;
     // A refresh since this page was requested took the list back to its newest page.
     const outrun = () => currentPaging().generation !== generation;
-    await updatePaging((current) => ({ ...current, loading: true, error: undefined }));
+    await updatePaging((current) => ({ ...current, stage: { kind: "loading" } }));
+    let next: EarnOperationsPagingStage = { kind: "idle" };
     try {
       // Freeze the cursor before the request; an older poll must not replace this snapshot.
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
@@ -255,35 +273,42 @@ export function useEarnOperations() {
         { revalidate: false }
       );
     } catch (caught) {
-      if (!outrun())
-        await updatePaging((current) => ({
-          ...current,
-          error: caught instanceof Error ? caught : new Error("Operation history unavailable"),
-        }));
-    } finally {
-      if (!outrun()) await updatePaging((current) => ({ ...current, loading: false }));
+      next = {
+        kind: "failed",
+        error: caught instanceof Error ? caught : new Error("Operation history unavailable"),
+      };
     }
+    if (!outrun()) await updatePaging((current) => ({ ...current, stage: next }));
   }
   return {
     operations: data?.operations,
     activeIds: data?.activeIds,
-    error: error ?? paging?.error ?? progress?.error,
+    error:
+      error ??
+      (paging?.stage.kind === "failed" ? paging.stage.error : undefined) ??
+      progress?.error,
     isLoading,
-    isRefreshing: isValidating,
     hasMore: data?.nextCursor !== null && data?.nextCursor !== undefined,
-    isLoadingMore: paging?.loading ?? false,
+    isLoadingMore: paging?.stage.kind === "loading",
+    /** A refresh is reading the newest page, so Load more waits for it. */
+    isRefreshingHistory: paging?.stage.kind === "refreshing",
     loadMore,
     refresh: async () => {
-      // Every reader goes back to the newest page, and a page still loading is dropped.
-      await updatePaging((current) => ({
-        generation: current.generation + 1,
-        loading: false,
-        error: undefined,
-      }));
-      await mutate((current) => (current ? { ...current, expanded: false } : current), {
-        revalidate: false,
-      });
-      return mutate();
+      // Every reader goes back to the newest page: a page still loading is dropped when it
+      // lands, and Load more waits until the newest page is read.
+      const generation = currentPaging().generation + 1;
+      await updatePaging(() => ({ generation, stage: { kind: "refreshing" } }));
+      try {
+        await mutate((current) => (current ? { ...current, expanded: false } : current), {
+          revalidate: false,
+        });
+        return await mutate();
+      } finally {
+        // A later refresh owns the stage from here.
+        await updatePaging((current) =>
+          current.generation === generation ? { ...current, stage: { kind: "idle" } } : current
+        );
+      }
     },
   };
 }
