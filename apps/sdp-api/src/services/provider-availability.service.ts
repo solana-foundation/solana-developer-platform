@@ -1444,6 +1444,33 @@ export async function assertCustodySetupAdmitted(
 }
 
 /**
+ * Whether SDP provides `provider` to the project as Managed custody
+ * (Integration State Provided): the project provider rule admits its Managed
+ * mode, the same decision the availability read reports in `modes`.
+ *
+ * @param env - Process environment naming the release channel and holding the provider credentials.
+ * @param db - Database client for the project and organization rows.
+ * @param scope - The project the provider is for.
+ * @param provider - The custody provider.
+ * @returns The project's environment and whether the provider is provided as Managed custody.
+ * @throws 404 when the project is not an active project of the organization.
+ */
+export async function decideManagedCustodyProvided(
+  env: Env,
+  db: DatabaseExecutor,
+  scope: ProjectProviderScope,
+  provider: CustodyProvider
+): Promise<{ environment: SdpEnvironment; provided: boolean }> {
+  const facts = await loadProjectProviderFacts(env, db, scope);
+  const decision = decideProjectProvider(env, facts, {
+    family: "custody",
+    provider,
+    mode: "managed",
+  });
+  return { environment: facts.environment, provided: decision.admitted };
+}
+
+/**
  * The BYOK form of the custody setup gate, for submission and installation,
  * which serve an idempotent replay before refusing: whether the project may set
  * up a BYOK connection for `provider`, under the custody setup rule the project

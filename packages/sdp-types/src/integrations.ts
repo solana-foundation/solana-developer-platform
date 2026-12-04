@@ -12,12 +12,14 @@ import {
 import { MANAGED_RPC_PROVIDERS } from "./rpc";
 
 /**
- * Whether the caller already holds an active custody record for the provider.
- * `connected` names the mode that record runs in, and only while that mode is
- * still one the caller may use; BYOK wins when both records are active.
+ * How the provider reaches the caller's project. `connected`: the project holds
+ * an active Connection and may still use BYOK. `provided`: otherwise, SDP
+ * supplies the provider as Managed custody and there is nothing to set up.
+ * `not_connected`: neither.
  */
 export const custodySetupSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("connected"), mode: z.enum(PROVIDER_MODES) }),
+  z.object({ status: z.literal("provided") }),
   z.object({ status: z.literal("not_connected") }),
 ]);
 export type CustodySetup = z.infer<typeof custodySetupSchema>;
