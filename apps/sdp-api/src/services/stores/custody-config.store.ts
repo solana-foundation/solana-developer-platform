@@ -209,17 +209,23 @@ export class CustodyConfigStore implements SigningConfigStore {
         await tx
           .prepare(
             // A setup that raced this one under the same provider key already recorded this wallet.
-            `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, label, purpose, status, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'active', STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'))
+            `INSERT INTO custody_wallets (
+               id, custody_config_id, organization_id, project_id, provider, environment,
+               wallet_id, public_key, label, purpose, status, updated_at
+             )
+             SELECT ?, config.id, config.organization_id, config.project_id, config.provider,
+                    config.project_environment, ?, ?, ?, ?, 'active', STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
+               FROM custody_configs config
+              WHERE config.id = ?
              ON CONFLICT (custody_config_id, wallet_id) DO NOTHING`
           )
           .bind(
             `cwlt_${crypto.randomUUID()}`,
-            row.id,
             params.wallet.walletId,
             params.wallet.publicKey,
             params.wallet.label ?? null,
-            params.wallet.purpose
+            params.wallet.purpose,
+            row.id
           )
           .run();
       }
@@ -279,6 +285,10 @@ export class CustodyConfigStore implements SigningConfigStore {
           `INSERT INTO custody_wallets (
              id,
              custody_config_id,
+             organization_id,
+             project_id,
+             provider,
+             environment,
              wallet_id,
              public_key,
              label,
@@ -288,17 +298,21 @@ export class CustodyConfigStore implements SigningConfigStore {
              idempotency_fingerprint,
              updated_at
            )
-           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'))`
+           SELECT ?, config.id, config.organization_id, config.project_id, config.provider,
+                  config.project_environment, ?, ?, ?, ?, 'active', ?, ?,
+                  STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
+             FROM custody_configs config
+            WHERE config.id = ?`
         )
         .bind(
           id,
-          configId,
           params.walletId,
           params.publicKey,
           params.label ?? null,
           params.purpose,
           params.idempotency?.requestId ?? null,
-          params.idempotency?.fingerprint ?? null
+          params.idempotency?.fingerprint ?? null,
+          configId
         ),
     ];
 
