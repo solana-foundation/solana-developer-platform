@@ -46,6 +46,15 @@
         "source": "Plume liquidity and redemption guide"
       }
     },
+    "earn": {
+      "tabs": {
+        "strategies": "Strategies",
+        "cash": "Cash",
+        "movements": "Movements",
+        "customers": "Customers",
+        "integration": "Integration"
+      }
+    },
     "landing": {
       "earnHeading": "Earn",
       "settlementHeading": "Settlement",
@@ -1137,6 +1146,8 @@
       "routeDiscount": "{discount} discount",
       "routeFillWindow": "{window} to fill",
       "operations": "Earn activity",
+      "noOperationsTitle": "No movements yet",
+      "noOperationsDescription": "Deposits and withdrawals appear here once you make one.",
       "operation": "Operation",
       "resume": "Review",
       "recoveryOptions": "Recovery options",

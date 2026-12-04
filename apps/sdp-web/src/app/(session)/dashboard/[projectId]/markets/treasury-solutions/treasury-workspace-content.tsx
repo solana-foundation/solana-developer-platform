@@ -82,12 +82,14 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { formatWalletPurposeLabel } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useCanWrite, useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
+import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   isOpenVaultPosition,
@@ -530,7 +532,14 @@ function TreasuryWalletTile({
   );
 }
 
-function TreasuryWallets({
+/**
+ * Earn's Cash tab: the custody wallets that fund deposits, each with its cash and what it has
+ * deployed. The tab shows only where the deployment runs custody (`EARN_TABS`).
+ *
+ * @param props - The block props.
+ * @returns The custody wallets block.
+ */
+export function TreasuryWallets({
   allocation,
   failed,
   isLoading,
@@ -546,9 +555,7 @@ function TreasuryWallets({
   const t = useTranslations();
   const href = useProjectHref();
   const workspace = useOptionalDashboardWorkspace();
-  const custodyEnabled = workspace?.flags.custody ?? true;
   const canManageCustody = workspace?.dashboardAccess.capabilities.canManageCustody ?? true;
-  if (!custodyEnabled) return null;
 
   let body: ReactNode;
   if (isLoading) {
@@ -807,6 +814,7 @@ function TreasuryPositions({
   isLoading,
   onWithdraw,
   positions,
+  recoverableWithdrawalId,
   unrecordedShareMints,
   wallets,
   withdrawals,
@@ -817,12 +825,15 @@ function TreasuryPositions({
   isLoading: boolean;
   onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
   positions: readonly EarnVaultPosition[] | undefined;
+  /** A withdrawal whose provider request holds a position's shares, so the list drops it. */
+  recoverableWithdrawalId?: string;
   unrecordedShareMints: ReadonlySet<string> | undefined;
   wallets: readonly EarnFundingWallet[];
   withdrawals: readonly TrackedVaultWithdrawal[];
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const href = useProjectHref();
   // Newest first until the reader sorts: a balance that changes under an action must not move
   // its row.
   const [balanceSort, setBalanceSort] = useState<NumericSortState>("none");
@@ -957,7 +968,23 @@ function TreasuryPositions({
   }
 
   return (
-    <RecordBlock title={t("DashboardMarkets.treasury.vaultPositionsTitle")}>
+    <RecordBlock
+      // The escrowed position is off this list; its Movements row holds the way back.
+      aside={
+        recoverableWithdrawalId === undefined ? undefined : (
+          <Button asChild size="sm" variant="outline">
+            <DashboardTabLink
+              href={href(
+                earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: recoverableWithdrawalId })
+              )}
+            >
+              {t("DashboardEarn.core.recoveryOptions")}
+            </DashboardTabLink>
+          </Button>
+        )
+      }
+      title={t("DashboardMarkets.treasury.vaultPositionsTitle")}
+    >
       <div className={cn(TREASURY_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
     </RecordBlock>
   );
@@ -1382,7 +1409,6 @@ function TreasuryStrategies({
 }
 
 interface TreasuryWorkspaceContentProps {
-  activeWallets: readonly EarnFundingWallet[];
   allocation: TreasuryAllocation;
   catalogueFailed: boolean;
   catalogueLoading: boolean;
@@ -1404,20 +1430,21 @@ interface TreasuryWorkspaceContentProps {
   positionsLoading: boolean;
   balanceOf: (position: EarnVaultPosition) => TreasuryPositionBalance;
   providerAccess: EarnProviderAccess | null;
+  /** A withdrawal waiting on its provider request for a position this tab no longer lists. */
+  recoverableWithdrawalId?: string;
   summaryLoading: boolean;
   balancesRefreshing: boolean;
   vaultDeposits: readonly TrackedVaultDeposit[];
   vaultWithdrawals: readonly TrackedVaultWithdrawal[];
-  walletsFailed: boolean;
-  walletsLoading: boolean;
+  /** The custody wallets, to name each position's wallet. */
+  wallets: readonly EarnFundingWallet[];
 }
 
 /**
- * Treasury's page, in the page column the shell titles: the summary, the custody wallets that
- * fund it, open positions and the strategies available to deposit into.
+ * Earn's Strategies tab, in the page column the shell titles: the summary, open positions and
+ * the strategies available to deposit into. The custody wallets that fund them are the Cash tab.
  */
 export function TreasuryWorkspaceContent({
-  activeWallets,
   allocation,
   catalogueFailed,
   catalogueLoading,
@@ -1436,12 +1463,12 @@ export function TreasuryWorkspaceContent({
   positionsLoading,
   balanceOf,
   providerAccess,
+  recoverableWithdrawalId,
   summaryLoading,
   balancesRefreshing,
   vaultDeposits,
   vaultWithdrawals,
-  walletsFailed,
-  walletsLoading,
+  wallets,
 }: TreasuryWorkspaceContentProps) {
   return (
     <RecordStack>
@@ -1451,13 +1478,6 @@ export function TreasuryWorkspaceContent({
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
       />
-      <TreasuryWallets
-        allocation={allocation}
-        failed={walletsFailed}
-        isLoading={walletsLoading}
-        refreshing={balancesRefreshing}
-        wallets={activeWallets}
-      />
       <TreasuryPositions
         balanceOf={balanceOf}
         deposits={vaultDeposits}
@@ -1465,8 +1485,9 @@ export function TreasuryWorkspaceContent({
         isLoading={positionsLoading}
         onWithdraw={onWithdrawPosition}
         positions={positions}
+        recoverableWithdrawalId={recoverableWithdrawalId}
         unrecordedShareMints={allocation.unrecordedShareMints}
-        wallets={activeWallets}
+        wallets={wallets}
         withdrawals={vaultWithdrawals}
       />
       <TreasuryStrategies

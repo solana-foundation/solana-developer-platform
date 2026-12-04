@@ -15,7 +15,7 @@ vi.mock("@/flags/release-channel", () => channelMocks);
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 import IssuanceLayout from "./issuance/layout";
-import EmbeddedYieldLayout from "./markets/embedded-yield/layout";
+import EarnLayout from "./markets/earn/layout";
 import TokensLayout from "./tokens/layout";
 import WalletsLayout from "./wallets/layout";
 
@@ -44,11 +44,9 @@ describe("dashboard module feature gates", () => {
     );
   });
 
-  it("404s every Embedded Yield route when Earn is disabled", async () => {
+  it("404s the Earn page, every tab included, when Earn is disabled", async () => {
     flagMocks.earn.mockResolvedValue(false);
 
-    await expect(EmbeddedYieldLayout({ children: <div>Earn</div> })).rejects.toThrow(
-      "NEXT_NOT_FOUND"
-    );
+    await expect(EarnLayout({ children: <div>Earn</div> })).rejects.toThrow("NEXT_NOT_FOUND");
   });
 });

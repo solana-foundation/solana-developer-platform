@@ -78,7 +78,7 @@ while IFS= read -r d; do web_paths+=("$d"); done < <(find "$WEB/app" -type d -na
 # Modules whose files do not all follow the slug.
 case "$MODULE" in
   earn)
-    add_existing web_paths "$DASH/markets/treasury-solutions" "$DASH/markets/embedded-yield"
+    add_existing web_paths "$DASH/markets/treasury-solutions"
     for p in kamino veda jupiter-lend hastra ondo wisdomtree; do add_existing pkg_paths "packages/sdp-$p/src"; done
     ;;
   issuance) add_existing api_paths "$API/routes/asset-profiles" ;;

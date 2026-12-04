@@ -86,7 +86,7 @@ function positionFixture(overrides: Partial<EarnWalletPosition> = {}): EarnWalle
 function renderDashboard() {
   return render(
     <EnglishTestI18n>
-      <EmbeddedYieldDashboard configureHref="/dashboard/markets/embedded-yield/configure" />
+      <EmbeddedYieldDashboard integrationHref="/dashboard/markets/earn?tab=integration" />
     </EnglishTestI18n>
   );
 }
@@ -494,10 +494,10 @@ describe("EmbeddedYieldDashboard", () => {
 
     expect(screen.queryByRole("list", { name: "Embedded Yield integration path" })).toBeNull();
     expect(screen.getByRole("link", { name: "Integrate" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/embedded-yield/configure"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=integration"
     );
-    // The empty state's action is the page's own, so the header hides its copy.
-    expect(document.querySelector("[data-hides-page-action]")).toBeTruthy();
+    // Integration is a tab, so the header has no action for the empty state to stand in for.
+    expect(document.querySelector("[data-hides-page-action]")).toBeNull();
     // Zero positions is the empty state alone: no zero hero or empty counts.
     expect(screen.queryByRole("heading", { name: /^Live value/ })).toBeNull();
     expect(screen.queryByText("Preview UI")).toBeNull();

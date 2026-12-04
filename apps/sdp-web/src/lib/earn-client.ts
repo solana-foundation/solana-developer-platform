@@ -33,7 +33,7 @@ export interface EarnDiscoveryQuery {
   minApy?: string;
   maxApy?: string;
   liquidityTerm?: string;
-  /** Dashboard sessions only: the Treasury page's mainnet preview. API keys get a 400. */
+  /** Dashboard sessions only: the mainnet preview on Earn's Strategies tab. API keys get a 400. */
   cluster?: SolanaCluster;
   page?: number;
   pageSize?: number;
