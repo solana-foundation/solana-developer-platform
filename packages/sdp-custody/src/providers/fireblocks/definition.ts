@@ -1,4 +1,4 @@
-import { type FireblocksAddressStatus, fireblocksSigningPhase } from "@sdp/types/fireblocks";
+import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
@@ -107,13 +107,10 @@ export const fireblocksProvider = {
     },
     async status(send, ref, wallet): Promise<ProposalStatus | null> {
       const transaction = await signingRequest(send, ref, wallet);
-      return (
-        transaction && {
-          providerId: transaction.id,
-          phase: fireblocksSigningPhase(transaction.status),
-          providerStatus: transaction.status,
-        }
-      );
+      if (!transaction) return null;
+      // The same verdict a read gives, without the signature: one reading of every status.
+      const { providerId, phase, providerStatus } = fireblocksProposal(transaction);
+      return { providerId, phase, providerStatus };
     },
     cancel: cancelTransaction,
   },
