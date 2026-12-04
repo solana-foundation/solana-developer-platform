@@ -5,6 +5,12 @@ on:
     tags:
       - v*.*.*
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_sha:
+        description: "Commit on main to publish, for one that reached main inside a larger push (full SHA)"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -26,10 +32,24 @@ jobs:
         service: ${{ github.ref == 'refs/heads/main' && fromJson('["sdp-api"]') || fromJson('["sdp-api", "sdp-web", "sdp-docs"]') }}
     env:
       GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/sdp/${{ matrix.service }}
-      VERSION: ${{ github.ref == 'refs/heads/main' && github.sha || github.ref_name }}
+      IMAGE_SHA: ${{ inputs.image_sha || github.sha }}
+      VERSION: ${{ github.ref == 'refs/heads/main' && (inputs.image_sha || github.sha) || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          ref: ${{ inputs.image_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Require a commit on main
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != refs/heads/main ]] || [[ ! "${IMAGE_SHA}" =~ ^[0-9a-f]{40}$ ]] \
+            || ! git merge-base --is-ancestor "${IMAGE_SHA}" origin/main; then
+            echo "image_sha must be the full SHA of a commit on main, dispatched from main." >&2
+            exit 1
+          fi
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@1f40c72289eff860ee54a304f1438e3cff362e0a # v4.3.0
@@ -55,7 +75,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
-            GIT_SHA=${{ github.sha }}
+            GIT_SHA=${{ env.IMAGE_SHA }}
           tags: |
             ${{ env.GHCR_IMAGE }}:scan-amd64
           cache-from: type=gha,scope=${{ matrix.service }}
@@ -78,7 +98,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
-            GIT_SHA=${{ github.sha }}
+            GIT_SHA=${{ env.IMAGE_SHA }}
           tags: |
             ${{ env.GHCR_IMAGE }}:scan-arm64
           cache-from: type=gha,scope=${{ matrix.service }}
@@ -105,7 +125,7 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: |
-            GIT_SHA=${{ github.sha }}
+            GIT_SHA=${{ env.IMAGE_SHA }}
           tags: ${{ env.GHCR_IMAGE }}:${{ env.VERSION }}${{ github.ref != 'refs/heads/main' && format(',{0}:latest', env.GHCR_IMAGE) || '' }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,scope=${{ matrix.service }},mode=max

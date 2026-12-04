@@ -42,6 +42,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           ref: ${{ inputs.image_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Require a commit on main for a named deploy
+        if: ${{ inputs.image_sha != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != refs/heads/main ]] || [[ ! "${DEPLOY_SHA}" =~ ^[0-9a-f]{40}$ ]] \
+            || ! git merge-base --is-ancestor "${DEPLOY_SHA}" origin/main; then
+            echo "image_sha must be the full SHA of a commit on main, dispatched from main." >&2
+            exit 1
+          fi
 
       - name: Authenticate to GCP
         id: gcp-auth
@@ -109,7 +120,10 @@ jobs:
             sleep "${delay}"
           done
 
+      # A named deploy is an earlier commit: stage already applied main's migrations, and rerunning
+      # an older migrate job would put back older repeatable definitions.
       - name: Run database migrations
+        if: ${{ inputs.image_sha == '' }}
         run: |
           gcloud run jobs update "${MIGRATE_JOB}" \
             --region "${REGION}" --project "${PROJECT_ID}" --image "${IMAGE}"

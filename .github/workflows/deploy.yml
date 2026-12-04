@@ -40,17 +40,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Require a commit on main for a named stage deploy
-        if: ${{ inputs.image_sha != '' }}
-        env:
-          IMAGE_SHA: ${{ inputs.image_sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "${IMAGE_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "${IMAGE_SHA}" HEAD; then
-            echo "image_sha must be the full SHA of a commit on main." >&2
-            exit 1
-          fi
-
       - id: detect
         env:
           MODE: ${{ inputs.services || 'auto' }}
@@ -246,6 +235,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run deploy-sdp-api-gcp-beta.yml --repo "${{ github.repository }}" --ref main -f image_sha="${{ github.sha }}"
+
+  # Prod deploys only the signed image release-images.yml publishes, which a push builds for its
+  # newest commit alone; a named stage deploy publishes the image for its commit too.
+  dispatch-release-image:
+    name: Publish the image for a named commit
+    needs: changes
+    if: needs.changes.result == 'success' && inputs.image_sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the image publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: gh workflow run release-images.yml --repo "${{ github.repository }}" --ref main -f image_sha="${IMAGE_SHA}"
 
   schema:
     name: Check pending migrations against prod
