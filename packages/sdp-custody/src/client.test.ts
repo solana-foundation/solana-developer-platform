@@ -107,6 +107,10 @@ function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
       await send({ method: "GET", path: `/wallets/${walletId}` });
       return { address: walletAddress };
     },
+    async createWallet(send, { idempotencyKey }) {
+      await send({ method: "POST", path: "/wallets", body: { idempotencyKey } });
+      return { walletId: "wallet-2", address: walletAddress };
+    },
     async sign(send) {
       await send({ method: "POST", path: "/sign" });
       return answers.sign;
@@ -169,6 +173,7 @@ function record(
 
 type ClientAnswer =
   | { address: Address }
+  | { walletId: string; address: Address }
   | SignResult
   | Proposal
   | Transfer
@@ -184,8 +189,21 @@ const TRANSFER_REQUEST = {
   note: "Payment pay_1",
 };
 
+const CREATE_WALLET_REQUEST = {
+  organizationId: "org-1",
+  projectId: "project-1",
+  idempotencyKey: "create-1",
+  externalId: null,
+  displayName: "sdp-org-1",
+  label: null,
+};
+
 const INVOKE = {
   "wallet.get": (client, signal?) => client.getWallet("wallet-1", signal),
+  "wallet.create": (client, signal?) => {
+    assert.isDefined(client.createWallet);
+    return client.createWallet(CREATE_WALLET_REQUEST, signal);
+  },
   "wallet.sign": (client, signal?) => {
     assert.isDefined(client.sign);
     return client.sign(SIGN_REQUEST, signal);
@@ -316,6 +334,7 @@ describe("createCustodyClient", () => {
 
   it.each([
     ["wallet.get", { address: walletAddress }],
+    ["wallet.create", { walletId: "wallet-2", address: walletAddress }],
     ["proposal.read", SIGNED_READING],
     ["proposal.cancel", true],
     ["transfer.read", TRANSFER_EXECUTING],
@@ -334,6 +353,7 @@ describe("createCustodyClient", () => {
 
   it.each([
     ["wallet.get", null, ANSWERS],
+    ["wallet.create", null, ANSWERS],
     ["wallet.sign", { phase: "failed", providerStatus: "BLOCKED_BY_POLICY" }, ANSWERS],
     ["proposal.create", { phase: "pending", providerStatus: "PENDING_SIGNATURE" }, ANSWERS],
     ["proposal.read", { phase: "signed", providerStatus: "COMPLETED" }, ANSWERS],
@@ -440,7 +460,7 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([]);
   });
 
-  it("ends a call the provider never answers at the per-call deadline", async () => {
+  it("ends a request the provider never answers at its deadline", async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];
     const { records, hooks } = recorder(ADMITTED);
@@ -466,11 +486,13 @@ describe("createCustodyClient", () => {
     ]);
   });
 
-  it("sends nothing more once the per-call deadline has ended the call", async () => {
+  it("gives every request its own deadline, so a slow first answer leaves the second its full time", async () => {
     vi.useFakeTimers();
     const { records, hooks } = recorder(ADMITTED);
-    const { sent, sender } = recordingSender(
-      () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, body: {} }), 15_000))
+    const { sent, sender } = recordingSender((request) =>
+      request.path === "/sign"
+        ? new Promise((resolve) => setTimeout(() => resolve({ status: 200, body: {} }), 6_000))
+        : new Promise(() => {})
     );
     const client = createCustodyClient(
       {
@@ -486,12 +508,50 @@ describe("createCustodyClient", () => {
     );
 
     const failure = providerCallError(INVOKE["wallet.sign"](client));
-    await vi.advanceTimersByTimeAsync(10_000);
-    await expect(failure).resolves.toMatchObject({ kind: "no_answer" });
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(15_999);
+    expect(sent).toEqual([
+      { method: "POST", path: "/sign" },
+      { method: "GET", path: "/sign/status" },
+    ]);
+    expect(records).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await failure;
+
+    expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, outcome: "unknown" });
+    expect(records).toEqual([
+      { ...record("wallet.sign", { outcome: "failed", cause: error }), durationMs: 16_000 },
+    ]);
+  });
+
+  it("sends nothing more once the caller has ended the call", async () => {
+    vi.useFakeTimers();
+    const { records, hooks } = recorder(ADMITTED);
+    const { sent, sender } = recordingSender(answering);
+    const client = createCustodyClient(
+      {
+        ...fakeProvider(ANSWERS),
+        async sign(send) {
+          await send({ method: "POST", path: "/sign" });
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+          await send({ method: "GET", path: "/sign/status" });
+          return REFUSED;
+        },
+      },
+      sender,
+      hooks
+    );
+    const caller = new AbortController();
+    const reason = new Error("Caller gave up");
+
+    const call = INVOKE["wallet.sign"](client, caller.signal);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sent).toHaveLength(1);
+    caller.abort(reason);
+    await expect(call).rejects.toBe(reason);
+    await vi.advanceTimersByTimeAsync(1_000);
 
     expect(sent).toEqual([{ method: "POST", path: "/sign" }]);
-    expect(records).toHaveLength(1);
+    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: reason })]);
   });
 
   it("offers no sign, proposal or transfer for a provider without those handlers", () => {
