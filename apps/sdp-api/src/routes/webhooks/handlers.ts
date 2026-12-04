@@ -23,6 +23,7 @@ import {
 import { ClerkOrganizationsService } from "@/services/clerk-organizations.service";
 import { verifiedPrimaryEmailFromClerkUser } from "@/services/clerk-users.service";
 import { applyStoredRampWebhookEvent } from "@/services/jobs/replay-ramp-webhook-events";
+import { retireOrganizationSecrets } from "@/services/jobs/retire-deleted-organization-secrets";
 import {
   isDeletedClerkUser,
   linkClerkIdentityWithin,
@@ -189,6 +190,22 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
       )
       .bind(mapping.organization_id),
   ]);
+
+  // The organization's Credentials and other ciphertext move to their terminal
+  // states now; the `retire-secrets` sweep retries whatever this leaves, so a
+  // failure here never fails the delivery.
+  try {
+    await retireOrganizationSecrets(c.env, mapping.organization_id);
+  } catch (error) {
+    getLogger().warn(
+      {
+        requestId: c.get("requestId"),
+        organizationId: mapping.organization_id,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      },
+      "webhooks: deleted organization secret retirement deferred to the sweep"
+    );
+  }
 }
 
 /**

@@ -1,3 +1,4 @@
+import { SigningError } from "@sdp/custody/signing";
 import { type CustodyConfigStatus, UNARCHIVED_CUSTODY_CONFIG_STATUSES } from "@sdp/types/custody";
 import type { PreparedStatement } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
@@ -69,7 +70,8 @@ interface CustodyConfigRow {
   organization_id: string;
   project_id: string;
   provider: string;
-  config_encrypted: string;
+  /** Null only once a deleted organization's archived config was erased. */
+  config_encrypted: string | null;
   encryption_version: string;
   status: string;
   created_at: string;
@@ -697,6 +699,8 @@ export class CustodyConfigStore implements SigningConfigStore {
   // ═══════════════════════════════════════════════════════════════════════════
 
   private mapConfigRow(row: CustodyConfigRow): SigningConfigRecord {
+    if (row.config_encrypted === null)
+      throw new SigningError("Custody configuration was erased", "PROVIDER_NOT_CONFIGURED");
     return {
       id: row.id,
       organizationId: row.organization_id,

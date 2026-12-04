@@ -1,0 +1,86 @@
+// Retires every secret a deleted organization still holds.
+//
+// Clerk's `organization.deleted` soft-deletes the organization; its Credentials,
+// CSR keys and other ciphertext stay behind unless something moves them. The
+// webhook calls `retireOrganizationSecrets` for the one organization, and the
+// `retire-secrets` cron sweeps every deleted organization that still holds a
+// secret, which also covers deletions made before this existed. Both only move
+// rows into their stores' terminal states (see DeletedOrganizationSecretsStore);
+// the existing cleanup jobs do the destroying.
+
+import { getDb } from "@/db/client";
+import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
+import { getLogger } from "@/runtime/logger";
+import { describeError } from "@/runtime/money-path-events";
+import {
+  DeletedOrganizationSecretsStore,
+  type RetiredOrganizationSecrets,
+} from "@/services/stores/deleted-organization-secrets.store";
+import type { Env } from "@/types/env";
+
+const SWEEP_LIMIT = 25;
+
+export type OrganizationSecretRetirement =
+  | { outcome: "retired"; retired: RetiredOrganizationSecrets }
+  | { outcome: "awaiting_custody_work" }
+  | { outcome: "not_deleted" };
+
+/**
+ * Stop the organization's in-flight custody work, then retire its secrets once
+ * nothing needs them to cancel at the provider. Idempotent.
+ *
+ * @param env - The deployment's environment.
+ * @param organizationId - A deleted organization.
+ * @returns What moved, or why nothing did.
+ */
+export async function retireOrganizationSecrets(
+  env: Env,
+  organizationId: string
+): Promise<OrganizationSecretRetirement> {
+  const db = getDb(env);
+  const store = new DeletedOrganizationSecretsStore(db);
+  // Transfer proposals re-admit in the recovery sweep, which refuses a deleted
+  // organization and cancels at the provider. Sign-only requests never re-admit,
+  // so they are stopped here and the Fireblocks reconciliation cancels them.
+  await store.requestTransferProposalRecheck(organizationId, new Date().toISOString());
+  for (const proposal of await store.listActiveSigningProposals(organizationId)) {
+    await new FireblocksProposalsRepository(db, {
+      organizationId,
+      projectId: proposal.project_id,
+    }).requestCancellation(proposal.id, "request_ended");
+  }
+  const retired = await store.retire(organizationId);
+  if (typeof retired === "string") return { outcome: retired };
+  getLogger().info({ organizationId, ...retired }, "deleted_organization_secrets_retired");
+  return { outcome: "retired", retired };
+}
+
+export interface RetireDeletedOrganizationSecretsResult {
+  retired: number;
+  waiting: number;
+  failed: number;
+}
+
+/** System sweep over deleted organizations that still hold a secret. */
+export async function retireDeletedOrganizationSecrets(
+  env: Env
+): Promise<RetireDeletedOrganizationSecretsResult> {
+  const result: RetireDeletedOrganizationSecretsResult = { retired: 0, waiting: 0, failed: 0 };
+  const organizationIds = await new DeletedOrganizationSecretsStore(getDb(env)).listHolding(
+    SWEEP_LIMIT
+  );
+  for (const organizationId of organizationIds) {
+    try {
+      const retirement = await retireOrganizationSecrets(env, organizationId);
+      if (retirement.outcome === "retired") result.retired += 1;
+      else if (retirement.outcome === "awaiting_custody_work") result.waiting += 1;
+    } catch (error) {
+      result.failed += 1;
+      getLogger().error(
+        { organizationId, ...describeError(error) },
+        "deleted_organization_secret_retirement_failed"
+      );
+    }
+  }
+  return result;
+}

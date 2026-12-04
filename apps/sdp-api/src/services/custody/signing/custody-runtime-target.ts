@@ -199,7 +199,8 @@ interface ConfigRow {
   organization_id: string;
   project_id: string;
   provider: string;
-  config_encrypted: string;
+  /** Null only once a deleted organization's archived config was erased. */
+  config_encrypted: string | null;
   encryption_version: string;
   status: CustodyConfigStatus;
   created_at: string;
@@ -1839,6 +1840,8 @@ function configWalletSelect(): string {
 }
 
 function mapConfig(row: ConfigRow, provider: CustodyProvider): SigningConfigRecord {
+  if (row.config_encrypted === null)
+    throw new SigningError("Custody configuration was erased", "PROVIDER_NOT_CONFIGURED");
   return {
     id: row.id,
     organizationId: row.organization_id,

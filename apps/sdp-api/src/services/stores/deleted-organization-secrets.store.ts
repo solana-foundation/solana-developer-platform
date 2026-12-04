@@ -1,0 +1,259 @@
+import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
+import { ACTIVE_PHASES_SQL } from "@/db/repositories/custody-proposal-lifecycle";
+import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
+
+/**
+ * Secret material a deleted organization still holds, moved into each store's
+ * own terminal state so the existing cleanup jobs destroy it:
+ *
+ * - Privy and Fireblocks Credentials in Secret Manager: deactivated (or a
+ *   retired one made due) with their Connections, so the container scan in
+ *   `cleanup-provider-credential-secrets` destroys every version.
+ * - Other Secret Manager Credentials (Helius Rings): no container scan owns
+ *   them, so each version moves into `secret_retirements` for
+ *   `retire-secrets`, and the row stops naming it.
+ * - Ciphertext held in Postgres (`encrypted_db` Credentials, Fireblocks CSR
+ *   keys, legacy custody configs, private channel SPC credentials): erased in
+ *   place, which is how each of those stores already ends.
+ */
+
+/** Orgs whose deletion is older than this no longer wait on in-flight custody work. */
+const IN_FLIGHT_GRACE = "interval '7 days'";
+
+const CONTAINER_PROVIDERS = "('privy', 'fireblocks')";
+
+// Each clause is a secret the retirement below still has to move. A row it has
+// moved matches none of them, so the sweep stops selecting the organization.
+const HOLDS_SECRETS = `(
+  EXISTS (SELECT 1 FROM provider_credentials pc
+    WHERE pc.organization_id = o.id AND pc.source = 'stored' AND (
+      (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
+      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${CONTAINER_PROVIDERS}
+        AND (pc.status IN ('pending', 'active', 'failed_validation')
+          OR (pc.status = 'retired' AND pc.secret_retention_expires_at::timestamptz > clock_timestamp())))
+      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${CONTAINER_PROVIDERS}
+        AND pc.secret_version_ref IS NOT NULL)))
+  OR EXISTS (SELECT 1 FROM custody_connections c
+    WHERE c.organization_id = o.id AND c.status <> 'deactivated')
+  OR EXISTS (SELECT 1 FROM helius_rings_connections h
+    WHERE h.organization_id = o.id AND h.status <> 'deactivated')
+  OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
+    WHERE csr.organization_id = o.id AND csr.encrypted_private_key IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM custody_configs cc
+    WHERE cc.organization_id = o.id AND cc.config_encrypted IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM private_channel_users pcu
+    WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
+)`;
+
+// Cancelling a provider proposal needs the Credential that created it, so
+// nothing is retired while one can still be cancelled. The grace bounds a
+// proposal that never reaches a terminal phase.
+const AWAITS_CUSTODY_WORK = `(
+  o.updated_at::timestamptz > clock_timestamp() - ${IN_FLIGHT_GRACE}
+  AND (EXISTS (SELECT 1 FROM custody_proposals cp
+      WHERE cp.organization_id = o.id AND cp.status = 'active'
+        AND cp.provider_phase IN (${ACTIVE_PHASES_SQL}))
+    OR EXISTS (SELECT 1 FROM payment_transfers pt
+      WHERE pt.organization_id = o.id AND pt.status = 'processing'
+        AND pt.provider_data->'fireblocksTransfer' IS NOT NULL))
+)`;
+
+export interface DeletedOrganizationProposal {
+  id: string;
+  project_id: string;
+}
+
+export interface RetiredOrganizationSecrets {
+  credentials: number;
+  queuedVersions: number;
+  connections: number;
+  csrKeys: number;
+  custodyConfigs: number;
+  privateChannelCredentials: number;
+}
+
+export class DeletedOrganizationSecretsStore {
+  constructor(private readonly db: DatabaseClient) {}
+
+  /** System sweep: deleted organizations that still hold a secret, ready ones first. */
+  async listHolding(limit: number): Promise<string[]> {
+    const rows = await this.db.queryMany<{ id: string }>(
+      `SELECT o.id FROM organizations o
+       WHERE o.status = 'deleted' AND ${HOLDS_SECRETS}
+       ORDER BY ${AWAITS_CUSTODY_WORK}, o.updated_at, o.id LIMIT ?`,
+      [limit]
+    );
+    return rows.map((row) => row.id);
+  }
+
+  /** Active Fireblocks sign-only requests, which no re-admission ever refuses. */
+  listActiveSigningProposals(organizationId: string): Promise<DeletedOrganizationProposal[]> {
+    return this.db.queryMany<DeletedOrganizationProposal>(
+      `SELECT cp.id, cp.project_id FROM custody_proposals cp
+       JOIN organizations o ON o.id = cp.organization_id AND o.status = 'deleted'
+       WHERE cp.organization_id = ? AND cp.kind = 'sign_only' AND cp.provider = 'fireblocks'
+         AND cp.status = 'active' AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})
+       ORDER BY cp.created_at, cp.id`,
+      [organizationId]
+    );
+  }
+
+  /**
+   * Bring every pending transfer proposal forward in the recovery sweep, whose
+   * re-admission refuses a deleted organization and cancels at the provider.
+   */
+  async requestTransferProposalRecheck(organizationId: string, now: string): Promise<void> {
+    await this.db.execute(
+      `UPDATE custody_proposals cp SET recheck_requested_at = COALESCE(cp.recheck_requested_at, ?)
+       FROM organizations o
+       WHERE o.id = cp.organization_id AND o.status = 'deleted'
+         AND cp.organization_id = ? AND cp.kind = 'transfer' AND cp.status = 'active'
+         AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})`,
+      [now, organizationId]
+    );
+  }
+
+  /**
+   * Move every secret the organization holds into its terminal state, in one
+   * transaction. Idempotent, and a no-op unless the organization is deleted.
+   *
+   * @returns What moved, or why nothing did: the organization is not deleted,
+   *   or still has custody work that needs its Credentials.
+   */
+  retire(
+    organizationId: string
+  ): Promise<RetiredOrganizationSecrets | "not_deleted" | "awaiting_custody_work"> {
+    return this.db.transaction(async (tx) => {
+      const org = await tx.queryOne<{ awaits: boolean }>(
+        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits FROM organizations o
+         WHERE o.id = ? AND o.status = 'deleted' FOR UPDATE`,
+        [organizationId]
+      );
+      if (!org) return "not_deleted";
+      if (org.awaits) return "awaiting_custody_work";
+      return retireWithin(tx, organizationId);
+    });
+  }
+}
+
+async function retireWithin(
+  tx: DatabaseExecutor,
+  organizationId: string
+): Promise<RetiredOrganizationSecrets> {
+  // Connections first: the container scan destroys a version only once no live
+  // Connection references its Credential.
+  const custodyConnections = await tx.execute(
+    `UPDATE custody_connections SET status = 'deactivated',
+       deactivated_at = COALESCE(deactivated_at, sdp_iso_now()), updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND status <> 'deactivated'`,
+    [organizationId]
+  );
+  const ringsConnections = await tx.execute(
+    `UPDATE helius_rings_connections SET status = 'deactivated', is_default = FALSE,
+       deactivated_at = COALESCE(deactivated_at, sdp_iso_now()), updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND status <> 'deactivated'`,
+    [organizationId]
+  );
+
+  // Ciphertext in Postgres dies with its column. A retired row without
+  // ciphertext carries no retention marker (provider_credentials_secret_location_check).
+  const encrypted = await tx.execute(
+    `UPDATE provider_credentials SET encrypted_secret_payload = NULL,
+       status = CASE WHEN status IN ('pending', 'active', 'failed_validation') THEN 'deactivated'
+                     ELSE status END,
+       deactivated_at = CASE WHEN status IN ('pending', 'active', 'failed_validation')
+                             THEN sdp_iso_now() ELSE deactivated_at END,
+       secret_retention_expires_at = NULL, updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'encrypted_db'
+       AND encrypted_secret_payload IS NOT NULL`,
+    [organizationId]
+  );
+
+  // Container-scanned Credentials: deactivated with a due retention marker, the
+  // state a Credential deactivation leaves. A `creating` row is left to the
+  // scan, which abandons it once no Connection references it.
+  const contained = await tx.execute(
+    `UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now(),
+       secret_retention_expires_at = sdp_iso_now(), updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+       AND provider IN ${CONTAINER_PROVIDERS} AND status IN ('pending', 'active', 'failed_validation')`,
+    [organizationId]
+  );
+  const retiredDue = await tx.execute(
+    `UPDATE provider_credentials SET secret_retention_expires_at = sdp_iso_now(),
+       updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+       AND provider IN ${CONTAINER_PROVIDERS} AND status = 'retired'
+       AND secret_retention_expires_at::timestamptz > clock_timestamp()`,
+    [organizationId]
+  );
+  // Scan the organization's containers on the next tick rather than at their
+  // fixed revisit time.
+  await tx.execute(
+    `UPDATE provider_credentials SET secret_next_scan_at = clock_timestamp()
+     WHERE organization_id = ? AND secret_next_scan_at > clock_timestamp()`,
+    [organizationId]
+  );
+
+  // Credentials no container scan owns hand their version to the retirement
+  // queue in the same transaction that stops naming it, so it is always on
+  // record in exactly one place.
+  const uncontained = await tx.queryMany<{
+    id: string;
+    secret_ref: string | null;
+    secret_version_ref: string;
+  }>(
+    `SELECT id, secret_ref, secret_version_ref FROM provider_credentials
+     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+       AND provider NOT IN ${CONTAINER_PROVIDERS} AND secret_version_ref IS NOT NULL
+     ORDER BY id FOR UPDATE`,
+    [organizationId]
+  );
+  for (const row of uncontained) {
+    await insertSecretRetirement(tx, {
+      organizationId,
+      sourceId: row.id,
+      storageBackend: "gcp_secret_manager",
+      secretRef: row.secret_ref,
+      secretVersionRef: row.secret_version_ref,
+      error: "organization_deleted",
+    });
+  }
+  if (uncontained.length > 0) {
+    await tx.execute(
+      `UPDATE provider_credentials SET secret_version_ref = NULL,
+         status = CASE WHEN status = 'retired' THEN status ELSE 'deactivated' END,
+         deactivated_at = COALESCE(deactivated_at, sdp_iso_now()),
+         secret_retention_expires_at = NULL, updated_at = sdp_iso_now()
+       WHERE organization_id = ? AND id IN (SELECT jsonb_array_elements_text(?::jsonb))`,
+      [organizationId, JSON.stringify(uncontained.map((row) => row.id))]
+    );
+  }
+
+  const csrKeys = await tx.execute(
+    `UPDATE fireblocks_csr_requests SET status = 'archived', encrypted_private_key = NULL
+     WHERE organization_id = ? AND encrypted_private_key IS NOT NULL`,
+    [organizationId]
+  );
+  const custodyConfigs = await tx.execute(
+    `UPDATE custody_configs SET status = 'archived', config_encrypted = NULL,
+       updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND config_encrypted IS NOT NULL`,
+    [organizationId]
+  );
+  const privateChannelCredentials = await tx.execute(
+    `UPDATE private_channel_users SET spc_credential_ciphertext = NULL,
+       disabled_at = COALESCE(disabled_at, sdp_iso_now()), updated_at = sdp_iso_now()
+     WHERE organization_id = ? AND spc_credential_ciphertext IS NOT NULL`,
+    [organizationId]
+  );
+
+  return {
+    credentials: encrypted + contained + retiredDue + uncontained.length,
+    queuedVersions: uncontained.length,
+    connections: custodyConnections + ringsConnections,
+    csrKeys,
+    custodyConfigs,
+    privateChannelCredentials,
+  };
+}
