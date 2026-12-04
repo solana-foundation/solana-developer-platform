@@ -92,7 +92,7 @@ export const adminAlertDetailsSchema = z.object({
   counts: moneyMovementCountsSchema.optional(),
   windowStart: z.string().optional(),
   windowEnd: z.string().optional(),
-  /** A custody policy alert's wallet (its SDP id, for the link), provider and refused flow. */
+  /** A custody policy alert's provider wallet id, which the dashboard's wallet page takes. */
   walletId: z.string().optional(),
   provider: z.enum(CUSTODY_PROVIDERS).optional(),
   flow: z.enum(CUSTODY_POLICY_FLOWS).optional(),
@@ -107,7 +107,6 @@ const moneyAlertDetailsSchema = adminAlertDetailsSchema.extend({
   windowEnd: z.string(),
 });
 
-/** A custody policy alert's details: its wallet, provider, flow and project are required. */
 const policyAlertDetailsSchema = adminAlertDetailsSchema.extend({
   project: alertProjectSchema,
   walletId: z.string(),
@@ -144,14 +143,12 @@ const ROLE_LABELS = {
   viewer: "Viewer",
 } as const satisfies Record<(typeof ORGANIZATION_ROLES)[number], string>;
 
-/** What a policy alert calls each flow: in a sentence, and as its detail row. */
 const POLICY_FLOW_LABELS = {
   transfer: { noun: "a payment", label: "Direct payment" },
   recurring_payment: { noun: "a recurring payment", label: "Recurring payment" },
   earn: { noun: "an Earn operation", label: "Earn operation" },
 } as const satisfies Record<CustodyPolicyFlow, { noun: string; label: string }>;
 
-/** What to retry once the policy allows the flow. */
 const POLICY_FLOW_RETRY = {
   transfer: "Then send the payment again with a new Idempotency-Key.",
   recurring_payment: "Then resume the recurring payment, which SDP paused.",
@@ -261,7 +258,7 @@ function describe(
           }
         : {
             heading: "Alert emails off",
-            summary: `Alert emails for ${organization} were turned off. Admins will no longer be emailed about money movement or organization changes.`,
+            summary: `Alert emails for ${organization} were turned off. Admins will no longer be emailed about money movement, custody policy blocks or organization changes.`,
           };
     case "mainnet_entitlement_changed":
       return details.enabled
@@ -278,15 +275,8 @@ function describe(
         heading: "Money movement",
         summary: `New money movement started in ${details.project?.name ?? organization}.`,
       };
-    case "custody_policy_refused": {
-      const policy = policyAlertDetailsSchema.parse(details);
-      const label = providerLabel(policy.provider);
-      const { noun } = POLICY_FLOW_LABELS[policy.flow];
-      return {
-        heading: `${label} policy blocked ${noun}`,
-        summary: `${label} refused to sign ${noun} from the wallet ${policy.subject ?? policy.walletId} in ${policy.project.name}, because the wallet's policy there does not allow it.`,
-      };
-    }
+    case "custody_policy_refused":
+      throw new Error("A custody policy alert renders through policyAlertEmail");
     default: {
       const unreachable: never = kind;
       throw new Error(`Unhandled admin alert kind: ${String(unreachable)}`);
@@ -304,12 +294,20 @@ function dashboardPath(kind: AdminAlertKind, details: AdminAlertDetails): string
   }
   if (!projectId) return "/dashboard";
   if (kind === "money_movement") return `/dashboard/${projectId}/payments/transactions`;
-  if (kind === "custody_policy_refused" && details.walletId) {
-    return `/dashboard/${projectId}/wallets/${encodeURIComponent(details.walletId)}`;
-  }
   if (kind.startsWith("api_key_")) return `/dashboard/${projectId}/api-keys`;
   if (kind.startsWith("custody_")) return `/dashboard/${projectId}/wallets`;
   return `/dashboard/${projectId}`;
+}
+
+function locationRows(details: AdminAlertDetails): EmailDetail[] {
+  const rows: EmailDetail[] = [{ label: "Organization", value: details.organizationName }];
+  if (details.project) {
+    rows.push(
+      { label: "Project", value: details.project.name },
+      { label: "Network", value: ENVIRONMENT_LABELS[details.project.environment] }
+    );
+  }
+  return rows;
 }
 
 /** The labelled rows under the summary: where, who or how much, and when. */
@@ -318,29 +316,13 @@ function detailRows(
   details: AdminAlertDetails,
   occurredAt: string
 ): EmailDetail[] {
-  const rows: EmailDetail[] = [{ label: "Organization", value: details.organizationName }];
-  if (details.project) {
-    rows.push(
-      { label: "Project", value: details.project.name },
-      { label: "Network", value: ENVIRONMENT_LABELS[details.project.environment] }
-    );
-  }
+  const rows = locationRows(details);
   if (kind === "money_movement") {
     const money = moneyAlertDetailsSchema.parse(details);
     for (const [key, label] of MONEY_COUNT_LABELS) {
       if (money.counts[key] > 0) rows.push({ label, value: String(money.counts[key]) });
     }
     rows.push({ label: "Started", value: utcWindow(money.windowStart, money.windowEnd) });
-    return rows;
-  }
-  if (kind === "custody_policy_refused") {
-    const policy = policyAlertDetailsSchema.parse(details);
-    rows.push(
-      { label: "Wallet", value: policy.subject ?? policy.walletId },
-      { label: "Provider", value: providerLabel(policy.provider) },
-      { label: "Blocked", value: POLICY_FLOW_LABELS[policy.flow].label },
-      { label: "When", value: utc(occurredAt) }
-    );
     return rows;
   }
   if (kind === "member_role_changed") {
@@ -388,6 +370,9 @@ export function adminAlertEmail(input: {
   dashboardOrigin: string;
 }): AdminAlertEmail {
   const { kind, details } = input;
+  if (kind === "custody_policy_refused") {
+    return policyAlertEmail(policyAlertDetailsSchema.parse(details), input);
+  }
   const { heading, summary } = describe(kind, details);
   const closing = emailClosing(input);
   return {
@@ -407,49 +392,56 @@ export function adminAlertEmail(input: {
 }
 
 /**
- * How to fix a policy refusal, and why the admin got the email. One email per wallet and flow a
- * day, so a flow that keeps failing does not repeat it.
+ * A custody policy refusal's email: what was blocked, how to fix it, and the wallet's page. SDP
+ * sends at most one a day for each wallet and flow.
  */
-function policyNote(details: PolicyAlertDetails): string {
-  return `${policyFix(details)} ${POLICY_FLOW_RETRY[details.flow]} You get this email because you are an admin of ${details.organizationName}; SDP sends it at most once a day for each wallet and flow. An admin can turn off alert emails in organization settings.`;
+function policyAlertEmail(
+  policy: PolicyAlertDetails,
+  input: { occurredAt: string; dashboardOrigin: string }
+): AdminAlertEmail {
+  const label = providerLabel(policy.provider);
+  const { noun } = POLICY_FLOW_LABELS[policy.flow];
+  const wallet = policy.subject ?? policy.walletId;
+  const heading = `${label} policy blocked ${noun}`;
+  const summary = `${label} refused to sign ${noun} from the wallet ${wallet} in ${policy.project.name}, because the wallet's policy there does not allow it.`;
+  return {
+    subject: `${heading} in ${policy.organizationName}`,
+    content: {
+      preheader: summary,
+      heading,
+      summary,
+      details: [
+        ...locationRows(policy),
+        { label: "Wallet", value: wallet },
+        { label: "Provider", value: label },
+        { label: "Blocked", value: POLICY_FLOW_LABELS[policy.flow].label },
+        { label: "When", value: utc(input.occurredAt) },
+      ],
+      action: {
+        label: "Open wallet",
+        url: `${input.dashboardOrigin}/dashboard/${policy.project.id}/wallets/${encodeURIComponent(policy.walletId)}`,
+      },
+      note: `${policyFix(policy)} ${POLICY_FLOW_RETRY[policy.flow]} You get this email because you are an admin of ${policy.organizationName}; SDP sends it at most once a day for each wallet and flow. An admin can turn off alert emails in organization settings.`,
+    },
+  };
 }
 
-/**
- * How an email reads at its end. Mainnet turned on is the answer to the organization's request,
- * so it reads as a welcome, not as an alert to review; a policy refusal says how to fix it.
- */
-type EmailVariant = "welcome" | "policy" | "alert";
-
-function emailVariant(kind: AdminAlertKind, details: AdminAlertDetails): EmailVariant {
-  if (kind === "mainnet_entitlement_changed" && details.enabled === true) return "welcome";
-  if (kind === "custody_policy_refused") return "policy";
-  return "alert";
-}
-
-/** The action's label and the closing note, chosen once per email. */
+/** The action's label and the closing note. */
 function emailClosing(input: {
   kind: AdminAlertKind;
   audience: AdminAlertAudience;
   details: AdminAlertDetails;
 }): { label: string; note: string } {
   const { details } = input;
-  const variant = emailVariant(input.kind, details);
-  switch (variant) {
-    case "welcome":
-      return {
-        label: "Open dashboard",
-        note: `You get this email because you're an admin of ${details.organizationName}.`,
-      };
-    case "policy":
-      return { label: "Open wallet", note: policyNote(policyAlertDetailsSchema.parse(details)) };
-    case "alert":
-      return {
-        label: "Review in dashboard",
-        note: alertNote(input.audience, details.organizationName),
-      };
-    default: {
-      const unreachable: never = variant;
-      throw new Error(`Unhandled admin alert email variant: ${String(unreachable)}`);
-    }
+  // Mainnet turned on answers the organization's request: a welcome, not an alert to review.
+  if (input.kind === "mainnet_entitlement_changed" && details.enabled === true) {
+    return {
+      label: "Open dashboard",
+      note: `You get this email because you're an admin of ${details.organizationName}.`,
+    };
   }
+  return {
+    label: "Review in dashboard",
+    note: alertNote(input.audience, details.organizationName),
+  };
 }

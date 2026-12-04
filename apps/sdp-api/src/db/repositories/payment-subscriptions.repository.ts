@@ -169,10 +169,6 @@ export interface CreatePaymentSubscriptionCollectionAttemptInput {
   status: PaymentSubscriptionCollectionAttemptStatus;
   signature: string | null;
   error: string | null;
-  /** The failure's error code, for an attempt created failed. */
-  errorCode?: string | null;
-  /** The custody wallet asked to sign, for an attempt created failed. */
-  failedCustodyWalletId?: string | null;
   metadata: PaymentSubscriptionCollectionAttemptMetadata;
   createdAt: string;
   updatedAt: string;

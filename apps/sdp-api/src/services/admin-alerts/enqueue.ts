@@ -10,8 +10,8 @@
  *   per window. A movement row is dated by its transaction's start, so a window closes
  *   `MONEY_WINDOW_GRACE_MS` after it ends, for transactions still open at its end.
  * - Custody policy refusals in the same window, from the rows that record them: a transfer failed
- *   with `CUSTODY_POLICY_REFUSED`, a collection attempt failed with it (which paused its
- *   recurring payment), an operation failed with it. One alert per wallet, flow and UTC day, so a
+ *   with `CUSTODY_POLICY_REFUSED` (a direct payment, or a recurring collection that paused its
+ *   schedule), or an operation failed with it. One alert per wallet, flow and UTC day, so a
  *   flow that keeps failing emails once.
  *
  * Each alert is written once per source (`source_key` is unique) with a delivery row per
@@ -592,9 +592,8 @@ interface PolicyRefusalRow {
 /**
  * The window's custody policy refusals, one row per wallet, flow and UTC day, dated by the first.
  * A row is dated by its last update, which the refusal wrote. A recurring payment's refusal is
- * read from its failed collection attempt, with the wallet that attempt was refused for: never
- * from the pause, which a resume clears, or the schedule's wallet, which an edit changes. A
- * collection's own transfer counts as that recurring payment, not as a direct payment.
+ * read from its collection's failed transfer, which names the wallet that signed: never from the
+ * pause, which a resume clears, or the schedule's wallet, which an edit changes.
  */
 async function policyRefusals(
   db: DatabaseExecutor,
@@ -605,22 +604,16 @@ async function policyRefusals(
     `SELECT organization_id, project_id, custody_wallet_id, flow, substr(refused_at, 1, 10) AS day,
             min(refused_at) AS refused_at
        FROM (
-         SELECT pt.organization_id, pt.project_id, pt.custody_wallet_id, 'transfer' AS flow,
+         SELECT pt.organization_id, pt.project_id, pt.custody_wallet_id,
+                CASE WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca
+                                   WHERE psca.transfer_id = pt.id)
+                     THEN 'recurring_payment' ELSE 'transfer' END AS flow,
                 pt.updated_at AS refused_at
            FROM payment_transfers pt
           WHERE pt.status = 'failed'
             AND (pt.provider_data -> 'executionFailure' ->> 'code') = 'CUSTODY_POLICY_REFUSED'
             AND pt.updated_at >= ? AND pt.updated_at < ?
             AND pt.custody_wallet_id IS NOT NULL AND pt.project_id IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca
-                             WHERE psca.transfer_id = pt.id)
-         UNION ALL
-         SELECT psca.organization_id, psca.project_id, psca.failed_custody_wallet_id,
-                'recurring_payment', psca.updated_at
-           FROM payment_subscription_collection_attempts psca
-          WHERE psca.status = 'failed' AND psca.error_code = 'CUSTODY_POLICY_REFUSED'
-            AND psca.updated_at >= ? AND psca.updated_at < ?
-            AND psca.failed_custody_wallet_id IS NOT NULL
          UNION ALL
          SELECT o.organization_id, o.project_id, o.source ->> 'walletId', 'earn', o.updated_at
            FROM operations o
@@ -629,24 +622,26 @@ async function policyRefusals(
             AND o.source ->> 'walletId' IS NOT NULL
        ) refusals
       GROUP BY organization_id, project_id, custody_wallet_id, flow, substr(refused_at, 1, 10)`,
-    [windowStart, windowEnd, windowStart, windowEnd, windowStart, windowEnd]
+    [windowStart, windowEnd, windowStart, windowEnd]
   );
 }
 
 const policyWalletSchema = z.object({
+  wallet_id: z.string(),
   label: z.string().nullable(),
   provider: z.enum(CUSTODY_PROVIDERS),
 });
 
 /**
- * The wallet as a policy alert names it, its label and provider, or null when the organization
+ * The wallet as a policy alert names it, its provider wallet id (the dashboard's), label and
+ * provider, or null when the organization
  * has no such wallet. A row that does not parse is logged as an error and raises no alert rather
  * than throwing: the money cursor has to move past it, or one bad wallet row would stop every
  * organization's digests and alerts (as `parseAuditMetadata` does for the audit ledger).
  */
 async function policyWallet(db: DatabaseExecutor, refusal: PolicyRefusalRow) {
   const wallet = await db.queryOne<Record<string, unknown>>(
-    "SELECT label, provider FROM custody_wallets WHERE id = ? AND organization_id = ?",
+    "SELECT wallet_id, label, provider FROM custody_wallets WHERE id = ? AND organization_id = ?",
     [refusal.custody_wallet_id, refusal.organization_id]
   );
   if (!wallet) {
@@ -707,7 +702,7 @@ async function writePolicyAlerts(
           project,
           actor: null,
           subject: wallet.label?.trim() ? wallet.label : null,
-          walletId: refusal.custody_wallet_id,
+          walletId: wallet.wallet_id,
           provider: wallet.provider,
           flow: refusal.flow,
         },

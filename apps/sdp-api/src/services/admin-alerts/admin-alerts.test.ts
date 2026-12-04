@@ -939,6 +939,8 @@ describe("admin alert emails (HOO-2299)", () => {
      * failed attempt with the code, and the schedule paused, or resumed again by `resumedAt`.
      */
     async function refuseCollection(refusedAt: string, resumedAt?: string) {
+      // The collection's transfer, failed with the code and naming the wallet that signed.
+      await refuseTransfer("ptx_policy_collection", refusedAt);
       await asWorker(async () => {
         const db = getDb(env);
         await db.execute(
@@ -993,13 +995,13 @@ describe("admin alert emails (HOO-2299)", () => {
         );
         await db.execute(
           `INSERT INTO payment_subscription_collection_attempts (id, organization_id, project_id,
-             subscription_id, token, amount, due_at, status, error, error_code,
-             failed_custody_wallet_id, metadata, created_at, updated_at)
-           VALUES ('psca_policy', ?, ?, 'psub_policy', 'USDC', '1000000', ?, 'failed',
-             'Fireblocks blocked signing due to a wallet policy.', 'CUSTODY_POLICY_REFUSED', ?,
+             subscription_id, transfer_id, token, amount, due_at, status, error, metadata,
+             created_at, updated_at)
+           VALUES ('psca_policy', ?, ?, 'psub_policy', 'ptx_policy_collection', 'USDC', '1000000',
+             ?, 'failed', 'Fireblocks blocked signing due to a wallet policy.',
              '{"source":"automated","recurringPaymentId":"prp_policy","initiatedByKeyId":null}'::jsonb,
              ?, ?)`,
-          [ORGANIZATION_ID, PRODUCTION_PROJECT, refusedAt, WALLET, refusedAt, refusedAt]
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, refusedAt, refusedAt, refusedAt]
         );
       });
     }
@@ -1041,7 +1043,7 @@ describe("admin alert emails (HOO-2299)", () => {
         "Network: Mainnet",
         "Transfer policy rule",
         "new Idempotency-Key",
-        `${DASHBOARD}/dashboard/${PRODUCTION_PROJECT}/wallets/${WALLET}`,
+        `${DASHBOARD}/dashboard/${PRODUCTION_PROJECT}/wallets/vault_1`,
       ]) {
         expect(email?.body).toContain(text);
       }
@@ -1068,10 +1070,8 @@ describe("admin alert emails (HOO-2299)", () => {
 
     it("names the Program Call rule for a recurring payment the refusal paused", async () => {
       await seedPolicyWallet();
+      // The collection's failed transfer is the recurring payment's, not a direct payment.
       await refuseCollection(inWindow);
-      // The collection's own failed transfer is the recurring payment's, not a direct payment.
-      await refuseTransfer("ptx_collection", inWindow);
-      await insertCollectionAttempt("ptx_collection", PRODUCTION_PROJECT, inWindow);
       await runWorker(afterWindow);
       const emails = sentEmails();
       expect(emails).toHaveLength(2);
@@ -1091,7 +1091,7 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(emails).toHaveLength(2);
       expect(emails[0]?.subject).toBe("Fireblocks policy blocked a recurring payment in Acme Pay");
       expect(emails[0]?.body).toContain("Wallet: Treasury");
-      expect(emails[0]?.body).toContain(`/wallets/${WALLET}`);
+      expect(emails[0]?.body).toContain("/wallets/vault_1");
     });
 
     it("emails for an Earn operation the policy refused", async () => {
@@ -1111,12 +1111,12 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(sentEmails()).toHaveLength(4);
     });
 
-    it("names an unlabelled wallet by its SDP id", async () => {
+    it("names an unlabelled wallet by its provider wallet id", async () => {
       await seedPolicyWallet(null);
       await refuseTransfer("ptx_refused", inWindow);
       await runWorker(afterWindow);
-      expect(sentEmails()[0]?.body).toContain(`Wallet: ${WALLET}`);
-      expect(sentEmails()[0]?.body).toContain(`from the wallet ${WALLET} in`);
+      expect(sentEmails()[0]?.body).toContain("Wallet: vault_1");
+      expect(sentEmails()[0]?.body).toContain("from the wallet vault_1 in");
     });
 
     it("sends nothing for another failure, a devnet project, or alert emails turned off", async () => {
@@ -1195,6 +1195,30 @@ describe("admin alert emails (HOO-2299)", () => {
         dashboardOrigin: DASHBOARD,
       })
     ).toThrow();
+  });
+
+  it("tells another provider's admins to review the wallet's policy there", () => {
+    const email = adminAlertEmail({
+      kind: "custody_policy_refused",
+      audience: "admin",
+      details: {
+        organizationName: "Acme",
+        project: { id: "prj_1", name: "Treasury", environment: "production" },
+        actor: null,
+        subject: "Payroll",
+        walletId: "privy_wallet_1",
+        provider: "privy",
+        flow: "recurring_payment",
+      },
+      occurredAt: "2026-10-30T10:15:00.000Z",
+      dashboardOrigin: DASHBOARD,
+    });
+    expect(email.subject).toBe("Privy policy blocked a recurring payment in Acme");
+    expect(email.content.note).toContain(
+      "Review this wallet's policy in Privy so it lets SDP sign a recurring payment."
+    );
+    expect(email.content.note).not.toContain("Program Call");
+    expect(email.content.action?.url).toBe(`${DASHBOARD}/dashboard/prj_1/wallets/privy_wallet_1`);
   });
 
   it("renders no field it was not given", () => {

@@ -565,8 +565,8 @@ async function verifyRecurringPaymentCollection(input: {
   };
 }
 
-/** A failed collection's error code as its attempt records it, or null for an unexpected error. */
-function collectionErrorCode(error: Error): string | null {
+/** A collection failure's API error code, or null for an unexpected error. */
+function collectionErrorCode(error: Error): ErrorCode | null {
   return error instanceof AppError ? error.code : null;
 }
 
@@ -770,8 +770,7 @@ async function pauseFailingRecurringPayment(
   const recurringRepo = createPostgresPaymentRecurringPaymentsRepository(tx);
   const failedAttempts = await recurringRepo.incrementFailedCollectionAttempts(input);
   if (failedAttempts === null) return null;
-  const policyRefused =
-    input.error instanceof AppError && input.error.code === "CUSTODY_POLICY_REFUSED";
+  const policyRefused = collectionErrorCode(input.error) === "CUSTODY_POLICY_REFUSED";
   if (
     !policyRefused &&
     failedAttempts < RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause
@@ -789,7 +788,7 @@ async function pauseFailingRecurringPayment(
     updatedAt: input.pausedAt,
   });
   if (paused === null) return null;
-  const errorCode = input.error instanceof AppError ? input.error.code : "UNEXPECTED";
+  const errorCode = collectionErrorCode(input.error) ?? "UNEXPECTED";
   return {
     reason,
     failedAttempts,
@@ -1102,8 +1101,6 @@ export async function journalAutomatedCollectionFailure(input: {
       status: "failed",
       signature: null,
       error: recurringPaymentErrorMessage(input.error),
-      errorCode: collectionErrorCode(input.error),
-      failedCustodyWalletId: recurringPayment.source_custody_wallet_id,
       metadata: retryCollectionMetadata({
         metadata: initialCollectionMetadata({
           recurringPaymentId: recurringPayment.id,
@@ -1156,10 +1153,6 @@ async function settleCollectionAttempt(
     status: keyof typeof COLLECTION_ATTEMPT_STATUSES_SETTLING_TO;
     signature: Signature | null;
     error: string | null;
-    /** The failure's error code, which the custody policy admin alert reads; null otherwise. */
-    errorCode: string | null;
-    /** The custody wallet asked to sign, which the same alert names; null when unknown. */
-    failedCustodyWalletId: string | null;
     metadata: PaymentSubscriptionCollectionAttemptMetadata;
     updatedAt: string;
   }
@@ -1179,8 +1172,6 @@ async function settleCollectionAttempt(
               status = ?,
               signature = CASE WHEN ?::boolean THEN ? ELSE attempt.signature END,
               error = ?,
-              error_code = ?,
-              failed_custody_wallet_id = ?,
               metadata = ?::jsonb,
               updated_at = ?
          FROM prior
@@ -1198,8 +1189,6 @@ async function settleCollectionAttempt(
       input.signature !== null,
       input.signature,
       input.error,
-      input.errorCode,
-      input.failedCustodyWalletId,
       JSON.stringify(input.metadata),
       input.updatedAt,
       [...COLLECTION_ATTEMPT_STATUSES_SETTLING_TO[input.status]]
@@ -1305,6 +1294,9 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
               SET status = 'failed',
                   signature = CASE WHEN ?::boolean THEN ? ELSE signature END,
                   error = ?,
+                  provider_data = CASE WHEN ?::text IS NULL THEN provider_data
+                    ELSE provider_data || jsonb_build_object(
+                      'executionFailure', jsonb_build_object('code', ?::text)) END,
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
@@ -1316,6 +1308,8 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
           input.submittedSignature !== null,
           input.submittedSignature,
           message,
+          collectionErrorCode(input.error),
+          collectionErrorCode(input.error),
           failedAt,
           input.transfer.id,
           input.organizationId,
@@ -1353,10 +1347,6 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
       status: attemptStatus,
       signature: attemptSignature,
       error: attemptError,
-      errorCode: confirmedTransferSignature ? null : collectionErrorCode(input.error),
-      failedCustodyWalletId: confirmedTransferSignature
-        ? null
-        : (input.transfer?.custody_wallet_id ?? null),
       metadata: attemptMetadata,
       updatedAt: failedAt,
     });
