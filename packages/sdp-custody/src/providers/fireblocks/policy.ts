@@ -39,7 +39,12 @@ const transferRuleSchema = z.object({
   authorizationGroups: z.object({ groups: z.array(z.unknown()).optional() }).optional(),
   designatedSigner: z.string().optional(),
   designatedSigners: z
-    .object({ users: z.array(z.string()).optional(), groups: z.array(z.string()).optional() })
+    .object({
+      users: z.array(z.string()).optional(),
+      groups: z.array(z.string()).optional(),
+      // The legacy active-policy endpoint names signer groups here.
+      usersGroups: z.array(z.string()).optional(),
+    })
     .optional(),
 });
 type PolicyRule = z.infer<typeof transferRuleSchema>;
@@ -80,7 +85,11 @@ function governs(rule: PolicyRule, operation: FireblocksPolicyOperation): boolea
 function hasDesignatedSigner(rule: PolicyRule): boolean {
   if (rule.designatedSigner?.trim()) return true;
   const signers = rule.designatedSigners;
-  return (signers?.users?.length ?? 0) > 0 || (signers?.groups?.length ?? 0) > 0;
+  return (
+    (signers?.users?.length ?? 0) > 0 ||
+    (signers?.groups?.length ?? 0) > 0 ||
+    (signers?.usersGroups?.length ?? 0) > 0
+  );
 }
 
 /**
@@ -246,14 +255,25 @@ function verdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): Pol
   return { status: "missing", reason: "no_policy" };
 }
 
+/** Whether a rule governs `operation` for the credential's Solana asset (or any asset). */
+function governsSigning(
+  rule: PolicyRule,
+  operation: "raw" | "program_call",
+  assets: string[]
+): boolean {
+  return governs(rule, operation) && (rule.asset === "*" || assets.includes(rule.asset));
+}
+
 /**
- * The RAW and program-call verdicts for one vault. These operations sign whatever
- * SDP sends, whatever asset it moves, so the rule's asset is not judged; a rule that
- * matches the vault decides as {@link ruleGate} says.
+ * The RAW and program-call verdicts for one vault. Fireblocks scopes these rules by
+ * the wallet's base asset, so only a rule naming `assets` (the credential's Solana
+ * asset) or `*` governs SDP's requests; one that matches the vault then decides as
+ * {@link ruleGate} says.
  */
 export function inspectFireblocksSigningPolicy(
   policy: FireblocksPolicyEnvelope,
-  vaultId: string
+  vaultId: string,
+  assets: string[]
 ): Pick<FireblocksOperationResults, "raw" | "program_call"> {
   const judge = (operation: "raw" | "program_call"): PolicyResult => {
     const walk = { unknown: false, gated: false, ungated: false };
@@ -264,7 +284,7 @@ export function inspectFireblocksSigningPolicy(
         walk.unknown = true;
         continue;
       }
-      if (!governs(parsed.data, operation)) continue;
+      if (!governsSigning(parsed.data, operation, assets)) continue;
       const src = z.object({ ids: z.array(sourceSchema) }).safeParse(parsed.data.src);
       if (!src.success) {
         walk.unknown = true;

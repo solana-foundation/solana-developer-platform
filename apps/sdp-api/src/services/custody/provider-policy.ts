@@ -119,7 +119,7 @@ async function inspectBatch(
       // recurring payments, batches and Earn through the last two. Their verdicts
       // read only the policy already in hand, so a failed USDC catalogue read
       // leaves Transfer unknown without hiding missing signing coverage.
-      const signing = inspectFireblocksSigningPolicy(policy.value, vaultId);
+      const signing = inspectFireblocksSigningPolicy(policy.value, vaultId, [credential.assetId]);
       let transfer: PolicyResult;
       try {
         transfer = await transferVerdict(policy.value, vaultId, credential);

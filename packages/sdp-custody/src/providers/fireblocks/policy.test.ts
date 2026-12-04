@@ -283,6 +283,9 @@ describe("Fireblocks Transfer ALLOW rules for unattended signing", () => {
     expect(allow({ designatedSigner: "usr_sdp_api", dstAddressType: "WHITELISTED" })).toEqual(
       present
     );
+    expect(
+      allow({ designatedSigners: { usersGroups: ["grp_ops"] }, dstAddressType: "WHITELISTED" })
+    ).toEqual(present);
   });
   it("keeps a bare ALLOW missing: no signer, or destinations that limit nothing", () => {
     expect(allow({ dstAddressType: "WHITELISTED" })).toEqual(missing);
@@ -301,7 +304,7 @@ describe("Fireblocks Transfer ALLOW rules for unattended signing", () => {
 
 describe("Fireblocks RAW and program-call policy", () => {
   const signing = (rules: RuleFixture[]) =>
-    inspectFireblocksSigningPolicy({ policy: { rules } }, "42");
+    inspectFireblocksSigningPolicy({ policy: { rules } }, "42", ["SOL"]);
   const vaultRule = (
     transactionType: string,
     terms: Record<string, unknown>,
@@ -338,6 +341,19 @@ describe("Fireblocks RAW and program-call policy", () => {
       signing([vaultRule("PROGRAM_CALL", { action: "ALLOW", designatedSigner: "usr_sdp_api" })])
         .program_call
     ).toEqual(present);
+    expect(
+      signing([
+        vaultRule("RAW", { action: "ALLOW", designatedSigners: { usersGroups: ["grp_ops"] } }),
+      ]).raw
+    ).toEqual(present);
+  });
+  it("judges only rules for the Solana asset or any asset", () => {
+    expect(signing([{ ...vaultRule("RAW", { action: "2-TIER" }), asset: "ETH" }]).raw).toEqual(
+      missing
+    );
+    expect(signing([{ ...vaultRule("RAW", { action: "2-TIER" }), asset: "SOL" }]).raw).toEqual(
+      present
+    );
   });
   it("keeps an ALLOW missing when it names any vault or no signer", () => {
     expect(signing([vaultRule("RAW", { action: "ALLOW" })]).raw).toEqual(missing);
