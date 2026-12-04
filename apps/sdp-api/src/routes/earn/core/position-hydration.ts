@@ -11,11 +11,13 @@ import type { AppContext } from "@/routes/earn/context";
 import {
   closeEmptyHydratedPositions,
   type HydratedVaultPositionValue,
+  hydratedHoldingTokenValue,
   hydrateVaultPositions,
   markVaultPositionRowsRead,
   type VaultPositionHydrationOptions,
 } from "@/routes/earn/handlers/vault-position-hydration";
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
+import { type EarnSettledPrincipal, earnedFigures } from "./position-ledger";
 
 /** List and detail resolve the same identities before one batched provider read. */
 export async function hydrateEarnPositionRows(
@@ -121,7 +123,10 @@ export function earnStrategyIdsByInstrument(
   );
 }
 
-/** Every position surface preserves the same source, units and unknown values. */
+/**
+ * Every position surface preserves the same source, units and unknown values.
+ * `principal` is the holding's own settled ledger, null when unknown.
+ */
 export function projectEarnCorePosition(
   row: EarnPositionRow,
   holding: EarnPositionHolding,
@@ -130,8 +135,13 @@ export function projectEarnCorePosition(
     discovered: boolean;
     feeSponsored: boolean;
     strategyIds: ReadonlyMap<string, string>;
+    principal: EarnSettledPrincipal | null;
   }
 ): EarnCorePosition {
+  const { costBasis, earned } =
+    input.discovered || row.cost_basis_known === false
+      ? { costBasis: null, earned: null }
+      : earnedFigures(input.principal, hydratedHoldingTokenValue(live));
   return {
     id: row.id,
     source: row.custody_wallet_id
@@ -146,6 +156,8 @@ export function projectEarnCorePosition(
     createdAt: input.discovered ? null : row.created_at,
     discovered: input.discovered || undefined,
     costBasisKnown: row.cost_basis_known !== false,
+    costBasis,
+    earned,
     closedAt: row.closed_at,
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,
     shares: live?.shares,

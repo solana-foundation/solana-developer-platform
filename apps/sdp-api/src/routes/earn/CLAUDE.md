@@ -298,6 +298,15 @@ Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
 have unknown acquisition time and cost basis. A live balance is not earned yield.
+
+`costBasis` (finalized deposits minus observed payouts) and `earned` (holding
+value, `parIntermediate` included, minus `costBasis`) come from one
+`aggregateWalletMovements` read per request, after every live read. Movements
+are recorded before broadcast, so anything the live value reflects has a row.
+Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
+movement or an open queued request. A position uses only its own ledger. The
+summary combines every claim it collapses into one physical holding, and its
+totals are null while `costBasisCoverage` is `unknown`.
 A withdrawal through a selector that names a tracked holding resolves to it,
 as position detail does, and keeps its cost basis. An imported holding stays
 visible and active without a successful movement, so a failed first exit never

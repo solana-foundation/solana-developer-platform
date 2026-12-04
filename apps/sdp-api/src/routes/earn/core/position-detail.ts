@@ -31,6 +31,7 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
+import { type EarnSettledPrincipal, readSettledPrincipals } from "./position-ledger";
 import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
@@ -63,6 +64,18 @@ async function readPersistedClosure(
     positionId: row.id,
   });
   return { ...row, closed_at: current?.closed_at ?? null };
+}
+
+/** The holding's settled principal, read after its live read as the list does. */
+async function readPositionPrincipal(
+  repository: EarnMovementsRepository,
+  row: EarnPositionRow,
+  discovered: boolean
+): Promise<EarnSettledPrincipal | null> {
+  if (discovered) return null;
+  const scope = { organizationId: row.organization_id, environment: row.environment };
+  const principals = await readSettledPrincipals(repository, scope, [row]);
+  return principals.get(row.id) ?? null;
 }
 
 /** Read one authorized holding without scanning its owner's other positions. */
@@ -154,11 +167,16 @@ export async function readEarnPosition(
   if (!holding) throw internalError("Earn position is missing its instrument identity");
   const value = live.get(row.id);
   if (discovered) requireDiscoveredHolding(value);
-  row = await readPersistedClosure(repository, row, closedPositionIds.has(row.id));
+  const [principal, current] = await Promise.all([
+    readPositionPrincipal(repository, row, discovered),
+    readPersistedClosure(repository, row, closedPositionIds.has(row.id)),
+  ]);
+  row = current;
   const position = projectEarnCorePosition(row, holding, value, {
     discovered,
     feeSponsored: isEarnVaultSponsorshipEnabled(c.env, cluster),
     strategyIds: earnStrategyIdsByInstrument(strategies),
+    principal,
   });
   if (balanceContext) {
     position.balanceReadContext = {

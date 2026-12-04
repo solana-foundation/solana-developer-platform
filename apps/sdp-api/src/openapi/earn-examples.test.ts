@@ -1,3 +1,4 @@
+import { addDecimalAmounts, subtractDecimalAmounts } from "@sdp/payments/decimal";
 import type { EarnCorePosition, EarnPositionsResponse } from "@sdp/types/earn-core";
 import {
   operationResponseSchema,
@@ -85,6 +86,8 @@ describe("Earn core contract examples", () => {
             closedAt: null,
             discovered: true,
             costBasisKnown: false,
+            costBasis: null,
+            earned: null,
             feeSponsored: false,
           },
         ],
@@ -97,6 +100,7 @@ describe("Earn core contract examples", () => {
     });
     expect(result.data.positions[0]?.tokenValue).toBeUndefined();
     expect(result.data.positions[0]?.createdAt).toBeNull();
+    expect(result.data.positions[0]).toMatchObject({ costBasis: null, earned: null });
   });
 
   it("prepares deposits by strategy and withdrawals by position using explicit token units", () => {
@@ -182,6 +186,13 @@ describe("Earn position examples", () => {
   it("only shows states the API can return", () => {
     const page: EarnPositionsResponse = EARN_POSITIONS_EXAMPLE;
     const detail: EarnCorePosition = EARN_POSITION_DETAIL_EXAMPLE;
+    // value minus a signed cost basis, with unsigned decimal helpers
+    const minus = (value: string, costBasis: string) =>
+      costBasis.startsWith("-")
+        ? addDecimalAmounts(value, costBasis.slice(1))
+        : subtractDecimalAmounts(value, costBasis);
+    const expectedEarned = (value: string | undefined, costBasis: string | null) =>
+      value === undefined || costBasis === null ? null : minus(value, costBasis);
     expect(page.nextCursor === null).toBe(!page.hasMore);
     for (const position of [...page.positions, detail]) {
       if (position.closedAt !== null && position.createdAt !== null) {
@@ -189,6 +200,12 @@ describe("Earn position examples", () => {
           Date.parse(position.createdAt)
         );
       }
+      if (!position.costBasisKnown) expect(position.costBasis).toBeNull();
+      const value =
+        position.tokenValue !== undefined && position.parIntermediate
+          ? addDecimalAmounts(position.tokenValue, position.parIntermediate.tokenValue)
+          : position.tokenValue;
+      expect(position.earned).toBe(expectedEarned(value, position.costBasis));
     }
     const summary = page.summary;
     if (summary === undefined) throw new Error("The positions example needs a summary");
@@ -201,6 +218,8 @@ describe("Earn position examples", () => {
     ];
     for (const total of totals) {
       if (total.unavailablePositionCount > 0) expect(total.tokenValue).toBeUndefined();
+      if (summary.costBasisCoverage === "unknown") expect(total.costBasis).toBeNull();
+      expect(total.earned).toBe(expectedEarned(total.tokenValue, total.costBasis));
     }
     const context = detail.balanceReadContext;
     if (context === undefined) throw new Error("The detail example needs a balance read context");

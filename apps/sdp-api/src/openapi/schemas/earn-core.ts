@@ -11,6 +11,11 @@ import { EARN_DISCOVERY_EXAMPLE, EARN_POSITIONS_EXAMPLE } from "./earn-examples"
 
 const strategySchema = earnStrategiesResponse.shape.data.shape.strategies.element;
 const nullableDate = z.string().datetime().nullable();
+/** Ledger figures can be negative, unlike live balances. */
+const signedDecimalAmount = z
+  .string()
+  .max(128)
+  .regex(/^-?\d+(\.\d+)?$/);
 
 /** Discovery exposes one strategy catalogue with explicit rates and capabilities. */
 export const earnDiscoveryResponseSchema = successResponseSchema(
@@ -55,7 +60,20 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   strategyId: z.string().optional(),
   createdAt: nullableDate,
   discovered: z.boolean().optional(),
-  costBasisKnown: z.boolean(),
+  costBasisKnown: z.boolean().openapi({
+    description:
+      "`false` when SDP doesn't know what was paid for the holding, as for one found with `discover=true`. Its `costBasis` and `earned` are then null.",
+  }),
+  costBasis: signedDecimalAmount.nullable().openapi({
+    description:
+      "Net principal in the deposit token (`tokenMint`). It's finalized deposits minus observed withdrawal payouts, so it goes negative once payouts exceed deposits. Null, never zero, while SDP can't state it exactly. That happens when `costBasisKnown` is `false`, a deposit or payout amount isn't observed yet, a movement is still settling, or a queued withdrawal is open.",
+    example: "100",
+  }),
+  earned: signedDecimalAmount.nullable().openapi({
+    description:
+      "What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. A loss makes it negative. Null when `costBasis` is null or the live value is unavailable. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.",
+    example: "0.37",
+  }),
 });
 /** Detail reads attach the floor needed for a paired wallet balance refresh. */
 export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
@@ -63,8 +81,23 @@ export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
 });
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;
+const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
+  costBasis: signedDecimalAmount.nullable().openapi({
+    description:
+      "Total `costBasis` of the positions this total covers. Null while `costBasisCoverage` is `unknown` or any covered position's `costBasis` is null.",
+    example: "100",
+  }),
+  earned: signedDecimalAmount.nullable().openapi({
+    description:
+      "Total `earned` of the positions this total covers. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.",
+    example: "0.37",
+  }),
+});
 const coreSummarySchema = summarySchema.extend({
-  costBasisCoverage: z.enum(["complete", "unknown"]),
+  costBasisCoverage: z.enum(["complete", "unknown"]).openapi({
+    description:
+      "`unknown` when any position in scope has `costBasisKnown: false`. Every total's `costBasis` and `earned` is then null.",
+  }),
   unknownCostBasisPositionCount: z.number().int().nonnegative(),
   totalsByStrategy: z.array(
     strategyTotalSchema.extend({
@@ -76,8 +109,10 @@ const coreSummarySchema = summarySchema.extend({
           })
         )
         .optional(),
+      totalsByToken: z.array(coreTokenTotalSchema),
     })
   ),
+  totalsByToken: z.array(coreTokenTotalSchema),
 });
 
 /** Scope totals include the complete selected scope, not just the current position page. */

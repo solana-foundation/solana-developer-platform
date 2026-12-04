@@ -70,6 +70,11 @@ import {
   projectEarnCorePosition,
 } from "./position-hydration";
 import {
+  combineSettledPrincipals,
+  type EarnSettledPrincipal,
+  readSettledPrincipals,
+} from "./position-ledger";
+import {
   earnDashboardDiscoveryQuerySchema,
   earnDiscoveryQuerySchema,
   earnPositionsQuerySchema,
@@ -211,11 +216,14 @@ function positionSummary(
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
   discoveredIds: ReadonlySet<string>,
   observedIds: ReadonlySet<string>,
+  principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
   query: z.output<typeof earnPositionsQuerySchema>
 ): EarnCorePositionSummary | undefined {
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
+  // Its live value counts once, against every claim's ledger together.
   const unique = new Map<string, EarnPositionHolding>();
+  const claims = new Map<string, (EarnSettledPrincipal | null)[]>();
   for (const holding of holdings) {
     if (discoveredIds.has(holding.id) && !observedIds.has(holding.id)) continue;
     const identity = JSON.stringify([
@@ -225,22 +233,43 @@ function positionSummary(
       holding.tokenMint,
       holding.shareMint,
     ]);
+    const principal = principals.get(holding.id) ?? null;
     const existing = unique.get(identity);
-    if (!existing) unique.set(identity, holding);
-    else if (holding.costBasisKnown === false) existing.costBasisKnown = false;
+    if (!existing) {
+      unique.set(identity, holding);
+      claims.set(identity, [principal]);
+    } else {
+      claims.get(identity)?.push(principal);
+      if (holding.costBasisKnown === false) existing.costBasisKnown = false;
+    }
   }
-  const summary = summarizeEarnPositions([...unique.values()], live, {
-    includeOwnerAddresses: query.includeOwnerAddresses ?? false,
-    includePositions: query.includePositions ?? false,
-  });
+  const scope = [...unique.values()];
+  const unknownCostBasisPositionCount = scope.filter(
+    (holding) => holding.costBasisKnown === false
+  ).length;
+  // One holding without acquisition history leaves every total's cost basis
+  // and earnings unknown, so no total reads as complete.
+  const scopePrincipals = new Map(
+    unknownCostBasisPositionCount > 0
+      ? []
+      : [...unique].map(([identity, holding]) => [
+          holding.id,
+          combineSettledPrincipals(claims.get(identity) ?? [null]),
+        ])
+  );
+  const summary = summarizeEarnPositions(
+    scope,
+    live,
+    {
+      includeOwnerAddresses: query.includeOwnerAddresses ?? false,
+      includePositions: query.includePositions ?? false,
+    },
+    scopePrincipals
+  );
   return {
     ...summary,
-    costBasisCoverage: [...unique.values()].some((holding) => holding.costBasisKnown === false)
-      ? "unknown"
-      : "complete",
-    unknownCostBasisPositionCount: [...unique.values()].filter(
-      (holding) => holding.costBasisKnown === false
-    ).length,
+    costBasisCoverage: unknownCostBasisPositionCount > 0 ? "unknown" : "complete",
+    unknownCostBasisPositionCount,
     totalsByStrategy: summary.totalsByStrategy.map((strategy) => ({
       ...strategy,
       positions: strategy.positions?.map((position) =>
@@ -392,6 +421,7 @@ async function loadEarnPositions(
       discoveryObservations: query.discover ? discoveryObservations : undefined,
     });
   const { holdings, live, closedPositionIds } = await hydrate(candidateRows);
+  const hydratedRows = [...candidateRows];
   const observedRows = candidateRows.filter((row) => {
     if (closedPositionIds.has(row.id)) return false;
     if (!discoveredIds.has(row.id)) return true;
@@ -405,6 +435,7 @@ async function loadEarnPositions(
     if (!lastScanned) throw internalError("Earn position page has no continuation row");
     page = await readPage({ createdAt: lastScanned.created_at, id: lastScanned.id }, query.limit);
     const next = await hydrate(page.rows);
+    hydratedRows.push(...page.rows);
     holdings.push(...next.holdings);
     for (const [id, value] of next.live) live.set(id, value);
     observedRows.push(...page.rows.filter((row) => !next.closedPositionIds.has(row.id)));
@@ -424,6 +455,13 @@ async function loadEarnPositions(
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
   const feeSponsored = isEarnVaultSponsorshipEnabled(c.env, cluster);
+  // After every live read, so each movement those reads reflect has a ledger row.
+  const principals = await readSettledPrincipals(
+    repo,
+    scope,
+    query.includeSummary ? hydratedRows : visible,
+    discoveredIds
+  );
   const positions: EarnCorePosition[] = visible.map((row) => {
     const holding = holdingsById.get(row.id);
     if (!holding) throw internalError("Earn position is missing its instrument identity");
@@ -431,6 +469,7 @@ async function loadEarnPositions(
       discovered: discoveredIds.has(row.id),
       feeSponsored,
       strategyIds,
+      principal: principals.get(row.id) ?? null,
     });
   });
   const last = visible.at(-1);
@@ -444,7 +483,7 @@ async function loadEarnPositions(
           minimumSlot: balanceContext.minimumSlot,
         }
       : undefined,
-    summary: positionSummary(holdings, live, discoveredIds, observedIds, query),
+    summary: positionSummary(holdings, live, discoveredIds, observedIds, principals, query),
     coverage: query.discover ? "integrated_catalogue_positions" : "sdp_tracked_positions",
     discovery: query.discover
       ? {

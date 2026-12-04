@@ -114,6 +114,11 @@ Things that will bite:
   by oldest attempt with 15-minute spacing; missing receipts remain retryable.
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.
+- **Earnings read the ledger by position, never by project or owner.**
+  `aggregateWalletMovements` keys on position IDs the route already
+  authorized. Custody rows carry no owner address and can carry a null or
+  sibling project stamp, so either filter drops deposits, and a dropped
+  deposit reads as yield.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino

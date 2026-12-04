@@ -34,12 +34,20 @@ const positionFields = {
   parIntermediate: intermediate.optional(),
 };
 
+/**
+ * A ledger figure an older API leaves out reads as unknown, the same as null,
+ * so the dashboard keeps listing holdings during a rollout.
+ */
+const ledgerFigure = z.string().nullable().default(null);
+
 const tokenTotal = z.object({
   tokenMint: z.string(),
   walletCount: z.number().int().nonnegative(),
   positionCount: z.number().int().nonnegative(),
   unavailablePositionCount: z.number().int().nonnegative(),
   tokenValue: z.string().optional(),
+  costBasis: ledgerFigure,
+  earned: ledgerFigure,
 });
 
 /** Explicit address opt-in preserves the existing project-summary privacy boundary. */
@@ -74,6 +82,8 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   strategyId: z.string().optional(),
   discovered: z.boolean().optional(),
   costBasisKnown: z.boolean(),
+  costBasis: ledgerFigure,
+  earned: ledgerFigure,
   balanceReadContext: earnBalanceReadContextSchema.optional(),
   feeSponsored: z.boolean(),
 });

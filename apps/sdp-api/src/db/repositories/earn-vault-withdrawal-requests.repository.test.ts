@@ -2212,13 +2212,13 @@ describe("Earn queued withdrawal repository", () => {
     });
 
     // The fulfilled request now exists BOTH as a persisted movement and as a
-    // queue row; the owner's earned totals must count the payout once.
+    // queue row; each position's earned totals must count its payout once,
+    // custody and owner-address alike.
     const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
       {
         organizationId: ORG,
-        projectId: PROJECT,
         environment: "sandbox",
-        ownerAddress: OWNER_ADDRESS,
+        positionIds: [OWNER_POSITION, POSITION],
       }
     );
     expect(totals.get(OWNER_POSITION)).toMatchObject({
@@ -2226,6 +2226,24 @@ describe("Earn queued withdrawal repository", () => {
       finalizedWithdrawals: "9.8",
       finalizedWithdrawalCount: 1,
       unvaluedWithdrawalCount: 0,
+      openWithdrawalRequestCount: 0,
+    });
+    expect(totals.get(POSITION)).toMatchObject({
+      finalizedWithdrawals: "9.9",
+      finalizedWithdrawalCount: 1,
+      unvaluedWithdrawalCount: 0,
+      openWithdrawalRequestCount: 0,
+    });
+  });
+
+  it("counts an open custody request against its position's earnings", async () => {
+    await createRequest();
+    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
+      { organizationId: ORG, environment: "sandbox", positionIds: [POSITION] }
+    );
+    expect(totals.get(POSITION)).toMatchObject({
+      finalizedWithdrawals: "0",
+      openWithdrawalRequestCount: 1,
     });
   });
 
@@ -2254,12 +2272,7 @@ describe("Earn queued withdrawal repository", () => {
     expect(await fulfill(first.request.id, "9.9")).toBeNull();
     expect(await fulfill(second.request.id, "9.8")).toBeNull();
     const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
-      {
-        organizationId: ORG,
-        projectId: PROJECT,
-        environment: "sandbox",
-        ownerAddress: OWNER_ADDRESS,
-      }
+      { organizationId: ORG, environment: "sandbox", positionIds: [OWNER_POSITION] }
     );
     expect(totals.get(OWNER_POSITION)).toMatchObject({
       finalizedWithdrawals: "19.7",
