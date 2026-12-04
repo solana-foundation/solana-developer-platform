@@ -1,5 +1,6 @@
 import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
+import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
 import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
 import type {
@@ -40,6 +41,14 @@ import {
 import { createFireblocksVaultWallet } from "./provisioning";
 import { fireblocksProposal, fireblocksTransfer } from "./status";
 
+const VAULT_ACCOUNT_ID = /^\d{1,100}$/;
+
+/** The vault account a proposal acts from. The asset it moves is bound beside it, not in it. */
+const fireblocksAccountSchema = z.strictObject({
+  vaultAccountId: z.string().regex(VAULT_ACCOUNT_ID),
+});
+type FireblocksAccount = z.infer<typeof fireblocksAccountSchema>;
+
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -52,6 +61,17 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export const fireblocksProvider = {
   id: "fireblocks",
   walletIdPrefix: "fb_",
+  account: {
+    schema: fireblocksAccountSchema,
+    fromWallet(walletId): FireblocksAccount | null {
+      const vaultAccountId = walletId.startsWith("fb_") ? walletId.slice("fb_".length) : null;
+      return vaultAccountId !== null && VAULT_ACCOUNT_ID.test(vaultAccountId)
+        ? { vaultAccountId }
+        : null;
+    },
+    matches: (bound: FireblocksAccount, live: FireblocksAccount): boolean =>
+      bound.vaultAccountId === live.vaultAccountId,
+  },
   async getWallet(send, walletId): Promise<{ address: Address }> {
     const answer = parseAnswer(
       fireblocksVaultAddressesAnswerSchema,
