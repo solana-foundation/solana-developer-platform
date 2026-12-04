@@ -27,10 +27,7 @@ import {
   useTransition,
 } from "react";
 import { toast } from "sonner";
-import {
-  createCustodySetupWalletAction,
-  initializeCustodySetupAction,
-} from "@/app/(session)/dashboard/[projectId]/wallets/actions";
+import { createCustodySetupWalletAction } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import type { CustodyConnectionListItem } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connections.data";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import {
@@ -43,6 +40,10 @@ import {
   resolveCustodyProviderAvailability,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-display-status";
 import { ByokCredentialForm } from "@/app/(session)/dashboard/[projectId]/wallets/setup/privy-credential-form";
+import {
+  type ManagedWalletHeld,
+  useManagedWalletHeld,
+} from "@/app/(session)/dashboard/[projectId]/wallets/setup/use-managed-wallet-held";
 import { useWalletInventoryRefresh } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-inventory-refresh";
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
 import {
@@ -913,11 +914,6 @@ interface AccountOptions {
   accountProvider: ByokCustodyProvider | null;
   /** The provider's connections the list names: every one but a deactivated one. */
   connections: CustodyConnectionListItem[];
-  /**
-   * The Managed account takes wallets through the create action: SDP provides the provider as
-   * Managed custody, so there is no setup step.
-   */
-  managedAccountOpen: boolean;
   offersManaged: boolean;
   /** The question lists its answers: more than one can be picked, or a connection needs care. */
   listsAccounts: boolean;
@@ -928,7 +924,6 @@ interface AccountOptions {
 const NO_ACCOUNT_OPTIONS: AccountOptions = {
   accountProvider: null,
   connections: [],
-  managedAccountOpen: false,
   offersManaged: false,
   listsAccounts: false,
   account: null,
@@ -994,7 +989,6 @@ function resolveAccountOptions(input: {
   return {
     accountProvider,
     connections,
-    managedAccountOpen: offersManaged,
     offersManaged,
     listsAccounts:
       selectable.length > 1 ||
@@ -1018,6 +1012,15 @@ function setupHint(input: {
   }
   if (model.awaitingAccountChoice) {
     return t("DashboardCustody.walletSetupModeRequired", { provider: providerLabel });
+  }
+  if (model.options.account?.kind === "managed") {
+    const held = model.managedWalletHeld;
+    if (held.status === "failed") {
+      return t("DashboardCustody.requestFailed");
+    }
+    if (held.status === "read" && held.held) {
+      return t("DashboardCustody.walletSetupProviderAlreadySetUp");
+    }
   }
   if (!(model.isByokDetails || model.canProvisionWallet)) {
     return t("DashboardCustody.connectedProviderDescription", { provider: providerLabel });
@@ -1082,25 +1085,22 @@ function useEnterSubmitsForm() {
 }
 
 /**
- * Submits the details form: checks it, runs the create or initialize action, and on success
+ * Submits the details form: checks it, runs the create action, and on success
  * marks the quick-start step and hands the new wallet to `onCreated`. `onSend` hears the moment
  * a request goes out; a refusal lands in `setErrorMessage`.
  */
 function useCreateWallet({
   canSubmit,
-  formAction,
   onCreated,
   onSend,
   setErrorMessage,
 }: {
   canSubmit: boolean;
-  formAction: typeof createCustodySetupWalletAction | typeof initializeCustodySetupAction;
   onCreated: (walletId: string) => void;
   onSend: () => void;
   setErrorMessage: (message: string | null) => void;
 }) {
   const t = useTranslations();
-  const router = useRouter();
   const refreshWalletInventory = useWalletInventoryRefresh();
   const { selectedProjectId } = useDashboardWorkspace();
   const [isPending, startTransition] = useTransition();
@@ -1120,7 +1120,6 @@ function useCreateWallet({
     // lost answer in one project is never settled by the same form in another.
     const input = JSON.stringify([
       selectedProjectId,
-      formAction === initializeCustodySetupAction,
       [...formData.entries()].map(([k, v]) => [k, String(v)]),
     ]);
     const key = setupKey.keyFor(input);
@@ -1129,9 +1128,9 @@ function useCreateWallet({
 
     startTransition(async () => {
       try {
-        let result: Awaited<ReturnType<typeof formAction>>;
+        let result: Awaited<ReturnType<typeof createCustodySetupWalletAction>>;
         try {
-          result = await formAction(formData);
+          result = await createCustodySetupWalletAction(formData);
         } catch {
           // No answer: the call may have reached the server. The key stays and the form stays,
           // so Create wallet again resends the same request under the same key.
@@ -1149,10 +1148,6 @@ function useCreateWallet({
             // wallet, so the inventory is refreshed before the user retries.
             refreshWalletInventory();
             setErrorMessage(result.message);
-            return;
-          case "provider_already_set_up":
-            setErrorMessage(t("DashboardCustody.walletSetupProviderAlreadySetUp"));
-            router.refresh();
             return;
           case "success":
             break;
@@ -1185,8 +1180,8 @@ interface WalletSetupModel {
   byokSetupProvider: ByokCustodyProvider | null;
   canProvisionWallet: boolean;
   /**
-   * The wallet goes into an account the project already has, a connection or the Managed
-   * config: the create action runs and the purpose is a choice. A first wallet's is fixed.
+   * The wallet goes into an account the project already has, a connection or SDP's Managed
+   * account: the create action runs and the purpose is a choice. A BYOK setup's is fixed.
    */
   createsInExistingAccount: boolean;
   /** The provider the details form submits for; `null` while BYOK or the account is open. */
@@ -1195,9 +1190,22 @@ interface WalletSetupModel {
   fixedPurpose: WalletPurposeOption | null;
   isByokDetails: boolean;
   labelMissing: boolean;
+  /** Read only for a one-wallet Managed provider; anything else is `not_read`. */
+  managedWalletHeld: ManagedWalletHeld;
   providerEntry: CustodyProviderCatalogEntry | null;
   purposes: readonly WalletPurposeOption[];
   showLabelField: boolean;
+}
+
+/** The selected provider when it is offered as Managed and takes one wallet per project. */
+function oneWalletManagedProvider(
+  availability: CustodyProviderAvailability[],
+  selectedProvider: KnownCustodyProvider | null
+): KnownCustodyProvider | null {
+  const selected = availability.find((provider) => provider.entry.id === selectedProvider);
+  return selected?.modes.includes("managed") && !selected.entry.supportsAdditionalWallets
+    ? selected.entry.id
+    : null;
 }
 
 /**
@@ -1209,6 +1217,7 @@ function resolveWalletSetupModel(input: {
   chosenAccount: AccountChoice | null;
   connections: CustodyConnectionListItem[];
   flags: WalletPurposeFlags;
+  managedWalletHeld: ManagedWalletHeld;
   selectedProvider: KnownCustodyProvider | null;
   walletLabel: string;
 }): WalletSetupModel {
@@ -1222,16 +1231,19 @@ function resolveWalletSetupModel(input: {
   const providerEntry = selectedAvailability === null ? null : selectedAvailability.entry;
   const { account } = options;
   const createsInExistingAccount =
-    account !== null &&
-    (account.kind === "connection" || (account.kind === "managed" && options.managedAccountOpen));
-  const setsUpManaged = account?.kind === "managed" && !options.managedAccountOpen;
+    account !== null && (account.kind === "connection" || account.kind === "managed");
   const byokSetupProvider = account?.kind === "own" ? options.accountProvider : null;
   // Fireblocks names no wallet at setup: its vault accounts arrive with their own names.
   const showLabelField = byokSetupProvider !== "fireblocks";
   const awaitingAccountChoice = providerEntry !== null && account === null;
+  // A one-wallet Managed provider takes its wallet while the project holds none of it.
   const canProvisionWallet =
     providerEntry !== null &&
-    (createsInExistingAccount ? providerEntry.supportsAdditionalWallets : setsUpManaged);
+    createsInExistingAccount &&
+    (providerEntry.supportsAdditionalWallets ||
+      (account?.kind === "managed" &&
+        input.managedWalletHeld.status === "read" &&
+        !input.managedWalletHeld.held));
   return {
     options,
     awaitingAccountChoice,
@@ -1240,9 +1252,10 @@ function resolveWalletSetupModel(input: {
     createsInExistingAccount,
     // The details form waits for a provider and its account; BYOK has its own form.
     detailsProvider: byokSetupProvider === null && !awaitingAccountChoice ? providerEntry : null,
-    fixedPurpose: setsUpManaged || byokSetupProvider !== null ? TRANSFER_PURPOSE : null,
+    fixedPurpose: byokSetupProvider !== null ? TRANSFER_PURPOSE : null,
     isByokDetails: byokSetupProvider !== null,
     labelMissing: showLabelField && input.walletLabel.trim().length === 0,
+    managedWalletHeld: input.managedWalletHeld,
     providerEntry,
     purposes: WALLET_PURPOSES.filter((purpose) =>
       isWalletPurposeOffered(purpose.value, input.flags)
@@ -1651,20 +1664,21 @@ export function WalletSetupFlow({
     },
     [markRequestSent]
   );
+  const managedWalletHeld = useManagedWalletHeld(
+    oneWalletManagedProvider(availability, selectedProvider)
+  );
   const model = resolveWalletSetupModel({
     availability,
     chosenAccount,
     connections,
     flags,
+    managedWalletHeld,
     selectedProvider,
     walletLabel,
   });
 
   const { createWallet, isPending } = useCreateWallet({
     canSubmit: model.canProvisionWallet,
-    formAction: model.createsInExistingAccount
-      ? createCustodySetupWalletAction
-      : initializeCustodySetupAction,
     onCreated: (walletId) => {
       toast.success(t("DashboardCustody.walletCreatedToast", { label: walletLabel.trim() }));
       router.push(href(`/dashboard/wallets/${encodeURIComponent(walletId)}`));

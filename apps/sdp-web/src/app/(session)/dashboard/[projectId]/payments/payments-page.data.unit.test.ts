@@ -158,7 +158,6 @@ const twoWallets: FetchResult<PaymentsDashboardWallet[]> = {
       publicKey: "address-fast",
       label: null,
       provider: "privy",
-      custodyConfigId: "config",
       isRuntimeExecutionAllowed: true,
     },
     {
@@ -167,7 +166,6 @@ const twoWallets: FetchResult<PaymentsDashboardWallet[]> = {
       publicKey: "address-slow",
       label: null,
       provider: "privy",
-      custodyConfigId: "config",
       isRuntimeExecutionAllowed: true,
     },
   ],

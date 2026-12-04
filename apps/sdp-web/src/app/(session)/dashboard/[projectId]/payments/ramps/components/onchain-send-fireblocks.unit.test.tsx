@@ -39,7 +39,6 @@ const managedWallet: PaymentsDashboardWallet = {
   publicKey: "11111111111111111111111111111111",
   label: "Managed",
   provider: "fireblocks",
-  custodyConfigId: "cc_test",
   isRuntimeExecutionAllowed: true,
   balances: [{ token: "SOL", mint: SOL_MINT, amount: "1000000000", uiAmount: "1", decimals: 9 }],
 };
@@ -48,14 +47,12 @@ const wallets: PaymentsDashboardWallet[] = [
   {
     ...managedWallet,
     id: "wallet_byok",
-    custodyConfigId: undefined,
     custodyConnectionId: "cconn_fireblocks",
   },
   {
     ...managedWallet,
     id: "wallet_privy",
     provider: "privy",
-    custodyConfigId: undefined,
     custodyConnectionId: "cconn_privy",
   },
 ];
