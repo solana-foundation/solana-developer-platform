@@ -198,16 +198,13 @@ describe("custody wallets across an organization's projects", () => {
   });
 
   it.each(OWNER_WALLETS)(
-    "hides another project's $owner wallet from public-key and wallet reads",
+    "hides another project's $owner wallet from wallet detail",
     async ({ walletId }) => {
-      for (const path of [
-        `/v1/wallets/public-key?walletId=${walletId}`,
-        `/v1/wallets/${walletId}?includeBalance=false`,
-      ]) {
-        const response = await requestAsRequester(path, { method: "GET" });
-        expect(response.status).toBe(404);
-        expect(await response.json()).toEqual(errorBody("NOT_FOUND", "Wallet not found"));
-      }
+      const response = await requestAsRequester(`/v1/wallets/${walletId}?includeBalance=false`, {
+        method: "GET",
+      });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual(errorBody("NOT_FOUND", "Wallet not found"));
     }
   );
 

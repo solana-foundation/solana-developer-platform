@@ -1,23 +1,15 @@
 import { hashString } from "@sdp/payments/hash";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
-import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
-
-vi.mock("@sdp/types/release-channels", async (importOriginal) => {
-  const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
-  return mockCustodyReleaseChannels(
-    await importOriginal<typeof import("@sdp/types/release-channels")>()
-  );
-});
 
 const ORGANIZATION_ID = "org_custody_config_connection_compat";
 const PROJECT_ID = "prj_custody_config_connection_compat";
@@ -57,7 +49,6 @@ describe("a Managed wallet beside a BYOK Connection", () => {
   beforeEach(async () => {
     await seedTestDatabase(env);
     await seedScope();
-    custodyReleaseChannel.outOfChannelMode = null;
     env.PRIVY_APP_ID = undefined;
     env.PRIVY_APP_SECRET = undefined;
     env.PARA_API_KEY = "para_config_connection_compat";
@@ -83,40 +74,6 @@ describe("a Managed wallet beside a BYOK Connection", () => {
     const unavailable = await request(`/v1/wallets/${CONNECTION_WALLET_ID}?includeBalance=false`);
     expect(unavailable.status).toBe(200);
     expect(await unavailable.json()).toEqual(connectionWalletBody(false));
-  });
-
-  it("answers the named Connection wallet's public key and refuses a request that names none", async () => {
-    const connectionPublicKey = await request(
-      `/v1/wallets/public-key?walletId=${CONNECTION_WALLET_ID}`
-    );
-    expect(connectionPublicKey.status).toBe(200);
-    expect(await connectionPublicKey.json()).toEqual({
-      data: { publicKey: CONNECTION_PUBLIC_KEY },
-      meta: { requestId: expect.any(String), timestamp: expect.any(String) },
-    });
-
-    const unnamed = await request("/v1/wallets/public-key");
-    expect(unnamed.status).toBe(400);
-    expect(await unnamed.json()).toEqual({
-      error: { code: "BAD_REQUEST", message: "walletId is required" },
-      meta: { requestId: expect.any(String) },
-    });
-  });
-
-  it("refuses an out-of-channel Connection wallet's public key", async () => {
-    custodyReleaseChannel.outOfChannelMode = "byok";
-
-    const publicKey = await request(`/v1/wallets/public-key?walletId=${CONNECTION_WALLET_ID}`);
-    expect(publicKey.status).toBe(403);
-    expect(await publicKey.json()).toEqual({
-      error: {
-        code: "FORBIDDEN",
-        message:
-          "The privy custody provider is not available in this release channel for byok custody.",
-        details: { reason: "custody_provider_not_in_release_channel" },
-      },
-      meta: { requestId: expect.any(String) },
-    });
   });
 });
 

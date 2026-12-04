@@ -1,7 +1,6 @@
 import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { createSigningService } from "@/services/custody/signing.service";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -90,7 +89,6 @@ describe("CustodyConfigStore project scope", () => {
     await seedPrivyWallet();
     const rowsBefore = await readCustodyRows();
     const store = new CustodyConfigStore(getDb(env));
-    const signingService = createSigningService(env);
 
     await expect(
       store.findActiveWalletByIdentifier(ORGANIZATION_ID, PROJECT_ID, PROVIDER_WALLET_ID)
@@ -98,9 +96,6 @@ describe("CustodyConfigStore project scope", () => {
     await expect(
       store.findActiveWalletByPublicKey(ORGANIZATION_ID, PROJECT_ID, PUBLIC_KEY)
     ).resolves.toEqual(expectedWalletLookup());
-    await expect(
-      signingService.getPublicKey(ORGANIZATION_ID, OTHER_PROJECT_ID, PROVIDER_WALLET_ID)
-    ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
     await expect(
       store.findUniqueActiveWalletByIdentifier(
         ORGANIZATION_ID,
@@ -147,17 +142,6 @@ describe("CustodyConfigStore Managed wallet writes", () => {
     await getDb(env).execute("UPDATE dvp_trades SET status = 'settled'");
     await store.deactivateWallet(PRIVY_SCOPE, PROVIDER_WALLET_ID);
     expect(await walletStatusRow()).toEqual({ status: "inactive" });
-  });
-
-  it("answers an internal error for a Managed wallet whose provider SDP no longer knows", async () => {
-    await seedPrivyWallet();
-    await getDb(env).execute("UPDATE custody_wallets SET provider = 'retired' WHERE id = ?", [
-      CUSTODY_WALLET_ID,
-    ]);
-
-    await expect(
-      createSigningService(env).getPublicKey(ORGANIZATION_ID, PROJECT_ID, PROVIDER_WALLET_ID)
-    ).rejects.toMatchObject({ code: "INTERNAL_ERROR", statusCode: 500 });
   });
 });
 
