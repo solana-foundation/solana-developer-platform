@@ -31,7 +31,11 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
-import { type EarnSettledPrincipal, readSettledPrincipals } from "./position-ledger";
+import {
+  type EarnSettledPrincipal,
+  readSettledPrincipals,
+  settledPrincipalOf,
+} from "./position-ledger";
 import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
@@ -77,7 +81,7 @@ async function readPositionPrincipal(
 ): Promise<EarnSettledPrincipal | null> {
   const scope = { organizationId: row.organization_id, environment: row.environment };
   const principals = await readSettledPrincipals(repository, scope, [row], liveReadStartedAt);
-  return principals.get(row.id) ?? null;
+  return settledPrincipalOf(principals, row.id);
 }
 
 /** Read one authorized holding without scanning its owner's other positions. */

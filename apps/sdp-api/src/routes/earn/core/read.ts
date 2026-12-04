@@ -73,6 +73,7 @@ import {
   combineSettledPrincipals,
   type EarnSettledPrincipal,
   readSettledPrincipals,
+  settledPrincipalOf,
 } from "./position-ledger";
 import {
   earnDashboardDiscoveryQuerySchema,
@@ -235,8 +236,7 @@ function positionSummary(
       holding.tokenMint,
       holding.shareMint,
     ]);
-    // A holding the ledger read left out has unknown history.
-    const principal = principals.get(holding.id) ?? null;
+    const principal = settledPrincipalOf(principals, holding.id);
     const existing = unique.get(identity);
     if (!existing) {
       unique.set(identity, { holding, claims: [principal] });
@@ -252,12 +252,10 @@ function positionSummary(
   // One holding without acquisition history leaves every total's cost basis
   // and earnings unknown, so no total reads as complete.
   const scopePrincipals = new Map(
-    unknownCostBasisPositionCount > 0
-      ? []
-      : [...unique.values()].map((entry) => [
-          entry.holding.id,
-          combineSettledPrincipals(entry.claims),
-        ])
+    [...unique.values()].map((entry) => [
+      entry.holding.id,
+      unknownCostBasisPositionCount > 0 ? null : combineSettledPrincipals(entry.claims),
+    ])
   );
   const summary = summarizeEarnPositions(
     scope,
@@ -473,7 +471,7 @@ async function loadEarnPositions(
       discovered: discoveredIds.has(row.id),
       feeSponsored,
       strategyIds,
-      principal: principals.get(row.id) ?? null,
+      principal: settledPrincipalOf(principals, row.id),
     });
   });
   const last = visible.at(-1);

@@ -9,6 +9,7 @@ import type {
   EarnPositionRow,
   WalletMovementTotals,
 } from "@/db/repositories/earn-movements.repository";
+import { internalError } from "@/lib/errors";
 
 /**
  * How long before a live read began a ledger change still withholds
@@ -102,25 +103,40 @@ export function earnedFigures(
 }
 
 /**
- * One ledger read for the tracked holdings a read returns. Call it after
- * their live read, with the time that read began: SDP records a movement
- * before broadcasting it, so every movement the live value reflects already
- * has a row and is either counted or still settling, and one that settled
- * near the read withholds `earned`. Holdings with unknown acquisition
- * history, discovered ones included, are left out, so every position surface
- * reads them as unknown from this one decision.
+ * One ledger read for the holdings a read returns, with an entry for each.
+ * Call it after their live read, with the time that read began: SDP records
+ * a movement before broadcasting it, so every movement the live value
+ * reflects already has a row and is either counted or still settling, and
+ * one that settled near the read withholds `earned`. Holdings with unknown
+ * acquisition history, discovered ones included, skip the query and map to
+ * null, so every position surface reads them as unknown from this decision.
  */
 export async function readSettledPrincipals(
   repository: Pick<EarnMovementsRepository, "aggregateWalletMovements">,
   scope: { organizationId: string; environment: SdpEnvironment },
   rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known">[],
   liveReadStartedAt: number
-): Promise<Map<string, EarnSettledPrincipal | null>> {
+): Promise<ReadonlyMap<string, EarnSettledPrincipal | null>> {
   const tracked = rows.filter((row) => row.cost_basis_known !== false);
   const totals = await repository.aggregateWalletMovements({
     ...scope,
     positionIds: [...new Set(tracked.map((row) => row.id))],
     changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
   });
-  return new Map(tracked.map((row) => [row.id, settledPrincipal(totals.get(row.id))]));
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      row.cost_basis_known === false ? null : settledPrincipal(totals.get(row.id)),
+    ])
+  );
+}
+
+/** One holding's entry from a principals map; a holding without one is a caller bug. */
+export function settledPrincipalOf(
+  principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
+  positionId: string
+): EarnSettledPrincipal | null {
+  const principal = principals.get(positionId);
+  if (principal === undefined) throw internalError("Earn position is missing its ledger read");
+  return principal;
 }

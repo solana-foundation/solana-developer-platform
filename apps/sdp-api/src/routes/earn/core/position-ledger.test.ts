@@ -5,6 +5,7 @@ import {
   earnedFigures,
   readSettledPrincipals,
   settledPrincipal,
+  settledPrincipalOf,
 } from "./position-ledger";
 
 const settled: WalletMovementTotals = {
@@ -92,7 +93,13 @@ describe("Earn position ledger", () => {
       new Map([
         ["tracked", principal("4", "1.5", false)],
         ["unread", null],
+        ["imported", null],
+        ["discovered", null],
       ])
+    );
+    expect(settledPrincipalOf(principals, "imported")).toBeNull();
+    expect(() => settledPrincipalOf(principals, "never-read")).toThrow(
+      "Earn position is missing its ledger read"
     );
   });
 });

@@ -8,6 +8,7 @@ import {
   combineSettledPrincipals,
   type EarnSettledPrincipal,
   earnedFigures,
+  settledPrincipalOf,
 } from "./core/position-ledger";
 import type { VaultPositionCursor } from "./handlers/vault-position-cursor";
 import {
@@ -118,8 +119,8 @@ interface MutableStrategyTotal {
 
 /**
  * Exact live totals with explicit disclosure of owner addresses and positions.
- * `principals` holds each holding's settled principal by ID; a holding missing
- * from it is unknown, so its totals report no `costBasis` or `earned`.
+ * `principals` holds every holding's settled principal by ID, null when
+ * unknown, so its totals report no `costBasis` or `earned`.
  */
 export function summarizeEarnPositions(
   holdings: readonly EarnPositionHolding[],
@@ -163,7 +164,7 @@ export function summarizeEarnPositions(
     strategy.owners.add(holding.ownerAddress);
     strategy.positions?.push(toWalletPositionWire(holding, hydrated));
     strategy.positionCount += 1;
-    const principal = principals.get(holding.id) ?? null;
+    const principal = settledPrincipalOf(principals, holding.id);
     addToTokenTotal(strategy.tokens, holding, value, principal);
     addToTokenTotal(tokens, holding, value, principal);
   }
