@@ -26,28 +26,21 @@ const initializeFireblocksSchema = z.strictObject({
 
 const initializePrivySchema = z.strictObject({
   provider: z.literal("privy"),
-  requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().max(100).optional(),
 });
 
 const initializeCoinbaseCdpSchema = z.strictObject({
   provider: z.literal("coinbase_cdp"),
-  accountPolicy: z
-    .string()
-    .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/)
-    .optional(),
   walletLabel: z.string().max(100).optional(),
 });
 
 const initializeParaSchema = z.strictObject({
   provider: z.literal("para"),
-  requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().max(100).optional(),
 });
 
 const initializeTurnkeySchema = z.strictObject({
   provider: z.literal("turnkey"),
-  requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().max(100).optional(),
 });
 

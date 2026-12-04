@@ -29,6 +29,7 @@ import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/signers";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
 import { AppError } from "@/lib/errors";
+import { deriveProviderRequestId } from "@/lib/idempotency";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
@@ -50,6 +51,7 @@ import {
   type FireblocksProviderConfig,
   type IbmHavenProviderConfig,
   type LocalProviderConfig,
+  managedFireblocksCredential,
   type ParaProviderConfig,
   type PrivyProviderConfig,
   parseConfigRecord,
@@ -120,9 +122,7 @@ export interface InitLocalSigningOptions {
  * Options for initializing org signing with Fireblocks provider.
  */
 export interface InitFireblocksSigningOptions {
-  apiKey: string;
-  apiSecretPem: string;
-  vaultAccountId: string;
+  orgSlug: string;
   walletLabel?: string;
 }
 
@@ -130,7 +130,6 @@ export interface InitFireblocksSigningOptions {
  * Options for initializing org signing with Privy provider.
  */
 export interface InitPrivySigningOptions {
-  requestDelayMs?: number;
   walletLabel?: string;
 }
 
@@ -138,7 +137,6 @@ export interface InitPrivySigningOptions {
  * Options for initializing org signing with Coinbase CDP provider.
  */
 export interface InitCoinbaseCdpSigningOptions {
-  accountPolicy?: string;
   walletLabel?: string;
 }
 
@@ -146,7 +144,6 @@ export interface InitCoinbaseCdpSigningOptions {
  * Options for initializing org signing with Para provider.
  */
 export interface InitParaSigningOptions {
-  requestDelayMs?: number;
   walletLabel?: string;
 }
 
@@ -154,7 +151,6 @@ export interface InitParaSigningOptions {
  * Options for initializing org signing with Turnkey provider.
  */
 export interface InitTurnkeySigningOptions {
-  requestDelayMs?: number;
   walletLabel?: string;
 }
 
@@ -478,23 +474,24 @@ export class SigningService {
       );
     }
 
-    // Encrypt the API secret for storage
-    const cipher = this.getCustodyCipher();
-    const encryptedSecret = await cipher.encrypt(orgId, options.apiSecretPem);
+    // Provisioned after the check above, under a key that is one per project: a retry after a
+    // crash, or a setup racing this one, gets the same vault back instead of a second one.
+    const credential = managedFireblocksCredential(this.env);
+    const { vaultAccountId } = await custodyProvisioning.provisionFireblocksVaultAccount(this.env, {
+      orgId,
+      orgSlug: options.orgSlug,
+      idempotencyKey: deriveProviderRequestId(
+        ["managed_fireblocks_setup", orgId, projectId],
+        "primary_vault"
+      ),
+      apiKey: credential.apiKey,
+      apiSecretPem: credential.apiSecretPem,
+    });
 
-    // Create config with Fireblocks credentials
-    const configJson: FireblocksProviderConfig = {
-      provider: "fireblocks",
-      apiKey: options.apiKey,
-      apiSecretEncrypted: encryptedSecret,
-      vaultAccountId: options.vaultAccountId,
-    };
+    const configJson: FireblocksProviderConfig = { provider: "fireblocks" };
 
-    const publicKey = await readFireblocksVaultAddress(
-      { apiKey: options.apiKey, apiSecretPem: options.apiSecretPem },
-      options.vaultAccountId
-    );
-    const walletId = normalizeFireblocksWalletId(options.vaultAccountId);
+    const publicKey = await readFireblocksVaultAddress(credential, vaultAccountId);
+    const walletId = normalizeFireblocksWalletId(vaultAccountId);
 
     return this.persistInitializedProvider({
       orgId,
@@ -539,11 +536,7 @@ export class SigningService {
       );
     }
 
-    const configJson: PrivyProviderConfig = {
-      provider: "privy",
-      requestDelayMs: options.requestDelayMs,
-      privyAppId: appId,
-    };
+    const configJson: PrivyProviderConfig = { provider: "privy" };
 
     const reusable = await this.findReusableProviderWallet(orgId, projectId, "privy");
     if (reusable) {
@@ -595,10 +588,7 @@ export class SigningService {
     const reusable = await this.findReusableProviderWallet(orgId, projectId, "coinbase_cdp");
 
     if (reusable) {
-      const configJson: CoinbaseCdpProviderConfig = {
-        provider: "coinbase_cdp",
-        accountPolicy: options.accountPolicy,
-      };
+      const configJson: CoinbaseCdpProviderConfig = { provider: "coinbase_cdp" };
 
       return this.persistReusedProvider(orgId, projectId, configJson, reusable);
     }
@@ -609,17 +599,13 @@ export class SigningService {
     const provisioned = await custodyProvisioning.provisionCoinbaseCdpAccount(this.env, {
       orgId,
       projectId,
-      accountPolicy: options.accountPolicy,
       reuseExisting: true,
     });
 
     const publicKey = provisioned.address as Address;
     const walletId = normalizeCoinbaseCdpWalletId(provisioned.address);
 
-    const configJson: CoinbaseCdpProviderConfig = {
-      provider: "coinbase_cdp",
-      accountPolicy: options.accountPolicy,
-    };
+    const configJson: CoinbaseCdpProviderConfig = { provider: "coinbase_cdp" };
 
     return this.persistInitializedProvider({
       orgId,
@@ -660,10 +646,7 @@ export class SigningService {
     const reusable = await this.findReusableProviderWallet(orgId, projectId, "para");
 
     if (reusable) {
-      const configJson: ParaProviderConfig = {
-        provider: "para",
-        requestDelayMs: options.requestDelayMs,
-      };
+      const configJson: ParaProviderConfig = { provider: "para" };
 
       return this.persistReusedProvider(orgId, projectId, configJson, reusable);
     }
@@ -677,13 +660,7 @@ export class SigningService {
     const publicKey = provisioned.address as Address;
     const walletId = normalizeParaWalletId(provisioned.walletId);
 
-    const configJson: ParaProviderConfig = {
-      provider: "para",
-      requestDelayMs: options.requestDelayMs,
-      walletId: provisioned.walletId,
-      userIdentifier: provisioned.userIdentifier,
-      userIdentifierType: provisioned.userIdentifierType,
-    };
+    const configJson: ParaProviderConfig = { provider: "para" };
 
     return this.persistInitializedProvider({
       orgId,
@@ -728,11 +705,7 @@ export class SigningService {
     const reusable = await this.findReusableProviderWallet(orgId, projectId, "turnkey");
 
     if (reusable) {
-      const configJson: TurnkeyProviderConfig = {
-        provider: "turnkey",
-        organizationId: this.env.TURNKEY_ORGANIZATION_ID,
-        requestDelayMs: options.requestDelayMs,
-      };
+      const configJson: TurnkeyProviderConfig = { provider: "turnkey" };
 
       return this.persistReusedProvider(orgId, projectId, configJson, reusable);
     }
@@ -745,11 +718,7 @@ export class SigningService {
     const publicKey = provisioned.address as Address;
     const walletId = normalizeTurnkeyWalletId(provisioned.privateKeyId);
 
-    const configJson: TurnkeyProviderConfig = {
-      provider: "turnkey",
-      organizationId: this.env.TURNKEY_ORGANIZATION_ID,
-      requestDelayMs: options.requestDelayMs,
-    };
+    const configJson: TurnkeyProviderConfig = { provider: "turnkey" };
 
     return this.persistInitializedProvider({
       orgId,
@@ -795,11 +764,7 @@ export class SigningService {
     const walletId = normalizeDfnsWalletId(wallet.id);
     const publicKey = wallet.address as Address;
 
-    const configJson: DfnsProviderConfig = {
-      provider: "dfns",
-      walletId: wallet.id,
-      signingKeyId: wallet.signingKey?.id,
-    };
+    const configJson: DfnsProviderConfig = { provider: "dfns" };
 
     return this.persistInitializedProvider({
       orgId,
@@ -846,11 +811,7 @@ export class SigningService {
     const walletId = normalizeIbmHavenWalletId(wallet.id);
     const publicKey = wallet.address as Address;
 
-    const configJson: IbmHavenProviderConfig = {
-      provider: "ibm_haven",
-      walletId: wallet.id,
-      signingKeyId: wallet.signingKey?.id,
-    };
+    const configJson: IbmHavenProviderConfig = { provider: "ibm_haven" };
 
     return this.persistInitializedProvider({
       orgId,
@@ -894,10 +855,7 @@ export class SigningService {
 
     const reusable = await this.findReusableProviderWallet(orgId, projectId, "utila");
     if (reusable) {
-      const configJson: UtilaProviderConfig = {
-        provider: "utila",
-        vaultId: this.env.UTILA_VAULT_ID,
-      };
+      const configJson: UtilaProviderConfig = { provider: "utila" };
 
       return this.persistReusedProvider(orgId, projectId, configJson, reusable);
     }
@@ -908,10 +866,7 @@ export class SigningService {
 
     const walletId = normalizeUtilaWalletId(provisioned.walletId);
     const publicKey = provisioned.address as Address;
-    const configJson: UtilaProviderConfig = {
-      provider: "utila",
-      vaultId: provisioned.vaultId,
-    };
+    const configJson: UtilaProviderConfig = { provider: "utila" };
 
     return this.persistInitializedProvider({
       orgId,
@@ -976,7 +931,6 @@ export class SigningService {
         requestId: params.idempotency?.requestId,
       },
       parsed,
-      cipher: this.getCustodyCipher(),
     });
 
     let wallet: CustodyConfigWallet;

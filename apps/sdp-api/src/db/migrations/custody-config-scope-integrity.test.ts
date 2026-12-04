@@ -273,7 +273,7 @@ describe("custody Config scoped upsert concurrency", () => {
       orgId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "privy",
-      configJson: { provider: "privy", privyAppId: "app_test" },
+      configJson: { provider: "privy" },
       wallet: {
         walletId: "wallet_atomic",
         publicKey: "public_atomic",
@@ -297,30 +297,40 @@ describe("custody Config scoped upsert concurrency", () => {
     expect(wallet).toEqual({ status: "active" });
   });
 
-  it("rolls back the config upsert when the wallet insert fails", async () => {
+  it("records one wallet when two setups save the same provider wallet at once", async () => {
     const store = new CustodyConfigStore(getDb(env), env);
-
-    await insertConfig("cust_scope_rollback", SCOPE, "para");
-    await insertWallet("cwlt_scope_rollback", "cust_scope_rollback", "wallet_rollback");
-
-    await expect(
+    const save = () =>
       store.saveProviderConfig({
         orgId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
-        provider: "para",
-        configJson: { provider: "para" },
+        provider: "fireblocks",
+        configJson: { provider: "fireblocks" },
         wallet: {
-          walletId: "wallet_rollback",
-          publicKey: "public_rollback_dup",
+          walletId: "vault_race",
+          publicKey: "public_race",
+          label: "Race",
           purpose: "transfer",
         },
-      })
-    ).rejects.toThrow(/custody_wallets_custody_config_id_wallet_id_key/);
+      });
 
-    const config = await getDb(env)
-      .prepare("SELECT config_encrypted FROM custody_configs WHERE id = 'cust_scope_rollback'")
-      .first<{ config_encrypted: string }>();
-    expect(config).toEqual({ config_encrypted: "test-config" });
+    const [first, second] = await Promise.all([save(), save()]);
+
+    expect(second.configId).toBe(first.configId);
+    expect(
+      await getDb(env).queryMany(
+        `SELECT wallet_id, public_key, label, purpose, status FROM custody_wallets
+         WHERE custody_config_id = ?`,
+        [first.configId]
+      )
+    ).toEqual([
+      {
+        wallet_id: "vault_race",
+        public_key: "public_race",
+        label: "Race",
+        purpose: "transfer",
+        status: "active",
+      },
+    ]);
   });
 
   it("re-initializes an archived provider with a new config and leaves the archived one unchanged", async () => {
@@ -329,7 +339,7 @@ describe("custody Config scoped upsert concurrency", () => {
       orgId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "privy",
-      configJson: { provider: "privy", privyAppId: "app_reinitialize" },
+      configJson: { provider: "privy" },
     };
     const archived = await store.saveProviderConfig(configInput);
     await getDb(env)

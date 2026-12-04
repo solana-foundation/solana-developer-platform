@@ -219,8 +219,10 @@ export class CustodyConfigStore implements SigningConfigStore {
       if (params.wallet) {
         await tx
           .prepare(
+            // A setup that raced this one under the same provider key already recorded this wallet.
             `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, label, purpose, status, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'active', STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'))`
+             VALUES (?, ?, ?, ?, ?, ?, 'active', STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT (custody_config_id, wallet_id) DO NOTHING`
           )
           .bind(
             `cwlt_${crypto.randomUUID()}`,
@@ -269,18 +271,6 @@ export class CustodyConfigStore implements SigningConfigStore {
         ? "sdp-custody-kms-v2"
         : "sdp-custody-encryption-v1",
     };
-  }
-
-  /**
-   * Deactivate a custody config.
-   */
-  async deactivate(configId: string): Promise<void> {
-    await this.db
-      .prepare(
-        `UPDATE custody_configs SET status = 'inactive', updated_at = datetime('now') WHERE id = ?`
-      )
-      .bind(configId)
-      .run();
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

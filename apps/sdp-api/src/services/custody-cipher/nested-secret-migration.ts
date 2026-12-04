@@ -1,6 +1,6 @@
 import { type CustodyCipher, isV2Ciphertext } from "./cipher-router";
 
-const NESTED_SECRET_FIELDS = ["apiSecretEncrypted", "encryptedPrivateKey"] as const;
+const NESTED_SECRET_FIELDS = ["encryptedPrivateKey"] as const;
 
 export interface NestedSecretMigrationResult {
   changed: boolean;
