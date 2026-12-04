@@ -194,17 +194,12 @@ async function recordCancellationResult(
 async function recoverDue(env: Env, ledger: ProposalLedger, scope: CustodyProposalRecoveryScope) {
   const environment = currentClusterScope().environment;
   const now = new Date().toISOString();
-  const adoption = await Promise.allSettled([
-    (async () => {
-      await ledger.proposals.adoptLegacyTransfers({ environment, now, limit: RECOVERY_PAGE_SIZE });
-    })(),
-  ]);
-  // A malformed legacy row cannot starve already-recorded proposals. Report the
-  // bridge failure after processing them, so the cron still signals failed work.
-  const recovery = await Promise.allSettled([
-    recoverClaimedProposals(env, ledger, { ...scope, environment, now, limit: RECOVERY_PAGE_SIZE }),
-  ]);
-  rethrowFailures([...adoption, ...recovery]);
+  await recoverClaimedProposals(env, ledger, {
+    ...scope,
+    environment,
+    now,
+    limit: RECOVERY_PAGE_SIZE,
+  });
 }
 
 async function recoverClaimedProposals(
