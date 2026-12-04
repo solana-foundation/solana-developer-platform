@@ -13,3 +13,15 @@ export const CUSTODY_PROVIDER_DEFINITIONS = {
   local: localProvider,
   privy: privyProvider,
 } as const satisfies { [Id in CustodyProvider]?: CustodyProviderDefinition & { id: Id } };
+
+/** A provider SDP's own client serves. */
+export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+
+/** A provider reached through its keychain adapter, not SDP's own client. */
+export type KeychainCustodyProvider = Exclude<CustodyProvider, DefinedCustodyProvider>;
+
+export function hasCustodyDefinition(
+  provider: CustodyProvider
+): provider is DefinedCustodyProvider {
+  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+}

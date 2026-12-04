@@ -1,5 +1,6 @@
 import {
   type CustodyClient,
+  type CustodyClientHooks,
   createCustodyClient,
   type ProviderCallRecord,
 } from "@sdp/custody/client";
@@ -8,7 +9,7 @@ import type { WalletRef } from "@sdp/custody/provider";
 import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
+import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import {
   getAbortablePromise,
@@ -17,6 +18,7 @@ import {
   type TransactionPartialSigner,
   type TransactionSigner,
 } from "@solana/kit";
+import { internalError } from "@/lib/errors";
 import {
   logVendorCallFailure,
   logVendorCallSuccess,
@@ -36,12 +38,23 @@ export interface WalletSignerInput {
 /** What a resolved custody provider hands the signer waist: a Kit signer for one wallet. */
 export type WalletSignerFactory = (input: WalletSignerInput) => Promise<TransactionSigner>;
 
-export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+function providerCallDetails(custodyMode: CustodyMode): VendorCallDetails {
+  return {
+    boundary: "adapter_operation",
+    cluster: currentClusterScope().cluster,
+    custody_mode: custodyMode,
+  };
+}
 
-export function hasCustodyDefinition(
-  provider: CustodyProvider
-): provider is DefinedCustodyProvider {
-  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+/** The hooks a wallet create runs with: SDP's create checks run first, so admission is never asked. */
+export function walletCreateHooks(custodyMode: CustodyMode): CustodyClientHooks {
+  const details = providerCallDetails(custodyMode);
+  return {
+    admit: async () => {
+      throw internalError("A wallet create asks for no admission");
+    },
+    onCall: (record) => logProviderCall(record, details),
+  };
 }
 
 export interface CustodyClientSetup {
@@ -58,11 +71,7 @@ export async function custodyClient({
   custodyMode,
   admit,
 }: CustodyClientSetup): Promise<CustodyClient> {
-  const details: VendorCallDetails = {
-    boundary: "adapter_operation",
-    cluster: currentClusterScope().cluster,
-    custody_mode: custodyMode,
-  };
+  const details = providerCallDetails(custodyMode);
   return createCustodyClient(
     CUSTODY_PROVIDER_DEFINITIONS[credential.provider],
     await createCustodySender(credential),

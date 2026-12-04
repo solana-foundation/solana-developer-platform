@@ -1,8 +1,5 @@
-import {
-  normalizeFireblocksWalletId,
-  normalizePrivyWalletId,
-} from "@sdp/custody/provider-wallet-ids";
 import { SigningError } from "@sdp/custody/signing";
+import { type CreatedWallet, createWallet } from "@sdp/custody/wallets";
 import {
   CUSTODY_PROVIDERS,
   type CustodyConnectionCheckStatus,
@@ -46,12 +43,10 @@ import {
 } from "@/services/custody/byok-credential";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { managedSignerFactory } from "@/services/custody/managed-custody";
-import {
-  provisionFireblocksVaultAccount,
-  provisionPrivyWallet,
-} from "@/services/custody/provisioning";
+import { privyWalletExternalId } from "@/services/custody/managed-wallets";
 import {
   type WalletSignerFactory,
+  walletCreateHooks,
   walletSignerFactory,
 } from "@/services/custody/signing/admitted-signer";
 import {
@@ -90,7 +85,7 @@ import {
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
 } from "./admitted-transfer-proposer";
-import { privyWalletExternalId } from "./provider-wallet-lifecycle";
+import { createCustodySender } from "./custody-sender";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
 
@@ -575,33 +570,20 @@ export class CustodyRuntimeTargets {
         creationReason: params.creationReason,
       },
     });
-    let provisioned: { walletId: string; address: string };
+    const requestId = params.idempotency ? params.idempotency.requestId : null;
+    let provisioned: CreatedWallet;
     try {
-      if (authentication.provider === "fireblocks") {
-        provisioned = await provisionFireblocksVaultAccount(this.env, {
-          orgId: target.organizationId,
-          orgSlug: target.projectId,
-          idempotencyKey: params.idempotency?.requestId,
-          apiKey: authentication.apiKey,
-          apiSecretPem: authentication.apiSecretPem,
-        }).then((wallet) => ({
-          walletId: normalizeFireblocksWalletId(wallet.vaultAccountId),
-          address: wallet.publicKey,
-        }));
-      } else {
-        const requestId = params.idempotency?.requestId;
-        provisioned = await provisionPrivyWallet(
-          this.env,
-          requestId
-            ? {
-                credentialRequest: true,
-                externalId: privyWalletExternalId(requestId),
-                idempotencyKey: requestId,
-              }
-            : { credentialRequest: true },
-          { appId: authentication.appId, appSecret: authentication.appSecret }
-        );
-      }
+      provisioned = await createWallet(
+        { provider: authentication.provider, sender: await createCustodySender(authentication) },
+        {
+          organizationId: target.organizationId,
+          projectId: target.projectId,
+          idempotencyKey: requestId,
+          externalId: requestId === null ? null : privyWalletExternalId(requestId),
+          displayName: `sdp-${target.projectId}`,
+        },
+        walletCreateHooks("byok")
+      );
     } catch (error) {
       if (!(error instanceof SigningError) || error.code === "NETWORK_ERROR") {
         // Keep the intent unresolved: the Provider may have created the wallet.
@@ -615,10 +597,7 @@ export class CustodyRuntimeTargets {
       throw providerUnavailable("Custody provider is temporarily unavailable");
     }
 
-    const providerWalletId =
-      target.provider === "privy"
-        ? normalizePrivyWalletId(provisioned.walletId)
-        : provisioned.walletId;
+    const providerWalletId = provisioned.walletId;
     let persisted: CreatedCustodyConnectionWallet;
     try {
       persisted = await this.persistConnectionWallet(target, credential, {
@@ -631,9 +610,7 @@ export class CustodyRuntimeTargets {
       });
     } catch (error) {
       // A failed/ambiguous commit cannot prove the Provider wallet was persisted.
-      if (
-        await isCustodyWalletRequestRecorded(this.db, error, params.idempotency?.requestId ?? null)
-      ) {
+      if (await isCustodyWalletRequestRecorded(this.db, error, requestId)) {
         // Another attempt under this key recorded the same Privy wallet (Privy
         // dedupes on the request id); the route answers from that row. This
         // attempt's intent is resolved, not left open for reconciliation.
@@ -641,7 +618,7 @@ export class CustodyRuntimeTargets {
         // was never persisted.
         const winner = await this.db
           .prepare("SELECT id FROM custody_wallets WHERE idempotency_request_id = ?")
-          .bind(params.idempotency?.requestId ?? null)
+          .bind(requestId)
           .first<{ id: string }>();
         await audit.completeCritical(params.auditContext, intent, {
           resourceId: winner?.id,
