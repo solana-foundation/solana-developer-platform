@@ -33,6 +33,7 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
@@ -609,7 +610,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
     );
     await inSandboxScope(async () => {
-      const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+      const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
       const managedAdapter = vi.fn();
       const signer = await resolver.getTransactionSignerForWalletRecord(
         ORGANIZATION_ID,
@@ -641,7 +642,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     if (wallet === null) throw new Error("Missing connected wallet");
     await inSandboxScope(async () => {
-      const targets = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), testEnv);
       const handle = await targets.getTransactionHandleForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
@@ -713,7 +714,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       .mockResolvedValueOnce(Response.json({ id: "42" }))
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ addresses: [{ address: OTHER_ADDRESS }] }));
-    const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+    const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
     const wallet = await inSandboxScope(() =>
       resolver.createConnectionWallet({
         auditContext,
@@ -1219,11 +1220,14 @@ describe("Fireblocks vault discovery and selection", () => {
               [ADDRESS, connected.connectionId]
             );
           } else {
-            await getDb(env).execute(
-              `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key)
-             VALUES (?, ?, 'fb_8', ?)`,
-              [`cwlt_${crypto.randomUUID()}`, connected.connectionId, OTHER_ADDRESS]
-            );
+            await seedByokCustodyWallet(getDb(env), {
+              organizationId: ORGANIZATION_ID,
+              projectId: PROJECT_ID,
+              provider: "fireblocks",
+              custodyConnectionId: connected.connectionId,
+              walletId: "fb_8",
+              publicKey: OTHER_ADDRESS,
+            });
           }
           return Response.json({ addresses: [{ address: OTHER_ADDRESS }] });
         }
@@ -1274,7 +1278,7 @@ describe("Fireblocks vault discovery and selection", () => {
     ).toBe(409);
     expect(
       required(
-        await new CustodyRuntimeTargets(getDb(env), testEnv, new Map()).resolve({
+        await new CustodyRuntimeTargets(getDb(env), testEnv).resolve({
           kind: "wallet",
           organizationId: ORGANIZATION_ID,
           projectId: PROJECT_ID,

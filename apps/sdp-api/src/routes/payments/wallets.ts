@@ -113,7 +113,7 @@ async function findProjectPaymentWallet(
 export async function resolveScope(c: AppContext, retainedCustodyWalletId?: string | null) {
   const auth = getAuth(c);
   const [operationalWallets, retainedWallet] = await Promise.all([
-    new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).listWallets({
+    new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets({
       organizationId: auth.organizationId,
       projectId: requireProjectId(c),
     }),
@@ -148,11 +148,7 @@ export async function resolveWalletFromParams(c: AppContext) {
   if (!walletId) {
     throw walletNotFound();
   }
-  const wallet = await new CustodyRuntimeTargets(
-    getDb(c.env),
-    c.env,
-    new Map()
-  ).findOperationalWallet({
+  const wallet = await new CustodyRuntimeTargets(getDb(c.env), c.env).findOperationalWallet({
     organizationId: auth.organizationId,
     projectId: requireProjectId(c),
     walletId,

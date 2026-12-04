@@ -25,6 +25,7 @@ import {
 } from "@/services/earn/strategy-operations.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import {
   type EarnAuthzTenant,
@@ -205,19 +206,13 @@ async function seedPosition(input: {
 }
 
 async function seedWallet(scope = { organizationId: tenant.org.id, projectId: tenant.project.id }) {
-  const db = getDb(env);
-  await db
-    .prepare(
-      "INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status) VALUES ('cfg_core_read', ?, ?, 'privy', 'encrypted', 'active')"
-    )
-    .bind(scope.organizationId, scope.projectId)
-    .run();
-  await db
-    .prepare(
-      "INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status) VALUES ('cwlt_core_read', 'cfg_core_read', 'privy_core_read', ?, 'active')"
-    )
-    .bind(OWNER)
-    .run();
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: scope.organizationId,
+    projectId: scope.projectId,
+    provider: "privy",
+    id: "cwlt_core_read",
+    publicKey: OWNER,
+  });
   return "cwlt_core_read";
 }
 

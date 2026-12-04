@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -80,38 +80,19 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       members: [],
       ids: { sandbox: PROJECT, production: `${PROJECT}_production` },
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: "cfg_unified_transactions",
-          organizationId: TEST_ORG.id,
-          projectId: PROJECT,
-          provider: "local",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: CUSTODY_WALLET,
-          owner: { kind: "config", custodyConfigId: "cfg_unified_transactions" },
-          walletId: WALLET,
-          publicKey: "UnifiedWallet111",
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-        {
-          id: OTHER_CUSTODY_WALLET,
-          owner: { kind: "config", custodyConfigId: "cfg_unified_transactions" },
-          walletId: "wallet-other",
-          publicKey: "UnifiedWallet222",
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
-    });
+    for (const [id, walletId, publicKey] of [
+      [CUSTODY_WALLET, WALLET, "UnifiedWallet111"],
+      [OTHER_CUSTODY_WALLET, "wallet-other", "UnifiedWallet222"],
+    ] as const) {
+      await seedManagedCustodyWallet(db, {
+        organizationId: TEST_ORG.id,
+        projectId: PROJECT,
+        provider: "local",
+        id,
+        walletId,
+        publicKey,
+      });
+    }
   });
 
   it("filters by module, kind, and status class", async () => {

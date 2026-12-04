@@ -547,3 +547,21 @@ it("rotates Fireblocks credentials using a generated key reference and the pinne
     },
   });
 });
+
+it.each([
+  ["privy", "app secret", "https://dashboard.privy.io", "Open Privy"],
+  ["fireblocks", "API user", "https://console.fireblocks.io", "Open Fireblocks"],
+] as const)(
+  "says up front that rotating %s leaves the old credential working at the provider",
+  (provider, credential, consoleUrl, linkName) => {
+    render(
+      modal(vi.fn(), {
+        ...lifecycle,
+        providerCredential: { ...lifecycle.providerCredential, provider },
+      })
+    );
+    const notice = screen.getByText(new RegExp(`SDP stops using the current ${credential}`));
+    expect(notice.textContent).toMatch(/until you delete it/);
+    expect(screen.getByRole("link", { name: linkName }).getAttribute("href")).toBe(consoleUrl);
+  }
+);

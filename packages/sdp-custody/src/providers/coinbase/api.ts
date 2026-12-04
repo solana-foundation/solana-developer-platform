@@ -215,11 +215,8 @@ export interface CoinbaseCdpAccountIdentity {
   /** null/undefined designates the organization-level scope. */
   projectId?: string | null;
   network: string;
-  /**
-   * Distinguishes additional wallets within one scope. Omitted for the root
-   * account so retries of the initial provisioning resolve to the same slot.
-   */
-  walletSeed?: string;
+  /** Distinguishes the wallets within one scope. */
+  walletSeed: string;
 }
 
 /**
@@ -245,7 +242,7 @@ export async function deriveCoinbaseCdpAccountName(
     identity.organizationId,
     identity.projectId ?? "__organization__",
     identity.network,
-    identity.walletSeed ?? "__root__",
+    identity.walletSeed,
   ].join("|");
 
   const digest = await sha256Hex(canonical);

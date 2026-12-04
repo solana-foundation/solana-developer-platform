@@ -51,11 +51,10 @@ import {
   provisionFireblocksVaultAccount,
   provisionPrivyWallet,
 } from "@/services/custody/provisioning";
-import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import {
-  createFireblocksSignerFromCredential,
-  createPrivySignerFromCredential,
-} from "@/services/custody/signing/provider-adapter-factory";
+  type WalletSignerFactory,
+  walletSignerFactory,
+} from "@/services/custody/signing/admitted-signer";
 import {
   type AdmissionContext,
   admissionCheck,
@@ -338,8 +337,7 @@ const RUNTIME_EXECUTION_UNAVAILABLE_REASON = "runtime_execution_unavailable";
 export class CustodyRuntimeTargets {
   constructor(
     private readonly db: DatabaseClient,
-    private readonly env: Env,
-    private readonly signerCache: Map<string, WalletSignerFactory>
+    private readonly env: Env
   ) {}
 
   async resolve(query: CustodyRuntimeTargetQuery): Promise<CustodyRuntimeTarget | null> {
@@ -1287,45 +1285,24 @@ export class CustodyRuntimeTargets {
       throw internalError();
     }
 
-    const cacheKey = [
-      "connection",
-      row.provider_credential_id,
-      row.credential_version,
-      row.secret_version_ref ?? "none",
-      row.connection_id,
-      wallet.walletId,
-      movement,
-      row.request_delay_ms ?? "env",
-    ].join(":");
-    const credential = connectionCredentialBinding(row);
-    const cached = this.signerCache.get(cacheKey);
-    if (cached) {
-      return { makeSigner: cached, credential };
-    }
-
     const secret = await this.readByokCredential(target, row);
-    const makeSigner: WalletSignerFactory =
-      secret.provider === "fireblocks"
-        ? await createFireblocksSignerFromCredential(this.env, {
-            ...secret,
-            walletId: wallet.walletId,
-            requestDelayMs: row.request_delay_ms ?? undefined,
-            tracking: trackFireblocksProposals(this.db, target, {
+    const makeSigner = walletSignerFactory({
+      credential: secret,
+      custodyMode: "byok",
+      requestDelayMs: row.request_delay_ms ?? 0,
+      tracking:
+        secret.provider === "fireblocks"
+          ? trackFireblocksProposals(this.db, target, {
               connectionId: target.connectionId,
               walletId: wallet.walletId,
               sourceAddress: wallet.publicKey,
               accountFingerprint: row.provider_account_fingerprint,
               movement,
               signingTimeoutMs: custodySigningTimeoutMs(this.env),
-            }),
-          })
-        : await createPrivySignerFromCredential(this.env, {
-            ...secret,
-            walletId: wallet.walletId,
-            requestDelayMs: row.request_delay_ms ?? undefined,
-          });
-    this.signerCache.set(cacheKey, makeSigner);
-    return { makeSigner, credential };
+            })
+          : null,
+    });
+    return { makeSigner, credential: connectionCredentialBinding(row) };
   }
 
   /**

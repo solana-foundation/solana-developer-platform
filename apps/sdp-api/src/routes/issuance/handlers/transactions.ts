@@ -87,11 +87,7 @@ async function resolveWalletFilter(
   walletId: string
 ): Promise<{ publicKey: string }> {
   const auth = getAuth(c);
-  const wallet = await new CustodyRuntimeTargets(
-    getDb(c.env),
-    c.env,
-    new Map()
-  ).findOperationalWallet({
+  const wallet = await new CustodyRuntimeTargets(getDb(c.env), c.env).findOperationalWallet({
     organizationId: auth.organizationId,
     projectId: requireProjectId(c),
     walletId,

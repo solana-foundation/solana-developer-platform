@@ -5,7 +5,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
-import { insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   activateTestCustodyConnection,
@@ -97,14 +97,14 @@ async function makeConnectionRuntimeReady(
   publicKey: string
 ): Promise<void> {
   const db = getDb(env);
-  await insertTestCustodyWalletRow(db, {
+  await seedByokCustodyWallet(db, {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    custodyConnectionId: connectionId,
     id: custodyWalletId,
-    owner: { kind: "connection", custodyConnectionId: connectionId },
     walletId: `provider-${custodyWalletId}`,
     publicKey,
-    label: null,
-    purpose: null,
-    status: "active",
   });
   await activateTestCustodyConnection(db, {
     connectionId,

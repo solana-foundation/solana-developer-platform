@@ -9,7 +9,7 @@ import { getOrCreateDvpSettlementWallet } from "@/services/dvp/settlement-wallet
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
-import { insertTestCustodyConfigRow } from "@/test/helpers/custody";
+import { seedManagedCustodyConfig } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -119,13 +119,11 @@ describe("provisionApiKeyWallet", () => {
   it("provisions a DvP settlement wallet under the named provider's Managed config", async () => {
     env.PRIVY_APP_ID = "api-key-provisioning-managed-app";
     env.PRIVY_APP_SECRET = "api-key-provisioning-managed-secret";
-    await insertTestCustodyConfigRow(getDb(env), {
+    await seedManagedCustodyConfig(getDb(env), {
       id: MANAGED_CONFIG_ID,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "privy",
-      configEncrypted: JSON.stringify({ provider: "privy" }),
-      status: "active",
     });
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "managed_settlement_wallet",

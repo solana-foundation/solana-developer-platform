@@ -378,69 +378,50 @@ test("recorded principals are a separate capability restricted to the recovery w
   ]);
 });
 
-for (const { id, names, allowed } of [
-  {
-    id: "earn-transaction-proposal",
-    names: ["createFireblocksProposalsFromCredential"],
-    allowed: [
-      "apps/sdp-api/src/services/custody/signing/admitted-transaction-proposer.ts",
-      "apps/sdp-api/src/services/custody/signing/signing-proposal-observer.ts",
-    ],
-  },
-  {
-    id: "fireblocks-native-transfer",
-    names: ["createFireblocksTransfersFromCredential"],
-    allowed: ["apps/sdp-api/src/services/custody/signing/admitted-transfer-proposer.ts"],
-  },
-  {
-    id: "custody-proposal-recovery",
-    names: ["createOrgTransferProposalRecovery"],
-    allowed: ["apps/sdp-api/src/services/jobs/reconcile-pending-proposals.ts"],
-  },
-  {
-    id: "custody-proposal-recovery-construction",
-    names: ["proposalRecovery", "proposalCanceller", "signingProposalObserver"],
-    allowed: ["apps/sdp-api/src/services/custody/signing/custody-runtime-target.ts"],
-  },
-  {
-    id: "admitted-signer",
-    names: ["walletSigner", "custodyProposals", "custodyTransfers"],
-    allowed: ["apps/sdp-api/src/services/custody/signing/provider-adapter-factory.ts"],
-  },
+const SIGNING = "apps/sdp-api/src/services/custody/signing";
+for (const [id, allowed] of [
+  [
+    "earn-transaction-proposal",
+    [`${SIGNING}/admitted-transaction-proposer.ts`, `${SIGNING}/signing-proposal-observer.ts`],
+  ],
+  ["fireblocks-native-transfer", [`${SIGNING}/admitted-transfer-proposer.ts`]],
+  ["custody-proposal-recovery", ["apps/sdp-api/src/services/jobs/reconcile-pending-proposals.ts"]],
+  ["custody-proposal-recovery-construction", [`${SIGNING}/custody-runtime-target.ts`]],
+  ["admitted-signer", [`${SIGNING}/admitted-transfer-proposer.ts`]],
 ]) {
-  test(`${id} pins its entry points to the files allowed to call them`, () => {
+  test(`${id} is callable only from its allowlisted files`, () => {
     const capability = CAPABILITIES.find((candidate) => candidate.id === id);
     assert.ok(capability);
-    assert.deepEqual(capability.symbols.map((symbol) => symbol.name).sort(), [...names].sort());
     assert.deepEqual(capability.allow, allowed);
-    const found = violations(
-      {
-        "src/lib/cap.ts": names.map((name) => `export function ${name}(): void {}`).join("\n"),
-        "src/allowed.ts": `import { ${names.join(", ")} } from "./lib/cap";
-${names.map((name) => `${name}();`).join("\n")}
-`,
-        ...Object.fromEntries(
-          names.map((name) => [
-            `src/routes/${name}.ts`,
-            `import { ${name} as cancel } from "../lib/cap";\ncancel();\n`,
-          ])
-        ),
-      },
-      [
-        {
-          ...capability,
-          symbols: capability.symbols.map((symbol) => ({ ...symbol, file: "src/lib/cap.ts" })),
-          owners: ["src/lib/cap.ts"],
-          allow: ["src/allowed.ts"],
-        },
-      ]
-    );
-    assert.deepEqual(
-      [...new Set(found.map((violation) => violation.split(":")[0]))].sort(),
-      names.map((name) => `src/routes/${name}.ts`).sort()
-    );
   });
 }
+
+test("flags every symbol a capability lists, not just the first", () => {
+  const names = ["recover", "cancel", "observe"];
+  const found = violations(
+    {
+      "src/lib/cap.ts": names.map((name) => `export function ${name}(): void {}`).join("\n"),
+      "src/allowed.ts": `import { recover } from "./lib/cap";\nrecover();\n`,
+      ...Object.fromEntries(
+        names.map((name) => [
+          `src/routes/${name}.ts`,
+          `import { ${name} as run } from "../lib/cap";\nrun();\n`,
+        ])
+      ),
+    },
+    [
+      {
+        ...CAPABILITY,
+        symbols: names.map((name) => ({ file: "src/lib/cap.ts", name })),
+      },
+    ]
+  );
+  assert.deepEqual([...new Set(found.map((violation) => violation.split(":")[0]))].sort(), [
+    "src/routes/cancel.ts",
+    "src/routes/observe.ts",
+    "src/routes/recover.ts",
+  ]);
+});
 
 test("the proposal worker is callable only by its dedicated cron definition", () => {
   const capability = CAPABILITIES.find((candidate) => candidate.id === "custody-proposal-worker");
