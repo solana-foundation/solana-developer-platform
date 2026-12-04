@@ -8,6 +8,7 @@ import { createPostgresCustodyProposalsRepository } from "@/db/repositories/cust
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { createPostgresPaymentsRepository } from "@/db/repositories/payments.repository.postgres";
 import type { MoneyPrincipal } from "@/lib/money-principal";
+import { createTenantScope } from "@/lib/tenant-scope";
 import type { TransferProposalIntent } from "@/services/custody/signing/admitted-transfer-proposer";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedUnreadByokWallet } from "@/test/helpers/custody-connections";
@@ -57,7 +58,10 @@ export async function seedFireblocksTransfer(
   db: DatabaseExecutor,
   seed: FireblocksTransferSeed
 ): Promise<{ transfer: PaymentTransferRow; proposal: CustodyProposalRow }> {
-  const payments = createPostgresPaymentsRepository(db);
+  const payments = createPostgresPaymentsRepository(
+    db,
+    createTenantScope({ organizationId: seed.organizationId, projectId: seed.projectId })
+  );
   required(
     await payments.createTransfer({
       id: seed.id,
