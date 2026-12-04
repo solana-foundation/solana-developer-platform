@@ -50,7 +50,7 @@
 - [Postman Collection](https://platform.solana.com/docs/reference/postman-collection): Download the public SDP API as a Postman collection, generated from the OpenAPI contract.
 - [API Reference](https://platform.solana.com/docs/reference/api): Choose an API family to explore its endpoints.
 - [Health](https://platform.solana.com/docs/reference/api/health): Service health and readiness endpoints.
-- [Wallets](https://platform.solana.com/docs/reference/api/wallets): Wallet signing provider configuration and wallet management.
+- [Wallets](https://platform.solana.com/docs/reference/api/wallets): Custody wallet creation, reads, updates and signer checks.
 - [Integrations](https://platform.solana.com/docs/reference/api/integrations): The providers you can use and how each is set up.
 - [Issuance](https://platform.solana.com/docs/reference/api/issuance): Token issuance, allowlists, and lifecycle operations.
 - [Payments](https://platform.solana.com/docs/reference/api/payments): Wallet balances, transfers, and payment flows.
