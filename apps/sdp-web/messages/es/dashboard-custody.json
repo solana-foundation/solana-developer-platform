@@ -418,7 +418,6 @@
     "playgroundListWallets": "Listar Wallets",
     "playgroundListWalletConfigs": "Listar configuraciones de Wallet",
     "playgroundGetWallet": "Obtener Wallet",
-    "playgroundGetWalletPublicKey": "Obtener clave pública de la Wallet",
     "playgroundAggregateBalances": "Consultar saldos agregados de Wallets",
     "playgroundCreateWallet": "Crear Wallet",
     "playgroundSignerCheck": "Verificación de firmante",

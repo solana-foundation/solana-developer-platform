@@ -4,7 +4,7 @@
     "command": "pnpm -C apps/sdp-api playground:generate",
     "families": {
       "Health": 2,
-      "Wallets": 8,
+      "Wallets": 7,
       "Integrations": 1,
       "Issuance": 37,
       "Payments": 41,
@@ -14,7 +14,7 @@
       "Earn": 10
     },
     "modules": {
-      "wallets": 8,
+      "wallets": 7,
       "payments": 41,
       "counterparties": 12,
       "issuance": 37
@@ -278,29 +278,6 @@
         "shadowedBy": []
       },
       {
-        "id": "get-wallet-public-key",
-        "operationId": "getWalletPublicKey",
-        "title": "Get wallet public key",
-        "method": "GET",
-        "path": "/v1/wallets/public-key?walletId={walletId}",
-        "pathFields": [
-          {
-            "key": "walletId",
-            "label": "walletId",
-            "description": "Provider wallet ID — the `walletId` field returned by GET /v1/wallets.",
-            "defaultValue": "privy_wallet_123",
-            "required": true
-          }
-        ],
-        "bodyFields": [],
-        "expectedResponse": {
-          "publicKey": "So11111111111111111111111111111111111111112"
-        },
-        "takesIdempotencyKey": false,
-        "releaseModule": "custody",
-        "shadowedBy": []
-      },
-      {
         "id": "check-wallet-signer",
         "operationId": "checkWalletSigner",
         "title": "Check signer via simulated memo transaction",
@@ -392,7 +369,7 @@
         },
         "takesIdempotencyKey": false,
         "releaseModule": "custody",
-        "shadowedBy": ["/v1/wallets/public-key"]
+        "shadowedBy": []
       },
       {
         "id": "update-wallet",

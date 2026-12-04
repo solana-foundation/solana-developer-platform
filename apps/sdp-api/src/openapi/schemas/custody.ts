@@ -296,12 +296,6 @@ export const deleteWalletResponseSchema = z
   })
   .openapi({ description: "Delete wallet response payload." });
 
-export const custodyPublicKeyResponseSchema = z
-  .object({
-    publicKey: solanaAddressSchema,
-  })
-  .openapi({ description: "Wallet public key response payload." });
-
 export const signerCheckResponseSchema = z
   .object({
     walletId: walletIdParamSchema.openapi({
