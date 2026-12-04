@@ -49,12 +49,7 @@ export type KeychainProvisioningEnv = DfnsEnv &
 /** Where a wallet is created: through SDP's own client, or a keychain provider's API. */
 export type WalletCreateTarget =
   | { provider: DefinedCustodyProvider; sender: Sender }
-  | {
-      provider: KeychainCustodyProvider;
-      env: KeychainProvisioningEnv;
-      /** The wallet's label, which DFNS, IBM Digital Asset Haven and Utila name the wallet with. */
-      label: string | null;
-    };
+  | { provider: KeychainCustodyProvider; env: KeychainProvisioningEnv };
 
 /** A wallet the provider created, under the id SDP stores for it. */
 export interface CreatedWallet {
@@ -64,8 +59,7 @@ export interface CreatedWallet {
 
 type KeychainWalletCreate = (
   env: KeychainProvisioningEnv,
-  request: CreateWalletRequest,
-  label: string | null
+  request: CreateWalletRequest
 ) => Promise<CreatedWallet>;
 
 const keychainWalletCreates = {
@@ -119,7 +113,7 @@ const keychainWalletCreates = {
       address: provisioned.address,
     };
   },
-  dfns: async (env, _request, label) => {
+  dfns: async (env, { label }) => {
     const client = await createDfnsApiClient(env);
     const provisioned = await client.wallets.createWallet({
       body: label ? { name: label } : {},
@@ -129,7 +123,7 @@ const keychainWalletCreates = {
     }
     return { walletId: normalizeDfnsWalletId(provisioned.id), address: provisioned.address };
   },
-  ibm_haven: async (env, _request, label) => {
+  ibm_haven: async (env, { label }) => {
     const client = await createIbmHavenApiClient(env);
     const provisioned = await client.wallets.createWallet({
       body: label ? { name: label } : {},
@@ -142,7 +136,7 @@ const keychainWalletCreates = {
     }
     return { walletId: normalizeIbmHavenWalletId(provisioned.id), address: provisioned.address };
   },
-  utila: async (env, _request, label) => {
+  utila: async (env, { label }) => {
     // A new Solana sub-wallet inside the configured Utila vault.
     const provisioned = await provisionUtilaWallet(
       createProvisioningRuntime(),
@@ -185,7 +179,7 @@ export async function createWallet(
   const startedAt = Date.now();
   let created: CreatedWallet;
   try {
-    created = await keychainWalletCreates[target.provider](target.env, request, target.label);
+    created = await keychainWalletCreates[target.provider](target.env, request);
   } catch (cause) {
     hooks.onCall({
       provider: target.provider,

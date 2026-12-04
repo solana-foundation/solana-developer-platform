@@ -61,12 +61,9 @@ export async function createManagedWallet(
     idempotencyKey: requestId,
     externalId: requestId === null ? null : privyWalletExternalId(requestId),
     displayName: `sdp-${organizationId}`,
+    label: params.label === undefined ? null : params.label,
   };
-  const target = managedWalletTarget(
-    env,
-    provider,
-    params.label === undefined ? null : params.label
-  );
+  const target = managedWalletTarget(env, provider);
   const { walletId, address } = await withProvisioningError(provider, async () =>
     createWallet(await target(), request, walletCreateHooks("managed"))
   );
@@ -105,8 +102,7 @@ export async function createManagedWallet(
 // refused as it is; the returned step reaches the provider inside the provisioning error.
 function managedWalletTarget(
   env: Env,
-  provider: CustodyProvider,
-  label: string | null
+  provider: CustodyProvider
 ): () => Promise<WalletCreateTarget> {
   if (hasCustodyDefinition(provider)) {
     const credential = managedSenderCredential(env, provider);
@@ -115,7 +111,7 @@ function managedWalletTarget(
       sender: await createCustodySender(credential),
     });
   }
-  return async () => ({ provider, env, label });
+  return async () => ({ provider, env });
 }
 
 async function withProvisioningError<T>(
