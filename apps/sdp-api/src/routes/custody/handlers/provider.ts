@@ -10,7 +10,7 @@ import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, resolveActor } from "@/routes/custody/context";
 import { clearWalletCaches } from "@/routes/custody/handlers/wallets";
 import type { InitializeSigningRequest, initializeSigningSchema } from "@/routes/custody/schemas";
-import { AuditService } from "@/services/audit.service";
+import { recordManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import { createSigningService } from "@/services/custody/signing.service";
 import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 
@@ -33,24 +33,11 @@ export const initializeSigning = async (
   try {
     const result = await initializeProviderConnection(
       signingService,
-      c.env,
+      c,
       actor.organizationId,
-      await resolveOrganizationSlug(c, actor.organizationId),
       projectId,
       body
     );
-
-    const auditService = new AuditService(getDb(c.env));
-    await auditService.log(c, {
-      action: "create",
-      resourceType: "custody_config",
-      resourceId: result.configId,
-      metadata: {
-        event: "provider_connected",
-        provider: body.provider,
-        projectId,
-      },
-    });
 
     clearWalletCaches();
 
@@ -62,68 +49,24 @@ export const initializeSigning = async (
 
 async function initializeProviderConnection(
   signingService: ReturnType<typeof createSigningService>,
-  env: AppContext["env"],
+  c: AppContext,
   organizationId: string,
-  organizationSlug: string,
   projectId: string,
   request: InitializeSigningRequest
 ): Promise<SigningInitializationResult> {
-  await assertCustodySetupAdmitted(env, getDb(env), {
+  await assertCustodySetupAdmitted(c.env, getDb(c.env), {
     organizationId,
     projectId,
     provider: request.provider,
     mode: "managed",
   });
-  switch (request.provider) {
-    case "local":
-      return signingService.initializeLocalSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "fireblocks":
-      return signingService.initializeFireblocksSigning(organizationId, projectId, {
-        orgSlug: organizationSlug,
-        walletLabel: request.walletLabel,
-      });
-    case "privy":
-      return signingService.initializePrivySigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "coinbase_cdp":
-      return signingService.initializeCoinbaseCdpSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "para":
-      return signingService.initializeParaSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "turnkey":
-      return signingService.initializeTurnkeySigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "dfns":
-      return signingService.initializeDfnsSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "ibm_haven":
-      return signingService.initializeIbmHavenSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "utila":
-      return signingService.initializeUtilaSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    default:
-      throw badRequest("Unsupported provider");
-  }
-}
-
-async function resolveOrganizationSlug(c: AppContext, organizationId: string): Promise<string> {
-  const row = await getDb(c.env)
-    .prepare("SELECT slug FROM organizations WHERE id = ? LIMIT 1")
-    .bind(organizationId)
-    .first<{ slug: string | null }>();
-
-  return row?.slug?.trim() || organizationId;
+  return signingService.initializeLocalSigning(organizationId, projectId, {
+    walletLabel: request.walletLabel,
+    recordProviderConnected: recordManagedProviderConnected(c, {
+      provider: request.provider,
+      projectId,
+    }),
+  });
 }
 
 function toInitializeSigningResponse(

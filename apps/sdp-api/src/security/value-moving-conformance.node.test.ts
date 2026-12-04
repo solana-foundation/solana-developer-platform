@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { ProviderConfigRecorder } from "@/services/stores/custody-config.store";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../..");
 
@@ -866,7 +867,11 @@ describe("value-moving authorization and replay conformance", () => {
     // SAFETY: initializeLocalSigning must refuse before its first store call;
     // the fake only records whether that call happened.
     const service = new SigningService(configStore as never, managedEnv);
-    await expect(service.initializeLocalSigning("org_1", "prj_1")).rejects.toThrow(/Local signing/);
+    await expect(
+      service.initializeLocalSigning("org_1", "prj_1", {
+        recordProviderConnected: vi.fn<ProviderConfigRecorder>(),
+      })
+    ).rejects.toThrow(/Local signing/);
     expect(configStore.findActiveByProvider).not.toHaveBeenCalled();
   });
 

@@ -53,22 +53,22 @@ function sentRequest(): SentSdpApiRequest {
 
 describe("initializeCustodySetupAction", () => {
   it("connects the provider under the browser's key and returns the first wallet's ID", async () => {
-    client.fetch.mockResolvedValue({ configId: "cfg_new", walletId: "privy_wallet_first" });
+    client.fetch.mockResolvedValue({ configId: "cfg_new", walletId: "local_wallet_first" });
 
     const result = await initializeCustodySetupAction(
       walletForm({
-        provider: "privy",
+        provider: "local",
         walletLabel: "Treasury",
         idempotencyKey: "browser-key",
       })
     );
 
-    expect(result).toEqual({ status: "success", walletId: "privy_wallet_first" });
+    expect(result).toEqual({ status: "success", walletId: "local_wallet_first" });
     expect(sentRequest()).toEqual({
       path: "/v1/wallets/managed-signing/initialize-with-wallet",
       method: "POST",
       headers: { "Idempotency-Key": "browser-key" },
-      body: { provider: "privy", walletLabel: "Treasury" },
+      body: { provider: "local", walletLabel: "Treasury" },
     });
     expect(revalidatePath.mock.calls).toEqual([[WALLETS_PATH]]);
   });
@@ -84,7 +84,7 @@ describe("initializeCustodySetupAction", () => {
     );
 
     const result = await initializeCustodySetupAction(
-      walletForm({ provider: "privy", walletLabel: "Treasury" })
+      walletForm({ provider: "local", walletLabel: "Treasury" })
     );
 
     expect(result).toEqual({
@@ -105,7 +105,7 @@ describe("initializeCustodySetupAction", () => {
     );
 
     const result = await initializeCustodySetupAction(
-      walletForm({ provider: "privy", walletLabel: "Treasury" })
+      walletForm({ provider: "local", walletLabel: "Treasury" })
     );
 
     expect(result).toEqual({
@@ -121,7 +121,7 @@ describe("initializeCustodySetupAction", () => {
     );
 
     const result = await initializeCustodySetupAction(
-      walletForm({ provider: "privy", walletLabel: "Treasury" })
+      walletForm({ provider: "local", walletLabel: "Treasury" })
     );
 
     expect(result).toEqual({

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { unauditedConfigRecorder } from "@/test/helpers/custody-config-recorder";
 import { env } from "@/test/helpers/env";
 import { archiveProject, seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -241,23 +242,26 @@ describe("custody Config scoped upsert concurrency", () => {
     env.CUSTODY_ENCRYPTION_KEY = originalCustodyEncryptionKey;
   });
 
-  it("resolves concurrent project-level upserts to a single config row", async () => {
+  it("resolves concurrent project-level upserts to a single config row that one of them inserted", async () => {
     const store = new CustodyConfigStore(getDb(env), env);
 
-    const configIds = (
-      await Promise.all(
-        Array.from({ length: 8 }, () =>
-          store.saveProviderConfig({
+    const saves = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        store.saveProviderConfig(
+          {
             orgId: ORGANIZATION_ID,
             projectId: PROJECT_ID,
             provider: "para",
             configJson: { provider: "para" },
-          })
+          },
+          unauditedConfigRecorder(getDb(env))
         )
       )
-    ).map((saved) => saved.configId);
+    );
+    const configIds = saves.map((saved) => saved.configId);
 
     expect(new Set(configIds).size).toBe(1);
+    expect(saves.filter((saved) => saved.inserted)).toHaveLength(1);
     const rows = await getDb(env).queryMany<{ id: string; status: CustodyConfigStatus }>(
       `SELECT id, status FROM custody_configs
        WHERE organization_id = ? AND project_id = ? AND provider = 'para'`,
@@ -269,18 +273,21 @@ describe("custody Config scoped upsert concurrency", () => {
   it("persists the config payload and its wallet atomically", async () => {
     const store = new CustodyConfigStore(getDb(env), env);
 
-    const { configId } = await store.saveProviderConfig({
-      orgId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      configJson: { provider: "privy" },
-      wallet: {
-        walletId: "wallet_atomic",
-        publicKey: "public_atomic",
-        label: "Atomic",
-        purpose: "transfer",
+    const { configId } = await store.saveProviderConfig(
+      {
+        orgId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        provider: "privy",
+        configJson: { provider: "privy" },
+        wallet: {
+          walletId: "wallet_atomic",
+          publicKey: "public_atomic",
+          label: "Atomic",
+          purpose: "transfer",
+        },
       },
-    });
+      unauditedConfigRecorder(getDb(env))
+    );
 
     const config = await getDb(env)
       .prepare("SELECT status FROM custody_configs WHERE id = ?")
@@ -300,18 +307,21 @@ describe("custody Config scoped upsert concurrency", () => {
   it("records one wallet when two setups save the same provider wallet at once", async () => {
     const store = new CustodyConfigStore(getDb(env), env);
     const save = () =>
-      store.saveProviderConfig({
-        orgId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "fireblocks",
-        configJson: { provider: "fireblocks" },
-        wallet: {
-          walletId: "vault_race",
-          publicKey: "public_race",
-          label: "Race",
-          purpose: "transfer",
+      store.saveProviderConfig(
+        {
+          orgId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
+          provider: "fireblocks",
+          configJson: { provider: "fireblocks" },
+          wallet: {
+            walletId: "vault_race",
+            publicKey: "public_race",
+            label: "Race",
+            purpose: "transfer",
+          },
         },
-      });
+        unauditedConfigRecorder(getDb(env))
+      );
 
     const [first, second] = await Promise.all([save(), save()]);
 
@@ -341,7 +351,10 @@ describe("custody Config scoped upsert concurrency", () => {
       provider: "privy",
       configJson: { provider: "privy" },
     };
-    const archived = await store.saveProviderConfig(configInput);
+    const archived = await store.saveProviderConfig(
+      configInput,
+      unauditedConfigRecorder(getDb(env))
+    );
     await getDb(env)
       .prepare("UPDATE custody_configs SET status = 'archived', updated_at = ? WHERE id = ?")
       .bind(ARCHIVED_AT, archived.configId)
@@ -356,7 +369,10 @@ describe("custody Config scoped upsert concurrency", () => {
       updated_at: ARCHIVED_AT,
     });
 
-    const reinitialized = await store.saveProviderConfig(configInput);
+    const reinitialized = await store.saveProviderConfig(
+      configInput,
+      unauditedConfigRecorder(getDb(env))
+    );
 
     expect(reinitialized.configId).not.toBe(archived.configId);
     expect(await storedConfigs("privy")).toEqual([

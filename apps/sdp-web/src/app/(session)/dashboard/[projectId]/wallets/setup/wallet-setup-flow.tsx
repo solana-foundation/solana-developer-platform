@@ -5,6 +5,7 @@ import {
   type ByokCustodyProvider,
   type CustodyWalletPurpose,
   isByokCustodyProvider,
+  isManagedCustodyProviderWithoutSetup,
 } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -914,7 +915,11 @@ interface AccountOptions {
   accountProvider: ByokCustodyProvider | null;
   /** The provider's connections the list names: every one but a deactivated one. */
   connections: CustodyConnectionListItem[];
-  hasManagedConfig: boolean;
+  /**
+   * The Managed account takes wallets through the create action: the project has the provider's
+   * config, or the provider has no setup step and its first wallet makes the config.
+   */
+  managedAccountOpen: boolean;
   offersManaged: boolean;
   /** The question lists its answers: more than one can be picked, or a connection needs care. */
   listsAccounts: boolean;
@@ -925,7 +930,7 @@ interface AccountOptions {
 const NO_ACCOUNT_OPTIONS: AccountOptions = {
   accountProvider: null,
   connections: [],
-  hasManagedConfig: false,
+  managedAccountOpen: false,
   offersManaged: false,
   listsAccounts: false,
   account: null,
@@ -991,7 +996,10 @@ function resolveAccountOptions(input: {
   return {
     accountProvider,
     connections,
-    hasManagedConfig: offersManaged && selectedAvailability.status === "active",
+    managedAccountOpen:
+      offersManaged &&
+      (selectedAvailability.status === "active" ||
+        isManagedCustodyProviderWithoutSetup(providerId)),
     offersManaged,
     listsAccounts:
       selectable.length > 1 ||
@@ -1220,8 +1228,8 @@ function resolveWalletSetupModel(input: {
   const { account } = options;
   const createsInExistingAccount =
     account !== null &&
-    (account.kind === "connection" || (account.kind === "managed" && options.hasManagedConfig));
-  const setsUpManaged = account?.kind === "managed" && !options.hasManagedConfig;
+    (account.kind === "connection" || (account.kind === "managed" && options.managedAccountOpen));
+  const setsUpManaged = account?.kind === "managed" && !options.managedAccountOpen;
   const byokSetupProvider = account?.kind === "own" ? options.accountProvider : null;
   // Fireblocks names no wallet at setup: its vault accounts arrive with their own names.
   const showLabelField = byokSetupProvider !== "fireblocks";

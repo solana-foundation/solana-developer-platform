@@ -1,6 +1,5 @@
-import { type CustodyConfigStatus, UNARCHIVED_CUSTODY_CONFIG_STATUSES } from "@sdp/types/custody";
-import type { PreparedStatement } from "@/db/client";
-import { buildInClause } from "@/db/postgres-utils";
+import type { CustodyConfigStatus } from "@sdp/types/custody";
+import type { DatabaseExecutor, PreparedStatement } from "@/db/client";
 import type { SigningConfigRecord, SigningProviderType } from "@/services/adapters/signing";
 import type { SigningConfigStore } from "@/services/custody/signing.service";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
@@ -97,6 +96,16 @@ interface CustodyWalletLookupRow extends CustodyWalletRow {
 // Custody Config Store Implementation
 // ═══════════════════════════════════════════════════════════════════════════
 
+export type SavedProviderConfig = { configId: string; inserted: boolean };
+
+/**
+ * Runs a config write inside the transaction that records it, so the row and
+ * its audit entry commit together or not at all.
+ */
+export type ProviderConfigRecorder = (
+  save: (tx: DatabaseExecutor) => Promise<SavedProviderConfig>
+) => Promise<SavedProviderConfig>;
+
 export class CustodyConfigStore implements SigningConfigStore {
   private custodyCipher: CustodyCipher | null = null;
 
@@ -120,29 +129,6 @@ export class CustodyConfigStore implements SigningConfigStore {
       .all<CustodyConfigRow>();
 
     return results.map((row) => this.mapConfigRow(row));
-  }
-
-  /**
-   * Find the project's config for a provider, active or inactive, so provider
-   * re-activation reuses it. Archived configs are retired and never returned.
-   */
-  async findByProvider(
-    orgId: string,
-    projectId: string,
-    provider: SigningProviderType
-  ): Promise<SigningConfigRecord | null> {
-    const row = await this.db
-      .prepare(
-        `SELECT id, organization_id, project_id, provider, config_encrypted, encryption_version, status, created_at, updated_at
-         FROM custody_configs
-         WHERE organization_id = ? AND project_id = ? AND provider = ?
-           AND status IN (${buildInClause(UNARCHIVED_CUSTODY_CONFIG_STATUSES.length)})
-         LIMIT 1`
-      )
-      .bind(orgId, projectId, provider, ...UNARCHIVED_CUSTODY_CONFIG_STATUSES)
-      .first<CustodyConfigRow>();
-
-    return row ? this.mapConfigRow(row) : null;
   }
 
   /**
@@ -183,23 +169,26 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Persist a provider configuration and (optionally) its wallet record in a
-   * single transaction: the config row never becomes readable with a partial
-   * payload, and the wallet lands together with the config that owns it.
+   * Persist a provider configuration and (optionally) its wallet record in the
+   * recorder's transaction: the config row never becomes readable with a partial
+   * payload, and the wallet and the config's audit entry land with it.
    */
-  async saveProviderConfig(params: {
-    orgId: string;
-    projectId: string;
-    provider: SigningProviderType;
-    configJson: object;
-    wallet?: CreateWalletParams;
-  }): Promise<{ configId: string }> {
+  async saveProviderConfig(
+    params: {
+      orgId: string;
+      projectId: string;
+      provider: SigningProviderType;
+      configJson: object;
+      wallet?: CreateWalletParams;
+    },
+    record: ProviderConfigRecorder
+  ): Promise<SavedProviderConfig> {
     const { encryptedConfig, encryptionVersion } = await this.encryptConfigJson(
       params.orgId,
       JSON.stringify(params.configJson)
     );
 
-    return this.db.transaction(async (tx) => {
+    return record(async (tx) => {
       const row = await tx
         .prepare(this.buildConfigUpsertSql())
         .bind(
@@ -210,7 +199,7 @@ export class CustodyConfigStore implements SigningConfigStore {
           encryptedConfig,
           encryptionVersion
         )
-        .first<{ id: string }>();
+        .first<{ id: string; inserted: boolean }>();
 
       if (!row) {
         throw new Error("Failed to upsert custody config");
@@ -235,7 +224,7 @@ export class CustodyConfigStore implements SigningConfigStore {
           .run();
       }
 
-      return { configId: row.id };
+      return { configId: row.id, inserted: row.inserted };
     });
   }
 
@@ -246,7 +235,8 @@ export class CustodyConfigStore implements SigningConfigStore {
    * it exists, so concurrent initializations race-resolve to one row and an
    * archived row never blocks a fresh config for the same provider. The
    * predicate is SQL text because index inference needs a literal to prove
-   * against the index predicate.
+   * against the index predicate. `inserted` is true only when this statement
+   * created the row: a row it updated carries this transaction's id in `xmax`.
    */
   private buildConfigUpsertSql(): string {
     return `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
@@ -257,7 +247,7 @@ export class CustodyConfigStore implements SigningConfigStore {
          encryption_version = EXCLUDED.encryption_version,
          status = 'active',
          updated_at = datetime('now')
-       RETURNING id`;
+       RETURNING id, (xmax = 0) AS inserted`;
   }
 
   private async encryptConfigJson(

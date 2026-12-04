@@ -766,26 +766,29 @@ export async function bootstrapLocalWalletFixtures(input: {
   };
 }
 
+// Local signing has a setup step; a hosted provider's first create sets its config up.
 async function initializeOrCreateWallet(
   api: LocalApiClient,
   provider: PlaywrightCustodyProvider,
   label: string
 ): Promise<string> {
-  try {
-    const initialized = await api.post<InitializeWalletResponse>(
-      "/v1/wallets/managed-signing/initialize-with-wallet",
-      {
-        provider,
-        walletLabel: label,
+  if (provider === "local") {
+    try {
+      const initialized = await api.post<InitializeWalletResponse>(
+        "/v1/wallets/managed-signing/initialize-with-wallet",
+        {
+          provider,
+          walletLabel: label,
+        }
+      );
+      return initialized.walletId;
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !error.message.includes("Signing already initialized for org")
+      ) {
+        throw error;
       }
-    );
-    return initialized.walletId;
-  } catch (error) {
-    if (
-      !(error instanceof Error) ||
-      !error.message.includes("Signing already initialized for org")
-    ) {
-      throw error;
     }
   }
 

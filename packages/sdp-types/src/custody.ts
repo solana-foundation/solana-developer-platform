@@ -33,6 +33,29 @@ export const CUSTODY_PROVIDERS = [
 export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
 export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
+/**
+ * Managed providers with no setup step: the project's first wallet create for
+ * one makes its Managed config, and the setup endpoint does not accept it.
+ */
+export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
+  "fireblocks",
+  "privy",
+  "coinbase_cdp",
+  "para",
+  "turnkey",
+  "dfns",
+  "ibm_haven",
+  "utila",
+] as const satisfies readonly ManagedCustodyProvider[];
+export type ManagedCustodyProviderWithoutSetup =
+  (typeof MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP)[number];
+
+export function isManagedCustodyProviderWithoutSetup(
+  provider: CustodyProvider
+): provider is ManagedCustodyProviderWithoutSetup {
+  return MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP.some((withoutSetup) => withoutSetup === provider);
+}
+
 /** Whose provider account an integration runs under: the deployment's own (`managed`) or one the project supplied (`byok`). */
 export const PROVIDER_MODES = ["managed", "byok"] as const;
 export type ProviderMode = (typeof PROVIDER_MODES)[number];
@@ -523,22 +546,6 @@ export type CustodyWalletPurpose =
 export const CUSTODY_CONFIG_STATUSES = ["active", "inactive", "archived"] as const;
 export type CustodyConfigStatus = (typeof CUSTODY_CONFIG_STATUSES)[number];
 
-/** Whether each status keeps a Config eligible for provider lookup and re-activation. */
-export const CUSTODY_CONFIG_STATUS_UNARCHIVED = {
-  active: true,
-  inactive: true,
-  archived: false,
-} as const satisfies Record<CustodyConfigStatus, boolean>;
-
-/** Reports whether a Config in the given status can still be found by provider and re-activated. */
-export function isUnarchivedCustodyConfigStatus(status: CustodyConfigStatus): boolean {
-  return CUSTODY_CONFIG_STATUS_UNARCHIVED[status];
-}
-
-/** Config statuses a provider lookup may return; archived rows are skipped. */
-export const UNARCHIVED_CUSTODY_CONFIG_STATUSES: readonly CustodyConfigStatus[] =
-  CUSTODY_CONFIG_STATUSES.filter(isUnarchivedCustodyConfigStatus);
-
 export type InactiveCustodyConfigStatus = Exclude<CustodyConfigStatus, "active">;
 
 /** Config statuses that leave the provider unconnected for the project. */
@@ -548,96 +555,13 @@ export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigSta
   );
 export type CustodyWalletStatus = "active" | "inactive";
 
-export interface FireblocksCustodyOptions {
-  provider: "fireblocks";
-}
-
-export interface PrivyCustodyOptions {
-  provider: "privy";
-}
-
-export interface CoinbaseCdpCustodyOptions {
-  provider: "coinbase_cdp";
-}
-
-export interface ParaCustodyOptions {
-  provider: "para";
-}
-
-export interface TurnkeyCustodyOptions {
-  provider: "turnkey";
-}
-
-export interface DfnsCustodyOptions {
-  provider: "dfns";
-}
-
-// IBM Digital Asset Haven is a white-label deployment of the Dfns WaaS API, so it
-// reuses the Dfns request/signing surface with an IBM-hosted base URL.
-export interface IbmHavenCustodyOptions {
-  provider: "ibm_haven";
-}
-
-export interface UtilaCustodyOptions {
-  provider: "utila";
-}
-
 export interface InitializeLocalSigningRequest {
   provider: "local";
   projectId?: string;
   walletLabel?: string;
 }
 
-export interface InitializeFireblocksSigningRequest extends FireblocksCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializePrivySigningRequest extends PrivyCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeCoinbaseCdpSigningRequest extends CoinbaseCdpCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeParaSigningRequest extends ParaCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeTurnkeySigningRequest extends TurnkeyCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeDfnsSigningRequest extends DfnsCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeIbmHavenSigningRequest extends IbmHavenCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeUtilaSigningRequest extends UtilaCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export type InitializeSigningRequest =
-  | InitializeLocalSigningRequest
-  | InitializeFireblocksSigningRequest
-  | InitializePrivySigningRequest
-  | InitializeCoinbaseCdpSigningRequest
-  | InitializeParaSigningRequest
-  | InitializeTurnkeySigningRequest
-  | InitializeDfnsSigningRequest
-  | InitializeIbmHavenSigningRequest
-  | InitializeUtilaSigningRequest;
+export type InitializeSigningRequest = InitializeLocalSigningRequest;
 
 /**
  * The provider account a new custody wallet lives under: the project's Managed
