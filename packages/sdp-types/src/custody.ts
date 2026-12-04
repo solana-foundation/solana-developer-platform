@@ -774,6 +774,15 @@ export function isProviderCredentialCreationInProgress(status: ProviderCredentia
 }
 
 /**
+ * Statuses lifecycle has not ended: the credential is neither still being
+ * created nor revoked. Deleting its organization deactivates it from these.
+ */
+export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = PROVIDER_CREDENTIAL_STATUSES.filter(
+  (status) =>
+    !isProviderCredentialCreationInProgress(status) && !isProviderCredentialRevoked(status)
+);
+
+/**
  * Which record actually backs signing for a provider in the current scope.
  *
  * `none` covers the case that matters most for setup: a provider the deployment

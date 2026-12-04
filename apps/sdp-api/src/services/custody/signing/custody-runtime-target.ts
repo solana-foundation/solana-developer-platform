@@ -198,7 +198,8 @@ interface ConfigRow {
   organization_id: string;
   project_id: string;
   provider: string;
-  config_encrypted: string;
+  /** Null only once a deleted organization's archived config was erased. */
+  config_encrypted: string | null;
   encryption_version: string;
   status: CustodyConfigStatus;
   created_at: string;
@@ -1517,7 +1518,7 @@ export class CustodyRuntimeTargets {
       kind: "config",
       provider: config.provider,
       config,
-      isRuntimeAvailable: row.status === "active",
+      isRuntimeAvailable: row.status === "active" && config.config !== null,
     };
   }
 
@@ -1530,7 +1531,8 @@ export class CustodyRuntimeTargets {
         purpose: parseWalletPurpose(row.wallet_purpose),
         status: row.wallet_status,
       },
-      isRuntimeAvailable: row.status === "active" && row.wallet_status === "active",
+      isRuntimeAvailable:
+        row.status === "active" && row.config_encrypted !== null && row.wallet_status === "active",
     };
   }
 

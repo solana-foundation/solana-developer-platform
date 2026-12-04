@@ -11,6 +11,7 @@ import {
   lockClerkUser,
   pseudonymizeDeletedPerson,
 } from "@/services/organization-membership.service";
+import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { readAuditActions } from "@/test/helpers/audit-logs";
 import { stubClerkBackend } from "@/test/helpers/clerk-backend";
@@ -1076,6 +1077,26 @@ describe("Clerk webhooks", () => {
     expect(await knownOrganizationMemberships()).toEqual([
       { user_id: KNOWN_ADMIN.userId, role: "admin", status: "removed" },
     ]);
+  });
+  it("acknowledges a deletion whose secret retirement fails, leaving it to the sweep", async () => {
+    await seedKnownOrganization();
+    const retire = vi
+      .spyOn(DeletedOrganizationSecretsStore.prototype, "retire")
+      .mockRejectedValue(new Error("retirement unavailable"));
+
+    const response = await simulateClerkWebhook({
+      type: "organization.deleted",
+      data: { id: KNOWN_CLERK_ORG_ID, object: "organization", deleted: true },
+    });
+
+    expect(response.status).toBe(200);
+    expect(retire).toHaveBeenCalledWith(KNOWN_ORGANIZATION.id);
+    expect(
+      await getDb(env).queryOne(
+        "SELECT status, deleted_at IS NOT NULL AS recorded FROM organizations WHERE id = ?",
+        [KNOWN_ORGANIZATION.id]
+      )
+    ).toEqual({ status: "deleted", recorded: true });
   });
 });
 

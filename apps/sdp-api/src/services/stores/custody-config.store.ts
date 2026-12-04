@@ -68,7 +68,8 @@ interface CustodyConfigRow {
   organization_id: string;
   project_id: string;
   provider: string;
-  config_encrypted: string;
+  /** Null only once a deleted organization's archived config was erased. */
+  config_encrypted: string | null;
   encryption_version: string;
   status: string;
   created_at: string;
