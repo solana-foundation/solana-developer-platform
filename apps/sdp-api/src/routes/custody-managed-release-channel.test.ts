@@ -22,7 +22,6 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
 const ORGANIZATION_ID = "org_managed_release_channel";
 const PROJECT_ID = "prj_managed_release_channel";
 const USER_ID = "usr_managed_release_channel";
-const PRIVY_CONFIG_ID = "cust_managed_channel_privy";
 const API_KEY = {
   id: "key_managed_release_channel",
   raw: "sk_test_managed_release_channel",
@@ -73,16 +72,14 @@ describe("Managed custody out of the release channel", () => {
     expect(await response.json()).toEqual({
       data: {
         wallets: [
-          configWallet({
+          managedWallet({
             id: "cwlt_managed_channel_privy_a",
-            custodyConfigId: PRIVY_CONFIG_ID,
             provider: "privy",
             walletId: "privy_managed_channel_a",
             publicKey: PUBLIC_KEYS.privyA,
           }),
-          configWallet({
+          managedWallet({
             id: "cwlt_managed_channel_privy_b",
-            custodyConfigId: PRIVY_CONFIG_ID,
             provider: "privy",
             walletId: "privy_managed_channel_b",
             publicKey: PUBLIC_KEYS.privyB,
@@ -93,7 +90,7 @@ describe("Managed custody out of the release channel", () => {
     });
   });
 
-  it("refuses Config wallet deletion before any Provider call", async () => {
+  it("refuses Managed wallet deletion before any Provider call", async () => {
     const response = await send("/v1/wallets", "DELETE", {
       walletId: "privy_managed_channel_a",
       provider: "privy",
@@ -110,7 +107,7 @@ describe("Managed custody out of the release channel", () => {
     expect(await auditRows()).toEqual([]);
   });
 
-  it("returns the release-channel 403 for a Config wallet's public key", async () => {
+  it("returns the release-channel 403 for a Managed wallet's public key", async () => {
     const response = await get("/v1/wallets/public-key?walletId=privy_managed_channel_a");
 
     expect(response.status).toBe(403);
@@ -154,9 +151,8 @@ function channelRefusalBody(provider: CustodyProvider) {
   };
 }
 
-function configWallet(wallet: {
+function managedWallet(wallet: {
   id: string;
-  custodyConfigId: string;
   provider: CustodyProvider;
   walletId: string;
   publicKey: string;
@@ -207,7 +203,6 @@ async function seedFixture(): Promise<void> {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     provider: "privy",
-    custodyConfigId: PRIVY_CONFIG_ID,
     id: "cwlt_managed_channel_privy_a",
     walletId: "privy_managed_channel_a",
     publicKey: PUBLIC_KEYS.privyA,
@@ -216,7 +211,6 @@ async function seedFixture(): Promise<void> {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     provider: "privy",
-    custodyConfigId: PRIVY_CONFIG_ID,
     id: "cwlt_managed_channel_privy_b",
     walletId: "privy_managed_channel_b",
     publicKey: PUBLIC_KEYS.privyB,

@@ -77,9 +77,8 @@ async function seed(): Promise<void> {
     });
   }
 
-  // A wallet is reachable from its organization through its custody config,
-  // which is how 0081 scopes `custody_wallets`, and therefore how 0089's
-  // `sdp_dvp_caller_is_party` ends up scoped too.
+  // A Managed wallet with no config or Connection: its own organization_id is
+  // what scopes `custody_wallets` and `sdp_dvp_caller_is_party` (0252).
   const holdings = [
     { org: PARTY_ORG, project: PARTY_PROJECT, address: PARTY_ADDRESS, suffix: "holder" },
     { org: STRANGER_ORG, project: STRANGER_PROJECT, address: STRANGER_ADDRESS, suffix: "stranger" },
