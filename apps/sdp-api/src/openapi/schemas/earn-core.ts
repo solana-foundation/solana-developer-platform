@@ -71,7 +71,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. A loss makes it negative. Null when `costBasis` is null, the live value is unavailable, or a movement settled in the last 30 seconds, before the live value can reflect it. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.",
+      "What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. The refresh right after the exit still returns null, since that movement just settled. A loss makes it negative. Null when `costBasis` is null, the live value is unavailable, or a movement settled in the last 30 seconds, before the live value can reflect it. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.",
     example: "0.37",
   }),
 });

@@ -34,11 +34,7 @@ const positionFields = {
   parIntermediate: intermediate.optional(),
 };
 
-/**
- * A ledger figure an older API leaves out reads as unknown, the same as null,
- * so the dashboard keeps listing holdings during a rollout.
- */
-const ledgerFigure = z.string().nullable().default(null);
+const ledgerFigure = z.string().nullable();
 
 const tokenTotal = z.object({
   tokenMint: z.string(),

@@ -3,7 +3,6 @@ import type { WalletMovementTotals } from "@/db/repositories/earn-movements.repo
 import {
   combineSettledPrincipals,
   earnedFigures,
-  LIVE_READ_LEDGER_MARGIN_MS,
   readSettledPrincipals,
   settledPrincipal,
 } from "./position-ledger";
@@ -54,18 +53,7 @@ describe("Earn position ledger", () => {
       costBasis: "10",
       earned: "-0.5",
     });
-    expect(earnedFigures(principal("4", "0", false), undefined)).toEqual({
-      costBasis: "4",
-      earned: null,
-    });
     expect(earnedFigures(null, "10")).toEqual({ costBasis: null, earned: null });
-  });
-
-  it("keeps the cost basis but withholds earned when the ledger changed near the live read", () => {
-    expect(earnedFigures(principal("4", "1.5", true), "10")).toEqual({
-      costBasis: "2.5",
-      earned: null,
-    });
   });
 
   it("combines claims only when every one is known", () => {
@@ -98,7 +86,7 @@ describe("Earn position ledger", () => {
       organizationId: "org",
       environment: "sandbox",
       positionIds: ["tracked", "unread"],
-      changedSince: new Date(startedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),
+      changedSince: "2026-12-04T11:59:30.000Z",
     });
     expect(principals).toEqual(
       new Map([

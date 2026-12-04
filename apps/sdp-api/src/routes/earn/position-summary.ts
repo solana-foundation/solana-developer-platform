@@ -4,7 +4,11 @@ import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePositionSummary, EarnCoreTokenTotal } from "@sdp/types/earn-core";
 import type { EarnPositionRow } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
-import { type EarnSettledPrincipal, earnedFigures } from "./core/position-ledger";
+import {
+  combineSettledPrincipals,
+  type EarnSettledPrincipal,
+  earnedFigures,
+} from "./core/position-ledger";
 import type { VaultPositionCursor } from "./handlers/vault-position-cursor";
 import {
   type HydratedVaultPositionValue,
@@ -90,12 +94,8 @@ interface MutableTokenTotal {
   tokenMint: string;
   owners: Set<string>;
   values: string[];
-  deposits: string[];
-  payouts: string[];
-  /** A counted holding whose principal is unknown withholds this total's ledger figures. */
-  principalUnknown: boolean;
-  /** A counted holding's ledger changed near its live read, so `earned` waits. */
-  changedNearLiveRead: boolean;
+  /** Every counted holding's principal; one unknown withholds the total's ledger figures. */
+  principals: (EarnSettledPrincipal | null)[];
   positionCount: number;
   unavailablePositionCount: number;
 }
@@ -215,10 +215,7 @@ function addToTokenTotal(
       tokenMint: holding.tokenMint,
       owners: new Set(),
       values: [],
-      deposits: [],
-      payouts: [],
-      principalUnknown: false,
-      changedNearLiveRead: false,
+      principals: [],
       positionCount: 0,
       unavailablePositionCount: 0,
     };
@@ -228,31 +225,19 @@ function addToTokenTotal(
   total.positionCount += 1;
   if (tokenValue === undefined) total.unavailablePositionCount += 1;
   else total.values.push(tokenValue);
-  if (principal === null) total.principalUnknown = true;
-  else {
-    total.deposits.push(principal.deposits);
-    total.payouts.push(principal.payouts);
-    if (principal.changedNearLiveRead) total.changedNearLiveRead = true;
-  }
+  total.principals.push(principal);
 }
 
 function finalizeTokenTotal(total: MutableTokenTotal): EarnCoreTokenTotal {
   const tokenValue =
     total.unavailablePositionCount === 0 ? sumDecimalAmounts(total.values) : undefined;
-  const principal = total.principalUnknown
-    ? null
-    : {
-        deposits: sumDecimalAmounts(total.deposits),
-        payouts: sumDecimalAmounts(total.payouts),
-        changedNearLiveRead: total.changedNearLiveRead,
-      };
   return {
     tokenMint: total.tokenMint,
     walletCount: total.owners.size,
     positionCount: total.positionCount,
     unavailablePositionCount: total.unavailablePositionCount,
     tokenValue,
-    ...earnedFigures(principal, tokenValue),
+    ...earnedFigures(combineSettledPrincipals(total.principals), tokenValue),
   };
 }
 

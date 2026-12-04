@@ -1347,9 +1347,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const positionIds = [...params.positionIds];
       // Postgres numeric is exact, and every summed row shares its position's
       // deposit-token denomination. Unknown receipts contribute no invented
-      // amount and withhold earnings through the unvalued counts. Movements
-      // read through their position index. Requests have none, so their
-      // tenant index bounds that half.
+      // amount and withhold earnings through the unvalued counts. Both halves
+      // read through a position index (0251 for requests).
       const result = await db
         .prepare(
           `WITH facts AS (

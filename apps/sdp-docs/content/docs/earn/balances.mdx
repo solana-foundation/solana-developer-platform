@@ -109,7 +109,8 @@ Each position reports its earnings in its deposit token:
   withdrawal payouts. It goes negative once payouts exceed deposits.
 - `earned` is the live value minus `costBasis`. The live value is `tokenValue`
   plus any `parIntermediate.tokenValue`. After a full exit, `earned` is the
-  yield the position realized.
+  yield the position realized. The refresh right after the exit still returns
+  `null`, since that movement just settled.
 
 Both are `null`, never `0`, while SDP can't state them exactly:
 
