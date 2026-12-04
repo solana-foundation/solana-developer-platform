@@ -113,12 +113,13 @@ describe("Earn tab skeletons", () => {
     expect(html).not.toContain("data-earn-loading");
   });
 
-  it("draws Movements as the list's heading and Refresh over three ruled rows", () => {
+  it("draws Movements as the list's heading over three ruled rows, the stamp its refresh", () => {
     const html = renderToStaticMarkup(<EarnMovementsPageSkeleton />);
 
     expect(html).toContain('data-loading-layout="earn-movements"');
     expect(html).toContain('data-earn-loading="movements"');
-    expect(html).toContain("h-[var(--button-height-md)]");
+    // The tab row's read stamp is the list's refresh, so no button holds a place here.
+    expect(html).not.toContain("h-[var(--button-height-md)]");
     expect(occurrences(html, "border-b border-[var(--table-border)] pb-5")).toBe(3);
   });
 });

@@ -136,7 +136,6 @@
       "withdrawalStatusFailedDescription": "The withdrawal failed. Shares that were not redeemed remain in the position.",
       "strategiesTitle": "Available strategies",
       "strategiesDescription": "Provider-synced opportunities and live vault holdings for this environment.",
-      "refresh": "Refresh",
       "strategy": "Strategy",
       "apy": "APY",
       "liquidity": "Liquidity",
@@ -1168,6 +1167,17 @@
       "stepInput": "This step spends",
       "allHoldings": "All holdings",
       "expired": "These terms have expired. Refresh them before approving execution."
+    },
+    "refreshHoldings": "Refresh positions, balances and activity",
+    "needsYou": {
+      "title": "Needs you",
+      "waiting": "waiting",
+      "depositFailed": "This deposit failed. Send it again.",
+      "chooseRoute": "This withdrawal needs a route. Choose one to continue.",
+      "showAll": "Show all movements",
+      "waitedMinutes": "{count}m",
+      "waitedHours": "{count}h",
+      "waitedDays": "{count}d"
     }
   }
 }
