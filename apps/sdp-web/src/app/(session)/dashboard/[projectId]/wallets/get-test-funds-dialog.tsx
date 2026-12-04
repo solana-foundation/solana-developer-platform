@@ -19,13 +19,13 @@ import { useModalFocus } from "@/lib/use-modal-focus";
 /**
  * The dialog's own view of one row, not a status the API returns. `received`: SOL confirmed;
  * `requested`: sent on, not yet seen on chain (any stablecoin, or SOL that outlived the API's
- * wait); `limited`: the faucet's per-wallet limit refused it, so the row says to retry later;
- * `fallback`: SDP's request failed otherwise (an outage, an API closed to SDP, a lost
- * connection), so the row links out.
+ * wait); `later`: a limit refused it, or the faucet timed out and may still send, so the row
+ * gives the reason and no link; `fallback`: SDP's request failed otherwise (an outage, an API
+ * closed to SDP, a lost connection), so the row links out.
  */
 type RowState =
-  | { state: "idle" | "pending" | "received" | "requested" | "limited" }
-  | { state: "fallback"; reason: string };
+  | { state: "idle" | "pending" | "received" | "requested" }
+  | { state: "later" | "fallback"; reason: string };
 
 /** Each token's own faucet site: where a person requests by hand when SDP's request fails. */
 const ROWS = [
@@ -78,7 +78,7 @@ const INITIAL_ROWS: Record<WalletFaucetAsset, RowState> = {
 /**
  * Devnet funds for a sandbox wallet: SOL from the cluster's airdrop, USDC and EURC from Circle's
  * faucet, PYUSD and USDG from Paxos's, each requested by SDP. Each row keeps its own state, so
- * one asset's refusal leaves the others usable. A limit says to retry later; any other refusal
+ * one asset's refusal leaves the others usable. A limit or a timeout says to retry later; any other refusal
  * turns that row into a link to the token's own faucet site with the reason, and the address
  * below to paste there. Closing the dialog resets the rows, so reopening it can request again.
  */
@@ -123,9 +123,7 @@ export function GetTestFundsDialog({
   const requestAsset = async (asset: WalletFaucetAsset): Promise<RowState> => {
     const result = await requestDevnetFaucetAction(walletId, asset);
     if (result.status === "error") {
-      return result.retryLater
-        ? { state: "limited" }
-        : { state: "fallback", reason: result.message };
+      return { state: result.retryLater ? "later" : "fallback", reason: result.message };
     }
     return { state: result.asset === "sol" && result.confirmed ? "received" : "requested" };
   };
@@ -222,8 +220,8 @@ function rowDetail(
     case "received":
     case "requested":
       return description;
-    case "limited":
-      return t("DashboardCustody.testFunds.retryLater");
+    case "later":
+      return row.reason;
     case "fallback":
       return `${row.reason} ${t("DashboardCustody.testFunds.useFaucetSite")}`;
     default: {
@@ -288,8 +286,8 @@ function RowAction({
     case "received":
     case "requested":
       return <Badge variant="success">{t(`DashboardCustody.testFunds.${row.state}`)}</Badge>;
-    case "limited":
-      return <Badge variant="warning">{t("DashboardCustody.testFunds.limited")}</Badge>;
+    case "later":
+      return <Badge variant="warning">{t("DashboardCustody.testFunds.tryLater")}</Badge>;
     case "fallback":
       return (
         <Button asChild size="sm" variant="ghost">

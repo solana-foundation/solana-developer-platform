@@ -17,7 +17,12 @@ import {
   actionIdempotencyHeaders,
   isOutcomeUnknownAnswer,
 } from "@/lib/idempotency";
-import { createSdpApiClient, requestProjectHref, sdpApiAnswer } from "@/lib/sdp-api";
+import {
+  createSdpApiClient,
+  extractSdpApiError,
+  requestProjectHref,
+  sdpApiAnswer,
+} from "@/lib/sdp-api";
 import { isKnownCustodyProvider, type KnownCustodyProvider } from "./provider-catalog";
 
 function getString(formData: FormData, key: string): string {
@@ -327,7 +332,10 @@ export type WalletFaucetActionResult =
   | {
       status: "error";
       message: string;
-      /** The faucet's per-wallet limit refused it: the same request works later, not elsewhere. */
+      /**
+       * A limit refused it, or the faucet timed out and may still send: the same request may work
+       * later, and the faucet's own site is no better.
+       */
       retryLater: boolean;
     };
 
@@ -423,36 +431,39 @@ export async function requestDevnetFaucetAction(
   }
 }
 
+/** The API's reason for an issuer drip that timed out: the tokens may still arrive. */
+const ISSUER_TIMEOUT_REASON = "issuer_timeout";
+
 function toFaucetActionError(
   error: unknown,
   t: Awaited<ReturnType<typeof getTranslations>>
 ): Extract<WalletFaucetActionResult, { status: "error" }> {
-  if (isOutcomeUnknownAnswer(sdpApiAnswer(error))) {
-    return {
-      status: "error",
-      message: t("Shared.idempotency.outcomeUnknownCheckList"),
-      retryLater: false,
-    };
-  }
-  const raw = extractErrorMessage(error).trim();
-  const match = /^SDP API request failed \((\d+)\):\s*([\s\S]*)$/.exec(raw);
-  if (!match) {
-    return {
-      status: "error",
-      message: raw || t("DashboardCustody.unknownError"),
-      retryLater: false,
-    };
-  }
-  if (match[1] === "429") {
+  const { status, message } = extractSdpApiError(error);
+  // SDP's own quota and the issuer's limit both answer 429; either way the same request works later.
+  if (status === 429) {
     return {
       status: "error",
       message: t("DashboardCustody.testFunds.retryLater"),
       retryLater: true,
     };
   }
+  const isIssuerTimeout = status === 503 && errorReason(error) === ISSUER_TIMEOUT_REASON;
   return {
     status: "error",
-    message: getApiErrorMessageFromText(match[2] ?? "") || t("DashboardCustody.requestFailed"),
-    retryLater: false,
+    message: message.trim() || t("DashboardCustody.requestFailed"),
+    retryLater: isIssuerTimeout,
   };
+}
+
+/** `error.details.reason` from an sdp-api error body, when it names one. */
+function errorReason(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const body = /^SDP API request failed \(\d+\):\s*([\s\S]*)$/.exec(error.message)?.[1];
+  if (!body) return undefined;
+  try {
+    const reason: unknown = JSON.parse(body)?.error?.details?.reason;
+    return typeof reason === "string" ? reason : undefined;
+  } catch {
+    return undefined;
+  }
 }

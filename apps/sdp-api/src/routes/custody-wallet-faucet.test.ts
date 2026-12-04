@@ -264,6 +264,25 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
+    it("gives the hour back when the issuer surely sent nothing, and keeps it after a timeout", async () => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response("", { status: 500 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "transfer" })))
+        .mockRejectedValueOnce(new DOMException("The operation timed out.", "TimeoutError"));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const refused = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await refused.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      expect((await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" })).status).toBe(200);
+
+      const timedOut = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
+      expect(errorSchema.parse(await timedOut.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
+      expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
     it("refuses an asset the faucet does not send", async () => {
       const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdt" });
 

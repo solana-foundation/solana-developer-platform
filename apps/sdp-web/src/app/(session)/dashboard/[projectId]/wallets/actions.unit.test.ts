@@ -341,6 +341,26 @@ describe("requestDevnetFaucetAction", () => {
     });
   });
 
+  it("marks an issuer timeout as try later, keeping the API's message", async () => {
+    client.fetch.mockRejectedValue(
+      new Error(
+        `SDP API request failed (503): ${JSON.stringify({
+          error: {
+            code: "SERVICE_UNAVAILABLE",
+            message: "The tokens may still arrive.",
+            details: { reason: "issuer_timeout" },
+          },
+        })}`
+      )
+    );
+
+    await expect(requestDevnetFaucetAction("wallet_one", "eurc")).resolves.toEqual({
+      status: "error",
+      message: "The tokens may still arrive.",
+      retryLater: true,
+    });
+  });
+
   it("passes another refusal's message through without the HTTP status", async () => {
     client.fetch.mockRejectedValue(
       new Error(

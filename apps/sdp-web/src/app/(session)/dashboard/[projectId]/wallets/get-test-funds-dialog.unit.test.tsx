@@ -205,18 +205,25 @@ describe("GetTestFundsDialog", () => {
     }
   );
 
-  it("says to retry later, with no link, when the faucet's limit refuses", async () => {
+  it.each([
+    ["a limit", "Too many requests for now. Try again later."],
+    [
+      "a timeout",
+      "The token's faucet did not answer in time. The tokens may still arrive, so check the balance before trying again.",
+    ],
+  ])("says to try later, with no faucet link, after %s", async (_case, message) => {
     vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "error",
-      message: "This wallet reached the faucet’s limit. Try again later.",
+      message,
       retryLater: true,
     });
     const user = renderDialog();
 
     await user.click(within(row("EURC")).getByRole("button", { name: /^Request EURC/ }));
 
-    expect(await within(row("EURC")).findByText("Limit reached")).toBeTruthy();
-    expect(within(row("EURC")).getByText(/Try again later\./)).toBeTruthy();
+    expect(await within(row("EURC")).findByText("Try later")).toBeTruthy();
+    expect(within(row("EURC")).getByText(message)).toBeTruthy();
+    expect(within(row("EURC")).queryByText(/faucet’s site/)).toBeNull();
     expect(within(row("EURC")).queryByRole("link")).toBeNull();
   });
 

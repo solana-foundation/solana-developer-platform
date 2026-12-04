@@ -1,4 +1,3 @@
-import { readProviderBody } from "@sdp/payments/ramps/fetch";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
@@ -19,13 +18,16 @@ import {
   sol,
   solToLamports,
 } from "@solana/kit";
+import { z } from "zod";
 import {
+  AppError,
   forbidden,
   providerNotConfigured,
   rateLimited,
   serviceUnavailable,
   solanaRpcError,
 } from "@/lib/errors";
+import { fetchProviderJson } from "@/lib/provider-json";
 import { getLogger } from "@/runtime/logger";
 
 const DEVNET_FAUCET_LAMPORTS = solToLamports(sol("1"));
@@ -78,7 +80,7 @@ const CIRCLE_FAUCET_URL = "https://api.circle.com/v1/faucet/drips";
  */
 const PAXOS_FAUCET_URL = "https://api.sandbox.paxos.com/v2/treasury/faucet/transfers";
 const ISSUER_FAUCET_TIMEOUT_MS = 10_000;
-/** An issuer's refusal is read for the log only; anything longer is cut off unread. */
+/** An issuer's answer is read for the log only; anything longer is refused unread. */
 const ISSUER_FAUCET_MAX_BODY_BYTES = 4_096;
 
 /**
@@ -134,10 +136,13 @@ function circleFaucetUnavailable() {
   return providerNotConfigured("Circle's faucet API is not available on this deployment.");
 }
 
+/** Why an issuer drip failed: a timed-out drip may still arrive, so its meter claim stands. */
+export const ISSUER_FAUCET_TIMEOUT_REASON = "issuer_timeout";
+
 /**
- * One POST to an issuer's faucet; a 2xx is acceptance. The issuer's own wording is not ours to
- * show: its status decides the message, and the log keeps its words. Neither issuer documents an
- * error code for its per-wallet limit, so only a 429 reads as one.
+ * One POST to an issuer's faucet; a 2xx (Circle's is an empty 204) is acceptance. The shared
+ * provider client logs the issuer's own wording; its status decides the caller's message.
+ * Neither issuer documents an error code for its per-wallet limit, so only a 429 reads as one.
  */
 async function postIssuerFaucet(
   issuer: "circle" | "paxos",
@@ -145,68 +150,54 @@ async function postIssuerFaucet(
   url: string,
   request: { headers: Record<string, string>; body: Record<string, unknown> }
 ): Promise<void> {
-  let response: Response;
   try {
-    response = await fetch(url, {
+    await fetchProviderJson(issuer, url, z.unknown(), {
       method: "POST",
       headers: { ...request.headers, "Content-Type": "application/json" },
       body: JSON.stringify(request.body),
-      signal: AbortSignal.timeout(ISSUER_FAUCET_TIMEOUT_MS),
+      timeoutMs: ISSUER_FAUCET_TIMEOUT_MS,
+      maxBytes: ISSUER_FAUCET_MAX_BODY_BYTES,
+      acceptEmptyBody: true,
     });
   } catch (error) {
-    getLogger().warn(
-      {
-        event: "wallet_faucet_issuer_unreachable",
-        issuer,
-        asset,
-        error: error instanceof Error ? error.name : typeof error,
-      },
-      "Issuer faucet request failed"
-    );
-    // A timed-out request may have reached the issuer, which then sends the drip anyway.
-    throw serviceUnavailable(
-      error instanceof DOMException && error.name === "TimeoutError"
-        ? "The token's faucet did not answer in time. The tokens may still arrive, so check the balance before trying again."
-        : "The token's faucet could not be reached. Try again later."
-    );
+    throw issuerFaucetRefusal(issuer, asset, error);
   }
+}
 
-  if (response.ok) return;
-
-  let body = "";
-  try {
-    body = await readProviderBody(response, ISSUER_FAUCET_MAX_BODY_BYTES);
-  } catch (error) {
-    getLogger().warn(
-      {
-        event: "wallet_faucet_issuer_body_unread",
-        issuer,
-        asset,
-        http_status: response.status,
-        error: error instanceof Error ? error.name : typeof error,
-      },
-      "Issuer faucet refusal body could not be read"
-    );
+/** Maps the provider client's PROVIDER_UNAVAILABLE onto what the faucet's caller can act on. */
+function issuerFaucetRefusal(
+  issuer: "circle" | "paxos",
+  asset: WalletStablecoinFaucetAsset,
+  error: unknown
+): AppError {
+  if (!(error instanceof AppError) || error.code !== "PROVIDER_UNAVAILABLE") {
+    return serviceUnavailable("The token's faucet could not be reached. Try again later.");
   }
+  const status = error.details?.providerStatus;
+  const reason = error.details?.reason;
   getLogger().warn(
-    {
-      event: "wallet_faucet_issuer_refused",
-      issuer,
-      asset,
-      http_status: response.status,
-      issuer_message: body.slice(0, 200),
-    },
+    { event: "wallet_faucet_issuer_refused", issuer, asset, http_status: status, reason },
     "Issuer faucet refused the drip"
   );
-  if (issuer === "circle" && (response.status === 401 || response.status === 403)) {
-    throw circleFaucetUnavailable();
+  if (issuer === "circle" && (status === 401 || status === 403)) {
+    return circleFaucetUnavailable();
   }
-  if (response.status === 429) {
-    throw rateLimited(
+  if (status === 429) {
+    return rateLimited(
       "The token's faucet has sent this wallet its limit for now. Try again later."
     );
   }
-  throw serviceUnavailable("The token's faucet refused the request. Try again later.");
+  if (reason === "TimeoutError") {
+    return new AppError(
+      "SERVICE_UNAVAILABLE",
+      "The token's faucet did not answer in time. The tokens may still arrive, so check the balance before trying again.",
+      { reason: ISSUER_FAUCET_TIMEOUT_REASON }
+    );
+  }
+  if (status === undefined) {
+    return serviceUnavailable("The token's faucet could not be reached. Try again later.");
+  }
+  return serviceUnavailable("The token's faucet refused the request. Try again later.");
 }
 
 function assertDevnetScope(): void {
