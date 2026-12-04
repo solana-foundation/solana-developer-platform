@@ -18,7 +18,7 @@ import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { requestPendingProposalRecovery } from "@/db/repositories/proposal-recovery.repository";
 import { createSystemPaymentsRepository } from "@/db/repositories/repository-factory";
 import { verifyClerkJwt } from "@/lib/clerk-token";
-import { AppError } from "@/lib/errors";
+import { AppError, serviceUnavailable } from "@/lib/errors";
 import type { MoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
@@ -1121,6 +1121,35 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(
       mock.mock.calls.filter(([url]) => String(url).includes("/v1/transactions"))
     ).toHaveLength(0);
+  });
+  it("keeps the admission error and leaves the proposal unsent when the refusal cannot be audited either", async () => {
+    await ready();
+    const refusal = vi.spyOn(AuditService.prototype, "logWithin");
+    vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockImplementationOnce(async () => {
+      refusal.mockRejectedValueOnce(new Error("audit append failed"));
+      throw serviceUnavailable("Audit ledger unavailable");
+    });
+    const log = vi.spyOn(moneyPathEvents, "logEvent");
+    const response = await send();
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+    const row = z
+      .object({ id: z.string(), status: z.enum(PAYMENT_TRANSFER_STATUSES), error: z.null() })
+      .parse(
+        await getDb(env).queryOne(
+          "SELECT id, status, error FROM payment_transfers WHERE organization_id = ?",
+          [ORGANIZATION_ID]
+        )
+      );
+    expect(row.status).toBe("processing");
+    expect(await proposalPhase(row.id)).toBe("unsent");
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      expect.objectContaining({
+        event: "sdp_api_unaudited_transfer_refusal_failed",
+        transfer_id: row.id,
+      })
+    );
   });
   it("rolls the settle back when the audit append fails, and a retry records exactly one outcome", async () => {
     await ready();
