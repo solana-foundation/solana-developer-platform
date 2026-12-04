@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { fetchIssuedTokensByMintWhenIssuanceEnabled } from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
 import { fetchPaymentsAggregate } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { getTranslations } from "@/i18n/server";
 import { createTimedTrace } from "@/lib/request-tracing";
@@ -18,9 +19,13 @@ export default async function TokenHoldingsPage() {
   );
   // Same aggregate the home page already reads, so this page needs no new endpoint
   // and cannot disagree with the card it was opened from.
-  const aggregateResult = await trace.step("fetch_payments_aggregate", () =>
-    fetchPaymentsAggregate(apiClient.request)
-  );
+  // Issued tokens tell the unknown-mint badge which unlisted mints are the project's own.
+  const [aggregateResult, issuedTokensByMint] = await Promise.all([
+    trace.step("fetch_payments_aggregate", () => fetchPaymentsAggregate(apiClient.request)),
+    trace.step("fetch_issued_tokens", () =>
+      fetchIssuedTokensByMintWhenIssuanceEnabled(apiClient.request)
+    ),
+  ]);
 
   trace.log({ ok: aggregateResult.ok, hasAggregate: Boolean(aggregateResult.data?.balances) });
 
@@ -32,5 +37,10 @@ export default async function TokenHoldingsPage() {
     );
   }
 
-  return <HoldingsWorkspace balances={aggregateResult.data?.balances ?? []} />;
+  return (
+    <HoldingsWorkspace
+      balances={aggregateResult.data?.balances ?? []}
+      issuedMints={Object.keys(issuedTokensByMint)}
+    />
+  );
 }

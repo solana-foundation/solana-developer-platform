@@ -181,16 +181,19 @@ describe("IntegrationDetailView", () => {
     expect(markup).not.toContain(`href="${PROJECT_PATH}/wallets"`);
   });
 
-  it("details a self-service provider's credentials without the name or scope fields", async () => {
+  it("shows only the facts that help choose a provider, leaving setup inputs to the setup flow", async () => {
     const markup = await renderWithoutConnections(PRIVY_CONNECTED, true);
     expect(recordLine(markup, "Family")).toBe("Custody");
     expect(recordLine(markup, "Kind")).toBe("API");
     expect(recordLine(markup, "Set up by")).toBe("You, with your Privy app");
-    expect(recordLine(markup, "App ID")).toBe("From your Privy dashboard");
-    expect(recordLine(markup, "App secret")).toBe("Write-only, never shown again");
-    expect(recordLine(markup, "Connection name")).toBeNull();
-    expect(recordLine(markup, "Credential scope")).toBeNull();
     expect(recordLine(markup, "Resources")).toBe("View documentation");
+    // Setup inputs and rows every provider shares are not details.
+    expect(recordLine(markup, "App ID")).toBeNull();
+    expect(recordLine(markup, "App secret")).toBeNull();
+    expect(recordLine(markup, "Transaction signing")).toBeNull();
+    expect(recordLine(markup, "Additional wallets")).toBeNull();
+    // Privy creates more wallets after the first, so the single-wallet limit is not shown.
+    expect(recordLine(markup, "Wallets")).toBeNull();
   });
 
   it("links the Fireblocks guide only where the channel runs its BYOK setup", async () => {

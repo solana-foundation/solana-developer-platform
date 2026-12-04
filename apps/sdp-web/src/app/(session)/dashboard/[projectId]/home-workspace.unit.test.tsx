@@ -8,6 +8,7 @@ import { type State, SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
+import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import type { HomeActivityRow } from "./home-page.data";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
@@ -185,7 +186,7 @@ describe("Overview (HomeWorkspace)", () => {
     expect(scoped.getByText("SDP-Minted")).toBeTruthy();
     const wallets = scoped.getByRole("link", { name: "2 wallets" });
     expect(wallets.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/wallets");
-    const tokens = scoped.getByRole("link", { name: "2 tokens held" });
+    const tokens = scoped.getByRole("link", { name: "2 tokens" });
     const volume = scoped.getByRole("link", { name: "$1,234.50 today’s volume" });
     // Wallets and tokens share a line and today's volume holds its own, so the volume figure
     // landing after the counts never rewraps them.
@@ -216,7 +217,7 @@ describe("Overview (HomeWorkspace)", () => {
     renderOverview({ walletCount: 1, balances: [at(BALANCES, 0)] });
     const balance = within(requireSection("balance"));
     expect(balance.getByText("wallet")).toBeTruthy();
-    expect(balance.getByText("token held")).toBeTruthy();
+    expect(balance.getByText("token")).toBeTruthy();
     expect(balance.getByText("—")).toBeTruthy();
   });
 
@@ -235,11 +236,27 @@ describe("Overview (HomeWorkspace)", () => {
   it("lists a holding with no price beside the count, and says the total leaves it out", () => {
     renderOverview({ balances: [at(BALANCES, 0), UNPRICED_SOL] });
     const balance = within(requireSection("balance"));
-    expect(balance.getByRole("link", { name: "2 tokens held" })).toBeTruthy();
+    expect(balance.getByRole("link", { name: "2 tokens" })).toBeTruthy();
     expect(balance.getByText("SOL")).toBeTruthy();
     expect(
       balance.getByRole("button", { name: "Excludes 1 token with no price feed." })
     ).toBeTruthy();
+  });
+
+  it("names an Earn receipt token in the balance list by its strategy, whole", () => {
+    const receiptMint = "Rcpt1TokenMint11111111111111111111111111111";
+    vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(
+      new Map([[receiptMint, "Kamino Prime USDC Vault"]])
+    );
+    renderOverview({
+      balances: [
+        at(BALANCES, 0),
+        { token: "kUSDC", mint: receiptMint, amount: "5000000", uiAmount: "5", decimals: 6 },
+      ],
+    });
+    const balance = within(requireSection("balance"));
+    expect(balance.getByText("Kamino Prime USDC Vault")).toBeTruthy();
+    expect(balance.queryByText("kUSDC")).toBeNull();
   });
 
   it("counts today's payments when one moved a token with no price, never adding SOL to dollars", () => {
