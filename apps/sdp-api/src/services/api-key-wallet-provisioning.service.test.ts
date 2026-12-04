@@ -4,17 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import { getOrCreateDvpSettlementWallet } from "@/services/dvp/settlement-wallet";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
+import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -31,7 +32,6 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   );
 });
 
-const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
 const ORGANIZATION_ID = "org_api_key_provisioning";
 const PROJECT_ID = "prj_api_key_provisioning";
 const CONNECTION_ID = "cconn_api_key_provisioning";
@@ -76,25 +76,25 @@ describe("provisionApiKeyWallet", () => {
     env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
     env.PRIVY_APP_ID = original.privyAppId;
     env.PRIVY_APP_SECRET = original.privyAppSecret;
-    vi.clearAllMocks();
     await clearKVStores(env);
   });
 
   it("provisions a DvP settlement wallet under the named Connection", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "exact_api_key_wallet",
-      address: TEST_SOLANA_ADDRESSES.wallet3,
-    });
+    stubCustodyProvider(
+      privyWalletCreated({ id: "exact_api_key_wallet", address: TEST_SOLANA_ADDRESSES.wallet3 })
+    );
 
-    const wallet = await provisionApiKeyWallet(getDb(env), env, {
-      auditContext,
-      creationReason: "dvp_settlement_authority",
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      owner: { connectionId: CONNECTION_ID },
-      label: "Settlement wallet",
-      purpose: "dvp_settlement_authority",
-    });
+    const wallet = await inSandboxScope(() =>
+      provisionApiKeyWallet(getDb(env), env, {
+        auditContext,
+        creationReason: "dvp_settlement_authority",
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        owner: { connectionId: CONNECTION_ID },
+        label: "Settlement wallet",
+        purpose: "dvp_settlement_authority",
+      })
+    );
 
     expect(wallet.walletId).toBe("privy_exact_api_key_wallet");
     expect(
@@ -116,23 +116,33 @@ describe("provisionApiKeyWallet", () => {
   it("provisions a DvP settlement wallet as a Managed wallet of the named provider", async () => {
     env.PRIVY_APP_ID = "api-key-provisioning-managed-app";
     env.PRIVY_APP_SECRET = "api-key-provisioning-managed-secret";
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "managed_settlement_wallet",
-      address: TEST_SOLANA_ADDRESSES.wallet2,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({
+        id: "managed_settlement_wallet",
+        address: TEST_SOLANA_ADDRESSES.wallet2,
+      })
+    );
 
-    const wallet = await provisionApiKeyWallet(getDb(env), env, {
-      auditContext,
-      creationReason: "dvp_settlement_authority",
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      owner: { provider: "privy" },
-      label: "Settlement wallet",
-      purpose: "dvp_settlement_authority",
-    });
+    const wallet = await inSandboxScope(() =>
+      provisionApiKeyWallet(getDb(env), env, {
+        auditContext,
+        creationReason: "dvp_settlement_authority",
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        owner: { provider: "privy" },
+        label: "Settlement wallet",
+        purpose: "dvp_settlement_authority",
+      })
+    );
 
-    // Deployment credentials: no tenant Privy app is passed to the provider call.
-    expect(provisionPrivyWalletMock).toHaveBeenCalledExactlyOnceWith(env, {});
+    // Deployment credentials, never the project's Connection.
+    expect(sent.map(({ credential }) => credential)).toEqual([
+      {
+        provider: "privy",
+        appId: "api-key-provisioning-managed-app",
+        appSecret: "api-key-provisioning-managed-secret",
+      },
+    ]);
     expect(wallet.walletId).toBe("privy_managed_settlement_wallet");
     expect(
       await getDb(env).queryOne(
@@ -152,14 +162,17 @@ describe("provisionApiKeyWallet", () => {
   });
 
   it("audits first-use DVP wallet creation with its initiating actor, and does not create on reuse", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "dvp_settlement",
-      address: TEST_SOLANA_ADDRESSES.wallet3,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({ id: "dvp_settlement", address: TEST_SOLANA_ADDRESSES.wallet3 })
+    );
     const scope = { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID };
-    const first = await getOrCreateDvpSettlementWallet(env, auditContext, scope);
-    expect(await getOrCreateDvpSettlementWallet(env, auditContext, scope)).toEqual(first);
-    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
+    const first = await inSandboxScope(() =>
+      getOrCreateDvpSettlementWallet(env, auditContext, scope)
+    );
+    expect(
+      await inSandboxScope(() => getOrCreateDvpSettlementWallet(env, auditContext, scope))
+    ).toEqual(first);
+    expect(sent).toHaveLength(1);
     const audits = await getDb(env).queryMany<{
       api_key_id: string;
       resource_id: string;
@@ -209,6 +222,7 @@ describe("provisionApiKeyWallet", () => {
     "refuses a %s Connection before Provider I/O",
     async (_, connectionId, outOfChannelMode, refusal) => {
       custodyReleaseChannel.outOfChannelMode = outOfChannelMode;
+      const sent = stubCustodyProvider();
       const walletsBefore = await getDb(env).queryOne(
         "SELECT COUNT(*) AS count FROM custody_wallets"
       );
@@ -224,7 +238,7 @@ describe("provisionApiKeyWallet", () => {
         })
       ).rejects.toMatchObject(refusal);
 
-      expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
       expect(await getDb(env).queryOne("SELECT COUNT(*) AS count FROM custody_wallets")).toEqual(
         walletsBefore
       );
@@ -236,6 +250,7 @@ describe("provisionApiKeyWallet", () => {
       .prepare("UPDATE provider_credentials SET status = 'failed_validation' WHERE id = ?")
       .bind(CREDENTIAL_ID)
       .run();
+    const sent = stubCustodyProvider();
 
     await expect(
       provisionApiKeyWallet(getDb(env), env, {
@@ -247,11 +262,12 @@ describe("provisionApiKeyWallet", () => {
         purpose: "dvp_settlement_authority",
       })
     ).rejects.toMatchObject({ code: "CONFLICT", message: "Custody Connection is unavailable" });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 
   it("binds an existing Connection wallet while its BYOK pair is out of channel", async () => {
     custodyReleaseChannel.outOfChannelMode = "byok";
+    const sent = stubCustodyProvider();
 
     const response = await app.request(
       "/v1/api-keys",
@@ -282,7 +298,7 @@ describe("provisionApiKeyWallet", () => {
         .bind(body.data.apiKey.id)
         .first()
     ).toEqual({ custody_wallet_id: "cwlt_api_key_provisioning_default" });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 
   it.each(["/v1/api-keys", `/v1/projects/${PROJECT_ID}/api-keys`])(
@@ -293,6 +309,7 @@ describe("provisionApiKeyWallet", () => {
         wallets: await getDb(env).queryOne("SELECT COUNT(*) AS count FROM custody_wallets"),
       });
       const before = await countRows();
+      const sent = stubCustodyProvider();
 
       const response = await app.request(
         path,
@@ -313,7 +330,7 @@ describe("provisionApiKeyWallet", () => {
       expect(response.status).toBe(400);
       expect(await response.text()).toContain("provisionWallet is no longer accepted");
       expect(await countRows()).toEqual(before);
-      expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
     }
   );
 });

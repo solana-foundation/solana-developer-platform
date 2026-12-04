@@ -372,17 +372,16 @@ describe("/api/playground/v1/[...path]", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("forwards documented request bodies for DELETE operations", async () => {
-    const request = upstreamRequest().mockResolvedValue(upstreamOk({ deleted: true }));
+  it("runs a documented DELETE operation with its method and no body", async () => {
+    const request = upstreamRequest().mockResolvedValue(upstreamOk());
     mocks.createSdpApiClient.mockResolvedValue({ request });
-    const body = { provider: "privy", walletId: "privy_wallet_123" };
 
-    const response = await DELETE(playgroundRequest("DELETE", "/v1/wallets", { body }));
+    const response = await DELETE(playgroundRequest("DELETE", "/v1/counterparties/cpty_1"));
 
     expect(response.status).toBe(200);
     expect(request).toHaveBeenCalledWith(
-      "/v1/wallets",
-      expect.objectContaining({ method: "DELETE", body: JSON.stringify(body) })
+      "/v1/counterparties/cpty_1",
+      expect.objectContaining({ method: "DELETE", body: undefined })
     );
   });
 });

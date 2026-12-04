@@ -1,5 +1,4 @@
 import { generateKeyPairSync } from "node:crypto";
-import { SigningError } from "@sdp/custody/signing";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { hashString } from "@sdp/payments/hash";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +7,6 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import {
@@ -17,6 +15,11 @@ import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
+import {
+  privyWalletCreated,
+  providerStatus,
+  stubCustodyProvider,
+} from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -31,8 +34,6 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   );
 });
 
-const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
-
 const ORGANIZATION_ID = "org_custody_connection_wallets";
 const PROJECT_ID = "prj_custody_connection_wallets";
 const USER_ID = "usr_custody_connection_wallets";
@@ -45,6 +46,12 @@ const SECOND_WALLET_ID = "privy_connection_wallets_second";
 const CREATED_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet3;
 const PRIVY_APP_ID = "connection-wallets-app";
 const PRIVY_APP_SECRET = "connection-wallets-secret";
+const CONNECTION_CREDENTIAL = {
+  provider: "privy",
+  appId: PRIVY_APP_ID,
+  appSecret: PRIVY_APP_SECRET,
+} as const;
+const UNKEYED_PRIVY_CREATE = { method: "POST", path: "/wallets", body: { chain_type: "solana" } };
 const API_KEY = {
   id: "key_custody_connection_wallets",
   raw: "sk_test_custody_connection_wallets",
@@ -151,11 +158,11 @@ const BYOK_OUT_OF_CHANNEL_REFUSAL = {
   meta: { requestId: expect.any(String) },
 };
 
-async function request(path: string, method: "POST" | "DELETE", body: unknown): Promise<Response> {
+async function createWalletRequest(body: Record<string, string>): Promise<Response> {
   return app.request(
-    `/v1/wallets${path}`,
+    "/v1/wallets",
     {
-      method,
+      method: "POST",
       headers: {
         Authorization: `Bearer ${API_KEY.raw}`,
         "Content-Type": "application/json",
@@ -169,8 +176,6 @@ async function request(path: string, method: "POST" | "DELETE", body: unknown): 
 
 describe("Connection-owned wallet control plane", () => {
   beforeEach(async () => {
-    vi.clearAllMocks();
-    provisionPrivyWalletMock.mockReset();
     custodyReleaseChannel.outOfChannelMode = null;
     env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString("base64");
     env.PRIVY_APP_ID = "managed-privy-app-id";
@@ -188,12 +193,11 @@ describe("Connection-owned wallet control plane", () => {
   });
 
   it("creates an additional wallet under the named Connection", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "created_wallet",
-      address: CREATED_PUBLIC_KEY,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({ id: "created_wallet", address: CREATED_PUBLIC_KEY })
+    );
 
-    const response = await request("", "POST", {
+    const response = await createWalletRequest({
       connectionId: CONNECTION_ID,
       label: "Treasury",
       purpose: "transfer",
@@ -245,12 +249,7 @@ describe("Connection-owned wallet control plane", () => {
     });
     expect(JSON.stringify(audit)).not.toContain("connection-wallets-secret");
 
-    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
-    expect(provisionPrivyWalletMock).toHaveBeenCalledWith(
-      env,
-      { credentialRequest: true },
-      { appId: PRIVY_APP_ID, appSecret: PRIVY_APP_SECRET }
-    );
+    expect(sent).toEqual([{ credential: CONNECTION_CREDENTIAL, request: UNKEYED_PRIVY_CREATE }]);
 
     const persisted = await getDb(env)
       .prepare("SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?")
@@ -267,13 +266,14 @@ describe("Connection-owned wallet control plane", () => {
 
   it("does not call the Provider when the wallet creation intent cannot persist", async () => {
     const db = getDb(env);
+    const sent = stubCustodyProvider();
     const before = await walletCount();
     await db.execute(`ALTER TABLE audit_logs ADD CONSTRAINT fail_wallet_create_intent
       CHECK (metadata::jsonb->>'auditPhase' IS DISTINCT FROM 'intent') NOT VALID`);
     try {
-      const response = await request("", "POST", { connectionId: CONNECTION_ID });
+      const response = await createWalletRequest({ connectionId: CONNECTION_ID });
       expect(response.status).toBe(500);
-      expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
       expect(await walletCount()).toBe(before);
     } finally {
       await db.execute("ALTER TABLE audit_logs DROP CONSTRAINT fail_wallet_create_intent");
@@ -282,15 +282,14 @@ describe("Connection-owned wallet control plane", () => {
 
   it("returns the created wallet when outcome persistence fails and retains the audit intent", async () => {
     const db = getDb(env);
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "outcome_unavailable",
-      address: CREATED_PUBLIC_KEY,
-    });
+    stubCustodyProvider(
+      privyWalletCreated({ id: "outcome_unavailable", address: CREATED_PUBLIC_KEY })
+    );
     await db.execute(`ALTER TABLE audit_logs ADD CONSTRAINT fail_wallet_create_outcome
       CHECK (metadata::jsonb->>'auditPhase' IS DISTINCT FROM 'outcome') NOT VALID`);
     const failureLog = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
     try {
-      const response = await request("", "POST", { connectionId: CONNECTION_ID });
+      const response = await createWalletRequest({ connectionId: CONNECTION_ID });
       expect(response.status).toBe(201);
       const { data } = custodyWalletResponse.parse(await response.json());
       expect(
@@ -334,16 +333,13 @@ describe("Connection-owned wallet control plane", () => {
     const providerCreationReleased = new Promise<void>((resolve) => {
       releaseProviderCreation = resolve;
     });
-    provisionPrivyWalletMock.mockImplementationOnce(async () => {
+    stubCustodyProvider(async (sent) => {
       markProviderCreationStarted();
       await providerCreationReleased;
-      return {
-        walletId: "rotated_credential",
-        address: CREATED_PUBLIC_KEY,
-      };
+      return privyWalletCreated({ id: "rotated_credential", address: CREATED_PUBLIC_KEY })(sent);
     });
 
-    const creation = request("", "POST", { connectionId: CONNECTION_ID });
+    const creation = createWalletRequest({ connectionId: CONNECTION_ID });
     await providerCreationStarted;
     const rotatedCredentialId = "pcred_connection_wallets_rotated";
     const replacementSecret = await writeTestPrivyCredentialSecret(env, {
@@ -402,33 +398,34 @@ describe("Connection-owned wallet control plane", () => {
 
   it("rejects Connection wallet creation before Provider access when entitlement is revoked", async () => {
     await setPrivyEntitlement(false);
+    const sent = stubCustodyProvider();
     const before = await walletCount();
 
-    const response = await request("", "POST", { connectionId: CONNECTION_ID });
+    const response = await createWalletRequest({ connectionId: CONNECTION_ID });
 
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
     expect(await walletCount()).toBe(before);
   });
 
   it("refuses a Connection wallet out of the release channel before any Provider call", async () => {
     custodyReleaseChannel.outOfChannelMode = "byok";
+    const sent = stubCustodyProvider();
     const before = await walletCount();
-    const outOfChannel = await request("", "POST", { connectionId: CONNECTION_ID });
+    const outOfChannel = await createWalletRequest({ connectionId: CONNECTION_ID });
     expect(outOfChannel.status).toBe(403);
     expect(await outOfChannel.json()).toEqual(BYOK_OUT_OF_CHANNEL_REFUSAL);
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
     expect(await walletCount()).toBe(before);
   });
 
   it("creates a Managed wallet in the project's own scope, never under the Connection", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "managed_wallet",
-      address: CREATED_PUBLIC_KEY,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({ id: "managed_wallet", address: CREATED_PUBLIC_KEY })
+    );
 
-    const response = await request("", "POST", {
+    const response = await createWalletRequest({
       provider: "privy",
       label: "Managed",
       purpose: "transfer",
@@ -465,7 +462,16 @@ describe("Connection-owned wallet control plane", () => {
       environment: "sandbox",
     });
     // The deployment's Managed account, never the Connection's credential.
-    expect(provisionPrivyWalletMock).toHaveBeenCalledExactlyOnceWith(env, {});
+    expect(sent).toEqual([
+      {
+        credential: {
+          provider: "privy",
+          appId: "managed-privy-app-id",
+          appSecret: "managed-privy-app-secret",
+        },
+        request: UNKEYED_PRIVY_CREATE,
+      },
+    ]);
     expect(
       await getDb(env).queryMany(
         "SELECT id FROM custody_wallets WHERE custody_connection_id = ? ORDER BY id",
@@ -483,16 +489,17 @@ describe("Connection-owned wallet control plane", () => {
       )
       .bind(CONNECTION_ID)
       .run();
+    const sent = stubCustodyProvider();
     const before = await walletCount();
 
-    const response = await request("", "POST", { connectionId: CONNECTION_ID });
+    const response = await createWalletRequest({ connectionId: CONNECTION_ID });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       error: { code: "CONFLICT", message: "Custody Connection is unavailable" },
       meta: { requestId: expect.any(String) },
     });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
     expect(await walletCount()).toBe(before);
     expect(
       await getDb(env).queryOne(
@@ -503,19 +510,19 @@ describe("Connection-owned wallet control plane", () => {
 
   it("maps an ambiguous Provider result to 503 without a local row", async () => {
     const orphanRiskLog = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
-    provisionPrivyWalletMock.mockRejectedValueOnce(
-      new Error("raw Provider response with connection-wallets-secret")
-    );
+    const sent = stubCustodyProvider(() => {
+      throw new Error("raw Provider response with connection-wallets-secret");
+    });
     const before = await walletCount();
 
-    const response = await request("", "POST", { connectionId: CONNECTION_ID });
+    const response = await createWalletRequest({ connectionId: CONNECTION_ID });
 
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
       error: { code: "PROVIDER_UNAVAILABLE" },
     });
     expect(await walletCount()).toBe(before);
-    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
+    expect(sent).toHaveLength(1);
     expect(
       await getDb(env).queryOne(
         "SELECT COUNT(*) AS count FROM audit_logs WHERE metadata::jsonb->>'auditPhase' = 'intent'"
@@ -536,11 +543,9 @@ describe("Connection-owned wallet control plane", () => {
 
   it("does not report a conclusive Provider rejection as orphan risk", async () => {
     const orphanRiskLog = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
-    provisionPrivyWalletMock.mockRejectedValueOnce(
-      new SigningError("invalid credentials", "PROVIDER_CREDENTIAL_INVALID")
-    );
+    stubCustodyProvider(providerStatus(401));
 
-    const response = await request("", "POST", { connectionId: CONNECTION_ID });
+    const response = await createWalletRequest({ connectionId: CONNECTION_ID });
 
     expect(response.status).toBe(503);
     const outcome = await getDb(env).queryOne<{ status: string; metadata: string }>(
@@ -559,11 +564,14 @@ describe("Connection-owned wallet control plane", () => {
     orphanRiskLog.mockRestore();
   });
 
-  it("leaves the audit intent open when Fireblocks answers a vault create without its id", async () => {
+  it.each([
+    ["a vault create answered without its id", Response.json({})],
+    ["a vault create answered 503", Response.json({ message: "unavailable" }, { status: 503 })],
+  ])("leaves the audit intent open after %s from Fireblocks", async (_answer, vaultCreate) => {
     await seedFireblocksConnection();
-    const fetch = stubProviderFetch().mockResolvedValueOnce(Response.json({}));
+    const fetch = stubProviderFetch().mockResolvedValueOnce(vaultCreate);
 
-    const response = await request("", "POST", { connectionId: "cconn_connection_wallets_fb" });
+    const response = await createWalletRequest({ connectionId: "cconn_connection_wallets_fb" });
 
     expect(response.status).toBe(503);
     expect(fetch).toHaveBeenCalledOnce();
@@ -578,13 +586,12 @@ describe("Connection-owned wallet control plane", () => {
   });
 
   it("maps known Provider success plus persistence failure to 500", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: FIRST_WALLET_ID,
-      address: TEST_SOLANA_ADDRESSES.wallet1,
-    });
+    stubCustodyProvider(
+      privyWalletCreated({ id: "connection_wallets_first", address: TEST_SOLANA_ADDRESSES.wallet1 })
+    );
     const before = await walletCount();
 
-    const response = await request("", "POST", { connectionId: CONNECTION_ID });
+    const response = await createWalletRequest({ connectionId: CONNECTION_ID });
 
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: { code: "INTERNAL_ERROR" } });
@@ -599,30 +606,6 @@ describe("Connection-owned wallet control plane", () => {
         "SELECT COUNT(*) AS count FROM audit_logs WHERE metadata::jsonb->>'auditPhase' = 'outcome'"
       )
     ).toEqual({ count: 0 });
-  });
-
-  it("returns static unsupported deletion before release-channel gates", async () => {
-    custodyReleaseChannel.outOfChannelMode = "byok";
-
-    const response = await request("", "DELETE", {
-      walletId: FIRST_WALLET_ID,
-      provider: "privy",
-    });
-
-    expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({
-      error: {
-        code: "BAD_REQUEST",
-        message: "Wallet deletion not supported for provider: privy",
-      },
-    });
-    expect(
-      await getDb(env)
-        .prepare("SELECT status FROM custody_wallets WHERE id = ?")
-        .bind(FIRST_WALLET_RECORD_ID)
-        .first()
-    ).toEqual({ status: "active" });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
   });
 });
 
