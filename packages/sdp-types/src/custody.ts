@@ -502,21 +502,6 @@ export type CustodyWalletPurpose =
    * tokens around.
    */
   | "dvp_settlement_authority";
-/**
- * Legacy Config lifecycle states; an absent Config is not a stored status. An
- * `archived` Config is retired for good: it never resolves, never re-activates,
- * and never arbitrates the per-scope provider uniqueness.
- */
-export const CUSTODY_CONFIG_STATUSES = ["active", "inactive", "archived"] as const;
-export type CustodyConfigStatus = (typeof CUSTODY_CONFIG_STATUSES)[number];
-
-export type InactiveCustodyConfigStatus = Exclude<CustodyConfigStatus, "active">;
-
-/** Config statuses that leave the provider unconnected for the project. */
-export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigStatus[] =
-  CUSTODY_CONFIG_STATUSES.filter(
-    (status): status is InactiveCustodyConfigStatus => status !== "active"
-  );
 export type CustodyWalletStatus = "active" | "inactive";
 
 /**
