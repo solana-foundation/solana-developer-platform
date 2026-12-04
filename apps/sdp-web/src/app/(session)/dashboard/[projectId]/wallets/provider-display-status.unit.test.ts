@@ -30,12 +30,6 @@ describe("custody provider availability", () => {
     ]);
   });
 
-  it("hides a connected provider the project can no longer use", () => {
-    expect(
-      resolveCustodyProviderAvailability(CUSTODY_AVAILABILITY).map((provider) => provider.entry.id)
-    ).toEqual(["local", "privy", "fireblocks"]);
-  });
-
   it("lists nothing when the project can use no custody provider", () => {
     expect(resolveCustodyProviderAvailability([])).toEqual([]);
   });

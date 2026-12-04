@@ -44,11 +44,15 @@ const PRIVY_CONNECTED: DisplayedCustodyIntegration = {
   integration: {
     family: "custody",
     provider: "privy",
-    modes: ["managed"],
+    modes: ["managed", "byok"],
     unavailableModes: [],
-    setup: { status: "connected", mode: "managed" },
+    setup: { status: "connected", mode: "byok" },
   },
-  state: { status: "connected", mode: "managed" },
+  state: { status: "connected", mode: "byok" },
+};
+const PRIVY_PROVIDED: DisplayedCustodyIntegration = {
+  integration: { ...PRIVY_CONNECTED.integration, setup: { status: "provided" } },
+  state: { status: "provided" },
 };
 const PARA_NOT_CONFIGURED = notConfigured("para");
 const FIREBLOCKS_NOT_CONFIGURED = notConfigured("fireblocks");
@@ -168,6 +172,24 @@ describe("IntegrationDetailView", () => {
     expect(markup).toContain('data-connection-id="conn_test_a91c"');
     expect(markup).not.toContain(`href="${PROJECT_PATH}/wallets"`);
   });
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    "offers Create wallet on a provided provider beside its connections only to a custody manager (%s)",
+    async (canManageCustody, offered) => {
+      const markup = await render({
+        displayed: PRIVY_PROVIDED,
+        releaseChannel: "experimental",
+        canManageCustody,
+        custodyConnections: "restricted",
+      });
+      expect(markup).toContain("Provided by SDP");
+      expect(markup.includes(`${PROJECT_PATH}/wallets/setup?provider=privy`)).toBe(offered);
+      expect(markup.includes("Create wallet")).toBe(offered);
+    }
+  );
 
   it("tells a viewer who cannot read connections why, without a band action", async () => {
     const markup = await render({
