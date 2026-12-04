@@ -1,4 +1,6 @@
 import { SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
+import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import { createCustodyProposalState } from "@sdp/types/custody-proposals";
 import {
   type PaymentTransferStatus,
   PROVIDER_OBSERVABLE_RAMP_TRANSFER_STATUSES,
@@ -17,6 +19,8 @@ import type { DatabaseExecutor } from "@/db/client";
 import { buildInClause, escapeLikePattern } from "@/db/postgres-utils";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
+import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
+import { generateCustodyProposalId } from "./custody-proposals.repository.postgres";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
 import { PAYMENT_TRANSACTION_KIND_SQL } from "./payments.kind";
 import type {
@@ -481,8 +485,23 @@ export function createPostgresPaymentsRepository(
              updated_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, CASE WHEN ?::boolean THEN sdp_iso_now() END, sdp_iso_now(), sdp_iso_now())
            RETURNING *
+           ),
+           cp AS (
+             INSERT INTO custody_proposals
+               (id, organization_id, project_id, custody_wallet_id, payment_transfer_id, provider,
+                binding, ${STATE_COLUMNS.join(", ")}, next_check_at, created_at, updated_at)
+             SELECT ?, pt.organization_id, pt.project_id, pt.custody_wallet_id, pt.id, ?, ?::jsonb,
+                    ${STATE_COLUMNS.map(() => "?").join(", ")}, pt.created_at, pt.created_at,
+                    pt.created_at
+               FROM pt
+              WHERE ?::boolean
+             RETURNING provider_phase, provider_status, provider_sub_status
            )
-           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind,
+                  cp.provider_phase AS proposal_provider_phase,
+                  cp.provider_status AS proposal_provider_status,
+                  cp.provider_sub_status AS proposal_provider_sub_status
+             FROM pt LEFT JOIN cp ON true`
         )
         .bind(
           input.id,
@@ -516,7 +535,14 @@ export function createPostgresPaymentsRepository(
             : JSON.stringify(moneyPrincipalSchema.parse(input.initiatedByPrincipal)),
           input.idempotencyKey ?? null,
           input.idempotencyFingerprint ?? null,
-          input.status === "confirmed"
+          input.status === "confirmed",
+          generateCustodyProposalId(),
+          input.custodyProposal === null
+            ? null
+            : z.enum(CUSTODY_PROVIDERS).parse(input.custodyProposal.provider),
+          JSON.stringify(input.custodyProposal === null ? {} : input.custodyProposal.binding),
+          ...stateValues(createCustodyProposalState()),
+          input.custodyProposal !== null
         )
         .first<PaymentTransferProjectionRow>();
 

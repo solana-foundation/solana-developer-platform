@@ -45,6 +45,7 @@ import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { CounterpartyAccountRow } from "@/db/repositories/counterparty-account.repository";
 import {
+  type CreatePaymentTransferInput,
   generatePaymentTransferId,
   type PaymentTransferDirection as TransferDirection,
   type PaymentTransferRow as TransferRow,
@@ -117,7 +118,10 @@ import {
   type CriticalOutcome,
   criticalOutcomeEntry,
 } from "@/services/audit.service";
-import type { CustodyTransferProposer } from "@/services/custody/signing/admitted-transfer-proposer";
+import type {
+  CustodyTransferProposer,
+  TransferProposalIntent,
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { callerInsufficientFundsError } from "@/services/fee-payment-errors";
 import {
@@ -128,6 +132,7 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
+import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-compatibility";
 import {
   isFireblocksTransfer,
   refreshFireblocksTransfer,
@@ -192,6 +197,7 @@ async function createTransferRecord(
      */
     idempotency: { key: string; fingerprint: string } | null;
     providerData?: Record<string, unknown>;
+    custodyProposal: CreatePaymentTransferInput["custodyProposal"];
     /** The network fee the source wallet will pay, when known before broadcast. */
     fee?: number | null;
   }
@@ -234,6 +240,7 @@ async function createTransferRecord(
       initiatedByPrincipal: principal,
       idempotencyKey,
       idempotencyFingerprint: input.idempotency?.fingerprint ?? null,
+      custodyProposal: input.custodyProposal,
     });
 
     if (!createdRow) {
@@ -264,6 +271,20 @@ async function createTransferRecord(
     }
     throw error;
   }
+}
+
+function fireblocksTransferProposal(
+  fireblocks: { intent: TransferProposalIntent } | null
+): CreatePaymentTransferInput["custodyProposal"] {
+  if (fireblocks === null) return null;
+  return {
+    provider: "fireblocks",
+    binding: fireblocksProposalBindingSchema.parse({
+      ...fireblocks.intent,
+      version: 1,
+      provider: "fireblocks",
+    }),
+  };
 }
 
 type CreateTransferBody = z.output<typeof createTransferSchema>;
@@ -1298,6 +1319,7 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
         initiatedByKeyId: scope.auth.id,
         idempotency,
         providerData: fireblocks ? { fireblocksTransfer: fireblocks.intent } : undefined,
+        custodyProposal: fireblocksTransferProposal(fireblocks),
         fee: walletFeeAtCreation(fireblocks !== null),
       });
 
