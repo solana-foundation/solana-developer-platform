@@ -20,7 +20,7 @@ export async function readFireblocksSigningProposal(
   row: FireblocksSigningProposalRow
 ) {
   const custody = new CustodyRuntimeTargets(getDb(env), env);
-  const reader = await custody.proposalObserver(
+  const { status: readStatus } = await custody.proposalObserver(
     {
       organizationId: row.organization_id,
       projectId: row.project_id,
@@ -29,7 +29,7 @@ export async function readFireblocksSigningProposal(
     row.binding
   );
   // The read refuses a transaction that is not this wallet's sign-only request under this id.
-  const status = await reader.status(row.id);
+  const status = await readStatus(row.id);
   if (!status) {
     if (
       row.state.providerTransactionId === null &&
