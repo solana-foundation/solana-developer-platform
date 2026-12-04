@@ -49,15 +49,26 @@ const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
 ]);
 export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
 
+function byokAuthenticationSchema(provider: ByokCustodyProvider) {
+  switch (provider) {
+    case "privy":
+      return privyAuthenticationSchema;
+    case "fireblocks":
+      return fireblocksAuthenticationSchema;
+    default: {
+      const unhandled: never = provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
+
 /** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
 export function credentialPayload(
   provider: ByokCustodyProvider,
   fields: ByokCredentialSecretFields,
   environment: SdpEnvironment | undefined
 ): Record<string, string> {
-  const parsed = (
-    provider === "privy" ? privyAuthenticationSchema : fireblocksAuthenticationSchema
-  ).safeParse(fields);
+  const parsed = byokAuthenticationSchema(provider).safeParse(fields);
   if (!parsed.success) throw badRequest("Invalid provider credential fields");
   if ("appId" in parsed.data) return parsed.data;
   if (!environment) throw internalError("Project environment is required");
