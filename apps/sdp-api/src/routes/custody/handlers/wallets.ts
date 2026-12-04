@@ -626,4 +626,3 @@ export const getWalletById = async (c: AppContext) => {
 
   return success(c, response);
 };
-
