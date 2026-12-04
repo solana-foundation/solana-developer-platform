@@ -1553,8 +1553,8 @@ async function runReplacementUpdate(input: {
   const paymentMint = await loadPaymentMint(mint);
   const { tokenProgram } = paymentMint;
   // A fresh attempt reads the source account (checking its owner) before it sends anything. A
-  // resumed one reads it only if it still has to sign the authorization, so a retry whose
-  // authorization already landed finishes even if the account changed owners since.
+  // resumed one reads it only before a send it still has to make, so a retry whose steps already
+  // landed finishes even if the account changed owners since.
   const [sourceAta] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
   let sourceTokenAccount = resumedAttempt
     ? null
@@ -1618,6 +1618,7 @@ async function runReplacementUpdate(input: {
     failureMessage: "Recurring payment replacement plan creation failed on-chain",
   });
   if (!onChainPlan) {
+    sourceTokenAccount ??= await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
     attempt = requireUpdatedAttempt(
       await recurringRepo.updateUpdateAttempt({
         attemptId: attempt.id,

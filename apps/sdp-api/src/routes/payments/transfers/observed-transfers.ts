@@ -60,15 +60,6 @@ interface RpcTokenBalanceAmount {
   uiAmountString?: string | null;
 }
 
-interface RpcTokenBalanceRecord {
-  accountIndex?: number;
-  mint?: string;
-  owner?: string;
-  /** The token program that owns the balance's account. */
-  programId?: string;
-  uiTokenAmount?: RpcTokenBalanceAmount;
-}
-
 interface ParsedTransactionResponse {
   error?: {
     message?: string;
@@ -79,8 +70,10 @@ interface ParsedTransactionResponse {
       err?: unknown;
       fee?: bigint;
       innerInstructions?: readonly ParsedInstructionGroup[] | null;
-      postTokenBalances?: readonly RpcTokenBalanceRecord[] | null;
-      preTokenBalances?: readonly RpcTokenBalanceRecord[] | null;
+      /** Parsed per entry by `tokenAccountBalanceSchema`. */
+      postTokenBalances?: readonly unknown[] | null;
+      /** Parsed per entry by `tokenAccountBalanceSchema`. */
+      preTokenBalances?: readonly unknown[] | null;
     } | null;
     slot?: bigint;
     transaction?: {

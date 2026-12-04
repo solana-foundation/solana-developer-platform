@@ -10087,6 +10087,89 @@ describe("Payments routes — recurring", () => {
         expect(sent).not.toHaveBeenCalled();
       });
 
+      it("refuses a stale activation that still has to authorize once its source account changed owners", async () => {
+        const created = await createRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+        const planId = `psp_${crypto.randomUUID()}`;
+        const subscriptionId = `psub_${crypto.randomUUID()}`;
+        const staleAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+        await seedPlanRow(planId, "active", staleAt);
+        await getDb(env)
+          .prepare(
+            `INSERT INTO payment_subscriptions (
+               id, organization_id, project_id, plan_id, counterparty_id, subscriber_address,
+               status, created_by, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 'pending_authorization', ?, ?, ?)`
+          )
+          .bind(
+            subscriptionId,
+            TEST_ORG.id,
+            TEST_PROJECT.id,
+            planId,
+            created.counterpartyId,
+            recurringExecution.sourceSigner().address,
+            TEST_USER.id,
+            staleAt,
+            staleAt
+          )
+          .run();
+        // The earlier run sent the subscription after recording its address, and died.
+        await getDb(env)
+          .prepare(
+            `UPDATE payment_recurring_payments
+                SET status = 'activating', plan_id = ?, subscription_id = ?, plan_pda = ?,
+                    plan_created_at = '1770000000', plan_creation_signature = ?,
+                    subscription_pda = ?, updated_at = ?
+              WHERE id = ?`
+          )
+          .bind(
+            planId,
+            subscriptionId,
+            TEST_SOLANA_ADDRESSES.wallet3,
+            testSignature(1),
+            TEST_SOLANA_ADDRESSES.wallet3,
+            staleAt,
+            created.id
+          )
+          .run();
+        await getDb(env)
+          .prepare(
+            `INSERT INTO payment_recurring_payment_activation_attempts (
+               id, organization_id, project_id, recurring_payment_id, status, stage,
+               plan_creation_signature, authorization_signature, error, metadata,
+               created_at, updated_at
+             ) VALUES (?, ?, ?, ?, 'processing', 'authorize_subscription', ?, NULL, NULL,
+               '{}'::jsonb, ?, ?)`
+          )
+          .bind(
+            `prpa_${crypto.randomUUID()}`,
+            TEST_ORG.id,
+            TEST_PROJECT.id,
+            created.id,
+            testSignature(1),
+            staleAt,
+            staleAt
+          )
+          .run();
+        // The subscription never landed, so the run must still sign for the source account.
+        fetchMaybeSubscriptionDelegationMock.mockResolvedValue(noAccount);
+        await recurringExecution.reassignSource(
+          address(DEVNET_USDC_MINT),
+          TOKEN_PROGRAM_ADDRESS,
+          address(TEST_SOLANA_ADDRESSES.wallet2)
+        );
+        const sent = sends();
+
+        const retry = await app.request(
+          actionPath(created.id, "activate"),
+          { method: "POST", headers: keyed(crypto.randomUUID()), body: "{}" },
+          env
+        );
+
+        expect(retry.status).toBe(400);
+        expect(await retry.text()).toContain("belongs to another owner");
+        expect(sent).not.toHaveBeenCalled();
+      });
+
       it("sends a cancel again once its saved send expired without landing", async () => {
         mockDistinctRecentBlockhashes();
         const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
