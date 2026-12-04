@@ -99,21 +99,15 @@ const walletBalanceRowSchema = z.object({
 
 type WalletBalanceRow = z.infer<typeof walletBalanceRowSchema>;
 
-const walletRowSchema = z
-  .object({
-    id: z.string().min(1),
-    publicKey: z.string().min(1),
-    label: z.string().nullable().default(null),
-    custodyConfigId: z.string().min(1).optional(),
-    custodyConnectionId: z.string().min(1).optional(),
-    isRuntimeExecutionAllowed: z.boolean(),
-    balances: z.array(walletBalanceRowSchema).nullish(),
-  })
-  .refine(
-    (wallet) =>
-      (wallet.custodyConfigId !== undefined) !== (wallet.custodyConnectionId !== undefined),
-    { message: "Wallet must have exactly one custody owner" }
-  );
+const walletRowSchema = z.object({
+  id: z.string().min(1),
+  publicKey: z.string().min(1),
+  label: z.string().nullable().default(null),
+  // Absent on a Managed wallet; a BYOK wallet names its Connection.
+  custodyConnectionId: z.string().min(1).optional(),
+  isRuntimeExecutionAllowed: z.boolean(),
+  balances: z.array(walletBalanceRowSchema).nullish(),
+});
 
 const walletsResponseSchema = z.object({
   data: z.union([z.array(walletRowSchema), z.object({ wallets: z.array(walletRowSchema) })]),
@@ -142,7 +136,6 @@ function mapWallets(rows: z.infer<typeof walletRowSchema>[]): DvpCreateWallet[] 
     id: wallet.id,
     address: wallet.publicKey,
     label: wallet.label,
-    custodyConfigId: wallet.custodyConfigId,
     custodyConnectionId: wallet.custodyConnectionId,
     isRuntimeExecutionAllowed: wallet.isRuntimeExecutionAllowed,
     // Absent or null means the read did not carry balances, which is not "holds nothing".
