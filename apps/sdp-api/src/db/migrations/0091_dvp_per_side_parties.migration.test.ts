@@ -86,6 +86,18 @@ async function rewindPre0091Shape(params: { walletId: string }): Promise<void> {
   `);
 }
 
+async function seedWallet(
+  id: string,
+  scope: { organizationId: string; projectId: string }
+): Promise<void> {
+  await client.query(
+    `INSERT INTO custody_wallets
+       (id, wallet_id, public_key, status, organization_id, project_id, provider, environment)
+     VALUES ($1, 'w1', '5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn', 'active', $2, $3, 'local', 'sandbox')`,
+    [id, scope.organizationId, scope.projectId]
+  );
+}
+
 /**
  * Inserts a dvp_trades row with the pre-0091 column shape. Only the columns
  * the migration touches are parameterised; the rest are constants from 0077.
@@ -163,15 +175,7 @@ afterEach(async () => {
 describe("0091_dvp_per_side_parties", () => {
   it("backfills in-flight creator-leg funding into dvp_leg_funding_claims", async () => {
     const { organizationId, projectId } = await seedOrgProject(client, "backfill");
-    await client.query(
-      `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-       VALUES ('cust_backfill', $1, $2, 'local', 'x', 'active')`,
-      [organizationId, projectId]
-    );
-    await client.query(
-      `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-       VALUES ('cwlt_backfill', 'cust_backfill', 'w1', '5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn', 'active')`
-    );
+    await seedWallet("cwlt_backfill", { organizationId, projectId });
 
     await rewindPre0091Shape({ walletId: "cwlt_backfill" });
 
@@ -302,15 +306,7 @@ describe("0091_dvp_per_side_parties", () => {
 
   it("drops the six columns", async () => {
     const { organizationId, projectId } = await seedOrgProject(client, "droptest");
-    await client.query(
-      `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-       VALUES ('cust_droptest', $1, $2, 'local', 'x', 'active')`,
-      [organizationId, projectId]
-    );
-    await client.query(
-      `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-       VALUES ('cwlt_droptest', 'cust_droptest', 'w1', '5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn', 'active')`
-    );
+    await seedWallet("cwlt_droptest", { organizationId, projectId });
 
     await rewindPre0091Shape({ walletId: "cwlt_droptest" });
 
