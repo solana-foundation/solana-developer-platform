@@ -27,6 +27,7 @@ import type {
   SignRequest,
   TransferExpectation,
 } from "#/provider";
+import { FIREBLOCKS_LIST_MAX_RESPONSE_BYTES } from "#/providers/fireblocks/api";
 import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
@@ -401,7 +402,13 @@ describe("fireblocksProvider", () => {
       assetId: "USDC_SOL_TEST",
       decimals: 6,
     });
-    expect(sent).toEqual([{ method: "GET", path: "/v1/supported_assets" }]);
+    expect(sent).toEqual([
+      {
+        method: "GET",
+        path: "/v1/supported_assets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+    ]);
   });
 
   it.each<[string, Record<string, unknown>[]]>([
@@ -453,15 +460,23 @@ describe("fireblocksProvider", () => {
     ).resolves.toBe(state);
   });
 
-  it("reads both address books for a destination", async () => {
+  it("reads both address books for a destination under the list response cap", async () => {
     const { sent, transfer } = addressBooks([], [{ ...PAYEE, status: "APPROVED" }]);
 
     await expect(
       transfer.destination({ assetId: "USDC_SOL_TEST", address: recipient })
     ).resolves.toBe("approved");
     expect(sent).toEqual([
-      { method: "GET", path: "/v1/external_wallets" },
-      { method: "GET", path: "/v1/internal_wallets" },
+      {
+        method: "GET",
+        path: "/v1/external_wallets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+      {
+        method: "GET",
+        path: "/v1/internal_wallets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
     ]);
   });
 
