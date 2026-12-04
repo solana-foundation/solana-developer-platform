@@ -167,54 +167,44 @@ export function isStagedProviderRefusalReason(
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
   supportsAdditionalWalletCreation: boolean;
-  supportsWalletDeletion: boolean;
 }
 
 export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProviderCapabilities> = {
   local: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: false,
-    supportsWalletDeletion: false,
   },
   fireblocks: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   privy: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   coinbase_cdp: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   para: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   turnkey: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   dfns: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   ibm_haven: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   utila: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
 };
 
@@ -601,11 +591,6 @@ export interface CustodyWalletByIdResponse {
 
 export interface CustodyWalletMetadataResponse {
   wallet: CustodyWalletMetadata;
-}
-
-export interface DeleteWalletResponse {
-  walletId: string;
-  deleted: true;
 }
 
 export interface SignerCheckResponse {
