@@ -4,7 +4,6 @@ import { z } from "zod";
 import { errorResponseSchema, walletIdParamSchema } from "@/openapi/schemas/base";
 import {
   createCustodyWalletRequestSchema,
-  deleteWalletRequestSchema,
   orgCustodyProviderSchema,
   signerCheckRequestSchema,
   updateCustodyWalletRequestSchema,
@@ -15,7 +14,6 @@ import {
 } from "@/routes/internal-custody/fireblocks/proposals/schemas";
 import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
-  custodyDeleteWalletResponse,
   custodySignerCheckResponse,
   custodyWalletAggregateResponse,
   custodyWalletByIdResponse,
@@ -129,31 +127,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
           "Forbidden: the caller lacks the route's action or the API key is wallet-scoped, or the provider account was refused. A refusal's details.reason names the failed check: custody_mode_not_allowed when provider names a Managed provider in a Production project (Production is BYOK only: create the wallet in a Custody Connection with connectionId), custody_provider_not_in_release_channel, or provider_not_entitled.",
         content: jsonContent(errorResponseSchema),
       },
-    },
-  });
-
-  registry.registerPath({
-    method: "delete",
-    path: "/v1/wallets",
-    tags: ["Wallets"],
-    summary: "Delete wallet",
-    operationId: "deleteWallet",
-    description:
-      "Deletes the wallet from its exact owning provider account when that Provider supports wallet deletion. Provider, when supplied, is a consistency assertion.",
-    security: [{ apiKeyAuth: [] }],
-    request: {
-      headers: keyAcceptedHeaders,
-      body: {
-        required: true,
-        content: jsonContent(deleteWalletRequestSchema),
-      },
-    },
-    responses: {
-      200: {
-        description: "Wallet deleted",
-        content: jsonContent(custodyDeleteWalletResponse),
-      },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
     },
   });
 

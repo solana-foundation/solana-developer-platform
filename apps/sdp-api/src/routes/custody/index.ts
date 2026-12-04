@@ -16,7 +16,6 @@ import { validateBody } from "@/middleware/validate";
 import { signerCheck } from "@/routes/custody/handlers/signer-check";
 import {
   createWallet,
-  deleteWallet,
   findCustodyWalletCreateReplay,
   getWalletAggregate,
   getWalletById,
@@ -24,18 +23,8 @@ import {
   updateWallet,
 } from "@/routes/custody/handlers/wallets";
 import type { Env } from "@/types/env";
-import {
-  authorizeCreateWallet,
-  authorizeDeleteWallet,
-  authorizeSignerCheck,
-  authorizeUpdateWallet,
-} from "./access";
-import {
-  createWalletSchema,
-  deleteWalletSchema,
-  signerCheckSchema,
-  updateWalletSchema,
-} from "./schemas";
+import { authorizeCreateWallet, authorizeSignerCheck, authorizeUpdateWallet } from "./access";
+import { createWalletSchema, signerCheckSchema, updateWalletSchema } from "./schemas";
 
 export const wallets = new Hono<{ Bindings: Env }>();
 
@@ -52,15 +41,6 @@ wallets.post(
   idempotent({ key: "accepted", serverErrors: "store", recovery: "record" }),
   replayFromRecord(findCustodyWalletCreateReplay),
   createWallet
-);
-// Deleting a wallet deletes it at the custody provider too: irreversible.
-wallets.delete(
-  "/",
-  requireAction("wallets.execute"),
-  validateBody(deleteWalletSchema),
-  authorize(authorizeDeleteWallet),
-  idempotent({ key: "accepted", serverErrors: "store" }),
-  deleteWallet
 );
 wallets.patch(
   "/:walletId",
