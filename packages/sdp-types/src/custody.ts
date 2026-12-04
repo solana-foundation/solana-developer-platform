@@ -34,32 +34,7 @@ export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
 export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
 export function isCustodyProvider(value: string): value is CustodyProvider {
-  return (CUSTODY_PROVIDERS as readonly string[]).includes(value);
-}
-
-/**
- * Managed providers with no setup step: the project's first wallet create for
- * one makes its Managed config. `local` is among them: its one wallet is the
- * deployment key's address, made by the project's first create.
- */
-export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
-  "local",
-  "fireblocks",
-  "privy",
-  "coinbase_cdp",
-  "para",
-  "turnkey",
-  "dfns",
-  "ibm_haven",
-  "utila",
-] as const satisfies readonly CustodyProvider[];
-export type ManagedCustodyProviderWithoutSetup =
-  (typeof MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP)[number];
-
-export function isManagedCustodyProviderWithoutSetup(
-  provider: CustodyProvider
-): provider is ManagedCustodyProviderWithoutSetup {
-  return MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP.some((withoutSetup) => withoutSetup === provider);
+  return CUSTODY_PROVIDERS.some((provider) => provider === value);
 }
 
 /** Whose provider account an integration runs under: the deployment's own (`managed`) or one the project supplied (`byok`). */

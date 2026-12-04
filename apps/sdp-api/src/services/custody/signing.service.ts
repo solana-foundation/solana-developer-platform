@@ -6,19 +6,13 @@
  */
 
 import { SigningError } from "@sdp/custody/signing";
-import {
-  type CustodyProvider,
-  isCustodyProvider,
-  isManagedCustodyProviderWithoutSetup,
-  type ManagedCustodyProviderWithoutSetup,
-} from "@sdp/types/custody";
+import { type CustodyProvider, isCustodyProvider } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { Address, TransactionSigner } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
 import { AppError, conflict } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
-import type { SigningConfigRecord } from "@/services/adapters/signing";
 import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
@@ -48,26 +42,11 @@ import {
 } from "@/services/provider-availability.service";
 import {
   CustodyConfigStore,
-  type CustodyConfigWallet,
   type CustodyWalletIdempotency,
-  type ProviderConfigRecorder,
+  type ManagedCustodyWallet,
   type WalletPurpose,
 } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
-
-/**
- * Store interface for signing configuration records.
- * Abstracted to decouple from the underlying database implementation.
- */
-export interface SigningConfigStore {
-  listActive(orgId: string, projectId: string): Promise<SigningConfigRecord[]>;
-  findActiveByProvider(
-    orgId: string,
-    projectId: string,
-    provider: SigningConfiguration["provider"]
-  ): Promise<SigningConfigRecord | null>;
-  getById(configId: string): Promise<SigningConfigRecord | null>;
-}
 
 /**
  * Signing configuration (union of provider-specific configs)
@@ -84,14 +63,10 @@ export class SigningService {
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
   constructor(
-    private configStore: SigningConfigStore & {
-      saveProviderConfig: CustodyConfigStore["saveProviderConfig"];
-      createWallet: CustodyConfigStore["createWallet"];
-      getWallets: CustodyConfigStore["getWallets"];
-      deactivateWallet: CustodyConfigStore["deactivateWallet"];
-      deactivateWalletIfNotLast: CustodyConfigStore["deactivateWalletIfNotLast"];
-      reactivateWallet: CustodyConfigStore["reactivateWallet"];
-    },
+    private configStore: Pick<
+      CustodyConfigStore,
+      "createWallet" | "getWallets" | "deactivateWallet" | "reactivateWallet"
+    >,
     private env: Env
   ) {
     this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env);
@@ -138,34 +113,23 @@ export class SigningService {
     }
   }
 
-  async getConfigurationByProvider(
-    orgId: string,
-    projectId: string,
-    provider: SigningConfiguration["provider"]
-  ): Promise<SigningConfigRecord | null> {
-    return this.configStore.findActiveByProvider(orgId, projectId, provider);
-  }
-
   /**
-   * Provision a new wallet under the project's Managed config for the named provider.
-   * A project holds one active config per provider, so the provider names it exactly.
-   * A provider with no setup step gets that config from its first create, under the
-   * setup gate; racing first creates converge on one config row.
+   * Provision a new Managed wallet for the named provider. Managed custody has no setup step, so
+   * every create passes the whole Managed admission: release channel, project environment, setup
+   * gate and the organization's provider entitlement.
    *
    * A provider with no create handler refuses. A provider that holds one wallet per project
    * (local) creates it at the same id every time, so a second create is refused with 409.
    *
    * @param orgId - The organization that owns the project.
-   * @param projectId - The project whose config the wallet lives under.
+   * @param projectId - The project the wallet belongs to.
    * @param params - The wallet to create.
-   * @param params.provider - The provider whose Managed config owns the new wallet.
+   * @param params.provider - The Managed provider that holds the new wallet.
    * @param params.label - Optional wallet label.
    * @param params.purpose - What the wallet is for.
    * @param params.idempotency - A keyed request's derived request id (sent to
    *   providers that dedupe on one) and fingerprint, recorded on the row.
-   * @param params.recordProviderConnected - Runs the config write when this create makes
-   *   the config, so the config and its audit entry commit together, before the provider call.
-   * @returns The persisted config wallet.
+   * @returns The persisted wallet.
    */
   async createWallet(
     orgId: string,
@@ -175,23 +139,14 @@ export class SigningService {
       label?: string;
       purpose: WalletPurpose;
       idempotency?: CustodyWalletIdempotency | null;
-      recordProviderConnected: ProviderConfigRecorder;
     }
-  ): Promise<CustodyConfigWallet> {
-    await this.assertManagedModeAdmitted({
-      organizationId: orgId,
-      projectId,
-      provider: params.provider,
-    });
-    const config = await this.resolveWalletConfig(
-      orgId,
-      projectId,
-      params.provider,
-      params.recordProviderConnected
-    );
-    await this.assertManagedProviderEnabled(config);
+  ): Promise<ManagedCustodyWallet> {
+    const scope: ManagedScope = { organizationId: orgId, projectId, provider: params.provider };
+    await this.assertManagedModeAdmitted(scope);
+    await assertCustodySetupAdmitted(this.env, getDb(this.env), { ...scope, mode: "managed" });
+    await this.assertManagedProviderEnabled(scope);
 
-    const parsed: ProviderConfigRecord = { provider: config.provider };
+    const parsed: ProviderConfigRecord = { provider: params.provider };
 
     const { walletId, publicKey } = await createProviderWallet({
       env: this.env,
@@ -204,9 +159,9 @@ export class SigningService {
       parsed,
     });
 
-    let wallet: CustodyConfigWallet;
+    let wallet: ManagedCustodyWallet;
     try {
-      wallet = await this.configStore.createWallet(config.id, {
+      wallet = await this.configStore.createWallet(scope, {
         walletId,
         publicKey,
         label: params.label,
@@ -238,40 +193,6 @@ export class SigningService {
     }
 
     return wallet;
-  }
-
-  private async resolveWalletConfig(
-    orgId: string,
-    projectId: string,
-    provider: SigningConfiguration["provider"],
-    recordProviderConnected: ProviderConfigRecorder
-  ): Promise<SigningConfigRecord> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, provider);
-    if (existing) {
-      return existing;
-    }
-    if (!isManagedCustodyProviderWithoutSetup(provider)) {
-      throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
-    }
-    await assertCustodySetupAdmitted(this.env, getDb(this.env), {
-      organizationId: orgId,
-      projectId,
-      provider,
-      mode: "managed",
-    });
-    const configJson: Extract<
-      ProviderConfigRecord,
-      { provider: ManagedCustodyProviderWithoutSetup }
-    > = { provider };
-    await this.configStore.saveProviderConfig(
-      { orgId, projectId, provider, configJson },
-      recordProviderConnected
-    );
-    const config = await this.configStore.findActiveByProvider(orgId, projectId, provider);
-    if (!config) {
-      throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
-    }
-    return config;
   }
 
   /**
@@ -306,19 +227,7 @@ export class SigningService {
     }
 
     const parsed: ProviderConfigRecord = { provider: scope.provider };
-    const deactivateResult = await this.configStore.deactivateWalletIfNotLast(
-      scope,
-      targetWallet.walletId
-    );
-    if (deactivateResult === "wallet_not_found") {
-      throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
-    }
-    if (deactivateResult === "last_wallet") {
-      throw new SigningError(
-        "Cannot delete the last wallet for an active custody provider",
-        "INVALID_REQUEST"
-      );
-    }
+    await this.configStore.deactivateWallet(scope, targetWallet.walletId);
 
     try {
       await deleteProviderWallet({
@@ -328,9 +237,6 @@ export class SigningService {
       });
     } catch (error) {
       await this.configStore.reactivateWallet(scope, targetWallet.id);
-      if (error instanceof SigningError) {
-        throw error;
-      }
       throw error;
     }
   }
@@ -494,17 +400,6 @@ export class SigningService {
       binding
     );
   }
-
-  /**
-   * The project's active Managed custody configs, most recently updated first.
-   *
-   * @param orgId - The organization that owns the project.
-   * @param projectId - The project whose configs are listed.
-   * @returns The active configs.
-   */
-  async getConfigurations(orgId: string, projectId: string): Promise<SigningConfigRecord[]> {
-    return this.configStore.listActive(orgId, projectId);
-  }
 }
 
 /**
@@ -525,7 +420,6 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
   }
 
   const tenantMethods = new Set([
-    "getConfigurationByProvider",
     "createWallet",
     "deleteWallet",
     "getPublicKey",
@@ -539,7 +433,6 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     "getTransferProposalCancellerForWalletRecord",
     // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
     "getSigningProposalObserverForWalletRecord",
-    "getConfigurations",
   ]);
 
   return new Proxy(service, {
