@@ -24,6 +24,7 @@ import type {
   DestinationState,
   ProposalRef,
   ProposalStatus,
+  ProviderAccount,
   Send,
   Sender,
   SignRequest,
@@ -128,6 +129,8 @@ export interface CustodyClientHooks {
 type ClientSign = (request: SignRequest, signal?: AbortSignal) => Promise<SignResult>;
 
 export interface CustodyClient {
+  /** Parses and compares a proposal's bound account. Pure: it never calls the provider. */
+  account: ProviderAccount<unknown> | undefined;
   getWallet(walletId: string, signal?: AbortSignal): Promise<{ address: Address }>;
   /** The wallet id comes back as SDP stores it, under the provider's prefix. */
   createWallet:
@@ -292,8 +295,9 @@ export function createCustodyClient(
   const storedWalletId = (walletId: string): string =>
     definition.walletIdPrefix === null ? walletId : `${definition.walletIdPrefix}${walletId}`;
 
-  const { createWallet, sign, proposal, transfer } = definition;
+  const { account, createWallet, sign, proposal, transfer } = definition;
   return {
+    account,
     getWallet: (walletId, signal) =>
       call(
         "wallet.get",

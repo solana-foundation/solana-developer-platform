@@ -4,6 +4,7 @@ import type {
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
+import type { z } from "zod";
 import type { CustodySignOnlyPhase, Proposal, SignResult, Transfer } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
@@ -76,6 +77,19 @@ export interface TransferAsset {
   decimals: number;
 }
 
+/**
+ * The provider account a proposing wallet acts from, as SDP binds it when a proposal is prepared.
+ * The application stores it without reading it; only the provider's definition parses and
+ * compares it.
+ */
+export interface ProviderAccount<Account> {
+  schema: z.ZodType<Account>;
+  /** The account behind a wallet id as SDP stores it, or null for an id that names none. */
+  fromWallet(walletId: string): Account | null;
+  /** Whether the live account is exactly the one a proposal was bound to. */
+  matches(bound: Account, live: Account): boolean;
+}
+
 /** Whether the provider would already accept a destination for an asset. */
 export type DestinationState = "approved" | "pending" | "not_whitelisted";
 
@@ -118,6 +132,8 @@ export interface CustodyProviderDefinition {
    */
   walletIdPrefix: string | null;
   getWallet(send: Send, walletId: string): Promise<{ address: Address }>;
+  /** The account a proposing provider binds each proposal to. */
+  account?: ProviderAccount<unknown>;
   /** Direct Signing. */
   sign?(send: Send, request: SignRequest): Promise<SignResult>;
   /** Custody Proposal, sign-only. */
