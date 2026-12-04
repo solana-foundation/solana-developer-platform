@@ -1639,7 +1639,11 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     const status = await inSandboxScope(async () =>
       readFireblocksSigningProposal(testEnv, repo, await repo.require(fixture.id))
     );
-    expect(status).toStrictEqual({ providerId: "proposal-1", providerStatus: "SIGNED" });
+    expect(status).toStrictEqual({
+      providerId: "proposal-1",
+      phase: "signed",
+      providerStatus: "SIGNED",
+    });
     expect((await repo.require(fixture.id)).state).toMatchObject({
       providerPhase: "signed",
       providerTransactionId: "proposal-1",
