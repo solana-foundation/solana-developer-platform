@@ -1070,6 +1070,58 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(await proposalPhase(row.id)).toBe("unsent");
     expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   });
+  it("fails the payment and its proposal when audit admission fails, leaving recovery nothing to claim", async () => {
+    const mock = await ready();
+    vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockRejectedValueOnce(
+      new Error("audit ledger unavailable")
+    );
+    expect((await send()).status).toBe(500);
+    const db = getDb(env);
+    const row = z
+      .object({
+        id: z.string(),
+        status: z.enum(PAYMENT_TRANSFER_STATUSES),
+        error: z.string().nullable(),
+        code: z.string().nullable(),
+      })
+      .parse(
+        await db.queryOne(
+          `SELECT id, status, error, provider_data->'executionFailure'->>'code' AS code
+             FROM payment_transfers WHERE organization_id = ?`,
+          [ORGANIZATION_ID]
+        )
+      );
+    expect(row).toMatchObject({
+      status: "failed",
+      error: "Audit ledger admission failed before execution",
+      code: "INTERNAL_ERROR",
+    });
+    expect(await proposalPhase(row.id)).toBe("not_sent");
+    // Past the creation grace and due now: an unsent proposal would be claimed here.
+    const longAgo = "2000-01-01T00:00:00.000Z";
+    await db.execute("UPDATE payment_transfers SET created_at = ?, updated_at = ? WHERE id = ?", [
+      longAgo,
+      longAgo,
+      row.id,
+    ]);
+    await db.execute(
+      "UPDATE custody_proposals SET next_check_at = ? WHERE payment_transfer_id = ?",
+      [longAgo, row.id]
+    );
+    const claimed = await runWithSystemDatabaseIdentity("cron:reconcile-custody-proposals", () =>
+      systemProposalLedger(testEnv).proposals.claimDue({
+        environment: "sandbox",
+        now: new Date().toISOString(),
+        limit: 10,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+      })
+    );
+    expect(claimed).toEqual([]);
+    expect(
+      mock.mock.calls.filter(([url]) => String(url).includes("/v1/transactions"))
+    ).toHaveLength(0);
+  });
   it("rolls the settle back when the audit append fails, and a retry records exactly one outcome", async () => {
     await ready();
     const response = await send();
