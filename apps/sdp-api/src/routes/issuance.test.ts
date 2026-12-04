@@ -44,7 +44,6 @@ import {
 } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -216,16 +215,39 @@ function toTestIdPart(value: string): string {
 async function seedIssuanceActivityWallet(walletId: string, publicKey: string) {
   const walletRowId = `cwlt_issuance_activity_${toTestIdPart(walletId)}`;
 
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "local",
-    id: walletRowId,
-    walletId,
-    publicKey,
-    label: "Issuance Activity Wallet",
-    purpose: "transfer",
-  });
+  await getDb(env).batch([
+    getDb(env)
+      .prepare(
+        `INSERT INTO custody_configs
+           (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`
+      )
+      .bind(
+        "cust_cfg_issuance_activity",
+        TEST_ORG.id,
+        TEST_PROJECT.id,
+        "local",
+        "test-config",
+        "sdp-custody-encryption-v1",
+        "active"
+      ),
+    getDb(env)
+      .prepare(
+        `INSERT INTO custody_wallets
+           (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        walletRowId,
+        "cust_cfg_issuance_activity",
+        walletId,
+        publicKey,
+        "Issuance Activity Wallet",
+        "transfer",
+        "active"
+      ),
+  ]);
 
   if (walletId !== DEFAULT_ISSUANCE_PROVIDER_WALLET_ID) {
     await getDb(env)
@@ -627,16 +649,15 @@ describe("Issuance Routes", () => {
     });
 
     it("fails closed when the current authority maps to multiple custody rows", async () => {
-      await seedManagedCustodyWallet(getDb(env), {
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "local",
-        id: "cwlt_issuance_duplicate",
-        walletId: "wal_issuance_duplicate",
-        publicKey: gateMintAuthority,
-        label: "Duplicate authority",
-        purpose: "transfer",
-      });
+      await getDb(env)
+        .prepare(
+          `INSERT INTO custody_wallets
+             (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+           VALUES ('cwlt_issuance_duplicate', 'cust_cfg_issuance_activity',
+                   'wal_issuance_duplicate', ?, 'Duplicate authority', 'transfer', 'active')`
+        )
+        .bind(gateMintAuthority)
+        .run();
       const token = await seedIssuedToken({ id: "tok_issuance_ambiguous_authority" });
       const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
       signerSpy.mockClear();
@@ -1293,15 +1314,14 @@ describe("Issuance Routes", () => {
       "%s resolves duplicate authority rows only with an explicit wallet",
       async (operation) => {
         const request = await prepareAction(operation);
-        await seedManagedCustodyWallet(getDb(env), {
-          organizationId: TEST_ORG.id,
-          projectId: TEST_PROJECT.id,
-          provider: "local",
-          id: selectedWalletId,
-          walletId: "wal_explicit_authority",
-          publicKey: required(TEST_ACTIVE_TOKEN.mintAuthority),
-          purpose: "transfer",
-        });
+        await getDb(env)
+          .prepare(
+            `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, purpose, status)
+         SELECT ?, custody_config_id, 'wal_explicit_authority', public_key, purpose, status
+         FROM custody_wallets WHERE id = ?`
+          )
+          .bind(selectedWalletId, DEFAULT_ISSUANCE_CUSTODY_WALLET_ID)
+          .run();
 
         const ambiguous = await request();
         expect(ambiguous.status).toBe(409);
@@ -1362,15 +1382,14 @@ describe("Issuance Routes", () => {
       "%s rejects a missing or wrong-authority selection without falling back",
       async (operation) => {
         const request = await prepareAction(operation);
-        await seedManagedCustodyWallet(getDb(env), {
-          organizationId: TEST_ORG.id,
-          projectId: TEST_PROJECT.id,
-          provider: "local",
-          id: selectedWalletId,
-          walletId: "wal_wrong_authority",
-          publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-          purpose: "transfer",
-        });
+        await getDb(env)
+          .prepare(
+            `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, purpose, status)
+         SELECT ?, custody_config_id, 'wal_wrong_authority', ?, purpose, status
+         FROM custody_wallets WHERE id = ?`
+          )
+          .bind(selectedWalletId, TEST_SOLANA_ADDRESSES.wallet1, DEFAULT_ISSUANCE_CUSTODY_WALLET_ID)
+          .run();
         expect((await request("cwlt_missing")).status).toBe(404);
         expect((await request(selectedWalletId)).status).toBe(400);
         expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
@@ -1424,15 +1443,19 @@ describe("Issuance Routes", () => {
           slug: "other-project",
           environment: "sandbox",
         });
-        await seedManagedCustodyWallet(getDb(env), {
-          organizationId: "org_other_selector",
-          projectId: "prj_other_org_other_selector",
-          provider: "local",
-          id: "cwlt_other_org_other_selector",
-          walletId: "cwlt_other_org_other_selector",
-          publicKey: required(TEST_ACTIVE_TOKEN.mintAuthority),
-          purpose: "transfer",
-        });
+        await getDb(env)
+          .prepare(
+            `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
+         VALUES ('cfg_other_org_other_selector', 'org_other_selector', 'prj_other_org_other_selector', 'local', 'test-config', 'sdp-custody-encryption-v1', 'active')`
+          )
+          .run();
+        await getDb(env)
+          .prepare(
+            `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, purpose, status)
+         VALUES ('cwlt_other_org_other_selector', 'cfg_other_org_other_selector', 'cwlt_other_org_other_selector', ?, 'transfer', 'active')`
+          )
+          .bind(TEST_ACTIVE_TOKEN.mintAuthority)
+          .run();
         expect((await request("cwlt_other_org_other_selector")).status).toBe(404);
         expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
         const history = await app.request(
@@ -2161,6 +2184,7 @@ describe("Issuance Routes", () => {
     it("rejects an exact wallet from another tenant before writing", async () => {
       const foreignOrgId = "org_foreign_issuance_wallet";
       const foreignProjectId = "prj_foreign_issuance_wallet";
+      const foreignConfigId = "cust_cfg_foreign_issuance_wallet";
       const foreignWalletId = "cwlt_foreign_issuance_wallet";
       await seedOrganization({
         id: foreignOrgId,
@@ -2174,16 +2198,24 @@ describe("Issuance Routes", () => {
         slug: "foreign-issuance-project",
         environment: "sandbox",
       });
-      await seedManagedCustodyWallet(getDb(env), {
-        organizationId: foreignOrgId,
-        projectId: foreignProjectId,
-        provider: "local",
-        id: foreignWalletId,
-        walletId: "wal_foreign_issuance",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-        label: "Foreign wallet",
-        purpose: "transfer",
-      });
+      await getDb(env).batch([
+        getDb(env)
+          .prepare(
+            `INSERT INTO custody_configs
+               (id, organization_id, project_id, provider, config_encrypted,
+                encryption_version, status)
+             VALUES (?, ?, ?, 'local', 'test-config',
+                     'sdp-custody-encryption-v1', 'active')`
+          )
+          .bind(foreignConfigId, foreignOrgId, foreignProjectId),
+        getDb(env)
+          .prepare(
+            `INSERT INTO custody_wallets
+               (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+             VALUES (?, ?, 'wal_foreign_issuance', ?, 'Foreign wallet', 'transfer', 'active')`
+          )
+          .bind(foreignWalletId, foreignConfigId, TEST_SOLANA_ADDRESSES.wallet1),
+      ]);
       const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
       signerSpy.mockClear();
 

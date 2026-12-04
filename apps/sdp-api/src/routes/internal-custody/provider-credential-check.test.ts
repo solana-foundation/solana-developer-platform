@@ -9,7 +9,7 @@ import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyWalletRow, seedTestCustodySetup } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   activateTestCustodyConnection,
@@ -207,14 +207,14 @@ async function seedActiveFingerprintConnection(options: {
     createdBy: USER_ID,
     createdAt: SEEDED_AT,
   });
-  await seedByokCustodyWallet(db, {
-    organizationId: ORGANIZATION_ID,
-    projectId: options.projectId,
-    provider: "privy",
-    custodyConnectionId: options.connectionId,
+  await insertTestCustodyWalletRow(db, {
     id: custodyWalletId,
+    owner: { kind: "connection", custodyConnectionId: options.connectionId },
     walletId: `existing-wallet-${options.connectionId}`,
     publicKey: `existing-address-${options.connectionId}`,
+    label: null,
+    purpose: null,
+    status: "active",
   });
   await activateTestCustodyConnection(db, {
     connectionId: options.connectionId,
@@ -224,15 +224,30 @@ async function seedActiveFingerprintConnection(options: {
 }
 
 async function seedManagedConfig(): Promise<void> {
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_ID,
-    provider: "privy",
-    custodyConfigId: MANAGED_CONFIG_ID,
-    id: "cwlt_provider_credential_installation_managed",
-    walletId: "managed-wallet",
-    publicKey: "managed-wallet-address",
-  });
+  await seedTestCustodySetup(
+    env,
+    {
+      id: MANAGED_CONFIG_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "privy",
+      config: "managed-config",
+      encryptionVersion: "test",
+      status: "active",
+      createdAt: SEEDED_AT,
+      updatedAt: SEEDED_AT,
+    },
+    {
+      id: "cwlt_provider_credential_installation_managed",
+      custodyConfigId: MANAGED_CONFIG_ID,
+      walletId: "managed-wallet",
+      publicKey: "managed-wallet-address",
+      label: null,
+      purpose: null,
+      status: "active",
+      createdAt: SEEDED_AT,
+    }
+  );
 }
 
 async function installationRequest(

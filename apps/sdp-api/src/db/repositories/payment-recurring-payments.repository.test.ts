@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedRecurringDatabaseTenant, testSignature } from "@/test/helpers/recurring-payments";
@@ -118,13 +118,28 @@ describe("PaymentRecurringPaymentsRepository (postgres)", () => {
       providerWalletId: TEST_PROVIDER_WALLET_ID,
       publicKey: TEST_SOURCE_ADDRESS,
     });
-    await seedManagedCustodyWallet(db, {
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PROJECT_ID,
-      provider: "privy",
-      id: TEST_SIBLING_CUSTODY_WALLET_ID,
-      walletId: TEST_PROVIDER_WALLET_ID,
-      publicKey: TEST_SOURCE_ADDRESS,
+    await seedTestCustodyRows(env, {
+      configs: [
+        {
+          id: "cfg_recurring_payments_sibling",
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          provider: "privy",
+          configEncrypted: "encrypted",
+          status: "active",
+        },
+      ],
+      wallets: [
+        {
+          id: TEST_SIBLING_CUSTODY_WALLET_ID,
+          owner: { kind: "config", custodyConfigId: "cfg_recurring_payments_sibling" },
+          walletId: TEST_PROVIDER_WALLET_ID,
+          publicKey: TEST_SOURCE_ADDRESS,
+          label: null,
+          purpose: null,
+          status: "active",
+        },
+      ],
     });
 
     repo = createPostgresPaymentRecurringPaymentsRepository(db);

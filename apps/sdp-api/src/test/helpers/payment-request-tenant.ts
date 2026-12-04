@@ -3,7 +3,7 @@ import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repos
 import { createPostgresPaymentRequestsRepository } from "@/db/repositories/payment-requests.repository.postgres";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedPaymentRequest } from "@/test/helpers/payment-requests";
 import { type SeededDefaultProjects, seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -23,7 +23,8 @@ export interface PaymentRequestTenant {
  * Projects, and one active custody wallet at `TEST_CUSTODY_PUBLIC_KEY` in the sandbox Project.
  *
  * @param env - Test bindings.
- * @param name - The suite's suffix: ids are `prj_<name>`, `cwlt_<name>` and `wal_<name>`.
+ * @param name - The suite's suffix: ids are `prj_<name>`, `cust_cfg_<name>`, `cwlt_<name>` and
+ *   `wal_<name>`.
  * @returns The seeded tenant.
  */
 export async function resetPaymentRequestTenant(
@@ -48,6 +49,7 @@ export async function resetPaymentRequestTenant(
     .run();
 
   const projectId = `prj_${name}`;
+  const custodyConfigId = `cust_cfg_${name}`;
   const custodyWalletId = `cwlt_${name}`;
   const walletId = `wal_${name}`;
   const projects = await seedDefaultProjects(db, {
@@ -56,13 +58,28 @@ export async function resetPaymentRequestTenant(
     members: [],
     ids: { sandbox: projectId, production: `${projectId}_production` },
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: TEST_ORG.id,
-    projectId,
-    provider: "local",
-    id: custodyWalletId,
-    walletId,
-    publicKey: TEST_CUSTODY_PUBLIC_KEY,
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: custodyConfigId,
+        organizationId: TEST_ORG.id,
+        projectId,
+        provider: "local",
+        configEncrypted: "test-config",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: custodyWalletId,
+        owner: { kind: "config", custodyConfigId },
+        walletId,
+        publicKey: TEST_CUSTODY_PUBLIC_KEY,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
   return { organizationId: TEST_ORG.id, projectId, custodyWalletId, walletId, projects };
 }

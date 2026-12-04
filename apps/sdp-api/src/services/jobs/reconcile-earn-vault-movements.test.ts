@@ -17,7 +17,6 @@ import {
   installClusterRpcResponder,
   type StubSignatureStatus,
 } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -142,13 +141,23 @@ beforeEach(async () => {
     members: [],
     ids: { sandbox: PROJECT, production: `${PROJECT}_production` },
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: ORG,
-    projectId: PROJECT,
-    provider: "privy",
-    id: WALLET,
-    publicKey: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-  });
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO custody_configs
+           (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES ('cfg_vault_reconcile', ?, ?, 'privy', 'test', 'active')`
+      )
+      .bind(ORG, PROJECT),
+    db
+      .prepare(
+        `INSERT INTO custody_wallets
+           (id, custody_config_id, wallet_id, public_key, status)
+         VALUES (?, 'cfg_vault_reconcile', 'privy_vault_reconcile',
+                 '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', 'active')`
+      )
+      .bind(WALLET),
+  ]);
   broadcastVaultTransaction.mockResolvedValue(undefined);
   // Settlement observations default to "nothing observed": no landed
   // transaction to read a payout from, no live snapshot to close a holding on.

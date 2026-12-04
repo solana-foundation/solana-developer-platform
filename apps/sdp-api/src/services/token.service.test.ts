@@ -6,7 +6,6 @@ import { TokenService } from "@/services/token.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { TEST_PROJECT, TEST_PROJECT_API_KEY } from "@/test/fixtures/tokens";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -16,25 +15,23 @@ describe("TokenService", () => {
   let tokenService: TokenService;
 
   async function seedExecutionWallet(): Promise<void> {
-    for (const wallet of [
-      {
-        id: "cwlt_issuance_execution",
-        walletId: "provider_issuance_execution",
-        publicKey: "Authority111",
-      },
-      {
-        id: "cwlt_issuance_previous",
-        walletId: "provider_issuance_previous",
-        publicKey: "Authority222",
-      },
-    ]) {
-      await seedManagedCustodyWallet(db, {
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "local",
-        ...wallet,
-      });
-    }
+    await db
+      .prepare(
+        `INSERT INTO custody_configs
+           (id, organization_id, project_id, provider, config_encrypted)
+         VALUES ('cfg_issuance_execution', ?, ?, 'local', 'encrypted')`
+      )
+      .bind(TEST_ORG.id, TEST_PROJECT.id)
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key)
+         VALUES ('cwlt_issuance_execution', 'cfg_issuance_execution',
+                 'provider_issuance_execution', 'Authority111'),
+                ('cwlt_issuance_previous', 'cfg_issuance_execution',
+                 'provider_issuance_previous', 'Authority222')`
+      )
+      .run();
   }
 
   beforeAll(async () => {

@@ -13,9 +13,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import {
-  seedByokCustodyWallet,
-  seedManagedCustodyConfig,
-  seedManagedCustodyWallet,
+  insertTestCustodyConfigRow,
+  insertTestCustodyWalletRow,
+  type TestCustodyWalletOwner,
 } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
@@ -35,6 +35,7 @@ const auditContext = new Context<{ Bindings: Env }>(new Request("http://localhos
 
 const PROJECT_ID = "prj_dvp_settlement";
 const PRODUCTION_PROJECT_ID = `${PROJECT_ID}_production`;
+const CUSTODY_CONFIG_ID = "cust_dvp_settlement";
 const scope = { organizationId: TEST_ORG.id, projectId: PROJECT_ID };
 const productionScope = { organizationId: TEST_ORG.id, projectId: PRODUCTION_PROJECT_ID };
 
@@ -83,12 +84,14 @@ async function resetTenant(): Promise<void> {
  * until it failed against a real project.
  */
 async function seedCustodyWallet(id: string, publicKey: string): Promise<void> {
-  await seedManagedCustodyWallet(getDb(env), {
-    ...scope,
-    provider: "privy",
+  await insertTestCustodyWalletRow(getDb(env), {
     id,
+    owner: { kind: "config", custodyConfigId: CUSTODY_CONFIG_ID },
     walletId: `provider_${id}`,
     publicKey,
+    label: null,
+    purpose: null,
+    status: "active",
   });
 }
 
@@ -96,7 +99,14 @@ describe("getOrCreateDvpSettlementWallet", () => {
   beforeEach(async () => {
     provisionApiKeyWallet.mockReset();
     await resetTenant();
-    await seedManagedCustodyConfig(getDb(env), { ...scope, provider: "privy" });
+    await insertTestCustodyConfigRow(getDb(env), {
+      id: CUSTODY_CONFIG_ID,
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT_ID,
+      provider: "privy",
+      configEncrypted: "x",
+      status: "active",
+    });
   });
 
   it("provisions a wallet on first use", async () => {
@@ -214,11 +224,16 @@ describe("DvP settlement owner", () => {
   });
 
   async function seedManagedConfig(params: {
+    id: string;
     projectId: string;
     provider: "privy" | "local";
     status: "active" | "inactive";
   }): Promise<void> {
-    await seedManagedCustodyConfig(getDb(env), { ...params, organizationId: TEST_ORG.id });
+    await insertTestCustodyConfigRow(getDb(env), {
+      ...params,
+      organizationId: TEST_ORG.id,
+      configEncrypted: "x",
+    });
   }
 
   async function seedPrivyConnection(params: {
@@ -260,31 +275,17 @@ describe("DvP settlement owner", () => {
     });
   }
 
-  /** Where the provisioner pretends to mint: the project's Managed Privy, or one of its Privy connections. */
-  type SettlementOwner =
-    | { kind: "managed"; projectId: string }
-    | { kind: "connection"; projectId: string; custodyConnectionId: string };
-
-  function provisionUnder(owner: SettlementOwner): void {
+  function provisionUnder(owner: TestCustodyWalletOwner): void {
     provisionApiKeyWallet.mockImplementation(async () => {
-      const wallet = {
-        organizationId: TEST_ORG.id,
-        projectId: owner.projectId,
-        provider: "privy",
+      await insertTestCustodyWalletRow(getDb(env), {
         id: "cwlt_settlement_new",
+        owner,
         walletId: "privy_settlement_new",
         publicKey: ADDRESSES.settlement,
         label: "DvP settlement authority",
         purpose: "dvp_settlement_authority",
-      } as const;
-      if (owner.kind === "managed") {
-        await seedManagedCustodyWallet(getDb(env), wallet);
-      } else {
-        await seedByokCustodyWallet(getDb(env), {
-          ...wallet,
-          custodyConnectionId: owner.custodyConnectionId,
-        });
-      }
+        status: "active",
+      });
       return { id: "cwlt_settlement_new", walletId: "privy_settlement_new" };
     });
   }
@@ -326,11 +327,7 @@ describe("DvP settlement owner", () => {
       publicKey: ADDRESSES.first,
       lastCheckStatus: "success",
     });
-    provisionUnder({
-      kind: "connection",
-      projectId: PRODUCTION_PROJECT_ID,
-      custodyConnectionId: "cconn_dvp_production",
-    });
+    provisionUnder({ kind: "connection", custodyConnectionId: "cconn_dvp_production" });
 
     const wallet = await getOrCreateDvpSettlementWallet(env, auditContext, productionScope);
 
@@ -354,6 +351,7 @@ describe("DvP settlement owner", () => {
 
   it("creates a Sandbox settlement wallet under Managed Privy even when a Privy connection is active", async () => {
     await seedManagedConfig({
+      id: CUSTODY_CONFIG_ID,
       projectId: PROJECT_ID,
       provider: "privy",
       status: "active",
@@ -364,7 +362,7 @@ describe("DvP settlement owner", () => {
       publicKey: ADDRESSES.first,
       lastCheckStatus: "success",
     });
-    provisionUnder({ kind: "managed", projectId: PROJECT_ID });
+    provisionUnder({ kind: "config", custodyConfigId: CUSTODY_CONFIG_ID });
 
     const wallet = await getOrCreateDvpSettlementWallet(env, auditContext, scope);
 
@@ -385,11 +383,7 @@ describe("DvP settlement owner", () => {
       publicKey: ADDRESSES.first,
       lastCheckStatus: "success",
     });
-    provisionUnder({
-      kind: "connection",
-      projectId: PROJECT_ID,
-      custodyConnectionId: "cconn_dvp_sandbox",
-    });
+    provisionUnder({ kind: "connection", custodyConnectionId: "cconn_dvp_sandbox" });
 
     const wallet = await getOrCreateDvpSettlementWallet(env, auditContext, scope);
 
@@ -434,11 +428,13 @@ describe("DvP settlement owner", () => {
 
   it("refuses a project with no active Privy backend", async () => {
     await seedManagedConfig({
+      id: "cust_dvp_local",
       projectId: PROJECT_ID,
       provider: "local",
       status: "active",
     });
     await seedManagedConfig({
+      id: "cust_dvp_inactive_privy",
       projectId: PROJECT_ID,
       provider: "privy",
       status: "inactive",

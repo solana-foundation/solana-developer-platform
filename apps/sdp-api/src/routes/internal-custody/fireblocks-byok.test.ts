@@ -33,7 +33,6 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
@@ -1220,14 +1219,11 @@ describe("Fireblocks vault discovery and selection", () => {
               [ADDRESS, connected.connectionId]
             );
           } else {
-            await seedByokCustodyWallet(getDb(env), {
-              organizationId: ORGANIZATION_ID,
-              projectId: PROJECT_ID,
-              provider: "fireblocks",
-              custodyConnectionId: connected.connectionId,
-              walletId: "fb_8",
-              publicKey: OTHER_ADDRESS,
-            });
+            await getDb(env).execute(
+              `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key)
+             VALUES (?, ?, 'fb_8', ?)`,
+              [`cwlt_${crypto.randomUUID()}`, connected.connectionId, OTHER_ADDRESS]
+            );
           }
           return Response.json({ addresses: [{ address: OTHER_ADDRESS }] });
         }

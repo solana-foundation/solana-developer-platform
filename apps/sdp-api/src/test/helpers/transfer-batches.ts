@@ -2,7 +2,7 @@ import { getDb } from "@/db/client";
 import { createPostgresPaymentTransferBatchesRepository } from "@/db/repositories/payment-transfer-batches.repository.postgres";
 import { MAX_RECIPIENTS_PER_TRANSACTION } from "@/routes/payments/transfer-batches/transaction";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import type { Env } from "@/types/env";
 
 /**
@@ -31,17 +31,33 @@ export async function seedProcessingBatchChunk(
     destinationAddress: string;
   }
 ): Promise<string> {
+  const custodyConfigId = `cfg_${chunk.transferId}`;
   const custodyWalletId = `cwlt_${chunk.transferId}`;
   const walletId = `wallet_${chunk.transferId}`;
   const counterpartyId = `cpty_${chunk.transferId}`;
   const counterpartyAccountId = `cpacct_${chunk.transferId}`;
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: chunk.organizationId,
-    projectId: chunk.projectId,
-    provider: "local",
-    id: custodyWalletId,
-    walletId,
-    publicKey: chunk.sourceAddress,
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: custodyConfigId,
+        organizationId: chunk.organizationId,
+        projectId: chunk.projectId,
+        provider: "local",
+        configEncrypted: "encrypted",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: custodyWalletId,
+        owner: { kind: "config", custodyConfigId },
+        walletId,
+        publicKey: chunk.sourceAddress,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
   await seedProjectCryptoWalletCounterparty(getDb(env), {
     organizationId: chunk.organizationId,

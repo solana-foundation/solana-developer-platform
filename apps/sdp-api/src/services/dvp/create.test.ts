@@ -30,7 +30,6 @@ import { SponsorMessageMismatchError } from "@/services/sponsorship-integrity";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { testClerkContext } from "@/test/helpers/clerk-context";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
@@ -78,11 +77,7 @@ const { createDvpTrade } = await import("./create");
 
 const TEST_PROJECT_ID = "prj_dvp_create_test";
 
-const CUSTODY_OWNER = {
-  organizationId: TEST_ORG.id,
-  projectId: TEST_PROJECT_ID,
-  provider: "local",
-} as const;
+const CUSTODY_CONFIG_ID = "cust_dvp_create_test";
 
 const CUSTODY_WALLET_ID = "cwlt_dvp_create_test";
 
@@ -237,20 +232,23 @@ describe("createDvpTrade", () => {
       members: [],
       ids: { sandbox: TEST_PROJECT_ID, production: `${TEST_PROJECT_ID}_production` },
     });
+    await db
+      .prepare(`INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES (?, ?, ?, 'local', 'x', 'active')`)
+      .bind(CUSTODY_CONFIG_ID, TEST_ORG.id, TEST_PROJECT_ID)
+      .run();
     const signer = await generateKeyPairSigner();
     custodyWalletAddress = signer.address;
-    await seedManagedCustodyWallet(db, {
-      ...CUSTODY_OWNER,
-      id: CUSTODY_WALLET_ID,
-      walletId: "w1",
-      publicKey: custodyWalletAddress,
-    });
-    await seedManagedCustodyWallet(db, {
-      ...CUSTODY_OWNER,
-      id: "cwlt_settlement",
-      walletId: "provider_settlement",
-      publicKey: SETTLEMENT_AUTHORITY,
-    });
+    await db
+      .prepare(`INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+         VALUES (?, ?, 'w1', ?, 'active')`)
+      .bind(CUSTODY_WALLET_ID, CUSTODY_CONFIG_ID, custodyWalletAddress)
+      .run();
+    await db.execute(
+      `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+       VALUES ('cwlt_settlement', ?, 'provider_settlement', ?, 'active')`,
+      [CUSTODY_CONFIG_ID, SETTLEMENT_AUTHORITY]
+    );
     await db.execute(
       `INSERT INTO dvp_settlement_wallets (project_id, organization_id, custody_wallet_id)
        VALUES (?, ?, 'cwlt_settlement')`,
@@ -303,7 +301,7 @@ describe("createDvpTrade", () => {
       createdAt: new Date().toISOString(),
     });
     await db.execute(`UPDATE custody_wallets SET custody_config_id = NULL,
-      custody_connection_id = 'cconn_dvp', provider = 'privy' WHERE id = 'cwlt_settlement'`);
+      custody_connection_id = 'cconn_dvp' WHERE id = 'cwlt_settlement'`);
     await activateTestCustodyConnection(db, {
       connectionId: "cconn_dvp",
       custodyWalletId: "cwlt_settlement",
@@ -752,13 +750,11 @@ describe("createDvpTrade", () => {
   it("refuses an archived wallet", async () => {
     const db = getDb(env);
     const archivedSigner = await generateKeyPairSigner();
-    await seedManagedCustodyWallet(db, {
-      ...CUSTODY_OWNER,
-      id: "cwlt_archived",
-      walletId: "w_arch",
-      publicKey: archivedSigner.address,
-    });
-    await db.execute("UPDATE custody_wallets SET status = 'archived' WHERE id = 'cwlt_archived'");
+    await db
+      .prepare(`INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+         VALUES ('cwlt_archived', ?, 'w_arch', ?, 'archived')`)
+      .bind(CUSTODY_CONFIG_ID, archivedSigner.address)
+      .run();
     acceptSend();
     await expect(
       createDvpTrade(env, auditContext, {

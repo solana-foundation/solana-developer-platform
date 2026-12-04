@@ -11,7 +11,7 @@ import {
   type StubSignatureStatus,
   signatureStatusesReply,
 } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticSignature } from "@/test/helpers/parsed-transactions";
@@ -23,6 +23,7 @@ const ORGANIZATION_ID = "org_custody_wallet_faucet";
 const USER_ID = "usr_custody_wallet_faucet";
 const SANDBOX_PROJECT_ID = "prj_custody_wallet_faucet_sandbox";
 const PRODUCTION_PROJECT_ID = `${SANDBOX_PROJECT_ID}_production`;
+const CUSTODY_CONFIG_ID = "cust_cfg_custody_wallet_faucet";
 const CUSTODY_WALLET_ID = "cwlt_custody_wallet_faucet";
 const CONNECTION_WALLET_ID = "cwlt_custody_wallet_faucet_connection";
 const OTHER_PROJECT_WALLET_ID = "cwlt_custody_wallet_faucet_other_project";
@@ -70,15 +71,28 @@ async function seedSandboxWalletAndApiKey(): Promise<void> {
     createdBy: USER_ID,
     grants: ["wallets.execute"],
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: ORGANIZATION_ID,
-    projectId: SANDBOX_PROJECT_ID,
-    provider: "privy",
-    id: CUSTODY_WALLET_ID,
-    walletId: "privy_wallet_custody_wallet_faucet",
-    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-    label: "Faucet wallet",
-    purpose: "root",
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: CUSTODY_CONFIG_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: SANDBOX_PROJECT_ID,
+        provider: "privy",
+        configEncrypted: "test-config",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: CUSTODY_WALLET_ID,
+        owner: { kind: "config", custodyConfigId: CUSTODY_CONFIG_ID },
+        walletId: "privy_wallet_custody_wallet_faucet",
+        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+        label: "Faucet wallet",
+        purpose: "root",
+        status: "active",
+      },
+    ],
   });
   // The same Connection wallet type in both projects, so only the project differs.
   await seedUnreadPrivyWallet(db, {

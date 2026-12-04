@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { supportsVaultDepositQuote } from "@sdp/earn/capabilities";
 import { providerNotConfigured } from "@sdp/earn/errors";
 import { hashString } from "@sdp/payments/hash";
+import type { CustodyProvider } from "@sdp/types/custody";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -20,7 +21,7 @@ import type { WalletDepositBuildInput } from "@/services/earn/vault-wallet.servi
 import * as providerAvailability from "@/services/provider-availability.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
@@ -93,6 +94,39 @@ const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
 let originalEncryptionKey: string | undefined;
 let originalJupiterSwapApiKey: string | undefined;
+
+async function seedWallet(params: {
+  configId: string;
+  provider: CustodyProvider;
+  custodyWalletId: string;
+  providerWalletId: string;
+  publicKey: string;
+  projectId: string;
+}): Promise<void> {
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: params.configId,
+        organizationId: TEST_ORG.id,
+        projectId: params.projectId,
+        provider: params.provider,
+        configEncrypted: "encrypted",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: params.custodyWalletId,
+        owner: { kind: "config", custodyConfigId: params.configId },
+        walletId: params.providerWalletId,
+        publicKey: params.publicKey,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
+  });
+}
 
 async function seedProductionConnectionWallet(params: {
   connectionId: string;
@@ -652,12 +686,13 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     await seedAuth();
     const strategy = await seedStrategy({});
     for (const suffix of ["first", "second"])
-      await seedManagedCustodyWallet(getDb(env), {
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: suffix === "first" ? "privy" : "para",
-        id: `cwlt_${suffix}`,
+      await seedWallet({
         publicKey: WALLET_ADDRESS,
+        projectId: TEST_PROJECT.id,
+        configId: `cfg_${suffix}`,
+        provider: suffix === "first" ? "privy" : "para",
+        custodyWalletId: `cwlt_${suffix}`,
+        providerWalletId: `provider_${suffix}`,
       });
     const res = await post("deposit", deposit(strategy.id, "cwlt_second"));
     expect(res.status, await res.clone().text()).toBe(202);

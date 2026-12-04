@@ -4,7 +4,7 @@ import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedManagedCustodyConfig, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   expectProjectScoped,
@@ -19,11 +19,8 @@ const ALL_WALLETS = { scope: "all" } as const;
 const PROJECT_ID = "prj_custody_party_test";
 const OTHER_ORG_ID = "org_custody_party_other";
 const OTHER_ORG_PROJECT_ID = "prj_other_org";
-const CUSTODY_OWNER = {
-  organizationId: TEST_ORG.id,
-  projectId: PROJECT_ID,
-  provider: "local",
-} as const;
+const CUSTODY_CONFIG_ID = "cust_custody_party_test";
+const OTHER_ORG_CONFIG_ID = "cust_custody_party_other_org";
 
 const PARTY_ADDRESS = "AMX5b8Rwt5yZd3Zdyfa7QcL6BYvLPS1uUqZGVRbe6DoC";
 const UNKNOWN_ADDRESS = "9wVmMF2GpxZMsJLxCv2xXWjDWVv8HtqTmKqnZxNKkYTz";
@@ -67,16 +64,36 @@ describe("custodyWalletForParty", () => {
       members: [],
       ids: { sandbox: OTHER_ORG_PROJECT_ID, production: `${OTHER_ORG_PROJECT_ID}_production` },
     });
-    await seedManagedCustodyWallet(db, {
-      ...CUSTODY_OWNER,
-      id: "cwlt_party",
-      walletId: "w1",
-      publicKey: PARTY_ADDRESS,
-    });
-    await seedManagedCustodyConfig(db, {
-      organizationId: OTHER_ORG_ID,
-      projectId: OTHER_ORG_PROJECT_ID,
-      provider: "local",
+    await seedTestCustodyRows(env, {
+      configs: [
+        {
+          id: CUSTODY_CONFIG_ID,
+          organizationId: TEST_ORG.id,
+          projectId: PROJECT_ID,
+          provider: "local",
+          configEncrypted: "x",
+          status: "active",
+        },
+        {
+          id: OTHER_ORG_CONFIG_ID,
+          organizationId: OTHER_ORG_ID,
+          projectId: OTHER_ORG_PROJECT_ID,
+          provider: "local",
+          configEncrypted: "x",
+          status: "active",
+        },
+      ],
+      wallets: [
+        {
+          id: "cwlt_party",
+          owner: { kind: "config", custodyConfigId: CUSTODY_CONFIG_ID },
+          walletId: "w1",
+          publicKey: PARTY_ADDRESS,
+          label: null,
+          purpose: null,
+          status: "active",
+        },
+      ],
     });
   });
 
@@ -129,12 +146,13 @@ describe("custodyWalletForParty", () => {
 
   describe("duplicate active records for one address", () => {
     beforeEach(async () => {
-      await seedManagedCustodyWallet(getDb(env), {
-        ...CUSTODY_OWNER,
-        id: "cwlt_party_dup",
-        walletId: "w2",
-        publicKey: PARTY_ADDRESS,
-      });
+      await getDb(env)
+        .prepare(
+          `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+           VALUES ('cwlt_party_dup', ?, 'w2', ?, 'active')`
+        )
+        .bind(CUSTODY_CONFIG_ID, PARTY_ADDRESS)
+        .run();
     });
 
     it("returns the oldest for an unrestricted caller", async () => {
@@ -168,13 +186,12 @@ describe("custodyWalletForParty", () => {
       await getDb(env)
         .prepare("UPDATE custody_wallets SET created_at = '2020-01-01' WHERE id = 'cwlt_party'")
         .run();
-      await seedManagedCustodyWallet(getDb(env), {
-        ...CUSTODY_OWNER,
-        id: "cwlt_a_tied",
-        walletId: "w_tied",
-        publicKey: PARTY_ADDRESS,
-        createdAt: "2020-01-01",
-      });
+      await getDb(env)
+        .prepare(`INSERT INTO custody_wallets
+          (id, custody_config_id, wallet_id, public_key, status, created_at)
+          VALUES ('cwlt_a_tied', ?, 'w_tied', ?, 'active', '2020-01-01')`)
+        .bind(CUSTODY_CONFIG_ID, PARTY_ADDRESS)
+        .run();
 
       expect(
         await custodyWalletForParty(

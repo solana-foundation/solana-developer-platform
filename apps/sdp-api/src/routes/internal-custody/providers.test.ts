@@ -11,7 +11,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
-import { seedManagedCustodyConfig } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   insertTestCustodyConnection,
@@ -63,7 +63,18 @@ async function seedConfig(
   status: CustodyConfigStatus,
   scope: { organizationId: string; projectId: string }
 ): Promise<void> {
-  await seedManagedCustodyConfig(getDb(env), { ...scope, provider, status });
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: `cust_cfg_setup_status_${scope.projectId}_${provider}_${status}`,
+        ...scope,
+        provider,
+        configEncrypted: "test-config",
+        status,
+      },
+    ],
+    wallets: [],
+  });
 }
 
 async function seedCredential(): Promise<void> {

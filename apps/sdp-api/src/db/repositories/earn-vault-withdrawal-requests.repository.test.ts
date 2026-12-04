@@ -10,7 +10,7 @@ import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -27,6 +27,7 @@ const OTHER_ORG = "org_queued_withdrawal_repo_other";
 const USER = "usr_queued_withdrawal_repo";
 const PROJECT = "prj_queued_withdrawal_repo";
 const OTHER_PROJECT = "prj_queued_withdrawal_repo_other";
+const CONFIG = "cfg_queued_withdrawal_repo";
 const WALLET = "cwlt_queued_withdrawal_repo";
 const OWNER = "7YfVedaQueueOwner111111111111111111111111111";
 const VAULT = "8VfVedaQueueVault111111111111111111111111111";
@@ -224,14 +225,25 @@ describe("Earn queued withdrawal repository", () => {
         ["foreign", OTHER_ORG, OTHER_PROJECT],
         ["other_project", ORG, `${PROJECT}_production`],
       ]) {
+        const configId = `cfg_discovery_${suffix}`;
         const walletId = `cwlt_discovery_${suffix}`;
         if (suffix === "foreign") {
-          await seedManagedCustodyWallet(db, {
+          await insertTestCustodyConfigRow(db, {
+            id: configId,
             organizationId,
             projectId,
             provider: "local",
+            configEncrypted: "encrypted",
+            status: "active",
+          });
+          await insertTestCustodyWalletRow(db, {
             id: walletId,
+            owner: { kind: "config", custodyConfigId: configId },
+            walletId,
             publicKey: OWNER,
+            label: null,
+            purpose: null,
+            status: "active",
           });
           await expect(
             runWithSystemDatabaseIdentity("test:queued-source-binding", () =>
@@ -442,12 +454,22 @@ describe("Earn queued withdrawal repository", () => {
       members: [],
       ids: { sandbox: OTHER_PROJECT, production: `${OTHER_PROJECT}_production` },
     });
-    await seedManagedCustodyWallet(db, {
+    await insertTestCustodyConfigRow(db, {
+      id: CONFIG,
       organizationId: ORG,
       projectId: PROJECT,
       provider: "local",
+      configEncrypted: "encrypted",
+      status: "active",
+    });
+    await insertTestCustodyWalletRow(db, {
       id: WALLET,
+      owner: { kind: "config", custodyConfigId: CONFIG },
+      walletId: "queued-wallet",
       publicKey: OWNER,
+      label: null,
+      purpose: null,
+      status: "active",
     });
     await db
       .prepare(

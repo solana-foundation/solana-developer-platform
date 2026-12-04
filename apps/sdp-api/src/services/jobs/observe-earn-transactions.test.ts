@@ -27,7 +27,6 @@ import {
   installClusterRpcResponder,
   signatureStatusesRead,
 } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { syntheticSignature } from "@/test/helpers/parsed-transactions";
@@ -142,13 +141,18 @@ beforeEach(async () => {
     members: [],
     ids: { sandbox: PROJECT, production: `${PROJECT}_production` },
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: ORG,
-    projectId: PROJECT,
-    provider: "privy",
-    id: WALLET,
-    publicKey: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-  });
+  await db
+    .prepare(
+      "INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status) VALUES ('config_recent_vault', ?, ?, 'privy', 'test', 'active')"
+    )
+    .bind(ORG, PROJECT)
+    .run();
+  await db
+    .prepare(
+      "INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status) VALUES (?, 'config_recent_vault', 'wallet', '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', 'active')"
+    )
+    .bind(WALLET)
+    .run();
 });
 
 afterEach(() => {

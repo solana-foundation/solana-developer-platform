@@ -51,7 +51,6 @@ import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
@@ -71,6 +70,7 @@ import {
   seedProductionPrivyWallet,
   sendTransactionMock,
   TEST_API_KEY,
+  TEST_CONFIG_ID,
   TEST_CUSTODY_WALLET_ID,
   TEST_ORG,
   TEST_PRODUCTION_PROJECT_ID,
@@ -1016,20 +1016,18 @@ describe("payment transfer batches", () => {
     const recipient = await seedRecipientAccount(WALLET_A);
     const created = await readBatch(await sendBatch([{ ...recipient, amount: "0.1" }]));
     const otherCustodyWalletId = "cwlt_batch_identity_mismatch";
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PROJECT.id,
-      provider: "local",
-      id: otherCustodyWalletId,
-      walletId: "wal_batch_identity_mismatch",
-      publicKey: WALLET_B,
-      label: "Mismatched batch wallet",
-      purpose: "transfer",
-    });
-    await getDb(env)
-      .prepare("UPDATE payment_transfers SET custody_wallet_id = ? WHERE id = ?")
-      .bind(otherCustodyWalletId, required(created.transfers[0]).id)
-      .run();
+    await getDb(env).batch([
+      getDb(env)
+        .prepare(
+          `INSERT INTO custody_wallets
+             (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+           VALUES (?, ?, 'wal_batch_identity_mismatch', ?, 'Mismatched batch wallet', 'transfer', 'active')`
+        )
+        .bind(otherCustodyWalletId, TEST_CONFIG_ID, WALLET_B),
+      getDb(env)
+        .prepare("UPDATE payment_transfers SET custody_wallet_id = ? WHERE id = ?")
+        .bind(otherCustodyWalletId, required(created.transfers[0]).id),
+    ]);
 
     const error = await readError(await getBatch(created.batch.id), 409);
 

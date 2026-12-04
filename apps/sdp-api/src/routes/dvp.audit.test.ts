@@ -5,7 +5,6 @@ import { app } from "@/index";
 import { badRequest } from "@/lib/errors";
 import { AuditService } from "@/services/audit.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -54,6 +53,7 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
+const CUSTODY_CONFIG_ID = "cust_dvp_audit";
 const PARTY_A_WALLET = { id: "cwlt_dvp_audit_a", walletId: "dvp_audit_wallet_a" };
 const SETTLEMENT_WALLET = { id: "cwlt_dvp_audit_auth", walletId: "dvp_audit_wallet_auth" };
 const PARTY_A_ADDRESS = "5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn";
@@ -118,31 +118,37 @@ async function seedAuth(): Promise<void> {
  */
 async function seedCustody(): Promise<void> {
   const db = getDb(env);
-  const owner = {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "local",
-  } as const;
-  await seedManagedCustodyWallet(db, {
-    ...owner,
-    id: PARTY_A_WALLET.id,
-    walletId: PARTY_A_WALLET.walletId,
-    publicKey: PARTY_A_ADDRESS,
-  });
-  await seedManagedCustodyWallet(db, {
-    ...owner,
-    id: SETTLEMENT_WALLET.id,
-    walletId: SETTLEMENT_WALLET.walletId,
-    publicKey: SETTLEMENT_AUTHORITY,
-    purpose: "dvp_settlement_authority",
-  });
-  await db
-    .prepare(
-      `INSERT INTO dvp_settlement_wallets (project_id, organization_id, custody_wallet_id)
-       VALUES (?, ?, ?)`
-    )
-    .bind(TEST_PROJECT.id, TEST_ORG.id, SETTLEMENT_WALLET.id)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES (?, ?, ?, 'local', 'x', 'active')`
+      )
+      .bind(CUSTODY_CONFIG_ID, TEST_ORG.id, TEST_PROJECT.id),
+    db
+      .prepare(
+        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+         VALUES (?, ?, ?, ?, 'active')`
+      )
+      .bind(PARTY_A_WALLET.id, CUSTODY_CONFIG_ID, PARTY_A_WALLET.walletId, PARTY_A_ADDRESS),
+    db
+      .prepare(
+        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status, purpose)
+         VALUES (?, ?, ?, ?, 'active', 'dvp_settlement_authority')`
+      )
+      .bind(
+        SETTLEMENT_WALLET.id,
+        CUSTODY_CONFIG_ID,
+        SETTLEMENT_WALLET.walletId,
+        SETTLEMENT_AUTHORITY
+      ),
+    db
+      .prepare(
+        `INSERT INTO dvp_settlement_wallets (project_id, organization_id, custody_wallet_id)
+         VALUES (?, ?, ?)`
+      )
+      .bind(TEST_PROJECT.id, TEST_ORG.id, SETTLEMENT_WALLET.id),
+  ]);
 }
 
 async function seedTrade(tradeId: string, status = "created"): Promise<void> {

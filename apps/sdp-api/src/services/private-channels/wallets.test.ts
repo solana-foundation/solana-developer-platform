@@ -14,7 +14,6 @@ import type { ApiKeyContext } from "@/lib/auth";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import * as gatewayAuth from "./auth/gateway-auth";
@@ -126,19 +125,20 @@ beforeEach(async () => {
     db.prepare(
       "INSERT INTO project_members (id, project_id, user_id) VALUES ('pm_pc_wallet', 'prj_1', 'usr_test_pc_wallet')"
     ),
+    db.prepare(
+      "INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status) VALUES ('cfg_verify', 'org_test_pc_wallet', 'prj_1', 'privy', '{}', 'active')"
+    ),
+    db
+      .prepare(
+        "INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status) VALUES ('cw_verify', 'cfg_verify', ?, ?, 'active')"
+      )
+      .bind(WALLET_ID, PUBKEY),
     db
       .prepare(`INSERT INTO api_keys
       (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
       VALUES ('key_pc_verify', 'org_test_pc_wallet', 'prj_1', 'usr_test_pc_wallet', 'PC verification', 'pcverify', 'pcverify', ?, 'active')`)
       .bind(ALL_API_KEY_GRANTS),
   ]);
-  await seedManagedCustodyWallet(db, {
-    organizationId: "org_test_pc_wallet",
-    projectId: "prj_1",
-    provider: "privy",
-    walletId: WALLET_ID,
-    publicKey: PUBKEY,
-  });
   verifiedRepo = {
     upsert: vi.fn().mockResolvedValue({
       id: "pcvw_1",

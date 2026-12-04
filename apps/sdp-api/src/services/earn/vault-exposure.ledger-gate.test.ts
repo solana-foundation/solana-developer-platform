@@ -10,7 +10,7 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { EARN_VOLUME_CAP_EVALUATED_EVENT } from "@/runtime/money-path-events";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 
@@ -118,15 +118,22 @@ describe("vault exposure cap: the ledger write gate", () => {
       [CONFIG, ORG, PROJECT, WALLET, WALLET_PUBKEY],
       [CONFIG_OTHER, ORG_OTHER, PROJECT_OTHER, WALLET_OTHER, WALLET_OTHER_PUBKEY],
     ]) {
-      await seedManagedCustodyWallet(db, {
+      await insertTestCustodyConfigRow(db, {
+        id: config,
         organizationId: org,
         projectId: project,
         provider: "local",
-        custodyConfigId: config,
+        configEncrypted: "encrypted",
+        status: "active",
+      });
+      await insertTestCustodyWalletRow(db, {
         id: wallet,
+        owner: { kind: "config", custodyConfigId: config },
         walletId: `${wallet}-ref`,
         publicKey: pubkey,
         label: "Earn gate wallet",
+        purpose: null,
+        status: "active",
       });
     }
     await createPostgresEarnRepository(db).upsertStrategy({

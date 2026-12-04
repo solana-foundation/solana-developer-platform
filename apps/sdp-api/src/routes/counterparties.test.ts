@@ -15,7 +15,7 @@ import {
 } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodySetup } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { installStripeTestEnv } from "@/test/helpers/stripe-env";
@@ -23,6 +23,7 @@ import { seedTestDatabase } from "@/test/mocks/db";
 
 const TEST_PROJECT_ID = "prj_counterparties_test";
 const TEST_CP_CUSTODY_WALLET_ID = "cwlt_counterparties_test";
+const TEST_CP_CUSTODY_CONFIG_ID = "ccfg_counterparties_test";
 const TEST_CP_WALLET_PUBLIC_KEY = "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ";
 describe("Counterparties Routes", () => {
   let apiKeyHash: string;
@@ -112,16 +113,31 @@ describe("Counterparties Routes", () => {
       )
       .run();
 
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PROJECT_ID,
-      provider: "local",
-      id: TEST_CP_CUSTODY_WALLET_ID,
-      walletId: TEST_CP_WALLET_PUBLIC_KEY,
-      publicKey: TEST_CP_WALLET_PUBLIC_KEY,
-      label: "Counterparties test wallet",
-      purpose: "transfer",
-    });
+    const seededAt = new Date().toISOString();
+    await seedTestCustodySetup(
+      env,
+      {
+        id: TEST_CP_CUSTODY_CONFIG_ID,
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        provider: "local",
+        config: "test-config",
+        encryptionVersion: "sdp-custody-encryption-v1",
+        status: "active",
+        createdAt: seededAt,
+        updatedAt: seededAt,
+      },
+      {
+        id: TEST_CP_CUSTODY_WALLET_ID,
+        custodyConfigId: TEST_CP_CUSTODY_CONFIG_ID,
+        walletId: TEST_CP_WALLET_PUBLIC_KEY,
+        publicKey: TEST_CP_WALLET_PUBLIC_KEY,
+        label: "Counterparties test wallet",
+        purpose: "transfer",
+        status: "active",
+        createdAt: seededAt,
+      }
+    );
   });
 
   const authHeader = `Bearer ${TEST_API_KEY.raw}`;

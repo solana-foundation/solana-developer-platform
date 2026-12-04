@@ -41,7 +41,6 @@ import { ProviderCredentialStore } from "@/services/stores/provider-credential.s
 import { InMemoryRingsGateway } from "@/test/fixtures/in-memory-rings-gateway";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { gatewayStub } from "@/test/fixtures/rings-gateway";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -361,14 +360,19 @@ describe("HeliusRingsService", () => {
 
     it("records the custody wallet row the identity will sign through", async () => {
       const db = getDb(env);
-      await seedManagedCustodyWallet(db, {
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT_ID,
-        provider: "turnkey",
-        id: "cw_prov_3",
-        walletId: "wal_prov_3",
-        publicKey: "addr3",
-      });
+      await db
+        .prepare(
+          `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted)
+           VALUES ('cc_prov_3', ?, ?, 'turnkey', '{}')`
+        )
+        .bind(TEST_ORG.id, TEST_PROJECT_ID)
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key)
+           VALUES ('cw_prov_3', 'cc_prov_3', 'wal_prov_3', 'addr3')`
+        )
+        .run();
 
       await service({ gateway: new InMemoryRingsGateway() }).provisionPrivateWallet({
         sdpWalletId: "wal_prov_3",

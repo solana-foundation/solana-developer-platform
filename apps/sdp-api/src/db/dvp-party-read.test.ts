@@ -22,7 +22,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithoutDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -84,14 +84,25 @@ async function seed(): Promise<void> {
     { org: PARTY_ORG, project: PARTY_PROJECT, address: PARTY_ADDRESS, suffix: "holder" },
     { org: STRANGER_ORG, project: STRANGER_PROJECT, address: STRANGER_ADDRESS, suffix: "stranger" },
   ] as const;
-  for (const holding of holdings) {
-    await seedManagedCustodyWallet(db, {
+  await seedTestCustodyRows(env, {
+    configs: holdings.map((holding) => ({
+      id: `cust_dvp_party_${holding.suffix}`,
       organizationId: holding.org,
       projectId: holding.project,
       provider: "local",
+      configEncrypted: "x",
+      status: "active",
+    })),
+    wallets: holdings.map((holding) => ({
+      id: `cwlt_dvp_party_${holding.suffix}`,
+      owner: { kind: "config", custodyConfigId: `cust_dvp_party_${holding.suffix}` },
+      walletId: `w_${holding.suffix}`,
       publicKey: holding.address,
-    });
-  }
+      label: null,
+      purpose: null,
+      status: "active",
+    })),
+  });
 
   // The trade belongs to the agent's organization and names a party who does
   // not: exactly the shape PRO-1853 creates.
