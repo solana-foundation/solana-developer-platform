@@ -30,10 +30,7 @@ import type {
   ProposalLedger,
 } from "@/services/payments/custody-proposal-ledger";
 import { applyProposalEvent } from "@/services/payments/custody-proposal-ledger";
-import {
-  applyProposalObservation,
-  reconcileRecordedProposalOutcome,
-} from "@/services/payments/fireblocks-transfer";
+import { applyProposalObservation } from "@/services/payments/fireblocks-transfer";
 import type { Env } from "@/types/env";
 
 const RECOVERY_PAGE_SIZE = 50;
@@ -84,14 +81,6 @@ async function recoverProposalPass(
 ): Promise<boolean> {
   const initial = await ledger.repo.getTransferById(identity(snapshot));
   if (initial === null) throw internalError("Custody proposal payment is missing");
-  const recorded = await reconcileRecordedProposalOutcome(ledger, initial, snapshot, Date.now());
-  if (recorded !== null) {
-    if (!recorded.written) return false;
-    if (hasUnalertedCustodyProposalRefusal(recorded.proposal.state)) {
-      await emitRefusalAlert(ledger, recorded.transfer, recorded.proposal);
-    }
-    return true;
-  }
   if (snapshot.custody_wallet_id === null)
     throw internalError("Custody proposal wallet is missing");
   const custody = new CustodyRuntimeTargets(getDb(env), env);

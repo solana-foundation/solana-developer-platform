@@ -16,22 +16,14 @@ import {
   stateValues,
 } from "./custody-proposal-lifecycle";
 import {
-  adoptLegacySigningProposal,
-  legacySigningProposalDrifted,
-  legacySigningProposalEvents,
-  lockLegacySigningProposal,
-  projectLegacySigningProposal,
-  type SigningStopReason,
-  signingStopMessage,
-} from "./fireblocks-signing-legacy.repository";
-import {
   type FireblocksProposalScope,
   type FireblocksSigningProposalRow,
+  type SigningStopReason,
   signingBindingSchema,
   signingRow,
+  signingStopMessage,
 } from "./fireblocks-signing-proposal";
 
-/** Canonical sign-only storage. Legacy projection is removed after old revisions drain. */
 export class FireblocksProposalsRepository {
   constructor(
     private readonly db: DatabaseClient,
@@ -87,7 +79,6 @@ export class FireblocksProposalsRepository {
         type: "submission_claimed",
         at: now,
       });
-      await projectLegacySigningProposal(tx, row);
       return row.id;
     });
   }
@@ -96,23 +87,12 @@ export class FireblocksProposalsRepository {
     tx: DatabaseExecutor,
     id: string
   ): Promise<FireblocksSigningProposalRow | null> {
-    // Every writer locks legacy before canonical, including an older API revision's update.
-    const legacy = await lockLegacySigningProposal(tx, this.scope, id);
-    let raw = await tx.queryOne(
+    const raw = await tx.queryOne(
       `SELECT * FROM custody_proposals WHERE id = ? AND organization_id = ? AND project_id = ?
        AND kind = 'sign_only' AND status = 'active' FOR UPDATE`,
       [id, this.scope.organizationId, this.scope.projectId]
     );
-    if (!raw && legacy) raw = await adoptLegacySigningProposal(tx, legacy);
-    if (!raw) return null;
-    let row = signingRow(raw);
-    if (legacy) {
-      for (const event of legacySigningProposalEvents(row, legacy)) {
-        row = await this.apply(tx, row, event);
-      }
-      if (legacySigningProposalDrifted(row, legacy)) await projectLegacySigningProposal(tx, row);
-    }
-    return row;
+    return raw ? signingRow(raw) : null;
   }
 
   private async apply(
@@ -162,9 +142,7 @@ export class FireblocksProposalsRepository {
     return this.db.transaction(async (tx) => {
       const current = await this.load(tx, id);
       if (!current) throw notFound("Fireblocks proposal");
-      const { row, result } = await work(tx, current);
-      // load() already synced a diverged legacy twin; skip the write for unchanged rows.
-      if (row.version !== current.version) await projectLegacySigningProposal(tx, row);
+      const { result } = await work(tx, current);
       return result;
     });
   }
@@ -179,42 +157,13 @@ export class FireblocksProposalsRepository {
   }
 
   async list(walletId: string, offset: number): Promise<FireblocksSigningProposalRow[]> {
-    // Merge identifiers only during rollout, then load every lifecycle from canonical storage.
-    // Page before adoption so direct links to later pages cannot skip unadopted history.
-    const ids = await this.db.queryMany<{ id: string }>(
-      `SELECT id FROM (
-        SELECT id, created_at FROM custody_proposals WHERE organization_id = ? AND project_id = ?
-          AND custody_wallet_id = ? AND kind = 'sign_only' AND status = 'active'
-        UNION ALL
-        SELECT sp.id, sp.created_at FROM fireblocks_signing_proposals sp
-          WHERE sp.organization_id = ? AND sp.project_id = ? AND sp.custody_wallet_id = ?
-            AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.id = sp.id)
-       ) proposals ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
-      [
-        this.scope.organizationId,
-        this.scope.projectId,
-        walletId,
-        this.scope.organizationId,
-        this.scope.projectId,
-        walletId,
-        offset,
-      ]
+    const rows = await this.db.queryMany<Record<string, unknown>>(
+      `SELECT * FROM custody_proposals WHERE organization_id = ? AND project_id = ?
+        AND custody_wallet_id = ? AND kind = 'sign_only' AND status = 'active'
+       ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
+      [this.scope.organizationId, this.scope.projectId, walletId, offset]
     );
-    if (ids.length === 0) return [];
-    const canonical = new Map(
-      (
-        await this.db.queryMany<Record<string, unknown>>(
-          `SELECT * FROM custody_proposals WHERE organization_id = ? AND project_id = ?
-            AND kind = 'sign_only' AND status = 'active' AND id IN (${ids.map(() => "?").join(", ")})`,
-          [this.scope.organizationId, this.scope.projectId, ...ids.map(({ id }) => id)]
-        )
-      ).map((raw) => [signingRow(raw).id, signingRow(raw)])
-    );
-    // Only unadopted legacy ids take their own adoption transaction, sequentially so a
-    // page cannot stampede the lifecycle lock the way parallel loads would.
-    const rows: FireblocksSigningProposalRow[] = [];
-    for (const { id } of ids) rows.push(canonical.get(id) ?? (await this.require(id)));
-    return rows;
+    return rows.map(signingRow);
   }
 
   /** Cancellation and signature delivery serialize on the same row and lifecycle CAS. */

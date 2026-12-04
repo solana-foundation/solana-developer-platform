@@ -65,6 +65,15 @@ export interface CustodyProposalsRepository {
     now: string;
   }): Promise<CustodyProposalRow>;
   getForTransfer(input: CustodyProposalIdentity): Promise<CustodyProposalRow | null>;
+  /** A wallet's proposals for one provider, newest first. */
+  listForWallet(input: {
+    organizationId: string;
+    projectId: string;
+    custodyWalletId: string;
+    provider: CustodyProvider;
+    limit: number;
+    offset: number;
+  }): Promise<CustodyProposalRow[]>;
   /** Use the caller's payment/audit transaction; stale or illegal events return null. */
   transition(
     input: CustodyProposalIdentity & {

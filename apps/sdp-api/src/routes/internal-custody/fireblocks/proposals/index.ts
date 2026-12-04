@@ -90,15 +90,11 @@ async function transferSummary(
     if (!parsed.success) return latest;
     return latest === null || Date.parse(parsed.data) > Date.parse(latest) ? parsed.data : latest;
   }, null);
-  const status =
-    typeof row.provider_data.fireblocksStatus === "string"
-      ? row.provider_data.fireblocksStatus
-      : "SUBMITTING";
   return {
     id: row.id,
     kind: "transfer",
     operation: "TRANSFER",
-    status,
+    status: proposal?.state.providerStatus ?? "SUBMITTING",
     transactionId: row.provider_reference,
     createdAt: row.created_at,
     cancellationRequestedAt,
@@ -176,41 +172,25 @@ fireblocksProposals.get(
       for (const row of rows.slice(0, 20)) items.push(signingSummary(await refreshSigning(c, row)));
       return success(c, { proposals: items, hasMore: rows.length > 20 });
     }
-    // PRO-2520 retains only the identifier fallback for unadopted native history.
-    const ids = await getDb(c.env).queryMany<{ id: string }>(
-      `SELECT id FROM (
-        SELECT payment_transfer_id AS id, created_at FROM custody_proposals
-          WHERE organization_id = ? AND project_id = ? AND custody_wallet_id = ?
-            AND kind = 'transfer' AND provider = 'fireblocks' AND status = 'active'
-        UNION ALL
-        SELECT pt.id, pt.created_at FROM payment_transfers pt
-          WHERE pt.organization_id = ? AND pt.project_id = ? AND pt.custody_wallet_id = ?
-            AND jsonb_exists(pt.provider_data, 'fireblocksTransfer')
-            AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.payment_transfer_id = pt.id)
-       ) proposals ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
-      [
-        scope(c).organizationId,
-        scope(c).projectId,
-        query.walletId,
-        scope(c).organizationId,
-        scope(c).projectId,
-        query.walletId,
-        query.offset,
-      ]
-    );
+    const ledger = requestProposalLedger(c);
+    const transfers = await ledger.proposals.listForWallet({
+      ...scope(c),
+      custodyWalletId: query.walletId,
+      provider: "fireblocks",
+      limit: 21,
+      offset: query.offset,
+    });
     const repo = getPaymentsRepository(c);
     const items: FireblocksProposalSummary[] = [];
-    for (const { id } of ids.slice(0, 20)) {
-      const row = await repo.getTransferById({ ...scope(c), transferId: id });
+    for (const proposal of transfers.slice(0, 20)) {
+      const row = await repo.getTransferById({
+        ...scope(c),
+        transferId: proposal.payment_transfer_id,
+      });
       if (row)
-        items.push(
-          await transferSummary(
-            c,
-            await refreshFireblocksTransfer(c.env, requestProposalLedger(c), row)
-          )
-        );
+        items.push(await transferSummary(c, await refreshFireblocksTransfer(c.env, ledger, row)));
     }
-    return success(c, { proposals: items, hasMore: ids.length > 20 });
+    return success(c, { proposals: items, hasMore: transfers.length > 20 });
   }
 );
 fireblocksProposals.post(

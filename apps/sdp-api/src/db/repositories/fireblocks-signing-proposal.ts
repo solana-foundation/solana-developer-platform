@@ -50,3 +50,12 @@ export function signingProposalStatus(row: FireblocksSigningProposalRow): string
   if (row.state.providerStatus !== null) return row.state.providerStatus;
   return isTerminalCustodyProposalPhase(row.state.providerPhase) ? "FAILED" : "SUBMITTING";
 }
+
+export type SigningStopReason = "deadline_elapsed" | "operator_cancelled" | "request_ended";
+
+/** The refusal message a stop records for its reason, shared by every stop path. */
+export function signingStopMessage(reason: SigningStopReason): string {
+  return reason === "deadline_elapsed"
+    ? "The signing deadline elapsed"
+    : "The signing request was cancelled";
+}
