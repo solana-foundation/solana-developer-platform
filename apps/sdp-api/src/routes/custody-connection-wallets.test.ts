@@ -253,18 +253,13 @@ describe("Connection-owned wallet control plane", () => {
     );
 
     const persisted = await getDb(env)
-      .prepare(
-        `SELECT custody_config_id, custody_connection_id, wallet_id
-         FROM custody_wallets WHERE id = ?`
-      )
+      .prepare("SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?")
       .bind(body.data.wallet.id)
       .first<{
-        custody_config_id: string | null;
         custody_connection_id: string | null;
         wallet_id: string;
       }>();
     expect(persisted).toEqual({
-      custody_config_id: null,
       custody_connection_id: CONNECTION_ID,
       wallet_id: "privy_created_wallet",
     });
@@ -300,11 +295,10 @@ describe("Connection-owned wallet control plane", () => {
       const { data } = custodyWalletResponse.parse(await response.json());
       expect(
         await db.queryOne(
-          "SELECT custody_config_id, custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?",
+          "SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?",
           [data.wallet.id]
         )
       ).toEqual({
-        custody_config_id: null,
         custody_connection_id: CONNECTION_ID,
         wallet_id: "privy_outcome_unavailable",
       });
@@ -459,13 +453,11 @@ describe("Connection-owned wallet control plane", () => {
     });
     expect(
       await getDb(env).queryOne(
-        `SELECT custody_config_id, custody_connection_id, organization_id, project_id, provider,
-                environment
+        `SELECT custody_connection_id, organization_id, project_id, provider, environment
            FROM custody_wallets WHERE id = ?`,
         [custodyWalletResponse.parse(json).data.wallet.id]
       )
     ).toEqual({
-      custody_config_id: null,
       custody_connection_id: null,
       organization_id: ORGANIZATION_ID,
       project_id: PROJECT_ID,

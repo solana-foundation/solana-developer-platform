@@ -157,7 +157,7 @@ async function useConnectionSource() {
   });
   await db
     .prepare(
-      "UPDATE custody_wallets SET custody_config_id = NULL, custody_connection_id = 'conn-pct' WHERE id = 'cw-pct-actor'"
+      "UPDATE custody_wallets SET custody_connection_id = 'conn-pct' WHERE id = 'cw-pct-actor'"
     )
     .run();
   await activateTestCustodyConnection(db, {
