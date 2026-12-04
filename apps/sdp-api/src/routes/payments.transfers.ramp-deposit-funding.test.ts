@@ -65,6 +65,7 @@ async function seedUsdcOfframpDeposit(transferId: string) {
     initiatedByKeyId: TEST_API_KEY.id,
     idempotencyKey: null,
     idempotencyFingerprint: null,
+    custodyProposal: null,
   });
 }
 

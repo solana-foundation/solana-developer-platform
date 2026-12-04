@@ -1,3 +1,4 @@
+import { createCustodyProposalState } from "@sdp/types/custody-proposals";
 import type { MemberStatus } from "@sdp/types/organizations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -10,6 +11,7 @@ import {
   mirrorClerkMembershipDeletion,
 } from "@/services/organization-membership.service";
 import { env } from "@/test/helpers/env";
+import { seedFireblocksTransfer, seedFireblocksWallet } from "@/test/helpers/fireblocks-transfers";
 import { readInvitationStatus, seedInvitation } from "@/test/helpers/invitations";
 import {
   organizationMember,
@@ -79,22 +81,28 @@ describe("applyMembershipChange", () => {
         createdBy: ADMIN_A.userId,
         members: [ADMIN_A.userId, MEMBER_C.userId],
       });
-      await db.execute(
-        `INSERT INTO payment_transfers
-           (id, organization_id, project_id, wallet_id, source_address,
-            destination_address, token, amount, type, direction, status,
-            created_at, updated_at, provider_reference, provider_data, initiated_by_principal)
-         VALUES ('trf_member_wake_failure', ?, ?, 'provider-wallet', 'Source', 'Destination',
-                 'SOL', '1', 'transfer', 'outbound', 'processing',
-                 '2026-01-01T00:00:00.000Z', sdp_iso_now(), 'fireblocks_pending',
-                 '{"fireblocksTransfer":{"connectionId":"recovery-connection","accountFingerprint":"recovery-account","vaultAccountId":"0","assetId":"SOL_TEST"},"fireblocksStatus":"PENDING_AUTHORIZATION","fireblocksSubStatus":"private_provider_detail_do_not_log"}'::jsonb,
-                 ?::jsonb)`,
-        [
-          ORGANIZATION.id,
-          projects.sandbox.id,
-          JSON.stringify({ kind: "member", userId: MEMBER_C.userId }),
-        ]
-      );
+      await seedFireblocksWallet(db, {
+        organizationId: ORGANIZATION.id,
+        projectId: projects.sandbox.id,
+        createdBy: ADMIN_A.userId,
+        custodyWalletId: "cwlt_member_wake_failure",
+      });
+      await seedFireblocksTransfer(db, {
+        id: "trf_member_wake_failure",
+        organizationId: ORGANIZATION.id,
+        projectId: projects.sandbox.id,
+        custodyWalletId: "cwlt_member_wake_failure",
+        principal: { kind: "member", userId: MEMBER_C.userId },
+        state: {
+          ...createCustodyProposalState(),
+          providerPhase: "pending",
+          providerTransactionId: "fireblocks_pending",
+          providerStatus: "PENDING_AUTHORIZATION",
+          providerSubStatus: "private_provider_detail_do_not_log",
+          submissionStartedAt: "2026-01-01T00:00:00.000Z",
+        },
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
       await seedInvitation(db, {
         id: "inv_failed_member_wake",
         organizationId: ORGANIZATION.id,
@@ -135,9 +143,9 @@ describe("applyMembershipChange", () => {
       expect(await readInvitationStatus(db, "inv_failed_member_wake")).toBe("revoked");
       expect(
         await db.queryOne(
-          "SELECT id FROM custody_proposals WHERE payment_transfer_id = 'trf_member_wake_failure'"
+          "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_member_wake_failure'"
         )
-      ).toBeNull();
+      ).toEqual({ recheck_requested_at: null });
       expect(error).toHaveBeenCalledWith(
         {
           event: "proposal_recovery_wake_failed",
@@ -155,7 +163,6 @@ describe("applyMembershipChange", () => {
       );
       const proposals = createPostgresCustodyProposalsRepository(db);
       const now = new Date().toISOString();
-      await proposals.adoptLegacyTransfers({ environment: "sandbox", now, limit: 50 });
       expect(
         (await proposals.claimDue({ environment: "sandbox", now, limit: 50 })).map(
           (proposal) => proposal.payment_transfer_id
@@ -200,25 +207,25 @@ describe("applyMembershipChange", () => {
             principal: { kind: "mandate", recurringPaymentId: "recurring_member_created" },
             projectId: projects.sandbox.id,
           },
-          { id: "legacy_audit_id", principal: null, projectId: projects.sandbox.id },
+          { id: "audit_id_only", principal: null, projectId: projects.sandbox.id },
         ];
+      for (const projectId of [projects.sandbox.id, projects.production.id]) {
+        await seedFireblocksWallet(db, {
+          organizationId: ORGANIZATION.id,
+          projectId,
+          createdBy: ADMIN_A.userId,
+          custodyWalletId: `cwlt_${projectId}`,
+        });
+      }
       for (const row of identities) {
-        await db.execute(
-          `INSERT INTO payment_transfers
-             (id, organization_id, project_id, wallet_id, source_address,
-              destination_address, token, amount, type, direction, status,
-              created_at, updated_at, provider_data, initiated_by_principal, initiated_by_key_id)
-           VALUES (?, ?, ?, 'provider-wallet', 'Source', 'Destination', 'SOL', '1',
-                   'transfer', 'outbound', 'processing', sdp_iso_now(), sdp_iso_now(),
-                   '{"fireblocksTransfer":{"connectionId":"recovery-connection","accountFingerprint":"recovery-account","vaultAccountId":"0","assetId":"SOL_TEST"}}'::jsonb, ?::jsonb, ?)`,
-          [
-            row.id,
-            ORGANIZATION.id,
-            row.projectId,
-            row.principal === null ? null : JSON.stringify(row.principal),
-            MEMBER_C.userId,
-          ]
-        );
+        await seedFireblocksTransfer(db, {
+          id: row.id,
+          organizationId: ORGANIZATION.id,
+          projectId: row.projectId,
+          custodyWalletId: `cwlt_${row.projectId}`,
+          principal: row.principal,
+          initiatedByKeyId: MEMBER_C.userId,
+        });
       }
       if (kind === "clerk") {
         await db.transaction((tx) =>

@@ -4,13 +4,13 @@ import {
   type CustodyProposalState,
   createCustodyProposalState,
 } from "@sdp/types/custody-proposals";
-import type { PaymentTransferStatus } from "@sdp/types/payments";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithoutDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
-import type { MoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
+import { seedFireblocksTransfer } from "@/test/helpers/fireblocks-transfers";
 import { organizationMember, seedOrganizationMembers } from "@/test/helpers/organization-members";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -21,7 +21,6 @@ import type {
   CustodyProposalsRepository,
 } from "./custody-proposals.repository";
 import { createPostgresCustodyProposalsRepository } from "./custody-proposals.repository.postgres";
-import { createPostgresPaymentsRepository } from "./payments.repository.postgres";
 import {
   CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS,
   requestPendingProposalRecovery,
@@ -35,25 +34,11 @@ const FOREIGN_ORGANIZATION = {
 const MEMBER = organizationMember("custody_proposals", "admin");
 const FOREIGN_MEMBER = organizationMember("custody_proposals_foreign", "admin");
 const PRINCIPAL = { kind: "api_key", apiKeyId: "key_custody_proposals" } as const;
+const WALLET_ID = "cwlt_custody_proposals";
 const NOW = "2026-11-11T10:00:00.000Z";
 const BEFORE = "2026-11-11T09:59:00.000Z";
-const BINDING = {
-  version: 1,
-  provider: "fireblocks",
-  connectionId: "connection_proposals",
-  accountFingerprint: "account_fingerprint",
-  vaultAccountId: "vault_proposals",
-  assetId: "SOL_TEST",
-};
-const LEGACY_BINDING = {
-  connectionId: BINDING.connectionId,
-  accountFingerprint: BINDING.accountFingerprint,
-  vaultAccountId: BINDING.vaultAccountId,
-  assetId: BINDING.assetId,
-};
 let projectId: string;
 let productionProjectId: string;
-let foreignProjectId: string;
 let repo: CustodyProposalsRepository;
 
 function identity(transferId: string): CustodyProposalIdentity {
@@ -70,56 +55,16 @@ function pendingState(): CustodyProposalState {
   };
 }
 
-async function seedTransfer(input: {
-  id: string;
-  organizationId?: string;
-  projectId?: string;
-  principal?: MoneyPrincipal | null;
-  providerReference?: string;
-  status?: PaymentTransferStatus;
-  providerData?: Record<string, unknown>;
-  createdAt?: string;
-}) {
-  const db = getDb(env);
-  const principal = input.principal === undefined ? PRINCIPAL : input.principal;
-  await db.execute(
-    `INSERT INTO payment_transfers
-       (id, organization_id, project_id, wallet_id, source_address,
-        destination_address, token, amount, type, direction, status,
-        created_at, updated_at, provider_data, initiated_by_principal, provider_reference)
-     VALUES (?, ?, ?, 'provider-wallet', 'Source', 'Destination', 'SOL', '1',
-             'transfer', 'outbound', ?, ?, ?, ?::jsonb, ?::jsonb, ?)`,
-    [
-      input.id,
-      input.organizationId ?? ORGANIZATION.id,
-      input.projectId ?? projectId,
-      input.status ?? "processing",
-      input.createdAt ?? BEFORE,
-      input.createdAt ?? BEFORE,
-      JSON.stringify({ fireblocksTransfer: LEGACY_BINDING, ...input.providerData }),
-      principal === null ? null : JSON.stringify(principal),
-      input.providerReference ?? null,
-    ]
-  );
-  const transfer = await createPostgresPaymentsRepository(db).getTransferById({
-    transferId: input.id,
-    organizationId: input.organizationId ?? ORGANIZATION.id,
-    projectId: input.projectId ?? projectId,
+function seedProposal(id: string, seed: { state?: CustodyProposalState; createdAt?: string }) {
+  return seedFireblocksTransfer(getDb(env), {
+    id,
+    organizationId: ORGANIZATION.id,
+    projectId,
+    custodyWalletId: WALLET_ID,
+    principal: PRINCIPAL,
+    state: seed.state,
+    createdAt: seed.createdAt ?? BEFORE,
   });
-  assert(transfer);
-  return transfer;
-}
-
-async function seedProposal(id: string, state = pendingState()) {
-  const transfer = await seedTransfer({ id });
-  const proposal = await repo.ensureForTransfer({
-    transfer,
-    provider: "fireblocks",
-    binding: BINDING,
-    state,
-    now: BEFORE,
-  });
-  return { transfer, proposal };
 }
 
 async function flag(id: string, at = BEFORE): Promise<void> {
@@ -147,74 +92,17 @@ describe("CustodyProposalsRepository", () => {
     });
     projectId = projects.sandbox.id;
     productionProjectId = projects.production.id;
-    const foreign = await seedDefaultProjects(db, {
-      organizationId: FOREIGN_ORGANIZATION.id,
-      createdBy: FOREIGN_MEMBER.userId,
-      members: [FOREIGN_MEMBER.userId],
+    await seedManagedCustodyWallet(db, {
+      organizationId: ORGANIZATION.id,
+      projectId,
+      provider: "fireblocks",
+      id: WALLET_ID,
     });
-    foreignProjectId = foreign.sandbox.id;
     repo = createPostgresCustodyProposalsRepository(db);
   });
 
-  it("retains the payment age when adopting an old transfer", async () => {
-    const createdAt = "2026-11-10T10:00:00.000Z";
-    const transfer = await seedTransfer({ id: "historical", createdAt });
-    const state = pendingState();
-    const proposal = await repo.ensureForTransfer({
-      transfer,
-      provider: "fireblocks",
-      binding: BINDING,
-      state,
-      now: NOW,
-    });
-    expect(proposal).toMatchObject({
-      created_at: createdAt,
-      updated_at: NOW,
-      next_check_at: NOW,
-      version: 0,
-      state,
-    });
-    expect(await repo.getForTransfer(identity(transfer.id))).toEqual(proposal);
-  });
-
-  it("creates once and refuses rebinding, including when JSON key order changes", async () => {
-    const { transfer, proposal } = await seedProposal("immutable");
-    expect(
-      await repo.ensureForTransfer({
-        transfer,
-        provider: "fireblocks",
-        binding: { ...BINDING },
-        state: createCustodyProposalState(),
-        now: NOW,
-      })
-    ).toEqual(proposal);
-    await expect(
-      repo.ensureForTransfer({
-        transfer,
-        provider: "fireblocks",
-        binding: { ...BINDING, connectionId: "rotated" },
-        state: pendingState(),
-        now: NOW,
-      })
-    ).rejects.toThrow("immutable binding");
-    expect(required(await repo.getForTransfer(identity("immutable"))).binding).toEqual(BINDING);
-    await expect(
-      repo.ensureForTransfer({
-        transfer: {
-          ...transfer,
-          organization_id: FOREIGN_ORGANIZATION.id,
-          project_id: foreignProjectId,
-        },
-        provider: "fireblocks",
-        binding: BINDING,
-        state: pendingState(),
-        now: NOW,
-      })
-    ).rejects.toThrow("does not match");
-  });
-
   it("guards reads and transitions by payment, organization and project", async () => {
-    const { proposal } = await seedProposal("tenant");
+    const { proposal } = await seedProposal("tenant", { state: pendingState() });
     for (const other of [
       { ...identity("tenant"), transferId: "other_parent" },
       { ...identity("tenant"), organizationId: FOREIGN_ORGANIZATION.id },
@@ -240,7 +128,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("lets only one concurrent CAS emit effects and keeps refusal immutable", async () => {
-    const { proposal } = await seedProposal("cas");
+    const { proposal } = await seedProposal("cas", { state: pendingState() });
     const results = await Promise.all(
       ["revoked", "grant_removed"].map((reason) =>
         repo.transition({
@@ -269,7 +157,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("keeps repeated refusal unchanged while rejecting a stale version", async () => {
-    const { proposal } = await seedProposal("noop_refusal");
+    const { proposal } = await seedProposal("noop_refusal", { state: pendingState() });
     const refused = await repo.transition({
       ...identity("noop_refusal"),
       expectedVersion: proposal.version,
@@ -300,7 +188,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("advances repeated active observations so stale recovery work stays fenced", async () => {
-    const { proposal } = await seedProposal("repeated_observation");
+    const { proposal } = await seedProposal("repeated_observation", { state: pendingState() });
     let current = proposal;
     for (const at of [NOW, "2026-11-11T10:00:01.000Z"]) {
       const observed = await repo.transition({
@@ -328,7 +216,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("enforces the cancellation cooldown and allows only one concurrent retry", async () => {
-    const { proposal } = await seedProposal("cancel_retry");
+    const { proposal } = await seedProposal("cancel_retry", { state: pendingState() });
     const refused = await repo.transition({
       ...identity("cancel_retry"),
       expectedVersion: proposal.version,
@@ -370,7 +258,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("rolls back a cancellation attempt identity with its audit transaction", async () => {
-    const { proposal } = await seedProposal("attempt_rollback");
+    const { proposal } = await seedProposal("attempt_rollback", { state: pendingState() });
     const refused = await repo.transition({
       ...identity("attempt_rollback"),
       expectedVersion: proposal.version,
@@ -393,7 +281,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("rolls back the lifecycle CAS with the surrounding payment/audit transaction", async () => {
-    const { proposal } = await seedProposal("rollback");
+    const { proposal } = await seedProposal("rollback", { state: pendingState() });
     await expect(
       getDb(env).transaction(async (tx) => {
         const transactional = createPostgresCustodyProposalsRepository(tx);
@@ -410,7 +298,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("keeps viewer throttling independent from authority requests and worker scheduling", async () => {
-    await seedProposal("viewed");
+    await seedProposal("viewed", { state: pendingState() });
     await flag("viewed");
     const reads = await Promise.all(
       [1, 2].map(() => repo.claimForPoll({ ...identity("viewed"), now: NOW, polledBefore: BEFORE }))
@@ -427,70 +315,45 @@ describe("CustodyProposalsRepository", () => {
     expect(await repo.claimDue(claimInput)).toEqual([]);
   });
 
-  it.each(["viewer", "revocation"] as const)(
-    "protects a fresh unsent payment adopted by a %s until its creator claims submission",
-    async (adopter) => {
-      const transfer = await seedTransfer({
-        id: "mid_create",
-        createdAt: new Date(
-          Date.parse(NOW) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS + 1
-        ).toISOString(),
-      });
-      if (adopter === "viewer") {
-        await repo.ensureForTransfer({
-          transfer,
-          provider: "fireblocks",
-          binding: BINDING,
-          state: createCustodyProposalState(),
-          now: NOW,
-        });
-      } else {
-        await requestPendingProposalRecovery(getDb(env), {
-          organizationId: ORGANIZATION.id,
-          projectId,
-          principal: PRINCIPAL,
-          now: NOW,
-        });
-      }
-      const proposal = await repo.getForTransfer(identity(transfer.id));
-      assert(proposal);
-      expect(proposal.state.providerPhase).toBe("unsent");
-      const [poll, due] = await Promise.all([
-        repo.claimForPoll({ ...identity(transfer.id), now: NOW, polledBefore: BEFORE }),
-        repo.claimDue(claimInput),
-      ]);
-      expect(poll).toBeNull();
-      expect(due).toEqual([]);
-      expect(await repo.getForTransfer(identity(transfer.id))).toEqual(proposal);
+  it("holds a fresh unsent payment back from polls and revocations until its creator claims submission", async () => {
+    const { transfer } = await seedProposal("mid_create", {
+      createdAt: new Date(Date.parse(NOW) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS + 1).toISOString(),
+    });
+    await requestPendingProposalRecovery(getDb(env), {
+      organizationId: ORGANIZATION.id,
+      projectId,
+      principal: PRINCIPAL,
+      now: NOW,
+    });
+    const proposal = required(await repo.getForTransfer(identity(transfer.id)));
+    expect(proposal.state.providerPhase).toBe("unsent");
+    const [poll, due] = await Promise.all([
+      repo.claimForPoll({ ...identity(transfer.id), now: NOW, polledBefore: BEFORE }),
+      repo.claimDue(claimInput),
+    ]);
+    expect(poll).toBeNull();
+    expect(due).toEqual([]);
+    expect(await repo.getForTransfer(identity(transfer.id))).toEqual(proposal);
 
-      const claimed = await repo.transition({
-        ...identity(transfer.id),
-        expectedVersion: proposal.version,
-        event: { type: "submission_claimed", at: NOW },
-      });
-      expect(required(claimed).proposal.state.providerPhase).toBe("submitting");
-      // Once the creator claims, both observation paths can recover immediately,
-      // including a revocation queued while creation was still in progress.
-      expect(
-        await repo.claimForPoll({ ...identity(transfer.id), now: NOW, polledBefore: BEFORE })
-      ).not.toBeNull();
-      expect((await repo.claimDue(claimInput)).map((row) => row.payment_transfer_id)).toEqual([
-        transfer.id,
-      ]);
-    }
-  );
+    const claimed = await repo.transition({
+      ...identity(transfer.id),
+      expectedVersion: proposal.version,
+      event: { type: "submission_claimed", at: NOW },
+    });
+    expect(required(claimed).proposal.state.providerPhase).toBe("submitting");
+    // Once the creator claims, both observation paths can recover immediately,
+    // including a revocation queued while creation was still in progress.
+    expect(
+      await repo.claimForPoll({ ...identity(transfer.id), now: NOW, polledBefore: BEFORE })
+    ).not.toBeNull();
+    expect((await repo.claimDue(claimInput)).map((row) => row.payment_transfer_id)).toEqual([
+      transfer.id,
+    ]);
+  });
 
   it("recovers unsent payments at their original creation grace boundary", async () => {
-    const transfer = await seedTransfer({
-      id: "old_unsent",
+    const { transfer } = await seedProposal("old_unsent", {
       createdAt: new Date(Date.parse(NOW) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS).toISOString(),
-    });
-    await repo.ensureForTransfer({
-      transfer,
-      provider: "fireblocks",
-      binding: BINDING,
-      state: createCustodyProposalState(),
-      now: NOW,
     });
     expect(
       await repo.claimForPoll({ ...identity(transfer.id), now: NOW, polledBefore: BEFORE })
@@ -501,7 +364,8 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("prioritizes revocations but reserves fair progress for ordinary proposals", async () => {
-    for (const id of ["a_flag", "b_flag", "c_flag", "d_flag", "z_ordinary"]) await seedProposal(id);
+    for (const id of ["a_flag", "b_flag", "c_flag", "d_flag", "z_ordinary"])
+      await seedProposal(id, { state: pendingState() });
     for (const id of ["a_flag", "b_flag", "c_flag", "d_flag"]) await flag(id);
     const page = await repo.claimDue({ ...claimInput, limit: 4 });
     expect(page).toHaveLength(4);
@@ -513,8 +377,10 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("requeues only the named active proposal while preserving a concurrent authority wake", async () => {
-    await seedProposal("retry");
-    await seedProposal("terminal_retry", { ...pendingState(), providerPhase: "cancelled" });
+    await seedProposal("retry", { state: pendingState() });
+    await seedProposal("terminal_retry", {
+      state: { ...pendingState(), providerPhase: "cancelled" },
+    });
     await repo.claimDue(claimInput);
     expect(await repo.claimDue(claimInput)).toEqual([]);
     await repo.requestRecheck({
@@ -539,7 +405,8 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("gives concurrent workers disjoint pages and skips locked proposals", async () => {
-    for (const id of ["a", "b", "c", "d", "locked"]) await seedProposal(id);
+    for (const id of ["a", "b", "c", "d", "locked"])
+      await seedProposal(id, { state: pendingState() });
     const lock = await holdTransaction(getDb(env), async (tx) => {
       await tx.execute(
         "SELECT id FROM custody_proposals WHERE payment_transfer_id = 'locked' FOR UPDATE"
@@ -563,7 +430,7 @@ describe("CustodyProposalsRepository", () => {
   });
 
   it("preserves a revocation that waits behind an in-flight worker claim", async () => {
-    await seedProposal("late_wake");
+    await seedProposal("late_wake", { state: pendingState() });
     const db = getDb(env);
     const lock = await holdTransaction(db, async (tx) => {
       await createPostgresCustodyProposalsRepository(tx).claimDue(claimInput);
@@ -596,7 +463,7 @@ describe("CustodyProposalsRepository", () => {
       authorizationState: "committed_after_refusal",
       refusal: { at: BEFORE, reason: "revoked", message: "Revoked" },
     } as const;
-    const { proposal } = await seedProposal("completed", state);
+    const { proposal } = await seedProposal("completed", { state });
     expect(await repo.claimDue(claimInput)).toEqual([]);
     expect(
       (await repo.listUnalerted({ environment: "sandbox", limit: 10 })).map((row) => row.id)
@@ -613,7 +480,7 @@ describe("CustodyProposalsRepository", () => {
     expect(await repo.listUnalerted({ environment: "sandbox", limit: 10 })).toEqual([]);
   });
 
-  it("requires named system authority for queue, outbox and rolling adoption", async () => {
+  it("requires named system authority for the queue and outbox", async () => {
     const scoped = createPostgresCustodyProposalsRepository(
       getDb(env),
       createTenantScope({ organizationId: ORGANIZATION.id, projectId })
@@ -623,7 +490,6 @@ describe("CustodyProposalsRepository", () => {
         () => repository.claimDue(claimInput),
         () => repository.requestRecheck({ ...identity("scoped"), now: NOW }),
         () => repository.listUnalerted({ environment: "sandbox", limit: 10 }),
-        () => repository.adoptLegacyTransfers(claimInput),
       ];
       for (const operation of operations) {
         await expect(
@@ -634,167 +500,5 @@ describe("CustodyProposalsRepository", () => {
         );
       }
     }
-  });
-
-  it("continues adopting old-revision writes after the first recovery pass", async () => {
-    const legacy = {
-      fireblocksSubmissionStartedAt: BEFORE,
-      fireblocksStatus: "PENDING_AUTHORIZATION",
-    };
-    await seedTransfer({
-      id: "legacy_first",
-      providerReference: "legacy_tx_1",
-      providerData: legacy,
-    });
-    await seedTransfer({
-      id: "legacy_production",
-      projectId: productionProjectId,
-      providerReference: "production_tx",
-      providerData: legacy,
-    });
-    expect(await repo.adoptLegacyTransfers(claimInput)).toBe(1);
-    expect(await repo.getForTransfer(identity("legacy_first"))).toMatchObject({
-      binding: BINDING,
-      state: { providerPhase: "pending", providerTransactionId: "legacy_tx_1" },
-    });
-    await seedTransfer({
-      id: "legacy_late",
-      providerReference: "legacy_tx_2",
-      providerData: legacy,
-      principal: null,
-    });
-    expect(await repo.adoptLegacyTransfers(claimInput)).toBe(1);
-    expect(await repo.adoptLegacyTransfers(claimInput)).toBe(0);
-    expect(await repo.getForTransfer(identity("legacy_late"))).toMatchObject({
-      state: { providerPhase: "pending" },
-    });
-  });
-
-  it("discovers preclaim crashes after the grace without preempting a fresh payment", async () => {
-    const cutoff = Date.parse(NOW) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS;
-    await seedTransfer({
-      id: "crashed_before_proposal",
-      createdAt: new Date(cutoff).toISOString(),
-    });
-    await seedTransfer({ id: "fresh_unclaimed", createdAt: new Date(cutoff + 1).toISOString() });
-    await seedTransfer({
-      id: "production_unclaimed",
-      projectId: productionProjectId,
-      createdAt: new Date(cutoff).toISOString(),
-    });
-    await seedTransfer({ id: "signed_locally", createdAt: new Date(cutoff).toISOString() });
-    await getDb(env).execute(
-      "UPDATE payment_transfers SET provider_data = '{}'::jsonb WHERE id = 'signed_locally'"
-    );
-
-    expect(await repo.adoptLegacyTransfers(claimInput)).toBe(1);
-    expect(await repo.getForTransfer(identity("crashed_before_proposal"))).toMatchObject({
-      state: { providerPhase: "unsent", providerTransactionId: null, submissionStartedAt: null },
-    });
-    expect(await repo.getForTransfer(identity("fresh_unclaimed"))).toBeNull();
-    expect((await repo.claimDue(claimInput)).map((row) => row.payment_transfer_id)).toEqual([
-      "crashed_before_proposal",
-    ]);
-    expect(
-      await repo.adoptLegacyTransfers({
-        ...claimInput,
-        now: new Date(Date.parse(NOW) + 1).toISOString(),
-      })
-    ).toBe(1);
-    expect(await repo.getForTransfer(identity("fresh_unclaimed"))).not.toBeNull();
-    expect(await repo.getForTransfer(identity("signed_locally"))).toBeNull();
-    expect(
-      await repo.getForTransfer({
-        ...identity("production_unclaimed"),
-        projectId: productionProjectId,
-      })
-    ).toBeNull();
-  });
-
-  it("advances an already adopted unsent intent when an older image later submits", async () => {
-    const { proposal } = await seedProposal("old_writer_started", createCustodyProposalState());
-    await getDb(env).execute(
-      `UPDATE payment_transfers SET provider_reference = 'later_tx',
-         provider_data = provider_data || ?::jsonb WHERE id = 'old_writer_started'`,
-      [
-        JSON.stringify({
-          fireblocksSubmissionStartedAt: BEFORE,
-          fireblocksStatus: "PENDING_AUTHORIZATION",
-        }),
-      ]
-    );
-    expect(await repo.adoptLegacyTransfers(claimInput)).toBe(1);
-    const current = await repo.getForTransfer(identity("old_writer_started"));
-    expect(current).toMatchObject({
-      id: proposal.id,
-      version: proposal.version + 1,
-      state: { providerPhase: "pending", providerTransactionId: "later_tx" },
-    });
-    expect(await repo.adoptLegacyTransfers(claimInput)).toBe(0);
-  });
-
-  it.each([
-    { status: "confirmed", providerStatus: "COMPLETED", phase: "completed" },
-    { status: "failed", providerStatus: "FAILED", phase: "failed" },
-  ] as const)(
-    "absorbs an old writer's $status outcome after unsent adoption",
-    async ({ status, providerStatus, phase }) => {
-      const { proposal } = await seedProposal("old_writer_terminal", createCustodyProposalState());
-      await getDb(env).execute(
-        `UPDATE payment_transfers SET status = ?, provider_reference = 'terminal_tx',
-         provider_data = provider_data || ?::jsonb WHERE id = 'old_writer_terminal'`,
-        [
-          status,
-          JSON.stringify({
-            fireblocksSubmissionStartedAt: BEFORE,
-            fireblocksStatus: providerStatus,
-          }),
-        ]
-      );
-      expect(await repo.adoptLegacyTransfers(claimInput)).toBe(1);
-      expect(await repo.getForTransfer(identity("old_writer_terminal"))).toMatchObject({
-        id: proposal.id,
-        version: proposal.version + 1,
-        binding: BINDING,
-        state: {
-          providerPhase: phase,
-          providerTransactionId: "terminal_tx",
-          authorizationState: "authorized",
-        },
-      });
-      expect(await repo.claimDue(claimInput)).toEqual([]);
-      expect(await repo.adoptLegacyTransfers(claimInput)).toBe(0);
-    }
-  );
-
-  it("absorbs an old writer's later submission only while canonical state is still unsent", async () => {
-    const { transfer, proposal } = await seedProposal("overlap", createCustodyProposalState());
-    await getDb(env).execute(
-      "UPDATE payment_transfers SET provider_reference = 'old_writer_tx' WHERE id = 'overlap'"
-    );
-    const advanced = { ...pendingState(), providerTransactionId: "old_writer_tx" };
-    const synchronized = await repo.ensureForTransfer({
-      transfer,
-      provider: "fireblocks",
-      binding: BINDING,
-      state: advanced,
-      now: NOW,
-    });
-    expect(synchronized.state).toEqual(advanced);
-    expect(synchronized.version).toBe(proposal.version + 1);
-    const refused = await repo.transition({
-      ...identity("overlap"),
-      expectedVersion: synchronized.version,
-      event: { type: "admission_refused", at: NOW, reason: "revoked", message: "Revoked" },
-    });
-    assert(refused);
-    const preserved = await repo.ensureForTransfer({
-      transfer,
-      provider: "fireblocks",
-      binding: BINDING,
-      state: pendingState(),
-      now: NOW,
-    });
-    expect(preserved).toEqual(refused.proposal);
   });
 });

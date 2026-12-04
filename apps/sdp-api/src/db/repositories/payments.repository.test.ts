@@ -1,7 +1,12 @@
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
-import { WALLET_TRANSFER_TYPES } from "@sdp/types/payments";
+import {
+  PAYMENT_TRANSFER_STATUSES,
+  type PaymentTransferStatus,
+  WALLET_TRANSFER_TYPES,
+} from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { MoneyPrincipal } from "@/lib/money-principal";
@@ -11,6 +16,7 @@ import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparti
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
+import { TEST_FIREBLOCKS_BINDING } from "@/test/helpers/fireblocks-transfers";
 import {
   expectProjectScoped,
   type SeededDefaultProjects,
@@ -18,6 +24,7 @@ import {
 } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
+import { createPostgresCustodyProposalsRepository } from "./custody-proposals.repository.postgres";
 import { createPostgresPaymentTransferBatchesRepository } from "./payment-transfer-batches.repository.postgres";
 import type { PaymentsRepository } from "./payments.repository";
 import { createPostgresPaymentsRepository } from "./payments.repository.postgres";
@@ -101,7 +108,18 @@ function transferInput(overrides: {
     initiatedByKeyId: null,
     idempotencyKey: `fixture-${suffix}`,
     idempotencyFingerprint: `fp-${suffix}`,
+    custodyProposal: null,
   };
+}
+
+const FIREBLOCKS_PROPOSAL = { provider: "fireblocks", binding: TEST_FIREBLOCKS_BINDING } as const;
+
+function readProposal(transferId: string) {
+  return createPostgresCustodyProposalsRepository(getDb(env)).getForTransfer({
+    transferId,
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT_ID,
+  });
 }
 
 describe("PaymentsRepository transfer writes (postgres)", () => {
@@ -379,12 +397,13 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
   }
 
   /** The row's status, or null when no row was written. */
-  async function readStatus(id: string): Promise<string | null> {
-    const row = await getDb(env)
-      .prepare("SELECT status FROM payment_transfers WHERE id = ?")
-      .bind(id)
-      .first<{ status: string }>();
-    return row === null ? null : row.status;
+  async function readStatus(id: string): Promise<PaymentTransferStatus | null> {
+    const row = await getDb(env).queryOne("SELECT status FROM payment_transfers WHERE id = ?", [
+      id,
+    ]);
+    return row === null
+      ? null
+      : z.object({ status: z.enum(PAYMENT_TRANSFER_STATUSES) }).parse(row).status;
   }
 
   it("claims an unoccupied off-ramp row for its on-chain deposit", async () => {
@@ -765,14 +784,101 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
     });
   });
 
-  it("rejects a second transfer with the same idempotency key in one project", async () => {
+  it("rejects a second transfer with the same idempotency key in one project, writing neither row", async () => {
     const keyed = (suffix: string) => ({ ...transferInput({ suffix }), idempotencyKey: "dup-key" });
     await repo.createTransfer(keyed("dup_key_first"));
 
-    await expect(repo.createTransfer(keyed("dup_key_second"))).rejects.toSatisfy((err: unknown) =>
-      isPostgresUniqueViolation(err)
-    );
+    await expect(
+      repo.createTransfer({ ...keyed("dup_key_second"), custodyProposal: FIREBLOCKS_PROPOSAL })
+    ).rejects.toSatisfy(isPostgresUniqueViolation);
     expect(await readStatus("xfr_dup_key_second")).toBeNull();
+    expect(await getDb(env).queryMany("SELECT id FROM custody_proposals")).toEqual([]);
+  });
+
+  it("writes a proposing transfer's custody proposal with it, in its initial state", async () => {
+    const created = required(
+      await repo.createTransfer({
+        ...transferInput({ suffix: "proposing" }),
+        custodyProposal: FIREBLOCKS_PROPOSAL,
+      })
+    );
+    expect(created.proposal).toEqual({
+      phase: "unsent",
+      providerStatus: null,
+      providerSubStatus: null,
+    });
+    expect(await readProposal(created.id)).toMatchObject({
+      payment_transfer_id: created.id,
+      custody_wallet_id: TEST_CUSTODY_WALLET_ID,
+      provider: "fireblocks",
+      binding: TEST_FIREBLOCKS_BINDING,
+      version: 0,
+      // Recovery's grace runs from the payment's creation.
+      created_at: created.created_at,
+      next_check_at: created.created_at,
+      state: {
+        providerPhase: "unsent",
+        authorizationState: "authorized",
+        providerTransactionId: null,
+        providerStatus: null,
+        providerSubStatus: null,
+        submissionStartedAt: null,
+        firstMissingAt: null,
+        refusal: null,
+        cancelRequestedAt: null,
+        cancelAttempt: 0,
+        cancelDeclinedAt: null,
+        cancelAcknowledgedAt: null,
+        alertedAt: null,
+      },
+    });
+  });
+
+  it("writes no custody proposal for a transfer that proposes none", async () => {
+    const created = required(await repo.createTransfer(transferInput({ suffix: "direct" })));
+    expect(created.proposal).toBeNull();
+    expect(await readProposal(created.id)).toBeNull();
+  });
+
+  it("reads the proposal's live provider status with the transfer, on selects and updates", async () => {
+    const created = required(
+      await repo.createTransfer({
+        ...transferInput({ suffix: "live_status" }),
+        custodyProposal: FIREBLOCKS_PROPOSAL,
+      })
+    );
+    const identity = {
+      transferId: created.id,
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT_ID,
+    };
+    required(
+      await createPostgresCustodyProposalsRepository(getDb(env)).transition({
+        ...identity,
+        expectedVersion: 0,
+        event: {
+          type: "observed",
+          at: "2026-08-21T10:00:00.000Z",
+          phase: "pending",
+          providerTransactionId: "fb_live_status",
+          providerStatus: "PENDING_AUTHORIZATION",
+          providerSubStatus: "AWAITING_SIGNERS",
+        },
+      })
+    );
+    const live = {
+      phase: "pending",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: "AWAITING_SIGNERS",
+    };
+    expect(required(await repo.getTransferById(identity)).proposal).toEqual(live);
+    const updated = await repo.updateTransfer({
+      ...identity,
+      expectedStatus: "processing",
+      providerData: { reread: true },
+      updatedAt: "2026-08-21T10:01:00.000Z",
+    });
+    expect(required(updated).proposal).toEqual(live);
   });
 });
 

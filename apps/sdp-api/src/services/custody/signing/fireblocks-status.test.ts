@@ -8,8 +8,6 @@ import {
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
 import { describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
-import { env } from "@/test/helpers/env";
 
 // Provider states: https://developers.fireblocks.com/reference/transaction-statuses
 describe("Fireblocks cancellation states", () => {
@@ -77,16 +75,4 @@ describe("Fireblocks cancellation verdicts", () => {
     "does not mistake %s for a terminal cancellation",
     (status) => expect(isFireblocksTransactionCancelled(status)).toBe(false)
   );
-});
-
-describe("Fireblocks signing proposal storage", () => {
-  it("leaves provider status open in canonical and rollout storage", async () => {
-    expect(
-      await getDb(env).queryOne(
-        `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-       WHERE conrelid = 'fireblocks_signing_proposals'::regclass
-         AND conname = 'fireblocks_signing_proposals_status_check'`
-      )
-    ).toEqual({ definition: "CHECK ((length(status) > 0))" });
-  });
 });
