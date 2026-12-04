@@ -176,6 +176,19 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/**
+ * Approval-gated RAW and program-call rules on every vault: what recurring payments,
+ * batches and Earn sign through. A test about the Transfer judgement includes them so
+ * the other operations do not decide the wallet's observation.
+ */
+const GATED_SIGNING_RULES = ["RAW", "PROGRAM_CALL"].map((transactionType) => ({
+  type: "TRANSFER",
+  transactionType,
+  asset: "*",
+  src: { ids: [["*", "VAULT", "*"]] },
+  action: "2-TIER",
+}));
+
 describe("Fireblocks BYOK lifecycle on experimental", () => {
   it("refuses stable CSR and discovery before provider calls or writes", async () => {
     const fetch = providerResponse();
@@ -308,6 +321,35 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
+  it("reports missing coverage when a gated Transfer rule has no RAW or program-call rule beside it", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/tap/active_policy")
+        return Response.json({
+          policy: {
+            rules: [
+              {
+                type: "TRANSFER",
+                asset: "SOL_TEST",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "2-TIER",
+              },
+            ],
+          },
+        });
+      return Response.json({ addresses: [{ address: ADDRESS }] });
+    });
+    const connected = await connect();
+    await inSandboxScope(() => checkDueProviderPolicies(testEnv));
+    const detail = await request(`/connections/${connected.connectionId}`);
+    // Recurring payments, batches and Earn sign as RAW or program calls, so a
+    // transfer rule alone does not cover the wallet.
+    expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
+      status: "missing",
+      reason: "no_policy",
+    });
+  });
+
   it("detects a gated USDC rule despite an unrelated asset's allow rule", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
@@ -315,6 +357,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         return Response.json({
           policy: {
             rules: [
+              ...GATED_SIGNING_RULES,
               {
                 type: "TRANSFER",
                 asset: "ETH",
@@ -379,6 +422,36 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
+  it("reports missing signing coverage when the token catalogue read fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/tap/active_policy")
+        return Response.json({
+          policy: {
+            rules: [
+              {
+                type: "TRANSFER",
+                asset: "ETH",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "2-TIER",
+              },
+            ],
+          },
+        });
+      if (path === "/v1/supported_assets") return new Response("catalogue down", { status: 500 });
+      return Response.json({ addresses: [{ address: ADDRESS }] });
+    });
+    const connected = await connect();
+    await inSandboxScope(() => checkDueProviderPolicies(testEnv));
+    const detail = await request(`/connections/${connected.connectionId}`);
+    // The Transfer verdict is unknown without the catalogue, but no RAW or
+    // Program Call rule exists, which no catalogue read can revise.
+    expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
+      status: "missing",
+      reason: "no_policy",
+    });
+  });
+
   it("keeps an unreadable USDC rule from reporting missing coverage", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
@@ -386,6 +459,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         return Response.json({
           policy: {
             rules: [
+              ...GATED_SIGNING_RULES,
               {
                 type: "TRANSFER",
                 asset: "USDC_TEST",
