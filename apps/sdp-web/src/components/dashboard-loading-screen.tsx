@@ -24,13 +24,11 @@ export function DashboardLoadingScreen({
   "children" | "contentWidthClass" | "hideTitle"
 >) {
   const t = useTranslations();
-  const beforeHash = pathname.split("#")[0];
-  const queryStart = beforeHash.indexOf("?");
-  const path = queryStart === -1 ? beforeHash : beforeHash.slice(0, queryStart);
+  const url = new URL(pathname, "https://dashboard.local");
+  const path = url.pathname;
   // A query names a page other than this URL (`/workspace-loading` paints its return path), so
   // the skeleton draws that query's tab rather than reading this URL's.
-  const tab =
-    queryStart === -1 ? undefined : new URLSearchParams(beforeHash.slice(queryStart)).get("tab");
+  const tab = url.search === "" ? undefined : url.searchParams.get("tab");
   const route = resolveDashboardLoadingRoute(path) ?? "home";
   const PageLoading = resolvePageLoadingComponent(route);
   const config = getDashboardPageConfig(
