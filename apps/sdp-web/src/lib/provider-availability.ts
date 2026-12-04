@@ -144,14 +144,8 @@ export function offersCustodyMode(
   );
 }
 
-/**
- * The custody providers SDP provides to the project as Managed custody (Integration State
- * Provided): every custody entry whose `modes` include `managed`, in tuple order.
- *
- * @param availability - The project's provider availability.
- * @returns The providers the project can create Managed wallets with, no setup step first.
- */
-export function providedManagedCustodyProviders(availability: Integrations): CustodyProvider[] {
+/** Custody providers this project may use as Managed. */
+export function managedCustodyProviders(availability: Integrations): CustodyProvider[] {
   return availability.providers.flatMap((entry) =>
     entry.family === "custody" && entry.modes.includes("managed") ? [entry.provider] : []
   );

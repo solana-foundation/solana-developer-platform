@@ -7,7 +7,7 @@ import { resolvePlaygroundApiBaseUrl } from "@/app/(session)/dashboard/[projectI
 import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { WalletsOverviewSkeleton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { getTranslations } from "@/i18n/server";
-import { providedManagedCustodyProviders } from "@/lib/provider-availability";
+import { managedCustodyProviders } from "@/lib/provider-availability";
 import { fetchProjectProviderAvailability } from "@/lib/provider-availability.server";
 import { createTimedTrace } from "@/lib/request-tracing";
 import {
@@ -87,7 +87,7 @@ export default async function WalletsPage() {
     ]);
 
     const managedProviders = availabilityResult.ok
-      ? providedManagedCustodyProviders(availabilityResult.value).filter(isKnownCustodyProvider)
+      ? managedCustodyProviders(availabilityResult.value).filter(isKnownCustodyProvider)
       : [];
     const providersError = settledError(
       availabilityResult,

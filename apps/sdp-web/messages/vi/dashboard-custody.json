@@ -120,7 +120,6 @@
     "project": "Dự án",
     "projectValue": "Dự án hiện tại",
     "environmentValue": "Môi trường hiện tại",
-    "connectedProviderDescription": "{provider} dùng Wallet đã cấu hình trong luồng này.",
     "chooseEnabledProvider": "Chọn Provider đã bật để tiếp tục.",
     "back": "Quay lại",
     "next": "Tiếp",
