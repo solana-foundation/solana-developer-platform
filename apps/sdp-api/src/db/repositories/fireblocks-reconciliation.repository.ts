@@ -7,6 +7,14 @@ import { describeError } from "@/runtime/money-path-events";
 import { ACTIVE_PHASES_SQL } from "./custody-proposal-lifecycle";
 import { FireblocksProposalsRepository } from "./fireblocks-proposals.repository";
 
+/** A Fireblocks transfer an older revision recorded with no canonical proposal, still processing (alias `pt`). */
+export const LEGACY_FIREBLOCKS_TRANSFER_PENDING_SQL = `pt.status = 'processing' AND pt.provider_data->'fireblocksTransfer' IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.payment_transfer_id = pt.id)`;
+
+/** A sign-only request an older revision wrote, unfinished and not yet adopted (alias `sp`). */
+export const LEGACY_SIGNING_UNADOPTED_SQL = `sp.finished_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.id = sp.id)`;
+
 // Selection and metrics share this predicate: terminal rows and the other environment
 // must never inflate a queue the worker cannot drain. No pending-age cutoff.
 // Viewer claims only stamp the proposal, so failed provider reads must rotate by that
@@ -27,8 +35,7 @@ const PENDING = `WITH pending AS (
   SELECT 'transfer' AS kind, pt.id, pt.organization_id, pt.project_id, pt.updated_at,
     pt.created_at, pt.provider_data->>'fireblocksLastPolledAt' AS last_polled_at
   FROM payment_transfers pt JOIN projects p ON p.id = pt.project_id
-  WHERE p.environment = ? AND pt.status = 'processing' AND pt.provider_data->'fireblocksTransfer' IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.payment_transfer_id = pt.id)
+  WHERE p.environment = ? AND ${LEGACY_FIREBLOCKS_TRANSFER_PENDING_SQL}
 )`;
 
 export interface FireblocksReconciliationCandidate {

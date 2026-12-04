@@ -356,7 +356,7 @@ describe("retireOrganizationSecrets", () => {
     const id = await pendingSigningProposal();
     await markDeleted();
 
-    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
       outcome: "awaiting_custody_work",
     });
     // Refused, so the reconciliation worker cancels it at Fireblocks with the
@@ -379,14 +379,33 @@ describe("retireOrganizationSecrets", () => {
     );
   });
 
-  it("keeps waiting on a pending proposal however long ago the org was deleted", async () => {
+  it("waits on an unfinished Earn operation bound to a provider proposal", async () => {
     await seedSecrets();
-    await pendingSigningProposal();
-    await markDeleted(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+    await db().execute(
+      `INSERT INTO operations
+         (id, organization_id, project_id, environment, kind, status, intent, source, principal,
+          action_principal, request_key, fingerprint, action_id, terms)
+       VALUES ('op_deleted', ?, ?, 'sandbox', 'earn.withdraw', 'submitted',
+         '{"kind": "earn.withdraw"}', '{}', '{}', '{}', 'req', 'fp', 'act_1', '{}')`,
+      [ORG, PROJECT]
+    );
+    await db().execute(
+      `INSERT INTO operation_attempts
+         (id, operation_id, organization_id, project_id, environment, action_id, action_version,
+          principal, proposal_binding)
+       VALUES ('opa_deleted', 'op_deleted', ?, ?, 'sandbox', 'act_1', 1, '{}', '{"provider": "fireblocks"}')`,
+      [ORG, PROJECT]
+    );
+    await markDeleted();
 
-    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
       outcome: "awaiting_custody_work",
     });
+
+    await db().execute(
+      "UPDATE operations SET status = 'completed', next_action = NULL WHERE id = 'op_deleted'"
+    );
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
   });
 
   it("waits on a sign-only request an older revision wrote and nothing adopted yet", async () => {
@@ -401,7 +420,7 @@ describe("retireOrganizationSecrets", () => {
     );
     await markDeleted();
 
-    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
       outcome: "awaiting_custody_work",
     });
 
@@ -428,7 +447,7 @@ describe("retireOrganizationSecrets", () => {
     );
     await markDeleted();
 
-    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
       outcome: "awaiting_custody_work",
     });
     expect(
@@ -439,7 +458,7 @@ describe("retireOrganizationSecrets", () => {
     await db().execute(
       "UPDATE helius_rings_operations SET state = 'failed', failure_code = 'manual_reconciliation_required', failure_message = 'test', retryable = FALSE, outer_tx_signature = 'sig' WHERE id = 'hrop_deleted'"
     );
-    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
       outcome: "awaiting_custody_work",
     });
     // A failure that never signed or submitted reaches no chain and stops the wait.
@@ -472,6 +491,38 @@ describe("retireOrganizationSecrets", () => {
 });
 
 describe("retireDeletedOrganizationSecrets", () => {
+  it("leaves another organization's secrets untouched", async () => {
+    const other = "org_deleted_secrets_other";
+    await db().execute(
+      `INSERT INTO organizations (id, name, slug, tier, status)
+       VALUES (?, 'Other', 'deleted-secrets-other', 'enterprise', 'active')`,
+      [other]
+    );
+    await seedDefaultProjects(db(), {
+      organizationId: other,
+      createdBy: USER,
+      members: [],
+      ids: { sandbox: `${PROJECT}_other`, production: `${PROJECT}_other_production` },
+    });
+    await db().execute(
+      `INSERT INTO provider_credentials (
+         id, organization_id, project_id, provider, label, scope, source, storage_backend,
+         encrypted_secret_payload, status, created_by
+       ) VALUES ('cred_other', ?, ?, 'privy', 'Other', 'project', 'stored', 'encrypted_db',
+         'v2.other', 'active', ?)`,
+      [other, `${PROJECT}_other`, USER]
+    );
+    await seedSecrets();
+    await markDeleted();
+
+    expect(await retireDeletedOrganizationSecrets(env)).toMatchObject({ retired: 1 });
+    expect(
+      await db().queryOne(
+        "SELECT status, encrypted_secret_payload FROM provider_credentials WHERE id = 'cred_other'"
+      )
+    ).toEqual({ status: "active", encrypted_secret_payload: "v2.other" });
+  });
+
   it("retires an organization deleted before the webhook retired anything", async () => {
     await seedSecrets();
     // Deleted the old way: only the organization row changed.

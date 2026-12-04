@@ -73,6 +73,9 @@ export async function parseConfigRecord(
   record: SigningConfigRecord,
   cipher: CustodyCipher = createCustodyCipher(env)
 ): Promise<ProviderConfigRecord> {
+  if (record.config === null) {
+    throw new SigningError("Custody configuration was erased", "PROVIDER_NOT_CONFIGURED");
+  }
   const parsedDirect = tryParseJson(record.config);
   if (parsedDirect !== null) {
     return coerceProviderConfig(parsedDirect, record.provider);

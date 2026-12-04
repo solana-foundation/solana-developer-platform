@@ -65,6 +65,7 @@ export class FireblocksProposalsRepository {
            ?, ?, ?, 'request', ${STATE_COLUMNS.map(() => "?").join(", ")}, ?, ?, ?
          FROM custody_wallets w JOIN custody_connections c ON c.id = w.custody_connection_id
          WHERE c.id = ? AND c.organization_id = ? AND c.project_id = ? AND w.wallet_id = ? AND c.provider = 'fireblocks'
+           AND c.status <> 'deactivated'
          RETURNING *`,
         [
           id,

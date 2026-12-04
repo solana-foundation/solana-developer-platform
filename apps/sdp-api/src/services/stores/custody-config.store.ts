@@ -1,4 +1,3 @@
-import { SigningError } from "@sdp/custody/signing";
 import type { CustodyConfigStatus } from "@sdp/types/custody";
 import type { DatabaseExecutor, PreparedStatement } from "@/db/client";
 import type { SigningConfigRecord, SigningProviderType } from "@/services/adapters/signing";
@@ -679,8 +678,6 @@ export class CustodyConfigStore implements SigningConfigStore {
   // ═══════════════════════════════════════════════════════════════════════════
 
   private mapConfigRow(row: CustodyConfigRow): SigningConfigRecord {
-    if (row.config_encrypted === null)
-      throw new SigningError("Custody configuration was erased", "PROVIDER_NOT_CONFIGURED");
     return {
       id: row.id,
       organizationId: row.organization_id,

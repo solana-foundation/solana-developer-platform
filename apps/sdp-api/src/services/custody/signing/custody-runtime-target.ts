@@ -1518,7 +1518,7 @@ export class CustodyRuntimeTargets {
       kind: "config",
       provider: config.provider,
       config,
-      isRuntimeAvailable: row.status === "active",
+      isRuntimeAvailable: row.status === "active" && config.config !== null,
     };
   }
 
@@ -1531,7 +1531,8 @@ export class CustodyRuntimeTargets {
         purpose: parseWalletPurpose(row.wallet_purpose),
         status: row.wallet_status,
       },
-      isRuntimeAvailable: row.status === "active" && row.wallet_status === "active",
+      isRuntimeAvailable:
+        row.status === "active" && row.config_encrypted !== null && row.wallet_status === "active",
     };
   }
 
@@ -1817,8 +1818,6 @@ function configWalletSelect(): string {
 }
 
 function mapConfig(row: ConfigRow, provider: CustodyProvider): SigningConfigRecord {
-  if (row.config_encrypted === null)
-    throw new SigningError("Custody configuration was erased", "PROVIDER_NOT_CONFIGURED");
   return {
     id: row.id,
     organizationId: row.organization_id,

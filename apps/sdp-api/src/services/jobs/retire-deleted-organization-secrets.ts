@@ -14,16 +14,16 @@ import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
   DeletedOrganizationSecretsStore,
-  type RetiredOrganizationSecrets,
+  type OrganizationSecretRetirement,
 } from "@/services/stores/deleted-organization-secrets.store";
 import type { Env } from "@/types/env";
 
 const SWEEP_LIMIT = 25;
 
-export type OrganizationSecretRetirement =
-  | { outcome: "retired"; retired: RetiredOrganizationSecrets }
-  | { outcome: "awaiting_custody_work" }
-  | { outcome: "not_deleted" };
+/** How long a deleted organization may wait on custody work before the sweep warns. */
+const WAIT_WARNING_MS = 24 * 60 * 60 * 1000;
+
+export type { OrganizationSecretRetirement };
 
 /**
  * Stop the organization's in-flight custody work, then retire its secrets once
@@ -49,12 +49,31 @@ export async function retireOrganizationSecrets(
       projectId: proposal.project_id,
     }).requestCancellation(proposal.id, "request_ended");
   }
-  const retired = await store.retire(organizationId);
-  if (retired === "awaiting_custody_work")
-    getLogger().info({ organizationId }, "deleted_organization_secrets_awaiting_custody_work");
-  if (typeof retired === "string") return { outcome: retired };
-  getLogger().info({ organizationId, ...retired }, "deleted_organization_secrets_retired");
-  return { outcome: "retired", retired };
+  const retirement = await store.retire(organizationId);
+  switch (retirement.outcome) {
+    case "retired":
+      getLogger().info(
+        { organizationId, ...retirement.retired },
+        "deleted_organization_secrets_retired"
+      );
+      break;
+    case "awaiting_custody_work": {
+      // A wait past a day means a proposal or operation is not reaching a
+      // terminal result; the warning is what alerting keys on.
+      const log = { organizationId, waitingMs: retirement.waitingMs };
+      if (retirement.waitingMs > WAIT_WARNING_MS)
+        getLogger().warn(log, "deleted_organization_secrets_awaiting_custody_work");
+      else getLogger().info(log, "deleted_organization_secrets_awaiting_custody_work");
+      break;
+    }
+    case "not_deleted":
+      break;
+    default: {
+      const exhaustive: never = retirement;
+      throw new Error(`Unknown retirement outcome: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+  return retirement;
 }
 
 export interface RetireDeletedOrganizationSecretsResult {
@@ -74,8 +93,20 @@ export async function retireDeletedOrganizationSecrets(
   for (const organizationId of organizationIds) {
     try {
       const retirement = await retireOrganizationSecrets(env, organizationId);
-      if (retirement.outcome === "retired") result.retired += 1;
-      else if (retirement.outcome === "awaiting_custody_work") result.waiting += 1;
+      switch (retirement.outcome) {
+        case "retired":
+          result.retired += 1;
+          break;
+        case "awaiting_custody_work":
+          result.waiting += 1;
+          break;
+        case "not_deleted":
+          break;
+        default: {
+          const exhaustive: never = retirement;
+          throw new Error(`Unknown retirement outcome: ${JSON.stringify(exhaustive)}`);
+        }
+      }
     } catch (error) {
       result.failed += 1;
       getLogger().error(

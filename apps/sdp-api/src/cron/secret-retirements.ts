@@ -18,10 +18,20 @@ export const secretRetirementsCron = defineCron({
   effect: "observes",
   enabled: alwaysEnabled,
   run: async (env) => {
-    const deleted = await retireDeletedOrganizationSecrets(env);
+    // A failed sweep never holds back the existing cleanup: its error is
+    // rethrown once the queue has drained.
+    let deletedFailure: unknown = null;
+    try {
+      const deleted = await retireDeletedOrganizationSecrets(env);
+      if (deleted.failed > 0)
+        deletedFailure = new Error(
+          `Deleted organization secret retirement failed for ${deleted.failed} org(s)`
+        );
+    } catch (error) {
+      deletedFailure = error;
+    }
     await eraseExpiredFireblocksCsrs(getDb(env));
     await retireOrphanedSecrets(env);
-    if (deleted.failed > 0)
-      throw new Error(`Deleted organization secret retirement failed for ${deleted.failed} org(s)`);
+    if (deletedFailure !== null) throw deletedFailure;
   },
 });

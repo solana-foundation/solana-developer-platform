@@ -1,7 +1,13 @@
-import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
+import { BYOK_CUSTODY_PROVIDERS, PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
 import { HELIUS_RINGS_SETTLED_OPERATION_STATUSES } from "@sdp/types/helius-rings";
+import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
+import { sqlLiteralList } from "@/db/postgres-utils";
 import { ACTIVE_PHASES_SQL } from "@/db/repositories/custody-proposal-lifecycle";
+import {
+  LEGACY_FIREBLOCKS_TRANSFER_PENDING_SQL,
+  LEGACY_SIGNING_UNADOPTED_SQL,
+} from "@/db/repositories/fireblocks-reconciliation.repository";
 import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
 
 /**
@@ -22,12 +28,11 @@ import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repo
  * signing key itself.
  */
 
-const CONTAINER_PROVIDERS = "('privy', 'fireblocks')";
-function sqlList(values: readonly string[]): string {
-  return `(${values.map((value) => `'${value}'`).join(", ")})`;
-}
-const UNENDED = sqlList(PROVIDER_CREDENTIAL_UNENDED_STATUSES);
-const RINGS_SETTLED = sqlList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES);
+// The BYOK providers own scanned Secret Manager containers.
+const CONTAINER_PROVIDERS = `(${sqlLiteralList(BYOK_CUSTODY_PROVIDERS)})`;
+const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
+const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
+const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
 
 // Each clause is a secret the retirement below still has to move. A row it has
 // moved matches none of them, so the sweep stops selecting the organization.
@@ -56,7 +61,8 @@ const HOLDS_SECRETS = `(
 // Retirement waits for every piece of work that still needs the org's
 // Credentials or Connections: cancelling or observing a provider proposal
 // (canonical, or a legacy sign-only row an older revision wrote and the
-// reconciliation worker has not adopted yet), and reconciling a Helius Rings
+// reconciliation worker has not adopted yet), an unfinished Earn operation
+// bound to a provider proposal, and reconciling a Helius Rings
 // operation through its pinned connection. A Rings failure that never signed or
 // submitted can reach no chain, so nothing reconciles it and it does not wait. It waits for a terminal result,
 // however long that takes; the sweep logs each org it keeps waiting on.
@@ -65,11 +71,13 @@ const AWAITS_CUSTODY_WORK = `(
     WHERE cp.organization_id = o.id AND cp.status = 'active'
       AND cp.provider_phase IN (${ACTIVE_PHASES_SQL}))
   OR EXISTS (SELECT 1 FROM fireblocks_signing_proposals sp
-    WHERE sp.organization_id = o.id AND sp.finished_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.id = sp.id))
+    WHERE sp.organization_id = o.id AND ${LEGACY_SIGNING_UNADOPTED_SQL})
   OR EXISTS (SELECT 1 FROM payment_transfers pt
-    WHERE pt.organization_id = o.id AND pt.status = 'processing'
-      AND pt.provider_data->'fireblocksTransfer' IS NOT NULL)
+    WHERE pt.organization_id = o.id AND ${LEGACY_FIREBLOCKS_TRANSFER_PENDING_SQL})
+  OR EXISTS (SELECT 1 FROM operation_attempts a
+    JOIN operations op ON op.id = a.operation_id
+    WHERE op.organization_id = o.id AND op.status NOT IN ${OPERATION_TERMINAL}
+      AND a.proposal_binding IS NOT NULL)
   OR EXISTS (SELECT 1 FROM helius_rings_operations op
     WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
       AND NOT (op.state = 'failed' AND op.outer_tx_signature IS NULL
@@ -89,6 +97,12 @@ export interface RetiredOrganizationSecrets {
   custodyConfigs: number;
   privateChannelCredentials: number;
 }
+
+export type OrganizationSecretRetirement =
+  | { outcome: "retired"; retired: RetiredOrganizationSecrets }
+  /** `waitingMs` counts from the soft delete (the organization's last update). */
+  | { outcome: "awaiting_custody_work"; waitingMs: number }
+  | { outcome: "not_deleted" };
 
 export class DeletedOrganizationSecretsStore {
   constructor(private readonly db: DatabaseClient) {}
@@ -136,20 +150,22 @@ export class DeletedOrganizationSecretsStore {
    * transaction. Idempotent, and a no-op unless the organization is deleted.
    *
    * @returns What moved, or why nothing did: the organization is not deleted,
-   *   or still has custody work that needs its Credentials.
+   *   or still has custody work that needs its Credentials or Connections.
    */
-  retire(
-    organizationId: string
-  ): Promise<RetiredOrganizationSecrets | "not_deleted" | "awaiting_custody_work"> {
+  retire(organizationId: string): Promise<OrganizationSecretRetirement> {
     return this.db.transaction(async (tx) => {
-      const org = await tx.queryOne<{ awaits: boolean }>(
-        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits FROM organizations o
+      const org = await tx.queryOne<{ awaits: boolean; waiting_ms: string }>(
+        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits,
+           floor(extract(epoch FROM clock_timestamp() - o.updated_at::timestamptz) * 1000)::text
+             AS waiting_ms
+         FROM organizations o
          WHERE o.id = ? AND o.status = 'deleted' FOR UPDATE`,
         [organizationId]
       );
-      if (!org) return "not_deleted";
-      if (org.awaits) return "awaiting_custody_work";
-      return retireWithin(tx, organizationId);
+      if (!org) return { outcome: "not_deleted" };
+      if (org.awaits)
+        return { outcome: "awaiting_custody_work", waitingMs: Number(org.waiting_ms) };
+      return { outcome: "retired", retired: await retireWithin(tx, organizationId) };
     });
   }
 }

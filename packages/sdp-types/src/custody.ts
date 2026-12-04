@@ -771,16 +771,6 @@ export const PROVIDER_CREDENTIAL_STATUSES = [
 export type ProviderCredentialStatus = (typeof PROVIDER_CREDENTIAL_STATUSES)[number];
 
 /**
- * Statuses lifecycle has not ended: the credential is neither still being
- * created nor revoked. Deleting its organization deactivates it from these.
- */
-export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = [
-  "pending",
-  "active",
-  "failed_validation",
-] as const satisfies readonly ProviderCredentialStatus[];
-
-/**
  * Whether credential lifecycle explicitly withdrew its authority, rather than
  * awaiting validation.
  */
@@ -791,6 +781,15 @@ export function isProviderCredentialRevoked(status: ProviderCredentialStatus): b
 export function isProviderCredentialCreationInProgress(status: ProviderCredentialStatus): boolean {
   return status === "creating";
 }
+
+/**
+ * Statuses lifecycle has not ended: the credential is neither still being
+ * created nor revoked. Deleting its organization deactivates it from these.
+ */
+export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = PROVIDER_CREDENTIAL_STATUSES.filter(
+  (status) =>
+    !isProviderCredentialCreationInProgress(status) && !isProviderCredentialRevoked(status)
+);
 
 /**
  * Which record actually backs signing for a provider in the current scope.

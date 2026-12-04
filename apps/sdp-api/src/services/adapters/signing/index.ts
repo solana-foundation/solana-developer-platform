@@ -14,7 +14,8 @@ export interface SigningConfigRecord {
   organizationId: string;
   projectId: string;
   provider: SigningProviderType;
-  config: string;
+  /** Null once a deleted organization's archived config was erased. */
+  config: string | null;
   encryptionVersion: string;
   status: CustodyConfigStatus;
   createdAt: string;
