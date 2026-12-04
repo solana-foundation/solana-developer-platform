@@ -1,3 +1,4 @@
+import { proposesInsteadOfSigning } from "@sdp/custody/client";
 import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import {
@@ -123,13 +124,17 @@ interface ConnectionRuntimeTarget {
 export type CustodyRuntimeTarget = ManagedRuntimeTarget | ConnectionRuntimeTarget;
 
 /**
- * Whether the provider builds, signs and broadcasts this wallet's transfers itself, so the waist
- * resolves a proposer for it rather than a signer: a Fireblocks BYOK Connection.
+ * Whether the waist resolves a proposer for this wallet rather than a signer: a Connection whose
+ * provider proposes instead of signing. Managed wallets always sign.
  */
 function isProposingTarget(
   target: CustodyRuntimeTarget
 ): target is ConnectionRuntimeTarget & { wallet: RuntimeWallet } {
-  return target.kind === "connection" && target.provider === "fireblocks" && target.wallet !== null;
+  return (
+    target.kind === "connection" &&
+    proposesInsteadOfSigning(target.provider) &&
+    target.wallet !== null
+  );
 }
 
 export type CustodyRuntimeWalletProjection = {

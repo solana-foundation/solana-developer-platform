@@ -14,7 +14,7 @@ import type {
   PaymentSubscriptionCollectionAttemptRow,
 } from "@/db/repositories/payment-subscriptions.repository";
 import type { PaymentTransferRow as TransferRow } from "@/db/repositories/payments.repository";
-import { AppError, badRequestQuery } from "@/lib/errors";
+import { AppError, badRequestQuery, internalError } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/payments/context";
 import { listSubscriptionCollectionAttemptsQuerySchema } from "@/routes/payments/schemas";
@@ -71,6 +71,17 @@ function rampFiatPayout(row: TransferRow): RampFiatPayout | undefined {
   return payout;
 }
 
+function fireblocksTransferStatus(row: TransferRow) {
+  // A Fireblocks transfer's proposal is written in the same statement as the transfer.
+  if (row.proposal === null) throw internalError("A Fireblocks transfer has no custody proposal");
+  return {
+    transactionId: row.provider_reference,
+    // The provider has reported no status yet.
+    status: row.proposal.providerStatus ?? "SUBMISSION_PENDING",
+    subStatus: row.proposal.providerSubStatus,
+  };
+}
+
 export function mapTransferRow(row: TransferRow) {
   const base = {
     id: row.id,
@@ -90,19 +101,7 @@ export function mapTransferRow(row: TransferRow) {
     confirmedAt: row.confirmed_at ?? undefined,
     fee: row.fee,
     error: row.error,
-    fireblocks: row.provider_data.fireblocksTransfer
-      ? {
-          transactionId: row.provider_reference,
-          status:
-            typeof row.provider_data.fireblocksStatus === "string"
-              ? row.provider_data.fireblocksStatus
-              : "SUBMISSION_PENDING",
-          subStatus:
-            typeof row.provider_data.fireblocksSubStatus === "string"
-              ? row.provider_data.fireblocksSubStatus
-              : null,
-        }
-      : undefined,
+    fireblocks: row.provider_data.fireblocksTransfer ? fireblocksTransferStatus(row) : undefined,
     ...(row.initiated_by_key_id
       ? {
           initiatedBy: {

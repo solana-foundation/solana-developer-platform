@@ -45,6 +45,7 @@ import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { CounterpartyAccountRow } from "@/db/repositories/counterparty-account.repository";
 import {
+  type CreatePaymentTransferInput,
   generatePaymentTransferId,
   type PaymentTransferDirection as TransferDirection,
   type PaymentTransferRow as TransferRow,
@@ -117,7 +118,10 @@ import {
   type CriticalOutcome,
   criticalOutcomeEntry,
 } from "@/services/audit.service";
-import type { CustodyTransferProposer } from "@/services/custody/signing/admitted-transfer-proposer";
+import type {
+  CustodyTransferProposer,
+  TransferProposalIntent,
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { callerInsufficientFundsError } from "@/services/fee-payment-errors";
 import {
@@ -128,9 +132,11 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
+import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-binding";
 import {
   isFireblocksTransfer,
   refreshFireblocksTransfer,
+  refuseUnsentTransfer,
   submitProposedTransfer,
 } from "@/services/payments/fireblocks-transfer";
 import { signWithFreshBlockhash } from "@/services/payments/sign-with-fresh-blockhash";
@@ -192,6 +198,7 @@ async function createTransferRecord(
      */
     idempotency: { key: string; fingerprint: string } | null;
     providerData?: Record<string, unknown>;
+    custodyProposal: CreatePaymentTransferInput["custodyProposal"];
     /** The network fee the source wallet will pay, when known before broadcast. */
     fee?: number | null;
   }
@@ -234,6 +241,7 @@ async function createTransferRecord(
       initiatedByPrincipal: principal,
       idempotencyKey,
       idempotencyFingerprint: input.idempotency?.fingerprint ?? null,
+      custodyProposal: input.custodyProposal,
     });
 
     if (!createdRow) {
@@ -264,6 +272,20 @@ async function createTransferRecord(
     }
     throw error;
   }
+}
+
+function fireblocksTransferProposal(
+  fireblocks: { intent: TransferProposalIntent } | null
+): CreatePaymentTransferInput["custodyProposal"] {
+  if (fireblocks === null) return null;
+  return {
+    provider: "fireblocks",
+    binding: fireblocksProposalBindingSchema.parse({
+      ...fireblocks.intent,
+      version: 1,
+      provider: "fireblocks",
+    }),
+  };
 }
 
 type CreateTransferBody = z.output<typeof createTransferSchema>;
@@ -1086,6 +1108,38 @@ function compareTransferRows(
   return createdAtComparison || right.id.localeCompare(left.id);
 }
 
+async function failUnauditedTransfer(
+  c: AppContext,
+  transfer: TransferRow,
+  proposing: boolean,
+  cause: unknown
+): Promise<void> {
+  const error = "Audit ledger admission failed before execution";
+  const failureCode = cause instanceof AppError ? cause.code : "INTERNAL_ERROR";
+  if (!proposing) {
+    await updateTransferRecord(c, transfer, { status: "failed", error, failureCode });
+    return;
+  }
+  // A proposing payment's proposal fails with it, or recovery would keep polling for it. The
+  // refusal is itself audited, so an audit outage can refuse it too: the request keeps its own
+  // error, and recovery settles the unsent proposal once its creation grace has passed.
+  try {
+    await refuseUnsentTransfer(requestProposalLedger(c), transfer, {
+      error,
+      providerData: executionFailureData(failureCode),
+    });
+  } catch (refusal) {
+    logEvent("warn", {
+      event: "sdp_api_unaudited_transfer_refusal_failed",
+      provider: transfer.provider,
+      organization_id: transfer.organization_id,
+      project_id: transfer.project_id,
+      transfer_id: transfer.id,
+      ...describeError(refusal),
+    });
+  }
+}
+
 async function executeProposedTransfer(
   c: AppContext,
   transfer: TransferRow,
@@ -1298,6 +1352,7 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
         initiatedByKeyId: scope.auth.id,
         idempotency,
         providerData: fireblocks ? { fireblocksTransfer: fireblocks.intent } : undefined,
+        custodyProposal: fireblocksTransferProposal(fireblocks),
         fee: walletFeeAtCreation(fireblocks !== null),
       });
 
@@ -1338,11 +1393,7 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
     // so the ledger refusal cannot mint an unaudited, replayable transfer; an
     // off-ramp deposit goes back to awaiting it instead.
     if (await releaseUnsentRampDeposit(c, transfer, error)) throw error;
-    await updateTransferRecord(c, transfer, {
-      status: "failed",
-      error: "Audit ledger admission failed before execution",
-      failureCode: error instanceof AppError ? error.code : "INTERNAL_ERROR",
-    });
+    await failUnauditedTransfer(c, transfer, execution.kind === "transfer_proposer", error);
     throw error;
   }
   if (execution.kind === "transfer_proposer")
