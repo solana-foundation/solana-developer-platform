@@ -3,13 +3,11 @@ import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, aroundEach, assert, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { CustodyClientHooks, ProviderCallRecord } from "#/client";
-import type { CreateWalletRequest, ProviderResponse } from "#/provider";
+import type { CreateWalletRequest } from "#/provider";
 import * as dfnsClient from "#/providers/dfns/client";
-import { findPrivyWalletByExternalId } from "#/providers/privy/provisioning";
+import { createKeychainWallet, type KeychainProvisioningEnv } from "#/providers/keychain-wallets";
 import { provisionUtilaWallet } from "#/providers/utila/provisioning";
 import { inClusterScope } from "#/test/cluster-scope";
-import { recordingSender } from "#/test/recording-sender";
-import { createWallet, type KeychainProvisioningEnv } from "#/wallets";
 
 const { address: CREATED_ADDRESS } = await generateKeyPairSigner();
 const { address: EXISTING_ADDRESS } = await generateKeyPairSigner();
@@ -28,11 +26,6 @@ const UNKEYED: CreateWalletRequest = {
   displayName: "sdp-org_abc",
   label: null,
 };
-const KEYED: CreateWalletRequest = {
-  ...UNKEYED,
-  idempotencyKey: "credential-456",
-  externalId: "sdp_connection_123",
-};
 
 /** Hooks for a wallet create, which never asks for admission, recording every provider call. */
 function createHooks() {
@@ -49,31 +42,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("createWallet", () => {
-  it("creates a defined provider's wallet through SDP's client, under the provider's prefix, with one record and no admission", async () => {
-    const { records, admit, hooks } = createHooks();
-    const { sent, sender } = recordingSender(async () => ({
-      status: 200,
-      body: { id: "wallet-created", address: CREATED_ADDRESS, chain_type: "solana" },
-    }));
-
-    await expect(createWallet({ provider: "privy", sender }, UNKEYED, hooks)).resolves.toEqual({
-      walletId: "privy_wallet-created",
-      address: CREATED_ADDRESS,
-    });
-    expect(sent).toEqual([{ method: "POST", path: "/wallets", body: { chain_type: "solana" } }]);
-    expect(admit).not.toHaveBeenCalled();
-    expect(records).toEqual([
-      {
-        provider: "privy",
-        operation: "wallet.create",
-        durationMs: expect.any(Number),
-        outcome: "succeeded",
-        verdict: null,
-      },
-    ]);
-  });
-
+describe("createKeychainWallet", () => {
   it.each([
     ["dfns", "createDfnsApiClient", "dfns_wa-12345"],
     ["ibm_haven", "createIbmHavenApiClient", "ibmhaven_wa-12345"],
@@ -87,7 +56,7 @@ describe("createWallet", () => {
       });
 
       await expect(
-        createWallet({ provider, env: KEYCHAIN_ENV }, { ...UNKEYED, label: "Treasury" }, hooks)
+        createKeychainWallet(provider, KEYCHAIN_ENV, { ...UNKEYED, label: "Treasury" }, hooks)
       ).resolves.toEqual({ walletId, address: CREATED_ADDRESS });
       expect(create).toHaveBeenCalledExactlyOnceWith({ body: { name: "Treasury" } });
       expect(admit).not.toHaveBeenCalled();
@@ -108,9 +77,7 @@ describe("createWallet", () => {
     const outage = new Error("DFNS unavailable");
     stubWalletClient("createDfnsApiClient").mockRejectedValue(outage);
 
-    await expect(
-      createWallet({ provider: "dfns", env: KEYCHAIN_ENV }, UNKEYED, hooks)
-    ).rejects.toBe(outage);
+    await expect(createKeychainWallet("dfns", KEYCHAIN_ENV, UNKEYED, hooks)).rejects.toBe(outage);
     expect(records).toEqual([
       {
         provider: "dfns",
@@ -129,8 +96,9 @@ describe("coinbase account creation", () => {
     env: Partial<KeychainProvisioningEnv>
   ) {
     return inClusterScope("devnet", () =>
-      createWallet(
-        { provider: "coinbase_cdp", env: { ...COINBASE_ENV, ...env } },
+      createKeychainWallet(
+        "coinbase_cdp",
+        { ...COINBASE_ENV, ...env },
         { ...UNKEYED, ...request },
         createHooks().hooks
       )
@@ -174,8 +142,9 @@ describe("coinbase account creation", () => {
     await createCoinbaseWallet({ ...keyed, organizationId: "org_other" }, {});
     await createCoinbaseWallet({ ...keyed, projectId: "proj_2" }, {});
     await inClusterScope("mainnet-beta", () =>
-      createWallet(
-        { provider: "coinbase_cdp", env: COINBASE_ENV },
+      createKeychainWallet(
+        "coinbase_cdp",
+        COINBASE_ENV,
         { ...UNKEYED, ...keyed },
         createHooks().hooks
       )
@@ -341,218 +310,6 @@ describe("coinbase account creation", () => {
   );
 });
 
-describe("privy wallet creation", () => {
-  function createPrivy(request: CreateWalletRequest, ...answers: PrivyAnswer[]) {
-    const { sent, sender } = recordingSender(async () => {
-      const answer = answers.shift();
-      if (answer === undefined) throw new Error("No Privy answer queued");
-      if (answer instanceof Error) throw answer;
-      return answer;
-    });
-    const creating = createWallet({ provider: "privy", sender }, request, createHooks().hooks);
-    return { sent, creating };
-  }
-
-  const PRIVY_WALLET = {
-    id: "wallet-existing",
-    address: EXISTING_ADDRESS,
-    chain_type: "solana",
-    external_id: "sdp_connection_123",
-  };
-  const privyWallet = (overrides: Record<string, unknown>): ProviderResponse => ({
-    status: 200,
-    body: { ...PRIVY_WALLET, ...overrides },
-  });
-  const privyError = (status: number): ProviderResponse => ({ status, body: { error: "x" } });
-  const CREATE_REQUEST = {
-    method: "POST",
-    path: "/wallets",
-    body: { chain_type: "solana", external_id: "sdp_connection_123" },
-    idempotencyKey: "credential-456",
-  };
-  const LOOKUP_REQUEST = { method: "GET", path: "/wallets/ext_wal_sdp_connection_123" };
-
-  describe("finding a wallet by its external id", () => {
-    aroundEach((runTest) => inClusterScope("devnet", runTest));
-    const PRIVY_APP = { appId: "app-id", appSecret: "app-secret" };
-
-    it.each([
-      [
-        "the wallet it holds",
-        Response.json(PRIVY_WALLET),
-        { walletId: "wallet-existing", address: EXISTING_ADDRESS },
-      ],
-      ["null when it holds none", Response.json({ error: "not found" }, { status: 404 }), null],
-    ] as const)("answers %s, creating nothing", async (_case, answer, expected) => {
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(answer);
-
-      await expect(findPrivyWalletByExternalId(PRIVY_APP, "sdp_connection_123")).resolves.toEqual(
-        expected
-      );
-      expect(fetchMock.mock.calls.map(([input, init]) => new Request(input, init).method)).toEqual([
-        "GET",
-      ]);
-    });
-
-    it("refuses a wallet under another external id as a conflict", async () => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(
-        Response.json({ ...PRIVY_WALLET, external_id: "sdp_connection_other" })
-      );
-
-      await expect(
-        findPrivyWalletByExternalId(PRIVY_APP, "sdp_connection_123")
-      ).rejects.toMatchObject({ code: "CONFLICT" });
-    });
-  });
-
-  it("creates a keyed wallet under its external id and idempotency key", async () => {
-    const { sent, creating } = createPrivy(
-      KEYED,
-      privyWallet({ id: "wallet-created", address: CREATED_ADDRESS })
-    );
-
-    await expect(creating).resolves.toEqual({
-      walletId: "privy_wallet-created",
-      address: CREATED_ADDRESS,
-    });
-    expect(sent).toEqual([CREATE_REQUEST]);
-  });
-
-  it.each([
-    ["no answer", new TypeError("connection reset")],
-    ["a conflict on the external id", privyError(409)],
-  ])("finds the keyed wallet by its external id after %s", async (_case, createAnswer) => {
-    const { sent, creating } = createPrivy(
-      KEYED,
-      createAnswer,
-      privyWallet({ id: "wallet-reconciled" })
-    );
-
-    await expect(creating).resolves.toEqual({
-      walletId: "privy_wallet-reconciled",
-      address: EXISTING_ADDRESS,
-    });
-    expect(sent).toEqual([CREATE_REQUEST, LOOKUP_REQUEST]);
-  });
-
-  it.each([
-    [
-      "a conflict whose lookup finds no wallet",
-      privyError(409),
-      privyError(404),
-      "PROVIDER_NOT_CONFIGURED",
-    ],
-    [
-      "a 5xx whose lookup finds the wallet archived",
-      privyError(500),
-      privyWallet({ archived_at: 1 }),
-      "CONFLICT",
-    ],
-    ["a 5xx whose lookup is refused", privyError(500), privyError(401), "NETWORK_ERROR"],
-  ])(
-    "settles a keyed create that failed with %s",
-    async (_case, createAnswer, lookupAnswer, code) => {
-      const { sent, creating } = createPrivy(KEYED, createAnswer, lookupAnswer);
-
-      await expect(creating).rejects.toMatchObject({ code });
-      expect(sent).toEqual([CREATE_REQUEST, LOOKUP_REQUEST]);
-    }
-  );
-
-  it("requires the external id and idempotency key together, before any request", async () => {
-    const { sent, creating } = createPrivy({ ...UNKEYED, externalId: "sdp_connection_123" });
-
-    await expect(creating).rejects.toMatchObject({ code: "INVALID_REQUEST" });
-    expect(sent).toEqual([]);
-  });
-
-  it.each([
-    ["a malformed wallet", {}, "NETWORK_ERROR"],
-    [
-      "a wallet without an external ID",
-      { ...PRIVY_WALLET, external_id: undefined },
-      "NETWORK_ERROR",
-    ],
-    ["a wallet without a chain", { ...PRIVY_WALLET, chain_type: undefined }, "NETWORK_ERROR"],
-    ["an archived wallet", { ...PRIVY_WALLET, archived_at: 1_725_000_000_000 }, "CONFLICT"],
-    ["another external ID", { ...PRIVY_WALLET, external_id: "sdp_connection_other" }, "CONFLICT"],
-    ["a non-Solana chain", { ...PRIVY_WALLET, chain_type: "ethereum" }, "CONFLICT"],
-  ] as const)(
-    "fails closed when a keyed create and its lookup return %s",
-    async (_case, body, code) => {
-      const answer = { status: 200, body };
-      const { sent, creating } = createPrivy(KEYED, answer, answer);
-
-      await expect(creating).rejects.toMatchObject({ code });
-      expect(sent).toEqual([CREATE_REQUEST, LOOKUP_REQUEST]);
-    }
-  );
-
-  it("refuses a keyed create answered 401 as an invalid credential, with no lookup", async () => {
-    const { sent, creating } = createPrivy(KEYED, privyError(401));
-
-    await expect(creating).rejects.toMatchObject({ code: "PROVIDER_CREDENTIAL_INVALID" });
-    expect(sent).toEqual([CREATE_REQUEST]);
-  });
-
-  it("gives up on an unanswered keyed create and lookup at each request's deadline", async () => {
-    vi.useFakeTimers();
-    const { sent, sender } = recordingSender(() => new Promise(() => {}));
-    const outcome = expect(
-      createWallet({ provider: "privy", sender }, KEYED, createHooks().hooks)
-    ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
-
-    await vi.advanceTimersByTimeAsync(10_000);
-    await vi.advanceTimersByTimeAsync(10_000);
-
-    await outcome;
-    expect(sent).toEqual([CREATE_REQUEST, LOOKUP_REQUEST]);
-  });
-
-  it("gives up on an unanswered unkeyed create at its deadline, with no lookup", async () => {
-    vi.useFakeTimers();
-    const { sent, sender } = recordingSender(() => new Promise(() => {}));
-    let settled = false;
-    const outcome = expect(
-      createWallet({ provider: "privy", sender }, UNKEYED, createHooks().hooks).finally(() => {
-        settled = true;
-      })
-    ).rejects.toMatchObject({ code: "NETWORK_ERROR" });
-
-    await vi.advanceTimersByTimeAsync(9_999);
-    expect(settled).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-
-    await outcome;
-    expect(sent).toEqual([{ method: "POST", path: "/wallets", body: { chain_type: "solana" } }]);
-  });
-
-  it.each([
-    [401, "PROVIDER_CREDENTIAL_INVALID"],
-    [400, "PROVIDER_NOT_CONFIGURED"],
-    [503, "NETWORK_ERROR"],
-  ] as const)("classifies an unkeyed create's HTTP %s failure as %s", async (status, code) => {
-    const { creating } = createPrivy(UNKEYED, privyError(status));
-
-    await expect(creating).rejects.toMatchObject({ code });
-  });
-
-  it.each([
-    ["no wallet", {}],
-    [
-      "a non-Solana address",
-      { id: "wallet-created", address: "0x52908400098527886E0F7030069857D2E4169EE7" },
-    ],
-  ])("leaves an unkeyed create answered with %s as an unknown outcome", async (_case, body) => {
-    const { creating } = createPrivy(UNKEYED, { status: 200, body });
-
-    await expect(creating).rejects.toMatchObject({
-      code: "NETWORK_ERROR",
-      message: "Privy wallet outcome is unknown",
-    });
-  });
-});
-
 describe("utila wallet creation", () => {
   it.each([
     ["devnet", "networks/solana-devnet"],
@@ -583,8 +340,9 @@ describe("utila wallet creation", () => {
 
       await expect(
         inClusterScope(cluster, () =>
-          createWallet(
-            { provider: "utila", env: UTILA_ENV },
+          createKeychainWallet(
+            "utila",
+            UTILA_ENV,
             { ...UNKEYED, label: "Root Wallet" },
             createHooks().hooks
           )
@@ -622,7 +380,7 @@ describe("utila wallet creation", () => {
 
     await expect(
       inClusterScope("devnet", () =>
-        createWallet({ provider: "utila", env: UTILA_ENV }, UNKEYED, createHooks().hooks)
+        createKeychainWallet("utila", UTILA_ENV, UNKEYED, createHooks().hooks)
       )
     ).rejects.toMatchObject({ code: "NETWORK_ERROR", message });
   });
@@ -666,7 +424,7 @@ describe("utila wallet creation", () => {
 describe("para wallet creation", () => {
   aroundEach((runTest) => inClusterScope("devnet", runTest));
   function createParaWallet() {
-    return createWallet({ provider: "para", env: PARA_ENV }, UNKEYED, createHooks().hooks);
+    return createKeychainWallet("para", PARA_ENV, UNKEYED, createHooks().hooks);
   }
 
   function paraAnswering(readAnswer: (reads: number) => Response) {
@@ -738,8 +496,6 @@ describe("para wallet creation", () => {
     expect(fetchMock).toHaveBeenCalledTimes(9);
   });
 });
-
-type PrivyAnswer = ProviderResponse | Error;
 
 const KEYCHAIN_ENV: KeychainProvisioningEnv = { ENVIRONMENT: "test" };
 const COINBASE_ENV: KeychainProvisioningEnv = {
