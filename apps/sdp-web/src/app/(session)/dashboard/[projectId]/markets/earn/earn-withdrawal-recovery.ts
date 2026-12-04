@@ -1,0 +1,76 @@
+import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { Operation } from "@sdp/types/operations";
+
+/**
+ * Where a withdrawal waiting on its provider request can reopen its position's exit. The parent
+ * decides which positions qualify and who may act; without it the feed offers no recovery.
+ */
+export interface EarnWithdrawalRecovery<Position extends Pick<EarnVaultPosition, "id">> {
+  /** Positions the holdings list no longer offers an exit for. */
+  positions: readonly Position[];
+  /** Opens a withdrawal of All, where the API offers any recovery route that applies. */
+  onOpen: (position: Position) => void;
+}
+
+/**
+ * A withdrawal whose provider request landed and has not resolved. An expired request keeps
+ * this state, and its escrow returns only through a new withdrawal the API prepares.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether it waits on its provider request.
+ */
+export function awaitsProviderRequest(operation: Operation): boolean {
+  return (
+    operation.kind === "earn.withdraw" &&
+    operation.status === "settling" &&
+    operation.resourceRef?.kind === "earn.withdrawal_request"
+  );
+}
+
+/**
+ * A withdrawal names its position by intent, or by the recorded one once SDP tracks it.
+ *
+ * @param operation - An operation from the shared feed.
+ * @param positionId - The position to match.
+ * @returns Whether the operation withdraws from that position.
+ */
+export function isWithdrawalPosition(operation: Operation, positionId: string): boolean {
+  return (
+    (operation.intent.kind === "earn.withdraw" && operation.intent.positionId === positionId) ||
+    operation.result?.positionId === positionId
+  );
+}
+
+/**
+ * The position a withdrawal waiting on its provider request reopens, where the parent offers
+ * recovery for it: the rule behind a Movements row's Recovery options and the Strategies tab's
+ * link to that row.
+ *
+ * @param operation - An operation from the shared feed.
+ * @param recovery - The parent's recovery offer; without one nothing is recoverable.
+ * @returns The position to reopen, or undefined when the operation offers no recovery.
+ */
+export function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPosition, "id">>(
+  operation: Operation,
+  recovery: EarnWithdrawalRecovery<Position> | undefined
+): Position | undefined {
+  if (recovery === undefined || !awaitsProviderRequest(operation)) return undefined;
+  return recovery.positions.find(({ id }) => isWithdrawalPosition(operation, id));
+}
+
+/**
+ * The first withdrawal in the feed that offers recovery, for a tab that links to its Movements
+ * row without listing the feed.
+ *
+ * @param operations - The shared feed's operations, undefined before it has read.
+ * @param recovery - The parent's recovery offer, as Movements gets it.
+ * @returns The withdrawal, or undefined while none waits or the feed has not loaded.
+ */
+export function firstRecoverableWithdrawal<Position extends Pick<EarnVaultPosition, "id">>(
+  operations: readonly Operation[] | undefined,
+  recovery: EarnWithdrawalRecovery<Position> | undefined
+): Operation | undefined {
+  return operations?.find(
+    (operation) => recoverableWithdrawalPosition(operation, recovery) !== undefined
+  );
+}

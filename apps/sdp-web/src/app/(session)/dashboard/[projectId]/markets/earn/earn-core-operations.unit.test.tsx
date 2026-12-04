@@ -2,12 +2,11 @@
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { EarnCoreOperations, useEarnOperationStatusChanges } from "./earn-core-operations";
 import {
-  EarnCoreOperations,
   type EarnWithdrawalRecovery,
   firstRecoverableWithdrawal,
-  useEarnOperationStatusChanges,
-} from "./earn-core-operations";
+} from "./earn-withdrawal-recovery";
 
 const feed = vi.hoisted(() => ({
   operations: [] as Operation[] | undefined,

@@ -73,10 +73,9 @@ export function EarnNeedsYou({
         strategies?.find(({ id }) => id === intent.strategyId)?.name ??
         t("DashboardEarn.core.deposit");
     } else {
-      const positionIds = earnWithdrawalPositionIds(operation);
+      const positionIds = new Set(earnWithdrawalPositionIds(operation));
       name =
-        positions?.find(({ id }) => positionIds.includes(id))?.label ??
-        t("DashboardEarn.core.withdraw");
+        positions?.find(({ id }) => positionIds.has(id))?.label ?? t("DashboardEarn.core.withdraw");
     }
     return {
       id: operation.id,

@@ -18,7 +18,6 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import {
   EarnCoreOperations,
-  firstRecoverableWithdrawal,
   useEarnOperationStatusChanges,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
@@ -31,6 +30,7 @@ import {
 import { EarnNeedsYou } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import { firstRecoverableWithdrawal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { ReadStamp } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
@@ -467,11 +467,13 @@ export function TreasurySolutionsWorkspace({
     walletsLoading,
   });
   // The read stamp's one refresh: positions and wallets once each, and the shelves, whose
-  // failures also say to refresh.
-  const refreshTreasury = () => {
-    refreshStrategies();
-    if (catalogueCluster !== undefined) refreshCatalogue();
-    return refreshTreasuryBalances();
+  // failures also say to refresh. The stamp spins until every read has settled.
+  const refreshTreasury = async () => {
+    await Promise.allSettled([
+      refreshTreasuryBalances(),
+      refreshStrategies(),
+      catalogueCluster === undefined ? undefined : refreshCatalogue(),
+    ]);
   };
   let panel: ReactNode;
   switch (view) {

@@ -15,6 +15,12 @@ import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-core-data
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { EarnOperationReview } from "./earn-core-action-modal";
 import { EARN_OPERATION_STATUS_TONE, formatIntentAmount, formatTokenValue } from "./earn-format";
+import {
+  awaitsProviderRequest,
+  type EarnWithdrawalRecovery,
+  isWithdrawalPosition,
+  recoverableWithdrawalPosition,
+} from "./earn-withdrawal-recovery";
 
 /** How a settled amount reads: a recovery releases assets and a cancellation returns them. */
 const SETTLED_MESSAGE = {
@@ -25,54 +31,6 @@ const SETTLED_MESSAGE = {
   NonNullable<NonNullable<Operation["result"]>["settlementOutcome"]>,
   string
 >;
-
-/**
- * Where a withdrawal waiting on its provider request can reopen its position's exit. The parent
- * decides which positions qualify and who may act; without it the feed offers no recovery.
- */
-export interface EarnWithdrawalRecovery<Position extends Pick<EarnVaultPosition, "id">> {
-  /** Positions the holdings list no longer offers an exit for. */
-  positions: readonly Position[];
-  /** Opens a withdrawal of All, where the API offers any recovery route that applies. */
-  onOpen: (position: Position) => void;
-}
-
-/**
- * A withdrawal whose provider request landed and has not resolved. An expired request keeps
- * this state, and its escrow returns only through a new withdrawal the API prepares.
- */
-function awaitsProviderRequest(operation: Operation): boolean {
-  return (
-    operation.kind === "earn.withdraw" &&
-    operation.status === "settling" &&
-    operation.resourceRef?.kind === "earn.withdrawal_request"
-  );
-}
-
-/** A withdrawal names its position by intent, or by the recorded one once SDP tracks it. */
-function isWithdrawalPosition(operation: Operation, positionId: string): boolean {
-  return (
-    (operation.intent.kind === "earn.withdraw" && operation.intent.positionId === positionId) ||
-    operation.result?.positionId === positionId
-  );
-}
-
-/**
- * The position a withdrawal waiting on its provider request reopens, where the parent offers
- * recovery for it: the rule behind a Movements row's Recovery options and the Strategies tab's
- * link to that row.
- *
- * @param operation - An operation from the shared feed.
- * @param recovery - The parent's recovery offer; without one nothing is recoverable.
- * @returns The position to reopen, or undefined when the operation offers no recovery.
- */
-function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPosition, "id">>(
-  operation: Operation,
-  recovery: EarnWithdrawalRecovery<Position> | undefined
-): Position | undefined {
-  if (recovery === undefined || !awaitsProviderRequest(operation)) return undefined;
-  return recovery.positions.find(({ id }) => isWithdrawalPosition(operation, id));
-}
 
 /**
  * Calls `onChange` whenever an operation in the shared feed changes status, so holdings and cash
@@ -100,23 +58,6 @@ export function useEarnOperationStatusChanges(onChange: (operation: Operation) =
       if (changed) onChange(operation);
     }
   }, [activeIds, onChange, operations]);
-}
-
-/**
- * The first withdrawal in the feed that offers recovery, for a tab that links to its Movements
- * row without listing the feed.
- *
- * @param operations - The shared feed's operations, undefined before it has read.
- * @param recovery - The parent's recovery offer, as Movements gets it.
- * @returns The withdrawal, or undefined while none waits or the feed has not loaded.
- */
-export function firstRecoverableWithdrawal<Position extends Pick<EarnVaultPosition, "id">>(
-  operations: readonly Operation[] | undefined,
-  recovery: EarnWithdrawalRecovery<Position> | undefined
-): Operation | undefined {
-  return operations?.find(
-    (operation) => recoverableWithdrawalPosition(operation, recovery) !== undefined
-  );
 }
 
 /** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */

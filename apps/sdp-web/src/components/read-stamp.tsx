@@ -50,7 +50,7 @@ export function ReadStamp({
   readAt,
 }: {
   action: string;
-  onRefresh: () => Promise<unknown>;
+  onRefresh: () => Promise<void>;
   readAt: number | undefined;
 }) {
   const t = useTranslations();

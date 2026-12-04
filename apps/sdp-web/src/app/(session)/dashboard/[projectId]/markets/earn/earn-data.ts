@@ -117,7 +117,10 @@ export function useEarnStrategies(options?: {
       refreshInterval: options?.refreshIntervalMs,
     }
   );
-  return { strategies: data, error, isLoading, refresh: () => void mutate() };
+  const refresh = async () => {
+    await mutate();
+  };
+  return { strategies: data, error, isLoading, refresh };
 }
 
 /** The keyset page both live-position collections return. */

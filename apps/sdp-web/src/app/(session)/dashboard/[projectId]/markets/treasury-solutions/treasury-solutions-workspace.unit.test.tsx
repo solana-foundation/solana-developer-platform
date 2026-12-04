@@ -1964,6 +1964,23 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     // The stamp is the shelf's one refresh now.
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
+
+  it("keeps the read stamp spinning until the shelves have read too", async () => {
+    let settleShelves: () => void = () => {};
+    const shelves = new Promise<void>((resolve) => {
+      settleShelves = resolve;
+    });
+    mocks.refreshStrategies.mockReturnValueOnce(shelves).mockReturnValueOnce(shelves);
+    renderWorkspace();
+    const stamp = within(tabRow).getByRole("button", { name: "Refresh positions and balances" });
+
+    await userEvent.setup().click(stamp);
+    await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalled());
+    expect(stamp.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => settleShelves());
+    await waitFor(() => expect(stamp.getAttribute("aria-busy")).not.toBe("true"));
+  });
 });
 
 describe("TreasurySolutionsWorkspace: provider access", () => {
