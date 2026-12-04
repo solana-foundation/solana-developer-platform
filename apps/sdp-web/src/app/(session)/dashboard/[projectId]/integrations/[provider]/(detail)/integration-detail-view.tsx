@@ -151,7 +151,17 @@ async function resolveBandAction(
         </Button>
       ) : null;
     case "provided":
-      return null;
+      return canManageCustody ? (
+        <Button asChild size="sm">
+          <Link
+            href={
+              await requestProjectHref(`/dashboard/wallets/setup?provider=${integration.provider}`)
+            }
+          >
+            {t("DashboardCustody.createWallet")}
+          </Link>
+        </Button>
+      ) : null;
     default: {
       const exhaustive: never = state;
       throw new Error(`Unknown integration state: ${String(exhaustive)}`);

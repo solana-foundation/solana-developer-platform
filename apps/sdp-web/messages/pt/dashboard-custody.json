@@ -407,7 +407,6 @@
     "policyProviderWarning": "Alguns controles não estão totalmente mapeados para o provedor de custódia e permanecem aplicados pela SDP.",
     "wallets": "Wallets",
     "playgroundListWallets": "Listar Wallets",
-    "playgroundListWalletConfigs": "Listar configurações de Wallet",
     "playgroundGetWallet": "Obter Wallet",
     "playgroundGetWalletPublicKey": "Obter chave pública da Wallet",
     "playgroundAggregateBalances": "Agregar saldos das Wallets",

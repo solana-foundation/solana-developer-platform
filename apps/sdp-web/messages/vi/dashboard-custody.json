@@ -420,7 +420,6 @@
     "policyProviderWarning": "Một số điều khiển chưa ánh xạ đủ sang Provider custody và vẫn do SDP thực thi.",
     "wallets": "Wallets",
     "playgroundListWallets": "Liệt kê Wallets",
-    "playgroundListWalletConfigs": "Liệt kê cấu hình Wallet",
     "playgroundGetWallet": "Lấy Wallet",
     "playgroundGetWalletPublicKey": "Lấy khóa công khai Wallet",
     "playgroundAggregateBalances": "Gộp số dư Wallet",

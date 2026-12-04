@@ -1,5 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { BYOK_CUSTODY_PROVIDERS, type CustodyConfigSummary } from "@sdp/types/custody";
+import { BYOK_CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import { redirect } from "next/navigation";
 import type { OnboardingStatusResponse } from "@/app/(session)/dashboard/[projectId]/onboarding-status";
 import { fetchConnectionPickerOptions } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connections.data";
@@ -15,7 +15,6 @@ import {
   createRequestScopedSdpApiClients,
   requestMemberRole,
   requestProjectHref,
-  type SdpApiClient,
 } from "@/lib/sdp-api";
 import { WalletSetupFlow } from "./wallet-setup-flow";
 
@@ -36,25 +35,6 @@ function getSearchParamValue(
 
 function parseProvider(value: string | null): KnownCustodyProvider | null {
   return value && isKnownCustodyProvider(value) ? value : null;
-}
-
-async function getConnectedCustodyProviders(
-  request: SdpApiClient["request"]
-): Promise<KnownCustodyProvider[]> {
-  const res = await request("/v1/wallets/managed-signing/configurations");
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`SDP API request failed (${res.status}): ${body}`);
-  }
-
-  const json = (await res.json()) as {
-    data: { configs: CustodyConfigSummary[] };
-  };
-
-  return json.data.configs
-    .filter((config) => config.status === "active")
-    .map((config) => config.provider)
-    .filter(isKnownCustodyProvider);
 }
 
 export default async function CustodySetupPage({ searchParams }: CustodySetupPageProps) {
@@ -95,8 +75,7 @@ export default async function CustodySetupPage({ searchParams }: CustodySetupPag
   // Connections are BYOK custody, so the flow offers them only for a provider
   // whose modes include `byok`; they are read alongside availability rather than
   // after it.
-  const [connectedProviders, providerAvailability, connectionsByProvider] = await Promise.all([
-    trace.step("fetch_custody_configs", () => getConnectedCustodyProviders(projectClient.request)),
+  const [providerAvailability, connectionsByProvider] = await Promise.all([
     trace.step("fetch_provider_availability", () =>
       fetchProjectProviderAvailability(projectClient)
     ),
@@ -113,14 +92,12 @@ export default async function CustodySetupPage({ searchParams }: CustodySetupPag
 
   trace.log({
     ok: true,
-    connectedProviderCount: connectedProviders.length,
     availableProviderCount: custodyAvailability.length,
     connectionCount: connections.length,
   });
 
   return (
     <WalletSetupFlow
-      connectedProviders={connectedProviders}
       custodyAvailability={custodyAvailability}
       environment={providerAvailability.environment}
       initialProvider={initialProvider}

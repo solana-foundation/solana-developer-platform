@@ -189,14 +189,6 @@ export function isStagedProviderRefusalReason(
   return STAGED_PROVIDER_REFUSAL_REASONS.some((stagedReason) => stagedReason === reason);
 }
 
-/**
- * A custody provider's status on a dashboard that lists only the providers the
- * project can use: `active` once it is set up, `available` until then. A
- * provider the project cannot use is hidden, never shown with a status.
- */
-export const CUSTODY_PROVIDER_DISPLAY_STATUSES = ["available", "active"] as const;
-export type CustodyProviderDisplayStatus = (typeof CUSTODY_PROVIDER_DISPLAY_STATUSES)[number];
-
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
   supportsAdditionalWalletCreation: boolean;

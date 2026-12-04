@@ -287,7 +287,6 @@
     "policyDisableFailed": "Échec de la désactivation.",
     "wallets": "Wallets",
     "playgroundListWallets": "Lister les Wallets",
-    "playgroundListWalletConfigs": "Lister les configurations de Wallet",
     "playgroundGetWallet": "Obtenir le Wallet",
     "playgroundGetWalletPublicKey": "Obtenir la clé publique du Wallet",
     "playgroundAggregateBalances": "Agréger les soldes des Wallets",

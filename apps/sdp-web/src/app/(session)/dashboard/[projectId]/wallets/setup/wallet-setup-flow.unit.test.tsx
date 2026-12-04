@@ -91,7 +91,6 @@ const PRODUCTION_BYOK_PAIR_AVAILABILITY = availableCustodyProviders(
 
 /** Local signing, the one Managed provider the setup action sets up. */
 const LOCAL_FLOW: Partial<FlowProps> = {
-  connectedProviders: [],
   custodyAvailability: availableCustodyProviders(
     projectProviderAvailability({
       project: SANDBOX_PROJECT,
@@ -117,7 +116,6 @@ function InventoryReader() {
 }
 
 const SANDBOX_FLOW: FlowProps = {
-  connectedProviders: ["turnkey"],
   custodyAvailability: SANDBOX_AVAILABILITY,
   environment: "sandbox",
   initialProvider: null,
@@ -231,7 +229,7 @@ afterEach(() => {
 
 describe("one screen", () => {
   it("asks for the provider only when there is a choice, by name, with its short summary", () => {
-    renderFlow({ connectedProviders: ["dfns"] });
+    renderFlow({});
 
     expect(screen.queryByText(/Step \d of/)).toBeNull();
     const list = asElement(document.querySelector("[data-wallet-provider-list]"), HTMLElement);
@@ -283,7 +281,7 @@ describe("one screen", () => {
   });
 
   it("says so when the project can use no provider, instead of emptying the page", () => {
-    renderFlow({ connectedProviders: [], custodyAvailability: [] });
+    renderFlow({ custodyAvailability: [] });
     expect(
       screen.getByText(
         "Wallet creation is available after a custody provider is enabled for this organization."
@@ -318,7 +316,6 @@ describe("one screen", () => {
 
   it("asks before Cancel when only credentials were typed", () => {
     renderFlow({
-      connectedProviders: [],
       custodyAvailability: PRODUCTION_AVAILABILITY,
       environment: "production",
       initialProvider: "privy",
@@ -334,7 +331,7 @@ describe("one screen", () => {
   // request may have created one.
   it("says the wallet may exist when Cancel follows a request that went out", async () => {
     createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+    renderFlow({ initialProvider: "turnkey" });
     typeLabel("Unsure");
     await act(async () => {
       fireEvent.click(createButton());
@@ -352,7 +349,7 @@ describe("one screen", () => {
       message: "Those credentials did not verify.",
       connectionId: "conn_failed",
     });
-    renderFlow({ connectedProviders: [], custodyAvailability: PRIVY_ONLY_AVAILABILITY });
+    renderFlow({ custodyAvailability: PRIVY_ONLY_AVAILABILITY });
     typeLabel("Ops");
     fireEvent.click(ownAnswer());
     fillPrivyCredentials();
@@ -442,7 +439,7 @@ describe("details", () => {
   // was, so a wallet an earlier attempt created did not show up before a retry.
   it("refreshes the wallet inventory after an uncertain or refused setup and points to the list", async () => {
     createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+    renderFlow({ initialProvider: "turnkey" });
     typeLabel("Unsure");
     await act(async () => {
       fireEvent.click(createButton());
@@ -464,7 +461,7 @@ describe("details", () => {
 
   it("keeps the form and the key when the answer is lost, so Create wallet again resends the same key", async () => {
     createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+    renderFlow({ initialProvider: "turnkey" });
     typeLabel("Lost answer treasury");
     await act(async () => {
       fireEvent.click(createButton());
@@ -488,7 +485,7 @@ describe("details", () => {
   it("gives the same setup in another project its own key, so it never settles this one's", async () => {
     createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const submit = async () => {
-      renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+      renderFlow({ initialProvider: "turnkey" });
       typeLabel("Per-project treasury");
       await act(async () => {
         fireEvent.click(createButton());
@@ -546,7 +543,6 @@ describe("details", () => {
   it("names the production environment on a production project", () => {
     setDashboardUrl(`/dashboard/${PRODUCTION_PROJECT.id}/wallets/setup`, {});
     renderFlow({
-      connectedProviders: [],
       custodyAvailability: SANDBOX_AVAILABILITY,
       environment: "production",
       initialProvider: "turnkey",
@@ -557,7 +553,7 @@ describe("details", () => {
 
 describe("whose account", () => {
   it("asks whose account holds the keys, and creates nothing until it is answered", () => {
-    renderFlow({ connectedProviders: [], custodyAvailability: PRIVY_ONLY_AVAILABILITY });
+    renderFlow({ custodyAvailability: PRIVY_ONLY_AVAILABILITY });
 
     expect(screen.getByRole("group", { name: "Whose Privy account holds the keys?" })).toBeTruthy();
     expect(managedAnswer().checked).toBe(false);
@@ -570,7 +566,7 @@ describe("whose account", () => {
   });
 
   it("creates the first wallet in SDP's account through the create action, with the label typed before the answer", async () => {
-    renderFlow({ connectedProviders: [], custodyAvailability: PRIVY_ONLY_AVAILABILITY });
+    renderFlow({ custodyAvailability: PRIVY_ONLY_AVAILABILITY });
     typeLabel("Treasury");
     fireEvent.click(managedAnswer());
 
@@ -590,7 +586,7 @@ describe("whose account", () => {
   });
 
   it("puts the credential form under the question for the project's own account, keeping the label", async () => {
-    renderFlow({ connectedProviders: [], custodyAvailability: PRIVY_ONLY_AVAILABILITY });
+    renderFlow({ custodyAvailability: PRIVY_ONLY_AVAILABILITY });
     typeLabel("Ops");
     fireEvent.click(ownAnswer());
 
@@ -630,7 +626,7 @@ describe("whose account", () => {
           settle = resolve;
         })
     );
-    renderFlow({ connectedProviders: [], custodyAvailability: SANDBOX_AVAILABILITY });
+    renderFlow({ custodyAvailability: SANDBOX_AVAILABILITY });
     fireEvent.click(radio(/Privy/));
     typeLabel("Ops");
     fireEvent.click(ownAnswer());
@@ -659,7 +655,7 @@ describe("whose account", () => {
       message: "Privy refused these credentials.",
       connectionId: "conn_refused",
     });
-    renderFlow({ connectedProviders: [], custodyAvailability: PRIVY_ONLY_AVAILABILITY });
+    renderFlow({ custodyAvailability: PRIVY_ONLY_AVAILABILITY });
     typeLabel("Ops");
     fireEvent.click(ownAnswer());
     fillPrivyCredentials();
@@ -685,7 +681,6 @@ describe("whose account", () => {
       connectionId: "conn_failed",
     });
     renderFlow({
-      connectedProviders: [],
       custodyAvailability: PRODUCTION_BYOK_PAIR_AVAILABILITY,
       environment: "production",
     });
@@ -708,7 +703,6 @@ describe("whose account", () => {
 
   it("asks nothing to pick when the project's own account is the only answer", () => {
     renderFlow({
-      connectedProviders: [],
       custodyAvailability: PRODUCTION_AVAILABILITY,
       environment: "production",
       initialProvider: "privy",
@@ -727,7 +721,6 @@ describe("whose account", () => {
   // CSR read restarted each time it reported, and its pending edge counted as a sent request.
   it("reads the Fireblocks CSR once, and the read sends no wallet request", async () => {
     renderFlow({
-      connectedProviders: [],
       custodyAvailability: availableCustodyProviders(
         projectProviderAvailability({
           project: PRODUCTION_PROJECT,
@@ -761,7 +754,7 @@ describe("whose account", () => {
   });
 
   it("sets a Managed-only provider up with the wallet details and no account question", () => {
-    renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+    renderFlow({ initialProvider: "turnkey" });
     expect(screen.queryByText("Whose Turnkey account holds the keys?")).toBeNull();
     expect(accountList()).toBeNull();
     expect(document.getElementById("wallet-details-form")).not.toBeNull();
@@ -770,7 +763,6 @@ describe("whose account", () => {
   it("lists the provider's connections beside SDP's account, with nothing preselected", () => {
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: ["privy"],
       connections: [connection()],
     });
     const list = asElement(accountList(), HTMLElement);
@@ -790,7 +782,6 @@ describe("whose account", () => {
   it("creates the wallet in the connection picked, with its purpose", async () => {
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: ["privy"],
       connections: [connection()],
     });
     fireEvent.click(radio(/^Production signing/));
@@ -814,7 +805,6 @@ describe("whose account", () => {
   it("creates the wallet in SDP's set-up account when that is picked", async () => {
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: ["privy"],
       connections: [connection()],
     });
     fireEvent.click(managedAnswer());
@@ -831,7 +821,6 @@ describe("whose account", () => {
   it("connects another account of the project's own from the list", () => {
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: ["privy"],
       connections: [connection()],
     });
     fireEvent.click(radio(/^Connect another Privy account/));
@@ -843,7 +832,6 @@ describe("whose account", () => {
   it("keeps a connection that cannot take a wallet on the list, with a link to fix it", () => {
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: ["privy"],
       connections: [
         connection({ id: "conn-pending", label: "Ops app", status: "pending" }),
         connection({
@@ -890,7 +878,6 @@ describe("whose account", () => {
     );
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: ["privy"],
       connections: [connection({ id: "conn-pending", label: "Ops app", status: "pending" })],
     });
     typeLabel("Ops");
@@ -924,7 +911,6 @@ describe("whose account", () => {
   it("offers an active connection when the provider has no Managed config", () => {
     renderFlow({
       initialProvider: "privy",
-      connectedProviders: [],
       custodyAvailability: PRODUCTION_AVAILABILITY,
       environment: "production",
       connections: [connection()],
@@ -941,7 +927,6 @@ describe("whose account", () => {
   // (SDP's account) stayed chosen, so the new provider's wallet skipped the question.
   it("asks for the account again when the provider changes", () => {
     renderFlow({
-      connectedProviders: ["privy", "fireblocks"],
       custodyAvailability: availableCustodyProviders(
         projectProviderAvailability({
           project: SANDBOX_PROJECT,
@@ -979,7 +964,6 @@ describe("whose account", () => {
   // Connections belong to one provider; switching provider must not carry them over.
   it("ignores connections belonging to another provider", () => {
     renderFlow({
-      connectedProviders: ["turnkey"],
       initialProvider: "turnkey",
       connections: [connection()],
     });

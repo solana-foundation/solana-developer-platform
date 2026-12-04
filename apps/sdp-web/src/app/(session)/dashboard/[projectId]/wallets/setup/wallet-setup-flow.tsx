@@ -5,7 +5,6 @@ import {
   type ByokCustodyProvider,
   type CustodyWalletPurpose,
   isByokCustodyProvider,
-  isManagedCustodyProviderWithoutSetup,
 } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -197,7 +196,6 @@ function ignoresEnterToSubmit(target: HTMLElement): boolean {
 }
 
 interface WalletSetupFlowProps {
-  connectedProviders: KnownCustodyProvider[];
   /** The custody providers the project can use, each with the modes it may be set up in. */
   custodyAvailability: ProjectCustodyAvailability[];
   environment: SdpEnvironment;
@@ -916,9 +914,8 @@ interface AccountOptions {
   /** The provider's connections the list names: every one but a deactivated one. */
   connections: CustodyConnectionListItem[];
   /**
-   * The Managed account takes wallets through the create action: the project has the provider's
-   * config, or the provider has no setup step, takes more than one wallet, and its first wallet
-   * makes the config. A one-wallet provider's (local's) first wallet is the setup itself.
+   * The Managed account takes wallets through the create action: SDP provides the provider as
+   * Managed custody, so there is no setup step.
    */
   managedAccountOpen: boolean;
   offersManaged: boolean;
@@ -956,8 +953,8 @@ function effectiveAccount(
 }
 
 /**
- * Which accounts the selected provider's wallet can go into, from its modes, its Managed config
- * and the project's connections. Managed is offered only where the modes include `managed`;
+ * Which accounts the selected provider's wallet can go into, from its modes and the project's
+ * connections. Managed is offered only where the modes include `managed`;
  * connections are BYOK custody, so a provider whose modes leave out `byok` offers none and asks
  * nothing: its wallet goes into SDP's account.
  *
@@ -997,11 +994,7 @@ function resolveAccountOptions(input: {
   return {
     accountProvider,
     connections,
-    managedAccountOpen:
-      offersManaged &&
-      (selectedAvailability.status === "active" ||
-        (isManagedCustodyProviderWithoutSetup(providerId) &&
-          selectedAvailability.entry.supportsAdditionalWallets)),
+    managedAccountOpen: offersManaged,
     offersManaged,
     listsAccounts:
       selectable.length > 1 ||
@@ -1610,7 +1603,6 @@ function connectedToastMessage(input: {
 }
 
 export function WalletSetupFlow({
-  connectedProviders,
   custodyAvailability,
   environment,
   initialProvider,
@@ -1621,8 +1613,8 @@ export function WalletSetupFlow({
   const href = useProjectHref();
   const { flags } = useDashboardWorkspace();
   const availability = useMemo(
-    () => resolveCustodyProviderAvailability({ connectedProviders, custodyAvailability }),
-    [connectedProviders, custodyAvailability]
+    () => resolveCustodyProviderAvailability(custodyAvailability),
+    [custodyAvailability]
   );
   // The list holds only the providers the project can use (an unavailable one is hidden, not
   // shown disabled), by name.
