@@ -649,6 +649,38 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(sentEmails().map((email) => email.to)).toEqual([TEST_USER.email]);
     });
 
+    it("holds a kind a newer revision wrote and still sends the rest of the batch", async () => {
+      // As after a rollback: an alert of a kind this revision does not know, written first.
+      await asWorker(async () => {
+        const db = getDb(env);
+        await db.execute(
+          `INSERT INTO admin_alerts (id, organization_id, kind, source_key, details, occurred_at, created_at)
+           VALUES ('aalt_future', ?, 'from_a_newer_revision', 'future:1', '{}'::jsonb, ?, ?)`,
+          [ORGANIZATION_ID, new Date().toISOString(), "2026-01-01T00:00:00.000Z"]
+        );
+        await db.execute(
+          `INSERT INTO admin_alert_deliveries (alert_id, organization_id, user_id, email, audience, created_at)
+           VALUES ('aalt_future', ?, ?, ?, 'admin', ?)`,
+          [
+            ORGANIZATION_ID,
+            TEST_USER.id,
+            TEST_USER.email,
+            new Date(Date.now() - 1000).toISOString(),
+          ]
+        );
+      });
+      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
+      expect(await runWorker()).toMatchObject({ sent: 2, held: 1, failed: 0 });
+      expect(sentEmails()).toHaveLength(2);
+      const held = await asWorker(() =>
+        getDb(env).queryOne<{ status: string; attempts: number; claimed_until: string | null }>(
+          "SELECT status, attempts, claimed_until FROM admin_alert_deliveries WHERE alert_id = 'aalt_future'"
+        )
+      );
+      expect(held).toMatchObject({ status: "pending", attempts: 0 });
+      expect(held?.claimed_until).not.toBeNull();
+    });
+
     it("does not email an admin twice when a run repeats", async () => {
       await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
       await runWorker();
@@ -847,6 +879,266 @@ describe("admin alert emails (HOO-2299)", () => {
     });
   });
 
+  describe("a custody policy refusal emails every organization admin, once a day per wallet and flow", () => {
+    const WALLET = "cwlt_policy";
+
+    /** A Fireblocks BYOK wallet in the mainnet project, owned by a custody connection. */
+    async function seedPolicyWallet(label: string | null = "Treasury") {
+      await asWorker(async () => {
+        const db = getDb(env);
+        await db.execute(
+          `INSERT INTO provider_credentials (id, organization_id, project_id, provider, label,
+             scope, source, storage_backend, encrypted_secret_payload, status,
+             credential_version, created_by)
+           VALUES ('pcred_policy', ?, ?, 'fireblocks', 'Fireblocks', 'project', 'stored',
+             'encrypted_db', 'not-read', 'active', 1, ?)`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, TEST_USER.id]
+        );
+        await db.execute(
+          `INSERT INTO custody_connections (id, organization_id, project_id, provider, scope,
+             provider_credential_id, provider_credential_scope_key, status, created_by)
+           VALUES ('cconn_policy', ?, ?, 'fireblocks', 'project', 'pcred_policy', ?, 'pending', ?)`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, PRODUCTION_PROJECT, TEST_USER.id]
+        );
+        await db.execute(
+          `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key, label,
+             purpose, status)
+           VALUES (?, 'cconn_policy', 'vault_1', 'policyWalletAddress', ?, 'transfer', 'active')`,
+          [WALLET, label]
+        );
+      });
+    }
+
+    async function refuseTransfer(
+      id: string,
+      refusedAt: string,
+      { projectId = PRODUCTION_PROJECT, code = "CUSTODY_POLICY_REFUSED" } = {}
+    ) {
+      await asWorker(() =>
+        getDb(env).execute(
+          `INSERT INTO payment_transfers (id, organization_id, project_id, custody_wallet_id,
+             wallet_id, source_address, destination_address, token, amount, type, direction,
+             status, provider_data, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'vault_1', 'src', 'dst', 'USDC', '1000000', 'transfer', 'outbound',
+             'failed', ?::jsonb, ?, ?)`,
+          [
+            id,
+            ORGANIZATION_ID,
+            projectId,
+            WALLET,
+            JSON.stringify({ executionFailure: { code } }),
+            refusedAt,
+            refusedAt,
+          ]
+        )
+      );
+    }
+
+    /**
+     * A recurring payment whose collection the policy refused, as the collector records it: a
+     * failed attempt with the code, and the schedule paused, or resumed again by `resumedAt`.
+     */
+    async function refuseCollection(refusedAt: string, resumedAt?: string) {
+      // The collection's transfer, failed with the code and naming the wallet that signed.
+      await refuseTransfer("ptx_policy_collection", refusedAt);
+      await asWorker(async () => {
+        const db = getDb(env);
+        await db.execute(
+          `INSERT INTO counterparties (id, organization_id, project_id, entity_type, display_name)
+           VALUES ('cp_policy', ?, ?, 'individual', 'Payee')`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT]
+        );
+        await db.execute(
+          `INSERT INTO counterparty_accounts (id, organization_id, project_id, counterparty_id,
+             account_kind, label, details, provider_account_data, status)
+           VALUES ('cpa_policy', ?, ?, 'cp_policy', 'crypto_wallet', 'Payee wallet',
+             '{"network":"solana","address":"dst"}', '{}', 'active')`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT]
+        );
+        await db.execute(
+          `INSERT INTO payment_subscription_plans (id, organization_id, project_id, owner_wallet_id,
+             owner_address, token, amount, period_hours, program_plan_id, status)
+           VALUES ('pplan_policy', ?, ?, ?, 'owner', 'USDC', '1000000', 720, 'plan_policy', 'active')`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, WALLET]
+        );
+        await db.execute(
+          `INSERT INTO payment_subscriptions (id, organization_id, project_id, plan_id,
+             counterparty_id, subscriber_address, status)
+           VALUES ('psub_policy', ?, ?, 'pplan_policy', 'cp_policy', 'subscriber', 'active')`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT]
+        );
+        if (resumedAt) {
+          await db.execute(
+            `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key, label,
+               purpose, status)
+             VALUES ('cwlt_replacement', 'cconn_policy', 'vault_2', 'replacementAddress',
+               'Replacement', 'transfer', 'active')`
+          );
+        }
+        await db.execute(
+          `INSERT INTO payment_recurring_payments (id, organization_id, project_id,
+             source_custody_wallet_id, source_wallet_id, source_address, counterparty_id,
+             counterparty_account_id, destination_address, token, amount, period_hours,
+             subscription_id, next_collection_due_at, status, paused_reason, created_at, updated_at)
+           VALUES ('prp_policy', ?, ?, ?, 'vault_1', 'src', 'cp_policy', 'cpa_policy', 'dst',
+             'USDC', '1000000', 720, 'psub_policy', ?, ?, ?, ?, ?)`,
+          [
+            ORGANIZATION_ID,
+            PRODUCTION_PROJECT,
+            resumedAt ? "cwlt_replacement" : WALLET,
+            refusedAt,
+            resumedAt ? "active" : "paused",
+            resumedAt ? null : "custody_policy_refused",
+            refusedAt,
+            resumedAt ?? refusedAt,
+          ]
+        );
+        await db.execute(
+          `INSERT INTO payment_subscription_collection_attempts (id, organization_id, project_id,
+             subscription_id, transfer_id, token, amount, due_at, status, error, metadata,
+             created_at, updated_at)
+           VALUES ('psca_policy', ?, ?, 'psub_policy', 'ptx_policy_collection', 'USDC', '1000000',
+             ?, 'failed', 'Fireblocks blocked signing due to a wallet policy.',
+             '{"source":"automated","recurringPaymentId":"prp_policy","initiatedByKeyId":null}'::jsonb,
+             ?, ?)`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, refusedAt, refusedAt, refusedAt]
+        );
+      });
+    }
+
+    async function failEarnOperation(failedAt: string) {
+      await asWorker(() =>
+        getDb(env).execute(
+          `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
+             intent, source, principal, action_principal, request_key, fingerprint, action_id,
+             terms, error, created_at, updated_at)
+           VALUES ('op_policy', ?, ?, 'production', 'earn.deposit', 'failed',
+             '{"kind":"earn.deposit"}', ?::jsonb, '{}', '{}', 'policy-key', 'test', 'act_policy',
+             '{}', '{"code":"CUSTODY_POLICY_REFUSED","message":"Fireblocks blocked signing"}',
+             ?, ?)`,
+          [
+            ORGANIZATION_ID,
+            PRODUCTION_PROJECT,
+            JSON.stringify({ walletId: WALLET }),
+            failedAt,
+            failedAt,
+          ]
+        )
+      );
+    }
+
+    it("names the wallet, the flow and the Transfer rule for a refused direct payment", async () => {
+      await seedPolicyWallet();
+      await refuseTransfer("ptx_refused", inWindow);
+      expect(await runWorker(afterWindow)).toMatchObject({ sent: 2 });
+      const emails = sentEmails();
+      expect(emails.map((email) => email.to).sort()).toEqual(
+        [OTHER_ADMIN.email, TEST_USER.email].sort()
+      );
+      const [email] = emails;
+      expect(email?.subject).toBe("Fireblocks policy blocked a payment in Acme Pay");
+      for (const text of [
+        "Wallet: Treasury",
+        "Blocked: Direct payment",
+        "Network: Mainnet",
+        "Transfer policy rule",
+        "new Idempotency-Key",
+        `${DASHBOARD}/dashboard/${PRODUCTION_PROJECT}/wallets/vault_1`,
+      ]) {
+        expect(email?.body).toContain(text);
+      }
+      expect(email?.body).not.toContain("policyWalletAddress");
+      expect(email?.body).not.toContain("1000000");
+    });
+
+    it("sends one email a day for a wallet that keeps refusing the same flow", async () => {
+      await seedPolicyWallet();
+      await refuseTransfer("ptx_refused_1", inWindow);
+      await refuseTransfer("ptx_refused_2", new Date(windowStart + 20_000).toISOString());
+      await runWorker(afterWindow);
+      // A later window the same day.
+      const later = windowStart + 2 * 60 * 60_000;
+      await refuseTransfer("ptx_refused_3", new Date(later + 10_000).toISOString());
+      await runWorker(new Date(later + MONEY_WINDOW_MS + 60_000));
+      expect(sentEmails()).toHaveLength(2);
+      // The next day emails again.
+      const nextDay = windowStart + 24 * 60 * 60_000;
+      await refuseTransfer("ptx_refused_4", new Date(nextDay + 10_000).toISOString());
+      await runWorker(new Date(nextDay + MONEY_WINDOW_MS + 60_000));
+      expect(sentEmails()).toHaveLength(4);
+    });
+
+    it("names the Program Call rule for a recurring payment the refusal paused", async () => {
+      await seedPolicyWallet();
+      // The collection's failed transfer is the recurring payment's, not a direct payment.
+      await refuseCollection(inWindow);
+      await runWorker(afterWindow);
+      const emails = sentEmails();
+      expect(emails).toHaveLength(2);
+      const [email] = emails;
+      expect(email?.subject).toBe("Fireblocks policy blocked a recurring payment in Acme Pay");
+      expect(email?.body).toContain("Blocked: Recurring payment");
+      expect(email?.body).toContain("Program Call policy rule");
+      expect(email?.body).toContain("resume the recurring payment");
+    });
+
+    it("names the refused wallet even after a resume moves the schedule to another", async () => {
+      await seedPolicyWallet();
+      // Resumed onto a replacement wallet before the window is read.
+      await refuseCollection(inWindow, new Date(windowStart + 20_000).toISOString());
+      await runWorker(afterWindow);
+      const emails = sentEmails();
+      expect(emails).toHaveLength(2);
+      expect(emails[0]?.subject).toBe("Fireblocks policy blocked a recurring payment in Acme Pay");
+      expect(emails[0]?.body).toContain("Wallet: Treasury");
+      expect(emails[0]?.body).toContain("/wallets/vault_1");
+    });
+
+    it("emails for an Earn operation the policy refused", async () => {
+      await seedPolicyWallet();
+      await failEarnOperation(inWindow);
+      await runWorker(afterWindow);
+      const [email] = sentEmails();
+      expect(email?.subject).toBe("Fireblocks policy blocked an Earn operation in Acme Pay");
+      expect(email?.body).toContain("Program Call policy rule");
+    });
+
+    it("emails once per flow when one wallet refuses two flows", async () => {
+      await seedPolicyWallet();
+      await refuseTransfer("ptx_refused", inWindow);
+      await refuseCollection(inWindow);
+      await runWorker(afterWindow);
+      expect(sentEmails()).toHaveLength(4);
+    });
+
+    it("names an unlabelled wallet by its provider wallet id", async () => {
+      await seedPolicyWallet(null);
+      await refuseTransfer("ptx_refused", inWindow);
+      await runWorker(afterWindow);
+      expect(sentEmails()[0]?.body).toContain("Wallet: vault_1");
+      expect(sentEmails()[0]?.body).toContain("from the wallet vault_1 in");
+    });
+
+    it("sends nothing for another failure, a devnet project, or alert emails turned off", async () => {
+      await seedPolicyWallet();
+      await refuseTransfer("ptx_failed", inWindow, { code: "TRANSACTION_FAILED" });
+      await refuseTransfer("ptx_devnet", inWindow, { projectId: SANDBOX_PROJECT });
+      await runWorker(afterWindow);
+      expect(sentEmails()).toHaveLength(0);
+
+      await asWorker(() =>
+        getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
+          JSON.stringify({ enableProductionProject: true, alertEmails: false }),
+          ORGANIZATION_ID,
+        ])
+      );
+      const later = windowStart + 60 * 60_000;
+      await refuseTransfer("ptx_refused", new Date(later + 10_000).toISOString());
+      await runWorker(new Date(later + MONEY_WINDOW_MS + 60_000));
+      expect(sentEmails()).toHaveLength(0);
+    });
+  });
+
   describe("where email is not configured (dev, stage)", () => {
     it.each([
       ["no Iterable key", { ITERABLE_API_KEY: undefined }],
@@ -903,6 +1195,30 @@ describe("admin alert emails (HOO-2299)", () => {
         dashboardOrigin: DASHBOARD,
       })
     ).toThrow();
+  });
+
+  it("tells another provider's admins to review the wallet's policy there", () => {
+    const email = adminAlertEmail({
+      kind: "custody_policy_refused",
+      audience: "admin",
+      details: {
+        organizationName: "Acme",
+        project: { id: "prj_1", name: "Treasury", environment: "production" },
+        actor: null,
+        subject: "Payroll",
+        walletId: "privy_wallet_1",
+        provider: "privy",
+        flow: "recurring_payment",
+      },
+      occurredAt: "2026-10-30T10:15:00.000Z",
+      dashboardOrigin: DASHBOARD,
+    });
+    expect(email.subject).toBe("Privy policy blocked a recurring payment in Acme");
+    expect(email.content.note).toContain(
+      "Review this wallet's policy in Privy so it lets SDP sign a recurring payment."
+    );
+    expect(email.content.note).not.toContain("Program Call");
+    expect(email.content.action?.url).toBe(`${DASHBOARD}/dashboard/prj_1/wallets/privy_wallet_1`);
   });
 
   it("renders no field it was not given", () => {

@@ -59,7 +59,7 @@ const organizationSettingsSchema = z
       .openapi({ description: "Custom rate limit overrides." }),
     alertEmails: z.boolean().optional().openapi({
       description:
-        "Whether organization admins are emailed when money moves in a mainnet project or the organization's members, API keys, custody or mainnet access change. Unset means true. Turning it off is itself emailed to the admins.",
+        "Whether organization admins are emailed when money moves in a mainnet project, a custody provider's policy blocks a mainnet payment or operation, or the organization's members, API keys, custody or mainnet access change. Unset means true. Turning it off is itself emailed to the admins.",
       example: true,
     }),
   })
