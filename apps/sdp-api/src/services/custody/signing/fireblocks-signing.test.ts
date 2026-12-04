@@ -281,6 +281,33 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     }
   );
 
+  it("records a proposal its external id finds executing as read and stopped, claiming no cancellation", async () => {
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", OTHER_VAULT));
+    // Not a status a cancellation is known to stop: the provider is executing it.
+    answerLookup("SOME_FUTURE_STATUS", {});
+    const transaction = await sponsoredTransaction("executing at lookup");
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toMatchObject({ kind: "conflict" });
+    const proposal = await onlyProposal();
+    expect(sentRequests()).toEqual([
+      CREATE,
+      READ,
+      `GET /v1/transactions/external_tx_id/${proposal.id}`,
+    ]);
+    expect(proposal.state).toMatchObject({
+      providerPhase: "executing",
+      providerTransactionId: "proposal-1",
+      providerStatus: "SOME_FUTURE_STATUS",
+      authorizationState: "refused",
+      cancelAttempt: 0,
+    });
+  });
+
   it("answers the signing timeout within the signing bound, with the proposal's cancellation already requested", async () => {
     holdUntilCancelled("PENDING_AUTHORIZATION");
     const transaction = await sponsoredTransaction("unapproved");
