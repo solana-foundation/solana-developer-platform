@@ -22,8 +22,8 @@ import type {
 } from "#/provider";
 import { isSignatureOver } from "#/solana";
 
-/** How long one provider call may take, the answer's body included. */
-const PROVIDER_CALL_TIMEOUT_MS = 10_000;
+/** How long one provider request may take, the answer's body included. */
+const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
 
 export const CUSTODY_OPERATIONS = [
   "wallet.get",
@@ -123,21 +123,10 @@ async function withVerifiedSignature<T extends SignResult | Proposal | null>(
 
 /**
  * Binds a provider's handlers to a sender. Every provider call goes through the one wrapper here:
- * admission for calls that start something, the per-call deadline, one {@link ProviderCallRecord},
- * and classification of a call that got no answer. A signature is returned only after it verifies
- * against the wallet address and transaction the caller named. A definition with a `sign` handler
- * gets a client whose `sign` is always bound.
+ * admission for calls that start something, a deadline on each request, one
+ * {@link ProviderCallRecord}, and classification of a request that got no answer. A signature is
+ * returned only after it verifies against the wallet address and transaction the caller named.
  */
-export function createCustodyClient(
-  provider: CustodyProviderDefinition & Pick<Required<CustodyProviderDefinition>, "sign">,
-  sender: Sender,
-  hooks: CustodyClientHooks
-): CustodyClient & { sign: ClientSign };
-export function createCustodyClient(
-  provider: CustodyProviderDefinition,
-  sender: Sender,
-  hooks: CustodyClientHooks
-): CustodyClient;
 export function createCustodyClient(
   provider: CustodyProviderDefinition,
   sender: Sender,
@@ -153,30 +142,32 @@ export function createCustodyClient(
     // Admission comes first and is not a provider call: a refusal is neither timed nor recorded.
     if (STARTS_AT_PROVIDER[operation]) await hooks.admit();
     const startedAt = Date.now();
-    // The deadline aborts with the error the caller is to see, so a sender that honours its
-    // signal and one that ignores it end the call the same way.
-    const deadline = new AbortController();
-    const timer = setTimeout(
-      () => deadline.abort(new ProviderCallError("no_answer", null)),
-      PROVIDER_CALL_TIMEOUT_MS
-    );
-    const signal = callerSignal
-      ? AbortSignal.any([callerSignal, deadline.signal])
-      : deadline.signal;
+    const ended = new AbortController();
+    const callSignal = callerSignal ? AbortSignal.any([callerSignal, ended.signal]) : ended.signal;
     const send: Send = async (request) => {
       // A handler that sends more than once stops sending when the call has ended.
-      signal.throwIfAborted();
+      callSignal.throwIfAborted();
+      // Each request has its own deadline, which aborts with the error the caller is to see, so a
+      // sender that honours its signal and one that ignores it end the request the same way.
+      const deadline = new AbortController();
+      const timer = setTimeout(
+        () => deadline.abort(new ProviderCallError("no_answer", null)),
+        PROVIDER_REQUEST_TIMEOUT_MS
+      );
+      const signal = AbortSignal.any([callSignal, deadline.signal]);
       try {
-        return await sender(request, signal);
+        // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
+        return await getAbortablePromise(sender(request, signal), signal);
       } catch (cause) {
         if (cause instanceof ProviderCallError) throw cause;
         throw new ProviderCallError("no_answer", null, { cause });
+      } finally {
+        clearTimeout(timer);
       }
     };
     let result: T;
     try {
-      // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
-      result = await getAbortablePromise(work(send), signal);
+      result = await getAbortablePromise(work(send), callerSignal);
     } catch (cause) {
       hooks.onCall({
         provider: provider.id,
@@ -187,7 +178,7 @@ export function createCustodyClient(
       });
       throw cause;
     } finally {
-      clearTimeout(timer);
+      ended.abort();
     }
     hooks.onCall({
       provider: provider.id,
