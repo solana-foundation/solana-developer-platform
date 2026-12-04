@@ -26,8 +26,8 @@ import { isSignatureOver } from "#/solana";
 const PROVIDER_CALL_TIMEOUT_MS = 10_000;
 
 export const CUSTODY_OPERATIONS = [
-  "get_wallet",
-  "sign",
+  "wallet.get",
+  "wallet.sign",
   "proposal.create",
   "proposal.read",
   "proposal.cancel",
@@ -39,8 +39,8 @@ export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
 /** Whether an operation starts something at the provider, and so asks for admission first. */
 const STARTS_AT_PROVIDER = {
-  get_wallet: false,
-  sign: true,
+  "wallet.get": false,
+  "wallet.sign": true,
   "proposal.create": true,
   "proposal.read": false,
   "proposal.cancel": false,
@@ -217,7 +217,7 @@ export function createCustodyClient(
   return {
     getWallet: (walletId, signal) =>
       call(
-        "get_wallet",
+        "wallet.get",
         signal,
         (send) => provider.getWallet(send, providerWalletId(walletId)),
         () => null
@@ -225,7 +225,7 @@ export function createCustodyClient(
     sign: sign
       ? (request, signal) =>
           call(
-            "sign",
+            "wallet.sign",
             signal,
             async (send) => withVerifiedSignature(await sign(send, forProvider(request)), request),
             verdictOf
