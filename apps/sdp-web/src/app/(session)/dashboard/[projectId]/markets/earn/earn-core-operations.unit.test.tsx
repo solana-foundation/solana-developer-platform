@@ -2,6 +2,7 @@
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as earnCoreData from "@/lib/earn-core-data";
 import {
   EarnCoreOperations,
   type EarnWithdrawalRecovery,
@@ -18,20 +19,9 @@ const feed = vi.hoisted(() => ({
   refresh: vi.fn(),
   loadMore: vi.fn(async () => {}),
 }));
-/** What the lookup behind a "View in Earn" link answers, and every movement it was asked for. */
-const linked = vi.hoisted(() => ({
-  operation: undefined as Operation | null | undefined,
-  lookups: [] as (string | null)[],
-}));
-vi.mock("@/lib/earn-core-data", async () => ({
+vi.mock("@/lib/earn-core-data", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/earn-core-data")>()),
   useEarnOperations: () => feed,
-  useEarnLinkedOperation: (movementId: string | null) => {
-    linked.lookups.push(movementId);
-    return movementId === null ? undefined : linked.operation;
-  },
-  mergeOperations: (
-    await vi.importActual<typeof import("@/lib/earn-core-data")>("@/lib/earn-core-data")
-  ).mergeOperations,
   isEarnOperationTerminal: (operation: Operation) =>
     ["completed", "failed", "cancelled"].includes(operation.status),
 }));
@@ -86,6 +76,12 @@ function requestOperation(
 
 const escrowedPosition = { id: "closed-position", label: "Escrowed vault" };
 
+/** What the lookup behind a "View in Earn" link answers, and every movement it was asked for. */
+const linked: { operation: Operation | null | undefined; lookups: (string | null)[] } = {
+  operation: undefined,
+  lookups: [],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   feed.operations = [];
@@ -95,9 +91,16 @@ beforeEach(() => {
   feed.isLoadingMore = false;
   linked.operation = undefined;
   linked.lookups = [];
+  vi.spyOn(earnCoreData, "useEarnLinkedOperation").mockImplementation((movementId) => {
+    linked.lookups.push(movementId);
+    return movementId === null ? undefined : linked.operation;
+  });
   window.history.replaceState(null, "", "/");
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("reports a completion when the feed wins before the detail poll", () => {
   const onChange = vi.fn();
