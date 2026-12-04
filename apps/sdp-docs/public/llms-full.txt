@@ -4417,7 +4417,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
             - **`status`** · `string` · required · always `connected`
 
-            - **`mode`** · `string` · required · one of `managed`, `byok`
+            - **`mode`** · `string` · required · always `byok`
 
           - **status: "provided"**
 
@@ -41061,7 +41061,7 @@ A connection signs only with its current credentials. If you rotate or remove th
 
 #### 1. Set up the provider
 
-SDP's account of a provider (Managed custody) has no setup step: SDP provides it to every Sandbox project whenever the deployment offers that provider. Create its wallets with `POST /v1/wallets` and `provider` set to that provider, using an API key that holds `wallets.manage`. A Managed wallet's response carries no `custodyConnectionId`; a wallet in one of your connections carries the connection's id there.
+SDP's account of a provider (Managed custody) has no setup step: SDP provides it to a Sandbox project when the deployment offers that provider and your organization is entitled to it; Production projects use connections only. Create its wallets with `POST /v1/wallets` and `provider` set to that provider, using an API key that holds `wallets.manage`. A Managed wallet's response carries no `custodyConnectionId`; a wallet in one of your connections carries the connection's id there.
 
 A self-hosted deployment's local signer works the same way, with one wallet per project: the project's first `POST /v1/wallets` with `provider` set to `local` creates a wallet at the address of the deployment's `CUSTODY_PRIVATE_KEY`, which signs for it. A second one in the same project returns `409`. Outside a self-hosted deployment, `local` is refused.
 
