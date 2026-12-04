@@ -51,7 +51,6 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -837,11 +836,13 @@ export async function activateRecurringPayment(input: {
     if (recoveringStaleActivation) {
       await admitActivation();
     }
-    const signer = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const signer = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       "recurring.activate"
     );
     if (signer.address !== input.sourceWallet.publicKey) {

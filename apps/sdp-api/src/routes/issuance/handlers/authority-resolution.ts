@@ -14,7 +14,6 @@ import { AppError, badRequest, conflict, walletNotFound } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { rethrowRpcUnavailable } from "@/lib/rpc-unavailable";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import type { TokenService } from "@/services/token.service";
 import type { Env } from "@/types/env";
@@ -398,11 +397,13 @@ async function loadResolvedAuthoritySigner(params: {
   currentAuthority: string;
   movement: IssuanceMovement;
 }): Promise<TransactionSigner> {
-  const signer = await createOrgSignerForCustodyWallet<"issuance">(
-    params.env,
-    params.auth.organizationId,
-    requireAuthProjectId(params.auth),
-    params.custodyWalletId,
+  const custody = new CustodyRuntimeTargets(getDb(params.env), params.env);
+  const signer = await custody.signer<"issuance">(
+    {
+      organizationId: params.auth.organizationId,
+      projectId: requireAuthProjectId(params.auth),
+      custodyWalletId: params.custodyWalletId,
+    },
     params.movement
   );
   if (signer.address !== params.currentAuthority) {
@@ -501,11 +502,9 @@ export async function createLegacyResolvedAuthoritySigner(params: {
     throw walletNotFound();
   }
 
-  const signer = await createOrgSignerForCustodyWallet<"issuance">(
-    env,
-    auth.organizationId,
-    projectId,
-    wallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const signer = await custody.signer<"issuance">(
+    { organizationId: auth.organizationId, projectId, custodyWalletId: wallet.id },
     movement
   );
 

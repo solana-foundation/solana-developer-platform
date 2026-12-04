@@ -1,3 +1,4 @@
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /**
  * Settling and cancelling a DvP trade.
  *
@@ -28,7 +29,6 @@ import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import { createDvpTradeRepository } from "@/db/repositories/repository-factory";
 import { badRequest, conflict, transactionFailed } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveRequestSponsorshipScope,
@@ -170,11 +170,13 @@ export async function closeDvpTrade(
 
   // Cancel only refunds each party to its own token account, so it is an exit.
   const movement = action === "settle" ? "dvp.settle" : "dvp.cancel";
-  const signer = await createOrgSignerForCustodyWallet<"dvp">(
-    env,
-    trade.organizationId,
-    trade.projectId,
-    settlement.custodyWalletId,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const signer = await custody.signer<"dvp">(
+    {
+      organizationId: trade.organizationId,
+      projectId: trade.projectId,
+      custodyWalletId: settlement.custodyWalletId,
+    },
     movement
   );
   if (signer.address !== trade.settlementAuthority) {

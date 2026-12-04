@@ -18,6 +18,7 @@ import {
 } from "@sdp/types/fireblocks";
 import { isSuccessfulPaymentTransferStatus } from "@sdp/types/payments";
 import { assertIsSignature } from "@solana/kit";
+import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { AppError, badRequest, conflict, custodyPolicyRefusalMessage } from "@/lib/errors";
@@ -29,10 +30,7 @@ import {
   transferProposalIntentSchema as intentSchema,
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
-import {
-  createOrgTransferProposalCanceller,
-  createOrgTransferProposalReader,
-} from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import type { Env } from "@/types/env";
 import {
   applyProposalEvent,
@@ -431,11 +429,13 @@ export async function pollFireblocksTransfer(
   if (!claimed) return { row: await currentRow(repo, row), polled: false };
   // Poll claiming changes scheduling only, never the authority worker's clock.
   const intent = fireblocksProposalBindingSchema.parse(claimed.binding);
-  const reader = await createOrgTransferProposalReader(
-    env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const reader = await custody.proposalReader(
+    {
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      custodyWalletId: row.custody_wallet_id,
+    },
     { ...intent, sourceAddress: row.source_address }
   );
   const result = await reader.read(row.id);
@@ -473,11 +473,13 @@ export async function cancelPendingFireblocksTransfer(
   if (row.status !== "processing") return { acknowledged: false, row };
   const proposal = await ensureTransferProposal(ledger, row);
   const intent = fireblocksProposalBindingSchema.parse(proposal.binding);
-  const canceller = await createOrgTransferProposalCanceller(
-    env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const canceller = await custody.proposalCanceller(
+    {
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      custodyWalletId: row.custody_wallet_id,
+    },
     { ...intent, sourceAddress: row.source_address }
   );
   // Setup failures surface before anything is claimed: nothing was sent, so the outcome is

@@ -15,7 +15,7 @@ import {
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { OperationProposalBinding } from "@sdp/types/operations";
 import type { OrganizationProviderAvailabilityResponse } from "@sdp/types/provider-access";
-import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
+import { SDP_RAMP_PROVIDER_MATURITY, type SdpModule } from "@sdp/types/release-channels";
 import type { Address, TransactionSigner } from "@solana/kit";
 import type { Context } from "hono";
 import type { DatabaseClient } from "@/db/client";
@@ -176,6 +176,12 @@ export interface CreatedCustodyConnectionWallet {
   purpose: CustodyWalletPurpose | null;
   status: "active";
   createdAt: string;
+}
+
+export interface CustodyWalletRef {
+  organizationId: string;
+  projectId: string;
+  custodyWalletId: string;
 }
 
 export interface CustodyOwnedWallet {
@@ -659,12 +665,11 @@ export class CustodyRuntimeTargets {
    * movement's action, and allowed to sign with this exact custody wallet.
    * Callers never authorize the wallet themselves.
    */
-  async getTransactionSignerForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: MovementId
+  async signer<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
+    movement: WaistMovement<Module>
   ): Promise<TransactionSigner> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
     const decide = await this.admitWalletRecord(target, {
@@ -715,12 +720,11 @@ export class CustodyRuntimeTargets {
    * decides admission again from live rows, as each signature does, so there is exactly one
    * admission path for both.
    */
-  async getTransferHandleForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: MovementId
+  async transferHandle<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
+    movement: WaistMovement<Module>
   ): Promise<CustodyTransferHandle> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     // Managed Fireblocks wallets keep the existing sponsored-signing path.
     if (!isProposingTarget(target)) return { kind: "signer" };
@@ -762,12 +766,11 @@ export class CustodyRuntimeTargets {
   }
 
   /** Earn-only async transaction capability; other custody providers retain their existing signer. */
-  async getTransactionHandleForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async transactionHandle(
+    wallet: CustodyWalletRef,
     movement: WaistMovement<"earn">
   ): Promise<CustodyTransactionHandle> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     if (!isProposingTarget(target)) return { kind: "signer" };
     const ids = { organizationId, projectId, custodyWalletId, movement };
@@ -819,12 +822,11 @@ export class CustodyRuntimeTargets {
    * reconciliation must keep reading it. The live Connection must still match the recorded
    * intent, checked before any credential is decrypted; credential revocation still applies.
    */
-  async getTransferProposalReaderForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalReader(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalReader> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveRetainedProposingTarget(
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the payment intent"
@@ -836,13 +838,12 @@ export class CustodyRuntimeTargets {
    * Trusted-worker recovery does not admit during construction: a refused principal or disabled
    * wallet must still be able to cancel an accepted proposal using its retained account binding.
    */
-  async getTransferProposalRecoveryForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalRecovery<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null },
-    movement: MovementId
+    movement: WaistMovement<Module>
   ): Promise<CustodyProposalRecovery> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const identity = currentDatabaseIdentity();
     if (identity?.kind !== "system" || identity.component !== "cron:reconcile-custody-proposals") {
       throw internalError("Custody proposal recovery requires the recovery worker");
@@ -923,12 +924,11 @@ export class CustodyRuntimeTargets {
    * match the recorded intent, checked before any credential is decrypted; credential revocation
    * still applies.
    */
-  async getTransferProposalCancellerForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalCanceller(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalCanceller> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveRetainedProposingTarget(
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the payment intent"
@@ -941,12 +941,11 @@ export class CustodyRuntimeTargets {
    * admission and runtime availability on purpose, and the live Connection must still match the
    * recorded binding before any credential is decrypted.
    */
-  async getSigningProposalObserverForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalObserver(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<SigningProposalObserver> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveRetainedProposingTarget(
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the signing proposal"

@@ -195,7 +195,7 @@ Use `awaiting_signature` while configured-wallet signing is pending and
 and approval policy remain custody internals. Do not add an Earn approval
 endpoint, status or second submit call to acknowledge provider-side signing.
 
-Use existing signing and sponsorship waists, `createOrgSignerForCustodyWallet`
+Use existing signing and sponsorship waists, `CustodyRuntimeTargets#signer`
 and `createSponsorshipFeePayment`, with the movement from `MOVEMENTS`. Every
 worker reconstructs the original action principal and rechecks its current
 credential, action grant, wallet binding and admission before a new effect.

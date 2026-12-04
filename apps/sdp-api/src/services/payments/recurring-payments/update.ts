@@ -74,7 +74,6 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint, parseStaticPaymentAmount } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -970,11 +969,13 @@ async function runMetadataScheduleUpdate(input: {
     }
 
     const planPda = assertValidAddress(input.claimed.plan_pda, "planPda");
-    const sourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const sourceSigner = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       "recurring.update"
     );
     if (sourceSigner.address !== input.sourceWallet.publicKey) {
@@ -1537,11 +1538,13 @@ async function runReplacementUpdate(input: {
     clampToMinimum: Boolean(planCreationSignature || authorizationSignature || oldCancelSignature),
   });
 
-  const sourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(
-    input.env,
-    input.organizationId,
-    input.projectId,
-    input.resolved.sourceWallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+  const sourceSigner = await custody.signer<"recurring_payments">(
+    {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      custodyWalletId: input.resolved.sourceWallet.id,
+    },
     "recurring.update"
   );
   if (sourceSigner.address !== input.resolved.sourceWallet.publicKey) {
@@ -1873,11 +1876,13 @@ async function runReplacementUpdate(input: {
         updatedAt: new Date().toISOString(),
       })
     );
-    const oldSourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.oldSourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const oldSourceSigner = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.oldSourceWallet.id,
+      },
       "recurring.update_cancel_old"
     );
     if (oldSourceSigner.address !== input.oldSourceWallet.publicKey) {
