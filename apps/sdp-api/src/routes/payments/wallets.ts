@@ -6,7 +6,6 @@ import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
 import { conflict, walletNotFound } from "@/lib/errors";
 import { assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createSigningService } from "@/services/custody/signing.service";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { AppContext } from "./context";
 
@@ -177,11 +176,11 @@ export async function admitPaymentWalletRuntimeExecution(
   wallet: CustodyWallet
 ): Promise<void> {
   const auth = getAuth(c);
-  await createSigningService(c.env).admitRuntimeExecution(
-    auth.organizationId,
-    requireProjectId(c),
-    wallet.id
-  );
+  await new CustodyRuntimeTargets(getDb(c.env), c.env).admitRuntimeExecution({
+    organizationId: auth.organizationId,
+    projectId: requireProjectId(c),
+    custodyWalletId: wallet.id,
+  });
 }
 
 /** Refuse a stopped payment before its row, then check live wallet state. */

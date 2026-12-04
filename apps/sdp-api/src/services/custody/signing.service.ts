@@ -1,38 +1,24 @@
 import { SigningError } from "@sdp/custody/signing";
 import { type CustodyProvider, isCustodyProvider } from "@sdp/types/custody";
-import type { MovementId, WaistMovement } from "@sdp/types/movements";
-import type { Address, TransactionSigner } from "@solana/kit";
+import type { Address } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
 import { AppError, conflict, internalError } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
-import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
-import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
-import type {
-  CustodyProposalCanceller,
-  CustodyProposalReader,
-  CustodyProposalRecovery,
-  CustodyTransferHandle,
-  TransferProposalIntent,
-} from "@/services/custody/signing/admitted-transfer-proposer";
 import {
-  CustodyRuntimeTargets,
-  type ManagedScope,
-} from "@/services/custody/signing/custody-runtime-target";
-import { createManagedSigner } from "@/services/custody/signing/provider-adapter-factory";
+  assertManagedModeAdmitted,
+  assertManagedProviderEnabled,
+  assertManagedUseAdmitted,
+  managedSignerFactory,
+} from "@/services/custody/managed-custody";
+import type { ManagedScope } from "@/services/custody/signing/custody-runtime-target";
 import type { ProviderConfigRecord } from "@/services/custody/signing/provider-config";
 import {
   createProviderWallet,
   deleteProviderWallet,
 } from "@/services/custody/signing/provider-wallet-lifecycle";
-import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import { assertCustodyProviderCanDeleteWallet } from "@/services/custody-provider-lifecycle.service";
-import {
-  assertCustodyProviderAvailable,
-  assertCustodyProviderEnabled,
-  assertCustodySetupAdmitted,
-  assertManagedCustodyUseAllowed,
-} from "@/services/provider-availability.service";
+import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 import {
   CustodyConfigStore,
   type CustodyWalletIdempotency,
@@ -42,40 +28,13 @@ import {
 import type { Env } from "@/types/env";
 
 export class SigningService {
-  private readonly runtimeTargets: CustodyRuntimeTargets;
-
   constructor(
     private configStore: Pick<
       CustodyConfigStore,
       "createWallet" | "getWallets" | "deactivateWallet" | "reactivateWallet"
     >,
     private env: Env
-  ) {
-    this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env);
-  }
-
-  private async assertManagedConfigUsable(scope: ManagedScope): Promise<void> {
-    await this.assertManagedModeAdmitted(scope);
-    await this.assertManagedProviderEnabled(scope);
-  }
-
-  private async assertManagedModeAdmitted(scope: ManagedScope): Promise<void> {
-    const { organizationId, projectId, provider } = scope;
-    assertCustodyProviderAvailable(this.env, provider, "managed");
-    await assertManagedCustodyUseAllowed(getDb(this.env), { organizationId, projectId, provider });
-  }
-
-  private async assertManagedProviderEnabled(scope: ManagedScope): Promise<void> {
-    const { organizationId, provider } = scope;
-    try {
-      await assertCustodyProviderEnabled(this.env, getDb(this.env), organizationId, provider);
-    } catch (error) {
-      if (error instanceof AppError) {
-        throw new SigningError(error.message, "INVALID_REQUEST", error);
-      }
-      throw error;
-    }
-  }
+  ) {}
 
   async createWallet(
     orgId: string,
@@ -88,9 +47,9 @@ export class SigningService {
     }
   ): Promise<ManagedCustodyWallet> {
     const scope: ManagedScope = { organizationId: orgId, projectId, provider: params.provider };
-    await this.assertManagedModeAdmitted(scope);
+    await assertManagedModeAdmitted(this.env, scope);
     await assertCustodySetupAdmitted(this.env, getDb(this.env), { ...scope, mode: "managed" });
-    await this.assertManagedProviderEnabled(scope);
+    await assertManagedProviderEnabled(this.env, scope);
 
     const parsed: ProviderConfigRecord = { provider: params.provider };
 
@@ -154,7 +113,7 @@ export class SigningService {
   ): Promise<void> {
     const scope: ManagedScope = { organizationId: orgId, projectId, provider: params.provider };
 
-    await this.assertManagedConfigUsable(scope);
+    await assertManagedUseAdmitted(this.env, scope);
     assertCustodyProviderCanDeleteWallet(scope.provider);
 
     const wallets = await this.configStore.getWallets(scope);
@@ -176,11 +135,6 @@ export class SigningService {
       await this.configStore.reactivateWallet(scope, targetWallet.id);
       throw error;
     }
-  }
-
-  private async getManagedSigner(scope: ManagedScope): Promise<WalletSignerFactory> {
-    await this.assertManagedConfigUsable(scope);
-    return createManagedSigner(this.env, scope.provider);
   }
 
   async getPublicKey(orgId: string, projectId: string, walletId: string): Promise<Address> {
@@ -206,121 +160,12 @@ export class SigningService {
     if (!isCustodyProvider(walletRow.provider)) {
       throw internalError(`Custody wallet holds an unknown provider: ${walletRow.provider}`);
     }
-    await this.getManagedSigner({ organizationId: orgId, projectId, provider: walletRow.provider });
-    return walletRow.wallet_public_key as Address;
-  }
-
-  async admitRuntimeExecution(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string
-  ): Promise<void> {
-    return this.runtimeTargets.admitRuntimeExecution({
+    await managedSignerFactory(this.env, {
       organizationId: orgId,
       projectId,
-      custodyWalletId,
+      provider: walletRow.provider,
     });
-  }
-
-  async getTransactionSignerForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: MovementId
-  ): Promise<TransactionSigner> {
-    return this.runtimeTargets.getTransactionSignerForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      movement,
-      (scope) => this.getManagedSigner(scope)
-    );
-  }
-
-  async getTransactionHandleForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: WaistMovement<"earn">
-  ): Promise<CustodyTransactionHandle> {
-    return this.runtimeTargets.getTransactionHandleForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      movement
-    );
-  }
-
-  async getTransferHandleForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: MovementId
-  ): Promise<CustodyTransferHandle> {
-    return this.runtimeTargets.getTransferHandleForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      movement
-    );
-  }
-
-  async getTransferProposalReaderForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    binding: TransferProposalIntent & { sourceAddress: string | null }
-  ): Promise<CustodyProposalReader> {
-    return this.runtimeTargets.getTransferProposalReaderForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      binding
-    );
-  }
-
-  async getTransferProposalRecoveryForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    binding: TransferProposalIntent & { sourceAddress: string | null },
-    movement: MovementId
-  ): Promise<CustodyProposalRecovery> {
-    return this.runtimeTargets.getTransferProposalRecoveryForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      binding,
-      movement
-    );
-  }
-
-  async getTransferProposalCancellerForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    binding: TransferProposalIntent & { sourceAddress: string | null }
-  ): Promise<CustodyProposalCanceller> {
-    return this.runtimeTargets.getTransferProposalCancellerForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      binding
-    );
-  }
-
-  async getSigningProposalObserverForWalletRecord(
-    orgId: string,
-    projectId: string,
-    custodyWalletId: string,
-    binding: TransferProposalIntent & { sourceAddress: string | null }
-  ): Promise<SigningProposalObserver> {
-    return this.runtimeTargets.getSigningProposalObserverForWalletRecord(
-      orgId,
-      projectId,
-      custodyWalletId,
-      binding
-    );
+    return walletRow.wallet_public_key as Address;
   }
 }
 
@@ -332,21 +177,7 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     return service;
   }
 
-  const tenantMethods = new Set([
-    "createWallet",
-    "deleteWallet",
-    "getPublicKey",
-    "admitRuntimeExecution",
-    "getTransactionSignerForWalletRecord",
-    "getTransferHandleForWalletRecord",
-    "getTransactionHandleForWalletRecord",
-    "getTransferProposalReaderForWalletRecord",
-    // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
-    "getTransferProposalRecoveryForWalletRecord",
-    "getTransferProposalCancellerForWalletRecord",
-    // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
-    "getSigningProposalObserverForWalletRecord",
-  ]);
+  const tenantMethods = new Set(["createWallet", "deleteWallet", "getPublicKey"]);
 
   return new Proxy(service, {
     get(target, property, receiver) {

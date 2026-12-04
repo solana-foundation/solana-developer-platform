@@ -10,7 +10,6 @@ import {
 } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createSigningService } from "@/services/custody/signing.service";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
@@ -69,7 +68,11 @@ export async function createPrivateChannelSigner(
   wallet: CustodyWallet,
   movement: MovementOf<"private_channels">
 ) {
-  await createSigningService(env).admitRuntimeExecution(organizationId, projectId, wallet.id);
+  await new CustodyRuntimeTargets(getDb(env), env).admitRuntimeExecution({
+    organizationId,
+    projectId,
+    custodyWalletId: wallet.id,
+  });
   try {
     return await createOrgSignerForCustodyWallet<"private_channels">(
       env,

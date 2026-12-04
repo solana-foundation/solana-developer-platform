@@ -87,7 +87,7 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import type { TransferSignedSubmissionStore } from "@/services/payments/signed-submission";
 import { loadPaymentMint, loadPaymentMintFacts } from "@/services/payments/token-amount";
@@ -2109,11 +2109,11 @@ export async function collectRecurringPayment(input: {
   let submissionStore: TransferSignedSubmissionStore | null = null;
   try {
     try {
-      await createSigningService(input.env).admitRuntimeExecution(
-        input.organizationId,
-        input.projectId,
-        input.sourceWallet.id
-      );
+      await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      });
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (input.collectionSource === "automated") {
