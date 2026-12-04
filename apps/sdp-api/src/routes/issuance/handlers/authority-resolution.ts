@@ -475,7 +475,7 @@ export async function createLegacyResolvedAuthoritySigner(params: {
   if (walletId === null) {
     throw badRequest("signingWalletId is required for the legacy issuance prepare flow");
   }
-  const custodyStore = new CustodyConfigStore(getDb(env), env);
+  const custodyStore = new CustodyConfigStore(getDb(env));
   const projectId = requireAuthProjectId(auth);
   const expectedWallet = expectedCustodyWalletId
     ? await custodyStore.findActiveWalletByIdentifier(

@@ -59,7 +59,7 @@ export function createEarnOnboardingHandlers(provider: EarnProviderId) {
         decrypt: (aad, ciphertext) => createEarnOnboardingCipher(c.env).decrypt(aad, ciphertext),
       },
       earnRuntime(c.env),
-      new CustodyConfigStore(getDb(c.env), c.env)
+      new CustodyConfigStore(getDb(c.env))
     );
   }
   async function authorizeOnboardingCustomer(c: AppContext, input: AuthorizeInput) {
