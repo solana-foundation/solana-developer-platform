@@ -9,6 +9,7 @@ import { createPostgresCustodyProposalsRepository } from "@/db/repositories/cust
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { createPostgresPaymentsRepository } from "@/db/repositories/payments.repository.postgres";
 import type { MoneyPrincipal } from "@/lib/money-principal";
+import { createTenantScope } from "@/lib/tenant-scope";
 import type {
   ProposalAccess,
   TransferProposalIntent,
@@ -100,7 +101,10 @@ export async function seedFireblocksTransfer(
   db: DatabaseExecutor,
   seed: FireblocksTransferSeed
 ): Promise<{ transfer: PaymentTransferRow; proposal: CustodyProposalRow }> {
-  const payments = createPostgresPaymentsRepository(db);
+  const payments = createPostgresPaymentsRepository(
+    db,
+    createTenantScope({ organizationId: seed.organizationId, projectId: seed.projectId })
+  );
   required(
     await payments.createTransfer({
       id: seed.id,
