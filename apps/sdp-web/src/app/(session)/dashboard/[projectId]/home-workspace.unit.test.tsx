@@ -8,6 +8,7 @@ import { type State, SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
+import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import type { HomeActivityRow } from "./home-page.data";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
@@ -240,6 +241,22 @@ describe("Overview (HomeWorkspace)", () => {
     expect(
       balance.getByRole("button", { name: "Excludes 1 token with no price feed." })
     ).toBeTruthy();
+  });
+
+  it("names an Earn receipt token in the balance list by its strategy", () => {
+    const receiptMint = "Rcpt1TokenMint11111111111111111111111111111";
+    vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(
+      new Map([[receiptMint, "Kamino USDC"]])
+    );
+    renderOverview({
+      balances: [
+        at(BALANCES, 0),
+        { token: "kUSDC", mint: receiptMint, amount: "5000000", uiAmount: "5", decimals: 6 },
+      ],
+    });
+    const balance = within(requireSection("balance"));
+    expect(balance.getByText("Kamino USDC")).toBeTruthy();
+    expect(balance.queryByText("kUSDC")).toBeNull();
   });
 
   it("counts today's payments when one moved a token with no price, never adding SOL to dollars", () => {

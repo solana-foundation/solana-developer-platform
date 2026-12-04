@@ -243,6 +243,8 @@ function BalanceSummary({
     BALANCE_ROW_COUNT
   );
   const heldTokenCount = countHeldTokens(balances);
+  // A receipt token's own symbol is whatever its mint reports; Recent activity names it from Earn.
+  const receiptTokens = useEarnReceiptTokens();
   const holdings = [
     {
       key: "wallets",
@@ -306,7 +308,11 @@ function BalanceSummary({
         // 52px rows: a 36px mark beside a 16px name over its 14px amount, 8px apart.
         <ul className="mt-8 space-y-2">
           {topBalances.map((balance) => {
-            const resolved = resolveTokenByMint(balance.mint, issuedTokensByMint, balance.token);
+            const resolved = resolveTokenByMint(
+              balance.mint,
+              issuedTokensByMint,
+              receiptTokens.get(balance.mint) ?? balance.token
+            );
             const label =
               resolved.tokenName.length > 12
                 ? shortenAddress(resolved.tokenName)
