@@ -1813,6 +1813,110 @@ describe("durable operations repository", () => {
     ).toEqual([]);
   });
 
+  it("finds the operation behind an Earn movement, a queued payout's withdrawal included, in its own project", async () => {
+    const ownerAddress = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
+    const db = getDb(env);
+    async function seedPayout(projectId: string, suffix: string) {
+      const positionId = `position_${suffix}`;
+      const requestId = `request_${suffix}`;
+      // A payout row's id is fixed by its request (migration 0119).
+      const movementId = `earn_queue_fulfillment_${requestId}`;
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment,
+           provider, kind, owner_address, vault_address, token_mint, share_mint,
+           label, activated_at, cost_basis_known)
+         VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', ?, ?, 'token',
+           'share', 'Queued strategy', sdp_iso_now(), FALSE)`,
+        [positionId, ORG, projectId, ownerAddress, `strategy_${suffix}`]
+      );
+      await db.execute(
+        `INSERT INTO earn_vault_withdrawal_requests (id, organization_id, project_id,
+           environment, provider, position_id, owner_address, vault_address,
+           token_mint, share_mint, request_address, status, shares, quoted_assets,
+           share_decimals, asset_decimals, discount_bps, maturity_timestamp,
+           deadline_timestamp, client_request_id, idempotency_fingerprint,
+           creation_signature)
+         VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'token', 'share', ?,
+           'creating', '10', '9', 6, 6, 25, 1700000060, 1700000120, ?, ?, 'signature')`,
+        [
+          requestId,
+          ORG,
+          projectId,
+          positionId,
+          ownerAddress,
+          `strategy_${suffix}`,
+          `queue_${suffix}`,
+          `key_${suffix}`,
+          `fingerprint_${suffix}`,
+        ]
+      );
+      await db.execute(
+        `INSERT INTO earn_movements (id, organization_id, project_id, environment, provider,
+           execution_model, direction, position_id, status, confirmed_at, settled_at,
+           denomination, amount_requested, amount_settled, owner_address, vault_address,
+           destination_address, provider_reference, signature, idempotency_fingerprint,
+           withdrawal_request_id)
+         VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', 'withdrawal', ?, 'finalized',
+           sdp_iso_now(), sdp_iso_now(), 'share', '10', '10', ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          movementId,
+          ORG,
+          projectId,
+          positionId,
+          ownerAddress,
+          `strategy_${suffix}`,
+          ownerAddress,
+          `queue_${suffix}`,
+          `payout_signature_${suffix}`,
+          `payout_fingerprint_${suffix}`,
+          requestId,
+        ]
+      );
+      return { positionId, requestId, movementId };
+    }
+    async function submitted(
+      requestKey: string,
+      resourceRef: { kind: "earn.movement" | "earn.withdrawal_request"; id: string }
+    ) {
+      const { record } = await repository().createOrReplay(
+        input({
+          requestKey,
+          source: { ownerAddress },
+          intent: { kind: "earn.withdraw", positionId: "position_local", amount: { kind: "all" } },
+        })
+      );
+      const claim = await repository().claimAction(scope, record.operation.id, record.operation);
+      await repository().transition(scope, claim, {
+        status: "submitted",
+        error: null,
+        nextAction: { type: "wait", reason: "settlement" },
+        resourceRef,
+      });
+      return record.operation.id;
+    }
+    const local = await seedPayout(scope.projectId, "local");
+    const sibling = await seedPayout(`prj_${ORG}_production`, "sibling");
+    const direct = await submitted("direct", { kind: "earn.movement", id: "movement_direct" });
+    await submitted("other", { kind: "earn.movement", id: "movement_other" });
+    const queued = await submitted(local.requestId, {
+      kind: "earn.withdrawal_request",
+      id: local.requestId,
+    });
+    // Names the sibling project's request, whose payout this scope must never match.
+    await submitted(sibling.requestId, {
+      kind: "earn.withdrawal_request",
+      id: sibling.requestId,
+    });
+    const behind = async (movementId: string) =>
+      (await repository().list(scope, { movementId, ownerAddress, before: null, limit: 10 })).map(
+        (row) => row.operation.id
+      );
+    expect(await behind("movement_direct")).toEqual([direct]);
+    expect(await behind(local.movementId)).toEqual([queued]);
+    expect(await behind(sibling.movementId)).toEqual([]);
+    expect(await behind("movement_unknown")).toEqual([]);
+  });
+
   it("cancelled owner-signed registration claims recovery without permitting a broadcast", async () => {
     const { record } = await repository().createOrReplay(input());
     await repository().requestCancellation(scope, record.operation.id);

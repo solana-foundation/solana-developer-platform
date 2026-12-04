@@ -1258,7 +1258,7 @@ Read. Each endpoint links to its full reference.
 | [`GET /v1/earn/positions/{positionId}`](/docs/reference/api/earn/get-earn-position) | A position `id` | One [position](#position) |
 | [`POST /v1/earn/deposit`](/docs/reference/api/earn/prepare-earn-deposit) | `strategyId`, `source.ownerAddress`, `amount` | An [operation](#operation) to sign |
 | [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind`, optional `route` | An [operation](#operation) to sign, on the best open route |
-| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind` and `operationIds` | A page of [operations](#operation) |
+| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind`, `operationIds` and `movementId` | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Nothing | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version`, `signedTransaction` | The [operation](#operation), now `queued` |
 | [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version`, optional `optionId` | The [operation](#operation), with new terms or the route you chose |
@@ -1769,6 +1769,9 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
+- `movementId` for the operation behind one Earn movement, such as an Earn
+  transaction's `moduleId`. A queued withdrawal's payout returns the withdrawal
+  that requested it.
 - `limit` and `cursor`, set to the previous page's `nextCursor`, to page
   through history.
 
@@ -38252,7 +38255,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/list-operations
 
 `GET /v1/operations`
 
-Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution.
+Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -38285,6 +38288,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`positionId`** · `string` · min length 1 · max length 1024
 
   Only this position's deposits and withdrawals.
+
+- **`movementId`** · `string` · min length 1 · max length 1024
+
+  Only the operation behind this Earn movement, such as an Earn transaction's moduleId. A queued withdrawal's payout names the withdrawal that requested it.
 
 - **`operationIds`** · `string` · min length 1 · max length 25699
 

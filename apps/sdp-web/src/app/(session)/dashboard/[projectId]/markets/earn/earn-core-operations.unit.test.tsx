@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import type { Operation } from "@sdp/types/operations";
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as earnCoreData from "@/lib/earn-core-data";
 import {
   EarnCoreOperations,
   type EarnWithdrawalRecovery,
@@ -18,7 +19,8 @@ const feed = vi.hoisted(() => ({
   refresh: vi.fn(),
   loadMore: vi.fn(async () => {}),
 }));
-vi.mock("@/lib/earn-core-data", () => ({
+vi.mock("@/lib/earn-core-data", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/earn-core-data")>()),
   useEarnOperations: () => feed,
   isEarnOperationTerminal: (operation: Operation) =>
     ["completed", "failed", "cancelled"].includes(operation.status),
@@ -74,6 +76,12 @@ function requestOperation(
 
 const escrowedPosition = { id: "closed-position", label: "Escrowed vault" };
 
+/** What the lookup behind a "View in Earn" link answers, and every movement it was asked for. */
+const linked: { operation: Operation | null | undefined; lookups: (string | null)[] } = {
+  operation: undefined,
+  lookups: [],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   feed.operations = [];
@@ -81,9 +89,18 @@ beforeEach(() => {
   feed.error = undefined;
   feed.hasMore = false;
   feed.isLoadingMore = false;
+  linked.operation = undefined;
+  linked.lookups = [];
+  vi.spyOn(earnCoreData, "useEarnLinkedOperation").mockImplementation((movementId) => {
+    linked.lookups.push(movementId);
+    return movementId === null ? undefined : linked.operation;
+  });
   window.history.replaceState(null, "", "/");
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("reports a completion when the feed wins before the detail poll", () => {
   const onChange = vi.fn();
@@ -139,6 +156,8 @@ it("scrolls the movement a View in Earn link names into view once, then lets the
   const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
   expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(1);
   expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "center" });
+  // The feed holds the row, so nothing is looked up.
+  expect(linked.lookups.every((movementId) => movementId === null)).toBe(true);
   // The URL drops the spent link while this visit keeps the row marked.
   expect(window.location.search).toBe("?tab=movements");
 
@@ -149,68 +168,57 @@ it("scrolls the movement a View in Earn link names into view once, then lets the
   expect(scrollIntoView).toHaveBeenCalledOnce();
 });
 
-it("pages back through older history until a View in Earn link's movement loads", async () => {
-  Element.prototype.scrollIntoView = vi.fn();
+it("looks up a link the feed lacks once it has read, then lists the row by date and marks it", () => {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
   window.history.replaceState(null, "", "/?tab=movements&transaction=movement-old");
-  feed.operations = [operation("recent", "completed")];
-  feed.hasMore = true;
+  feed.operations = undefined;
   const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
-  await act(async () => {});
-  expect(feed.loadMore).toHaveBeenCalledOnce();
+  expect(linked.lookups.every((movementId) => movementId === null)).toBe(true);
 
-  // The older page lands with the movement, so no further page is read.
+  // Active work can be older than the linked row, so the row goes by date, not last.
   feed.operations = [
-    operation("recent", "completed"),
-    {
-      ...operation("old", "completed"),
-      resourceRef: { kind: "earn.movement", id: "movement-old" },
-    },
+    { ...operation("recent", "completed"), createdAt: "2026-11-18T00:00:00Z" },
+    { ...operation("pending", "settling"), createdAt: "2026-09-01T00:00:00Z" },
   ];
-  await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
-  expect(feed.loadMore).toHaveBeenCalledOnce();
+  linked.operation = {
+    ...operation("old", "completed"),
+    resourceRef: { kind: "earn.movement", id: "movement-old" },
+    createdAt: "2026-10-01T00:00:00Z",
+  };
+  view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(linked.lookups.at(-1)).toBe("movement-old");
+  const rows = [...document.querySelectorAll("article")];
+  expect(rows.map((row) => row.getAttribute("aria-current"))).toEqual([null, "true", null]);
+  expect(scrollIntoView).toHaveBeenCalledOnce();
+  expect(feed.loadMore).not.toHaveBeenCalled();
+});
+
+it("marks a queued payout's withdrawal once, which the feed holds under its request", () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  window.history.replaceState(
+    null,
+    "",
+    "/?tab=movements&transaction=earn_queue_fulfillment_request"
+  );
+  const withdrawal = requestOperation("completed");
+  feed.operations = [withdrawal, operation("other", "completed")];
+  linked.operation = withdrawal;
+  render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(document.querySelectorAll("article")).toHaveLength(2);
   expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(1);
 });
 
-it("leaves a refreshed list on its newest page once the linked row has shown", async () => {
-  Element.prototype.scrollIntoView = vi.fn();
-  window.history.replaceState(null, "", "/?tab=movements&transaction=movement-old");
-  feed.operations = [operation("recent", "completed")];
-  feed.hasMore = true;
-  const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
-  await act(async () => {});
-  feed.operations = [
-    operation("recent", "completed"),
-    {
-      ...operation("old", "completed"),
-      resourceRef: { kind: "earn.movement", id: "movement-old" },
-    },
-  ];
-  await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
-  expect(feed.loadMore).toHaveBeenCalledOnce();
-
-  // A refresh drops the older row; the answered link pages no further.
-  feed.operations = [operation("recent", "completed")];
-  await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
-  expect(feed.loadMore).toHaveBeenCalledOnce();
-});
-
-it("stops paging for a link that no loaded page holds once 20 pages are read", async () => {
-  window.history.replaceState(null, "", "/?tab=movements&transaction=movement-missing");
-  feed.hasMore = true;
-  feed.operations = [operation("recent", "completed")];
-  const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
-  for (let page = 0; page < 25; page += 1) {
-    feed.operations = [...feed.operations, operation(`older-${page}`, "completed")];
-    await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
-  }
-  expect(feed.loadMore).toHaveBeenCalledTimes(20);
-});
-
-it("keeps a View in Earn link until its movement loads", () => {
+it("names nothing and keeps the link when no operation is behind its movement", () => {
   window.history.replaceState(null, "", "/?tab=movements&transaction=older-movement");
   feed.operations = [operation("recent", "completed")];
+  feed.hasMore = true;
+  linked.operation = null;
   render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(document.querySelectorAll("article")).toHaveLength(1);
+  expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(0);
   expect(window.location.search).toBe("?tab=movements&transaction=older-movement");
+  expect(feed.loadMore).not.toHaveBeenCalled();
 });
 
 it("says why a finished operation failed, and nothing for one that completed", () => {

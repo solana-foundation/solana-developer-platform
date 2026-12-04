@@ -123,6 +123,9 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
+- `movementId` for the operation behind one Earn movement, such as an Earn
+  transaction's `moduleId`. A queued withdrawal's payout returns the withdrawal
+  that requested it.
 - `limit` and `cursor`, set to the previous page's `nextCursor`, to page
   through history.
 

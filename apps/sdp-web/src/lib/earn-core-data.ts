@@ -60,7 +60,14 @@ function currentObservation(
   return observed && observed.id === id ? preferredObservation(fallback, observed) : fallback;
 }
 
-function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
+/**
+ * Operations from several reads as the feed lists them: one row per id, the strongest
+ * observation of each, newest first.
+ *
+ * @param groups - The reads' operations.
+ * @returns The merged rows.
+ */
+export function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
   const byId = new Map<string, Operation>();
   for (const group of groups) {
     for (const operation of group)
@@ -254,6 +261,34 @@ export function useEarnOperations() {
       return mutate();
     },
   };
+}
+
+/**
+ * The operation behind one Earn movement, for a "View in Earn" link whose row the feed has not
+ * loaded. It is one read per movement: never retried, revalidated or written into the feed's
+ * cache, so Needs you and the status watch see only the feed. A failed read names nothing.
+ *
+ * @param movementId - The linked movement, or null when there is nothing to look up.
+ * @returns The operation; null when none is behind the movement or the read failed; undefined
+ *   while it reads or with nothing to look up.
+ */
+export function useEarnLinkedOperation(movementId: string | null): Operation | null | undefined {
+  const { data, error } = useSWR(
+    movementId === null ? null : earnQueryKeys.linkedOperation(movementId),
+    async ([, id]: readonly [string, string]) =>
+      (await earnCoreClient.operations({ movementId: id, limit: 1 })).operations[0] ?? null,
+    {
+      // The dashboard keeps a key's data while the next key reads, which would mark the last
+      // link's row while a new one loads.
+      keepPreviousData: false,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
+  );
+  if (movementId === null) return undefined;
+  return error ? null : data;
 }
 
 /**
