@@ -46,7 +46,7 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { requestFingerprint } from "@/middleware/idempotency";
 import { runInEachClusterScope } from "@/runtime/cluster-scope-runs";
 import { AuditService } from "@/services/audit.service";
-import { SigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
@@ -1316,11 +1316,13 @@ describe("payment transfer batches", () => {
     const recipient = await seedRecipientAccount(WALLET_A);
     const recipients = [{ ...recipient, amount: "0.1" }];
     const first = await sendBatch(recipients, { key: "runtime-admission-batch-replay" });
-    const admission = vi.spyOn(SigningService.prototype, "admitRuntimeExecution").mockRejectedValue(
-      new AppError("CONFLICT", "Custody wallet is unavailable", {
-        reason: "runtime_execution_unavailable",
-      })
-    );
+    const admission = vi
+      .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
+      .mockRejectedValue(
+        new AppError("CONFLICT", "Custody wallet is unavailable", {
+          reason: "runtime_execution_unavailable",
+        })
+      );
     onTestFinished(() => admission.mockRestore());
 
     const replay = await sendBatch(recipients, { key: "runtime-admission-batch-replay" });
@@ -1578,7 +1580,7 @@ describe("payment transfer batches", () => {
       const first = await readBatch(await send("batch-external-id-before-outage", ORIGINAL));
       vi.clearAllMocks();
       const admission = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(
           new AppError("CONFLICT", "Custody wallet is unavailable", {
             reason: "runtime_execution_unavailable",

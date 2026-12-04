@@ -2,7 +2,7 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
@@ -45,11 +45,11 @@ describe("Managed custody use in a Sandbox project", () => {
 
   it("admits a Sandbox project's Managed wallet for runtime execution", async () => {
     await expect(
-      createSigningService(env).admitRuntimeExecution(
-        ORGANIZATION_ID,
-        PROJECT_IDS.sandbox,
-        WALLET_RECORD_ID
-      )
+      new CustodyRuntimeTargets(getDb(env), env).admitRuntimeExecution({
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_IDS.sandbox,
+        custodyWalletId: WALLET_RECORD_ID,
+      })
     ).resolves.toBeUndefined();
   });
 

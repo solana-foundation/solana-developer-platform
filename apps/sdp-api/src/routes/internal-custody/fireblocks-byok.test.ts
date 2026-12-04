@@ -611,23 +611,19 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const managedAdapter = vi.fn();
       const signer = await resolver.getTransactionSignerForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
         wallet.id,
-        "payments.transfer",
-        managedAdapter
+        "payments.transfer"
       );
       expect(signer.address).toBe(ADDRESS);
-      expect(managedAdapter).not.toHaveBeenCalled();
       await expect(
         resolver.getTransactionSignerForWalletRecord(
           ORGANIZATION_ID,
           `${PROJECT_ID}_production`,
           wallet.id,
-          "payments.transfer",
-          managedAdapter
+          "payments.transfer"
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
       expect(fetch).not.toHaveBeenCalled();
