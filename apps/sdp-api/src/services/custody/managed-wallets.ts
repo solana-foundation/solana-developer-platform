@@ -1,7 +1,7 @@
 import type { CreateWalletRequest } from "@sdp/custody/provider";
 import { hasCustodyDefinition } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
-import { createWallet, type WalletCreateTarget } from "@sdp/custody/wallets";
+import { type CreatedWallet, createWallet } from "@sdp/custody/wallets";
 import { CUSTODY_PROVIDER_CATALOG_BY_ID, type CustodyProvider } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
@@ -10,9 +10,11 @@ import {
   assertManagedModeAdmitted,
   assertManagedProviderEnabled,
 } from "@/services/custody/managed-custody";
-import { walletCreateHooks } from "@/services/custody/signing/admitted-signer";
+import {
+  createWalletWithCredential,
+  walletCreateHooks,
+} from "@/services/custody/signing/admitted-signer";
 import type { ManagedScope } from "@/services/custody/signing/custody-runtime-target";
-import { createCustodySender } from "@/services/custody/signing/custody-sender";
 import { managedSenderCredential } from "@/services/custody/signing/provider-config";
 import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 import {
@@ -63,10 +65,8 @@ export async function createManagedWallet(
     displayName: `sdp-${organizationId}`,
     label: params.label === undefined ? null : params.label,
   };
-  const target = managedWalletTarget(env, provider);
-  const { walletId, address } = await withProvisioningError(provider, async () =>
-    createWallet(await target(), request, walletCreateHooks("managed"))
-  );
+  const create = managedWalletCreate(env, provider);
+  const { walletId, address } = await withProvisioningError(provider, () => create(request));
 
   try {
     return await new CustodyConfigStore(getDb(env)).createWallet(scope, {
@@ -100,18 +100,15 @@ export async function createManagedWallet(
 
 // The deployment credential is read here, before the provider is reached, so a missing one is
 // refused as it is; the returned step reaches the provider inside the provisioning error.
-function managedWalletTarget(
+function managedWalletCreate(
   env: Env,
   provider: CustodyProvider
-): () => Promise<WalletCreateTarget> {
+): (request: CreateWalletRequest) => Promise<CreatedWallet> {
   if (hasCustodyDefinition(provider)) {
     const credential = managedSenderCredential(env, provider);
-    return async () => ({
-      provider: credential.provider,
-      sender: await createCustodySender(credential),
-    });
+    return (request) => createWalletWithCredential(credential, request, "managed");
   }
-  return async () => ({ provider, env });
+  return (request) => createWallet({ provider, env }, request, walletCreateHooks("managed"));
 }
 
 async function withProvisioningError<T>(

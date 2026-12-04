@@ -5,7 +5,6 @@ import {
   type ProvisionPrivyResult,
 } from "@sdp/custody/providers/privy/provisioning";
 import { SigningError } from "@sdp/custody/signing";
-import { createWallet } from "@sdp/custody/wallets";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { ByokCustodyProvider, ProviderPolicyCheck } from "@sdp/types/custody";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -41,8 +40,7 @@ import {
   type PrivyCredentialAuthentication,
 } from "@/services/custody/privy-credential";
 import { getFireblocksVault } from "@/services/custody/provisioning";
-import { walletCreateHooks } from "@/services/custody/signing/admitted-signer";
-import { createCustodySender } from "@/services/custody/signing/custody-sender";
+import { createWalletWithCredential } from "@/services/custody/signing/admitted-signer";
 import {
   admitByokCustodySetup,
   type CustodySetupAdmission,
@@ -872,14 +870,11 @@ async function executeCompletionMode(
   }
 
   try {
-    const wallet = await createWallet(
+    const wallet = await createWalletWithCredential(
       {
         provider: "privy",
-        sender: await createCustodySender({
-          provider: "privy",
-          appId: credential.appId,
-          appSecret: credential.appSecret,
-        }),
+        appId: credential.appId,
+        appSecret: credential.appSecret,
       },
       {
         organizationId: context.organizationId,
@@ -889,7 +884,7 @@ async function executeCompletionMode(
         displayName: `sdp-${context.projectId}`,
         label: null,
       },
-      walletCreateHooks("byok")
+      "byok"
     );
     return { kind: "success", wallet };
   } catch (error) {
