@@ -229,7 +229,7 @@ type Standing =
   /** Open, and a cancellation request may still stop it. */
   | { at: "pending"; providerId: string; providerStatus: string }
   /** Open, past the point a cancellation request is known to stop it: reconciliation follows it. */
-  | { at: "executing"; providerId: string; providerStatus: string }
+  | { at: "executing"; proposal: Extract<Proposal, { phase: "executing" }> }
   | { at: "decided"; proposal: Decided }
   /** The provider answered that it holds none. */
   | { at: "absent" }
@@ -261,12 +261,13 @@ async function standingOf(
 function standingFrom(proposal: Proposal): Standing {
   switch (proposal.phase) {
     case "pending":
-    case "executing":
       return {
-        at: proposal.phase,
+        at: "pending",
         providerId: proposal.providerId,
         providerStatus: proposal.providerStatus,
       };
+    case "executing":
+      return { at: "executing", proposal };
     case "signed":
     case "failed":
     case "cancelled":
@@ -318,9 +319,11 @@ async function withdraw(
         break;
       }
       case "executing":
-        // Never cancelled from here: it stays open, and reconciliation follows it.
+        // Never cancelled from here. Recorded as read, so reconciliation follows it from there and
+        // a signature it later reports is withheld.
         outcome = "executing";
-        await settleUnsentWithdrawal(tracking, externalId);
+        await tracking?.stop(externalId);
+        await tracking?.observe(externalId, standing.proposal);
         break;
       case "decided":
         outcome = "decided";
