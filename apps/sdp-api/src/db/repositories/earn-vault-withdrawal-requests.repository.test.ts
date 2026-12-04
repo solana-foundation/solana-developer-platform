@@ -183,7 +183,7 @@ describe("Earn queued withdrawal repository", () => {
       ).rejects.toThrow(/foreign key/i);
     });
 
-    it("scopes discovery builds to a config or connection even for system writers", async () => {
+    it("scopes discovery builds to the wallet's organization, project and environment even for system writers", async () => {
       const db = getDb(env);
       const strategy = await createPostgresEarnRepository(db).upsertStrategy({
         provider: "veda",
@@ -275,6 +275,41 @@ describe("Earn queued withdrawal repository", () => {
           )
         )
       ).toBe(1);
+      await expect(
+        runWithSystemDatabaseIdentity("test:queued-source-binding", () =>
+          db.execute(
+            "UPDATE earn_wallet_withdrawal_request_transactions SET environment = 'production' WHERE id = ?",
+            [built.id]
+          )
+        )
+      ).rejects.toThrow(/custody source/i);
+    });
+
+    it("re-checks a build's custody source only when a column it binds changes", async () => {
+      const db = getDb(env);
+      const built = await queuedBuild({
+        positionId: POSITION,
+        custodyWalletId: WALLET,
+        ownerAddress: OWNER,
+      });
+      // The wallet no longer matches the build, so any re-check would refuse it.
+      await db.execute("UPDATE custody_wallets SET public_key = ? WHERE id = ?", [
+        OWNER_ADDRESS,
+        WALLET,
+      ]);
+
+      expect(
+        await db.execute(
+          "UPDATE earn_wallet_withdrawal_request_transactions SET updated_at = sdp_iso_now() WHERE id = ?",
+          [built.id]
+        )
+      ).toBe(1);
+      await expect(
+        db.execute(
+          "UPDATE earn_wallet_withdrawal_request_transactions SET owner_address = owner_address WHERE id = ?",
+          [built.id]
+        )
+      ).rejects.toThrow(/custody source/i);
     });
 
     it("retains row locks, update counts and irreversible execution guards", async () => {

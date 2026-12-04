@@ -36,7 +36,6 @@ const ORG_OTHER = "org_earn_mv_other";
 const USER = "usr_earn_mv";
 const PROJECT = "prj_earn_mv";
 const WALLET = "cw_earn_mv";
-const CONFIG = "cc_earn_mv";
 const TOKEN_MINT = "TokenMint1111111111111111111111111111111111";
 const SHARE_MINT = "ShareMint1111111111111111111111111111111111";
 // Exposure spans organizations, so this vault must be unique to the suite.
@@ -90,7 +89,6 @@ describe("Unified earn movement ledger (postgres)", () => {
         .run();
     }
     await db.prepare("DELETE FROM custody_wallets WHERE id = ?").bind(WALLET).run();
-    await db.prepare("DELETE FROM custody_configs WHERE id = ?").bind(CONFIG).run();
     await db.prepare("DELETE FROM projects WHERE id = ?").bind(PROJECT).run();
     await db.prepare("DELETE FROM organizations WHERE id IN (?, ?)").bind(ORG, ORG_OTHER).run();
     await db.prepare("DELETE FROM users WHERE id = ?").bind(USER).run();
@@ -126,7 +124,6 @@ describe("Unified earn movement ledger (postgres)", () => {
       organizationId: ORG,
       projectId: PROJECT,
       provider: "local",
-      custodyConfigId: CONFIG,
       id: WALLET,
       publicKey: WALLET_PUBKEY,
     });
@@ -1097,7 +1094,6 @@ describe("Unified earn movement ledger (postgres)", () => {
         .bind(ORG_OTHER)
         .run();
       await db.prepare("DELETE FROM custody_wallets WHERE id = 'cw_earn_mv_other'").run();
-      await db.prepare("DELETE FROM custody_configs WHERE id = 'cc_earn_mv_other'").run();
       await db.prepare("DELETE FROM projects WHERE id = 'prj_earn_mv_other'").run();
     });
 

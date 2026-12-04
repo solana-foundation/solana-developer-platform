@@ -8,6 +8,7 @@ import {
   sendTransaction,
 } from "@sdp/rpc/solana";
 import { API_KEY_GRANTABLE_ACTIONS } from "@sdp/types/actions";
+import type { CustodyProvider } from "@sdp/types/custody";
 import {
   type Address,
   appendTransactionMessageInstructions,
@@ -44,7 +45,6 @@ const {
   TEST_PROJECT_API_KEY,
   TEST_PROJECT_CACHED_KEY,
   TEST_USER,
-  unauditedConfigRecorder,
 } = apiTestSupport;
 
 const PRIVY_CONFIGURED = !!env.PRIVY_APP_ID && !!env.PRIVY_APP_SECRET;
@@ -387,21 +387,50 @@ interface IntegrationCustodyWalletRow {
 }
 
 /**
- * The active wallets of one custody config, oldest first.
- * @param configId - The custody config whose wallets are listed.
- * @returns The config's active wallet rows.
+ * The test project's active Managed wallets for one provider, oldest first, read by each
+ * wallet's own scope.
+ * @param provider - The Managed provider whose wallets are listed.
+ * @returns The active wallet rows.
  */
-async function listActiveConfigWallets(configId: string): Promise<IntegrationCustodyWalletRow[]> {
+async function listActiveManagedWallets(
+  provider: CustodyProvider
+): Promise<IntegrationCustodyWalletRow[]> {
   const { results } = await getDb(env)
     .prepare(
       `SELECT id, wallet_id, public_key
        FROM custody_wallets
-       WHERE custody_config_id = ? AND status = 'active'
+       WHERE organization_id = ? AND project_id = ? AND provider = ?
+         AND custody_connection_id IS NULL AND status = 'active'
        ORDER BY created_at ASC, id ASC`
     )
-    .bind(configId)
+    .bind(TEST_ORG.id, TEST_PROJECT.id, provider)
     .all<IntegrationCustodyWalletRow>();
   return results;
+}
+
+/**
+ * Create one of the test project's Managed wallets, as POST /v1/wallets does.
+ * @param provider - The Managed provider that holds the wallet.
+ * @param label - The wallet's label.
+ * @returns The created wallet.
+ */
+function createManagedWallet(
+  provider: CustodyProvider,
+  label: string
+): Promise<ApiTestCustodyWallet> {
+  return runInClusterScope(
+    { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
+    () =>
+      createSigningService(env).createWallet(TEST_ORG.id, TEST_PROJECT.id, {
+        provider,
+        label,
+        purpose: "transfer",
+      })
+  );
+}
+
+function walletRow(wallet: ApiTestCustodyWallet): IntegrationCustodyWalletRow {
+  return { id: wallet.id, wallet_id: wallet.walletId, public_key: wallet.publicKey };
 }
 
 /**
@@ -425,28 +454,11 @@ async function fundIntegrationCustodyWallet(
  * @returns The chosen wallet's record ID and address.
  */
 async function ensurePrivyCustodyWallet(): Promise<IntegrationCustodyWallet> {
-  const signingService = createSigningService(env);
-  const existing = await signingService.getConfigurationByProvider(
-    TEST_ORG.id,
-    TEST_PROJECT.id,
-    "privy"
-  );
-  const configId = existing
-    ? existing.id
-    : (
-        await runInClusterScope(
-          { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
-          () =>
-            signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {
-              provider: "privy",
-              label: "Integration Root Wallet",
-              purpose: "transfer",
-              recordProviderConnected: unauditedConfigRecorder(getDb(env)),
-            })
-        )
-      ).custodyConfigId;
-
-  const walletRows = await listActiveConfigWallets(configId);
+  const recorded = await listActiveManagedWallets("privy");
+  const walletRows =
+    recorded.length > 0
+      ? recorded
+      : [walletRow(await createManagedWallet("privy", "Integration Root Wallet"))];
   const [oldestWallet] = walletRows;
   if (!oldestWallet) {
     throw new Error("Integration precondition failed: Privy signer has no active wallets.");
@@ -473,37 +485,15 @@ async function ensureLocalCustodyWallet(): Promise<IntegrationCustodyWallet> {
   }
   const keyAddress = (await createKeyPairSignerFromBytes(getBase58Codec().encode(localKey)))
     .address;
-  const signingService = createSigningService(env);
-  const existing = await signingService.getConfigurationByProvider(
-    TEST_ORG.id,
-    TEST_PROJECT.id,
-    "local"
+  const recorded = (await listActiveManagedWallets("local")).find(
+    (wallet) => wallet.wallet_id === keyAddress
   );
-  const recorded =
-    existing === null
-      ? undefined
-      : (await listActiveConfigWallets(existing.id)).find(
-          (wallet) => wallet.wallet_id === keyAddress
-        );
   if (recorded) {
     return fundIntegrationCustodyWallet(recorded);
   }
-
-  const created = await runInClusterScope(
-    { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
-    () =>
-      signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {
-        provider: "local",
-        label: "Integration Local Root Wallet",
-        purpose: "transfer",
-        recordProviderConnected: unauditedConfigRecorder(getDb(env)),
-      })
+  return fundIntegrationCustodyWallet(
+    walletRow(await createManagedWallet("local", "Integration Local Root Wallet"))
   );
-  return fundIntegrationCustodyWallet({
-    id: created.id,
-    wallet_id: created.walletId,
-    public_key: created.publicKey,
-  });
 }
 
 /**
@@ -786,17 +776,7 @@ export async function createFundedPrivyWallet(input: {
   label: string;
   fundLamports?: number;
 }): Promise<ApiTestCustodyWallet> {
-  const signingService = createSigningService(env);
-  const wallet = await runInClusterScope(
-    { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
-    () =>
-      signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {
-        provider: "privy",
-        label: input.label,
-        purpose: "transfer",
-        recordProviderConnected: unauditedConfigRecorder(getDb(env)),
-      })
-  );
+  const wallet = await createManagedWallet("privy", input.label);
 
   if (input.fundLamports && input.fundLamports > 0) {
     await fundAddressToLamports(wallet.publicKey, input.fundLamports);
@@ -823,24 +803,17 @@ async function createFundedLocalWallet(input: {
   fundLamports?: number;
 }): Promise<ApiTestCustodyWallet> {
   const { address: publicKey } = await ensureIntegrationCustodyWallet();
-  const signingService = createSigningService(env);
-  const config = await signingService.getConfigurationByProvider(
-    TEST_ORG.id,
-    TEST_PROJECT.id,
-    "local"
-  );
-  if (!config) {
-    throw new Error("Integration precondition failed: local signer configuration not found.");
-  }
-
-  const configStore = new CustodyConfigStore(getDb(env), env);
+  const configStore = new CustodyConfigStore(getDb(env));
   // Local custody has one signing key; access tests still need distinct wallet IDs.
-  const wallet = await configStore.createWallet(config.id, {
-    walletId: `local_${crypto.randomUUID()}`,
-    publicKey,
-    label: input.label,
-    purpose: "transfer",
-  });
+  const wallet = await configStore.createWallet(
+    { organizationId: TEST_ORG.id, projectId: TEST_PROJECT.id, provider: "local" },
+    {
+      walletId: `local_${crypto.randomUUID()}`,
+      publicKey,
+      label: input.label,
+      purpose: "transfer",
+    }
+  );
 
   if (input.fundLamports && input.fundLamports > 0) {
     await fundAddressToLamports(wallet.publicKey, input.fundLamports);

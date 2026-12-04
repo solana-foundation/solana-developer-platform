@@ -231,7 +231,7 @@ describe("buildApiReference", () => {
     ).toThrow("PATCH /v1/projects/{projectId} takes projects.manage, which no API key can hold");
   });
 
-  it("titles a response's variants, nested ones too, and keeps the fields each requires", () => {
+  it("titles a response's variants, nested ones too", () => {
     const operations = buildApiReference(
       createPublicOpenApiDocument({ releaseChannel: "experimental" })
     ).families.flatMap((family) => family.operations);
@@ -257,20 +257,57 @@ describe("buildApiReference", () => {
       "available: true",
       "available: false",
     ]);
-    const wallet = responseField("createWallet", "201", "data", "wallet");
-    expect(wallet.variants.map((variant) => [variant.title, variant.schema.constraints])).toEqual([
+  });
+
+  it("keeps the fields each response variant requires and excludes", () => {
+    const reference = buildApiReference(
+      documentWith({
+        operationId: "getHealth",
+        summary: "Health",
+        responses: {
+          "200": {
+            description: "OK",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: { owner: { type: "string" }, connection: { type: "string" } },
+                  oneOf: [
+                    {
+                      description: "Owned directly.",
+                      required: ["owner"],
+                      not: { required: ["connection"] },
+                    },
+                    {
+                      description: "Owned by a connection.",
+                      required: ["connection"],
+                      not: { required: ["owner"] },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      })
+    );
+    const body = reference.families[0]?.operations[0]?.responses[0]?.body;
+    if (body?.kind !== "json") throw new Error("getHealth has no JSON body");
+    expect(
+      body.schema.variants.map((variant) => [variant.title, variant.schema.constraints])
+    ).toEqual([
       [
-        "Owned by a Managed config.",
+        "Owned directly.",
         [
-          { kind: "includes", value: ["custodyConfigId"] },
-          { kind: "excludes", value: ["custodyConnectionId"] },
+          { kind: "includes", value: ["owner"] },
+          { kind: "excludes", value: ["connection"] },
         ],
       ],
       [
-        "Owned by a Custody Connection.",
+        "Owned by a connection.",
         [
-          { kind: "includes", value: ["custodyConnectionId"] },
-          { kind: "excludes", value: ["custodyConfigId"] },
+          { kind: "includes", value: ["connection"] },
+          { kind: "excludes", value: ["owner"] },
         ],
       ],
     ]);

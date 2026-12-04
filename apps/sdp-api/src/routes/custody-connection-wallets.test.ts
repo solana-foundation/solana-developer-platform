@@ -11,7 +11,6 @@ import { getLogger } from "@/runtime/logger";
 import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedManagedCustodyConfig } from "@/test/helpers/custody";
 import {
   insertTestStoredProviderCredential,
   seedTestFireblocksConnection,
@@ -110,11 +109,6 @@ async function seedFixture(): Promise<void> {
         ALL_API_KEY_GRANTS,
       ]
     );
-    await seedManagedCustodyConfig(tx, {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "para",
-    });
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
@@ -434,7 +428,7 @@ describe("Connection-owned wallet control plane", () => {
     expect(await walletCount()).toBe(before);
   });
 
-  it("creates a provider-only wallet under the Managed config it makes, never under the Connection", async () => {
+  it("creates a Managed wallet in the project's own scope, never under the Connection", async () => {
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "managed_wallet",
       address: CREATED_PUBLIC_KEY,
@@ -452,7 +446,6 @@ describe("Connection-owned wallet control plane", () => {
       data: {
         wallet: {
           id: expect.any(String),
-          custodyConfigId: expect.any(String),
           isRuntimeExecutionAllowed: true,
           walletId: "privy_managed_wallet",
           publicKey: CREATED_PUBLIC_KEY,
@@ -464,12 +457,21 @@ describe("Connection-owned wallet control plane", () => {
       },
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
-    const configId = required(custodyWalletResponse.parse(json).data.wallet.custodyConfigId);
     expect(
-      await getDb(env).queryOne("SELECT provider, status FROM custody_configs WHERE id = ?", [
-        configId,
-      ])
-    ).toEqual({ provider: "privy", status: "active" });
+      await getDb(env).queryOne(
+        `SELECT custody_config_id, custody_connection_id, organization_id, project_id, provider,
+                environment
+           FROM custody_wallets WHERE id = ?`,
+        [custodyWalletResponse.parse(json).data.wallet.id]
+      )
+    ).toEqual({
+      custody_config_id: null,
+      custody_connection_id: null,
+      organization_id: ORGANIZATION_ID,
+      project_id: PROJECT_ID,
+      provider: "privy",
+      environment: "sandbox",
+    });
     // The deployment's Managed account, never the Connection's credential.
     expect(provisionPrivyWalletMock).toHaveBeenCalledExactlyOnceWith(env, {});
     expect(
