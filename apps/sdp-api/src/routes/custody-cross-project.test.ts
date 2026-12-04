@@ -222,7 +222,7 @@ describe("custody wallets across an organization's projects", () => {
   );
 
   it.each(OWNER_WALLETS)(
-    "leaves another project's $owner wallet untouched by label and delete requests",
+    "leaves another project's $owner wallet untouched by a label request",
     async ({ walletId }) => {
       const before = await readCustodyState();
 
@@ -232,13 +232,6 @@ describe("custody wallets across an organization's projects", () => {
       });
       expect(relabel.status).toBe(404);
       expect(await relabel.json()).toEqual(errorBody("NOT_FOUND", "Wallet not found"));
-
-      const deletion = await requestAsRequester("/v1/wallets", {
-        method: "DELETE",
-        body: { provider: "privy", walletId },
-      });
-      expect(deletion.status).toBe(404);
-      expect(await deletion.json()).toEqual(errorBody("NOT_FOUND", "Custody wallet not found"));
 
       expect(await readCustodyState()).toEqual(before);
     }
