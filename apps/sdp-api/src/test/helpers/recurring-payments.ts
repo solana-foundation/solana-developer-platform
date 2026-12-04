@@ -458,7 +458,6 @@ export async function seedRecurringDatabaseTenant(options: {
   userId: string;
   userEmail: string;
   projectId: string;
-  custodyConfigId: string;
   custodyWalletId: string;
   providerWalletId: string;
   publicKey: string;
@@ -486,7 +485,6 @@ export async function seedRecurringDatabaseTenant(options: {
     organizationId: options.organizationId,
     projectId: options.projectId,
     provider: "local",
-    custodyConfigId: options.custodyConfigId,
     id: options.custodyWalletId,
     walletId: options.providerWalletId,
     publicKey: options.publicKey,

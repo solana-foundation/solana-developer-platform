@@ -1,17 +1,14 @@
 import {
   CUSTODY_CONNECTION_LIFECYCLES,
   CUSTODY_PROVIDERS,
-  type CustodyConfigStatus,
   type CustodyConnectionLifecycle,
-  type CustodyProvider,
 } from "@sdp/types/custody";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
-import { seedManagedCustodyConfig } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   insertTestCustodyConnection,
@@ -20,7 +17,6 @@ import {
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
-import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
@@ -30,9 +26,6 @@ const ORGANIZATION_ID = "org_custody_setup_status";
 const PROJECT_ID = "prj_custody_setup_status";
 const USER_ID = "usr_custody_setup_status";
 const CREDENTIAL_ID = "pcred_setup_status_privy";
-const OTHER_ORGANIZATION_ID = "org_setup_status_other";
-const OTHER_ORGANIZATION_PROJECT_ID = "prj_setup_status_other_sandbox";
-const OWN_SCOPE = { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID };
 
 // Strict below the envelope: a key the route adds, such as a connection id, fails the parse.
 const setupStatusSchema = z.object({
@@ -40,8 +33,7 @@ const setupStatusSchema = z.object({
     providers: z.array(
       z.strictObject({
         provider: z.enum(CUSTODY_PROVIDERS),
-        hasLegacyConfig: z.boolean(),
-        effectiveTargetType: z.string(),
+        managedProvided: z.boolean(),
         connectionCounts: z.record(z.string(), z.number()),
       })
     ),
@@ -57,14 +49,6 @@ app.onError((error) => {
     return Response.json(error.toResponse(), { status: error.statusCode });
   throw error;
 });
-
-async function seedConfig(
-  provider: CustodyProvider,
-  status: CustodyConfigStatus,
-  scope: { organizationId: string; projectId: string }
-): Promise<void> {
-  await seedManagedCustodyConfig(getDb(env), { ...scope, provider, status });
-}
 
 async function seedCredential(): Promise<void> {
   await insertTestStoredProviderCredential(getDb(env), {
@@ -120,22 +104,6 @@ async function seedActiveConnection(projectId: string, key: string): Promise<voi
   );
 }
 
-async function seedOtherOrganization(): Promise<void> {
-  await getDb(env)
-    .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
-    .bind(OTHER_ORGANIZATION_ID, "Other", "setup-status-other", "enterprise", "active")
-    .run();
-  await seedDefaultProjects(getDb(env), {
-    organizationId: OTHER_ORGANIZATION_ID,
-    createdBy: USER_ID,
-    members: [],
-    ids: {
-      sandbox: OTHER_ORGANIZATION_PROJECT_ID,
-      production: "prj_setup_status_other_production",
-    },
-  });
-}
-
 async function fetchSetupStatus() {
   const response = await app.request(
     "/internal/dashboard/custody/providers",
@@ -174,105 +142,62 @@ describe("internal custody providers", () => {
     await clearKVStores(env);
   });
 
-  it("reports every custody provider, uninstalled, when the project has no rows", async () => {
+  it("reports no custody provider as provided while the deployment holds no Managed credentials", async () => {
     const status = await fetchSetupStatus();
 
     expect(status.providers).toEqual(
       CUSTODY_PROVIDERS.map((provider) => ({
         provider,
-        hasLegacyConfig: false,
-        effectiveTargetType: "none",
+        managedProvided: false,
         connectionCounts: connectionCounts({}),
       }))
     );
   });
 
-  it("reports each provider with an active config as a config-backed target", async () => {
-    await seedConfig("privy", "active", OWN_SCOPE);
-    await seedConfig("para", "active", OWN_SCOPE);
+  it("reports a provider as provided once the deployment holds its Managed credentials", async () => {
+    const original = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
+    env.PRIVY_APP_ID = "setup-status-privy-app";
+    env.PRIVY_APP_SECRET = "setup-status-privy-secret";
+    onTestFinished(() => {
+      env.PRIVY_APP_ID = original.appId;
+      env.PRIVY_APP_SECRET = original.appSecret;
+    });
 
     const status = await fetchSetupStatus();
-    for (const provider of ["privy", "para"]) {
-      expect(status.providers.find((entry) => entry.provider === provider)).toEqual({
-        provider,
-        hasLegacyConfig: true,
-        effectiveTargetType: "config",
-        connectionCounts: connectionCounts({}),
-      });
-    }
-  });
 
-  it("ignores an inactive config", async () => {
-    await seedConfig("privy", "inactive", OWN_SCOPE);
-
-    expect(await privyStatus()).toEqual({
-      provider: "privy",
-      hasLegacyConfig: false,
-      effectiveTargetType: "none",
-      connectionCounts: connectionCounts({}),
-    });
+    expect(
+      status.providers.flatMap((entry) => (entry.managedProvided ? [entry.provider] : []))
+    ).toEqual(["privy"]);
   });
 
   it("counts connections by lifecycle without listing them", async () => {
     await seedCredential();
     await seedUnfinishedConnection("ccon_setup_status_pending", "pending");
     await seedUnfinishedConnection("ccon_setup_status_failed", "failed");
-
-    // A pending connection is not yet a signing target.
-    expect(await privyStatus()).toEqual({
-      provider: "privy",
-      hasLegacyConfig: false,
-      effectiveTargetType: "none",
-      connectionCounts: connectionCounts({ pending: 1, failed: 1 }),
-    });
-  });
-
-  it("keeps reporting the config while signing still resolves through it", async () => {
-    await seedConfig("privy", "active", OWN_SCOPE);
-    await seedActiveConnection(PROJECT_ID, "both");
-
-    // Signing never resolves through a connection today, so calling one the
-    // effective target would report a migration that has not happened.
-    expect(await privyStatus()).toEqual({
-      provider: "privy",
-      hasLegacyConfig: true,
-      effectiveTargetType: "config",
-      connectionCounts: connectionCounts({ active: 1 }),
-    });
-  });
-
-  it("does not call a connection the signing target while nothing signs through it", async () => {
-    await seedActiveConnection(PROJECT_ID, "only");
+    await seedActiveConnection(PROJECT_ID, "own");
 
     expect(await privyStatus()).toEqual({
       provider: "privy",
-      hasLegacyConfig: false,
-      effectiveTargetType: "none",
-      connectionCounts: connectionCounts({ active: 1 }),
+      managedProvided: false,
+      connectionCounts: connectionCounts({ pending: 1, failed: 1, active: 1 }),
     });
   });
 
-  it("reports nothing from another project or another organization", async () => {
-    await seedOtherOrganization();
-    await seedConfig("privy", "active", {
-      organizationId: OTHER_ORGANIZATION_ID,
-      projectId: OTHER_ORGANIZATION_PROJECT_ID,
-    });
+  it("counts no connection from another project", async () => {
     await seedActiveConnection(`${PROJECT_ID}_production`, "other_project");
 
     expect(await privyStatus()).toEqual({
       provider: "privy",
-      hasLegacyConfig: false,
-      effectiveTargetType: "none",
+      managedProvided: false,
       connectionCounts: connectionCounts({}),
     });
   });
 
   it("creates nothing while reading", async () => {
     const countRows = async () =>
-      getDb(env).queryOne<{ configs: number; credentials: number; connections: number }>(
+      getDb(env).queryOne<{ wallets: number; credentials: number; connections: number }>(
         `SELECT
-           (SELECT COUNT(*)::int FROM custody_configs WHERE organization_id = ?) AS configs,
+           (SELECT COUNT(*)::int FROM custody_wallets WHERE organization_id = ?) AS wallets,
            (SELECT COUNT(*)::int FROM provider_credentials WHERE organization_id = ?) AS credentials,
            (SELECT COUNT(*)::int FROM custody_connections WHERE organization_id = ?) AS connections`,
         [ORGANIZATION_ID, ORGANIZATION_ID, ORGANIZATION_ID]
@@ -281,6 +206,6 @@ describe("internal custody providers", () => {
     await fetchSetupStatus();
     await fetchSetupStatus();
 
-    expect(await countRows()).toEqual({ configs: 0, credentials: 0, connections: 0 });
+    expect(await countRows()).toEqual({ wallets: 0, credentials: 0, connections: 0 });
   });
 });

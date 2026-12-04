@@ -22,7 +22,6 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
 const ORGANIZATION_ID = "org_custody_config_connection_compat";
 const PROJECT_ID = "prj_custody_config_connection_compat";
 const USER_ID = "usr_custody_config_connection_compat";
-const CONFIG_ID = "cust_config_connection_compat";
 const CONFIG_WALLET_ID = "para_config_connection_wallet";
 const CREDENTIAL_ID = "pcred_config_connection_compat";
 const CONNECTION_ID = "cconn_config_connection_compat";
@@ -48,7 +47,7 @@ const CACHED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-describe("custody Config beside a BYOK Connection", () => {
+describe("a Managed wallet beside a BYOK Connection", () => {
   const original = {
     privyAppId: env.PRIVY_APP_ID,
     privyAppSecret: env.PRIVY_APP_SECRET,
@@ -71,11 +70,7 @@ describe("custody Config beside a BYOK Connection", () => {
     await clearKVStores(env);
   });
 
-  it("lists only the Managed Config and gates the Connection wallet on its own credential", async () => {
-    const configs = await request("/v1/wallets/managed-signing/configurations");
-    expect(configs.status).toBe(200);
-    expect(await configs.json()).toEqual(configsBody());
-
+  it("gates the Connection wallet on its own credential", async () => {
     const available = await request(`/v1/wallets/${CONNECTION_WALLET_ID}?includeBalance=false`);
     expect(available.status).toBe(200);
     expect(await available.json()).toEqual(connectionWalletBody(true));
@@ -108,12 +103,9 @@ describe("custody Config beside a BYOK Connection", () => {
     });
   });
 
-  it("refuses an out-of-channel Connection wallet without touching the Config listing", async () => {
+  it("refuses an out-of-channel Connection wallet's public key", async () => {
     custodyReleaseChannel.outOfChannelMode = "byok";
 
-    expect(await (await request("/v1/wallets/managed-signing/configurations")).json()).toEqual(
-      configsBody()
-    );
     const publicKey = await request(`/v1/wallets/public-key?walletId=${CONNECTION_WALLET_ID}`);
     expect(publicKey.status).toBe(403);
     expect(await publicKey.json()).toEqual({
@@ -127,24 +119,6 @@ describe("custody Config beside a BYOK Connection", () => {
     });
   });
 });
-
-function configsBody() {
-  return {
-    data: {
-      configs: [
-        {
-          id: CONFIG_ID,
-          organizationId: ORGANIZATION_ID,
-          projectId: PROJECT_ID,
-          provider: "para",
-          status: "active",
-          createdAt: expect.any(String),
-        },
-      ],
-    },
-    meta: { requestId: expect.any(String), timestamp: expect.any(String) },
-  };
-}
 
 function connectionWalletBody(isRuntimeExecutionAllowed: boolean) {
   return {
@@ -223,7 +197,6 @@ async function seedScope(): Promise<void> {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "para",
-      custodyConfigId: CONFIG_ID,
       id: "cwlt_config_connection_compat_config",
       walletId: CONFIG_WALLET_ID,
       publicKey: CONFIG_PUBLIC_KEY,

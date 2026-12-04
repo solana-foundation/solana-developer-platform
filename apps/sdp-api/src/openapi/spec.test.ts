@@ -147,10 +147,9 @@ describe("OpenAPI spec", () => {
 
   it("keeps a route's own 403 reasons after its action requirement", () => {
     const forbidden = forbiddenResponseSchema.parse(
-      createOpenApiDocument().paths?.["/v1/wallets/managed-signing/initialize-with-wallet"]?.post
-        ?.responses?.["403"]
+      createOpenApiDocument().paths?.["/v1/wallets"]?.post?.responses?.["403"]
     );
-    expect(forbidden.description).toContain("Requires the `wallets.configure` action");
+    expect(forbidden.description).toContain("Requires the `wallets.manage` action");
     expect(forbidden.description).toContain("custody_mode_not_allowed");
   });
 
@@ -485,7 +484,7 @@ describe("OpenAPI spec", () => {
     if (codes?.enum) expect(codes.enum).toContain("SIGNING_REJECTED");
   });
 
-  it("documents exact-one wallet ownership and request-time runtime admission", () => {
+  it("documents an optional owning Connection and request-time runtime admission", () => {
     const doc = createOpenApiDocument();
     const createWallet = getWalletResponseSchema(
       doc.paths?.["/v1/wallets"]?.post?.responses?.["201"]
@@ -497,26 +496,11 @@ describe("OpenAPI spec", () => {
     const detailWallet = getWalletResponseSchema(
       doc.paths?.["/v1/wallets/{walletId}"]?.get?.responses?.["200"]
     );
-    const ownerConstraint = [
-      {
-        description: "Owned by a Managed config.",
-        required: ["custodyConfigId"],
-        not: { required: ["custodyConnectionId"] },
-      },
-      {
-        description: "Owned by a Custody Connection.",
-        required: ["custodyConnectionId"],
-        not: { required: ["custodyConfigId"] },
-      },
-    ];
-
     for (const walletSchema of [createWallet, listWallet, updateWallet, detailWallet]) {
-      expect(walletSchema.properties).toHaveProperty("custodyConfigId");
       expect(walletSchema.properties).toHaveProperty("custodyConnectionId");
-      expect(walletSchema.oneOf).toEqual(ownerConstraint);
       expect(walletSchema.required).toContain("isRuntimeExecutionAllowed");
+      expect(walletSchema.required).not.toContain("custodyConnectionId");
       expect(walletSchema.example).toMatchObject({
-        custodyConfigId: "cfg_example",
         isRuntimeExecutionAllowed: true,
         walletId: "privy_wallet_123",
       });
@@ -766,8 +750,6 @@ describe("OpenAPI spec", () => {
       .parse(z.object({ anyOf: z.array(z.unknown()) }).parse(createBody).anyOf[0]);
     expect(managedOwner.properties.provider.enum).toEqual(["privy"]);
     expect(serialized).not.toContain("x-sdp-custody-mode");
-    // Session-only (wallets.configure), so no channel publishes it.
-    expect(paths?.["/v1/wallets/managed-signing/initialize-with-wallet"]).toBeUndefined();
     for (const path of [
       "/internal/dashboard/custody/fireblocks/proposals",
       "/internal/dashboard/custody/fireblocks/proposals/{kind}/{proposalId}/cancel",
@@ -775,11 +757,6 @@ describe("OpenAPI spec", () => {
       expect(paths?.[path]).toBeUndefined();
       expect(createOpenApiDocument().paths?.[path]).toBeDefined();
     }
-    expect(
-      createOpenApiDocument().paths?.["/v1/wallets/managed-signing/initialize-with-wallet"]?.post
-        ?.security
-    ).toEqual([{ clerkBearerAuth: [] }]);
-
     for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
       expect(JSON.stringify(createPublicOpenApiDocument({ releaseChannel }))).not.toContain(
         '"local"'
