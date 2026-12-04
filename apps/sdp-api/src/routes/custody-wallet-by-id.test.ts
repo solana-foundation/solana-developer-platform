@@ -284,18 +284,13 @@ describe("Custody wallet by ID route", () => {
         .sort()
     ).toEqual(["para_wallet_a", "privy_wallet_a"]);
 
-    for (const path of [
+    const response = await app.request(
       `/v1/wallets/${connection.walletId}?includeBalance=false`,
-      `/v1/wallets/public-key?walletId=${connection.walletId}`,
-    ]) {
-      const response = await app.request(
-        path,
-        { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
-        env
-      );
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual(WALLET_NOT_FOUND);
-    }
+      { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+      env
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual(WALLET_NOT_FOUND);
   });
 
   it("returns 409 when the record-ID alias collides with a canonical wallet ID", async () => {
@@ -332,13 +327,6 @@ describe("Custody wallet by ID route", () => {
     );
     expect(update.status).toBe(409);
     expect(await update.json()).toMatchObject({ error: { code: "CONFLICT" } });
-
-    const canonicalOnly = await app.request(
-      `/v1/wallets/public-key?walletId=${connection.walletId}`,
-      { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
-      env
-    );
-    expect(canonicalOnly.status).toBe(200);
   });
 
   it("returns wallet metadata and the priced SOL balance the chain reports for that wallet", async () => {

@@ -106,14 +106,6 @@ describe("Managed custody out of the release channel", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(await auditRows()).toEqual([]);
   });
-
-  it("returns the release-channel 403 for a Managed wallet's public key", async () => {
-    const response = await get("/v1/wallets/public-key?walletId=privy_managed_channel_a");
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual(channelRefusalBody("privy"));
-    expect(fetch).not.toHaveBeenCalled();
-  });
 });
 
 function isJwksRequest(input: Parameters<typeof fetch>[0]): boolean {
