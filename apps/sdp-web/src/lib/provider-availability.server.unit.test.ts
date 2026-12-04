@@ -12,7 +12,7 @@ const API_BASE_URL = "https://sdp-api.test";
 const AVAILABILITY = projectProviderAvailability({
   project: SANDBOX_PROJECT,
   custody: [{ provider: "privy", modes: ["managed", "byok"] }],
-  connected: [{ provider: "privy", mode: "byok" }],
+  connected: ["privy"],
   compliance: ["range"],
   ramps: ["moonpay"],
   earn: [],

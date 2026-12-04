@@ -1392,13 +1392,11 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
   });
 
-  it("admits a pending BYOK Connection beside an active Managed Privy Config in a Sandbox project", async () => {
-    const configId = "cust_active_exact_project";
+  it("admits a pending BYOK Connection beside an active Managed Privy wallet in a Sandbox project", async () => {
     await seedManagedCustodyWallet(getDb(env), {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "privy",
-      custodyConfigId: configId,
       id: "cwal_active_exact_project",
       walletId: "managed-wallet",
       publicKey: "managed-public-key",
@@ -1408,26 +1406,19 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     const readManagedState = () =>
       db
         .prepare(
-          `SELECT c.id AS config_id, c.config_encrypted,
-                c.status AS config_status, w.id AS custody_wallet_id,
-                w.wallet_id, w.public_key, w.status AS wallet_status,
-                w.custody_config_id, w.custody_connection_id
-         FROM custody_configs c
-         JOIN custody_wallets w ON w.custody_config_id = c.id
-         WHERE c.id = ?`
+          `SELECT w.id AS custody_wallet_id, w.wallet_id, w.public_key,
+                w.status AS wallet_status, w.custody_connection_id
+         FROM custody_wallets w
+         WHERE w.id = ?`
         )
-        .bind(configId)
+        .bind("cwal_active_exact_project")
         .first();
     const managedBefore = await readManagedState();
     expect(managedBefore).toEqual({
-      config_id: configId,
-      config_encrypted: '{"provider":"privy"}',
-      config_status: "active",
       custody_wallet_id: "cwal_active_exact_project",
       wallet_id: "managed-wallet",
       public_key: "managed-public-key",
       wallet_status: "active",
-      custody_config_id: configId,
       custody_connection_id: null,
     });
     const { app, token } = buildApp();

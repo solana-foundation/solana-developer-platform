@@ -159,7 +159,6 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding
       : [
           {
             id: "cwlt_live",
-            custodyConfigId: "custody_live",
             isRuntimeExecutionAllowed: true,
             walletId: "privy_live",
             publicKey: "LiveWallet111111111111111111111111111111111",
@@ -174,7 +173,6 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding
             ? [
                 {
                   id: "cwlt_second",
-                  custodyConfigId: "custody_live",
                   isRuntimeExecutionAllowed: true,
                   walletId: "privy_second",
                   publicKey: "SecondWallet1111111111111111111111111111111",

@@ -10,7 +10,7 @@ export const ONBOARDING_VERSION = 1;
  *
  * @param input - The organization's onboarding facts.
  * @param input.completedAt - When setup was finished, or null while it is open.
- * @param input.custodyProviders - Providers with an active config or connection in the default sandbox project.
+ * @param input.custodyProviders - Providers SDP provides as Managed custody, or with an active connection, in the default sandbox project.
  * @param input.version - Onboarding version the organization is on.
  * @param input.canManage - Whether the caller may finish setup.
  * @returns The onboarding status, current step, and the facts it was derived from.

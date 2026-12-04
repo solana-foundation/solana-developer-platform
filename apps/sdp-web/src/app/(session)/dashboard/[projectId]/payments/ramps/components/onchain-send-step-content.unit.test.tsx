@@ -22,7 +22,6 @@ const labeledWallet: PaymentsDashboardWallet = {
   id: "cwlt_treasury",
   walletId: "provider_treasury",
   isRuntimeExecutionAllowed: true,
-  custodyConfigId: "cc_test",
   publicKey: "TreasuryPublicKey111111111111111111111111111",
   label: "Treasury",
 };
@@ -31,7 +30,6 @@ const unlabeledWallet: PaymentsDashboardWallet = {
   id: "cwlt_unlabeled",
   walletId: "provider_unlabeled",
   isRuntimeExecutionAllowed: true,
-  custodyConfigId: "cc_test",
   publicKey: "UnlabeledPublicKey1111111111111111111111111",
   label: null,
 };
@@ -263,7 +261,6 @@ describe("OnchainSendStepContent", () => {
       selectedWallet: {
         ...labeledWallet,
         provider: "fireblocks",
-        custodyConfigId: undefined,
         custodyConnectionId: "cconn_fireblocks",
       },
       transferResult: {

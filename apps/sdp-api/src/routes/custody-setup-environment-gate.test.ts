@@ -11,12 +11,11 @@ import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
-import { refuseAuditInserts } from "@/test/helpers/audit-logs";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
+import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
-import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -109,25 +108,6 @@ async function seedEnvironmentApiKey(environment: SdpEnvironment): Promise<void>
     grants: ALL_API_KEY_GRANTS,
   });
   await seedApiKeyRow(env, keyHash, cachedApiKey(environment));
-}
-
-function initialize(environment: SdpEnvironment, provider: CustodyProvider): Promise<Response> {
-  return Promise.resolve(
-    app.request(
-      "/v1/wallets/managed-signing/initialize-with-wallet",
-      {
-        method: "POST",
-        // Custody setup is `wallets.configure`, which no API key may hold.
-        headers: {
-          Authorization: `Bearer ${clerkToken}`,
-          "Content-Type": "application/json",
-          "X-Project-ID": PROJECT_IDS[environment],
-        },
-        body: JSON.stringify({ provider }),
-      },
-      env
-    )
-  );
 }
 
 function createManagedWallet(
@@ -246,7 +226,6 @@ function completionBody(environment: SdpEnvironment, connectionId: string) {
 async function custodyRows() {
   const db = getDb(env);
   return {
-    configs: await db.queryMany("SELECT * FROM custody_configs ORDER BY id"),
     wallets: await db.queryMany("SELECT * FROM custody_wallets ORDER BY id"),
     credentials: await db.queryMany("SELECT * FROM provider_credentials ORDER BY id"),
     connections: await db.queryMany("SELECT * FROM custody_connections ORDER BY id"),
@@ -259,22 +238,8 @@ async function auditRows() {
   ]);
 }
 
-async function custodyConfigAudits() {
-  return getDb(env).queryMany(
-    `SELECT action, resource_id, metadata::jsonb AS metadata FROM audit_logs
-     WHERE resource_type = 'custody_config'`
-  );
-}
-
-function providerConnectedAudit(provider: CustodyProvider, configId: string) {
-  return {
-    action: "create",
-    resource_id: configId,
-    metadata: { event: "provider_connected", provider, projectId: PROJECT_IDS.sandbox },
-  };
-}
-
-const NO_CUSTODY_ROWS = { configs: [], wallets: [], credentials: [], connections: [] };
+const NO_CUSTODY_ROWS = { wallets: [], credentials: [], connections: [] };
+const MANAGED_REFUSAL_EVENT = "sdp_api_custody_use_refused";
 const REFUSAL_EVENT = "sdp_api_project_provider_refused";
 
 function spyOnWarn() {
@@ -351,7 +316,7 @@ describe("Custody setup by project environment", () => {
     await clearKVStores(env);
   });
 
-  it("refuses a Managed wallet in a Production project with custody_mode_not_allowed, not a missing config", async () => {
+  it("refuses a Managed wallet in a Production project with custody_mode_not_allowed", async () => {
     const response = await createManagedWallet("production", "privy", "gate-prod-managed-wallet");
 
     expect(response.status).toBe(403);
@@ -367,7 +332,7 @@ describe("Custody setup by project environment", () => {
     expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
   });
 
-  it("refuses a Managed wallet out of the release channel with custody_provider_not_in_release_channel, not a missing config", async () => {
+  it("refuses a Managed wallet out of the release channel with custody_provider_not_in_release_channel", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
 
     const response = await createManagedWallet("sandbox", "privy", "gate-managed-out-of-channel");
@@ -409,7 +374,7 @@ describe("Custody setup by project environment", () => {
     });
   });
 
-  it("makes Managed Privy's config with the project's first wallet, recording provider_connected, and sets up BYOK Privy beside it", async () => {
+  it("creates a Managed Privy wallet in the project's own scope and sets up BYOK Privy beside it", async () => {
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "wallet_setup_gate_managed",
       address: TEST_SOLANA_ADDRESSES.wallet2,
@@ -418,10 +383,6 @@ describe("Custody setup by project environment", () => {
     const managed = await createManagedWallet("sandbox", "privy", "gate-privy-first");
 
     expect(managed.status).toBe(201);
-    const managedConfigId = required(
-      custodyWalletResponse.parse(await managed.json()).data.wallet.custodyConfigId
-    );
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("privy", managedConfigId)]);
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
     const connectionId = await submittedConnectionId(await submit("sandbox", "gate-sandbox-byok"));
     stubSuccessfulPrivyInstallation(connectionId);
@@ -431,18 +392,6 @@ describe("Custody setup by project environment", () => {
     expect(await completed.json()).toEqual(completionBody("sandbox", connectionId));
     expect(
       await getDb(env).queryMany(
-        "SELECT id, project_id, provider, status FROM custody_configs ORDER BY id"
-      )
-    ).toEqual([
-      {
-        id: managedConfigId,
-        project_id: PROJECT_IDS.sandbox,
-        provider: "privy",
-        status: "active",
-      },
-    ]);
-    expect(
-      await getDb(env).queryMany(
         "SELECT id, project_id, provider, status FROM custody_connections ORDER BY id"
       )
     ).toEqual([
@@ -450,20 +399,29 @@ describe("Custody setup by project environment", () => {
     ]);
     expect(
       await getDb(env).queryMany(
-        `SELECT wallet_id, public_key, custody_config_id, custody_connection_id, status
+        `SELECT wallet_id, public_key, organization_id, project_id, provider, environment,
+                custody_config_id, custody_connection_id, status
          FROM custody_wallets ORDER BY custody_connection_id NULLS FIRST`
       )
     ).toEqual([
       {
         wallet_id: "privy_wallet_setup_gate_managed",
         public_key: TEST_SOLANA_ADDRESSES.wallet2,
-        custody_config_id: managedConfigId,
+        organization_id: ORGANIZATION_ID,
+        project_id: PROJECT_IDS.sandbox,
+        provider: "privy",
+        environment: "sandbox",
+        custody_config_id: null,
         custody_connection_id: null,
         status: "active",
       },
       {
         wallet_id: `privy_${PRIVY_WALLET_ID}`,
         public_key: PRIVY_WALLET_ADDRESS,
+        organization_id: ORGANIZATION_ID,
+        project_id: PROJECT_IDS.sandbox,
+        provider: "privy",
+        environment: "sandbox",
         custody_config_id: null,
         custody_connection_id: connectionId,
         status: "active",
@@ -471,7 +429,7 @@ describe("Custody setup by project environment", () => {
     ]);
   });
 
-  it("makes Managed Fireblocks' config with the project's first wallet, recording provider_connected once", async () => {
+  it("creates a project's first and later Managed Fireblocks wallets with the deployment key, writing only the wallets", async () => {
     provisionFireblocksVaultMock
       .mockResolvedValueOnce({ vaultAccountId: "41", publicKey: TEST_SOLANA_ADDRESSES.wallet2 })
       .mockResolvedValueOnce({ vaultAccountId: "42", publicKey: TEST_SOLANA_ADDRESSES.wallet3 });
@@ -480,41 +438,36 @@ describe("Custody setup by project environment", () => {
     const second = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-second");
 
     expect([first.status, second.status]).toEqual([201, 201]);
-    const { wallet } = custodyWalletResponse.parse(await first.json()).data;
-    const configId = required(wallet.custodyConfigId);
-    expect(custodyWalletResponse.parse(await second.json()).data.wallet.custodyConfigId).toBe(
-      configId
-    );
+    expect(custodyWalletResponse.parse(await first.json()).data.wallet.walletId).toBe("fb_41");
+    expect(custodyWalletResponse.parse(await second.json()).data.wallet.walletId).toBe("fb_42");
     expect(provisionFireblocksVaultMock).toHaveBeenCalledTimes(2);
     expect(provisionFireblocksVaultMock).toHaveBeenCalledWith(
       env,
       expect.objectContaining({ orgId: ORGANIZATION_ID, apiKey: "managed-fireblocks-key" })
     );
-    expect(
-      await getDb(env).queryMany("SELECT id, project_id, provider, status FROM custody_configs")
-    ).toEqual([
-      { id: configId, project_id: PROJECT_IDS.sandbox, provider: "fireblocks", status: "active" },
-    ]);
+    expect(await getDb(env).queryMany("SELECT id FROM custody_configs")).toEqual([]);
     expect(
       await getDb(env).queryMany(
-        "SELECT custody_config_id, wallet_id, public_key FROM custody_wallets ORDER BY wallet_id"
+        `SELECT wallet_id, public_key, project_id, provider, environment, custody_config_id,
+                custody_connection_id
+         FROM custody_wallets ORDER BY wallet_id`
       )
-    ).toEqual([
-      {
-        custody_config_id: configId,
-        wallet_id: "fb_41",
-        public_key: TEST_SOLANA_ADDRESSES.wallet2,
-      },
-      {
-        custody_config_id: configId,
-        wallet_id: "fb_42",
-        public_key: TEST_SOLANA_ADDRESSES.wallet3,
-      },
-    ]);
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("fireblocks", configId)]);
+    ).toEqual(
+      [
+        { wallet_id: "fb_41", public_key: TEST_SOLANA_ADDRESSES.wallet2 },
+        { wallet_id: "fb_42", public_key: TEST_SOLANA_ADDRESSES.wallet3 },
+      ].map((wallet) => ({
+        ...wallet,
+        project_id: PROJECT_IDS.sandbox,
+        provider: "fireblocks",
+        environment: "sandbox",
+        custody_config_id: null,
+        custody_connection_id: null,
+      }))
+    );
   });
 
-  it("records provider_connected for the config a failed first Managed Fireblocks wallet made, and not again on a later create", async () => {
+  it("records nothing when a Managed Fireblocks create fails at the provider, and a retry under a new key creates the wallet", async () => {
     provisionFireblocksVaultMock
       .mockRejectedValueOnce(new Error("vault account create failed"))
       .mockResolvedValueOnce({ vaultAccountId: "43", publicKey: TEST_SOLANA_ADDRESSES.wallet2 });
@@ -529,58 +482,16 @@ describe("Custody setup by project environment", () => {
       },
       meta: { requestId: expect.any(String) },
     });
-    const configs = await getDb(env).queryMany(
-      "SELECT id, project_id, provider, status FROM custody_configs"
-    );
-    expect(configs).toEqual([
-      {
-        id: expect.any(String),
-        project_id: PROJECT_IDS.sandbox,
-        provider: "fireblocks",
-        status: "active",
-      },
-    ]);
-    const configId = z.string().parse(required(configs[0]).id);
-    expect((await custodyRows()).wallets).toEqual([]);
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("fireblocks", configId)]);
+    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
 
     // The failed create's 503 is stored under its key, so the caller retries with a new one.
     const retried = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-retried");
 
     expect(retried.status).toBe(201);
-    expect(custodyWalletResponse.parse(await retried.json()).data.wallet.custodyConfigId).toBe(
-      configId
-    );
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("fireblocks", configId)]);
-  });
-
-  it("leaves no Managed config when its provider_connected audit fails, and a retry commits the config with one audit", async () => {
-    const restore = await refuseAuditInserts(
-      getDb(env),
-      "test_refuse_provider_connected_audit",
-      "NEW.metadata::jsonb ->> 'event' = 'provider_connected'"
-    );
-
-    const refused = await createManagedWallet("sandbox", "privy", "gate-privy-audit-refused");
-
-    expect(refused.status).toBe(500);
-    expect(await refused.json()).toMatchObject({ error: { code: "INTERNAL_ERROR" } });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
-    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
-    expect(await custodyConfigAudits()).toEqual([]);
-
-    await restore();
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "wallet_setup_gate_audited",
-      address: TEST_SOLANA_ADDRESSES.wallet2,
+    expect(custodyWalletResponse.parse(await retried.json()).data.wallet).toMatchObject({
+      walletId: "fb_43",
+      publicKey: TEST_SOLANA_ADDRESSES.wallet2,
     });
-    const retried = await createManagedWallet("sandbox", "privy", "gate-privy-audit-retried");
-
-    expect(retried.status).toBe(201);
-    const configId = required(
-      custodyWalletResponse.parse(await retried.json()).data.wallet.custodyConfigId
-    );
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("privy", configId)]);
   });
 
   it("refuses Managed Fireblocks' first wallet under the setup rule, before any row or Provider call", async () => {
@@ -603,53 +514,58 @@ describe("Custody setup by project environment", () => {
     expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
   });
 
-  it("sets up only local signing at setup, refusing a hosted provider, and refuses a second local setup", async () => {
+  it("creates the project's one local wallet at the deployment key's address, and answers a second create with 409", async () => {
+    const key = await generateTestLocalCustodyKey();
     env.SDP_DEPLOYMENT_MODE = "self_hosted";
-    env.CUSTODY_PRIVATE_KEY = "custody-setup-gate-local-key";
+    env.CUSTODY_PRIVATE_KEY = key.privateKeyBase58;
 
-    const hosted = await initialize("sandbox", "privy");
+    const created = await createManagedWallet("sandbox", "local", "gate-local-first");
 
-    expect(hosted.status).toBe(400);
-    expect(await hosted.json()).toEqual({
-      error: {
-        code: "BAD_REQUEST",
-        message: 'Invalid request body:\n✖ Invalid input: expected "local"\n  → at provider',
-      },
-      meta: { requestId: expect.any(String) },
+    expect(created.status).toBe(201);
+    expect(custodyWalletResponse.parse(await created.json()).data.wallet).toMatchObject({
+      walletId: key.address,
+      publicKey: key.address,
     });
 
-    const local = await initialize("sandbox", "local");
+    const again = await createManagedWallet("sandbox", "local", "gate-local-second");
 
-    expect(local.status).toBe(201);
-    const { data } = z
-      .object({
-        data: z.object({ configId: z.string(), publicKey: z.string(), walletId: z.string() }),
-      })
-      .parse(await local.json());
-    expect(
-      await getDb(env).queryMany("SELECT id, project_id, provider, status FROM custody_configs")
-    ).toEqual([
-      { id: data.configId, project_id: PROJECT_IDS.sandbox, provider: "local", status: "active" },
-    ]);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({
+      error: { code: "CONFLICT", message: "The project already holds this local wallet" },
+      meta: { requestId: expect.any(String) },
+    });
     expect(
       await getDb(env).queryMany(
-        "SELECT custody_config_id, wallet_id, public_key, label FROM custody_wallets"
+        `SELECT wallet_id, public_key, project_id, provider, custody_config_id, custody_connection_id
+         FROM custody_wallets`
       )
     ).toEqual([
       {
-        custody_config_id: data.configId,
-        wallet_id: data.walletId,
-        public_key: data.publicKey,
-        label: "Root Signing Wallet",
+        wallet_id: key.address,
+        public_key: key.address,
+        project_id: PROJECT_IDS.sandbox,
+        provider: "local",
+        custody_config_id: null,
+        custody_connection_id: null,
       },
     ]);
-    expect(data.walletId).toBe(data.publicKey);
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("local", data.configId)]);
+  });
 
-    const again = await initialize("sandbox", "local");
+  it("refuses a local wallet outside a self-hosted deployment, even with a key set", async () => {
+    env.CUSTODY_PRIVATE_KEY = (await generateTestLocalCustodyKey()).privateKeyBase58;
 
-    expect(again.status).toBe(409);
-    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("local", data.configId)]);
+    const response = await createManagedWallet("sandbox", "local", "gate-local-managed-deployment");
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "PROVIDER_NOT_CONFIGURED",
+        message: "Local is not configured for sandbox projects in this deployment.",
+        details: { reason: "provider_not_configured" },
+      },
+      meta: { requestId: expect.any(String) },
+    });
+    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
   });
 
   describe("refusal logging", () => {
@@ -662,8 +578,8 @@ describe("Custody setup by project environment", () => {
       };
     });
 
-    it("refuses local setup in a Production project before any row or audit, logging it once", async () => {
-      const response = await initialize("production", "local");
+    it("refuses a local wallet in a Production project before any row or audit, logging it once", async () => {
+      const response = await createManagedWallet("production", "local", "gate-local-production");
 
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({
@@ -676,8 +592,19 @@ describe("Custody setup by project environment", () => {
       });
       expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
       expect(await auditRows()).toEqual([]);
-      expect(refusalLogs(warn)).toEqual([
-        refusalLog("production", "local", "managed", "custody_mode_not_allowed"),
+      expect(warn.mock.calls.filter((call) => call[1] === MANAGED_REFUSAL_EVENT)).toEqual([
+        [
+          {
+            event: MANAGED_REFUSAL_EVENT,
+            organization_id: ORGANIZATION_ID,
+            project_id: PROJECT_IDS.production,
+            environment: "production",
+            provider: "local",
+            mode: "managed",
+            reason: "custody_mode_not_allowed",
+          },
+          MANAGED_REFUSAL_EVENT,
+        ],
       ]);
     });
 

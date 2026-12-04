@@ -5,7 +5,6 @@ import { filterWallets } from "./wallet-search";
 const wallets: CustodyWalletSummary[] = [
   {
     id: "wallet-row-1",
-    custodyConfigId: "custody-config-1",
     provider: "privy",
     isRuntimeExecutionAllowed: true,
     walletId: "privy_treasury_01",
@@ -17,7 +16,6 @@ const wallets: CustodyWalletSummary[] = [
   },
   {
     id: "wallet-row-2",
-    custodyConfigId: "custody-config-2",
     provider: "coinbase_cdp",
     isRuntimeExecutionAllowed: true,
     walletId: "coinbase_authority_02",

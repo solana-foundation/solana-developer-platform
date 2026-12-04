@@ -352,8 +352,6 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
            JOIN projects p ON p.id = s.project_id
            JOIN payment_subscription_plans plan ON plan.id = s.plan_id
            JOIN custody_wallets w ON w.public_key = s.subscriber_address AND w.status = 'active'
-           LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-           LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
           CROSS JOIN LATERAL (
             SELECT s.subscription_authority_address AS authority, s.subscriber_address AS wallet,
                    p.environment AS environment, ?::text AS idle_before,
@@ -361,7 +359,8 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
           ) authority_ref
           WHERE p.environment = ?
             AND s.subscription_authority_address IS NOT NULL
-            AND (cfg.project_id = s.project_id OR conn.project_id = s.project_id)
+            AND w.organization_id = s.organization_id
+            AND w.project_id = s.project_id
             AND ${AUTHORITY_IDLE_PREDICATE}
           ORDER BY s.subscription_authority_address, s.updated_at DESC, w.id
           LIMIT ?`,
