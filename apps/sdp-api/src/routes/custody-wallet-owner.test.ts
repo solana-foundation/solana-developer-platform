@@ -10,7 +10,12 @@ import * as custodyProvisioning from "@/services/custody/provisioning";
 import { privyWalletExternalId } from "@/services/custody/signing/provider-wallet-lifecycle";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import {
+  seedByokCustodyWallet,
+  seedManagedCustodyWallet,
+  type TestCustodyOwner,
+  type TestCustodyWalletFields,
+} from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
@@ -80,28 +85,16 @@ async function seedFixture(): Promise<void> {
      ) VALUES (?, ?, ?, ?, 'Test', ?, ?, ?, 'active')`,
     [API_KEY.id, ORGANIZATION_ID, PROJECT_ID, USER_ID, API_KEY.prefix, keyHash, ALL_API_KEY_GRANTS]
   );
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "privy",
-        configEncrypted: JSON.stringify({ provider: "privy" }),
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: CONFIG_WALLET_RECORD_ID,
-        owner: { kind: "config", custodyConfigId: CONFIG_ID },
-        walletId: "privy_wallet_owner_config",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-        label: "Managed",
-        purpose: "root",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    custodyConfigId: CONFIG_ID,
+    id: CONFIG_WALLET_RECORD_ID,
+    walletId: "privy_wallet_owner_config",
+    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+    label: "Managed",
+    purpose: "root",
   });
   const stored = await writeTestPrivyCredentialSecret(env, {
     organizationId: ORGANIZATION_ID,
@@ -504,23 +497,26 @@ describe("Custody wallet owner contract", () => {
               [KEY]
             )
           );
-          await seedTestCustodyRows(env, {
-            configs: [],
-            wallets: [
-              {
-                id: "cwlt_raced_winner",
-                owner:
-                  "custodyConfigId" in owner
-                    ? { kind: "config", custodyConfigId: owner.custodyConfigId }
-                    : { kind: "connection", custodyConnectionId: owner.custodyConnectionId },
-                walletId: "privy_raced_winner",
-                publicKey: CREATED_PUBLIC_KEY,
-                label: body.label,
-                purpose: null,
-                status: "active",
-              },
-            ],
-          });
+          const winner = {
+            organizationId: ORGANIZATION_ID,
+            projectId: PROJECT_ID,
+            provider: "privy",
+            id: "cwlt_raced_winner",
+            walletId: "privy_raced_winner",
+            publicKey: CREATED_PUBLIC_KEY,
+            label: body.label,
+          } satisfies TestCustodyOwner & TestCustodyWalletFields;
+          if ("custodyConfigId" in owner) {
+            await seedManagedCustodyWallet(getDb(env), {
+              ...winner,
+              custodyConfigId: owner.custodyConfigId,
+            });
+          } else {
+            await seedByokCustodyWallet(getDb(env), {
+              ...winner,
+              custodyConnectionId: owner.custodyConnectionId,
+            });
+          }
           await getDb(env).execute(
             `UPDATE custody_wallets SET idempotency_request_id = ?, idempotency_fingerprint = ?
               WHERE id = 'cwlt_raced_winner'`,

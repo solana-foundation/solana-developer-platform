@@ -5,7 +5,7 @@ import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -203,36 +203,22 @@ async function seedFixture(): Promise<void> {
     grants: ALL_API_KEY_GRANTS,
   });
   await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: PRIVY_CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "privy",
-        configEncrypted: "not-read",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: "cwlt_managed_channel_privy_a",
-        owner: { kind: "config", custodyConfigId: PRIVY_CONFIG_ID },
-        walletId: "privy_managed_channel_a",
-        publicKey: PUBLIC_KEYS.privyA,
-        label: null,
-        purpose: null,
-        status: "active",
-      },
-      {
-        id: "cwlt_managed_channel_privy_b",
-        owner: { kind: "config", custodyConfigId: PRIVY_CONFIG_ID },
-        walletId: "privy_managed_channel_b",
-        publicKey: PUBLIC_KEYS.privyB,
-        label: null,
-        purpose: null,
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(db, {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    custodyConfigId: PRIVY_CONFIG_ID,
+    id: "cwlt_managed_channel_privy_a",
+    walletId: "privy_managed_channel_a",
+    publicKey: PUBLIC_KEYS.privyA,
+  });
+  await seedManagedCustodyWallet(db, {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    custodyConfigId: PRIVY_CONFIG_ID,
+    id: "cwlt_managed_channel_privy_b",
+    walletId: "privy_managed_channel_b",
+    publicKey: PUBLIC_KEYS.privyB,
   });
 }
