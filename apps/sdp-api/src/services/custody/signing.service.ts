@@ -12,15 +12,12 @@ import {
   type ManagedCustodyProviderWithoutSetup,
 } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
-import { getBase58Codec } from "@solana/codecs";
 import type { Address, TransactionSigner } from "@solana/kit";
-import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/signers";
 import { getDb } from "@/db/client";
-import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
-import { AppError } from "@/lib/errors";
+import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
+import { AppError, conflict } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
-import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
@@ -33,7 +30,6 @@ import type {
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import {
-  type LocalProviderConfig,
   type ProviderConfigRecord,
   parseConfigRecord,
 } from "@/services/custody/signing/provider-config";
@@ -43,10 +39,7 @@ import {
 } from "@/services/custody/signing/provider-wallet-lifecycle";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
-import {
-  assertCustodyProviderCanCreateWallet,
-  assertCustodyProviderCanDeleteWallet,
-} from "@/services/custody-provider-lifecycle.service";
+import { assertCustodyProviderCanDeleteWallet } from "@/services/custody-provider-lifecycle.service";
 import {
   assertCustodyProviderAvailable,
   assertCustodyProviderEnabled,
@@ -61,8 +54,6 @@ import {
   type WalletPurpose,
 } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
-
-const base58 = getBase58Codec();
 
 /**
  * Store interface for signing configuration records.
@@ -83,24 +74,6 @@ export interface SigningConfigStore {
  */
 export interface SigningConfiguration {
   provider: CustodyProvider;
-}
-
-/**
- * Options for initializing org signing with local provider.
- */
-export interface InitLocalSigningOptions {
-  /** Optional label for the root wallet */
-  walletLabel?: string;
-  recordProviderConnected: ProviderConfigRecorder;
-}
-
-/**
- * Result of initializing org signing.
- */
-export interface InitSigningResult {
-  configId: string;
-  publicKey: Address;
-  walletId: string;
 }
 
 /**
@@ -127,7 +100,7 @@ export class SigningService {
 
   /**
    * Get the encryption service, lazily initialized.
-   * Required for storing encrypted private keys.
+   * Decrypts stored Managed configs.
    */
   private getCustodyCipher(): CustodyCipher {
     if (!this.custodyCipher) {
@@ -188,111 +161,13 @@ export class SigningService {
   }
 
   /**
-   * Atomically persist a freshly provisioned provider: the config row with
-   * its full encrypted payload and the first wallet record land in one
-   * transaction, so the config is never readable in a partially initialized
-   * state.
-   */
-  private async persistInitializedProvider(params: {
-    orgId: string;
-    projectId: string;
-    configJson: LocalProviderConfig;
-    walletId: string;
-    publicKey: Address;
-    walletLabel: string;
-    recordProviderConnected: ProviderConfigRecorder;
-  }): Promise<InitSigningResult> {
-    const provider = params.configJson.provider;
-
-    const { configId } = await this.configStore.saveProviderConfig(
-      {
-        orgId: params.orgId,
-        projectId: params.projectId,
-        provider,
-        configJson: params.configJson,
-        wallet: {
-          walletId: params.walletId,
-          publicKey: params.publicKey,
-          label: params.walletLabel,
-          purpose: "transfer",
-        },
-      },
-      params.recordProviderConnected
-    );
-
-    return {
-      configId,
-      publicKey: params.publicKey,
-      walletId: params.walletId,
-    };
-  }
-
-  /**
-   * Initialize signing for an organization with the local provider.
-   *
-   * Generates a new keypair, encrypts the private key, and stores
-   * the configuration in the database.
-   *
-   * @param orgId - Organization ID
-   * @param projectId - The project that owns the config
-   * @param options - Optional configuration options
-   * @returns The new config ID, public key, and wallet ID
-   */
-  async initializeLocalSigning(
-    orgId: string,
-    projectId: string,
-    options: InitLocalSigningOptions
-  ): Promise<InitSigningResult> {
-    assertLocalSigningAllowed(this.env);
-    // Check if an active config already exists for this provider.
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "local");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    // Generate a new extractable keypair from a random private key seed.
-    const privateKeySeed = crypto.getRandomValues(new Uint8Array(32));
-    const keypair = await createKeyPairSignerFromPrivateKeyBytes(privateKeySeed);
-
-    const publicKeyBytes = new Uint8Array(
-      (await crypto.subtle.exportKey("raw", keypair.keyPair.publicKey)) as ArrayBuffer
-    );
-    const privateKeyBytes = new Uint8Array(64);
-    privateKeyBytes.set(privateKeySeed);
-    privateKeyBytes.set(publicKeyBytes, 32);
-    const privateKeyBase58 = base58.decode(privateKeyBytes);
-
-    // Encrypt the private key for storage
-    const cipher = this.getCustodyCipher();
-    const encryptedKey = await cipher.encrypt(orgId, privateKeyBase58);
-
-    // Create config with encrypted private key
-    const configJson: LocalProviderConfig = {
-      provider: "local",
-      encryptedPrivateKey: encryptedKey,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId: keypair.address,
-      publicKey: keypair.address,
-      walletLabel: options.walletLabel ?? "Root Signing Wallet",
-      recordProviderConnected: options.recordProviderConnected,
-    });
-  }
-
-  /**
    * Provision a new wallet under the project's Managed config for the named provider.
    * A project holds one active config per provider, so the provider names it exactly.
    * A provider with no setup step gets that config from its first create, under the
    * setup gate; racing first creates converge on one config row.
    *
-   * Providers that support wallet lifecycle are controlled by provider capability flags.
+   * A provider with no create handler refuses. A provider that holds one wallet per project
+   * (local) creates it at the same id every time, so a second create is refused with 409.
    *
    * @param orgId - The organization that owns the project.
    * @param projectId - The project whose config the wallet lives under.
@@ -330,8 +205,6 @@ export class SigningService {
     );
     await this.assertManagedProviderEnabled(config);
 
-    assertCustodyProviderCanCreateWallet(config.provider);
-
     const parsed = await parseConfigRecord(this.env, orgId, config, this.getCustodyCipher());
 
     const { walletId, publicKey } = await createProviderWallet({
@@ -364,6 +237,11 @@ export class SigningService {
         )
       ) {
         throw error;
+      }
+      // The provider answered with a wallet the project already holds: a one-wallet
+      // provider (local) created again.
+      if (isPostgresUniqueViolation(error)) {
+        throw conflict(`The project already holds this ${params.provider} wallet`);
       }
       // No database text in the message: it reaches the caller.
       throw new SigningError(
@@ -679,7 +557,6 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
 
   const tenantMethods = new Set([
     "getConfigurationByProvider",
-    "initializeLocalSigning",
     "createWallet",
     "deleteWallet",
     "getPublicKey",

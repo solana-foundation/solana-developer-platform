@@ -35,9 +35,11 @@ export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
 /**
  * Managed providers with no setup step: the project's first wallet create for
- * one makes its Managed config, and the setup endpoint does not accept it.
+ * one makes its Managed config. `local` is among them: its one wallet is the
+ * deployment key's address, made by the project's first create.
  */
 export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
+  "local",
   "fireblocks",
   "privy",
   "coinbase_cdp",
@@ -46,7 +48,7 @@ export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
   "dfns",
   "ibm_haven",
   "utila",
-] as const satisfies readonly ManagedCustodyProvider[];
+] as const satisfies readonly CustodyProvider[];
 export type ManagedCustodyProviderWithoutSetup =
   (typeof MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP)[number];
 
@@ -555,14 +557,6 @@ export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigSta
   );
 export type CustodyWalletStatus = "active" | "inactive";
 
-export interface InitializeLocalSigningRequest {
-  provider: "local";
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export type InitializeSigningRequest = InitializeLocalSigningRequest;
-
 /**
  * The provider account a new custody wallet lives under: the project's Managed
  * config for a provider, or a BYOK connection. Exactly one is named.
@@ -675,12 +669,6 @@ export interface CustodyConfigsResponse {
 export interface DeleteWalletResponse {
   walletId: string;
   deleted: true;
-}
-
-export interface InitializeSigningResponse {
-  configId: string;
-  publicKey: string;
-  walletId: string;
 }
 
 export interface SignerCheckResponse {
