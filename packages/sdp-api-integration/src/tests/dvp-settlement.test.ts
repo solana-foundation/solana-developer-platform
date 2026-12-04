@@ -99,8 +99,10 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("DvP creation and 
         provider: "local",
       } as const;
       const configStore = new CustodyConfigStore(getDb(env));
-      const partyWallet = (await configStore.getWallets(localScope)).find(
-        (wallet) => wallet.id === state.custodyWallet.id
+      const partyWallet = await configStore.findActiveWalletByIdentifier(
+        TEST_ORG.id,
+        TEST_PROJECT.id,
+        state.custodyWallet.id
       );
       if (!partyWallet) throw new Error("Local DvP party wallet was not initialized");
       localPartyWallet = partyWallet;

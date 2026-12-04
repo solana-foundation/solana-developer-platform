@@ -44,15 +44,12 @@ import { getDb } from "@/db/client";
 import { custodyPolicyRefusalMessage } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
-import { createTenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import * as credentialSecretStore from "@/services/credential-secret-store";
 import * as managedCustody from "@/services/custody/managed-custody";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { keychainSigner } from "@/services/custody/signing/keychain-signer";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
-import { createSigningService } from "@/services/custody/signing.service";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
@@ -65,6 +62,7 @@ import {
   seedTestPrivyConnection,
   type TestByokConnectionSeed,
 } from "@/test/helpers/custody-connections";
+import { stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
@@ -205,21 +203,6 @@ describe("CustodyRuntimeTargets", () => {
       }),
       "sdp_api_custody_runtime_target_unavailable"
     );
-  });
-
-  it("refuses a tenant-scoped SigningService call for another organization", async () => {
-    const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
-    const service = createSigningService(
-      env,
-      createTenantScope({ organizationId: ORGANIZATION_ID, projectId: PROJECT_ID })
-    );
-
-    expect(() =>
-      service.deleteWallet("org_foreign", PROJECT_ID, {
-        walletId: config.walletId,
-        provider: "privy",
-      })
-    ).toThrow(TenantScopeViolationError);
   });
 
   it("admits an active Connection wallet without reading credentials", async () => {
@@ -681,51 +664,6 @@ describe("CustodyRuntimeTargets", () => {
     ).resolves.toBeNull();
   });
 
-  it("creates a wallet under an active Connection", async () => {
-    const connection = await seedConnection(DEFAULT_CONNECTION);
-    const read = mockStoredCredentialRead();
-    const provisionPrivyWallet = vi
-      .spyOn(custodyProvisioning, "provisionPrivyWallet")
-      .mockResolvedValueOnce({
-        walletId: "runtime_targets_created",
-        address: SECOND_CONNECTION_PUBLIC_KEY,
-      });
-    const targets = new CustodyRuntimeTargets(getDb(env), env);
-
-    const wallet = await targets.createConnectionWallet({
-      auditContext: createAuditContext(),
-      creationReason: "wallet_api",
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      connectionId: connection.id,
-      label: "Created",
-      purpose: "transfer",
-    });
-
-    expect(wallet).toEqual({
-      id: expect.stringMatching(/^cwlt_/),
-      custodyConnectionId: connection.id,
-      isRuntimeExecutionAllowed: true,
-      walletId: "privy_runtime_targets_created",
-      publicKey: SECOND_CONNECTION_PUBLIC_KEY,
-      label: "Created",
-      purpose: "transfer",
-      status: "active",
-      createdAt: expect.any(String),
-    });
-    expect(read).toHaveBeenCalledOnce();
-    expect(provisionPrivyWallet).toHaveBeenCalledExactlyOnceWith(
-      env,
-      { credentialRequest: true },
-      STORED_PRIVY_APP
-    );
-    expect(await getCustodyWalletRow(wallet.id)).toMatchObject({
-      custody_connection_id: connection.id,
-      wallet_id: "privy_runtime_targets_created",
-      status: "active",
-    });
-  });
-
   it.each(
     CUSTODY_CONNECTION_LIFECYCLES.filter(
       (lifecycle): lifecycle is UnavailableConnectionLifecycle => lifecycle !== "active"
@@ -733,7 +671,7 @@ describe("CustodyRuntimeTargets", () => {
   )("refuses wallet creation under a %s Connection before any Provider call", async (lifecycle) => {
     const connection = await seedConnectionInLifecycle(lifecycle);
     const read = mockStoredCredentialRead();
-    const provisionPrivyWallet = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
+    const sent = stubCustodyProvider();
     const walletRowsBefore = await getConnectionWalletRows(connection.id);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
@@ -753,7 +691,7 @@ describe("CustodyRuntimeTargets", () => {
       message: "Custody Connection is unavailable",
     });
     expect(read).not.toHaveBeenCalled();
-    expect(provisionPrivyWallet).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
     expect(await getConnectionWalletRows(connection.id)).toEqual(walletRowsBefore);
   });

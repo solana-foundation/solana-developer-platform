@@ -1,10 +1,9 @@
 import { CUSTODY_CONNECTION_LIFECYCLES } from "@sdp/types/custody";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
@@ -13,12 +12,11 @@ import {
   insertTestStoredProviderCredential,
   type TestStoredProviderCredential,
 } from "@/test/helpers/custody-connections";
+import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
-
-const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
 
 const ORGANIZATION_ID = "org_privy_byok_admission";
 const PROJECT_ID = "prj_privy_byok_admission";
@@ -145,7 +143,6 @@ describe("Managed Privy beside BYOK Privy", () => {
   };
 
   beforeEach(async () => {
-    vi.clearAllMocks();
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedActor();
@@ -162,10 +159,9 @@ describe("Managed Privy beside BYOK Privy", () => {
   });
 
   it("creates a Managed Privy wallet in a project that also holds a pending Privy Connection", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "wallet_side_by_side",
-      address: TEST_SOLANA_ADDRESSES.wallet2,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({ id: "wallet_side_by_side", address: TEST_SOLANA_ADDRESSES.wallet2 })
+    );
     await seedPendingPrivyConnection();
 
     const response = await createManagedPrivyWallet();
@@ -198,7 +194,9 @@ describe("Managed Privy beside BYOK Privy", () => {
       status: "active",
       custody_connection_id: null,
     });
-    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
+    expect(sent.map(({ credential }) => credential)).toEqual([
+      { provider: "privy", appId: "managed-app-id", appSecret: "managed-app-secret" },
+    ]);
     expect(await connectionStatus()).toBe("pending");
   });
 });
