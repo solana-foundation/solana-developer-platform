@@ -1,24 +1,32 @@
+import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
 import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
 import type {
   CustodyProviderDefinition,
   CustodyVault,
+  DestinationState,
   ProposalRef,
   ProposalStatus,
   Send,
+  TransferAsset,
   WalletRef,
 } from "#/provider";
 import { SigningError } from "#/signing";
 import {
+  FIREBLOCKS_ADDRESS_BOOK_PATHS,
   FIREBLOCKS_SIGN_ONLY_OPERATION,
+  FIREBLOCKS_SUPPORTED_ASSETS_PATH,
   FIREBLOCKS_TRANSACTIONS_PATH,
   FIREBLOCKS_TRANSFER_OPERATION,
+  type FireblocksSupportedAsset,
   type FireblocksTransaction,
+  fireblocksAddressBookSchema,
   fireblocksApiError,
   fireblocksCancelAnswerSchema,
   fireblocksCancelPath,
   fireblocksSignOnlyBody,
+  fireblocksSupportedAssetsSchema,
   fireblocksTransactionPath,
   fireblocksTransactionSchema,
   fireblocksTransferBody,
@@ -79,7 +87,13 @@ export const fireblocksProvider = {
     },
     async status(send, ref, wallet): Promise<ProposalStatus | null> {
       const transaction = await signingRequest(send, ref, wallet);
-      return transaction && { providerId: transaction.id, providerStatus: transaction.status };
+      return (
+        transaction && {
+          providerId: transaction.id,
+          phase: fireblocksSigningPhase(transaction.status),
+          providerStatus: transaction.status,
+        }
+      );
     },
     cancel: cancelTransaction,
   },
@@ -117,6 +131,27 @@ export const fireblocksProvider = {
       return fireblocksTransfer(transaction);
     },
     cancel: cancelTransaction,
+    async asset(send, { mint }): Promise<TransferAsset | null> {
+      const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
+      if (mint === null) return { assetId: nativeAsset, decimals: 9 };
+      const assets = parseAnswer(
+        fireblocksSupportedAssetsSchema,
+        await send({ method: "GET", path: FIREBLOCKS_SUPPORTED_ASSETS_PATH })
+      );
+      return uniqueMintAsset(assets, nativeAsset, mint);
+    },
+    async destination(send, { assetId, address }): Promise<DestinationState> {
+      const books = await Promise.all(
+        FIREBLOCKS_ADDRESS_BOOK_PATHS.map(async (path) =>
+          parseAnswer(fireblocksAddressBookSchema, await send({ method: "GET", path }))
+        )
+      );
+      const entries = books
+        .flat()
+        .flatMap((wallet) => wallet.assets)
+        .filter((entry) => entry.id === assetId && entry.address === address);
+      return destinationState(entries, Date.now());
+    },
   },
   createWallet: (send, request) => createFireblocksVaultWallet(send, request, delay),
   vaults: {
@@ -173,4 +208,44 @@ function isRequestOf(
     transaction.source?.type === "VAULT_ACCOUNT" &&
     transaction.source.id === wallet.walletId
   );
+}
+
+/** The one Solana asset on this cluster issued under `mint`, or null for none or several. */
+function uniqueMintAsset(
+  assets: FireblocksSupportedAsset[],
+  nativeAsset: string,
+  mint: Address
+): TransferAsset | null {
+  const [match, ...others] = assets.filter(
+    (asset) =>
+      asset.type === "SOL_ASSET" &&
+      asset.nativeAsset === nativeAsset &&
+      asset.issuerAddress === mint
+  );
+  if (match?.decimals === undefined || others.length > 0 || match.decimals > 18) return null;
+  return { assetId: match.id, decimals: match.decimals };
+}
+
+/**
+ * Approved and active wins; an approved entry still in its activation delay, or one waiting for
+ * approval, is pending; anything else (no entry, rejected) is not whitelisted. `entries` are the
+ * address book's entries for exactly this asset and address.
+ */
+function destinationState(
+  entries: { status: string; activationTime?: string | null }[],
+  now: number
+): DestinationState {
+  const approved = entries.filter((entry) => entry.status === "APPROVED");
+  if (
+    approved.some(
+      (entry) =>
+        !entry.activationTime ||
+        (Number.isFinite(Date.parse(entry.activationTime)) &&
+          Date.parse(entry.activationTime) <= now)
+    )
+  )
+    return "approved";
+  if (approved.length > 0 || entries.some((entry) => entry.status === "WAITING_FOR_APPROVAL"))
+    return "pending";
+  return "not_whitelisted";
 }

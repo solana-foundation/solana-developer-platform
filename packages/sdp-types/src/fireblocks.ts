@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CustodyProposalEvent } from "./custody-proposals";
+import type { CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND } from "./custody-proposals";
 import { SOL_MINT, type SolanaCluster, wellKnownMint } from "./well-known-tokens";
 
 /** The native TRANSFER path supports only SOL and this cluster's canonical USDC mint. */
@@ -125,7 +125,7 @@ export type FireblocksProposalSummary = z.infer<typeof fireblocksProposalSummary
 /** Unknown status text is retained, but never proves cancellation is possible. */
 export function fireblocksSigningPhase(
   status: string
-): Extract<CustodyProposalEvent, { type: "observed" }>["phase"] {
+): (typeof CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND)["sign_only"][number] {
   if (isFireblocksTransactionCancelled(status)) return "cancelled";
   if (isFireblocksTransactionFailed(status)) return "failed";
   if (isFireblocksSigningFinished(status)) return "signed";

@@ -4,7 +4,7 @@ import type {
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
-import type { Proposal, SignResult, Transfer } from "#/outcome";
+import type { CustodySignOnlyPhase, Proposal, SignResult, Transfer } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -63,11 +63,21 @@ export interface TransferExpectation {
   assetId: string;
 }
 
-/** A Custody Proposal as the provider names it, with no verdict and never a signature. */
+/** A Custody Proposal as the provider names it, with SDP's phase for it and never a signature. */
 export interface ProposalStatus {
   providerId: string;
+  phase: CustodySignOnlyPhase;
   providerStatus: string;
 }
+
+/** The provider's asset for a token, and the decimals its amounts are written in. */
+export interface TransferAsset {
+  assetId: string;
+  decimals: number;
+}
+
+/** Whether the provider would already accept a destination for an asset. */
+export type DestinationState = "approved" | "pending" | "not_whitelisted";
 
 export interface ProposalRef {
   by: "provider_id" | "external_id";
@@ -133,6 +143,16 @@ export interface CustodyProviderDefinition {
     read(send: Send, ref: ProposalRef, expected: TransferExpectation): Promise<Transfer | null>;
     /** Whether the provider took the cancellation request. That is not proof the transfer is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
+    /**
+     * The provider's asset for a mint on the current cluster (`null` is the native token), or
+     * null when the provider supports no asset, or more than one, under that mint.
+     */
+    asset(send: Send, token: { mint: Address | null }): Promise<TransferAsset | null>;
+    /** Whether the provider would already accept this destination for this asset. Moves nothing. */
+    destination(
+      send: Send,
+      destination: { assetId: string; address: string }
+    ): Promise<DestinationState>;
   };
   /** A new wallet under the provider account. The wallet id is the provider's own. */
   createWallet?(
