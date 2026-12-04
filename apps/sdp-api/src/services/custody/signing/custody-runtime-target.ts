@@ -581,6 +581,7 @@ export class CustodyRuntimeTargets {
           idempotencyKey: requestId,
           externalId: requestId === null ? null : privyWalletExternalId(requestId),
           displayName: `sdp-${target.projectId}`,
+          label: params.label === undefined ? null : params.label,
         },
         walletCreateHooks("byok")
       );

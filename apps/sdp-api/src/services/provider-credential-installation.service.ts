@@ -887,6 +887,7 @@ async function executeCompletionMode(
         idempotencyKey: `sdp_install_${target.id}`,
         externalId,
         displayName: `sdp-${context.projectId}`,
+        label: null,
       },
       walletCreateHooks("byok")
     );

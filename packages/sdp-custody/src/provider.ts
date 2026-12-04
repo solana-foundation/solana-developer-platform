@@ -83,6 +83,8 @@ export interface CreateWalletRequest {
   externalId: string | null;
   /** The name the provider shows for the account it creates (Fireblocks vault name). */
   displayName: string;
+  /** The caller's label for the wallet, for providers that name each wallet (DFNS, IBM Digital Asset Haven, Utila). */
+  label: string | null;
 }
 
 /** Whether the provider accepted a credential, refused it, or gave no verdict. */
