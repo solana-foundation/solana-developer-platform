@@ -1,7 +1,10 @@
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
+import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { getTransactionNetworkFee } from "@sdp/rpc/solana";
+import { formatDecimalAmount } from "@sdp/solana/amount";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
   type EarnWithdrawalExitRouteId,
@@ -9,15 +12,16 @@ import {
   earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { MovementOf } from "@sdp/types/movements";
-import type {
-  OperationIntent,
-  OperationNextAction,
-  OperationOption,
-  OperationTerms,
+import {
+  OPERATION_NETWORK_FEE_KIND,
+  type OperationIntent,
+  type OperationOption,
+  type OperationTerms,
 } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
-import { isAddress } from "@solana/kit";
+import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
+import { getBase64Encoder, isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
@@ -54,6 +58,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
+import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
@@ -63,6 +68,7 @@ import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
+  type PreparedQueuedStrategyTransaction,
   type PreparedStrategyWithdrawalChoice,
   planStrategyWithdrawal,
   prepareCurrentRedemptionRelease,
@@ -77,6 +83,7 @@ import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vaul
 import {
   buildWalletDepositTransaction,
   buildWalletWithdrawalTransaction,
+  type WalletBuiltTransaction,
   WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
 import { createOperationsService } from "@/services/operations.service";
@@ -235,14 +242,59 @@ export async function authorizeStoredEarnWithdrawal(
   };
 }
 
-function actionFor(
+/** Price only the final message, including any compact retry and its resolved signer seats. */
+async function preparedTransactionAction(
   source: EarnStrategySource,
-  transaction: string,
-  lastValidBlockHeight: string
-): OperationNextAction {
-  return source.wallet === null
-    ? { type: "sign_transaction", transaction, lastValidBlockHeight, expiresAt: null }
-    : { type: "submit" };
+  built: WalletBuiltTransaction | PreparedQueuedStrategyTransaction,
+  terms: OperationTerms,
+  kind: "earn.strategy_transaction" | "earn.queued_transaction"
+): Promise<PreparedOperationAction> {
+  const { transaction, lastValidBlockHeight, feeMode } =
+    "unsignedTransaction" in built
+      ? {
+          transaction: built.unsignedTransaction,
+          lastValidBlockHeight: built.lastValidBlockHeight,
+          feeMode: built.feeMode,
+        }
+      : {
+          transaction: built.unsigned_transaction,
+          lastValidBlockHeight: built.last_valid_block_height,
+          feeMode: built.fee_mode,
+        };
+  const startedAt = Date.now();
+  try {
+    const { fee } = await getTransactionNetworkFee(
+      createClusterRpc({ timeoutMs: 2_000 }),
+      Uint8Array.from(getBase64Encoder().encode(transaction)),
+      "confirmed"
+    );
+    terms.fees = [
+      {
+        kind: OPERATION_NETWORK_FEE_KIND[feeMode],
+        mint: SOL_MINT,
+        value: formatDecimalAmount(fee, SOL_DECIMALS),
+      },
+    ];
+  } catch (error) {
+    // Pricing is display-only. A missing quote must not close an otherwise executable exit.
+    logVendorCallFailure("solana_rpc", "earn_review_network_fee", error, startedAt, {
+      boundary: "call_site",
+      cluster: currentClusterScope().cluster,
+    });
+  }
+  return {
+    nextAction:
+      source.wallet === null
+        ? {
+            type: "sign_transaction",
+            transaction,
+            lastValidBlockHeight,
+            expiresAt: null,
+          }
+        : { type: "submit" },
+    terms,
+    buildRef: { kind, id: built.id },
+  };
 }
 
 function emptyTerms(): OperationTerms {
@@ -292,7 +344,7 @@ async function prepareDepositAction(
   if (source.wallet !== null && !source.wallet.isRuntimeExecutionAllowed) {
     throw badRequest("The custody wallet is unavailable for new strategy deposits");
   }
-  const provider = await assertVaultDepositAdmissible(c, strategy, intent.amount.value);
+  const provider = await assertVaultDepositAdmissible(c, strategy);
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)
     throw internalError("Strategy has no deposit asset identity");
@@ -306,6 +358,7 @@ async function prepareDepositAction(
     provider,
     strategyId: strategy.id,
     providerReference: strategy.provider_reference,
+    riskMetadata: strategy.risk_metadata,
     ownerAddress: source.ownerAddress,
     tokenMint,
     shareMint: strategy.share_mint,
@@ -313,26 +366,24 @@ async function prepareDepositAction(
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
     feePayer: intent.feePayer,
-    // A swap-funded deposit always pays its own fees.
+    // Swap-funded deposits use the caller's fee payer or the owner.
     ...(await custodySigning(c, resolved, "earn.deposit", swap === null)),
     swap: swap ?? undefined,
   });
   const terms = emptyTerms();
   terms.inputAmount = intent.amount;
   terms.description = "Deposit into the strategy";
+  if (result.swap !== undefined) {
+    terms.swap = {
+      quotedOutput: { mint: tokenMint, value: result.swap.quotedAmount },
+      depositAmount: { mint: tokenMint, value: result.built.amount_requested },
+    };
+  }
   if (result.quote !== undefined)
     terms.estimate = { mint: strategy.share_mint, value: result.quote.sharesOut };
   if (result.built.min_shares_out !== null)
     terms.minimum = { mint: strategy.share_mint, value: result.built.min_shares_out };
-  return {
-    nextAction: actionFor(
-      source,
-      result.built.unsigned_transaction,
-      result.built.last_valid_block_height
-    ),
-    terms,
-    buildRef: { kind: "earn.strategy_transaction", id: result.built.id },
-  };
+  return preparedTransactionAction(source, result.built, terms, "earn.strategy_transaction");
 }
 
 type WithdrawalPosition = EarnPositionRow & {
@@ -587,11 +638,7 @@ async function buildRecoveryAction(
     terms.minimum = null;
     terms.description =
       "Release the wallet's current pending redemption at execution, including any replacement request. Available wYLDS stays in the wallet; this does not return PRIME or pay USDC.";
-    return {
-      nextAction: actionFor(source, built.unsignedTransaction, built.lastValidBlockHeight),
-      terms,
-      buildRef: { kind: "earn.queued_transaction", id: built.id },
-    };
+    return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
   }
   if (selected.recovery === undefined) throw internalError("Escrow recovery request is missing");
   const built = await prepareQueuedStrategyRecovery(c.env, {
@@ -603,11 +650,7 @@ async function buildRecoveryAction(
     ...(await custodySigning(c, resolved, "earn.queued_withdraw_cancel")),
   });
   terms.inputAmount = { mint: selected.recovery.share_mint, value: selected.recovery.shares };
-  return {
-    nextAction: actionFor(source, built.unsignedTransaction, built.lastValidBlockHeight),
-    terms,
-    buildRef: { kind: "earn.queued_transaction", id: built.id },
-  };
+  return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
 }
 
 async function buildSelectedWithdrawalAction(
@@ -639,11 +682,7 @@ async function buildSelectedWithdrawalAction(
         mint: built.build.token_mint,
         value: built.build.quoted_assets,
       };
-    return {
-      nextAction: actionFor(source, built.unsignedTransaction, built.lastValidBlockHeight),
-      terms,
-      buildRef: { kind: "earn.queued_transaction", id: built.id },
-    };
+    return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
   const built = await buildWalletWithdrawalTransaction(c.env, {
@@ -662,11 +701,7 @@ async function buildSelectedWithdrawalAction(
     feePayer: intent.feePayer,
     ...(await custodySigning(c, resolved, "earn.withdraw")),
   });
-  return {
-    nextAction: actionFor(source, built.unsigned_transaction, built.last_valid_block_height),
-    terms,
-    buildRef: { kind: "earn.strategy_transaction", id: built.id },
-  };
+  return preparedTransactionAction(source, built, terms, "earn.strategy_transaction");
 }
 
 /** Refresh's dispatcher; never signs or broadcasts. */

@@ -8,7 +8,7 @@ import {
 } from "@sdp/types/earn-withdrawal-routes";
 import type { MovementId } from "@sdp/types/movements";
 import type { Operation } from "@sdp/types/operations";
-import { operationResponseSchema } from "@sdp/types/operations";
+import { OPERATION_NETWORK_FEE_KIND, operationResponseSchema } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
@@ -75,6 +75,7 @@ import type {
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
+import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
@@ -388,6 +389,8 @@ async function seedOperationScope(environment: SdpEnvironment) {
   strategyId = strategy.id;
 }
 
+const clusterRpc = installClusterRpcStub();
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -398,6 +401,7 @@ beforeEach(async () => {
   await clearKVStores(env);
   vi.resetAllMocks();
   spyOnFlowBoundaries();
+  clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: 5_001 });
   // Chain observations are this suite's boundary: nothing is seen landing or expiring.
   vi.spyOn(observationRpc, "createOperationObservationRpc").mockReturnValue({
     confirmedHeight: async () => 50n,
@@ -421,32 +425,45 @@ beforeEach(async () => {
   unsigned = bytes.unsigned;
   signed = bytes.signed;
   mocks.broadcast.mockResolvedValue(undefined);
-  mocks.build.mockImplementation(async (binding: Env, input: WalletDepositBuildInput) => ({
-    kind: "built",
-    built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
-      id: generateEarnWalletTransactionId(),
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      environment: currentClusterScope().environment,
-      provider: input.provider,
-      custodyWalletId: input.custodyWalletId,
-      strategyId: input.strategyId,
-      direction: "deposit",
-      ownerAddress: input.ownerAddress,
-      vaultAddress: input.providerReference,
-      tokenMint: input.tokenMint,
-      shareMint: input.shareMint,
-      label: input.label,
-      denomination: input.tokenMint,
-      amountRequested: input.amount,
-      minSharesOut: "1",
-      createsShareAccount: false,
-      unsignedTransaction: unsigned,
-      lastValidBlockHeight: "100",
-      createdBy: input.userId,
-      initiatedByKeyId: input.apiKeyId,
-    }),
-  }));
+  mocks.build.mockImplementation(async (binding: Env, input: WalletDepositBuildInput) => {
+    const swap = input.swap && {
+      instructions: [],
+      lookupTableAddresses: [],
+      sourceAmount: input.amount,
+      quotedAmount: "9.99",
+      minOutAmount: "9.98",
+      priceImpactPct: "0",
+      routeLabels: [],
+      slippageBps: input.swap.slippageBps,
+    };
+    return {
+      kind: "built",
+      swap,
+      built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
+        id: generateEarnWalletTransactionId(),
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        environment: currentClusterScope().environment,
+        provider: input.provider,
+        custodyWalletId: input.custodyWalletId,
+        strategyId: input.strategyId,
+        direction: "deposit",
+        ownerAddress: input.ownerAddress,
+        vaultAddress: input.providerReference,
+        tokenMint: input.tokenMint,
+        shareMint: input.shareMint,
+        label: input.label,
+        denomination: input.tokenMint,
+        amountRequested: swap?.minOutAmount ?? input.amount,
+        minSharesOut: "1",
+        createsShareAccount: false,
+        unsignedTransaction: unsigned,
+        lastValidBlockHeight: "100",
+        createdBy: input.userId,
+        initiatedByKeyId: input.apiKeyId,
+      }),
+    };
+  });
   mocks.withdrawBuild.mockImplementation(async (binding: Env, input: WalletWithdrawalBuildInput) =>
     createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
       id: generateEarnWalletTransactionId(),
@@ -951,6 +968,7 @@ describe("Earn core operation HTTP flow", () => {
     } finally {
       quota.mockRestore();
     }
+    clusterRpc.answer("getFeeForMessage", { context: { slot: 41 }, value: 5_021 });
     const retry = await request(
       `operations/${deposit.id}/refresh`,
       "POST",
@@ -958,6 +976,12 @@ describe("Earn core operation HTTP flow", () => {
       "metered-deposit-refresh"
     );
     expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(await readOperation(retry)).toMatchObject({
+      version: deposit.version + 1,
+      terms: {
+        fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005021" }],
+      },
+    });
     expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
@@ -1392,10 +1416,28 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
+  it("keeps the prepared owner transaction when the network fee is unavailable", async () => {
+    clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: null });
+
+    const operation = await prepare();
+
+    expect(operation).toMatchObject({
+      status: "prepared",
+      version: 1,
+      terms: { fees: null },
+      nextAction: { type: "sign_transaction", transaction: unsigned, lastValidBlockHeight: "100" },
+    });
+    expect(await readOperation(await request(`operations/${operation.id}`))).toEqual(operation);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(1);
+  });
+
   it("prepares and submits with only an API key and owner signature, without registering a wallet", async () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
     expect(operation.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(operation.terms.fees).toEqual([
+      { kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" },
+    ]);
     const replay = await request(
       "earn/deposit",
       "POST",
@@ -1404,6 +1446,9 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect((await readOperation(replay)).id).toBe(operation.id);
     expect(mocks.build).toHaveBeenCalledTimes(1);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toEqual([
+      { cluster: "devnet", method: "getFeeForMessage" },
+    ]);
     expect(mocks.build.mock.calls[0]?.[1]?.swap).toBeUndefined();
     const accepted = await request(
       `operations/${operation.id}/submit`,
@@ -1462,7 +1507,7 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
-  it("infers an atomic swap from the funding mint and returns one signable deposit action", async () => {
+  it("infers an atomic swap and persists the reviewed amounts for one signable action", async () => {
     const amount = { mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address, value: "10" };
     const response = await request(
       "earn/deposit",
@@ -1477,10 +1522,18 @@ describe("Earn core operation HTTP flow", () => {
       status: "prepared",
       version: 1,
       intent: { amount },
-      terms: { inputAmount: amount },
+      terms: {
+        inputAmount: amount,
+        swap: {
+          quotedOutput: { mint: TOKEN, value: "9.99" },
+          depositAmount: { mint: TOKEN, value: "9.98" },
+        },
+      },
       nextAction: { type: "sign_transaction", transaction: unsigned },
       buildRef: { kind: "earn.strategy_transaction" },
     });
+    const read = await readOperation(await request(`operations/${operation.id}`));
+    expect(read.terms).toEqual(operation.terms);
     expect(mocks.build).toHaveBeenCalledOnce();
     expect(mocks.build).toHaveBeenCalledWith(
       env,
@@ -1651,7 +1704,10 @@ describe("Earn core operation HTTP flow", () => {
       status: "prepared",
       nextAction: { type: "submit" },
       intent: { positionId },
-      terms: { estimate: { mint: TOKEN, value: "9.9" } },
+      terms: {
+        estimate: { mint: TOKEN, value: "9.9" },
+        fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" }],
+      },
     });
     expect(mocks.quoteWithdrawal).toHaveBeenCalledTimes(1);
     expect(mocks.withdrawBuild).toHaveBeenCalledWith(

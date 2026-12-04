@@ -4,7 +4,9 @@ import { PROVIDER_MODES } from "./custody";
 import {
   complianceProviderAvailabilityEntrySchema,
   custodyProviderAvailabilityEntrySchema,
-  earnProviderAvailabilityEntrySchema,
+  EARN_PROVIDERS,
+  type EarnProviderId,
+  earnProviderAvailabilityEntrySchemaFor,
   rampProviderAvailabilityEntrySchema,
 } from "./provider-access";
 import { MANAGED_RPC_PROVIDERS } from "./rpc";
@@ -30,15 +32,34 @@ const rpcIntegrationSchema = z.object({
 /**
  * One provider the caller's environment knows about: its provider availability
  * entry, plus the custody setup for custody providers and the managed RPC pool
- * in failover order.
+ * in failover order. Earn entries name only `earnProviders`.
  */
-export const integrationSchema = z.discriminatedUnion("family", [
-  custodyProviderAvailabilityEntrySchema.extend({ setup: custodySetupSchema }),
-  complianceProviderAvailabilityEntrySchema,
-  rampProviderAvailabilityEntrySchema,
-  earnProviderAvailabilityEntrySchema,
-  rpcIntegrationSchema,
-]);
+function integrationSchemaFor(earnProviders: readonly EarnProviderId[]) {
+  return z.discriminatedUnion("family", [
+    custodyProviderAvailabilityEntrySchema.extend({ setup: custodySetupSchema }),
+    complianceProviderAvailabilityEntrySchema,
+    rampProviderAvailabilityEntrySchema,
+    earnProviderAvailabilityEntrySchemaFor(earnProviders),
+    rpcIntegrationSchema,
+  ]);
+}
+
+/**
+ * `GET /v1/integrations` with Earn entries naming only `earnProviders`. The
+ * public document passes the Earn shelf's providers (`EARN_SHELF_PROVIDERS`),
+ * the only ones the API lists.
+ *
+ * @param earnProviders - The Earn providers an Earn entry may name.
+ * @returns The response schema.
+ */
+export function integrationsSchemaFor(earnProviders: readonly EarnProviderId[]) {
+  return z.object({
+    environment: z.enum(SDP_ENVIRONMENTS),
+    providers: z.array(integrationSchemaFor(earnProviders)),
+  });
+}
+
+export const integrationSchema = integrationSchemaFor(EARN_PROVIDERS);
 export type Integration = z.infer<typeof integrationSchema>;
 export type IntegrationFamily = Integration["family"];
 export type CustodyIntegration = Extract<Integration, { family: "custody" }>;
@@ -46,12 +67,11 @@ export type CustodyIntegration = Extract<Integration, { family: "custody" }>;
 /**
  * `GET /v1/integrations`: every provider the deployment's release channel
  * publishes for the caller's environment, in family order (custody,
- * compliance, ramps, earn, rpc) and each family's provider order.
+ * compliance, ramps, earn, rpc) and each family's provider order. Earn lists
+ * only the providers on the Earn shelf, but this schema accepts every
+ * registered one, so a client parses an API built from an older or newer shelf.
  */
-export const integrationsSchema = z.object({
-  environment: z.enum(SDP_ENVIRONMENTS),
-  providers: z.array(integrationSchema),
-});
+export const integrationsSchema = integrationsSchemaFor(EARN_PROVIDERS);
 export type Integrations = z.infer<typeof integrationsSchema>;
 
 const integrationModeSchema = z.enum(PROVIDER_MODES);

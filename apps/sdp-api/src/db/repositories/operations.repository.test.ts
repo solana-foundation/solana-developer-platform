@@ -4,6 +4,7 @@ import {
   type OperationStatus,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
+import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, type DatabaseClient, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
@@ -19,7 +20,7 @@ import * as operationRecovery from "@/services/jobs/reconcile-operations";
 import { OperationsService, type PreparedOperationResult } from "@/services/operations.service";
 import { runAsRecordedOperationPrincipal } from "@/services/operations-principal";
 import { deferred } from "@/test/helpers/deferred";
-import { env } from "@/test/helpers/env";
+import { adminDatabaseUrl, env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { readEarnRecoveryHealth } from "./earn-recovery-health.repository";
@@ -107,6 +108,27 @@ describe("durable operations repository", () => {
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
   });
 
+  it("omits stale swap terms after a previous image replaces the reviewed action", async () => {
+    const deposit = input();
+    const swap = {
+      quotedOutput: { mint: "deposit-token", value: "0.999" },
+      depositAmount: { mint: "deposit-token", value: "0.998" },
+    };
+    deposit.prepared.terms.swap = swap;
+    const repo = repository();
+    const { record } = await repo.createOrReplay(deposit);
+    expect(record.operation.terms.swap).toEqual(swap);
+
+    await getDb(env).execute(
+      "UPDATE operations SET action_id = ?, action_version = action_version + 1 WHERE id = ?",
+      ["opa_from_previous_image", record.operation.id]
+    );
+
+    const updated = await repo.findByRequest(scope, "earn.deposit", deposit.requestKey);
+    expect(updated?.operation.actionId).toBe("opa_from_previous_image");
+    expect(updated?.operation.terms.swap).toBeUndefined();
+  });
+
   it("health watches accepted due actions, excluding unsigned, leased and future work", async () => {
     const age = async () =>
       (await readEarnRecoveryHealth(getDb(env), "sandbox")).find(
@@ -154,6 +176,52 @@ describe("durable operations repository", () => {
       (await readEarnRecoveryHealth(getDb(env), "sandbox")).find((row) => row.queue === "accepted")
         ?.overdue_seconds
     ).toBe(0);
+  });
+
+  it("claims recovery on the same prepared connection after an additive migration", async () => {
+    const db = getDb(env);
+    const operations = repository();
+    const requested = await createClaim();
+    await operations.requestExecution(scope, requested);
+    await operations.release(scope, requested);
+
+    const workerConnection = () =>
+      db.queryOne<{ pid: number; statements: string[] }>(
+        `SELECT pg_backend_pid() AS pid,
+           ARRAY(SELECT name FROM pg_prepared_statements
+             WHERE statement LIKE ? OR statement LIKE ? ORDER BY name) AS statements`,
+        ["%FOR UPDATE SKIP LOCKED%", "WITH leased AS (%"]
+      );
+
+    for (let scan = 0; scan < 3; scan += 1) {
+      const picked = await operations.claimNextRecovery(scope.environment);
+      if (picked === null) throw new Error("Expected the worker to claim the queued operation");
+      expect(picked.claim.operation.id).toBe(requested.operation.id);
+      expect(await operations.release(scope, picked.claim)).toBe(true);
+    }
+
+    const before = await workerConnection();
+    expect(before).toEqual({ pid: expect.any(Number), statements: expect.any(Array) });
+    expect(before?.statements).toHaveLength(2);
+
+    const migrator = new pg.Client({ connectionString: adminDatabaseUrl });
+    await migrator.connect();
+    try {
+      await migrator.query("ALTER TABLE operations ADD COLUMN migration_compat_probe jsonb");
+      const picked = await operations.claimNextRecovery(scope.environment);
+      expect(picked?.claim).toMatchObject({
+        operation: { id: requested.operation.id },
+        fence: requested.fence + 4,
+        firstExecutionClaim: false,
+      });
+      expect(await workerConnection()).toEqual(before);
+    } finally {
+      try {
+        await migrator.query("ALTER TABLE operations DROP COLUMN IF EXISTS migration_compat_probe");
+      } finally {
+        await migrator.end();
+      }
+    }
   });
 
   it("concurrent same-key preparation records one immutable operation", async () => {

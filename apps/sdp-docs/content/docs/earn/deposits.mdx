@@ -20,12 +20,19 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
 | `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
 
-On mainnet you can fund with USDC, USDG, PYUSD or USDT when the strategy takes
-another token. Set `amount.mint` to the token you fund with. SDP puts the swap
-and the deposit in one transaction, so a deposit can't half-execute. If they
-don't fit in one transaction, preparation fails before anything is signed.
-`slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%). Devnet has
-no swap routes, so fund a devnet deposit with the deposit token.
+On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
+USDT. Set `amount.mint` to the token you fund with. If it differs from the
+strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
+If a suitable route can't fit, preparation fails before signing. Choose a
+different funding token or use the strategy's deposit token. `slippageBps`
+also caps the swap, which otherwise allows 2 bps (0.02%).
+
+If either instruction fails on-chain, Solana rolls back both legs. The network
+can still charge its transaction fee.
+
+Use the strategy's deposit mint on devnet and for purchases that settle later.
+A funding swap for a purchase that settles later returns `400 BAD_REQUEST`
+with `details.reason` set to `swap_requires_atomic_deposit`.
 
 On a production project, SDP checks the jurisdiction your organization
 declared when it requested mainnet access, at prepare and again at submit. A
@@ -38,7 +45,10 @@ all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.
 Replaying a preparation with the same `Idempotency-Key` adds no volume.
 
-A deposit that would exceed an enforced limit returns
+The vault exposure cap measures the amount going into the vault, in its
+deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
+
+A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
 Retry with the same `Idempotency-Key` and body once capacity is available.
 A usage lookup failure returns `503` when SDP enforces the limit. Preparation
@@ -49,11 +59,15 @@ continues if the limit runs in shadow mode. Withdrawals bypass the limit.
 Preparation returns `202` with an [operation](/docs/earn/api-overview#operation),
 after SDP quotes and simulates the transaction. Show your customer:
 
+- `terms.inputAmount` is the funding amount. For a swap-funded deposit,
+  `terms.swap.quotedOutput` shows what the swap quotes in the deposit token.
+  `terms.swap.depositAmount` shows the amount encoded in the deposit. The swap
+  must deliver at least that amount, and any excess stays in the wallet.
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
-- `terms.fees`: `null` today. Earn doesn't itemize fees, and `null` doesn't
-  mean free.
+- `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
+  when Solana can price the prepared transaction. Account rent is separate.
 
 ## Sign and submit
 

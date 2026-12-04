@@ -73,14 +73,12 @@ lists the program on each cluster. Once the transaction confirms, it shows the
 shares the owner received. SDP runs the same checks against the strategy or
 position every time it builds a transaction.
 
-Some funds work through orders instead of a vault. A WisdomTree subscription
-sends USDC to a wallet the issuer operates. The issuer's transfer agent delivers
-the fund tokens later. A redemption sends the fund tokens back to an
-issuer wallet and waits for USDC. Earn doesn't mint those tokens or control
-their backing. The
-[fund and compliance-program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/wisdomtree-programs.ts)
-lists the supported mints and transfer hook. Check how each strategy works
-instead of assuming every real-world asset is a vault.
+Some funds work through orders instead of a vault. A subscription sends the
+deposit token to a wallet the issuer operates, and the issuer delivers the fund
+tokens later. A redemption sends the fund tokens back to an issuer wallet and
+waits for the payout. Earn doesn't mint those tokens or control their backing.
+Check how each strategy works instead of assuming every real-world asset is a
+vault.
 
 ## One integration, many customers
 

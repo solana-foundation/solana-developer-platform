@@ -1022,7 +1022,7 @@ refusals when SDP configures a limit for your project.
       "terms": {
         "estimate": { "mint": "<share-mint>", "value": "9.84" },
         "minimum": null,
-        "fees": null
+        "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }]
       },
       "nextAction": {
         "type": "sign_transaction",
@@ -1208,14 +1208,12 @@ lists the program on each cluster. Once the transaction confirms, it shows the
 shares the owner received. SDP runs the same checks against the strategy or
 position every time it builds a transaction.
 
-Some funds work through orders instead of a vault. A WisdomTree subscription
-sends USDC to a wallet the issuer operates. The issuer's transfer agent delivers
-the fund tokens later. A redemption sends the fund tokens back to an
-issuer wallet and waits for USDC. Earn doesn't mint those tokens or control
-their backing. The
-[fund and compliance-program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/wisdomtree-programs.ts)
-lists the supported mints and transfer hook. Check how each strategy works
-instead of assuming every real-world asset is a vault.
+Some funds work through orders instead of a vault. A subscription sends the
+deposit token to a wallet the issuer operates, and the issuer delivers the fund
+tokens later. A redemption sends the fund tokens back to an issuer wallet and
+waits for the payout. Earn doesn't mint those tokens or control their backing.
+Check how each strategy works instead of assuming every real-world asset is a
+vault.
 
 ## One integration, many customers
 
@@ -1377,7 +1375,7 @@ and every call after that returns its new state:
     "inputAmount": { "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "value": "100" },
     "estimate": { "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs", "value": "98.41" },
     "minimum": null,
-    "fees": null,
+    "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }],
     "options": []
   },
   "canCancel": false,
@@ -1393,7 +1391,7 @@ and every call after that returns its new state:
 | `status` | Where it is, in the table below. |
 | `nextAction` | What to do next: sign, choose a route, or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
-| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and route `options` for a withdrawal. |
+| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), the [Solana network fee and its payer](/docs/earn/integration-details#fees-and-rates), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
@@ -1572,12 +1570,19 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
 | `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
 
-On mainnet you can fund with USDC, USDG, PYUSD or USDT when the strategy takes
-another token. Set `amount.mint` to the token you fund with. SDP puts the swap
-and the deposit in one transaction, so a deposit can't half-execute. If they
-don't fit in one transaction, preparation fails before anything is signed.
-`slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%). Devnet has
-no swap routes, so fund a devnet deposit with the deposit token.
+On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
+USDT. Set `amount.mint` to the token you fund with. If it differs from the
+strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
+If a suitable route can't fit, preparation fails before signing. Choose a
+different funding token or use the strategy's deposit token. `slippageBps`
+also caps the swap, which otherwise allows 2 bps (0.02%).
+
+If either instruction fails on-chain, Solana rolls back both legs. The network
+can still charge its transaction fee.
+
+Use the strategy's deposit mint on devnet and for purchases that settle later.
+A funding swap for a purchase that settles later returns `400 BAD_REQUEST`
+with `details.reason` set to `swap_requires_atomic_deposit`.
 
 On a production project, SDP checks the jurisdiction your organization
 declared when it requested mainnet access, at prepare and again at submit. A
@@ -1590,7 +1595,10 @@ all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.
 Replaying a preparation with the same `Idempotency-Key` adds no volume.
 
-A deposit that would exceed an enforced limit returns
+The vault exposure cap measures the amount going into the vault, in its
+deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
+
+A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
 Retry with the same `Idempotency-Key` and body once capacity is available.
 A usage lookup failure returns `503` when SDP enforces the limit. Preparation
@@ -1601,11 +1609,15 @@ continues if the limit runs in shadow mode. Withdrawals bypass the limit.
 Preparation returns `202` with an [operation](/docs/earn/api-overview#operation),
 after SDP quotes and simulates the transaction. Show your customer:
 
+- `terms.inputAmount` is the funding amount. For a swap-funded deposit,
+  `terms.swap.quotedOutput` shows what the swap quotes in the deposit token.
+  `terms.swap.depositAmount` shows the amount encoded in the deposit. The swap
+  must deliver at least that amount, and any excess stays in the wallet.
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
-- `terms.fees`: `null` today. Earn doesn't itemize fees, and `null` doesn't
-  mean free.
+- `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
+  when Solana can price the prepared transaction. Account rent is separate.
 
 ## Sign and submit
 
@@ -1819,6 +1831,10 @@ lists it first, then every other route open right now, each with its
 `settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
+The prepared transaction's [network fee and payer](/docs/earn/integration-details#fees-and-rates)
+are in `terms.fees`. For a delayed exit this prices the transaction that opens
+the request or order. Final settlement happens later.
+
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
@@ -1913,7 +1929,7 @@ While the withdrawal waits for your choice, `canCancel` is `true` and
 permission (`earn.manage`).
 [Recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
 and
-[release a pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
+[release a pending redemption](/docs/earn/integration-details#release-a-pending-redemption)
 cover what each one does.
 
 ## Sign, submit and track
@@ -1980,7 +1996,9 @@ API keys in the project share the allowance.
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
-3. Show `terms`, have the wallet sign `nextAction.transaction`, and submit it.
+3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
+   and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
+   Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
@@ -2005,19 +2023,17 @@ Source: https://platform.solana.com/docs/earn/integration-details
 ## Vault composition, liquidity and timing
 
 `GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
-and approved Plume vaults after their first successful refresh. It describes
-how the vault's reported assets are allocated:
+vaults after their first successful refresh. It describes how the vault's
+reported assets are allocated:
 
-- `allocations[].marketName` names the lending market or underlying asset;
-  `reserve` is its provider identifier (a reserve address, an asset slug, or
-  `off-chain` for the vault's reported off-chain holdings).
+- `allocations[].marketName` names the lending market; `reserve` is the
+  reserve's address.
 - `allocations[].actualPct` is that holding's percentage of reported vault assets.
   `"90"` means 90%, not a target weight, utilization rate or APY.
 - `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
-  idle capital; for Plume it spans the vault's chains and does not mean instant
-  redemption liquidity on Solana.
-- `asOf` is the provider observation time, or the start of SDP's read when the
-  provider supplies no observation time (Plume). `fetchedAt` is SDP's last successful fetch.
+  idle capital.
+- `asOf` is the provider's observation time. `fetchedAt` is SDP's last
+  successful fetch.
 
 SDP refreshes the database cache about every five minutes. Discovery reads the
 cache without calling the provider. The dashboard's mainnet preview in sandbox uses
@@ -2026,42 +2042,6 @@ retains the last successful snapshot and both timestamps, so check `asOf` before
 presenting it as recent. An absent field means no snapshot is available, not
 zero allocation. These figures explain the vault; deposits and withdrawals
 still use their live preparation terms.
-
-### Plume redemption details
-
-Plume's composition includes reported holdings and pending asset transfers,
-with percentages computed from their combined values. A failed or partial
-provider read retains the previous complete snapshot, including its timestamps.
-Single-asset vaults can show one holding at 100%; multi-asset vaults show the
-reported breakdown rather than assuming all exposure is to one RWA.
-
-The optional `composition.liquiditySchedule` lists Plume's cumulative USD
-redemption commitments for the whole vault. Each tier contains `date`,
-`businessDays` and `liquidityUsd`. Use the supplied business-day tier directly;
-do not calculate it from the date. A null `businessDays` denotes a date-based
-deadline. Dates follow US Eastern business-day and holiday rules. Amounts are
-shared across investors, not additive and not a personal withdrawal quote.
-
-The schedule may omit an instant tier or stop before later tiers; do not invent
-zeroes or interpolate missing deadlines. An empty schedule has no published tiers.
-
-The optional `composition.withdrawalMinimumHours` is Plume's minimum waiting
-period for its default USDC standard redemption window; it is absent when that
-window is unavailable. It establishes eligibility,
-not guaranteed settlement. Actual withdrawal completion depends on liquidity
-and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. SDP's core API and dashboard currently use the
-standard withdrawal route; Plume's instant redemption mode is not exposed
-as a selectable SDP withdrawal option.
-
-SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
-estimate does not apply to this route; there is no published fixed end-to-end
-deposit estimate.
-
-Sources: [Plume liquidity and redemptions](https://app.plume.org/docs/about/liquidity-and-redemptions),
-[liquidity schedule](https://app.plume.org/docs/developers/api/reference/vaults/slug/liquidity-schedule/get),
-[redemption windows](https://app.plume.org/docs/developers/api/reference/vaults/slug/redemption-windows/get),
-and [cross-chain settlement](https://app.plume.org/docs/about/cross-chain).
 
 ## Next actions
 
@@ -2174,25 +2154,25 @@ Recovery doesn't reopen the original operation, and its `/cancel` stays
 unavailable. Expiry alone doesn't make shares recoverable, and neither does a
 missing provider request.
 
-## Release a pending Hastra redemption
+## Release a pending redemption
 
-If a tracked Hastra position has a pending operator redemption on record, send
-the same `POST /v1/earn/withdraw` with `amount: { "kind": "all" }`. SDP checks
-the current provider request and offers **Release current pending redemption**
-(`release_current_redemption`), even when the wallet holds no free PRIME or
-wYLDS. Select it with `/refresh`, review the transaction, then sign and submit
-as usual.
+If a tracked position has a pending redemption at par (`operator_redemption`)
+on record, send the same `POST /v1/earn/withdraw` with
+`amount: { "kind": "all" }`. SDP checks the current provider request and offers
+**Release current pending redemption** (`release_current_redemption`), even
+when the wallet holds no free shares or intermediate token. Select it with
+`/refresh`, review the transaction, then sign and submit as usual.
 
-The release closes whichever Hastra request is current **when the transaction
+The release closes whichever request is current **when the transaction
 executes**, including a replacement created after you reviewed it. It revokes
-Hastra's burn delegation if it's still there and leaves other delegates alone.
-Hastra's instruction can't target an earlier request cycle or guarantee an
-unlocked amount, so review that before signing.
+the provider's burn delegation if it's still there and leaves other delegates
+alone. The provider's instruction can't target an earlier request cycle or
+guarantee an unlocked amount, so review that before signing.
 
-A release doesn't mint PRIME or deliver USDC. Once SDP verifies the cancellation
-transaction, the result is `settlementOutcome: "recovered"` with
-`settledAmount: null`. Read the position's `parIntermediate` for its current
-wYLDS balance. An issuer freeze can still block a release.
+A release doesn't return shares or deliver the deposit token. Once SDP verifies
+the cancellation transaction, the result is `settlementOutcome: "recovered"`
+with `settledAmount: null`. Read the position's `parIntermediate` for its
+current intermediate token balance. An issuer freeze can still block a release.
 
 The earlier redemption's financial record doesn't change. Its operation ends
 `failed` with `REDEMPTION_SUPERSEDED`, with no settled amount or settlement
@@ -2274,29 +2254,39 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+For a funding swap, compare `terms.inputAmount` with
+`terms.swap.quotedOutput` to show the quoted conversion. Show
+`terms.swap.depositAmount` as the amount the transaction sets aside for the
+deposit. A better-than-minimum swap leaves the excess in the wallet.
+
 A position can have a known `shares` balance while its `tokenValue` is absent.
-Treat an unavailable conversion rate, including a reset Hastra price, as unknown
-value. Keep the holding visible; never replace its missing value with zero.
+Treat an unavailable conversion rate as unknown value. Keep the holding visible;
+never replace its missing value with zero.
 
 | Cost | What you can know |
 | --- | --- |
-| Network fees and rent | For an owner address, the owner pays them unless you set a separate `feePayer`, which must also sign. SDP can sponsor an SDP custody wallet's fees. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
+| Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
+| Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
 | Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees` is `null` today, which doesn't mean free: Earn doesn't itemize
-transaction fees or ongoing provider costs.
+`terms.fees: null` means the prepared action has no fee quote. Refreshing a
+custody preparation returns a new action and fee quote when available. The SOL
+fee applies to that transaction. Submit the action version you reviewed.
+
+The dashboard refreshes custody terms while Review is visible. Confirmation
+pauses until the refreshed terms appear.
+
 `rate.value` is the APY the provider reports. It isn't a promise of returns
 after costs, and Earn doesn't normalize rates across providers into one net
 yield.
 
 ## Permissioned tokens and transfer hooks
 
-Earn supports specific provider instruments and their token programs.
-WisdomTree fund tokens, for example, use Token-2022 with an issuer compliance
-hook. Earn pins that program and adds the hook's accounts to the transaction.
-The signing wallet must allow every program and instruction in the transaction
-you reviewed.
+Earn supports specific provider instruments and their token programs. When a
+fund token uses Token-2022 with an issuer compliance hook, Earn pins that
+program and adds the hook's accounts to the transaction. The signing wallet
+must allow every program and instruction in the transaction you reviewed.
 
 That doesn't make Earn compatible with every transfer hook, gated mint or Token
 ACL policy. A listing doesn't prove an arbitrary token can be deposited or
@@ -2326,16 +2316,10 @@ signing. A refusal stops new broadcasts while Earn keeps observing any exposed
 signed transaction. Provider outages leave the operation retryable. Eligibility
 can still change before issuer delivery.
 
-WisdomTree requires a customer mapping in the same project, an approved wallet
-and access to the selected fund. Its onboarding (KYC/KYB, documents and
-wallet registration) is a separate issuer workflow. Only an active business
-customer can register a wallet. A retail application alone doesn't make a
-wallet eligible.
-
-For other providers, screen customers yourself and confirm the issuer's terms
-before you offer a strategy. Earn adds no eligibility check to withdrawals, but
-issuer hooks, freezes, liquidity and redemption decisions can still delay or
-block a payout.
+Where a provider has no eligibility check, screen customers yourself and confirm
+the issuer's terms before you offer a strategy. Earn adds no eligibility check
+to withdrawals, but issuer hooks, freezes, liquidity and redemption decisions
+can still delay or block a payout.
 
 ---
 
@@ -4590,11 +4574,11 @@ Source: https://platform.solana.com/docs/reference/api/integrations
 ### List integrations
 Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up.
+> Lists the providers this deployment publishes for your environment, whether you can use each one, and for custody providers whether you have set one up.
 
 `GET /v1/integrations`
 
-Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
+Earn lists only the providers SDP offers. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
 
@@ -4604,7 +4588,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
   - **`data`** · `object` · required
 
-    Every provider this deployment's release channel publishes for your environment; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
+    Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
 
     - **`environment`** · `string` · required · one of `sandbox`, `production`
 
@@ -4692,7 +4676,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
           - **`family`** · `string` · required · always `earn`
 
-          - **`provider`** · `string` · required · one of `veda`, `upshift`, `perena`, `kamino`, `jupiter_lend`, `ondo`, `hastra`, `wisdomtree`, `plume`
+          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`
 
           - **`available`** · `boolean` · required · always `true`
 
@@ -4700,7 +4684,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
           - **`family`** · `string` · required · always `earn`
 
-          - **`provider`** · `string` · required · one of `veda`, `upshift`, `perena`, `kamino`, `jupiter_lend`, `ondo`, `hastra`, `wisdomtree`, `plume`
+          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`
 
           - **`available`** · `boolean` · required · always `false`
 
@@ -15850,7 +15834,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/get-payment-wall
 
 `GET /v1/payments/wallets/{walletId}/balances`
 
-If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.
+Each SPL balance is what the wallet's associated token account for that mint holds; tokens in any other token account the wallet owns are not counted. If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.read` action.
 
@@ -16429,7 +16413,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfers/execute`
 
-Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. When the source wallet holds less SOL, or less of the token in its token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no token account for the token is refused earlier with 400 `BAD_REQUEST`.
+Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. An SPL transfer spends only from the source wallet's associated token account for the mint, never from another token account it owns. When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no associated token account for the token is refused earlier with 400 `BAD_REQUEST`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
@@ -18317,7 +18301,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfer-batches/execute`
 
-Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.
+Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A token batch pays every recipient from the source wallet's associated token account for the mint; a source wallet with no associated token account for it is refused with 400 `BAD_REQUEST` before anything is written or sent. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfer_batches.execute` action.
 
@@ -35821,7 +35805,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`composition`** · `object`
 
-        Cached actual vault holdings. Available for mainnet Kamino and approved Plume vaults after a successful refresh. Plume also includes a cumulative vault-wide liquiditySchedule and withdrawalMinimumHours for its default standard redemption window; neither guarantees an individual payout or cross-chain delivery time. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
+        Cached actual vault holdings. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
 
         - **`asOf`** · `string` · required · format `date-time`
 
@@ -35853,7 +35837,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`date`** · `string` · required · format `date`
 
-            Provider settlement deadline, in US Eastern time for Plume.
+            Provider settlement deadline, on its business calendar.
 
           - **`businessDays`** · `integer | null` · required · min 0
 
@@ -35875,7 +35859,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         Curator and risk framework metadata, as published by the provider. Curators publish heterogeneous frameworks, so this is an open shape.
 
-        - **`curator`** · `string` · example `allez`
+        - **`curator`** · `string` · example `jupiter`
 
         - **`riskTier`** · `string`
 
@@ -36232,13 +36216,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
+        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.
 
       - **`parIntermediate`** · `object`
 
-        The operator redemption's intermediate token the wallet holds outside any open request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
+        The operator redemption's intermediate token the wallet holds outside any open request, such as after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
 
-        - **`mint`** · `string` · required · example `8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih`
+        - **`mint`** · `string` · required
 
         - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36350,13 +36334,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
+            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.
 
           - **`parIntermediate`** · `object`
 
-            The operator redemption's intermediate token the wallet holds outside any open request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
+            The operator redemption's intermediate token the wallet holds outside any open request, such as after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
 
-            - **`mint`** · `string` · required · example `8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih`
+            - **`mint`** · `string` · required
 
             - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36650,13 +36634,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
+      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.
 
     - **`parIntermediate`** · `object`
 
-      The operator redemption's intermediate token the wallet holds outside any open request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
+      The operator redemption's intermediate token the wallet holds outside any open request, such as after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
 
-      - **`mint`** · `string` · required · example `8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih`
+      - **`mint`** · `string` · required
 
       - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36854,7 +36838,9 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. On mainnet, funding with another supported stablecoin (USDC, USDG, PYUSD or USDT) puts the swap and the deposit in one transaction; devnet has no swap routes. If they don't fit in one transaction, preparation refuses the deposit before signing and never splits it. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+
+If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. For swap funding, a 400 can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
 
 On a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.
 
@@ -37068,13 +37054,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -37386,7 +37392,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -37449,7 +37461,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -37500,7 +37518,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -37722,13 +37740,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -38026,7 +38064,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "value": "25.68"
         },
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "direct",
@@ -38118,7 +38162,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "value": "25.68"
         },
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "direct",
@@ -38408,13 +38458,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -38652,7 +38722,13 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
             "value": "25.68"
           },
-          "fees": null,
+          "fees": [
+            {
+              "kind": "network_wallet",
+              "mint": "So11111111111111111111111111111111111111112",
+              "value": "0.000005"
+            }
+          ],
           "options": [
             {
               "id": "direct",
@@ -38730,7 +38806,13 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             "value": "98.41"
           },
           "minimum": null,
-          "fees": null,
+          "fees": [
+            {
+              "kind": "network_wallet",
+              "mint": "So11111111111111111111111111111111111111112",
+              "value": "0.000005"
+            }
+          ],
           "options": []
         },
         "buildRef": {
@@ -38798,7 +38880,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -38974,13 +39056,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -39212,7 +39314,13 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -39472,13 +39580,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -39769,7 +39897,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/su
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -39814,7 +39948,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Refresh an operation
 Source: https://platform.solana.com/docs/reference/api/earn/refresh-operation
 
-> Prepares a new unsigned transaction and terms before submission.
+> Prepares a new unsigned transaction and terms before submission, including the new transaction's Solana network fee when available.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
@@ -40014,13 +40148,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -40302,7 +40456,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
           "value": "25.80"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "solver_queue",
@@ -40570,13 +40730,33 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`swap`** · `object`
+
+          - **`quotedOutput`** · `object` · required
+
+            Quoted swap output in the strategy's deposit token.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`depositAmount`** · `object` · required
+
+            Amount encoded in the deposit instruction, backed by the swap's minimum output.
+
+            - **`mint`** · `string` · required · min length 1 · max length 256
+
+            - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`fees`** · `object[] | null` · required · max items 32
+
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -40847,7 +41027,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
           "value": "25.80"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "solver_queue",
@@ -41796,7 +41982,7 @@ Source: https://platform.solana.com/docs/wallet-operations/balances
 
 > Per-wallet token balances with optional USD valuation via SDP.
 
-`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Token accounts with a zero balance are left out.
+`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Each token's balance is what the wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for that mint holds; tokens in any other token account are not counted. Zero balances are left out.
 
 ## Request
 
@@ -41895,7 +42081,7 @@ Use an executable quote for a trade and an independently verified valuation for 
 
 ## Compared with onchain RPC
 
-You can also list SPL token balances by calling `getTokenAccountsByOwner` on a Solana RPC node and decoding the token-account data. Use SDP's balances endpoint for:
+You can also list SPL token balances by calling `getTokenAccountsByOwner` on a Solana RPC node and decoding the token-account data. That call returns every token account the wallet owns, including any that are not its associated token account and that SDP does not count. Use SDP's balances endpoint for:
 
 - **Token resolution:** SDP resolves the mint to a symbol when it knows one; raw RPC returns mints only.
 - **USD pricing:** RPC has no prices.
@@ -41934,6 +42120,10 @@ Create wallets first: see [Set Up Wallets](/docs/guides/setup-wallets). A transf
 Pass `token` as `SOL` for native SOL, a well-known symbol such as `USDC`, or an SPL mint address. Pass a custom token by its mint. SDP resolves a symbol to its mint on your project's cluster and stores the mint on the transfer. The `token` filter on `GET /v1/payments/transfers` takes the same forms, and a well-known token matches whether you filter by symbol or by mint.
 
 Amounts are decimal strings in whole-token units: `"100.00"` is 100 tokens, whatever the mint's decimals. Every amount you send SDP takes this form, and SDP converts it to base units when it builds the transaction. Wallet balance responses return both forms: `amount` in base units and `uiAmount` as a decimal string.
+
+## Associated token accounts
+
+Payments reads and sends SPL tokens only through a wallet's associated token account: the one address derived from the wallet, the mint and the mint's token program (SPL Token or Token-2022). Wallet balances count that account, and transfers, payouts and off-ramp sales spend from it. Tokens in any other token account the wallet owns are left out of wallet balances and can't be sent through Payments. Move them into the associated token account first.
 
 ## Transfer execution
 
@@ -42168,9 +42358,11 @@ A Solana wallet holds either nothing or at least the rent-exempt minimum (about 
 
 ## Insufficient funds
 
-When the source wallet holds less SOL, or less of the token in its token account, than the amount, the transfer fails with `400 TRANSACTION_FAILED` and nothing is sent. The transfer is recorded `failed`, and its `error` says the wallet does not have enough funds. Fund the wallet, then send the payment again with a new `Idempotency-Key`: the failed key replays the same error.
+An SPL token payment spends from the source wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for the mint, never from another token account the wallet owns.
 
-A source wallet that has never held the token has no token account for it, so the request is refused earlier with `400 BAD_REQUEST` ("Source wallet has no token account for this mint").
+When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with `400 TRANSACTION_FAILED` and nothing is sent. The transfer is recorded `failed`, and its `error` says the wallet does not have enough funds. Fund the wallet, then send the payment again with a new `Idempotency-Key`: the failed key replays the same error.
+
+A source wallet with no associated token account for the mint is refused earlier with `400 BAD_REQUEST` ("Source wallet has no associated token account for this mint"), even if another of its token accounts holds the token.
 
 ## Deduplication
 
@@ -42336,6 +42528,8 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/execute \
     ]
   }'
 ```
+
+A token batch pays every recipient from the source wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for the mint. A source wallet with no associated token account for the mint is refused with `400 BAD_REQUEST` before the batch is stored, even if another of its token accounts holds the token.
 
 Each recipient names a counterparty account (`cpacct_…`) that is an active `crypto_wallet` account in the project. `counterpartyId` is optional; if you pass it, it must be that account's counterparty. An unknown, archived or mismatched account returns `404`. An account whose address changes while the batch is being prepared returns `409 TRANSFER_BATCH_DESTINATION_CHANGED` naming it in `error.details.counterpartyAccountIds`; nothing is sent, so send the request again. A batch takes up to 500 recipients.
 
@@ -43127,7 +43321,7 @@ A Sandbox project uses the `MOONPAY_SANDBOX_*` keys, and a Production project th
 
 - Quotes return `deliveryMode: "hosted"`: send the customer to `quote.hostedUrl`.
 - An offramp quote without `fiatCurrency` pays out in `USD`.
-- An offramp quote checks the source wallet's balance first, and refuses a sale the wallet can't fund with `400 INSUFFICIENT_TOKEN_BALANCE`.
+- An offramp quote checks the source wallet's balance first (for a token, what its [associated token account](/docs/payments/concepts#associated-token-accounts) holds), and refuses a sale the wallet can't fund with `400 INSUFFICIENT_TOKEN_BALANCE`.
 - Send SDP's asset rails, such as `usdc.solana`. SDP maps them to MoonPay's currency codes, such as `usdc_sol`.
 
 ---
@@ -45135,18 +45329,23 @@ Complete the required approvals for both changes.
 minute, then hourly. The connection and wallet detail pages show the result.
 
 The Editor user cannot read policies, so this setup shows **Provider policy not
-verified**; ask an authorized operator to review the published policy. A read
-that confirms no matching Transfer rule — or an `ALLOW` rule, which lets
-transfers proceed however its approver fields are filled, even beside a gated
-rule — shows **No provider policy detected**.
+verified**; ask an authorized operator to review the published policy.
+
+When SDP can read the policy, it checks Transfer, RAW and Program Call rules for
+the vault. Each needs a rule that requires approval, blocks, or is an `ALLOW`
+with a designated signer and limits. For Transfer the limit is whitelisted or
+named destinations; for RAW and Program Call it is a source naming this vault.
+A missing rule, or an `ALLOW` without those limits, shows **No provider policy
+detected**.
 
 A workspace that prefers automated verification can register the connection
 with an API user whose role may read the workspace's active policy, accepting
 that wider permission on the credential SDP stores; the check only reads
 policies, never edits or publishes them.
 
-Neither warning blocks signing. A detected rule does not prove its approvals or limits are
-appropriate, and this check does not verify RAW signing or program-call signing policies.
+Neither warning blocks signing. A detected rule does not prove its approvals or
+limits are appropriate. The check cannot see amount limits, Co-Signer callbacks or
+what a RAW request signs.
 
 ### Fund and test
 

@@ -28,7 +28,7 @@ export const earnCompositionPercentageSchema = z
 /** Cumulative vault-wide commitments, never a quote for one investor. */
 export const earnLiquidityScheduleSchema = z.array(
   z.object({
-    date: z.iso.date().describe("Provider settlement deadline, in US Eastern time for Plume."),
+    date: z.iso.date().describe("Provider settlement deadline, on its business calendar."),
     businessDays: z
       .number()
       .int()

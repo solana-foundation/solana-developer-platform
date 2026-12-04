@@ -52,6 +52,10 @@ else an older row's only option), and SQL that checks a reviewed route mirrors
 it. Later refreshes preserve that route or fail if it is unavailable. No
 separate selection column or preparation-only submission is needed.
 
+Swap review terms live in `operations.swap_terms` alongside the existing
+`terms` JSON for rollback compatibility. Project them into `terms.swap` only
+when their action ID matches the current action.
+
 Refresh and public cancellation are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the
 operation's history. A definitive signing refusal or proven nonexecution makes

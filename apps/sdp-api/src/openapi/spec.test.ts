@@ -1,10 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { CUSTODY_PROVIDER_CATALOG_BY_ID, CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import { EARN_SHELF_PROVIDERS, isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import {
   IDEMPOTENCY_REQUIRED_ROUTES,
   INTERNAL_IDEMPOTENCY_REQUIRED_ROUTES,
 } from "@sdp/types/idempotency-required-routes";
 import { RAMP_ONLY_TRANSFER_STATUSES } from "@sdp/types/payments";
+import { EARN_PROVIDERS } from "@sdp/types/provider-access";
 import { SDP_RELEASE_CHANNEL_NAMES, SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
 import type {
   OpenAPIObject,
@@ -791,6 +793,29 @@ describe("OpenAPI spec", () => {
     expect(JSON.stringify(experimentalCreate)).toContain(
       JSON.stringify(CUSTODY_PROVIDERS.filter((provider) => provider !== "local"))
     );
+  });
+
+  // GET /v1/integrations lists only the Earn shelf's providers, so no channel's
+  // document names another Earn provider id.
+  it("names only the Earn shelf's providers in every channel's document", () => {
+    const offShelf = EARN_PROVIDERS.filter((provider) => !isEarnProviderOnShelf(provider));
+    for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
+      const serialized = JSON.stringify(createPublicOpenApiDocument({ releaseChannel }));
+      expect(offShelf.filter((provider) => serialized.includes(`"${provider}"`))).toEqual([]);
+    }
+
+    const integrations = getJsonSchema(
+      createPublicOpenApiDocument(EXPERIMENTAL).paths?.["/v1/integrations"]?.get?.responses?.["200"]
+    );
+    const earnEntries = (
+      integrations.properties?.data?.properties?.providers?.items?.oneOf ?? []
+    ).flatMap((family) =>
+      (family.oneOf ?? [family]).filter((entry) => entry.properties?.family?.enum?.[0] === "earn")
+    );
+    expect(earnEntries.map((entry) => entry.properties?.provider?.enum)).toEqual([
+      EARN_SHELF_PROVIDERS,
+      EARN_SHELF_PROVIDERS,
+    ]);
   });
 
   it("drops a custody provider's own transfer fields where the channel does not publish it", () => {

@@ -18,6 +18,7 @@ import { broadcastVaultTransaction } from "./vault-execution.service";
  */
 const SLIPPAGE_SIMULATION_MARKERS = [
   "SlippageExceeded",
+  "SlippageToleranceExceeded",
   "Slippage tolerance exceeded",
   // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
   "SharesOutBelowMinimum",

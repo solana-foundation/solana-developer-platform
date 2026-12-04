@@ -2,6 +2,8 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SignatureInfo } from "@sdp/rpc/solana";
 import { formatDecimalAmount } from "@sdp/solana/amount";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { address } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import {
@@ -12,13 +14,19 @@ import {
   signatureHistoryEntry,
   syntheticAddress,
 } from "@/test/helpers/parsed-transactions";
+import { associatedTokenAddress } from "@/test/helpers/token-mints";
 import { buildObservedTransfersForSignatures } from "./observed-transfers";
 
 const PAYER = syntheticAddress(1);
 const WALLET_ADDRESS = syntheticAddress(2);
 const SOURCE_TOKEN_ACCOUNT = syntheticAddress(3);
-const DESTINATION_TOKEN_ACCOUNT = syntheticAddress(4);
 const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+/** The wallet's associated token account for USDC: SDP counts deposits there and nowhere else. */
+const DESTINATION_TOKEN_ACCOUNT = await associatedTokenAddress(
+  WALLET_ADDRESS,
+  address(USDC_MINT),
+  TOKEN_PROGRAM_ADDRESS
+);
 
 const context = {
   organizationId: "org_fanout_test",
@@ -266,5 +274,73 @@ describe("buildObservedTransfersForSignatures", () => {
       { id: `xfr_observed_wal_fanout_test_${observed.signature}_0_inbound`, amount: "2.5" },
       { id: `xfr_observed_wal_fanout_test_${observed.signature}_1.0_inbound`, amount: "2.5" },
     ]);
+  });
+  it("leaves out a deposit into a token account that is not the wallet's ATA", async () => {
+    const observed = signatureHistoryEntry(105, "confirmed");
+    const otherTokenAccount = syntheticAddress(6);
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 42,
+        blockTime: 1700000000,
+        accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, otherTokenAccount],
+        instructions: [
+          parsedTransferChecked({
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: otherTokenAccount,
+            mint: USDC_MINT,
+            authority: PAYER,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+        ],
+        innerInstructions: [],
+        preTokenBalances: [tokenBalance(2, PAYER, "2500000"), tokenBalance(3, WALLET_ADDRESS, "0")],
+        postTokenBalances: [
+          tokenBalance(2, PAYER, "0"),
+          tokenBalance(3, WALLET_ADDRESS, "2500000"),
+        ],
+      })
+    );
+
+    await expect(buildOnSandbox([observed])).resolves.toEqual([]);
+  });
+
+  it("leaves out a legacy account that becomes the wallet's in the same transaction", async () => {
+    // The payer's USDC ATA, handed to the wallet with SetAuthority: it is an ATA for its
+    // pre-balance owner, but not for the wallet it ends up with, so it is not the wallet's.
+    const observed = signatureHistoryEntry(106, "confirmed");
+    const sender = syntheticAddress(7);
+    const reassignedAccount = await associatedTokenAddress(
+      PAYER,
+      address(USDC_MINT),
+      TOKEN_PROGRAM_ADDRESS
+    );
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 43,
+        blockTime: 1700000000,
+        accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, reassignedAccount],
+        instructions: [
+          parsedTransferChecked({
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: reassignedAccount,
+            mint: USDC_MINT,
+            authority: sender,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+        ],
+        innerInstructions: [],
+        preTokenBalances: [tokenBalance(2, sender, "2500000"), tokenBalance(3, PAYER, "0")],
+        postTokenBalances: [
+          tokenBalance(2, sender, "0"),
+          tokenBalance(3, WALLET_ADDRESS, "2500000"),
+        ],
+      })
+    );
+
+    await expect(buildOnSandbox([observed])).resolves.toEqual([]);
   });
 });

@@ -2,7 +2,7 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import { PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
 import type { RampProviderId } from "@sdp/types/provider-access";
 import { SOL_MINT, type SolanaCluster, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import type { Signature } from "@solana/kit";
+import { address, type Signature } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -44,6 +44,7 @@ import {
   TEST_WALLET_ID,
 } from "@/test/helpers/payments-routes";
 import { readErrorResponse } from "@/test/helpers/payments-transfers";
+import { associatedTokenAddress } from "@/test/helpers/token-mints";
 import { seedRateLimit } from "@/test/mocks/kv";
 
 const observedTransfersResponseSchema = z.object({
@@ -431,7 +432,11 @@ describe("Payments routes — list transfers", () => {
     it("discovers observed custom token deposits from owned token account history", async () => {
       const observedSig = syntheticSignature(23);
       const customMint = syntheticAddress(23);
-      const destinationTokenAccount = syntheticAddress(24);
+      const destinationTokenAccount = await associatedTokenAddress(
+        address(TEST_SOLANA_ADDRESSES.wallet1),
+        customMint,
+        TOKEN_PROGRAM_ADDRESS
+      );
       const sourceTokenAccount = syntheticAddress(25);
       const customBalance = (accountIndex: number, owner: string, amount: string) =>
         parsedTokenBalance({
@@ -480,6 +485,15 @@ describe("Payments routes — list transfers", () => {
           uiAmountString: "25",
           state: "initialized",
         },
+        // A token account that is not the wallet's ATA: SDP never reads its history.
+        {
+          pubkey: syntheticAddress(24),
+          mint: customMint,
+          amount: "1000000",
+          decimals: 6,
+          uiAmountString: "1",
+          state: "initialized",
+        },
       ]);
       respondSignatureHistory(
         new Map([
@@ -512,7 +526,11 @@ describe("Payments routes — list transfers", () => {
     it("surfaces observed token mints into owned token accounts", async () => {
       const observedSig = syntheticSignature(26);
       const customMint = syntheticAddress(26);
-      const destinationTokenAccount = syntheticAddress(27);
+      const destinationTokenAccount = await associatedTokenAddress(
+        address(TEST_SOLANA_ADDRESSES.wallet1),
+        customMint,
+        TOKEN_PROGRAM_ADDRESS
+      );
       const mintAuthority = syntheticAddress(28);
       rpc.answer(
         "getTransaction",
@@ -596,7 +614,11 @@ describe("Payments routes — list transfers", () => {
         custodyWalletId: "cwlt_observed_production",
         publicKey: TEST_SOLANA_ADDRESSES.wallet3,
       });
-      const productionTokenAccount = syntheticAddress(31);
+      const productionTokenAccount = await associatedTokenAddress(
+        address(TEST_SOLANA_ADDRESSES.wallet3),
+        address(WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address),
+        TOKEN_PROGRAM_ADDRESS
+      );
       const observedSig = answerObservedSolDeposit(TEST_SOLANA_ADDRESSES.wallet3, [
         {
           pubkey: productionTokenAccount,

@@ -49,6 +49,10 @@ lists it first, then every other route open right now, each with its
 `settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
+The prepared transaction's [network fee and payer](/docs/earn/integration-details#fees-and-rates)
+are in `terms.fees`. For a delayed exit this prices the transaction that opens
+the request or order. Final settlement happens later.
+
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
@@ -143,7 +147,7 @@ While the withdrawal waits for your choice, `canCancel` is `true` and
 permission (`earn.manage`).
 [Recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
 and
-[release a pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
+[release a pending redemption](/docs/earn/integration-details#release-a-pending-redemption)
 cover what each one does.
 
 ## Sign, submit and track
