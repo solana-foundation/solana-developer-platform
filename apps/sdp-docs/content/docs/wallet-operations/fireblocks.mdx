@@ -144,7 +144,8 @@ policies alone do not authorize program calls.
 
 SDP sends the complete transaction for approval, verifies the returned signature,
 then handles fee sponsorship and broadcast where applicable. Fireblocks does
-not broadcast these proposals. Off-chain message signing still requires RAW.
+not broadcast these proposals. SDP sends no RAW requests, and Fireblocks wallets
+cannot sign off-chain messages in SDP.
 
 Open the wallet's **Settings → Ownership → Prove ownership** and approve promptly
 in Fireblocks. SDP simulates the signed transaction without broadcasting.

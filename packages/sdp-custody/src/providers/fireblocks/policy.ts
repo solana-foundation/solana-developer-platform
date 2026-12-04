@@ -50,8 +50,10 @@ const transferRuleSchema = z.object({
 type PolicyRule = z.infer<typeof transferRuleSchema>;
 
 /**
- * The operations SDP signs through on a Fireblocks vault: direct transfers, and the
- * sign-only RAW and program-call requests behind recurring payments, batches and Earn.
+ * The operations a Fireblocks policy governs for SDP's credential: transfers (direct
+ * payments) and sign-only program calls (recurring payments, batches and Earn). SDP
+ * never sends RAW requests; RAW is judged because a bare `ALLOW` would still let the
+ * credential sign arbitrary data alone.
  */
 export const FIREBLOCKS_POLICY_OPERATIONS = ["transfer", "raw", "program_call"] as const;
 export type FireblocksPolicyOperation = (typeof FIREBLOCKS_POLICY_OPERATIONS)[number];
