@@ -5,6 +5,7 @@ import {
   type CustodyProvider,
   type CustodyProviderSetupStatus,
   type CustodySetupStatusResponse,
+  isCustodyProvider,
 } from "@sdp/types/custody";
 import type { DatabaseClient } from "@/db/client";
 import {
@@ -28,10 +29,6 @@ function emptyCounts(): Record<CustodyConnectionLifecycle, number> {
 
 function isLifecycle(value: string): value is CustodyConnectionLifecycle {
   return (CUSTODY_CONNECTION_LIFECYCLES as readonly string[]).includes(value);
-}
-
-function isKnownProvider(value: string): value is CustodyProvider {
-  return (CUSTODY_PROVIDERS as readonly string[]).includes(value);
 }
 
 /**
@@ -62,7 +59,7 @@ export async function getCustodySetupStatus(
 
   const countsByProvider = new Map<CustodyProvider, Record<CustodyConnectionLifecycle, number>>();
   for (const row of connectionRows) {
-    if (!isKnownProvider(row.provider) || !isLifecycle(row.status)) {
+    if (!isCustodyProvider(row.provider) || !isLifecycle(row.status)) {
       continue;
     }
     const counts = countsByProvider.get(row.provider) ?? emptyCounts();
