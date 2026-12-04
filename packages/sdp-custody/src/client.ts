@@ -68,6 +68,16 @@ export function proposesInsteadOfSigning(provider: CustodyProvider): boolean {
   );
 }
 
+/**
+ * The account a proposing provider binds each proposal to, read without a credential: a binding
+ * is checked before any credential is decrypted. Undefined for a provider that binds none.
+ */
+export function custodyAccountOf(provider: CustodyProvider): ProviderAccount<unknown> | undefined {
+  if (!hasCustodyDefinition(provider)) return undefined;
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
+  return definition.account;
+}
+
 /** How long one provider request may take, the answer's body included. */
 const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
 

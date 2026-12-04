@@ -1,10 +1,10 @@
+import type { ProposalStatus } from "@sdp/custody/provider";
 import {
   type CustodyProposalEvent,
   canRequestCustodyProposalCancellation,
   createCustodyProposalState,
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
-import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
@@ -163,7 +163,7 @@ export class FireblocksProposalsRepository {
   }
 
   /** Cancellation and signature delivery serialize on the same row and lifecycle CAS. */
-  observe(id: string, providerId: string, status: string): Promise<boolean> {
+  observe(id: string, status: ProposalStatus): Promise<boolean> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
       const stopped =
@@ -173,12 +173,15 @@ export class FireblocksProposalsRepository {
       const row = await this.apply(tx, stopped, {
         type: "observed",
         at,
-        phase: fireblocksSigningPhase(status),
-        providerTransactionId: providerId,
-        providerStatus: status,
+        phase: status.phase,
+        providerTransactionId: status.providerId,
+        providerStatus: status.providerStatus,
         providerSubStatus: null,
       });
-      return row.state.authorizationState === "authorized" && row.state.providerStatus === status;
+      return (
+        row.state.authorizationState === "authorized" &&
+        row.state.providerStatus === status.providerStatus
+      );
     });
   }
 
@@ -256,7 +259,7 @@ export class FireblocksProposalsRepository {
           ? await this.apply(tx, current, {
               type: "observed",
               at,
-              phase: fireblocksSigningPhase("SUBMITTED"),
+              phase: "pending",
               providerTransactionId,
               providerStatus: "SUBMITTED",
               providerSubStatus: null,

@@ -1,6 +1,5 @@
 import type { Proposal } from "@sdp/custody/outcome";
-import type { SignRequest } from "@sdp/custody/provider";
-import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
+import type { SignRequest, WalletRef } from "@sdp/custody/provider";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
 import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
 import { isFireblocksTransactionCancellable } from "@sdp/types/fireblocks";
@@ -10,7 +9,6 @@ import {
   operationProposalBindingSchema,
 } from "@sdp/types/operations";
 import {
-  address,
   getBase64EncodedWireTransaction,
   getBase64Encoder,
   getTransactionDecoder,
@@ -20,10 +18,12 @@ import type { MoneyAdmissionDecision } from "@/lib/money-admission";
 import type { CustodyProposals } from "./admitted-signer";
 import {
   connectionProposals,
+  isV1BoundAccount,
   type ProposalAccess,
   ProposalNotSentError,
   refuseMismatchedAnswer,
   rethrowProposalAdmissionError,
+  v1VaultAccountId,
 } from "./admitted-transfer-proposer";
 import { assertWalletMovementAdmitted } from "./signer-admission";
 
@@ -87,7 +87,7 @@ function assertAccount(access: ProposalAccess, binding: OperationProposalBinding
   if (
     access.connectionId !== binding.connectionId ||
     access.accountFingerprint !== binding.accountFingerprint ||
-    access.vaultAccountId !== binding.vaultAccountId ||
+    !isV1BoundAccount(access.credential.provider, binding.vaultAccountId, access.wallet.walletId) ||
     access.publicKey !== binding.sourceAddress ||
     !isFireblocksNativeAsset(access.assetId) ||
     !isFireblocksNativeAsset(binding.assetId)
@@ -95,24 +95,17 @@ function assertAccount(access: ProposalAccess, binding: OperationProposalBinding
     throw conflict("Custody transaction proposal account changed");
 }
 
-function requireOwner(unsignedTransaction: string, sourceAddress: string) {
+/**
+ * The wallet and transaction a proposal is for, as the custody client names them. `wallet` is the
+ * access's, already checked against the binding.
+ */
+function signRequest(wallet: WalletRef, unsignedTransaction: string): SignRequest {
   const transaction = getTransactionDecoder().decode(
     getBase64Encoder().encode(unsignedTransaction)
   );
-  if (transaction.signatures[address(sourceAddress)] === undefined)
+  if (transaction.signatures[wallet.address] === undefined)
     throw badRequest("Prepared transaction does not require its custody owner to sign");
-  return transaction;
-}
-
-/** The wallet and transaction a proposal is for, as the custody client names them. */
-function signRequest(binding: OperationProposalBinding, unsignedTransaction: string): SignRequest {
-  return {
-    wallet: {
-      walletId: normalizeFireblocksWalletId(binding.vaultAccountId),
-      address: address(binding.sourceAddress),
-    },
-    transaction: requireOwner(unsignedTransaction, binding.sourceAddress),
-  };
+  return { wallet, transaction };
 }
 
 function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
@@ -191,7 +184,7 @@ export function admittedTransactionProposer(
         externalId,
         connectionId: current.connectionId,
         accountFingerprint: current.accountFingerprint,
-        vaultAccountId: current.vaultAccountId,
+        vaultAccountId: v1VaultAccountId(current),
         assetId: current.assetId,
         sourceAddress: current.publicKey,
       });
@@ -203,7 +196,7 @@ export function admittedTransactionProposer(
       let signed: SignRequest;
       try {
         live = await admit(request.binding);
-        signed = signRequest(request.binding, request.unsignedTransaction);
+        signed = signRequest(live.wallet, request.unsignedTransaction);
       } catch (cause) {
         throw new ProposalNotSentError(cause);
       }
@@ -217,7 +210,7 @@ export function admittedTransactionProposer(
     async read(request) {
       const current = await access.recovery(request.binding);
       assertAccount(current, request.binding);
-      const signed = signRequest(request.binding, request.unsignedTransaction);
+      const signed = signRequest(current.wallet, request.unsignedTransaction);
       const proposal = await answered(
         (await proposalsFor(current)).read(
           { by: "external_id", id: request.binding.externalId },
@@ -229,7 +222,7 @@ export function admittedTransactionProposer(
     async cancel({ binding, unsignedTransaction }) {
       const current = await access.recovery(binding);
       assertAccount(current, binding);
-      const signed = signRequest(binding, unsignedTransaction);
+      const signed = signRequest(current.wallet, unsignedTransaction);
       const proposals = await proposalsFor(current);
       const proposal = await answered(
         proposals.read({ by: "external_id", id: binding.externalId }, signed)
