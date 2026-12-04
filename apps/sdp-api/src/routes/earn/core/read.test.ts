@@ -3,7 +3,7 @@ import { currentMinimumRpcSlot, observeRpcRead } from "@sdp/rpc/read-context";
 import type { EarnDiscoveryResponse, EarnPositionsResponse } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -1669,13 +1669,25 @@ describe("Earn position earnings", () => {
     return deposit.positionId;
   }
 
-  /** Settle a movement while the live read is in flight, after its balance was taken. */
+  // Only this clock spy: the file installs other spies once, at load.
+  let clock: MockInstance<() => number> | undefined;
+  afterEach(() => {
+    clock?.mockRestore();
+    clock = undefined;
+  });
+
+  /**
+   * Settle a movement while the live read is in flight, after its balance was
+   * taken, then move the API clock past the margin. A cutoff taken after the
+   * live read would then miss the change, so these tests pin it before.
+   */
   function settleDuringLiveRead(settle: () => Promise<void>) {
     const answer = readVaultPositions.getMockImplementation();
     if (!answer) throw new Error("readVaultPositions has no answer to wrap");
     readVaultPositions.mockImplementationOnce(async (...args: Parameters<typeof answer>) => {
       const snapshots = await answer(...args);
       await settle();
+      clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
       return snapshots;
     });
   }
@@ -1912,5 +1924,21 @@ describe("Earn position earnings", () => {
       id,
     ]);
     expect((await readPositions("")).byId(id)).toMatchObject({ costBasis: "2.5", earned: "7.5" });
+  });
+
+  it("withholds earned on a detail read when a movement settles during its live read", async () => {
+    const id = await seedSettledHistory({
+      reference: "racing-detail",
+      deposit: "4",
+      walletId: null,
+      exits: [],
+    });
+    const pending = await signDeposit({ reference: "racing-detail", amount: "6", walletId: null });
+    settleDuringLiveRead(() => finalize(pending.movementId, undefined));
+    const response = await get(`positions/${id}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: { id, tokenValue: "10", costBasis: "10", earned: null },
+    });
   });
 });

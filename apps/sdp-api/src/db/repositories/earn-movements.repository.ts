@@ -1348,7 +1348,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       // Postgres numeric is exact, and every summed row shares its position's
       // deposit-token denomination. Unknown receipts contribute no invented
       // amount and withhold earnings through the unvalued counts. Both halves
-      // read through a position index (0251 for requests).
+      // read through a position index (0252 for requests).
       const result = await db
         .prepare(
           `WITH facts AS (
@@ -1393,8 +1393,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                           THEN 1 ELSE 0 END,
                      0,
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
-                     -- A request the filter below drops still counts: its
-                     -- fulfilment movement carries the update time of the request.
+                     -- Requests the filter below drops count through the
+                     -- updated_at their fulfilment movement copies.
                      CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
                WHERE request.organization_id = ?
