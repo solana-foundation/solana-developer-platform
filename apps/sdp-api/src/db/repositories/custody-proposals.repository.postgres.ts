@@ -13,8 +13,6 @@ import {
   custodyProposalStateColumnsSchema,
   persistCustodyProposalTransition,
   proposalStateFromColumns,
-  STATE_COLUMNS,
-  stateValues,
 } from "./custody-proposal-lifecycle";
 import type {
   CustodyProposalIdentity,
@@ -69,6 +67,10 @@ function mapProposal(value: Record<string, unknown>): CustodyProposalRow {
 }
 
 const INITIAL_STATE = createCustodyProposalState();
+
+export function generateCustodyProposalId(): string {
+  return `cproposal_${crypto.randomUUID()}`;
+}
 const UNALERTED_STATES_SQL = CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES.map(
   (state) => `'${state}'`
 ).join(", ");
@@ -141,58 +143,6 @@ export function createPostgresCustodyProposalsRepository(
         ]
       );
       return rows.map(mapProposal);
-    },
-    async ensureForTransfer(input) {
-      const identity = {
-        transferId: input.transfer.id,
-        organizationId: input.transfer.organization_id,
-        projectId: input.transfer.project_id,
-      };
-      assertScope(identity);
-      const binding = z.record(z.string(), z.unknown()).parse(input.binding);
-      const provider = z.enum(CUSTODY_PROVIDERS).parse(input.provider);
-      const now = timestampSchema.parse(input.now);
-      const inserted = await db.queryOne(
-        `INSERT INTO custody_proposals
-           (id, organization_id, project_id, custody_wallet_id, payment_transfer_id, provider,
-            binding, ${STATE_COLUMNS.join(", ")}, next_check_at, created_at, updated_at)
-         SELECT ?, pt.organization_id, pt.project_id, pt.custody_wallet_id, pt.id, ?, ?::jsonb,
-                ${STATE_COLUMNS.map(() => "?").join(", ")}, ?, pt.created_at, ?
-           FROM payment_transfers pt
-          WHERE pt.id = ? AND pt.organization_id = ? AND pt.project_id = ?
-            AND pt.custody_wallet_id IS NOT DISTINCT FROM ?
-         ON CONFLICT (payment_transfer_id) DO NOTHING
-         RETURNING *`,
-        [
-          `cproposal_${crypto.randomUUID()}`,
-          provider,
-          JSON.stringify(binding),
-          ...stateValues(INITIAL_STATE),
-          now,
-          now,
-          identity.transferId,
-          identity.organizationId,
-          identity.projectId,
-          input.transfer.custody_wallet_id,
-        ]
-      );
-      if (inserted) return mapProposal(inserted);
-      const existing = await db.queryOne(
-        `SELECT * FROM custody_proposals
-          WHERE payment_transfer_id = ? AND organization_id = ? AND project_id = ?
-            AND custody_wallet_id IS NOT DISTINCT FROM ? AND provider = ? AND binding = ?::jsonb`,
-        [
-          identity.transferId,
-          identity.organizationId,
-          identity.projectId,
-          input.transfer.custody_wallet_id,
-          provider,
-          JSON.stringify(binding),
-        ]
-      );
-      if (!existing)
-        throw new Error("Custody proposal payment or immutable binding does not match");
-      return mapProposal(existing);
     },
     async transition(input) {
       assertScope(input);

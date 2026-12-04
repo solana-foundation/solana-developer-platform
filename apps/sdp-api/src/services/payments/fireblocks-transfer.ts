@@ -14,12 +14,17 @@ import {
 import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
-import { AppError, badRequest, conflict, custodyPolicyRefusalMessage } from "@/lib/errors";
+import {
+  AppError,
+  badRequest,
+  conflict,
+  custodyPolicyRefusalMessage,
+  internalError,
+} from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
   type CustodyTransferProposer,
-  transferProposalIntentSchema as intentSchema,
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
@@ -32,23 +37,18 @@ import {
 } from "./custody-proposal-ledger";
 import { fireblocksProposalBindingSchema } from "./fireblocks-proposal-compatibility";
 
-export async function ensureTransferProposal(
-  ledger: Pick<ProposalLedger, "repo" | "proposals">,
-  row: PaymentTransferRow,
-  now: number = Date.now()
+export async function transferProposal(
+  ledger: Pick<ProposalLedger, "proposals">,
+  row: PaymentTransferRow
 ): Promise<CustodyProposalRow> {
-  const current = await currentRow(ledger.repo, row);
-  const binding = fireblocksProposalBindingSchema.parse({
-    ...intentSchema.parse(current.provider_data.fireblocksTransfer),
-    version: 1,
-    provider: "fireblocks",
+  if (!row.project_id) throw internalError("A Fireblocks transfer has no project");
+  const proposal = await ledger.proposals.getForTransfer({
+    transferId: row.id,
+    organizationId: row.organization_id,
+    projectId: row.project_id,
   });
-  const proposal = await ledger.proposals.ensureForTransfer({
-    transfer: current,
-    provider: "fireblocks",
-    binding,
-    now: new Date(now).toISOString(),
-  });
+  // Written in the same statement as the transfer, so a missing one is a broken invariant.
+  if (!proposal) throw internalError("A Fireblocks transfer has no custody proposal");
   fireblocksProposalBindingSchema.parse(proposal.binding);
   return proposal;
 }
@@ -209,7 +209,7 @@ export async function submitProposedTransfer(
     throw badRequest("Incomplete payment intent");
   const now = Date.now();
   const claim = await ledger.audited(async (repo, proposals) => {
-    const proposal = await ensureTransferProposal({ repo, proposals }, row, now);
+    const proposal = await transferProposal({ proposals }, row);
     return applyProposalEventInTransaction(repo, proposals, row, proposal, {
       type: "submission_claimed",
       at: new Date(now).toISOString(),
@@ -343,7 +343,7 @@ export async function pollFireblocksTransfer(
   )
     return { row, polled: false };
   const now = Date.now();
-  await ensureTransferProposal(ledger, row, now);
+  await transferProposal(ledger, row);
   const claimed = await ledger.proposals.claimForPoll({
     transferId: row.id,
     organizationId: row.organization_id,
@@ -396,7 +396,7 @@ export async function cancelPendingFireblocksTransfer(
   if (!isFireblocksTransfer(row) || !row.project_id || !row.custody_wallet_id)
     throw badRequest("Not a Fireblocks transfer");
   if (row.status !== "processing") return { acknowledged: false, row };
-  const proposal = await ensureTransferProposal(ledger, row);
+  const proposal = await transferProposal(ledger, row);
   const intent = fireblocksProposalBindingSchema.parse(proposal.binding);
   const custody = new CustodyRuntimeTargets(getDb(env), env);
   const canceller = await custody.proposalCanceller(
