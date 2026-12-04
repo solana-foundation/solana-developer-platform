@@ -1100,7 +1100,7 @@ describe("CustodyRuntimeTargets", () => {
             "info",
             expect.objectContaining({
               vendor: "privy",
-              operation: "sign",
+              operation: "wallet.sign",
               outcome: "succeeded",
               custody_mode: mode,
               cluster: "devnet",

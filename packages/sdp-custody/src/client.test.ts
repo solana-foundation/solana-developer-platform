@@ -185,8 +185,8 @@ const TRANSFER_REQUEST = {
 };
 
 const INVOKE = {
-  get_wallet: (client, signal?) => client.getWallet("wallet-1", signal),
-  sign: (client, signal?) => {
+  "wallet.get": (client, signal?) => client.getWallet("wallet-1", signal),
+  "wallet.sign": (client, signal?) => {
     assert.isDefined(client.sign);
     return client.sign(SIGN_REQUEST, signal);
   },
@@ -244,12 +244,12 @@ describe("createCustodyClient", () => {
     const { sent, sender } = recordingSender(localSender);
     const client = createCustodyClient(localProvider, sender, hooks);
 
-    await expect(INVOKE.sign(client)).resolves.toEqual({
+    await expect(INVOKE["wallet.sign"](client)).resolves.toEqual({
       phase: "signed",
       signature: walletSignature,
       providerStatus: "signed",
     });
-    await expect(INVOKE.get_wallet(client)).resolves.toEqual({ address: walletAddress });
+    await expect(INVOKE["wallet.get"](client)).resolves.toEqual({ address: walletAddress });
     expect(sent).toEqual([
       {
         method: "POST",
@@ -261,14 +261,14 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([
       {
         provider: "local",
-        operation: "sign",
+        operation: "wallet.sign",
         durationMs: expect.any(Number),
         outcome: "succeeded",
         verdict: { phase: "signed", providerStatus: "signed" },
       },
       {
         provider: "local",
-        operation: "get_wallet",
+        operation: "wallet.get",
         durationMs: expect.any(Number),
         outcome: "succeeded",
         verdict: null,
@@ -277,8 +277,8 @@ describe("createCustodyClient", () => {
   });
 
   it.each([
-    ["sign", "the wallet's signature over other bytes", otherBytes],
-    ["sign", "another key's signature over the transaction", otherKey],
+    ["wallet.sign", "the wallet's signature over other bytes", otherBytes],
+    ["wallet.sign", "another key's signature over the transaction", otherKey],
     ["proposal.read", "the wallet's signature over other bytes", otherBytes],
     ["proposal.read", "another key's signature over the transaction", otherKey],
   ] as const)("refuses a %s answer carrying %s", async (operation, _label, signature) => {
@@ -298,7 +298,7 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
   });
 
-  it.each(["sign", "proposal.create", "transfer.create"] as const)(
+  it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
     async (operation) => {
       const refusal = new Error("Not admitted");
@@ -315,7 +315,7 @@ describe("createCustodyClient", () => {
   );
 
   it.each([
-    ["get_wallet", { address: walletAddress }],
+    ["wallet.get", { address: walletAddress }],
     ["proposal.read", SIGNED_READING],
     ["proposal.cancel", true],
     ["transfer.read", TRANSFER_EXECUTING],
@@ -333,8 +333,8 @@ describe("createCustodyClient", () => {
   });
 
   it.each([
-    ["get_wallet", null, ANSWERS],
-    ["sign", { phase: "failed", providerStatus: "BLOCKED_BY_POLICY" }, ANSWERS],
+    ["wallet.get", null, ANSWERS],
+    ["wallet.sign", { phase: "failed", providerStatus: "BLOCKED_BY_POLICY" }, ANSWERS],
     ["proposal.create", { phase: "pending", providerStatus: "PENDING_SIGNATURE" }, ANSWERS],
     ["proposal.read", { phase: "signed", providerStatus: "COMPLETED" }, ANSWERS],
     ["proposal.read", null, { ...ANSWERS, read: null }],
@@ -380,11 +380,11 @@ describe("createCustodyClient", () => {
       hooks
     );
 
-    const error = await providerCallError(INVOKE.sign(client));
+    const error = await providerCallError(INVOKE["wallet.sign"](client));
 
     expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, outcome: "unknown" });
     expect(error.cause).toBe(transport);
-    expect(records).toEqual([record("sign", { outcome: "failed", cause: error })]);
+    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: error })]);
   });
 
   it("passes a provider call error from the sender through unchanged", async () => {
@@ -398,8 +398,8 @@ describe("createCustodyClient", () => {
       hooks
     );
 
-    await expect(INVOKE.sign(client)).rejects.toBe(rateLimited);
-    expect(records).toEqual([record("sign", { outcome: "failed", cause: rateLimited })]);
+    await expect(INVOKE["wallet.sign"](client)).rejects.toBe(rateLimited);
+    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: rateLimited })]);
   });
 
   it("surfaces the caller's abort as the caller's reason and stops the sender", async () => {
@@ -418,13 +418,13 @@ describe("createCustodyClient", () => {
     const caller = new AbortController();
     const reason = new Error("Caller gave up");
 
-    const call = INVOKE.sign(client, caller.signal);
+    const call = INVOKE["wallet.sign"](client, caller.signal);
     await vi.waitFor(() => expect(signals).toHaveLength(1));
     caller.abort(reason);
 
     await expect(call).rejects.toBe(reason);
     expect(signals.map((signal) => signal.aborted)).toEqual([true]);
-    expect(records).toEqual([record("sign", { outcome: "failed", cause: reason })]);
+    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: reason })]);
   });
 
   it("returns an already aborted caller's reason without asking admission or sending", async () => {
@@ -434,7 +434,7 @@ describe("createCustodyClient", () => {
     const client = createCustodyClient(fakeProvider(ANSWERS), sender, hooks);
     const reason = new Error("Caller gave up");
 
-    await expect(INVOKE.sign(client, AbortSignal.abort(reason))).rejects.toBe(reason);
+    await expect(INVOKE["wallet.sign"](client, AbortSignal.abort(reason))).rejects.toBe(reason);
     expect(admit).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
     expect(records).toEqual([]);
@@ -453,7 +453,7 @@ describe("createCustodyClient", () => {
       hooks
     );
 
-    const failure = providerCallError(INVOKE.sign(client));
+    const failure = providerCallError(INVOKE["wallet.sign"](client));
     await vi.advanceTimersByTimeAsync(9_999);
     expect(records).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -462,7 +462,7 @@ describe("createCustodyClient", () => {
     expect(error).toMatchObject({ kind: "no_answer", outcome: "unknown" });
     expect(signals.map((signal) => signal.reason)).toEqual([error]);
     expect(records).toEqual([
-      { ...record("sign", { outcome: "failed", cause: error }), durationMs: 10_000 },
+      { ...record("wallet.sign", { outcome: "failed", cause: error }), durationMs: 10_000 },
     ]);
   });
 
@@ -485,7 +485,7 @@ describe("createCustodyClient", () => {
       hooks
     );
 
-    const failure = providerCallError(INVOKE.sign(client));
+    const failure = providerCallError(INVOKE["wallet.sign"](client));
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(failure).resolves.toMatchObject({ kind: "no_answer" });
     await vi.advanceTimersByTimeAsync(5_000);
