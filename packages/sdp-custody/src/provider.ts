@@ -13,6 +13,8 @@ export interface ProviderRequest {
   path: string;
   body?: Record<string, unknown>;
   idempotencyKey?: string;
+  /** The largest answer this request may read; unset keeps the sender's 256 KiB cap. */
+  maxResponseBytes?: number;
 }
 
 /** Any HTTP answer, whatever its status. The handler that sent the request reads it. */
