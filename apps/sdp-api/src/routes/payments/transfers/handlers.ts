@@ -1116,13 +1116,28 @@ async function failUnauditedTransfer(
 ): Promise<void> {
   const error = "Audit ledger admission failed before execution";
   const failureCode = cause instanceof AppError ? cause.code : "INTERNAL_ERROR";
-  // A proposing payment's proposal fails with it, or recovery would keep polling for it.
-  if (proposing)
+  if (!proposing) {
+    await updateTransferRecord(c, transfer, { status: "failed", error, failureCode });
+    return;
+  }
+  // A proposing payment's proposal fails with it, or recovery would keep polling for it. The
+  // refusal is itself audited, so an audit outage can refuse it too: the request keeps its own
+  // error, and recovery settles the unsent proposal once its creation grace has passed.
+  try {
     await refuseUnsentTransfer(requestProposalLedger(c), transfer, {
       error,
       providerData: executionFailureData(failureCode),
     });
-  else await updateTransferRecord(c, transfer, { status: "failed", error, failureCode });
+  } catch (refusal) {
+    logEvent("warn", {
+      event: "sdp_api_unaudited_transfer_refusal_failed",
+      provider: transfer.provider,
+      organization_id: transfer.organization_id,
+      project_id: transfer.project_id,
+      transfer_id: transfer.id,
+      ...describeError(refusal),
+    });
+  }
 }
 
 async function executeProposedTransfer(
