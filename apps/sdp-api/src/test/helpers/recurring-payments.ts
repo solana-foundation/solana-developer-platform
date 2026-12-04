@@ -88,6 +88,7 @@ export function installRecurringExecutionHooks() {
   }
 
   const missingSourceAtas = new Set<string>();
+  const reassignedSourceAtas = new Map<string, Address>();
   let failNextSourceRead = false;
 
   beforeEach(async () => {
@@ -97,6 +98,7 @@ export function installRecurringExecutionHooks() {
     // The source wallet holds its USDC ATAs; any other address reads as a mint.
     sourceAtas.clear();
     missingSourceAtas.clear();
+    reassignedSourceAtas.clear();
     await holdSource(address(DEVNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
     await holdSource(address(MAINNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
     failNextSourceRead = false;
@@ -116,7 +118,7 @@ export function installRecurringExecutionHooks() {
             : tokenAccountInfoResult({
                 tokenProgram: held.tokenProgram,
                 mint: held.mint,
-                owner: sourceSigner.address,
+                owner: reassignedSourceAtas.get(String(request.params[0])) ?? sourceSigner.address,
                 amount: 1_000_000_000_000n,
               }),
       };
@@ -145,6 +147,13 @@ export function installRecurringExecutionHooks() {
       const ata = await associatedTokenAddress(sourceSigner.address, mint, tokenProgram);
       sourceAtas.delete(ata);
       missingSourceAtas.add(ata);
+    },
+    /** Reads the source wallet's associated token account for `mint` as owned by `newOwner`. */
+    reassignSource: async (mint: Address, tokenProgram: SourceTokenProgram, newOwner: Address) => {
+      reassignedSourceAtas.set(
+        await associatedTokenAddress(sourceSigner.address, mint, tokenProgram),
+        newOwner
+      );
     },
     sourceSigner: () => sourceSigner,
     signAsFeePayerMock: () => signAsFeePayerMock,

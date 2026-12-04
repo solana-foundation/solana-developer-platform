@@ -30,7 +30,10 @@ import {
   type TransactionSigner,
 } from "@solana/kit";
 import * as subscriptionsProgram from "@solana/subscriptions";
-import { getCreateAssociatedTokenIdempotentInstruction } from "@solana-program/token-2022";
+import {
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenIdempotentInstruction,
+} from "@solana-program/token-2022";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import type {
@@ -1549,7 +1552,13 @@ async function runReplacementUpdate(input: {
   const mint = input.resolved.token;
   const paymentMint = await loadPaymentMint(mint);
   const { tokenProgram } = paymentMint;
-  const sourceTokenAccount = await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
+  // A fresh attempt reads the source account (checking its owner) before it sends anything. A
+  // resumed one reads it only if it still has to sign the authorization, so a retry whose
+  // authorization already landed finishes even if the account changed owners since.
+  const [sourceAta] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+  let sourceTokenAccount = resumedAttempt
+    ? null
+    : await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
   const amountBaseUnits = paymentMint.toBaseUnits(input.resolved.amount);
   if (amountBaseUnits <= 0n) {
     throw badRequest("Subscription amount must be greater than zero");
@@ -1702,7 +1711,7 @@ async function runReplacementUpdate(input: {
       subscriptionId: subscription.id,
       organizationId: input.organizationId,
       projectId: input.projectId,
-      subscriberTokenAccount: sourceTokenAccount.tokenAccount,
+      subscriberTokenAccount: sourceAta,
       subscriptionPda,
       subscriptionAuthorityAddress,
       updatedAt: new Date().toISOString(),
@@ -1741,6 +1750,7 @@ async function runReplacementUpdate(input: {
         updatedAt: new Date().toISOString(),
       })
     );
+    sourceTokenAccount ??= await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
     let subscriptionAuthority = await subscriptionsProgram.fetchMaybeSubscriptionAuthority(
       rpc,
       subscriptionAuthorityAddress,

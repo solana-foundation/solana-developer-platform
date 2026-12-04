@@ -7,6 +7,7 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import type { PaymentTransferStatus as TransferStatus } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import type { Address, Signature } from "@solana/kit";
+import { z } from "zod";
 import { observedTransferKind } from "@/db/repositories/payments.kind";
 import type {
   PaymentTransferDirection as TransferDirection,
@@ -798,6 +799,23 @@ function buildObservedTransferRows(
   return observedRows;
 }
 
+const nonBlankString = z.string().refine((value) => value.trim() !== "");
+
+/**
+ * The fields of an RPC token balance that attribute its account. A field that is missing or
+ * malformed parses as absent, so the account keeps what its other balance named.
+ */
+const tokenAccountBalanceSchema = z.object({
+  accountIndex: z.number(),
+  owner: nonBlankString.optional().catch(undefined),
+  mint: nonBlankString.optional().catch(undefined),
+  programId: nonBlankString.optional().catch(undefined),
+  uiTokenAmount: z
+    .object({ decimals: z.number().int().optional().catch(undefined) })
+    .optional()
+    .catch(undefined),
+});
+
 interface TokenAccountMetadata {
   decimals: number | null;
   mint: string | null;
@@ -832,10 +850,12 @@ async function readTransactionTokenAccounts(
   const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
   const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
 
-  for (const balance of [...preTokenBalances, ...postTokenBalances]) {
-    if (typeof balance.accountIndex !== "number") {
+  for (const record of [...preTokenBalances, ...postTokenBalances]) {
+    const parsed = tokenAccountBalanceSchema.safeParse(record);
+    if (!parsed.success) {
       continue;
     }
+    const balance = parsed.data;
 
     const accountAddress = accountKeys[balance.accountIndex];
     if (!accountAddress) {
@@ -850,19 +870,10 @@ async function readTransactionTokenAccounts(
     };
 
     tokenAccountMetadata.set(accountAddress, {
-      owner:
-        typeof balance.owner === "string" && balance.owner.trim() ? balance.owner : current.owner,
-      mint: typeof balance.mint === "string" && balance.mint.trim() ? balance.mint : current.mint,
-      programId:
-        typeof balance.programId === "string" && balance.programId.trim()
-          ? balance.programId
-          : current.programId,
-      decimals:
-        typeof balance.uiTokenAmount?.decimals === "number" &&
-        Number.isFinite(balance.uiTokenAmount.decimals) &&
-        Number.isInteger(balance.uiTokenAmount.decimals)
-          ? balance.uiTokenAmount.decimals
-          : current.decimals,
+      owner: balance.owner ?? current.owner,
+      mint: balance.mint ?? current.mint,
+      programId: balance.programId ?? current.programId,
+      decimals: balance.uiTokenAmount?.decimals ?? current.decimals,
     });
   }
 

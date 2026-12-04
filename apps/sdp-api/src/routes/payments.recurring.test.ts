@@ -9903,6 +9903,37 @@ describe("Payments routes — recurring", () => {
         expect(sent).toHaveBeenCalledTimes(1);
       });
 
+      it("finishes an update whose replacement subscription landed after its source account changed owners", async () => {
+        const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+        rejectPoolSendAfter(1, new Error("process died after broadcast"));
+        const key = crypto.randomUUID();
+        const request = () =>
+          app.request(
+            actionPath(activated.id),
+            { method: "PATCH", headers: keyed(key), body: JSON.stringify({ amount: "35.00" }) },
+            env
+          );
+        expect((await request()).status).toBe(500);
+        await leaveUpdateCrashedAt(activated.id, key);
+        delegationsBesideActiveOld(required(activated.subscriptionPda), delegation(0n));
+        // The wallet can no longer sign for its legacy account, but nothing left needs it to.
+        await recurringExecution.reassignSource(
+          address(DEVNET_USDC_MINT),
+          TOKEN_PROGRAM_ADDRESS,
+          address(TEST_SOLANA_ADDRESSES.wallet2)
+        );
+        const sent = sends();
+
+        const retry = await request();
+
+        expect(retry.status).toBe(200);
+        expect((await parseRecurringResponse(retry)).data.recurringPayment).toMatchObject({
+          status: "active",
+          amount: "35.00",
+        });
+        expect(sent).toHaveBeenCalledTimes(1);
+      });
+
       async function leaveReplacementAuthorizationUnanswered() {
         mockDistinctRecentBlockhashes();
         const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
