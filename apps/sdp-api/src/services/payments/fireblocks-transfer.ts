@@ -15,7 +15,6 @@ import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { AppError, badRequest, conflict, custodyPolicyRefusalMessage } from "@/lib/errors";
-import { legacyFireblocksProposalState } from "@/lib/fireblocks-proposal-compatibility";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
@@ -48,7 +47,6 @@ export async function ensureTransferProposal(
     transfer: current,
     provider: "fireblocks",
     binding,
-    state: legacyFireblocksProposalState(current),
     now: new Date(now).toISOString(),
   });
   fireblocksProposalBindingSchema.parse(proposal.binding);

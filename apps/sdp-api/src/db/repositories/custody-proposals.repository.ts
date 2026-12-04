@@ -61,7 +61,6 @@ export interface CustodyProposalsRepository {
     transfer: PaymentTransferRow;
     provider: CustodyProvider;
     binding: Record<string, unknown>;
-    state: CustodyProposalState;
     now: string;
   }): Promise<CustodyProposalRow>;
   getForTransfer(input: CustodyProposalIdentity): Promise<CustodyProposalRow | null>;
