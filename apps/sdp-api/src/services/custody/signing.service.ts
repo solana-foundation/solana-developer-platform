@@ -1,10 +1,3 @@
-/**
- * Signing Service
- *
- * Domain service for managing signing operations and provider resolution.
- * Admits Managed custody use and gives Kit signer access to exact custody wallets.
- */
-
 import { SigningError } from "@sdp/custody/signing";
 import { type CustodyProvider, isCustodyProvider } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
@@ -48,10 +41,6 @@ import {
 } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 
-/**
- * Domain service for signing operations.
- * Manages provider resolution, initialization, and async signing coordination.
- */
 export class SigningService {
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
@@ -65,26 +54,11 @@ export class SigningService {
     this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env);
   }
 
-  /**
-   * Refuses Managed custody use unless the (provider, managed) pair is in the
-   * release channel, the project allows Managed custody (Production is BYOK
-   * only) and the organization has the provider enabled. Every Managed use but
-   * wallet creation passes here before any provider call: wallet deletion, and
-   * the signer every signing and public-key read builds. Creation runs the
-   * halves itself with the setup gate between them. The channel and environment
-   * refusals keep their 403s; the entitlement refusal is a signing error.
-   */
   private async assertManagedConfigUsable(scope: ManagedScope): Promise<void> {
     await this.assertManagedModeAdmitted(scope);
     await this.assertManagedProviderEnabled(scope);
   }
 
-  /**
-   * The channel and environment half of `assertManagedConfigUsable`: refuses
-   * Managed custody for `provider` unless the (provider, managed) pair is in the
-   * release channel and the project allows Managed custody. Wallet creation runs
-   * it first, so those refusals answer with their 403s before any other check.
-   */
   private async assertManagedModeAdmitted(scope: ManagedScope): Promise<void> {
     const { organizationId, projectId, provider } = scope;
     assertCustodyProviderAvailable(this.env, provider, "managed");
@@ -103,24 +77,6 @@ export class SigningService {
     }
   }
 
-  /**
-   * Provision a new Managed wallet for the named provider. Managed custody has no setup step, so
-   * every create passes the whole Managed admission: release channel, project environment, setup
-   * gate and the organization's provider entitlement.
-   *
-   * A provider with no create handler refuses. A provider that holds one wallet per project
-   * (local) creates it at the same id every time, so a second create is refused with 409.
-   *
-   * @param orgId - The organization that owns the project.
-   * @param projectId - The project the wallet belongs to.
-   * @param params - The wallet to create.
-   * @param params.provider - The Managed provider that holds the new wallet.
-   * @param params.label - Optional wallet label.
-   * @param params.purpose - What the wallet is for.
-   * @param params.idempotency - A keyed request's derived request id (sent to
-   *   providers that dedupe on one) and fingerprint, recorded on the row.
-   * @returns The persisted wallet.
-   */
   async createWallet(
     orgId: string,
     projectId: string,
@@ -188,18 +144,6 @@ export class SigningService {
     return wallet;
   }
 
-  /**
-   * Delete one of the project's active Managed wallets.
-   *
-   * Deletion support is provider-dependent. Providers without delete capability
-   * will return INVALID_REQUEST.
-   *
-   * @param orgId - The organization that owns the project.
-   * @param projectId - The project the wallet belongs to.
-   * @param params - The wallet to delete.
-   * @param params.walletId - The provider wallet ID.
-   * @param params.provider - The wallet row's provider.
-   */
   async deleteWallet(
     orgId: string,
     projectId: string,
@@ -239,16 +183,6 @@ export class SigningService {
     return createManagedSigner(this.env, scope.provider);
   }
 
-  /**
-   * The public key of one of the project's active Managed wallets. The
-   * provider's signer is built first, so a provider the release channel or the
-   * organization's entitlements leave out is refused before the key is answered.
-   *
-   * @param orgId - The organization that owns the project.
-   * @param projectId - The project the wallet belongs to.
-   * @param walletId - The provider wallet ID.
-   * @returns The wallet's Solana address.
-   */
   async getPublicKey(orgId: string, projectId: string, walletId: string): Promise<Address> {
     const walletRow = await getDb(this.env)
       .prepare(
@@ -303,7 +237,6 @@ export class SigningService {
     );
   }
 
-  /** How this wallet signs a transaction SDP built: its signer, or a sign-only proposer. */
   async getTransactionHandleForWalletRecord(
     orgId: string,
     projectId: string,
@@ -318,7 +251,6 @@ export class SigningService {
     );
   }
 
-  /** How this wallet makes a transfer: its signer, or a transfer proposer (PRO-2435 D2). */
   async getTransferHandleForWalletRecord(
     orgId: string,
     projectId: string,
@@ -333,7 +265,6 @@ export class SigningService {
     );
   }
 
-  /** Read-only recovery for a recorded proposal; it can never create a transfer. */
   async getTransferProposalReaderForWalletRecord(
     orgId: string,
     projectId: string,
@@ -348,7 +279,6 @@ export class SigningService {
     );
   }
 
-  /** Recovery capabilities for trusted workers; construction never admits new execution. */
   async getTransferProposalRecoveryForWalletRecord(
     orgId: string,
     projectId: string,
@@ -365,7 +295,6 @@ export class SigningService {
     );
   }
 
-  /** Read-and-cancel recovery for a recorded proposal; it can never create a transfer. */
   async getTransferProposalCancellerForWalletRecord(
     orgId: string,
     projectId: string,
@@ -395,15 +324,6 @@ export class SigningService {
   }
 }
 
-/**
- * Create a SigningService instance from environment bindings.
- *
- * This factory wires up the Postgres-backed stores and creates a fully
- * functional SigningService ready for use in request handlers.
- *
- * @param env - API process environment
- * @returns Configured SigningService instance
- */
 export function createSigningService(env: Env, scope?: TenantScope): SigningService {
   const configStore = new CustodyConfigStore(getDb(env));
   const service = new SigningService(configStore, env);
