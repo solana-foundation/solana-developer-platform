@@ -100,7 +100,23 @@ table while the request stays open, expired included, and its operation stays
 row offers Recovery options: the withdraw dialog with All selected, whose
 preparation returns any recovery route or the API's refusal. Active positions
 on Strategies, which no longer lists the position, links to that row by the
-same rule (`useRecoverableWithdrawal`).
+same rule (`firstRecoverableWithdrawal`), unless Needs you already lists a
+recovery its owner opened for that position.
+
+Needs you (`earn-needs-you.ts`, drawn under the Strategies summary for members
+who can write) lists what waits on a person, derived from the operations feed
+with no store of its own, where only the latest attempt counts: the latest
+deposit from a wallet into a strategy failed, or the latest withdrawal from a
+position waits on a recovery route (`select_option`). An item leaves on the
+read that resolves it or brings a newer attempt. A preparation closed unsigned
+is not listed: closing the dialog leaves it `prepared`, and nothing moved. Each
+row opens its Movements row. The feed holds the newest page of history, so an
+older failure drops out. A queued request past its payment date is not listed:
+every open request reads `settling` (PRO-2695).
+
+The read stamp in the tab row (`ReadStamp`) shows when positions last read and
+is the custody tabs' one refresh: positions and wallets once each, plus both
+shelves, whose errors say to refresh.
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,
@@ -159,7 +175,8 @@ Hiding a provider removes discovery and new deposits, not its tracked holdings
 or exits. Do not apply the Earn shelf or new-deposit entitlement to those
 withdrawals. Discovery currently has no polling or focus refresh; an open list
 needs Refresh/reload after a visibility change. Server admission still refuses
-disabled deposits even while a loaded list is stale.
+disabled deposits even while a loaded list is stale. The tab row's read stamp
+re-reads the shelves with the holdings.
 
 Only Solana addresses render. Render provider position labels as supplied.
 Keep cluster checks and provider availability at the shared seam, including

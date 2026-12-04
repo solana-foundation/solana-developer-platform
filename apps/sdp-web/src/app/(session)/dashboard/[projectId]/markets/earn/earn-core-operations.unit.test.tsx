@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   EarnCoreOperations,
   type EarnWithdrawalRecovery,
+  firstRecoverableWithdrawal,
   useEarnOperationStatusChanges,
-  useRecoverableWithdrawal,
 } from "./earn-core-operations";
 
 const feed = vi.hoisted(() => ({
@@ -243,17 +243,18 @@ it("reopens the exit of a position whose shares a provider request holds", () =>
 
 it("finds the withdrawal to link to by the rule its row offers recovery on", () => {
   const recovery = { positions: [escrowedPosition], onOpen: vi.fn() };
-  feed.operations = [
+  const operations = [
     requestOperation("settling", {
       id: "direct",
       resourceRef: { kind: "earn.movement", id: "movement" },
     }),
     requestOperation("settling"),
   ];
-  expect(renderHook(() => useRecoverableWithdrawal(recovery)).result.current?.id).toBe("escrow");
-  expect(renderHook(() => useRecoverableWithdrawal(undefined)).result.current).toBeUndefined();
+  expect(firstRecoverableWithdrawal(operations, recovery)?.id).toBe("escrow");
+  expect(firstRecoverableWithdrawal(operations, undefined)).toBeUndefined();
+  expect(firstRecoverableWithdrawal(undefined, recovery)).toBeUndefined();
   const unlisted = { positions: [{ id: "other-position" }], onOpen: vi.fn() };
-  expect(renderHook(() => useRecoverableWithdrawal(unlisted)).result.current).toBeUndefined();
+  expect(firstRecoverableWithdrawal(operations, unlisted)).toBeUndefined();
 });
 
 it("finds the recorded position when the withdrawal named a discovered holding", () => {

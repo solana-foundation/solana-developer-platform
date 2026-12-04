@@ -5,6 +5,7 @@
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
 import * as workspace from "@/contexts/dashboard-workspace-context";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
@@ -46,6 +47,25 @@ describe("Earn route loading", () => {
     expect(container.querySelector(selector)).not.toBeNull();
     expect(container.querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
   });
+
+  // The read stamp portals into the tab row on Strategies, Cash and Movements, so their
+  // skeletons hold its place and the header keeps its height when it mounts.
+  it.each(TAB_SKELETONS)(
+    "holds the read stamp's place in the tab row only where %s has one",
+    (tab) => {
+      window.history.replaceState(null, "", `${EARN_URL}?tab=${tab}`);
+      const tabRow = document.createElement("div");
+      document.body.append(tabRow);
+      render(
+        <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
+          <EarnLoading />
+        </DashboardHeaderTabsTrailingContext.Provider>
+      );
+
+      expect(tabRow.childElementCount).toBe(tab === "customers" || tab === "integration" ? 0 : 1);
+      tabRow.remove();
+    }
+  );
 
   it.each([EARN_URL, `${EARN_URL}?tab=unknown`])("draws Strategies under %s", (url) => {
     window.history.replaceState(null, "", url);

@@ -11,6 +11,7 @@ import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
 } from "@/components/dashboard-workspace-panel";
+import { ReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
@@ -204,10 +205,14 @@ function EarnSectionSkeleton({ children }: { children: ReactNode }) {
   );
 }
 
-/** Earn's Strategies tab while it loads: the summary, then the positions and strategy tables. */
+/**
+ * Earn's Strategies tab while it loads: the read stamp's hold in the tab row, the summary, then
+ * the positions and strategy tables.
+ */
 export function EarnStrategiesSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-strategies">
+      <ReadStampHold />
       <RecordStack>
         <EarnSummarySkeleton />
         <EarnSectionSkeleton>
@@ -225,10 +230,14 @@ export function EarnStrategiesSkeleton() {
   );
 }
 
-/** Earn's Cash tab while it loads: the custody wallets heading over the first row of tiles. */
+/**
+ * Earn's Cash tab while it loads: the read stamp's hold in the tab row, then the custody wallets
+ * heading over the first row of tiles.
+ */
 export function EarnCashSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-cash">
+      <ReadStampHold />
       <RecordStack>
         <EarnSectionSkeleton>
           <div className={TREASURY_WALLETS_BODY}>
@@ -270,10 +279,11 @@ export function EarnMovementsSkeleton() {
   );
 }
 
-/** Earn's Movements tab while it loads. */
+/** Earn's Movements tab while it loads, with the read stamp's hold in the tab row. */
 export function EarnMovementsPageSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">
+      <ReadStampHold />
       <EarnMovementsSkeleton />
     </DashboardWorkspaceOverviewPanel>
   );

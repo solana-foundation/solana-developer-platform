@@ -18,19 +18,29 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import {
   EarnCoreOperations,
+  firstRecoverableWithdrawal,
   useEarnOperationStatusChanges,
-  useRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
+import {
+  earnNeedsYouItems,
+  earnWithdrawalPositionIds,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
+import { EarnNeedsYou } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import { ReadStamp } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
-import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-core-data";
+import {
+  type EarnOperationsFeed,
+  isEarnOperationTerminal,
+  useEarnOperations,
+} from "@/lib/earn-core-data";
 import type { EarnTabId } from "@/lib/earn-routes";
 import {
   estimatedTreasuryApy,
@@ -282,6 +292,7 @@ export function TreasurySolutionsWorkspace({
   providerAccess: EarnProviderAccess | null;
   view: TreasuryView;
 }) {
+  const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
   const {
     catalogueCluster,
@@ -320,6 +331,7 @@ export function TreasurySolutionsWorkspace({
     positions,
     positionsError,
     positionsLoading,
+    positionsReadAt,
     wallets,
     walletsError,
     walletsLoading,
@@ -389,9 +401,26 @@ export function TreasurySolutionsWorkspace({
         : undefined,
     [canWrite, openWithdrawalRecovery, positions]
   );
+  // One read of the feed the activity list reads: what waits on the owner, and the escrowed
+  // exit Strategies links to. Every item waits on an action, so a viewer gets none.
+  const { operations } = useEarnOperations();
+  const needsYou = useMemo(
+    () => (operations === undefined || !canWrite ? [] : earnNeedsYouItems(operations)),
+    [canWrite, operations]
+  );
   // Strategies no longer lists an escrowed position, so it links to the Movements row that
-  // offers its recovery.
-  const recoverableWithdrawal = useRecoverableWithdrawal(withdrawalRecovery);
+  // offers its recovery, skipping a position whose recovery Needs you already lists.
+  const recoveryLinkId = useMemo(() => {
+    const covered = new Set(
+      needsYou.flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
+    );
+    return firstRecoverableWithdrawal(
+      operations?.filter(
+        (operation) => !earnWithdrawalPositionIds(operation).some((id) => covered.has(id))
+      ),
+      withdrawalRecovery
+    )?.id;
+  }, [needsYou, operations, withdrawalRecovery]);
 
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
   // Every share mint the page knows about, from positions AND the catalogue:
@@ -437,10 +466,12 @@ export function TreasurySolutionsWorkspace({
     walletsError,
     walletsLoading,
   });
+  // The read stamp's one refresh: positions and wallets once each, and the shelves, whose
+  // failures also say to refresh.
   const refreshTreasury = () => {
-    void refreshTreasuryBalances();
     refreshStrategies();
     if (catalogueCluster !== undefined) refreshCatalogue();
+    return refreshTreasuryBalances();
   };
   let panel: ReactNode;
   switch (view) {
@@ -456,8 +487,10 @@ export function TreasurySolutionsWorkspace({
           environment={sdpEnvironment}
           mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
           mainnetCatalogueLoading={mainnetCatalogueLoading}
+          needsYou={
+            <EarnNeedsYou items={needsYou} positions={positions} strategies={catalogueStrategies} />
+          }
           onDeposit={setDepositStrategy}
-          onRefresh={refreshTreasury}
           onWithdrawPosition={openVaultExit}
           portfolioApy={portfolioApy}
           positions={positions}
@@ -465,7 +498,7 @@ export function TreasurySolutionsWorkspace({
           positionsLoading={positionsLoading}
           balanceOf={balanceOf}
           providerAccess={providerAccess}
-          recoverableWithdrawalId={recoverableWithdrawal?.id}
+          recoverableWithdrawalId={recoveryLinkId}
           summaryLoading={summaryLoading}
           balancesRefreshing={balancesRefreshing}
           vaultDeposits={[]}
@@ -504,6 +537,11 @@ export function TreasurySolutionsWorkspace({
   }
   return (
     <DashboardWorkspaceOverviewPanel>
+      <ReadStamp
+        action={t("DashboardEarn.refreshHoldings")}
+        onRefresh={refreshTreasury}
+        readAt={positionsReadAt}
+      />
       {panel}
 
       {depositStrategy ? (

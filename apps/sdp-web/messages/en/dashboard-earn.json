@@ -1168,6 +1168,17 @@
       "stepInput": "This step spends",
       "allHoldings": "All holdings",
       "expired": "These terms have expired. Refresh them before approving execution."
+    },
+    "refreshHoldings": "Refresh positions and balances",
+    "needsYou": {
+      "title": "Needs you",
+      "waiting": "waiting",
+      "depositFailed": "This deposit failed. Send it again.",
+      "chooseRoute": "This withdrawal's shares can come back. Choose how to recover them.",
+      "showAll": "Show all {count} movements",
+      "waitedMinutes": "{count}m",
+      "waitedHours": "{count}h",
+      "waitedDays": "{count}d"
     }
   }
 }

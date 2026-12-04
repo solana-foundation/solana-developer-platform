@@ -103,17 +103,17 @@ export function useEarnOperationStatusChanges(onChange: (operation: Operation) =
 }
 
 /**
- * The first withdrawal in the shared feed that offers recovery, for a tab that links to its
- * Movements row without listing the feed. It reads the query the list reads, so it adds no
- * request.
+ * The first withdrawal in the feed that offers recovery, for a tab that links to its Movements
+ * row without listing the feed.
  *
+ * @param operations - The shared feed's operations, undefined before it has read.
  * @param recovery - The parent's recovery offer, as Movements gets it.
  * @returns The withdrawal, or undefined while none waits or the feed has not loaded.
  */
-export function useRecoverableWithdrawal<Position extends Pick<EarnVaultPosition, "id">>(
+export function firstRecoverableWithdrawal<Position extends Pick<EarnVaultPosition, "id">>(
+  operations: readonly Operation[] | undefined,
   recovery: EarnWithdrawalRecovery<Position> | undefined
 ): Operation | undefined {
-  const { operations } = useEarnOperations();
   return operations?.find(
     (operation) => recoverableWithdrawalPosition(operation, recovery) !== undefined
   );
