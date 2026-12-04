@@ -1,6 +1,5 @@
 import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import { FIREBLOCKS_SIGN_ONLY_OPERATION } from "@sdp/custody/providers/fireblocks/api";
-import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
 import type { DatabaseClient } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
@@ -31,12 +30,10 @@ export function trackFireblocksProposals(
         deadline: new Date(Date.now() + wallet.signingTimeoutMs).toISOString(),
         requestId: getLogContext().request_id ?? null,
       }),
-    // A sign-only verdict names no executing phase, so the recorded phase still comes from the
-    // provider's status here.
     observe: (externalId, proposal) =>
       proposals.observe(externalId, {
         providerId: proposal.providerId,
-        phase: fireblocksSigningPhase(proposal.providerStatus),
+        phase: proposal.phase,
         providerStatus: proposal.providerStatus,
       }),
     stop: async (externalId) => {
@@ -51,7 +48,7 @@ export function trackFireblocksProposals(
           "Fireblocks signing proposal failed before acceptance"
         );
     },
-    claimWithdrawal: (externalId, providerId) => proposals.claimWithdrawal(externalId, providerId),
+    claimWithdrawal: (externalId, seen) => proposals.claimWithdrawal(externalId, seen),
     recordWithdrawal: (externalId, attempt, cancellation) =>
       proposals.recordCancellation(externalId, attempt, cancellation),
   };

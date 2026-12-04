@@ -1,8 +1,6 @@
-import type { Proposal } from "@sdp/custody/outcome";
+import type { CustodySignOnlyPhase, Proposal } from "@sdp/custody/outcome";
 import type { SignRequest, WalletRef } from "@sdp/custody/provider";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
-import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
-import { isFireblocksTransactionCancellable } from "@sdp/types/fireblocks";
 import type { WaistMovement } from "@sdp/types/movements";
 import {
   type OperationProposalBinding,
@@ -31,7 +29,7 @@ import { assertWalletMovementAdmitted } from "./signer-admission";
 export interface TransactionProposalObservation {
   providerTransactionId: string;
   status: string;
-  phase: CustodySigningPhase;
+  phase: CustodySignOnlyPhase;
   signedTransaction: string | null;
 }
 
@@ -121,6 +119,7 @@ function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
         }),
       } satisfies TransactionProposalObservation;
     case "pending":
+    case "executing":
     case "failed":
     case "cancelled":
       return {
@@ -228,7 +227,7 @@ export function admittedTransactionProposer(
         proposals.read({ by: "external_id", id: binding.externalId }, signed)
       );
       if (proposal === null) return false;
-      if (!isFireblocksTransactionCancellable(proposal.providerStatus)) return false;
+      if (proposal.phase !== "pending") return false;
       return proposals.cancel(proposal.providerId);
     },
     async admit(binding) {

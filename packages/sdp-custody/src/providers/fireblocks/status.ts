@@ -20,9 +20,10 @@ import { type Failed, type Proposal, ProviderCallError, type Transfer } from "#/
 import type { FireblocksTransaction } from "./api";
 
 /**
- * Fireblocks' verdict on a sign-only request. Its status set is open, so a status this does not
- * name stays pending: an unrecognised one never ends the request. A request Fireblocks went on
- * to broadcast is no verdict at all and throws.
+ * Fireblocks' verdict on a sign-only request. A status that is not a verdict is pending only when
+ * it is one a cancellation request may still stop; any other, an unrecognised one included, is
+ * executing, so it never ends the request and never authorizes a cancellation. A request
+ * Fireblocks went on to broadcast is no verdict at all and throws.
  */
 export function fireblocksProposal(transaction: FireblocksTransaction): Proposal {
   const { id: providerId, status: providerStatus } = transaction;
@@ -52,7 +53,11 @@ export function fireblocksProposal(transaction: FireblocksTransaction): Proposal
           reason: failureReason(transaction),
         };
       }
-      return { phase: "pending", providerId, providerStatus };
+      return {
+        phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",
+        providerId,
+        providerStatus,
+      };
   }
 }
 

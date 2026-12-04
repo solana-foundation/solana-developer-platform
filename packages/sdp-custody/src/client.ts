@@ -1,5 +1,4 @@
 import type { CustodyProvider } from "@sdp/types/custody";
-import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
 import {
   type Address,
   getAbortablePromise,
@@ -10,6 +9,7 @@ import {
   verifySignature,
 } from "@solana/kit";
 import {
+  type CustodySignOnlyPhase,
   type CustodyTransferPhase,
   type Proposal,
   ProviderCallError,
@@ -115,7 +115,7 @@ const ASKS_ADMISSION = {
 } as const satisfies Record<CustodyOperation, boolean>;
 
 interface Verdict {
-  phase: CustodySigningPhase | CustodyTransferPhase;
+  phase: CustodySignOnlyPhase | CustodyTransferPhase;
   providerStatus: string;
 }
 
