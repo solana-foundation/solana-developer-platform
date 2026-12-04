@@ -46,13 +46,11 @@ export async function isOrganizationCustodyWalletAddress(
     .prepare(
       `SELECT 1 AS held
        FROM custody_wallets w
-       LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-       LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
        WHERE w.public_key = ?
-         AND (cfg.organization_id = ? OR conn.organization_id = ?)
+         AND w.organization_id = ?
        LIMIT 1`
     )
-    .bind(address, organizationId, organizationId)
+    .bind(address, organizationId)
     .first<{ held: number }>();
   return row !== null;
 }
@@ -69,14 +67,12 @@ async function findProjectPaymentWallet(
       `SELECT w.id, w.custody_config_id, w.custody_connection_id,
               w.wallet_id, w.public_key, w.label, w.purpose, w.status, w.created_at
        FROM custody_wallets w
-       LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-       LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
        WHERE w.${column} = ?
-         AND ((cfg.organization_id = ? AND cfg.project_id = ?)
-           OR (conn.organization_id = ? AND conn.project_id = ?))
+         AND w.organization_id = ?
+         AND w.project_id = ?
        LIMIT 1`
     )
-    .bind(value, auth.organizationId, projectId, auth.organizationId, projectId)
+    .bind(value, auth.organizationId, projectId)
     .first<{
       id: string;
       custody_config_id: string | null;

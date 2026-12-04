@@ -1,23 +1,13 @@
 \set ON_ERROR_STOP on
 
--- Read-only HOO-1023 K5a cutover and rollback audit. Retained Config and
--- Connection wallet rows participate in exact-one matching; status is not
+-- Read-only HOO-1023 K5a cutover and rollback audit. Retained Managed and
+-- BYOK wallet rows participate in exact-one matching; status is not
 -- filtered because retained wallet evidence remains relevant.
 
 \echo '=== 1. Pending Issuance draft selection resolution ==='
-WITH wallet_scope AS (
-  SELECT wallet.id, wallet.wallet_id,
-         config.organization_id, config.project_id
-  FROM custody_wallets wallet
-  JOIN custody_configs config ON config.id = wallet.custody_config_id
-  UNION ALL
-  SELECT wallet.id, wallet.wallet_id,
-         connection.organization_id, connection.project_id
-  FROM custody_wallets wallet
-  JOIN custody_connections connection ON connection.id = wallet.custody_connection_id
-), resolutions AS (
+WITH resolutions AS (
   SELECT token.id,
-         (SELECT COUNT(*) FROM wallet_scope wallet
+         (SELECT COUNT(*) FROM custody_wallets wallet
           WHERE wallet.organization_id = token.organization_id
             AND wallet.project_id = token.project_id
             AND wallet.wallet_id = token.signing_wallet_id) AS match_count
@@ -33,19 +23,9 @@ SELECT COUNT(*) FILTER (WHERE match_count = 1) AS resolvable_unique,
 FROM resolutions;
 
 \echo '=== 1a. Unpinned uniquely-resolvable pending drafts (must be zero after catch-up) ==='
-WITH wallet_scope AS (
-  SELECT wallet.id, wallet.wallet_id,
-         config.organization_id, config.project_id
-  FROM custody_wallets wallet
-  JOIN custody_configs config ON config.id = wallet.custody_config_id
-  UNION ALL
-  SELECT wallet.id, wallet.wallet_id,
-         connection.organization_id, connection.project_id
-  FROM custody_wallets wallet
-  JOIN custody_connections connection ON connection.id = wallet.custody_connection_id
-), resolutions AS (
+WITH resolutions AS (
   SELECT token.id, token.organization_id, token.project_id, token.signing_wallet_id,
-         (SELECT COUNT(*) FROM wallet_scope wallet
+         (SELECT COUNT(*) FROM custody_wallets wallet
           WHERE wallet.organization_id = token.organization_id
             AND wallet.project_id = token.project_id
             AND wallet.wallet_id = token.signing_wallet_id) AS match_count
@@ -62,19 +42,9 @@ ORDER BY organization_id, project_id, id
 LIMIT 100;
 
 \echo '=== 1b. Unresolved or ambiguous pending drafts (resolve before those drafts can deploy) ==='
-WITH wallet_scope AS (
-  SELECT wallet.id, wallet.wallet_id,
-         config.organization_id, config.project_id
-  FROM custody_wallets wallet
-  JOIN custody_configs config ON config.id = wallet.custody_config_id
-  UNION ALL
-  SELECT wallet.id, wallet.wallet_id,
-         connection.organization_id, connection.project_id
-  FROM custody_wallets wallet
-  JOIN custody_connections connection ON connection.id = wallet.custody_connection_id
-), resolutions AS (
+WITH resolutions AS (
   SELECT token.id, token.organization_id, token.project_id, token.signing_wallet_id,
-         (SELECT COUNT(*) FROM wallet_scope wallet
+         (SELECT COUNT(*) FROM custody_wallets wallet
           WHERE wallet.organization_id = token.organization_id
             AND wallet.project_id = token.project_id
             AND wallet.wallet_id = token.signing_wallet_id) AS match_count
@@ -91,24 +61,13 @@ ORDER BY organization_id, project_id, id
 LIMIT 100;
 
 \echo '=== 2. Persisted token exact-ID disagreements (must be zero) ==='
-WITH wallet_scope AS (
-  SELECT wallet.id, wallet.wallet_id,
-         config.organization_id, config.project_id
-  FROM custody_wallets wallet
-  JOIN custody_configs config ON config.id = wallet.custody_config_id
-  UNION ALL
-  SELECT wallet.id, wallet.wallet_id,
-         connection.organization_id, connection.project_id
-  FROM custody_wallets wallet
-  JOIN custody_connections connection ON connection.id = wallet.custody_connection_id
-)
 SELECT token.id, token.organization_id, token.project_id,
        token.signing_custody_wallet_id, token.signing_wallet_id
 FROM issued_tokens token
 WHERE token.signing_custody_wallet_id IS NOT NULL
   AND NOT EXISTS (
     SELECT 1
-    FROM wallet_scope wallet
+    FROM custody_wallets wallet
     WHERE wallet.id = token.signing_custody_wallet_id
       AND wallet.organization_id = token.organization_id
       AND wallet.project_id = token.project_id
@@ -117,26 +76,20 @@ WHERE token.signing_custody_wallet_id IS NOT NULL
 ORDER BY token.organization_id, token.project_id, token.id
 LIMIT 100;
 
-\echo '=== 2a. Pending draft pins incompatible with the legacy Config resolver (must be zero before rollback) ==='
-WITH legacy_config_wallets AS (
-  SELECT wallet.id, wallet.wallet_id,
-         config.id AS config_id, config.organization_id, config.project_id,
-         config.updated_at AS config_updated_at
-  FROM custody_wallets wallet
-  JOIN custody_configs config ON config.id = wallet.custody_config_id
-  WHERE wallet.status = 'active'
-    AND config.status = 'active'
-), resolutions AS (
+\echo '=== 2a. Pending draft pins incompatible with the legacy Managed wallet resolver (must be zero before rollback) ==='
+WITH resolutions AS (
   SELECT token.id, token.organization_id, token.project_id,
          token.signing_custody_wallet_id, token.signing_wallet_id,
          (
            SELECT wallet.id
-           FROM legacy_config_wallets wallet
-           WHERE wallet.organization_id = token.organization_id
+           FROM custody_wallets wallet
+           WHERE wallet.custody_connection_id IS NULL
+             AND wallet.status = 'active'
+             AND wallet.organization_id = token.organization_id
              AND wallet.project_id = token.project_id
              AND wallet.wallet_id = token.signing_wallet_id
-           ORDER BY wallet.config_updated_at DESC,
-                    wallet.config_id DESC
+           ORDER BY wallet.created_at DESC,
+                    wallet.id DESC
            LIMIT 1
          ) AS legacy_custody_wallet_id
   FROM issued_tokens token
@@ -159,17 +112,6 @@ ORDER BY organization_id, id
 LIMIT 100;
 
 \echo '=== 4. Issuance transaction exact-ID tenant disagreements (must be zero) ==='
-WITH wallet_scope AS (
-  SELECT wallet.id,
-         config.organization_id, config.project_id
-  FROM custody_wallets wallet
-  JOIN custody_configs config ON config.id = wallet.custody_config_id
-  UNION ALL
-  SELECT wallet.id,
-         connection.organization_id, connection.project_id
-  FROM custody_wallets wallet
-  JOIN custody_connections connection ON connection.id = wallet.custody_connection_id
-)
 SELECT transaction.id, transaction.token_id, transaction.organization_id,
        token.organization_id AS token_organization_id, token.project_id,
        transaction.custody_wallet_id
@@ -180,7 +122,7 @@ WHERE transaction.custody_wallet_id IS NOT NULL
     transaction.organization_id IS DISTINCT FROM token.organization_id
     OR NOT EXISTS (
       SELECT 1
-      FROM wallet_scope wallet
+      FROM custody_wallets wallet
       WHERE wallet.id = transaction.custody_wallet_id
         AND wallet.organization_id = token.organization_id
         AND wallet.project_id = token.project_id
