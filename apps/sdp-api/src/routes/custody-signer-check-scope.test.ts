@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { env } from "@/test/helpers/env";
 import {
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   installPaymentsRouteTestHooks,
   seedCachedKey,
   TEST_API_KEY,
@@ -37,7 +37,7 @@ describe("signer check wallet scope", () => {
     await expect(response.json()).resolves.toMatchObject({
       error: { details: { reason: "wallet_out_of_scope" } },
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     const keys = await getDb(env)
       .prepare("SELECT COUNT(*)::int AS count FROM idempotency_keys WHERE idempotency_key = ?")
       .bind("signer-check-out-of-scope")

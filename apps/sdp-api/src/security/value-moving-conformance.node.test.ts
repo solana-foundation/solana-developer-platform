@@ -81,7 +81,7 @@ const contracts: ValueMovingContract[] = [
       file: "apps/sdp-api/src/services/payments/recurring-payments/collection.ts",
       section: "export async function collectRecurringPayment",
       before: "await input.admitStart();",
-      after: 'const sourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(',
+      after: 'const sourceSigner = await custody.signer<"recurring_payments">(',
     },
     replay: [
       {
@@ -701,7 +701,7 @@ describe("value-moving authorization and replay conformance", () => {
     {
       file: "apps/sdp-api/src/services/earn/strategy-transactions.service.ts",
       section: "export async function signPreparedStrategyTransaction",
-      before: 'await createOrgSignerForCustodyWallet<"earn">(',
+      before: 'await custody.signer<"earn">(',
       after: "await partiallySignTransactionWithSigners([signer], transaction)",
     },
     {

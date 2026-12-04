@@ -28,7 +28,6 @@ import * as moneyPathEvents from "@/runtime/money-path-events";
 import { ApiKeyService } from "@/services/api-key.service";
 import { AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { reconcilePendingProposals } from "@/services/jobs/reconcile-pending-proposals";
@@ -37,6 +36,7 @@ import { applyProposalEvent } from "@/services/payments/custody-proposal-ledger"
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
@@ -2027,10 +2027,7 @@ describe("native Fireblocks pending proposal recovery (PRO-2435 D4)", () => {
     const transfer = (await response.json()).data.transfer;
     await getDb(env).execute("UPDATE api_keys SET status = 'revoked' WHERE id = ?", [apiKeyId]);
     await useTransferApiKey("key_fireblocks_pending_viewer", ["transfers.read"]);
-    const recoveryFactory = vi.spyOn(
-      CustodyRuntimeTargets.prototype,
-      "getTransferProposalRecoveryForWalletRecord"
-    );
+    const recoveryFactory = spyOnCustodyProposalRecovery();
     mock.mockClear();
     expect(await refresh(transfer.id)).toMatchObject({ id: transfer.id, status: "processing" });
     expect(recoveryFactory).not.toHaveBeenCalled();

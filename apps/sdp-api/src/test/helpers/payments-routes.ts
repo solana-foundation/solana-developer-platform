@@ -6,7 +6,6 @@ import { hashString } from "@sdp/payments/hash";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
-import type { SdpModule } from "@sdp/types/release-channels";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Codec } from "@solana/codecs";
 import {
@@ -18,11 +17,10 @@ import {
 } from "@solana/kit";
 import * as subscriptionsProgram from "@solana/subscriptions";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
-import { afterEach, beforeEach, type MockInstance, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import * as tokenAccounts from "@/routes/payments/token-accounts";
-import * as solanaSigner from "@/services/solana/signer";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -30,6 +28,7 @@ import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { fullySignTestTransaction, TEST_MOCK_FEE_PAYER } from "@/test/helpers/sponsor-signing";
@@ -76,10 +75,7 @@ export function testKoraAdapter(
 /** MoonPay's sale cancel, answered here so a route test never reaches MoonPay. */
 export const cancelMoonpaySaleMock = vi.spyOn(RAMP_PROVIDER_CLIENTS.moonpay, "cancelOfframpSale");
 
-/** Typed for every module's movements: the route tests drive several modules' signers. */
-export const createOrgSignerForCustodyWalletMock: MockInstance<
-  typeof solanaSigner.createOrgSignerForCustodyWallet<SdpModule>
-> = vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet");
+export const custodySignerMock = spyOnCustodySigner();
 
 const fetchMaybePlanMock = vi.spyOn(subscriptionsProgram, "fetchMaybePlan");
 
@@ -552,7 +548,7 @@ export function installPaymentsRouteTestHooks(): void {
         signAsFeePayer: vi.fn().mockImplementation(fullySignTestTransaction),
       })
     );
-    createOrgSignerForCustodyWalletMock.mockResolvedValue(
+    custodySignerMock.mockResolvedValue(
       createNoopSigner(address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ"))
     );
     cancelMoonpaySaleMock.mockResolvedValue("canceled");

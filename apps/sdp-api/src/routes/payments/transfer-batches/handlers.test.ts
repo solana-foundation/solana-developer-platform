@@ -60,7 +60,7 @@ import { recordLoggedEvents } from "@/test/helpers/log-events";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import {
   createKoraAdapterMock,
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   DEVNET_USDC_MINT,
   enableMainnetSponsorship,
   getRecentBlockhashMock,
@@ -526,7 +526,7 @@ describe("payment transfer batches", () => {
     );
     source = await generateKeyPairSigner();
     await updateSeededWalletPublicKey(source.address);
-    createOrgSignerForCustodyWalletMock.mockResolvedValue(source);
+    custodySignerMock.mockResolvedValue(source);
   });
 
   it("refuses archived counterparties' accounts before creating or signing a batch", async () => {
@@ -551,7 +551,7 @@ describe("payment transfer batches", () => {
 
     expect(error.code).toBe("NOT_FOUND");
     expect(error.message).toBe(`Counterparty account ${counterpartyAccountId} not found`);
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(sendTransactionMock).not.toHaveBeenCalled();
     expect(await countBatches()).toBe(0);
   });
@@ -812,7 +812,7 @@ describe("payment transfer batches", () => {
       message: "This movement is disabled for the project",
       details: { reason: "movement_disabled" },
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countBatches()).toBe(0);
 
     await setDisabledMovements(getDb(env), TEST_PROJECT.id, []);
@@ -878,7 +878,7 @@ describe("payment transfer batches", () => {
     "fails $refused when the custody provider's policy refuses it, and replays that result",
     async ({ allowed, batchStatus, failed: failedCount, transfers, sends }) => {
       let signings = 0;
-      createOrgSignerForCustodyWalletMock.mockResolvedValueOnce(
+      custodySignerMock.mockResolvedValueOnce(
         await keychainTestSigner(
           {
             ...source,
@@ -990,7 +990,7 @@ describe("payment transfer batches", () => {
     });
     expect(await countStoredIdempotencyKeys(key)).toBe(0);
     expect(await countBatches()).toBe(0);
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
 
     await seedSelectedApiKeyWallets([TEST_CUSTODY_WALLET_ID]);
     expect((await sendBatch([{ ...recipient, amount: "0.1" }], { key })).status).toBe(200);
@@ -1007,8 +1007,15 @@ describe("payment transfer batches", () => {
       sourceAddress: source.address,
     });
     expect(created.transfers.map((t) => t.custodyWalletId)).toEqual([TEST_CUSTODY_WALLET_ID]);
-    expect(createOrgSignerForCustodyWalletMock.mock.calls).toEqual([
-      [env, TEST_ORG.id, TEST_PROJECT.id, TEST_CUSTODY_WALLET_ID, "payments.transfer_batch"],
+    expect(custodySignerMock.mock.calls).toEqual([
+      [
+        {
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT.id,
+          custodyWalletId: TEST_CUSTODY_WALLET_ID,
+        },
+        "payments.transfer_batch",
+      ],
     ]);
   });
 
@@ -1346,12 +1353,12 @@ describe("payment transfer batches", () => {
       .prepare("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?")
       .bind(TEST_CUSTODY_WALLET_ID)
       .run();
-    createOrgSignerForCustodyWalletMock.mockClear();
+    custodySignerMock.mockClear();
 
     const replay = await sendBatch(recipients, { key: "deactivated-wallet-batch-replay" });
 
     await expectReplayOf(replay, first);
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
   });
 
   // HOO-1918: once the shared key record is gone (24h, or a 5xx freed it), the
@@ -1457,7 +1464,7 @@ describe("payment transfer batches", () => {
     const second = await sendBatch(recipients, { key: "batch-replay-key" });
 
     await expectReplayOf(second, first);
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledOnce();
+    expect(custodySignerMock).toHaveBeenCalledOnce();
     expect(sendTransactionMock).toHaveBeenCalledOnce();
     expect(await countBatches()).toBe(1);
   });
@@ -1469,7 +1476,7 @@ describe("payment transfer batches", () => {
     const conflict = await sendBatch([{ ...recipient, amount: "0.2" }], { key: "batch-conflict" });
 
     expect((await readError(conflict, 422)).code).toBe("IDEMPOTENCY_KEY_REUSED");
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledOnce();
+    expect(custodySignerMock).toHaveBeenCalledOnce();
     expect(sendTransactionMock).toHaveBeenCalledOnce();
     expect(await countBatches()).toBe(1);
   });
@@ -1477,7 +1484,7 @@ describe("payment transfer batches", () => {
   it("answers a concurrent duplicate 409 while the first batch holds its key", async () => {
     const signing = deferred<void>();
     const signerGate = deferred<void>();
-    createOrgSignerForCustodyWalletMock.mockImplementation(async () => {
+    custodySignerMock.mockImplementation(async () => {
       signing.resolve();
       await signerGate.promise;
       return source;
@@ -1494,7 +1501,7 @@ describe("payment transfer batches", () => {
     expect(Number(duplicate.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
     expect((await readError(duplicate, 409)).code).toBe("IDEMPOTENCY_KEY_IN_FLIGHT");
     expect((await first).status).toBe(200);
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledOnce();
+    expect(custodySignerMock).toHaveBeenCalledOnce();
     expect(sendTransactionMock).toHaveBeenCalledOnce();
     expect(await countBatches()).toBe(1);
   });
@@ -1551,7 +1558,7 @@ describe("payment transfer batches", () => {
 
     function expectNothingSigned() {
       // Answered before any chain read, signer or broadcast.
-      expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+      expect(custodySignerMock).not.toHaveBeenCalled();
       expect(getRecentBlockhashMock).not.toHaveBeenCalled();
       expect(sendTransactionMock).not.toHaveBeenCalled();
     }
@@ -1643,7 +1650,7 @@ describe("payment transfer batches", () => {
       const send = await seedOneRecipientRun("payroll_raced");
       let racer: { id: string } | undefined;
       // The other request commits the run between this request's check and its insert.
-      createOrgSignerForCustodyWalletMock.mockImplementation(async () => {
+      custodySignerMock.mockImplementation(async () => {
         racer = (await insertRunRow("payroll_raced")).batch;
         return source;
       });
@@ -1660,9 +1667,9 @@ describe("payment transfer batches", () => {
       const send = await seedOneRecipientRun("payroll_twin");
       let winner: Response | undefined;
       // The same request under another key commits the run between this one's check and its insert.
-      createOrgSignerForCustodyWalletMock.mockImplementation(async () => {
+      custodySignerMock.mockImplementation(async () => {
         if (winner === undefined) {
-          createOrgSignerForCustodyWalletMock.mockResolvedValue(source);
+          custodySignerMock.mockResolvedValue(source);
           winner = await send("batch-external-id-twin-winner", ORIGINAL);
         }
         return source;
@@ -1852,7 +1859,7 @@ describe("payment transfer batches", () => {
       expect(body.recipients.filter((r) => failedIds.includes(r.id)).map((r) => r.status)).toEqual(
         fullChunkOf("processing")
       );
-      expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+      expect(custodySignerMock).not.toHaveBeenCalled();
       expect(sendTransactionMock).not.toHaveBeenCalled();
     });
 
@@ -1967,7 +1974,7 @@ describe("payment transfer batches", () => {
         .parse(error.details);
       expect(details.batchId).toBe(batch.id);
       expect([...details.recipientIds].sort()).toEqual([...failedIds].sort());
-      expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+      expect(custodySignerMock).not.toHaveBeenCalled();
       expect(sendTransactionMock).not.toHaveBeenCalled();
       expect(await readRecipientStatus(failed.id)).toBe("failed");
     });
@@ -2010,7 +2017,7 @@ describe("payment transfer batches", () => {
 
       expect(error.code).toBe("TRANSFER_BATCH_NOTHING_TO_RETRY");
       expect(error.details).toEqual({ batchId: batch.id, status: "processing" });
-      expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+      expect(custodySignerMock).not.toHaveBeenCalled();
       expect(sendTransactionMock).not.toHaveBeenCalled();
     });
 
@@ -2018,7 +2025,7 @@ describe("payment transfer batches", () => {
       const { batch, failed } = await seedPartiallyFailedBatch();
       vi.clearAllMocks();
       // The other retry claims between this one's read and its claim.
-      createOrgSignerForCustodyWalletMock.mockImplementation(async () => {
+      custodySignerMock.mockImplementation(async () => {
         await claimFor(batch.id, [failed.id], 1_000n, "another-retry-record-key");
         return source;
       });
@@ -2039,7 +2046,7 @@ describe("payment transfer batches", () => {
       const error = await readError(await retry(batch.id, key), 403);
 
       expect(error.details).toEqual({ reason: "wallet_out_of_scope" });
-      expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+      expect(custodySignerMock).not.toHaveBeenCalled();
       expect(await readRecipientStatus(failed.id)).toBe("failed");
       expect(await countStoredIdempotencyKeys(key)).toBe(0);
 
@@ -2126,7 +2133,7 @@ describe("payment transfer batches", () => {
 
     expect(error.code).toBe("BAD_REQUEST");
     expect(error.message).toBe("Payments do not support the ScaledUiAmountConfig mint extension");
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countBatches()).toBe(0);
   });
 
