@@ -1,15 +1,14 @@
 import { auth } from "@clerk/nextjs/server";
-import type { CustodyConfigSummary, CustodyWalletSummary } from "@sdp/types/custody";
+import type { CustodyWalletSummary } from "@sdp/types/custody";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import type { OnboardingStatusResponse } from "@/app/(session)/dashboard/[projectId]/onboarding-status";
 import { resolvePlaygroundApiBaseUrl } from "@/app/(session)/dashboard/[projectId]/playground-api-data";
-import {
-  isKnownCustodyProvider,
-  type KnownCustodyProvider,
-} from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { WalletsOverviewSkeleton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { getTranslations } from "@/i18n/server";
+import { providedManagedCustodyProviders } from "@/lib/provider-availability";
+import { fetchProjectProviderAvailability } from "@/lib/provider-availability.server";
 import { createTimedTrace } from "@/lib/request-tracing";
 import {
   createRequestScopedSdpApiClients,
@@ -32,29 +31,6 @@ function settle<T>(promise: Promise<T>): Promise<SettledResult<T>> {
 function settledError(result: SettledResult<unknown>, fallback: string): string | null {
   if (result.ok) return null;
   return result.error instanceof Error ? result.error.message : fallback;
-}
-
-/** The providers with an active config that the catalogue knows. */
-function activeKnownProviders(configs: readonly CustodyConfigSummary[]): KnownCustodyProvider[] {
-  return configs
-    .filter((config) => config.status === "active")
-    .map((config) => config.provider)
-    .filter(isKnownCustodyProvider);
-}
-
-async function getCustodyConfigs(
-  request: SdpApiClient["request"]
-): Promise<{ configs: CustodyConfigSummary[] }> {
-  const res = await request("/v1/wallets/managed-signing/configurations");
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`SDP API request failed (${res.status}): ${body}`);
-  }
-
-  const json = (await res.json()) as {
-    data: { configs: CustodyConfigSummary[] };
-  };
-  return json.data;
 }
 
 async function getCustodyWallets(
@@ -103,16 +79,18 @@ export default async function WalletsPage() {
       );
     }
 
-    const [configsResult, walletsResult] = await Promise.all([
-      trace.step("fetch_custody_configs", () => settle(getCustodyConfigs(projectClient.request))),
+    const [availabilityResult, walletsResult] = await Promise.all([
+      trace.step("fetch_provider_availability", () =>
+        settle(fetchProjectProviderAvailability(projectClient))
+      ),
       trace.step("fetch_custody_wallets", () => settle(getCustodyWallets(projectClient.request))),
     ]);
 
-    const connectedProviders = configsResult.ok
-      ? activeKnownProviders(configsResult.value.configs)
+    const managedProviders = availabilityResult.ok
+      ? providedManagedCustodyProviders(availabilityResult.value).filter(isKnownCustodyProvider)
       : [];
-    const configsError = settledError(
-      configsResult,
+    const providersError = settledError(
+      availabilityResult,
       t("DashboardCustody.unableToLoadWalletProviders")
     );
     const walletsError = settledError(walletsResult, t("DashboardCustody.unableToLoadWallets"));
@@ -121,7 +99,7 @@ export default async function WalletsPage() {
     trace.log({
       ok: true,
       linked: true,
-      connectedProviderCount: connectedProviders.length,
+      managedProviderCount: managedProviders.length,
       walletCount: wallets.length,
     });
 
@@ -129,8 +107,8 @@ export default async function WalletsPage() {
       <Suspense fallback={<WalletsOverviewSkeleton />}>
         <WalletsWorkspace
           apiBaseUrl={resolvePlaygroundApiBaseUrl()}
-          connectedProviders={connectedProviders}
-          configsError={configsError}
+          managedProviders={managedProviders}
+          providersError={providersError}
           wallets={wallets}
           walletsError={walletsError}
         />

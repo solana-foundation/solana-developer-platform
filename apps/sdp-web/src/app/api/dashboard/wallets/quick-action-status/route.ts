@@ -4,18 +4,13 @@ import {
   type KnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { dashboardJson } from "@/lib/dashboard-response";
+import { providedManagedCustodyProviders } from "@/lib/provider-availability";
+import { fetchProjectProviderAvailability } from "@/lib/provider-availability.server";
 import { createTimedTrace, logRouteResult } from "@/lib/request-tracing";
 import { createOrgSdpApiClient, createSdpApiClient } from "@/lib/sdp-api";
 
 interface OnboardingStatusResponse {
   linked: boolean;
-}
-
-interface WalletConfigsResponse {
-  configs: Array<{
-    provider: string;
-    status: "active" | "inactive";
-  }>;
 }
 
 function formatProviderHint(providerLabels: string[]): string {
@@ -35,8 +30,8 @@ function formatProviderHint(providerLabels: string[]): string {
 }
 
 /**
- * Not a pure proxy: combines org-scoped onboarding status with project-scoped
- * wallet configs into a derived payload, so it must repeat proxyToSdpApi's
+ * Not a pure proxy: combines org-scoped onboarding status with the project's
+ * Managed custody availability into a derived payload, so it must repeat proxyToSdpApi's
  * missing-project 400 itself — after the linked gate, because an unlinked org
  * legitimately has no project yet and must get the linked:false payload.
  */
@@ -68,44 +63,19 @@ export async function GET(request: Request) {
     const apiClient = await createSdpApiClient(
       trace.childContext("route.dashboard.wallets.quick_action_status.api")
     );
-    const configsResponse = await apiClient.request("/v1/wallets/managed-signing/configurations");
-
-    if (configsResponse.status === 404) {
-      const response = dashboardJson(
-        {
-          custodyEnabled: false,
-          walletProvisioningEnabled: false,
-          walletProvisioningReason: "Enable wallets first in the custody providers section.",
-          walletProvisioningProviders: [] as KnownCustodyProvider[],
-        },
-        {
-          trace,
-        }
-      );
-      logRouteResult(trace, 200, { configsMissing: true });
-      return response;
-    }
-
-    if (!configsResponse.ok) {
-      const body = await configsResponse.text();
-      throw new Error(`SDP API request failed (${configsResponse.status}): ${body}`);
-    }
-
-    const parsed = (await configsResponse.json()) as { data?: WalletConfigsResponse };
-    const connectedProviders = (parsed.data?.configs ?? [])
-      .filter((config) => config.status === "active")
-      .map((config) => config.provider)
-      .filter(isKnownCustodyProvider);
-    const connectedProviderSet = new Set<KnownCustodyProvider>(connectedProviders);
+    const availability = await fetchProjectProviderAvailability(apiClient);
+    const managedProviderSet = new Set<KnownCustodyProvider>(
+      providedManagedCustodyProviders(availability).filter(isKnownCustodyProvider)
+    );
 
     const walletProvisioningProviders = CUSTODY_PROVIDER_CATALOG.filter(
-      (provider) => provider.supportsAdditionalWallets && connectedProviderSet.has(provider.id)
+      (provider) => provider.supportsAdditionalWallets && managedProviderSet.has(provider.id)
     ).map((provider) => provider.id);
     const additionalWalletProviderLabels = CUSTODY_PROVIDER_CATALOG.filter(
       (provider) => provider.supportsAdditionalWallets
     ).map((provider) => provider.label);
 
-    const custodyEnabled = connectedProviderSet.size > 0;
+    const custodyEnabled = managedProviderSet.size > 0;
     const walletProvisioningEnabled = walletProvisioningProviders.length > 0;
     const walletProvisioningReason = walletProvisioningEnabled
       ? ""

@@ -26,7 +26,7 @@ describe("API playground module coverage", () => {
     ) => translate(messages, key, values);
     const configsByModule = {
       wallets: buildWalletsPlaygroundEndpointConfigs({
-        connectedProviders: [],
+        managedProviders: [],
         wallets: [],
         t,
       }),
@@ -185,7 +185,7 @@ describe("API playground release channel", () => {
 
   it("filters every playground's forms on every channel without rejecting their examples", () => {
     const builders = [
-      buildWalletsPlaygroundEndpointConfigs({ connectedProviders: [], wallets: [], t }),
+      buildWalletsPlaygroundEndpointConfigs({ managedProviders: [], wallets: [], t }),
       buildPaymentsPlaygroundEndpointConfigs({ transfers: [], wallets: [], rampProviders: [] }, t),
       buildCounterpartyPlaygroundEndpointConfigs([], t),
       buildIssuancePlaygroundEndpointConfigs({ templates: [], tokens: [], t }),
@@ -304,7 +304,7 @@ describe("API playground key contract", () => {
       values?: Record<string, string | number>
     ) => translate(messages, key, values);
     const built = [
-      ...buildWalletsPlaygroundEndpointConfigs({ connectedProviders: [], wallets: [], t }),
+      ...buildWalletsPlaygroundEndpointConfigs({ managedProviders: [], wallets: [], t }),
       ...buildPaymentsPlaygroundEndpointConfigs(
         { transfers: [], wallets: [], rampProviders: [] },
         t
