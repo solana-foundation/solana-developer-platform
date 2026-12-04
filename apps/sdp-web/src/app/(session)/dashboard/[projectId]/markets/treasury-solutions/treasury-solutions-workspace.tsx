@@ -19,6 +19,7 @@ import { useSWRConfig } from "swr";
 import {
   EarnCoreOperations,
   useEarnOperationStatusChanges,
+  useRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
@@ -170,9 +171,9 @@ function mergeStrategyCatalogues(
 }
 
 /**
- * The strategy list the treasury page renders. Production shows its own
+ * The strategy list Earn's Strategies tab renders. Production shows its own
  * (mainnet) shelf. Sandbox shows the mainnet shelf as a preview above its own
- * devnet shelf, both exactly as the API curates them. This page is the only
+ * devnet shelf, both exactly as the API curates them. This tab is the only
  * place one project sees two clusters' shelves. Each Sandbox shelf drops its
  * rows behind its own failed read, so a stale list never outlives the error
  * that should have replaced it, and neither shelf's failure or slow load takes
@@ -388,6 +389,9 @@ export function TreasurySolutionsWorkspace({
         : undefined,
     [canWrite, openWithdrawalRecovery, positions]
   );
+  // Strategies no longer lists an escrowed position, so it links to the Movements row that
+  // offers its recovery.
+  const recoverableWithdrawal = useRecoverableWithdrawal(withdrawalRecovery);
 
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
   // Every share mint the page knows about, from positions AND the catalogue:
@@ -461,6 +465,7 @@ export function TreasurySolutionsWorkspace({
           positionsLoading={positionsLoading}
           balanceOf={balanceOf}
           providerAccess={providerAccess}
+          recoverableWithdrawalId={recoverableWithdrawal?.id}
           summaryLoading={summaryLoading}
           balancesRefreshing={balancesRefreshing}
           vaultDeposits={[]}

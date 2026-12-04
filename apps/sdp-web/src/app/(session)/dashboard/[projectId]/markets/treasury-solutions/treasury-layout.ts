@@ -1,9 +1,9 @@
 import { EARN_WIDE_ONLY_COLUMN as WIDE_ONLY } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-table-layout";
 
 /**
- * The Treasury page's table columns, shared by the page and its route skeleton so the two draw
- * the same widths by construction, in the frame every Earn table shares (`earn-table-layout.ts`,
- * which says how the widths work). No "use client" directive, for the same reason. A status
+ * The table columns of Earn's custody-wallet tabs, shared by those tabs and their route skeleton
+ * so the two draw the same widths by construction, in the frame every Earn table shares
+ * (`earn-table-layout.ts`, which says how the widths work). No "use client" directive, for the same reason. A status
  * that drops out on a phone reads under the row's balance instead.
  */
 

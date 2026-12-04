@@ -58,6 +58,11 @@ interface PageLoadingProps {
   assetProfilesEnabled?: boolean;
   /** The shell's flag snapshot, for skeletons that draw only what the page will render. */
   flags?: DashboardFlags;
+  /**
+   * The `?tab=` of the page a loading screen paints in place of this URL (null for none), as on
+   * `/workspace-loading`. Omitted, a tabbed skeleton reads this URL's.
+   */
+  tab?: string | null;
 }
 
 export function resolvePageLoadingComponent(

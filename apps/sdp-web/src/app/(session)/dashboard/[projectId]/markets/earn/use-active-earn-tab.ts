@@ -13,14 +13,18 @@ import { EARN_TABS } from "@/lib/earn-routes";
  *
  * @param capabilities - The member's capabilities, or null before the workspace knows them.
  * @param flags - The deployment's flags; a loading screen drawn before them offers every tab.
+ * @param requestedTab - The tab of a page a loading screen paints in place of this URL (null for
+ *   none); omitted, this URL's `?tab=`.
  * @returns The active Earn tab entry.
  */
 export function useActiveEarnTab(
   capabilities: DashboardCapabilities | null,
-  flags: DashboardFlags | undefined
+  flags: DashboardFlags | undefined,
+  requestedTab?: string | null
 ) {
+  const urlTab = useDashboardTab();
   return selectActiveDashboardTab(
     flags === undefined ? EARN_TABS : visibleDashboardTabs(EARN_TABS, capabilities, flags),
-    useDashboardTab()
+    requestedTab === undefined ? urlTab : requestedTab
   );
 }

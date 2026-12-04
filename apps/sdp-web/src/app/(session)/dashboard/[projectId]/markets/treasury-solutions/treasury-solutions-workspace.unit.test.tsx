@@ -581,6 +581,23 @@ async function observe(operation: Operation) {
   });
 }
 
+/** A withdrawal of the exited fixture whose provider request holds every share. */
+function escrowedExit(): Operation {
+  const operation = coreOperation("settling");
+  return {
+    ...operation,
+    id: "escrowed-exit",
+    kind: "earn.withdraw",
+    intent: {
+      kind: "earn.withdraw",
+      positionId: "earn_vault_position_exited",
+      amount: { kind: "all" },
+    },
+    resourceRef: { kind: "earn.withdrawal_request", id: "queued-request" },
+    result: operation.result && { ...operation.result, positionId: "earn_vault_position_exited" },
+  };
+}
+
 // A fresh element per call: React bails out of re-rendering a subtree handed
 // the identical element instance, which would leave the mocked hooks unread.
 // Rerendering with another view is a tab switch: the same workspace stays mounted.
@@ -1594,6 +1611,28 @@ describe("TreasurySolutionsWorkspace", () => {
 
     await user.click(within(vaultPositionRow).getByRole("button", { name: "Withdraw" }));
     expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Steakhouse USDC");
+  });
+
+  it("links Strategies to the Movements row of an exit its provider request holds", async () => {
+    renderWorkspace();
+    // The exited fixture is off the table, but nothing waits on its provider yet.
+    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+
+    await observe(escrowedExit());
+    expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
+    );
+  });
+
+  it("links no recovery for an exit that settles directly, or for a viewer", async () => {
+    const view = renderWorkspace();
+    await observe({ ...escrowedExit(), resourceRef: { kind: "earn.movement", id: "direct-exit" } });
+    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+
+    mocks.canWrite = false;
+    await observe(escrowedExit());
+    view.rerender(workspaceElement());
+    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
 
   it("reopens an escrowed exit from its activity once the holdings table drops the position", async () => {

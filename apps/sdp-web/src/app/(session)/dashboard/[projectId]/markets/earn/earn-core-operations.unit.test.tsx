@@ -6,6 +6,7 @@ import {
   EarnCoreOperations,
   type EarnWithdrawalRecovery,
   useEarnOperationStatusChanges,
+  useRecoverableWithdrawal,
 } from "./earn-core-operations";
 
 const feed = vi.hoisted(() => ({
@@ -120,7 +121,7 @@ it("says there are no movements yet, and loads in rows until the first read", ()
   expect(screen.queryByText("noOperationsTitle")).toBeNull();
 });
 
-it("scrolls the movement a View in Earn link names into view and marks it", () => {
+it("scrolls the movement a View in Earn link names into view once, then lets the link go", () => {
   const scrollIntoView = vi.fn();
   Element.prototype.scrollIntoView = scrollIntoView;
   window.history.replaceState(null, "", "/?tab=movements&transaction=movement-linked");
@@ -131,10 +132,24 @@ it("scrolls the movement a View in Earn link names into view and marks it", () =
     },
     operation("other", "completed"),
   ];
-  render(<EarnCoreOperations onUpdated={vi.fn()} />);
-  const marked = document.querySelectorAll('article[aria-current="true"]');
-  expect(marked).toHaveLength(1);
+  const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(1);
   expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "center" });
+  // The URL drops the spent link while this visit keeps the row marked.
+  expect(window.location.search).toBe("?tab=movements");
+
+  // A later visit to Movements opens on the list, not on the old row.
+  view.unmount();
+  render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(0);
+  expect(scrollIntoView).toHaveBeenCalledOnce();
+});
+
+it("keeps a View in Earn link until its movement loads", () => {
+  window.history.replaceState(null, "", "/?tab=movements&transaction=older-movement");
+  feed.operations = [operation("recent", "completed")];
+  render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(window.location.search).toBe("?tab=movements&transaction=older-movement");
 });
 
 it("says why a finished operation failed, and nothing for one that completed", () => {
@@ -224,6 +239,21 @@ it("reopens the exit of a position whose shares a provider request holds", () =>
     />
   );
   expect(screen.getByRole("button", { name: "recoveryOptions" })).toBeDefined();
+});
+
+it("finds the withdrawal to link to by the rule its row offers recovery on", () => {
+  const recovery = { positions: [escrowedPosition], onOpen: vi.fn() };
+  feed.operations = [
+    requestOperation("settling", {
+      id: "direct",
+      resourceRef: { kind: "earn.movement", id: "movement" },
+    }),
+    requestOperation("settling"),
+  ];
+  expect(renderHook(() => useRecoverableWithdrawal(recovery)).result.current?.id).toBe("escrow");
+  expect(renderHook(() => useRecoverableWithdrawal(undefined)).result.current).toBeUndefined();
+  const unlisted = { positions: [{ id: "other-position" }], onOpen: vi.fn() };
+  expect(renderHook(() => useRecoverableWithdrawal(unlisted)).result.current).toBeUndefined();
 });
 
 it("finds the recorded position when the withdrawal named a discovered holding", () => {

@@ -60,7 +60,9 @@ alike: the holdings workspace watches the feed
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
 the loaded row whose operation id or `earn.movement` reference matches, and
-names nothing when the row is not loaded. A recovery refreshes holdings and
+names nothing when the row is not loaded. Once shown, the row drops
+`transaction` from the URL and stays marked for that visit, so switching back
+to Movements later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report
 no settled amount; current available wYLDS comes from the live position read.
 Timestamp-only updates must not trigger another balance read.
@@ -96,7 +98,9 @@ A queued exit that escrows every share drops its position from the holdings
 table while the request stays open, expired included, and its operation stays
 `wait`. Treasury passes those positions as `withdrawalRecovery`, so the settling
 row offers Recovery options: the withdraw dialog with All selected, whose
-preparation returns any recovery route or the API's refusal.
+preparation returns any recovery route or the API's refusal. Active positions
+on Strategies, which no longer lists the position, links to that row by the
+same rule (`useRecoverableWithdrawal`).
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,

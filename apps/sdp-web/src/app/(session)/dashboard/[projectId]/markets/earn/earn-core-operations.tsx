@@ -7,10 +7,10 @@ import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { StatusText } from "@sdp/ui/status-text";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EarnMovementsSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useDashboardSearchParam } from "@/lib/dashboard-url-state";
+import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-core-data";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { EarnOperationReview } from "./earn-core-action-modal";
@@ -58,11 +58,29 @@ function isWithdrawalPosition(operation: Operation, positionId: string): boolean
 }
 
 /**
+ * The position a withdrawal waiting on its provider request reopens, where the parent offers
+ * recovery for it: the rule behind a Movements row's Recovery options and the Strategies tab's
+ * link to that row.
+ *
+ * @param operation - An operation from the shared feed.
+ * @param recovery - The parent's recovery offer; without one nothing is recoverable.
+ * @returns The position to reopen, or undefined when the operation offers no recovery.
+ */
+function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPosition, "id">>(
+  operation: Operation,
+  recovery: EarnWithdrawalRecovery<Position> | undefined
+): Position | undefined {
+  if (recovery === undefined || !awaitsProviderRequest(operation)) return undefined;
+  return recovery.positions.find(({ id }) => isWithdrawalPosition(operation, id));
+}
+
+/**
  * Calls `onChange` whenever an operation in the shared feed changes status, so holdings and cash
- * refresh on Strategies, Cash and Movements alike, whether or not the activity list is on screen. It reads the feed
- * the list reads (one shared query, no timer of its own). The first read of an operation is only
- * recorded, except an operation the feed reported active that has already finished: that is a
- * completion this page has not seen. Historical completions never call it.
+ * refresh on Strategies, Cash and Movements alike, whether or not the activity list is on
+ * screen. It reads the feed the list reads (one shared query, no timer of its own). The first
+ * read of an operation is only recorded, except an operation the feed reported active that has
+ * already finished: that is a completion this page has not seen. Historical completions never
+ * call it.
  *
  * @param onChange - Receives the operation as the feed now has it.
  */
@@ -84,6 +102,23 @@ export function useEarnOperationStatusChanges(onChange: (operation: Operation) =
   }, [activeIds, onChange, operations]);
 }
 
+/**
+ * The first withdrawal in the shared feed that offers recovery, for a tab that links to its
+ * Movements row without listing the feed. It reads the query the list reads, so it adds no
+ * request.
+ *
+ * @param recovery - The parent's recovery offer, as Movements gets it.
+ * @returns The withdrawal, or undefined while none waits or the feed has not loaded.
+ */
+export function useRecoverableWithdrawal<Position extends Pick<EarnVaultPosition, "id">>(
+  recovery: EarnWithdrawalRecovery<Position> | undefined
+): Operation | undefined {
+  const { operations } = useEarnOperations();
+  return operations?.find(
+    (operation) => recoverableWithdrawalPosition(operation, recovery) !== undefined
+  );
+}
+
 /** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
 function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
   return (
@@ -96,7 +131,8 @@ function isLinkedMovement(operation: Operation, movementId: string | null): bool
 /**
  * Earn's movements: pending work survives the action dialog and reloads through the shared
  * operation feed. The parent watches completions (`useEarnOperationStatusChanges`), so this list
- * only draws them. A "View in Earn" link's movement scrolls into view once its row is loaded.
+ * only draws them. A "View in Earn" link's movement scrolls into view once its row is loaded,
+ * and the URL then lets the link go: this list keeps the row marked, a later visit opens unmarked.
  */
 export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
   onUpdated,
@@ -112,7 +148,10 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   const t = useTranslations();
   const { operations, error, hasMore, isLoadingMore, isRefreshing, loadMore, refresh } =
     useEarnOperations();
-  const linkedMovementId = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
+  const linkedParam = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
+  // The mark outlives the param, which its row drops once shown, and follows a newer link.
+  const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
+  if (linkedParam !== null && linkedParam !== linkedMovementId) setLinkedMovementId(linkedParam);
   if (operations === undefined && !error) return <EarnMovementsSkeleton />;
   if (operations?.length === 0 && !error) {
     return (
@@ -124,9 +163,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   }
   const recoveryFor = (operation: Operation): (() => void) | undefined => {
     if (!withdrawalRecovery) return undefined;
-    const position = withdrawalRecovery.positions.find(({ id }) =>
-      isWithdrawalPosition(operation, id)
-    );
+    const position = recoverableWithdrawalPosition(operation, withdrawalRecovery);
     return position ? () => withdrawalRecovery.onOpen(position) : undefined;
   };
   return (
@@ -202,7 +239,10 @@ function EarnCoreOperationRow({
   const terminal = isEarnOperationTerminal(operation);
   const rowRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (linked) rowRef.current?.scrollIntoView({ block: "center" });
+    if (!linked) return;
+    rowRef.current?.scrollIntoView({ block: "center" });
+    // Shown: the link is spent, so switching back to Movements later does not mark the row again.
+    replaceDashboardSearchParams({ [EARN_MOVEMENT_PARAM]: null });
   }, [linked]);
   const settled = operation.result?.settledAmount;
   const requested = formatIntentAmount(operation.intent, locale, t);

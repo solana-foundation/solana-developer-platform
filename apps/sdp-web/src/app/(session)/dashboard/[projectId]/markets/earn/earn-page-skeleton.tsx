@@ -19,15 +19,18 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
  * @param props - The skeleton's props.
  * @param props.flags - The deployment's flags from a loading screen drawn before the workspace;
  *   the route's own loading state reads the workspace's.
+ * @param props.tab - The tab of the page a loading screen paints in place of this URL (null for
+ *   none), as `/workspace-loading` does; omitted, the skeleton reads this URL's `?tab=`.
  * @returns The loading tab's skeleton.
  */
-export function EarnPageSkeleton({ flags }: { flags?: DashboardFlags }) {
+export function EarnPageSkeleton({ flags, tab }: { flags?: DashboardFlags; tab?: string | null }) {
   const workspace = useOptionalDashboardWorkspace();
-  const tab = useActiveEarnTab(
+  const activeTab = useActiveEarnTab(
     workspace?.dashboardAccess.capabilities ?? null,
-    flags ?? workspace?.flags
+    flags ?? workspace?.flags,
+    tab
   );
-  switch (tab.id) {
+  switch (activeTab.id) {
     case "strategies":
       return <EarnStrategiesSkeleton />;
     case "cash":
@@ -39,7 +42,7 @@ export function EarnPageSkeleton({ flags }: { flags?: DashboardFlags }) {
     case "integration":
       return <EarnIntegrationGuideSkeleton />;
     default: {
-      const exhaustive: never = tab;
+      const exhaustive: never = activeTab;
       throw new Error(`Unhandled Earn tab: ${JSON.stringify(exhaustive)}`);
     }
   }

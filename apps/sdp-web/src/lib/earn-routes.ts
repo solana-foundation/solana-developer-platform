@@ -17,7 +17,10 @@ export const EARN_TABS = [
 
 export type EarnTabId = (typeof EARN_TABS)[number]["id"];
 
-/** The query parameter that names the movement a "View in Earn" link opens. */
+/**
+ * The query parameter that names the movement a "View in Earn" link opens. Movements drops it
+ * once that row scrolls into view, so it marks the row for that visit only.
+ */
 export const EARN_MOVEMENT_PARAM = "transaction";
 
 /** The query parameter that preselects a strategy on the Integration tab. */
