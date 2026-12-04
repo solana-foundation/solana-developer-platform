@@ -50,6 +50,8 @@ export async function retireOrganizationSecrets(
     }).requestCancellation(proposal.id, "request_ended");
   }
   const retired = await store.retire(organizationId);
+  if (retired === "awaiting_custody_work")
+    getLogger().info({ organizationId }, "deleted_organization_secrets_awaiting_custody_work");
   if (typeof retired === "string") return { outcome: retired };
   getLogger().info({ organizationId, ...retired }, "deleted_organization_secrets_retired");
   return { outcome: "retired", retired };

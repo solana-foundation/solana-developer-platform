@@ -1,4 +1,5 @@
 import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
+import { HELIUS_RINGS_SETTLED_OPERATION_STATUSES } from "@sdp/types/helius-rings";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { ACTIVE_PHASES_SQL } from "@/db/repositories/custody-proposal-lifecycle";
 import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
@@ -16,13 +17,17 @@ import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repo
  * - Ciphertext held in Postgres (`encrypted_db` Credentials, Fireblocks CSR
  *   keys, legacy custody configs, private channel SPC credentials): erased in
  *   place, which is how each of those stores already ends.
+ *
+ * Kept: a self-hosted `local` custody config, whose ciphertext is the wallet's
+ * signing key itself.
  */
 
-/** Orgs whose deletion is older than this no longer wait on in-flight custody work. */
-const IN_FLIGHT_GRACE = "interval '7 days'";
-
 const CONTAINER_PROVIDERS = "('privy', 'fireblocks')";
-const UNENDED = `(${PROVIDER_CREDENTIAL_UNENDED_STATUSES.map((status) => `'${status}'`).join(", ")})`;
+function sqlList(values: readonly string[]): string {
+  return `(${values.map((value) => `'${value}'`).join(", ")})`;
+}
+const UNENDED = sqlList(PROVIDER_CREDENTIAL_UNENDED_STATUSES);
+const RINGS_SETTLED = sqlList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES);
 
 // Each clause is a secret the retirement below still has to move. A row it has
 // moved matches none of them, so the sweep stops selecting the organization.
@@ -42,22 +47,30 @@ const HOLDS_SECRETS = `(
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
     WHERE csr.organization_id = o.id AND csr.encrypted_private_key IS NOT NULL)
   OR EXISTS (SELECT 1 FROM custody_configs cc
-    WHERE cc.organization_id = o.id AND cc.config_encrypted IS NOT NULL)
+    WHERE cc.organization_id = o.id AND cc.config_encrypted IS NOT NULL
+      AND cc.provider <> 'local')
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
 
-// Cancelling a provider proposal needs the Credential that created it, so
-// nothing is retired while one can still be cancelled. The grace bounds a
-// proposal that never reaches a terminal phase.
+// Retirement waits for every piece of work that still needs the org's
+// Credentials or Connections: cancelling or observing a provider proposal
+// (canonical, or a legacy sign-only row an older revision wrote and the
+// reconciliation worker has not adopted yet), and reconciling a Helius Rings
+// operation through its pinned connection. It waits for a terminal result,
+// however long that takes; the sweep logs each org it keeps waiting on.
 const AWAITS_CUSTODY_WORK = `(
-  o.updated_at::timestamptz > clock_timestamp() - ${IN_FLIGHT_GRACE}
-  AND (EXISTS (SELECT 1 FROM custody_proposals cp
-      WHERE cp.organization_id = o.id AND cp.status = 'active'
-        AND cp.provider_phase IN (${ACTIVE_PHASES_SQL}))
-    OR EXISTS (SELECT 1 FROM payment_transfers pt
-      WHERE pt.organization_id = o.id AND pt.status = 'processing'
-        AND pt.provider_data->'fireblocksTransfer' IS NOT NULL))
+  EXISTS (SELECT 1 FROM custody_proposals cp
+    WHERE cp.organization_id = o.id AND cp.status = 'active'
+      AND cp.provider_phase IN (${ACTIVE_PHASES_SQL}))
+  OR EXISTS (SELECT 1 FROM fireblocks_signing_proposals sp
+    WHERE sp.organization_id = o.id AND sp.finished_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.id = sp.id))
+  OR EXISTS (SELECT 1 FROM payment_transfers pt
+    WHERE pt.organization_id = o.id AND pt.status = 'processing'
+      AND pt.provider_data->'fireblocksTransfer' IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM helius_rings_operations op
+    WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED})
 )`;
 
 export interface DeletedOrganizationProposal {
@@ -238,9 +251,11 @@ async function retireWithin(
     [organizationId]
   );
   const custodyConfigs = await tx.execute(
+    // A self-hosted `local` config holds the wallet's own signing key, the only
+    // way to its balances and authorities, so it is kept rather than erased.
     `UPDATE custody_configs SET status = 'archived', config_encrypted = NULL,
        updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND config_encrypted IS NOT NULL`,
+     WHERE organization_id = ? AND config_encrypted IS NOT NULL AND provider <> 'local'`,
     [organizationId]
   );
   const privateChannelCredentials = await tx.execute(

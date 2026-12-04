@@ -36,6 +36,15 @@ export const HELIUS_RINGS_LIVE_OPERATION_STATUSES = HELIUS_RINGS_OPERATION_STATU
     !(HELIUS_RINGS_RETIRED_OPERATION_STATUSES as readonly string[]).includes(status)
 );
 
+/**
+ * Statuses that release an operation's pinned connection: nothing reconciles the
+ * operation again, so its connection may be deactivated.
+ */
+export const HELIUS_RINGS_SETTLED_OPERATION_STATUSES = [
+  "completed",
+  "voided",
+] as const satisfies readonly HeliusRingsOperationStatus[];
+
 export function isLiveHeliusRingsOperationStatus(
   status: string
 ): status is HeliusRingsLiveOperationStatus {

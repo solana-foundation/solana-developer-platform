@@ -374,16 +374,87 @@ describe("retireOrganizationSecrets", () => {
     );
   });
 
-  it("stops waiting on custody work a week after the deletion", async () => {
+  it("keeps waiting on a pending proposal however long ago the org was deleted", async () => {
     await seedSecrets();
     await pendingSigningProposal();
+    await markDeleted(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+
+    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+      outcome: "awaiting_custody_work",
+    });
+  });
+
+  it("waits on a sign-only request an older revision wrote and nothing adopted yet", async () => {
+    await seedSecrets();
+    await db().execute(
+      `INSERT INTO fireblocks_signing_proposals
+         (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint,
+          vault_account_id, source_address, asset_id, operation, provider_transaction_id, status)
+       VALUES ('legacy-signing', ?, ?, 'wallet_fb', 'conn_fb', 'account', '0', ?, 'SOL_TEST',
+         'RAW', 'old-provider', 'PENDING_AUTHORIZATION')`,
+      [ORG, PROJECT, TEST_CUSTODY_PUBLIC_KEY]
+    );
     await markDeleted();
+
     expect(await retireOrganizationSecrets(env, ORG)).toEqual({
       outcome: "awaiting_custody_work",
     });
 
-    await markDeleted(new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString());
+    await db().execute(
+      "UPDATE fireblocks_signing_proposals SET finished_at = sdp_iso_now() WHERE id = 'legacy-signing'"
+    );
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+  });
+
+  it("keeps a Rings connection until its submitted operation settles", async () => {
+    await seedSecrets();
+    await db().execute(
+      `INSERT INTO helius_rings_wallets (id, organization_id, project_id, sdp_wallet_id, name)
+       VALUES ('hrw_deleted', ?, ?, 'sdpw_deleted', 'Treasury')`,
+      [ORG, PROJECT]
+    );
+    await db().execute(
+      `INSERT INTO helius_rings_operations
+         (id, organization_id, project_id, wallet_id, rings_connection_id, op_type, state,
+          intent_key, ring_program_id)
+       VALUES ('hrop_deleted', ?, ?, 'hrw_deleted', 'hrconn_deleted', 'shield', 'indexing',
+         'sha256:hrop_deleted', 'RingProgram1111111111111111111111111111111')`,
+      [ORG, PROJECT]
+    );
+    await markDeleted();
+
+    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+      outcome: "awaiting_custody_work",
+    });
+    expect(
+      await db().queryOne("SELECT status FROM helius_rings_connections WHERE id = 'hrconn_deleted'")
+    ).toEqual({ status: "active" });
+
+    await db().execute(
+      "UPDATE helius_rings_operations SET state = 'completed' WHERE id = 'hrop_deleted'"
+    );
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+  });
+
+  it("keeps a self-hosted local custody config, whose ciphertext is the wallet's key", async () => {
+    await db().execute(
+      `INSERT INTO custody_configs
+         (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
+       VALUES ('cfg_local', ?, ?, 'local', 'v2.keypair', 'sdp-custody-kms-v2', 'active')`,
+      [ORG, PROJECT]
+    );
+    await markDeleted();
+
+    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+      retired: 0,
+      waiting: 0,
+      failed: 0,
+    });
+    expect(
+      await db().queryOne(
+        "SELECT status, config_encrypted FROM custody_configs WHERE id = 'cfg_local'"
+      )
+    ).toEqual({ status: "active", config_encrypted: "v2.keypair" });
   });
 });
 
