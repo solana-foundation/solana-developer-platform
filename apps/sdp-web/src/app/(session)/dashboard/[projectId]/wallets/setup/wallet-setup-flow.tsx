@@ -764,6 +764,37 @@ function CreatedWithSummary({
   );
 }
 
+/** The footer's hint; a failed check carries its retry. */
+type SetupHint =
+  | { kind: "text"; text: string }
+  | { kind: "retry"; text: string; onRetry: () => void };
+
+function SetupFooterHint({ hint, t }: { hint: SetupHint; t: ReturnType<typeof useTranslations> }) {
+  switch (hint.kind) {
+    case "text":
+      return (
+        <p id={FOOTER_HINT_ID} className="min-w-0 text-body text-secondary sm:flex-1">
+          {hint.text}
+        </p>
+      );
+    case "retry":
+      return (
+        <div className="flex min-w-0 items-center gap-3 sm:flex-1">
+          <p id={FOOTER_HINT_ID} className="min-w-0 text-body text-secondary">
+            {hint.text}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={hint.onRetry}>
+            {t("DashboardCustody.walletSetupManagedWalletCheckRetry")}
+          </Button>
+        </div>
+      );
+    default: {
+      const exhaustive: never = hint;
+      throw new Error(`Unhandled setup hint: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
 /**
  * The footer band: what confirming does, or what is still missing, then Cancel and the primary.
  * A primary that cannot run yet is outlined, as the design draws it; the line beside it names
@@ -778,7 +809,7 @@ function SetupFooter({
   t,
 }: {
   cancelDisabled: boolean;
-  hint: string | null;
+  hint: SetupHint | null;
   onCancel: () => void;
   primary: ReactNode;
   showCancel: boolean;
@@ -786,11 +817,7 @@ function SetupFooter({
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-      {hint ? (
-        <p id={FOOTER_HINT_ID} className="min-w-0 text-body text-secondary sm:flex-1">
-          {hint}
-        </p>
-      ) : null}
+      {hint === null ? null : <SetupFooterHint hint={hint} t={t} />}
       <div className="flex items-center justify-end gap-4 sm:ml-auto">
         {showCancel ? (
           <Button type="button" variant="ghost" onClick={onCancel} disabled={cancelDisabled}>
@@ -1005,31 +1032,49 @@ function setupHint(input: {
   model: WalletSetupModel;
   providerLabel: string | null;
   t: ReturnType<typeof useTranslations>;
-}): string {
+}): SetupHint {
   const { model, providerLabel, t } = input;
   if (providerLabel === null) {
-    return t("DashboardCustody.chooseEnabledProvider");
+    return { kind: "text", text: t("DashboardCustody.chooseEnabledProvider") };
   }
   if (model.awaitingAccountChoice) {
-    return t("DashboardCustody.walletSetupModeRequired", { provider: providerLabel });
+    return {
+      kind: "text",
+      text: t("DashboardCustody.walletSetupModeRequired", { provider: providerLabel }),
+    };
   }
   if (model.options.account?.kind === "managed") {
     const held = model.managedWalletHeld;
-    if (held.status === "failed") {
-      return t("DashboardCustody.requestFailed");
+    switch (held.status) {
+      case "not_read":
+        break;
+      case "loading":
+        return { kind: "text", text: t("DashboardCustody.walletSetupManagedWalletChecking") };
+      case "failed":
+        return {
+          kind: "retry",
+          text: t("DashboardCustody.walletSetupManagedWalletCheckFailed"),
+          onRetry: held.retry,
+        };
+      case "read":
+        if (held.held) {
+          return { kind: "text", text: t("DashboardCustody.walletSetupProviderAlreadySetUp") };
+        }
+        break;
+      default: {
+        const exhaustive: never = held;
+        throw new Error(`Unhandled managed wallet check: ${JSON.stringify(exhaustive)}`);
+      }
     }
-    if (held.status === "read" && held.held) {
-      return t("DashboardCustody.walletSetupProviderAlreadySetUp");
-    }
-  }
-  if (!(model.isByokDetails || model.canProvisionWallet)) {
-    return t("DashboardCustody.connectedProviderDescription", { provider: providerLabel });
   }
   if (model.labelMissing) {
-    return t("DashboardCustody.walletSetupLabelRequired");
+    return { kind: "text", text: t("DashboardCustody.walletSetupLabelRequired") };
   }
   if (model.isByokDetails) {
-    return t("DashboardCustody.walletSetupByokHint", { provider: providerLabel });
+    return {
+      kind: "text",
+      text: t("DashboardCustody.walletSetupByokHint", { provider: providerLabel }),
+    };
   }
   // Only where the screen asked whose account, and only for an account at SDP known to take no
   // wallet policy.
@@ -1039,9 +1084,15 @@ function setupHint(input: {
     account?.kind === "managed" &&
     MANAGED_ACCOUNT_COPY[accountProvider].policyFree
   ) {
-    return t("DashboardCustody.walletSetupManagedHint", { provider: providerLabel });
+    return {
+      kind: "text",
+      text: t("DashboardCustody.walletSetupManagedHint", { provider: providerLabel }),
+    };
   }
-  return t("DashboardCustody.walletSetupConfirmHint", { provider: providerLabel });
+  return {
+    kind: "text",
+    text: t("DashboardCustody.walletSetupConfirmHint", { provider: providerLabel }),
+  };
 }
 
 /**

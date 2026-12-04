@@ -5,6 +5,7 @@ import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payment
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 
 const WALLET_CARD_BALANCE_FALLBACK_PREFIX = "wallet-card-balance-fallback:";
+const MANAGED_WALLET_HELD_KEY = "managed-wallet-held";
 
 export const custodyQueryKeys = {
   walletActivity: ({ walletId }: { walletId: string }) => ["wallet-activity", walletId] as const,
@@ -14,7 +15,7 @@ export const custodyQueryKeys = {
   walletCardBalances: () => "wallet-card-balances",
   /** Whether the project holds an active Managed wallet of a one-wallet provider. */
   managedWalletHeld: ({ provider }: { provider: KnownCustodyProvider }) =>
-    ["managed-wallet-held", provider] as const,
+    [MANAGED_WALLET_HELD_KEY, provider] as const,
   /** The Project's pending Fireblocks registration; the SWR cache itself is per Project. */
   pendingFireblocksCsr: () => "pending-fireblocks-csr",
   /** The custody wallet's Fireblocks proposal lists, one page per kind. */
@@ -38,6 +39,6 @@ export const custodyQueryKeys = {
   isWalletInventoryKey: (key: Arguments) =>
     key === paymentsQueryKeys.actionWallets() ||
     key === earnQueryKeys.fundingWallets() ||
-    (Array.isArray(key) && key[0] === "managed-wallet-held") ||
+    (Array.isArray(key) && key[0] === MANAGED_WALLET_HELD_KEY) ||
     issuanceQueryKeys.isWalletInventoryKey(key),
 };

@@ -29,25 +29,26 @@ async function fetchManagedWalletHeld(provider: KnownCustodyProvider): Promise<b
 export type ManagedWalletHeld =
   | { status: "not_read" }
   | { status: "loading" }
-  | { status: "failed"; message: string }
+  | { status: "failed"; retry: () => void }
   | { status: "read"; held: boolean };
 
 /**
  * Whether the project already holds an active Managed wallet of `provider`, for a provider that
  * takes one wallet per project: the API answers a second create with 409. `null` reads nothing.
+ * A failed revalidation keeps the last answer; a retry reads as `loading` until it settles.
  */
 export function useManagedWalletHeld(provider: KnownCustodyProvider | null): ManagedWalletHeld {
-  const { data, error } = useSWR(
+  const { data, error, isLoading, mutate } = useSWR(
     provider === null ? null : custodyQueryKeys.managedWalletHeld({ provider }),
     ([, keyProvider]) => fetchManagedWalletHeld(keyProvider)
   );
   if (provider === null) return { status: "not_read" };
-  if (error !== undefined) {
-    return {
-      status: "failed",
-      message: error instanceof Error ? error.message : String(error),
-    };
-  }
-  if (data === undefined) return { status: "loading" };
-  return { status: "read", held: data };
+  if (data !== undefined) return { status: "read", held: data };
+  if (error === undefined || isLoading) return { status: "loading" };
+  return {
+    status: "failed",
+    retry: () => {
+      void mutate();
+    },
+  };
 }
