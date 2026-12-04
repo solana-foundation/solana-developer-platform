@@ -230,15 +230,31 @@ describe("0251 custody wallet scope", () => {
       await expectSqlstate(client, () => insertWallet(row), code, constraint);
     });
 
-    it("accepts the wallets the running image writes without a scope", async () => {
+    it("fills the scope of a wallet inserted without one from its config or Connection", async () => {
       const unscoped = { organizationId: null, projectId: null, provider: null, environment: null };
       await insertWallet(managed({ id: "cw_unscoped_managed", ...unscoped }));
       await insertWallet(byok({ id: "cw_unscoped_byok", ...unscoped }));
 
       const { rows } = await client.query(
-        "SELECT id FROM custody_wallets WHERE project_id IS NULL ORDER BY id"
+        `SELECT id, organization_id, project_id, provider, environment
+           FROM custody_wallets WHERE id LIKE 'cw_unscoped_%' ORDER BY id`
       );
-      expect(rows).toEqual([{ id: "cw_unscoped_byok" }, { id: "cw_unscoped_managed" }]);
+      expect(rows).toEqual([
+        {
+          id: "cw_unscoped_byok",
+          organization_id: ORG,
+          project_id: PRODUCTION,
+          provider: "privy",
+          environment: "production",
+        },
+        {
+          id: "cw_unscoped_managed",
+          organization_id: ORG,
+          project_id: SANDBOX,
+          provider: "privy",
+          environment: "sandbox",
+        },
+      ]);
     });
 
     it("deletes a project's wallets with the project", async () => {
