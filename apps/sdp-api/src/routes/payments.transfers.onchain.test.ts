@@ -106,6 +106,7 @@ async function seedOfframpDeposit(deposit: {
     initiatedByKeyId: TEST_API_KEY.id,
     idempotencyKey: null,
     idempotencyFingerprint: null,
+    custodyProposal: null,
   });
 }
 

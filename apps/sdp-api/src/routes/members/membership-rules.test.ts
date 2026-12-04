@@ -1,3 +1,4 @@
+import { createCustodyProposalState } from "@sdp/types/custody-proposals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
@@ -6,6 +7,7 @@ import { clerkHeaders, clerkHeadersWithoutProject } from "@/test/helpers/clerk";
 import { type ClerkBackend, stubClerkBackend } from "@/test/helpers/clerk-backend";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { env } from "@/test/helpers/env";
+import { seedFireblocksTransfer, seedFireblocksWallet } from "@/test/helpers/fireblocks-transfers";
 import { readInvitationStatus, seedInvitation } from "@/test/helpers/invitations";
 import {
   organizationMember,
@@ -231,18 +233,26 @@ describe("organization membership rules", () => {
 
   it("rolls membership and its successful recovery wake back when the outer audit fails", async () => {
     const db = getDb(env);
-    await db.execute(
-      `INSERT INTO payment_transfers
-         (id, organization_id, project_id, wallet_id, source_address,
-          destination_address, token, amount, type, direction, status,
-          created_at, updated_at, provider_reference, provider_data, initiated_by_principal)
-       VALUES ('trf_member_audit_failure', ?, ?, 'provider-wallet', 'Source', 'Destination',
-               'SOL', '1', 'transfer', 'outbound', 'processing', sdp_iso_now(), sdp_iso_now(),
-               'fireblocks_pending',
-               '{"fireblocksTransfer":{"connectionId":"recovery-connection","accountFingerprint":"recovery-account","vaultAccountId":"0","assetId":"SOL_TEST"},"fireblocksStatus":"PENDING_AUTHORIZATION"}'::jsonb,
-               ?::jsonb)`,
-      [ORGANIZATION.id, sandboxProjectId, JSON.stringify({ kind: "member", userId: MEMBER.userId })]
-    );
+    const custodyWalletId = "cwlt_member_audit_failure";
+    await seedFireblocksWallet(db, {
+      organizationId: ORGANIZATION.id,
+      projectId: sandboxProjectId,
+      createdBy: ADMIN_A.userId,
+      custodyWalletId,
+    });
+    await seedFireblocksTransfer(db, {
+      id: "trf_member_audit_failure",
+      organizationId: ORGANIZATION.id,
+      projectId: sandboxProjectId,
+      custodyWalletId,
+      principal: { kind: "member", userId: MEMBER.userId },
+      state: {
+        ...createCustodyProposalState(),
+        providerPhase: "pending",
+        providerTransactionId: "fireblocks_pending",
+        providerStatus: "PENDING_AUTHORIZATION",
+      },
+    });
     const membershipsBefore = await projectMemberships(MEMBER);
     await db.execute(
       `ALTER TABLE audit_logs ADD CONSTRAINT ${AUDIT_FAILURE_CONSTRAINT}
@@ -254,9 +264,9 @@ describe("organization membership rules", () => {
     expect(await projectMemberships(MEMBER)).toEqual(membershipsBefore);
     expect(
       await db.queryOne(
-        "SELECT id FROM custody_proposals WHERE payment_transfer_id = 'trf_member_audit_failure'"
+        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_member_audit_failure'"
       )
-    ).toBeNull();
+    ).toEqual({ recheck_requested_at: null });
     expect(await readAuditActions(db, { type: "member", id: MEMBER.memberId })).toEqual([]);
     expect(clerk.requests).toEqual([]);
   });

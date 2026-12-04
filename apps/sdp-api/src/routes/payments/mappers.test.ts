@@ -1,6 +1,8 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
+import { TEST_FIREBLOCKS_INTENT } from "@/test/helpers/fireblocks-transfers";
 import { mapTransferRow } from "./mappers";
 
 const SALE_REFERENCE = "826ca171-dd61-46e8-bfa1-8a22c7372f64";
@@ -22,7 +24,7 @@ function offrampRow(overrides: Partial<PaymentTransferRow> = {}): PaymentTransfe
     counterparty_id: "cpty_mapper",
     source_address: "source",
     destination_address: "deposit",
-    token: "USDC",
+    token: WELL_KNOWN_TOKENS.USDC.symbol,
     amount: "25",
     memo: null,
     type: "offramp",
@@ -62,6 +64,7 @@ function offrampRow(overrides: Partial<PaymentTransferRow> = {}): PaymentTransfe
     audit_intent_id: null,
     created_at: "2026-10-19T23:01:00.626Z",
     updated_at: "2026-10-19T23:07:00.000Z",
+    proposal: null,
     ...overrides,
   };
 }
@@ -130,5 +133,43 @@ describe("mapTransferRow payout and confirmation", () => {
   it("omits confirmedAt until the transfer is confirmed", () => {
     const row = offrampRow({ status: "settling", confirmed_at: null });
     expect(onTheWire(row)).not.toHaveProperty("confirmedAt");
+  });
+});
+
+describe("mapTransferRow Fireblocks status", () => {
+  const proposing = (proposal: PaymentTransferRow["proposal"]) =>
+    offrampRow({
+      type: "transfer",
+      kind: "pay",
+      provider: null,
+      provider_reference: "fb_mapper",
+      provider_data: { fireblocksTransfer: TEST_FIREBLOCKS_INTENT },
+      proposal,
+    });
+
+  it.each([
+    {
+      proposal: {
+        phase: "pending",
+        providerStatus: "PENDING_AUTHORIZATION",
+        providerSubStatus: "AWAITING_SIGNERS",
+      },
+      fireblocks: { status: "PENDING_AUTHORIZATION", subStatus: "AWAITING_SIGNERS" },
+    },
+    {
+      proposal: { phase: "submitting", providerStatus: null, providerSubStatus: null },
+      fireblocks: { status: "SUBMISSION_PENDING", subStatus: null },
+    },
+  ] as const)("reports the proposal's provider status $proposal.providerStatus", (entry) => {
+    expect(mapTransferRow(proposing(entry.proposal)).fireblocks).toEqual({
+      transactionId: "fb_mapper",
+      ...entry.fireblocks,
+    });
+  });
+
+  it("refuses a Fireblocks transfer that has no custody proposal", () => {
+    expect(() => mapTransferRow(proposing(null))).toThrow(
+      expect.objectContaining({ code: "INTERNAL_ERROR" })
+    );
   });
 });

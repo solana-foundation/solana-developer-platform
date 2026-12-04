@@ -78,7 +78,7 @@ function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferR
     fiat_currency: null,
     fiat_amount: null,
     ramps_memo: {},
-    provider_data: { fireblocksTransfer: binding, fireblocksStatus: "PENDING_AUTHORIZATION" },
+    provider_data: { fireblocksTransfer: binding },
     signature: null,
     serialized_tx: null,
     signed_transaction: null,
@@ -97,6 +97,11 @@ function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferR
     audit_intent_id: null,
     created_at: "2026-11-11T00:00:00.000Z",
     updated_at: "2026-11-11T00:00:00.000Z",
+    proposal: {
+      phase: "pending",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    },
     ...overrides,
   };
 }
@@ -204,7 +209,6 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
   vi.spyOn(proposals, "getForTransfer").mockImplementation(async (input) =>
     state(input.transferId)
   );
-  const adopt = vi.spyOn(proposals, "adoptLegacyTransfers").mockResolvedValue(0);
   const recheck = vi.spyOn(proposals, "requestRecheck").mockImplementation(async (input) => {
     const current = state(input.transferId);
     states.set(input.transferId, {
@@ -263,7 +267,6 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
     state,
     repo,
     proposals,
-    adopt,
     recheck,
     claim,
     alerts,
@@ -342,11 +345,6 @@ describe("reconcilePendingProposals", () => {
     await runRecovery();
     expect(h.recovery.admit).toHaveBeenCalledOnce();
     expect(h.recovery.cancel).not.toHaveBeenCalled();
-    expect(h.adopt).toHaveBeenCalledWith({
-      environment: "sandbox",
-      now: expect.any(String),
-      limit: 50,
-    });
     expect(currentMoneyPrincipal()).toBeNull();
   });
 
@@ -847,7 +845,7 @@ describe("reconcilePendingProposals", () => {
     expect(h.state().recheck_requested_at).toBe(NOW);
   });
 
-  it("records missing legacy authority without using its audit key as a principal", async () => {
+  it("refuses a payment with no recorded principal without using its audit key as one", async () => {
     const h = harness([transfer({ initiated_by_principal: null })]);
     await runRecovery();
     expect(h.recovery.admit).not.toHaveBeenCalled();
@@ -870,29 +868,6 @@ describe("reconcilePendingProposals", () => {
     await runRecovery();
     expect(h.recovery.admit).not.toHaveBeenCalled();
     expect(h.recovery.cancel).not.toHaveBeenCalled();
-  });
-
-  it("reconciles an older writer's recorded completion after refusal without provider access", async () => {
-    const h = harness();
-    refuse(h);
-    const payment = h.payment();
-    h.payments.set(payment.id, {
-      ...payment,
-      status: "confirmed",
-      signature:
-        "4hXTCkRzt9WyecNzV1XPgCDfGAZzQKNxLXgynz5QDuWJ5NFkqjAvuA3P73N5MtZ7e8KQLD6tPBm53RsNkUqJZiy",
-      provider_data: { ...payment.provider_data, fireblocksStatus: "COMPLETED" },
-    });
-    h.factory.mockRejectedValue(new Error("Provider credential is revoked"));
-    await runRecovery();
-    expect(h.factory).not.toHaveBeenCalled();
-    expect(h.recovery.read).not.toHaveBeenCalled();
-    expect(h.state().state).toMatchObject({
-      providerPhase: "completed",
-      authorizationState: "refusal_alerted",
-      alertedAt: expect.any(String),
-    });
-    expect(h.alert).toHaveBeenCalledOnce();
   });
 
   it("delivers a newly observed completion-after-refusal before the worker returns", async () => {
@@ -1075,49 +1050,24 @@ describe("reconcilePendingProposals", () => {
     expect(h.state("xfr_second").state.alertedAt).toEqual(expect.any(String));
   });
 
-  it("rechecks and cancels known proposals before reporting a failed legacy adoption", async () => {
+  it("drains terminal alerts even when the active queue fails", async () => {
     const h = harness();
-    h.adopt.mockRejectedValue(new Error("Legacy adoption unavailable"));
-    h.recovery.admit.mockRejectedValue(revoke());
-    await expect(runRecovery()).rejects.toThrow("Legacy adoption unavailable");
-    expect(h.claim).toHaveBeenCalledOnce();
-    expect(h.recovery.read).toHaveBeenCalledOnce();
-    expect(h.recovery.cancel).toHaveBeenCalledOnce();
-    expect(h.state().state.authorizationState).toBe("cancel_acknowledged");
-    expect(h.state().state.refusal?.reason).toBe("principal_not_live");
+    refuse(h);
+    const row = h.state();
+    h.states.set(row.payment_transfer_id, {
+      ...row,
+      state: {
+        ...row.state,
+        providerPhase: "completed",
+        authorizationState: "committed_after_refusal",
+      },
+    });
+    const error = new Error("Recovery queue unavailable");
+    h.claim.mockRejectedValue(error);
+    await expect(runRecovery()).rejects.toThrow(error);
+    expect(h.alert).toHaveBeenCalledOnce();
+    expect(h.state().state.alertedAt).toEqual(expect.any(String));
   });
-
-  it("reports both legacy adoption and known-proposal queue failures", async () => {
-    const h = harness();
-    const adoptionError = new Error("Legacy adoption unavailable");
-    const claimError = new Error("Active queue unavailable");
-    h.adopt.mockRejectedValue(adoptionError);
-    h.claim.mockRejectedValue(claimError);
-    await expect(runRecovery()).rejects.toMatchObject({ errors: [adoptionError, claimError] });
-  });
-
-  it.each(["active queue", "legacy adoption"] as const)(
-    "drains terminal alerts even when the %s fails",
-    async (failure) => {
-      const h = harness();
-      refuse(h);
-      const row = h.state();
-      h.states.set(row.payment_transfer_id, {
-        ...row,
-        state: {
-          ...row.state,
-          providerPhase: "completed",
-          authorizationState: "committed_after_refusal",
-        },
-      });
-      const error = new Error("Recovery queue unavailable");
-      if (failure === "active queue") h.claim.mockRejectedValue(error);
-      else h.adopt.mockRejectedValue(error);
-      await expect(runRecovery()).rejects.toThrow(error);
-      expect(h.alert).toHaveBeenCalledOnce();
-      expect(h.state().state.alertedAt).toEqual(expect.any(String));
-    }
-  );
 
   it("passes the authority-reduction filter to the independent worker and alert queues", async () => {
     const h = harness([]);
