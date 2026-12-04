@@ -5,7 +5,17 @@ import {
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
-import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
+import {
+  getBase16Encoder,
+  isSignature,
+  isSolanaError,
+  SOLANA_ERROR__FIXED_POINTS__STRICT_MODE_PRECISION_LOSS,
+  SOLANA_ERROR__FIXED_POINTS__VALUE_OUT_OF_RANGE,
+  signatureBytes,
+  sol,
+  solToLamports,
+} from "@solana/kit";
+import { CUSTODY_CLUSTER_CONFIG } from "#/cluster-config";
 import { type Failed, type Proposal, ProviderCallError, type Transfer } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
@@ -75,10 +85,7 @@ export function fireblocksTransfer(transaction: FireblocksTransaction): Transfer
         amount: amountInfo?.amount ?? null,
         netAmount: amountInfo?.netAmount ?? null,
         requestedAmount: amountInfo?.requestedAmount ?? null,
-        networkFee:
-          feeCurrency !== undefined && feeInfo?.networkFee !== undefined
-            ? { asset: feeCurrency, amount: feeInfo.networkFee }
-            : null,
+        networkFeeLamports: networkFeeLamports(feeCurrency, feeInfo?.networkFee),
       },
     };
   }
@@ -90,6 +97,28 @@ export function fireblocksTransfer(transaction: FireblocksTransaction): Transfer
     ...verdict,
     phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",
   };
+}
+
+/**
+ * A network fee Fireblocks charged in SOL, under either cluster's name for it, in lamports. Null
+ * for a fee in another asset, none reported, or an amount that is not exact lamports.
+ */
+function networkFeeLamports(asset: string | undefined, amount: string | undefined): bigint | null {
+  if (asset === undefined || amount === undefined) return null;
+  const isSol = Object.values(CUSTODY_CLUSTER_CONFIG).some(
+    (cluster) => cluster.fireblocks.nativeAsset === asset
+  );
+  if (!isSol) return null;
+  try {
+    return solToLamports(sol(amount));
+  } catch (error) {
+    if (
+      isSolanaError(error, SOLANA_ERROR__FIXED_POINTS__STRICT_MODE_PRECISION_LOSS) ||
+      isSolanaError(error, SOLANA_ERROR__FIXED_POINTS__VALUE_OUT_OF_RANGE)
+    )
+      return null;
+    throw error;
+  }
 }
 
 function failureReason(transaction: FireblocksTransaction): Failed["reason"] {
