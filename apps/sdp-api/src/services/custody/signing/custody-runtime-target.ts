@@ -1434,20 +1434,25 @@ export class CustodyRuntimeTargets {
 
       const created = await tx.queryOne<CreatedConnectionWalletRow>(
         `INSERT INTO custody_wallets (
-           id, custody_config_id, custody_connection_id, wallet_id,
-           public_key, label, purpose, status, idempotency_request_id,
-           idempotency_fingerprint, updated_at
-         ) VALUES (?, NULL, ?, ?, ?, ?, ?, 'active', ?, ?, sdp_iso_now())
+           id, custody_config_id, custody_connection_id, organization_id, project_id,
+           provider, environment, wallet_id, public_key, label, purpose, status,
+           idempotency_request_id, idempotency_fingerprint, updated_at
+         )
+         SELECT ?, NULL, connection.id, connection.organization_id, connection.project_id,
+                connection.provider, project.environment, ?, ?, ?, ?, 'active', ?, ?, sdp_iso_now()
+           FROM custody_connections connection
+           JOIN projects project ON project.id = connection.project_id
+          WHERE connection.id = ?
          RETURNING id, wallet_id, public_key, label, purpose, created_at`,
         [
           wallet.id,
-          target.connectionId,
           wallet.walletId,
           wallet.publicKey,
           wallet.label ?? null,
           wallet.purpose,
           wallet.idempotency?.requestId ?? null,
           wallet.idempotency?.fingerprint ?? null,
+          target.connectionId,
         ]
       );
       if (!created) {
