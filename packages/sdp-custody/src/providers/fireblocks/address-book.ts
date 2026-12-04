@@ -1,7 +1,7 @@
-import { FIREBLOCKS_ADDRESS_STATUSES, type FireblocksAddressStatus } from "@sdp/types/fireblocks";
-import { z } from "zod";
+import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
+import { fireblocksAddressBookSchema } from "./api";
 import { fireblocksRequest } from "./http";
 import type { FireblocksTransferAccess } from "./transfers";
 
@@ -14,22 +14,6 @@ export interface FireblocksAddressEntry {
   status: FireblocksAddressStatus;
   activationTime: string | null;
 }
-const bookSchema = z
-  .array(
-    z.object({
-      id: z.string().min(1),
-      name: z.string(),
-      assets: z.array(
-        z.object({
-          id: z.string(),
-          address: z.string(),
-          status: z.enum(FIREBLOCKS_ADDRESS_STATUSES),
-          activationTime: z.string().nullish(),
-        })
-      ),
-    })
-  )
-  .max(10_000);
 const books = new Map<
   string,
   { expires: number; pending: boolean; entries: Promise<FireblocksAddressEntry[]> }
@@ -44,7 +28,7 @@ function parseBook(
   value: unknown,
   walletType: FireblocksAddressEntry["walletType"]
 ): FireblocksAddressEntry[] {
-  const parsed = bookSchema.safeParse(value);
+  const parsed = fireblocksAddressBookSchema.safeParse(value);
   if (!parsed.success) return invalid();
   return parsed.data.flatMap((wallet) =>
     wallet.assets.map((asset) => ({

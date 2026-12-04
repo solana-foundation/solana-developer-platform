@@ -1,4 +1,3 @@
-import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
 import {
   isProviderRefusal,
   ProviderCallError,
@@ -6,7 +5,7 @@ import {
   type Transfer,
   type TransferSettlement,
 } from "@sdp/custody/outcome";
-import { compareDecimalAmounts, parseDecimalAmount } from "@sdp/solana/amount";
+import { compareDecimalAmounts } from "@sdp/solana/amount";
 import {
   type CustodyProposalEvent,
   isCancellableCustodyProposalPhase,
@@ -66,13 +65,6 @@ function providerFailure(transfer: Transfer): string {
   return `Fireblocks ${transfer.providerStatus}${subStatus}.${next}`;
 }
 
-/** Whether a fee was charged in SOL, under either cluster's name for it. */
-function isSolFeeAsset(asset: string): boolean {
-  return Object.values(CUSTODY_CLUSTER_CONFIG).some(
-    (cluster) => cluster.fireblocks.nativeAsset === asset
-  );
-}
-
 interface FailureRecord {
   error: string;
   providerData: { executionFailure?: { code: "CUSTODY_POLICY_REFUSED" } };
@@ -129,14 +121,9 @@ async function persistResult(
     assertSettlement(row, settlement);
   }
   let fee: number | undefined;
-  if (settlement?.networkFee && isSolFeeAsset(settlement.networkFee.asset)) {
-    try {
-      const lamports = parseDecimalAmount(settlement.networkFee.amount, 9);
-      if (lamports <= BigInt(Number.MAX_SAFE_INTEGER)) fee = Number(lamports);
-    } catch {
-      /* An unavailable fee must not prevent recording a confirmed payment. */
-    }
-  }
+  // An unavailable fee must not prevent recording a confirmed payment.
+  const lamports = settlement ? settlement.networkFeeLamports : null;
+  if (lamports !== null && lamports <= BigInt(Number.MAX_SAFE_INTEGER)) fee = Number(lamports);
   let phase: Extract<CustodyProposalEvent, { type: "observed" }>["phase"];
   let failure: FailureRecord | null = null;
   switch (transfer.phase) {

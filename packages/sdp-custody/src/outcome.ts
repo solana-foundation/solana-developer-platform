@@ -39,6 +39,10 @@ export type Proposal = (Signed | Pending | Cancelled | Failed) & { providerId: s
 export type CustodyTransferPhase =
   (typeof CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND)["transfer"][number];
 
+/** Where a sign-only Custody Proposal stands, as SDP records each observation of it. */
+export type CustodySignOnlyPhase =
+  (typeof CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND)["sign_only"][number];
+
 interface TransferVerdict<Phase extends CustodyTransferPhase> {
   phase: Phase;
   providerId: string;
@@ -54,7 +58,8 @@ export interface TransferSettlement {
   amount: string | null;
   netAmount: string | null;
   requestedAmount: string | null;
-  networkFee: { asset: string; amount: string } | null;
+  /** The network fee in lamports, or null when the provider charged it in another asset or gave none. */
+  networkFeeLamports: bigint | null;
 }
 
 /**
