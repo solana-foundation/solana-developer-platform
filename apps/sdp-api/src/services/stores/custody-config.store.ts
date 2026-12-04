@@ -1,5 +1,7 @@
 import type { CustodyConfigStatus } from "@sdp/types/custody";
 import type { DatabaseExecutor, PreparedStatement } from "@/db/client";
+import { isPostgresUniqueViolation } from "@/db/postgres-utils";
+import { conflict } from "@/lib/errors";
 import type { SigningConfigRecord, SigningProviderType } from "@/services/adapters/signing";
 import type { SigningConfigStore } from "@/services/custody/signing.service";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
@@ -27,6 +29,13 @@ export type CustodyWallet = CustodyWalletFields &
 
 export interface CustodyConfigWallet extends CustodyWalletFields {
   custodyConfigId: string;
+}
+
+/** The organization, project and provider a Managed wallet row carries (migration 0251). */
+export interface ManagedWalletScope {
+  organizationId: string;
+  projectId: string;
+  provider: SigningProviderType;
 }
 
 export interface CustodyWalletLookup extends CustodyConfigWallet {
@@ -331,16 +340,18 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Get all active wallets for a custody config, oldest first with ID as a tie-break.
+   * Get the project's active Managed wallets for a provider, oldest first with ID as a tie-break.
    */
-  async getWallets(configId: string): Promise<CustodyConfigWallet[]> {
+  async getWallets(scope: ManagedWalletScope): Promise<CustodyConfigWallet[]> {
     const { results } = await this.db
       .prepare(
         `SELECT * FROM custody_wallets
-         WHERE custody_config_id = ? AND status = 'active'
+         WHERE organization_id = ? AND project_id = ? AND provider = ?
+           AND custody_connection_id IS NULL
+           AND status = 'active'
          ORDER BY created_at ASC, id ASC`
       )
-      .bind(configId)
+      .bind(scope.organizationId, scope.projectId, scope.provider)
       .all<CustodyWalletRow>();
 
     return results.map(this.mapWalletRow);
@@ -376,8 +387,8 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Find a single active wallet by identifier (wallet_id or custody_wallets.id)
-   * under one of the project's active configs.
+   * Find a single active Managed wallet in the project by identifier
+   * (wallet_id or custody_wallets.id).
    */
   async findActiveWalletByIdentifier(
     orgId: string,
@@ -392,7 +403,7 @@ export class CustodyConfigStore implements SigningConfigStore {
    * Find an active wallet only when its identifier resolves to one custody row in the project.
    *
    * @param orgId - The organization that owns the wallet.
-   * @param projectId - The project whose config wallets are eligible.
+   * @param projectId - The project whose Managed wallets are eligible.
    * @param walletIdentifier - A provider wallet ID or custody-wallet row ID.
    * @returns The unique active wallet, or null when zero or multiple rows match.
    */
@@ -406,11 +417,11 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Query active wallets matching an identifier under the project's active
-   * configs, most recently updated config first.
+   * Query the project's active Managed wallets matching an identifier, newest
+   * wallet first with ID as a tie-break.
    *
    * @param orgId - The organization that owns the wallet.
-   * @param projectId - The project whose config wallets are eligible.
+   * @param projectId - The project whose Managed wallets are eligible.
    * @param walletIdentifier - A provider wallet ID or custody-wallet row ID.
    * @param limit - The maximum number of rows to return.
    * @returns The matching wallet lookup rows.
@@ -433,16 +444,15 @@ export class CustodyConfigStore implements SigningConfigStore {
            w.status,
            w.created_at,
            w.updated_at,
-           c.provider,
-           c.project_id
+           w.provider,
+           w.project_id
          FROM custody_wallets w
-         JOIN custody_configs c ON c.id = w.custody_config_id
-         WHERE c.organization_id = ?
-           AND c.project_id = ?
-           AND c.status = 'active'
+         WHERE w.organization_id = ?
+           AND w.project_id = ?
+           AND w.custody_connection_id IS NULL
            AND w.status = 'active'
            AND (w.wallet_id = ? OR w.id = ?)
-         ORDER BY c.updated_at DESC, c.id DESC
+         ORDER BY w.created_at DESC, w.id DESC
          LIMIT ?`
       )
       .bind(orgId, projectId, walletIdentifier, walletIdentifier, limit)
@@ -483,12 +493,11 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Find a single active wallet by public key under one of the project's
-   * active configs. Several active records can hold one key (HOO-2099): the
-   * named record comes first, then the record the named Rings wallet links
-   * to, then any record a Rings wallet in the project links to, then the most
-   * recently updated config, so the record signed with is the one the
-   * caller's wallet scope was checked on.
+   * Find a single active Managed wallet in the project by public key. Several
+   * active records can hold one key (HOO-2099): the named record comes first,
+   * then the record the named Rings wallet links to, then any record a Rings
+   * wallet in the project links to, then the newest wallet, so the record
+   * signed with is the one the caller's wallet scope was checked on.
    */
   async findActiveWalletByPublicKey(
     orgId: string,
@@ -511,13 +520,12 @@ export class CustodyConfigStore implements SigningConfigStore {
            w.status,
            w.created_at,
            w.updated_at,
-           c.provider,
-           c.project_id
+           w.provider,
+           w.project_id
          FROM custody_wallets w
-         JOIN custody_configs c ON c.id = w.custody_config_id
-         WHERE c.organization_id = ?
-           AND c.project_id = ?
-           AND c.status = 'active'
+         WHERE w.organization_id = ?
+           AND w.project_id = ?
+           AND w.custody_connection_id IS NULL
            AND w.status = 'active'
            AND w.public_key = ?
          ORDER BY (w.id = ?::text) IS TRUE DESC,
@@ -525,16 +533,16 @@ export class CustodyConfigStore implements SigningConfigStore {
                     SELECT 1 FROM helius_rings_wallets r
                      WHERE r.id = ?::text
                        AND r.custody_wallet_id = w.id
-                       AND r.organization_id = c.organization_id
-                       AND r.project_id = c.project_id
+                       AND r.organization_id = w.organization_id
+                       AND r.project_id = w.project_id
                   ) DESC,
                   EXISTS (
                     SELECT 1 FROM helius_rings_wallets r
                      WHERE r.custody_wallet_id = w.id
-                       AND r.organization_id = c.organization_id
-                       AND r.project_id = c.project_id
+                       AND r.organization_id = w.organization_id
+                       AND r.project_id = w.project_id
                   ) DESC,
-                  c.updated_at DESC, c.id DESC
+                  w.created_at DESC, w.id DESC
          LIMIT 1`
       )
       .bind(orgId, projectId, publicKey, prefer.custodyWalletId, prefer.ringsWalletId)
@@ -544,17 +552,19 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Deactivate a wallet record associated with a custody config.
+   * Deactivate one of the project's active Managed wallets for a provider.
    */
-  async deactivateWallet(configId: string, walletId: string): Promise<void> {
+  async deactivateWallet(scope: ManagedWalletScope, walletId: string): Promise<void> {
     const existing = await this.db
       .prepare(
         `SELECT id
          FROM custody_wallets
-         WHERE custody_config_id = ? AND wallet_id = ? AND status = 'active'
+         WHERE organization_id = ? AND project_id = ? AND provider = ?
+           AND custody_connection_id IS NULL
+           AND wallet_id = ? AND status = 'active'
          LIMIT 1`
       )
-      .bind(configId, walletId)
+      .bind(scope.organizationId, scope.projectId, scope.provider, walletId)
       .first<{ id: string }>();
 
     if (!existing) {
@@ -610,7 +620,7 @@ export class CustodyConfigStore implements SigningConfigStore {
    * Returns an enum result to support race-safe last-wallet guards.
    */
   async deactivateWalletIfNotLast(
-    configId: string,
+    scope: ManagedWalletScope,
     walletId: string
   ): Promise<DeactivateWalletResult> {
     const result = await this.db
@@ -620,16 +630,28 @@ export class CustodyConfigStore implements SigningConfigStore {
          WHERE id = (
            SELECT id
            FROM custody_wallets
-           WHERE custody_config_id = ? AND wallet_id = ? AND status = 'active'
+           WHERE organization_id = ? AND project_id = ? AND provider = ?
+             AND custody_connection_id IS NULL
+             AND wallet_id = ? AND status = 'active'
            LIMIT 1
          )
          AND (
            SELECT COUNT(*)
            FROM custody_wallets
-           WHERE custody_config_id = ? AND status = 'active'
+           WHERE organization_id = ? AND project_id = ? AND provider = ?
+             AND custody_connection_id IS NULL
+             AND status = 'active'
          ) > 1`
       )
-      .bind(configId, walletId, configId)
+      .bind(
+        scope.organizationId,
+        scope.projectId,
+        scope.provider,
+        walletId,
+        scope.organizationId,
+        scope.projectId,
+        scope.provider
+      )
       .run();
 
     if (result > 0) {
@@ -640,10 +662,12 @@ export class CustodyConfigStore implements SigningConfigStore {
       .prepare(
         `SELECT id
          FROM custody_wallets
-         WHERE custody_config_id = ? AND wallet_id = ? AND status = 'active'
+         WHERE organization_id = ? AND project_id = ? AND provider = ?
+           AND custody_connection_id IS NULL
+           AND wallet_id = ? AND status = 'active'
          LIMIT 1`
       )
-      .bind(configId, walletId)
+      .bind(scope.organizationId, scope.projectId, scope.provider, walletId)
       .first<{ id: string }>();
 
     if (!activeWallet) {
@@ -654,18 +678,30 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Reactivate a wallet previously marked inactive.
-   * Used as a best-effort rollback when external delete fails.
+   * Reactivate the wallet record a failed external delete just deactivated,
+   * named by its row id so no other inactive record for the same provider
+   * wallet comes back. A Managed wallet that became active under the same
+   * provider wallet id in the meantime holds that id (unique index from
+   * migration 0251), so the record stays inactive and this answers 409.
    */
-  async reactivateWallet(configId: string, walletId: string): Promise<void> {
-    await this.db
-      .prepare(
-        `UPDATE custody_wallets
-         SET status = 'active', updated_at = STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE custody_config_id = ? AND wallet_id = ? AND status = 'inactive'`
-      )
-      .bind(configId, walletId)
-      .run();
+  async reactivateWallet(scope: ManagedWalletScope, custodyWalletId: string): Promise<void> {
+    try {
+      await this.db
+        .prepare(
+          `UPDATE custody_wallets
+           SET status = 'active', updated_at = STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
+           WHERE id = ? AND organization_id = ? AND project_id = ? AND provider = ?
+             AND custody_connection_id IS NULL
+             AND status = 'inactive'`
+        )
+        .bind(custodyWalletId, scope.organizationId, scope.projectId, scope.provider)
+        .run();
+    } catch (error) {
+      if (isPostgresUniqueViolation(error)) {
+        throw conflict("Another active custody wallet holds this provider wallet");
+      }
+      throw error;
+    }
   }
 
   /**
