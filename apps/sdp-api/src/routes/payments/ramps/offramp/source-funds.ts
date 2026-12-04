@@ -1,14 +1,10 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { AmountError, formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
-import {
-  SOL_DECIMALS,
-  SOL_MINT,
-  SPL_TOKEN_PROGRAMS,
-  WELL_KNOWN_TOKEN_BY_MINT,
-} from "@sdp/types/well-known-tokens";
+import { SOL_DECIMALS, SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { type Address, address } from "@solana/kit";
 import { AppError, accountFrozen, badRequest } from "@/lib/errors";
 import { readOwnerAssociatedTokenAccount } from "@/routes/payments/token-accounts";
+import { loadPaymentMint } from "@/services/payments/token-amount";
 
 interface SourceHolding {
   amount: bigint;
@@ -68,11 +64,9 @@ export async function assertOfframpSourceFunded(
     }
     throw cause;
   }
-  // A well-known token's program is catalogue data, so deriving its ATA reads nothing.
+  // A well-known mint's program is catalogue data, so this reads nothing for one.
   const tokenProgram =
-    mint === SOL_MINT || token === undefined
-      ? null
-      : address(SPL_TOKEN_PROGRAMS[token.tokenProgram]);
+    mint === SOL_MINT ? null : (await loadPaymentMint(address(mint))).tokenProgram;
   const holding = await readSourceHolding(owner, mint, tokenProgram);
   if (holding.frozen) {
     throw accountFrozen(`Source wallet's ${symbol} account is frozen`);

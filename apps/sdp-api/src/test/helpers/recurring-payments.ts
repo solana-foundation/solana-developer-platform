@@ -4,12 +4,16 @@ import {
 } from "@sdp/types/payments";
 import { getBase58Decoder } from "@solana/codecs";
 import {
+  type Address,
+  address,
   generateKeyPairSigner,
   getSignatureFromTransaction,
   getTransactionDecoder,
   type Signature,
   signature,
 } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { beforeEach, expect, vi } from "vitest";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -27,6 +31,7 @@ import {
   createKoraAdapterMock,
   createOrgSignerForCustodyWalletMock,
   DEVNET_USDC_MINT,
+  MAINNET_USDC_MINT,
   seedCounterparty,
   sendTransactionMock,
   TEST_CUSTODY_WALLET_ID,
@@ -37,7 +42,11 @@ import {
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { fullySignTestTransaction, TEST_MOCK_FEE_PAYER } from "@/test/helpers/sponsor-signing";
-import { mintAccountInfoResult } from "@/test/helpers/token-mints";
+import {
+  associatedTokenAddress,
+  mintAccountInfoResult,
+  tokenAccountInfoResult,
+} from "@/test/helpers/token-mints";
 import { withIdempotencyKeys } from "./idempotency-keys";
 
 // Every mutation carries a fresh key unless a test sets its own (HOO-1918).
@@ -64,11 +73,54 @@ export function installRecurringExecutionHooks() {
     typeof vi.fn<(transaction: Uint8Array) => Promise<Uint8Array>>
   >;
 
+  type SourceTokenProgram = typeof TOKEN_PROGRAM_ADDRESS | typeof TOKEN_2022_PROGRAM_ADDRESS;
+  const sourceAtas = new Map<string, { mint: Address; tokenProgram: SourceTokenProgram }>();
+
+  /** Gives the source wallet an associated token account for `mint`, which reads as funded. */
+  async function holdSource(
+    mint: Address,
+    tokenProgram: SourceTokenProgram = TOKEN_2022_PROGRAM_ADDRESS
+  ): Promise<void> {
+    sourceAtas.set(await associatedTokenAddress(sourceSigner.address, mint, tokenProgram), {
+      mint,
+      tokenProgram,
+    });
+  }
+
+  const missingSourceAtas = new Set<string>();
+  let failNextSourceRead = false;
+
   beforeEach(async () => {
     sourceSigner = await generateKeyPairSigner();
     await updateSeededWalletPublicKey(sourceSigner.address);
     createOrgSignerForCustodyWalletMock.mockResolvedValue(sourceSigner);
-    rpc.answer("getAccountInfo", mintAccountInfoResult({ decimals: 6, extensions: null }));
+    // The source wallet holds its USDC ATAs; any other address reads as a mint.
+    sourceAtas.clear();
+    missingSourceAtas.clear();
+    await holdSource(address(DEVNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
+    await holdSource(address(MAINNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
+    failNextSourceRead = false;
+    rpc.respond("getAccountInfo", (request) => {
+      const held = sourceAtas.get(String(request.params[0]));
+      if (missingSourceAtas.has(String(request.params[0]))) {
+        return { result: { context: { slot: 1 }, value: null } };
+      }
+      if (held !== undefined && failNextSourceRead) {
+        failNextSourceRead = false;
+        return { error: { code: -32005, message: "RPC unavailable" } };
+      }
+      return {
+        result:
+          held === undefined
+            ? mintAccountInfoResult({ decimals: 6, extensions: null })
+            : tokenAccountInfoResult({
+                tokenProgram: held.tokenProgram,
+                mint: held.mint,
+                owner: sourceSigner.address,
+                amount: 1_000_000_000_000n,
+              }),
+      };
+    });
     signAsFeePayerMock = vi
       .fn<(transaction: Uint8Array) => Promise<Uint8Array>>()
       .mockImplementation(async (transaction) => fullySignTestTransaction(transaction));
@@ -83,6 +135,17 @@ export function installRecurringExecutionHooks() {
 
   return {
     rpc,
+    holdSource,
+    /** Fails the next read of a source token account the wallet holds. */
+    failNextSourceRead: () => {
+      failNextSourceRead = true;
+    },
+    /** Reads as no token account at the source wallet's associated token account for `mint`. */
+    dropSource: async (mint: Address, tokenProgram: SourceTokenProgram) => {
+      const ata = await associatedTokenAddress(sourceSigner.address, mint, tokenProgram);
+      sourceAtas.delete(ata);
+      missingSourceAtas.add(ata);
+    },
     sourceSigner: () => sourceSigner,
     signAsFeePayerMock: () => signAsFeePayerMock,
   };

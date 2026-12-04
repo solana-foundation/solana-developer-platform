@@ -5,7 +5,7 @@ import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { installClusterRpcStub, type JsonRpcResult } from "@/test/helpers/cluster-rpc";
 import {
   parsedSystemTransfer,
   parsedTokenBalance,
@@ -299,6 +299,41 @@ describe("buildObservedTransfersForSignatures", () => {
         postTokenBalances: [
           tokenBalance(2, PAYER, "0"),
           tokenBalance(3, WALLET_ADDRESS, "2500000"),
+        ],
+      })
+    );
+
+    await expect(buildOnSandbox([observed])).resolves.toEqual([]);
+  });
+
+  it("leaves out a deposit whose balances name no token program", async () => {
+    const observed = signatureHistoryEntry(107, "confirmed");
+    const withoutProgram = (balance: JsonRpcResult) =>
+      Object.fromEntries(Object.entries(balance ?? {}).filter(([key]) => key !== "programId"));
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 44,
+        blockTime: 1700000000,
+        accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, DESTINATION_TOKEN_ACCOUNT],
+        instructions: [
+          parsedTransferChecked({
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: DESTINATION_TOKEN_ACCOUNT,
+            mint: USDC_MINT,
+            authority: PAYER,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+        ],
+        innerInstructions: [],
+        preTokenBalances: [
+          withoutProgram(tokenBalance(2, PAYER, "2500000")),
+          withoutProgram(tokenBalance(3, WALLET_ADDRESS, "0")),
+        ],
+        postTokenBalances: [
+          withoutProgram(tokenBalance(2, PAYER, "0")),
+          withoutProgram(tokenBalance(3, WALLET_ADDRESS, "2500000")),
         ],
       })
     );
