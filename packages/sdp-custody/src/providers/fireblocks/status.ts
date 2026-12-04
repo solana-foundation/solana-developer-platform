@@ -1,3 +1,4 @@
+import { AmountError, parseTokenAmount } from "@sdp/solana/amount";
 import {
   isFireblocksBroadcastStatus,
   isFireblocksPolicyRefusal,
@@ -5,16 +6,8 @@ import {
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
-import {
-  getBase16Encoder,
-  isSignature,
-  isSolanaError,
-  SOLANA_ERROR__FIXED_POINTS__STRICT_MODE_PRECISION_LOSS,
-  SOLANA_ERROR__FIXED_POINTS__VALUE_OUT_OF_RANGE,
-  signatureBytes,
-  sol,
-  solToLamports,
-} from "@solana/kit";
+import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
+import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
 import { CUSTODY_CLUSTER_CONFIG } from "#/cluster-config";
 import { type Failed, type Proposal, ProviderCallError, type Transfer } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
@@ -110,13 +103,9 @@ function networkFeeLamports(asset: string | undefined, amount: string | undefine
   );
   if (!isSol) return null;
   try {
-    return solToLamports(sol(amount));
+    return parseTokenAmount(amount, SOL_DECIMALS);
   } catch (error) {
-    if (
-      isSolanaError(error, SOLANA_ERROR__FIXED_POINTS__STRICT_MODE_PRECISION_LOSS) ||
-      isSolanaError(error, SOLANA_ERROR__FIXED_POINTS__VALUE_OUT_OF_RANGE)
-    )
-      return null;
+    if (error instanceof AmountError) return null;
     throw error;
   }
 }
