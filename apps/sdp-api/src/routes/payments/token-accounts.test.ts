@@ -349,7 +349,7 @@ describe("resolveSourceTokenAccountOrAta", () => {
       tokenAccounts: new Map([[ata, { mint, owner, amount: 5n }]]),
       clockUnixTimestamp: 1n,
     });
-    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, decimals: 6, exists: true });
+    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, exists: true });
     expect(chainReads(rpc.requests)).toEqual(["getAccountInfo"]);
   });
 
@@ -360,7 +360,7 @@ describe("resolveSourceTokenAccountOrAta", () => {
       tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
     });
     rpc.answer("getAccountInfo", { context: { slot: 1 }, value: null });
-    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, decimals: 6, exists: false });
+    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, exists: false });
     rpc.answer("getAccountInfo", systemAccountInfoResult(1, 1));
     await expect(resolve()).resolves.toMatchObject({ exists: false });
   });

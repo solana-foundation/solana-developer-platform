@@ -89,7 +89,6 @@ export function installRecurringExecutionHooks() {
 
   const missingSourceAtas = new Set<string>();
   const reassignedSourceAtas = new Map<string, Address>();
-  let failNextSourceRead = false;
 
   beforeEach(async () => {
     sourceSigner = await generateKeyPairSigner();
@@ -101,15 +100,10 @@ export function installRecurringExecutionHooks() {
     reassignedSourceAtas.clear();
     await holdSource(address(DEVNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
     await holdSource(address(MAINNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
-    failNextSourceRead = false;
     rpc.respond("getAccountInfo", (request) => {
       const held = sourceAtas.get(String(request.params[0]));
       if (missingSourceAtas.has(String(request.params[0]))) {
         return { result: { context: { slot: 1 }, value: null } };
-      }
-      if (held !== undefined && failNextSourceRead) {
-        failNextSourceRead = false;
-        return { error: { code: -32005, message: "RPC unavailable" } };
       }
       return {
         result:
@@ -138,10 +132,6 @@ export function installRecurringExecutionHooks() {
   return {
     rpc,
     holdSource,
-    /** Fails the next read of a source token account the wallet holds. */
-    failNextSourceRead: () => {
-      failNextSourceRead = true;
-    },
     /** Reads as no token account at the source wallet's associated token account for `mint`. */
     dropSource: async (mint: Address, tokenProgram: SourceTokenProgram) => {
       const ata = await associatedTokenAddress(sourceSigner.address, mint, tokenProgram);

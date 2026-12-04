@@ -49,10 +49,14 @@ export async function assertOfframpSourceFunded(
   cryptoAmount: string
 ): Promise<void> {
   const token = WELL_KNOWN_TOKEN_BY_MINT.get(mint);
-  const decimals = mint === SOL_MINT ? SOL_DECIMALS : token?.decimals;
-  if (decimals === undefined) {
+  if (mint !== SOL_MINT && token === undefined) {
     throw badRequest("Off-ramp asset is not a well-known token");
   }
+  // A mint catalogued for this cluster reads nothing here; on any other cluster the mint is read
+  // once, and its program and decimals both come from that read.
+  const paymentMint = mint === SOL_MINT ? null : await loadPaymentMint(address(mint));
+  const decimals = paymentMint?.decimals ?? SOL_DECIMALS;
+  const tokenProgram = paymentMint?.tokenProgram ?? null;
   const symbol = token?.symbol ?? "SOL";
   let needed: bigint;
   try {
@@ -64,9 +68,6 @@ export async function assertOfframpSourceFunded(
     }
     throw cause;
   }
-  // A well-known mint's program is catalogue data, so this reads nothing for one.
-  const tokenProgram =
-    mint === SOL_MINT ? null : (await loadPaymentMint(address(mint))).tokenProgram;
   const holding = await readSourceHolding(owner, mint, tokenProgram);
   if (holding.frozen) {
     throw accountFrozen(`Source wallet's ${symbol} account is frozen`);

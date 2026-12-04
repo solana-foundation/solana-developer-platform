@@ -226,6 +226,15 @@ export async function readOwnerAssociatedTokenAccount(
   tokenProgram: Address
 ): Promise<OwnerTokenAccount | null> {
   const [tokenAccount] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+  return readOwnerTokenAccountAt(tokenAccount, owner, mint);
+}
+
+/** The read behind `readOwnerAssociatedTokenAccount`, at an address already derived. */
+async function readOwnerTokenAccountAt(
+  tokenAccount: Address,
+  owner: Address,
+  mint: Address
+): Promise<OwnerTokenAccount | null> {
   const account = await fetchEncodedAccount(createClusterRpc(), tokenAccount, {
     commitment: "confirmed",
   });
@@ -268,24 +277,24 @@ export async function resolveSourceTokenAccount(
 
 /**
  * The owner's associated token account for a mint, for a flow that may create it: the address
- * is derived and read once through `readOwnerAssociatedTokenAccount`, so an existing account is
- * checked for its mint, owner and program like any other send's source.
+ * is derived once and read once, and an existing account is checked for its mint, owner and
+ * program like any other send's source.
  *
- * @returns The address, the mint's decimals and whether a token account holds it.
+ * @returns The address and whether a token account holds it.
  * @throws AppError `BAD_REQUEST` as `readOwnerAssociatedTokenAccount` does.
  */
 export async function resolveSourceTokenAccountOrAta(
   owner: Address,
   mint: Address,
-  paymentMint: Pick<PaymentMint, "tokenProgram" | "decimals">
-): Promise<{ tokenAccount: Address; decimals: number; exists: boolean }> {
+  paymentMint: Pick<PaymentMint, "tokenProgram">
+): Promise<{ tokenAccount: Address; exists: boolean }> {
   const [tokenAccount] = await findAssociatedTokenPda({
     owner,
     tokenProgram: paymentMint.tokenProgram,
     mint,
   });
-  const account = await readOwnerAssociatedTokenAccount(owner, mint, paymentMint.tokenProgram);
-  return { tokenAccount, decimals: paymentMint.decimals, exists: account !== null };
+  const account = await readOwnerTokenAccountAt(tokenAccount, owner, mint);
+  return { tokenAccount, exists: account !== null };
 }
 
 const SYSTEM_PROGRAM_ID = address("11111111111111111111111111111111");

@@ -19,7 +19,10 @@ import {
   type TransactionSigner,
 } from "@solana/kit";
 import * as subscriptionsProgram from "@solana/subscriptions";
-import { getCreateAssociatedTokenIdempotentInstruction } from "@solana-program/token-2022";
+import {
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenIdempotentInstruction,
+} from "@solana-program/token-2022";
 import { getDb } from "@/db/client";
 import type {
   PaymentRecurringPaymentActivationAttemptRow,
@@ -833,7 +836,13 @@ export async function activateRecurringPayment(input: {
     const mint = assertValidAddress(claimed.token, "token");
     const paymentMint = await loadPaymentMint(mint);
     const { tokenProgram } = paymentMint;
-    const sourceTokenAccount = await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
+    // A fresh activation reads the source account (checking its owner) before it sends anything.
+    // A recovered one reads it only if it still has to sign the authorization, so a run whose
+    // authorization already landed finishes even if the account changed owners since.
+    const [sourceAta] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+    let sourceTokenAccount = recoveringStaleActivation
+      ? null
+      : await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
     const amountBaseUnits = paymentMint.toBaseUnits(claimed.amount);
 
     if (amountBaseUnits <= 0n) {
@@ -1009,7 +1018,7 @@ export async function activateRecurringPayment(input: {
       subscriptionId: subscription.id,
       organizationId: input.organizationId,
       projectId: input.projectId,
-      subscriberTokenAccount: sourceTokenAccount.tokenAccount,
+      subscriberTokenAccount: sourceAta,
       subscriptionPda,
       subscriptionAuthorityAddress,
       updatedAt: authorizationUpdatedAt,
@@ -1063,6 +1072,7 @@ export async function activateRecurringPayment(input: {
     if (!onChainSubscription) {
       sendMayLand = false;
       const authorizationSigner = await signerForNewSend();
+      sourceTokenAccount ??= await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
       let subscriptionAuthority = await subscriptionsProgram.fetchMaybeSubscriptionAuthority(
         rpc,
         subscriptionAuthorityAddress,

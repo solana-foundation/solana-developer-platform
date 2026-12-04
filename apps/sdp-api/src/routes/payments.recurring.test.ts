@@ -7227,7 +7227,8 @@ describe("Payments routes — recurring", () => {
       .prepare("UPDATE payment_recurring_payments SET updated_at = ? WHERE id = ?")
       .bind(new Date(Date.now() - 16 * 60 * 1000).toISOString(), created.id)
       .run();
-    recurringExecution.failNextSourceRead();
+    // The recovery's mint read fails, before it reaches the saved subscription send.
+    vi.spyOn(paymentAmounts, "loadPaymentMint").mockRejectedValueOnce(new Error("RPC unavailable"));
 
     expect(await collectDueRecurringPaymentsIn("sandbox", new Date())).toMatchObject({
       recovered: 0,
@@ -9994,7 +9995,7 @@ describe("Payments routes — recurring", () => {
         ).toEqual({ status: "processing", authorization_signature: savedSignature });
       });
 
-      it("finishes a stale activation whose subscription landed without sending it again", async () => {
+      it("finishes a stale activation whose subscription landed without sending it again, even after its source account changed owners", async () => {
         const created = await createRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
         const planId = `psp_${crypto.randomUUID()}`;
         const subscriptionId = `psub_${crypto.randomUUID()}`;
@@ -10063,6 +10064,12 @@ describe("Payments routes — recurring", () => {
           env
         );
         expect(archived.status).toBe(204);
+        // The wallet can no longer sign for its legacy account, but nothing left needs it to.
+        await recurringExecution.reassignSource(
+          address(DEVNET_USDC_MINT),
+          TOKEN_PROGRAM_ADDRESS,
+          address(TEST_SOLANA_ADDRESSES.wallet2)
+        );
         const sent = sends();
 
         const retry = await app.request(

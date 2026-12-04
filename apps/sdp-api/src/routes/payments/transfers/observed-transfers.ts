@@ -802,13 +802,14 @@ function buildObservedTransferRows(
 const nonBlankString = z.string().refine((value) => value.trim() !== "");
 
 /**
- * The fields of an RPC token balance that attribute its account. A field that is missing or
- * malformed parses as absent, so the account keeps what its other balance named.
+ * The fields of an RPC token balance that attribute its account. Every balance names its mint, so
+ * a record without one is malformed and skipped. Any other field that is missing or malformed
+ * parses as absent, so the account keeps what its other balance named.
  */
 const tokenAccountBalanceSchema = z.object({
   accountIndex: z.number(),
   owner: nonBlankString.optional().catch(undefined),
-  mint: nonBlankString.optional().catch(undefined),
+  mint: nonBlankString,
   programId: nonBlankString.optional().catch(undefined),
   uiTokenAmount: z
     .object({ decimals: z.number().int().optional().catch(undefined) })
@@ -871,7 +872,7 @@ async function readTransactionTokenAccounts(
 
     tokenAccountMetadata.set(accountAddress, {
       owner: balance.owner ?? current.owner,
-      mint: balance.mint ?? current.mint,
+      mint: balance.mint,
       programId: balance.programId ?? current.programId,
       decimals: balance.uiTokenAmount?.decimals ?? current.decimals,
     });
