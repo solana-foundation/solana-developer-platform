@@ -882,20 +882,29 @@ export class ProviderCredentialStore {
       { walletId: params.providerWalletId, address: params.publicKey, label: params.label },
       ...(params.additionalWallets ?? []),
     ];
-    for (const [index, wallet] of wallets.entries())
-      await this.db.execute(
+    for (const [index, wallet] of wallets.entries()) {
+      const inserted = await this.db.execute(
         `INSERT INTO custody_wallets (
-         id, custody_config_id, custody_connection_id, wallet_id,
-         public_key, label, purpose, status, updated_at
-       ) VALUES (?, NULL, ?, ?, ?, ?, 'transfer', 'active', sdp_iso_now())`,
+         id, custody_config_id, custody_connection_id, organization_id, project_id,
+         provider, environment, wallet_id, public_key, label, purpose, status, updated_at
+       )
+       SELECT ?, NULL, connection.id, connection.organization_id, connection.project_id,
+              connection.provider, project.environment, ?, ?, ?, 'transfer', 'active', sdp_iso_now()
+         FROM custody_connections connection
+         JOIN projects project ON project.id = connection.project_id
+        WHERE connection.id = ?`,
         [
           index === 0 ? custodyWalletId : `cwlt_${crypto.randomUUID()}`,
-          params.connectionId,
           wallet.walletId,
           wallet.address,
           wallet.label ?? null,
+          params.connectionId,
         ]
       );
+      if (inserted !== 1) {
+        throw new Error("Installation changed during success persistence");
+      }
+    }
 
     // Write-only: default_custody_wallet_id is set solely to satisfy
     // custody_connections_active_lifecycle_check until HOO-1985 drops it; nothing reads it.
