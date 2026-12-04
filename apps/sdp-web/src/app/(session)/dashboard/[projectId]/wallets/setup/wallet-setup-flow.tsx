@@ -917,7 +917,8 @@ interface AccountOptions {
   connections: CustodyConnectionListItem[];
   /**
    * The Managed account takes wallets through the create action: the project has the provider's
-   * config, or the provider has no setup step and its first wallet makes the config.
+   * config, or the provider has no setup step, takes more than one wallet, and its first wallet
+   * makes the config. A one-wallet provider's (local's) first wallet is the setup itself.
    */
   managedAccountOpen: boolean;
   offersManaged: boolean;
@@ -999,7 +1000,8 @@ function resolveAccountOptions(input: {
     managedAccountOpen:
       offersManaged &&
       (selectedAvailability.status === "active" ||
-        isManagedCustodyProviderWithoutSetup(providerId)),
+        (isManagedCustodyProviderWithoutSetup(providerId) &&
+          selectedAvailability.entry.supportsAdditionalWallets)),
     offersManaged,
     listsAccounts:
       selectable.length > 1 ||

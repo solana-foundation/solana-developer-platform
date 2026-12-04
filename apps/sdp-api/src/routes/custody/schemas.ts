@@ -7,22 +7,6 @@ import { z } from "zod";
 
 const custodyProviderSchema = z.enum(CUSTODY_PROVIDERS);
 
-// Provider API endpoints are deployment configuration, not tenant input.
-// Keep initialize payloads limited to wallet-scoped choices.
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Initialize Signing
-// ═══════════════════════════════════════════════════════════════════════════
-
-// Local is the one Managed provider with a setup step: it generates and stores the
-// project's key. Every other Managed provider is set up by its first wallet create.
-export const initializeSigningSchema = z.strictObject({
-  provider: z.literal("local"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-export type InitializeSigningRequest = z.infer<typeof initializeSigningSchema>;
-
 // ═══════════════════════════════════════════════════════════════════════════
 // Create Wallet
 // ═══════════════════════════════════════════════════════════════════════════

@@ -76,7 +76,6 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "custody POST /internal/dashboard/custody/provider-credentials/:credentialId/rotate",
   "custody POST /internal/dashboard/wallets/:walletId/faucet",
   "custody POST /v1/wallets",
-  "custody POST /v1/wallets/managed-signing/initialize-with-wallet",
   "custody POST /v1/wallets/signer-check",
   "dvp GET /v1/dvp/mints/:mint",
   "dvp GET /v1/dvp/trades",

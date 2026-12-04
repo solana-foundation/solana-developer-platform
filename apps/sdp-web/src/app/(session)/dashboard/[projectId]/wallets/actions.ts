@@ -1,11 +1,7 @@
 "use server";
 
 import { auth } from "@clerk/nextjs/server";
-import type {
-  CustodyWalletResponse,
-  InitializeSigningResponse,
-  WalletFaucetResponse,
-} from "@sdp/types/custody";
+import type { CustodyWalletResponse, WalletFaucetResponse } from "@sdp/types/custody";
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
 import { revalidatePath } from "next/cache";
@@ -95,30 +91,22 @@ function toApiActionErrorMessage(
 }
 
 /**
- * Connects the provider the form names and provisions its first wallet.
+ * Provisions the first wallet of the provider the form names, as a transfer wallet.
  *
  * @param formData - The submitted setup form: `provider`, optional `walletLabel`.
  * @returns The provisioned wallet's ID, the one its dashboard page is addressed by.
  */
 async function initializeCustodyWallet(formData: FormData): Promise<string> {
   const provider = requireCustodyProvider(formData);
-  const walletLabel = getOptionalString(formData, "walletLabel");
-
-  const payload: Record<string, unknown> = {
-    provider,
-    walletLabel,
-  };
+  const label = getOptionalString(formData, "walletLabel");
 
   const client = await createSdpApiClient();
-  const { walletId } = await client.fetch<InitializeSigningResponse>(
-    "/v1/wallets/managed-signing/initialize-with-wallet",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-      headers: actionIdempotencyHeaders(formData.get("idempotencyKey")),
-    }
-  );
-  return walletId;
+  const { wallet } = await client.fetch<CustodyWalletResponse>("/v1/wallets", {
+    method: "POST",
+    body: JSON.stringify({ provider, label, purpose: "transfer" }),
+    headers: actionIdempotencyHeaders(formData.get("idempotencyKey")),
+  });
+  return wallet.walletId;
 }
 
 async function revalidateWalletPaths() {
@@ -186,9 +174,9 @@ export type InitializeCustodySetupActionResult =
     };
 
 /**
- * Connects a provider from the setup flow. `/managed-signing/initialize-with-wallet` answers 409 only when
- * the project already holds this provider's Managed config; that is reported
- * as its own result so the flow can send the user to add a wallet instead.
+ * Provisions a provider's first wallet from the setup flow. A one-wallet provider
+ * (local) answers 409 when the project already holds its wallet; that is reported
+ * as its own result so the flow can send the user to that wallet instead.
  *
  * @param formData - The submitted setup form.
  * @returns The setup outcome.
