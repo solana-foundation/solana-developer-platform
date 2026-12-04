@@ -306,7 +306,7 @@ describe("buildObservedTransfersForSignatures", () => {
     await expect(buildOnSandbox([observed])).resolves.toEqual([]);
   });
 
-  it("leaves out a deposit whose balances name no token program", async () => {
+  it("keeps a deposit whose balances name no token program (the field is optional)", async () => {
     const observed = signatureHistoryEntry(107, "confirmed");
     const withoutProgram = (balance: JsonRpcResult) =>
       Object.fromEntries(Object.entries(balance ?? {}).filter(([key]) => key !== "programId"));
@@ -338,7 +338,9 @@ describe("buildObservedTransfersForSignatures", () => {
       })
     );
 
-    await expect(buildOnSandbox([observed])).resolves.toEqual([]);
+    await expect(buildOnSandbox([observed])).resolves.toMatchObject([
+      { id: `xfr_observed_wal_fanout_test_${observed.signature}_0_inbound`, amount: "2.5" },
+    ]);
   });
 
   it("leaves out a legacy account that becomes the wallet's in the same transaction", async () => {

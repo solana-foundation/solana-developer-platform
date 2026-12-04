@@ -99,24 +99,33 @@ function parseTokenAmountInfo(info: JsonParsedTokenAccount): {
 }
 
 /**
- * Whether `tokenAccount` is `owner`'s associated token account for `mint` under `tokenProgram`,
- * the program the account is known to belong to (an RPC token balance names it). One derivation;
- * reads nothing. A program that is neither SPL Token nor Token-2022 matches nothing.
+ * Whether `tokenAccount` is `owner`'s associated token account for `mint`. With `tokenProgram`
+ * (an RPC token balance names it when the node sends it), one derivation under that program; a
+ * program that is neither SPL Token nor Token-2022 matches nothing. Without it, both programs: an
+ * address matches the derivation for its own program only, so that is still exact. Reads nothing.
  */
 export async function isAssociatedTokenAccount(
   tokenAccount: string,
   owner: string,
   mint: string,
-  tokenProgram: string
+  tokenProgram: string | null
 ): Promise<boolean> {
-  if (!isAddress(owner) || !isAddress(mint) || !isAddress(tokenProgram)) return false;
-  if (!SPL_TOKEN_PROGRAM_IDS.some((programId) => programId === tokenProgram)) return false;
-  const [ata] = await findAssociatedTokenPda({
-    owner: address(owner),
-    mint: address(mint),
-    tokenProgram: address(tokenProgram),
-  });
-  return ata === tokenAccount;
+  if (!isAddress(owner) || !isAddress(mint)) return false;
+  const programs =
+    tokenProgram === null
+      ? SPL_TOKEN_PROGRAM_IDS
+      : SPL_TOKEN_PROGRAM_IDS.filter((programId) => programId === tokenProgram);
+  const matches = await Promise.all(
+    programs.map(async (programId) => {
+      const [ata] = await findAssociatedTokenPda({
+        owner: address(owner),
+        mint: address(mint),
+        tokenProgram: programId,
+      });
+      return ata === tokenAccount;
+    })
+  );
+  return matches.includes(true);
 }
 
 /**

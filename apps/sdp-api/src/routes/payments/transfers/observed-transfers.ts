@@ -835,7 +835,7 @@ interface TransactionTokenAccounts {
 /**
  * Each token account's owner, mint and decimals from a transaction's token balances, and which of
  * them are their owner's associated token account. Each account is derived once, under the token
- * program its balance names; an account whose balances name none is not treated as one. The check
+ * program its balance names, or under both when the node sends none (the field is optional). The check
  * uses the same owner and mint the rows are built from, so a legacy account that changes owners
  * mid-transaction is judged against the owner it is attributed to. Derives addresses; reads
  * nothing.
@@ -880,10 +880,7 @@ async function readTransactionTokenAccounts(
 
   const associated = await Promise.all(
     [...tokenAccountMetadata].map(async ([account, { owner, mint, programId }]) =>
-      owner &&
-      mint &&
-      programId &&
-      (await isAssociatedTokenAccount(account, owner, mint, programId))
+      owner && mint && (await isAssociatedTokenAccount(account, owner, mint, programId))
         ? account
         : null
     )

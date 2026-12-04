@@ -50,7 +50,7 @@ import { getLogger } from "@/runtime/logger";
 import { createSigningService } from "@/services/custody/signing.service";
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
-import { loadPaymentMint } from "@/services/payments/token-amount";
+import { loadPaymentMint, type PaymentMint } from "@/services/payments/token-amount";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
@@ -651,6 +651,27 @@ async function prepareSubscriptionAuthorityForActivation(input: {
   return subscriptionAuthority;
 }
 
+/**
+ * Reads the source wallet's associated token account at most once: now when `readNow`, else on
+ * the first call, so a step that may not need it reads it only when it is about to sign.
+ *
+ * @returns The reader; every call after the first returns the same read.
+ */
+async function onceSourceTokenAccount(
+  owner: Address,
+  mint: Address,
+  paymentMint: Pick<PaymentMint, "tokenProgram">,
+  { readNow }: { readNow: boolean }
+): Promise<() => Promise<{ tokenAccount: Address; exists: boolean }>> {
+  let read: Promise<{ tokenAccount: Address; exists: boolean }> | null = null;
+  const reader = () => {
+    read ??= resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
+    return read;
+  };
+  if (readNow) await reader();
+  return reader;
+}
+
 export async function activateRecurringPayment(input: {
   env: Env;
   organizationId: string;
@@ -840,9 +861,9 @@ export async function activateRecurringPayment(input: {
     // A recovered one reads it only if it still has to sign the authorization, so a run whose
     // authorization already landed finishes even if the account changed owners since.
     const [sourceAta] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
-    let sourceTokenAccount = recoveringStaleActivation
-      ? null
-      : await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
+    const readSourceTokenAccount = await onceSourceTokenAccount(owner, mint, paymentMint, {
+      readNow: !recoveringStaleActivation,
+    });
     const amountBaseUnits = paymentMint.toBaseUnits(claimed.amount);
 
     if (amountBaseUnits <= 0n) {
@@ -1072,7 +1093,7 @@ export async function activateRecurringPayment(input: {
     if (!onChainSubscription) {
       sendMayLand = false;
       const authorizationSigner = await signerForNewSend();
-      sourceTokenAccount ??= await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
+      const sourceTokenAccount = await readSourceTokenAccount();
       let subscriptionAuthority = await subscriptionsProgram.fetchMaybeSubscriptionAuthority(
         rpc,
         subscriptionAuthorityAddress,
