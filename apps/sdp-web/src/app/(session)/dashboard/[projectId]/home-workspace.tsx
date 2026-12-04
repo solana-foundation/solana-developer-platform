@@ -46,6 +46,7 @@ import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
 import { payLineKey } from "./payments/payments-command-center.utils";
 import {
+  balanceTokenLabel,
   formatCurrencyAmount,
   formatDisplayAmount,
   formatTokenAmount,
@@ -313,10 +314,7 @@ function BalanceSummary({
               issuedTokensByMint,
               receiptTokens.get(balance.mint) ?? balance.token
             );
-            const label =
-              resolved.tokenName.length > 12
-                ? shortenAddress(resolved.tokenName)
-                : resolved.tokenName;
+            const label = balanceTokenLabel(resolved.tokenName);
             const usdValue = resolveUsdBalanceValue(balance);
             return (
               <li key={`${balance.token}-${balance.mint}`}>

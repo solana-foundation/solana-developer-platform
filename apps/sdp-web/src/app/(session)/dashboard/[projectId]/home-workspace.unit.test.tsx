@@ -243,10 +243,10 @@ describe("Overview (HomeWorkspace)", () => {
     ).toBeTruthy();
   });
 
-  it("names an Earn receipt token in the balance list by its strategy", () => {
+  it("names an Earn receipt token in the balance list by its strategy, whole", () => {
     const receiptMint = "Rcpt1TokenMint11111111111111111111111111111";
     vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(
-      new Map([[receiptMint, "Kamino USDC"]])
+      new Map([[receiptMint, "Kamino Prime USDC Vault"]])
     );
     renderOverview({
       balances: [
@@ -255,7 +255,7 @@ describe("Overview (HomeWorkspace)", () => {
       ],
     });
     const balance = within(requireSection("balance"));
-    expect(balance.getByText("Kamino USDC")).toBeTruthy();
+    expect(balance.getByText("Kamino Prime USDC Vault")).toBeTruthy();
     expect(balance.queryByText("kUSDC")).toBeNull();
   });
 

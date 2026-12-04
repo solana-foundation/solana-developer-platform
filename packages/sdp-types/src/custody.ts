@@ -410,7 +410,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
           key: "vaultAccountId",
           // biome-ignore lint/security/noSecrets: translation key, not a credential.
           labelKey: "DashboardCustody.providerFireblocksVaultAccountId",
-          // biome-ignore lint/security/noSecrets: translation key, not a credential.
           kind: "text",
           required: true,
           valueHandling: "plain",

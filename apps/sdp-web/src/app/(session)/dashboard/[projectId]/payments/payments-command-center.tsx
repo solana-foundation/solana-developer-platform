@@ -12,6 +12,7 @@ import { ArrowDownIcon, Link2Icon, ReceiptTextIcon, Repeat2Icon } from "lucide-r
 import Link from "next/link";
 import { Fragment, Suspense } from "react";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
+import { BalanceTokenName } from "@/components/balance-token-name";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
@@ -182,10 +183,6 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
         <ul className="mt-8 space-y-4">
           {topBalances.map((balance) => {
             const resolved = resolveTokenByMint(balance.mint, issuedTokensByMint, balance.token);
-            const label =
-              resolved.tokenName.length > 12
-                ? shortenAddress(resolved.tokenName)
-                : resolved.tokenName;
             const usdValue = resolveUsdBalanceValue(balance);
             return (
               <li
@@ -200,17 +197,18 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-2">
-                    <span
+                    <BalanceTokenName
+                      mint={resolved.mint}
+                      name={resolved.tokenName}
+                      named={resolved.isWellKnown || Boolean(resolved.tokenId)}
                       className="truncate text-field leading-5 text-primary"
-                      title={resolved.tokenName}
-                    >
-                      {label}
-                    </span>
+                    />
                     {resolved.tokenId ? (
                       <Badge variant="outline" className="shrink-0">
                         {t("Shared.SharedComponents.sdpMintedToken")}
                       </Badge>
                     ) : null}
+                    <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                   </span>
                   <span className="block text-meta text-secondary tabular-nums">
                     {formatTokenAmount(balance.uiAmount, locale)}
