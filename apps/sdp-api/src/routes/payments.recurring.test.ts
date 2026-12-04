@@ -5793,6 +5793,14 @@ describe("Payments routes — recurring", () => {
       expect((await parseRecurringResponse(paused)).data.recurringPayment.pausedReason).toBe(
         "custody_policy_refused"
       );
+      // The attempt keeps the code, which the custody policy admin alert reads: a resume clears
+      // the pause reason, never the attempt.
+      const attempt = await getDb(env).queryOne<{ error_code: string | null }>(
+        `SELECT error_code FROM payment_subscription_collection_attempts
+          WHERE metadata ->> 'recurringPaymentId' = ? AND status = 'failed'`,
+        [activated.id]
+      );
+      expect(attempt?.error_code).toBe("CUSTODY_POLICY_REFUSED");
     });
 
     // SPL Token's custom errors for the pull: a drained source has too little to move

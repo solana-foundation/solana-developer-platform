@@ -565,6 +565,11 @@ async function verifyRecurringPaymentCollection(input: {
   };
 }
 
+/** A failed collection's error code as its attempt records it, or null for an unexpected error. */
+function collectionErrorCode(error: Error): string | null {
+  return error instanceof AppError ? error.code : null;
+}
+
 function collectionRetryMetadata(error: Error): { error: string; retryAfterAt: string } {
   return {
     error: recurringPaymentErrorMessage(error),
@@ -1097,6 +1102,7 @@ export async function journalAutomatedCollectionFailure(input: {
       status: "failed",
       signature: null,
       error: recurringPaymentErrorMessage(input.error),
+      errorCode: collectionErrorCode(input.error),
       metadata: retryCollectionMetadata({
         metadata: initialCollectionMetadata({
           recurringPaymentId: recurringPayment.id,
@@ -1149,6 +1155,8 @@ async function settleCollectionAttempt(
     status: keyof typeof COLLECTION_ATTEMPT_STATUSES_SETTLING_TO;
     signature: Signature | null;
     error: string | null;
+    /** The failure's error code, which the custody policy admin alert reads; null otherwise. */
+    errorCode: string | null;
     metadata: PaymentSubscriptionCollectionAttemptMetadata;
     updatedAt: string;
   }
@@ -1168,6 +1176,7 @@ async function settleCollectionAttempt(
               status = ?,
               signature = CASE WHEN ?::boolean THEN ? ELSE attempt.signature END,
               error = ?,
+              error_code = ?,
               metadata = ?::jsonb,
               updated_at = ?
          FROM prior
@@ -1185,6 +1194,7 @@ async function settleCollectionAttempt(
       input.signature !== null,
       input.signature,
       input.error,
+      input.errorCode,
       JSON.stringify(input.metadata),
       input.updatedAt,
       [...COLLECTION_ATTEMPT_STATUSES_SETTLING_TO[input.status]]
@@ -1338,6 +1348,7 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
       status: attemptStatus,
       signature: attemptSignature,
       error: attemptError,
+      errorCode: confirmedTransferSignature ? null : collectionErrorCode(input.error),
       metadata: attemptMetadata,
       updatedAt: failedAt,
     });

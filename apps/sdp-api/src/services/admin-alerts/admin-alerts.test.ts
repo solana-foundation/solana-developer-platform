@@ -649,6 +649,38 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(sentEmails().map((email) => email.to)).toEqual([TEST_USER.email]);
     });
 
+    it("holds a kind a newer revision wrote and still sends the rest of the batch", async () => {
+      // As after a rollback: an alert of a kind this revision does not know, written first.
+      await asWorker(async () => {
+        const db = getDb(env);
+        await db.execute(
+          `INSERT INTO admin_alerts (id, organization_id, kind, source_key, details, occurred_at, created_at)
+           VALUES ('aalt_future', ?, 'from_a_newer_revision', 'future:1', '{}'::jsonb, ?, ?)`,
+          [ORGANIZATION_ID, new Date().toISOString(), "2026-01-01T00:00:00.000Z"]
+        );
+        await db.execute(
+          `INSERT INTO admin_alert_deliveries (alert_id, organization_id, user_id, email, audience, created_at)
+           VALUES ('aalt_future', ?, ?, ?, 'admin', ?)`,
+          [
+            ORGANIZATION_ID,
+            TEST_USER.id,
+            TEST_USER.email,
+            new Date(Date.now() - 1000).toISOString(),
+          ]
+        );
+      });
+      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
+      expect(await runWorker()).toMatchObject({ sent: 2, held: 1, failed: 0 });
+      expect(sentEmails()).toHaveLength(2);
+      const held = await asWorker(() =>
+        getDb(env).queryOne<{ status: string; attempts: number; claimed_until: string | null }>(
+          "SELECT status, attempts, claimed_until FROM admin_alert_deliveries WHERE alert_id = 'aalt_future'"
+        )
+      );
+      expect(held).toMatchObject({ status: "pending", attempts: 0 });
+      expect(held?.claimed_until).not.toBeNull();
+    });
+
     it("does not email an admin twice when a run repeats", async () => {
       await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
       await runWorker();
@@ -902,7 +934,11 @@ describe("admin alert emails (HOO-2299)", () => {
       );
     }
 
-    async function pauseRecurringPayment(pausedAt: string) {
+    /**
+     * A recurring payment whose collection the policy refused, as the collector records it: a
+     * failed attempt with the code, and the schedule paused, or resumed again by `resumedAt`.
+     */
+    async function refuseCollection(refusedAt: string, resumedAt?: string) {
       await asWorker(async () => {
         const db = getDb(env);
         await db.execute(
@@ -918,13 +954,44 @@ describe("admin alert emails (HOO-2299)", () => {
           [ORGANIZATION_ID, PRODUCTION_PROJECT]
         );
         await db.execute(
+          `INSERT INTO payment_subscription_plans (id, organization_id, project_id, owner_wallet_id,
+             owner_address, token, amount, period_hours, program_plan_id, status)
+           VALUES ('pplan_policy', ?, ?, ?, 'owner', 'USDC', '1000000', 720, 'plan_policy', 'active')`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, WALLET]
+        );
+        await db.execute(
+          `INSERT INTO payment_subscriptions (id, organization_id, project_id, plan_id,
+             counterparty_id, subscriber_address, status)
+           VALUES ('psub_policy', ?, ?, 'pplan_policy', 'cp_policy', 'subscriber', 'active')`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT]
+        );
+        await db.execute(
           `INSERT INTO payment_recurring_payments (id, organization_id, project_id,
              source_custody_wallet_id, source_wallet_id, source_address, counterparty_id,
              counterparty_account_id, destination_address, token, amount, period_hours,
-             status, paused_reason, created_at, updated_at)
+             subscription_id, next_collection_due_at, status, paused_reason, created_at, updated_at)
            VALUES ('prp_policy', ?, ?, ?, 'vault_1', 'src', 'cp_policy', 'cpa_policy', 'dst',
-             'USDC', '1000000', 720, 'paused', 'custody_policy_refused', ?, ?)`,
-          [ORGANIZATION_ID, PRODUCTION_PROJECT, WALLET, pausedAt, pausedAt]
+             'USDC', '1000000', 720, 'psub_policy', ?, ?, ?, ?, ?)`,
+          [
+            ORGANIZATION_ID,
+            PRODUCTION_PROJECT,
+            WALLET,
+            refusedAt,
+            resumedAt ? "active" : "paused",
+            resumedAt ? null : "custody_policy_refused",
+            refusedAt,
+            resumedAt ?? refusedAt,
+          ]
+        );
+        await db.execute(
+          `INSERT INTO payment_subscription_collection_attempts (id, organization_id, project_id,
+             subscription_id, token, amount, due_at, status, error, error_code, metadata,
+             created_at, updated_at)
+           VALUES ('psca_policy', ?, ?, 'psub_policy', 'USDC', '1000000', ?, 'failed',
+             'Fireblocks blocked signing due to a wallet policy.', 'CUSTODY_POLICY_REFUSED',
+             '{"source":"automated","recurringPaymentId":"prp_policy","initiatedByKeyId":null}'::jsonb,
+             ?, ?)`,
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, refusedAt, refusedAt, refusedAt]
         );
       });
     }
@@ -993,7 +1060,7 @@ describe("admin alert emails (HOO-2299)", () => {
 
     it("names the Program Call rule for a recurring payment the refusal paused", async () => {
       await seedPolicyWallet();
-      await pauseRecurringPayment(inWindow);
+      await refuseCollection(inWindow);
       // The collection's own failed transfer is the recurring payment's, not a direct payment.
       await refuseTransfer("ptx_collection", inWindow);
       await insertCollectionAttempt("ptx_collection", PRODUCTION_PROJECT, inWindow);
@@ -1005,6 +1072,15 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(email?.body).toContain("Blocked: Recurring payment");
       expect(email?.body).toContain("Program Call policy rule");
       expect(email?.body).toContain("resume the recurring payment");
+    });
+
+    it("still emails when the recurring payment is resumed before the window is read", async () => {
+      await seedPolicyWallet();
+      await refuseCollection(inWindow, new Date(windowStart + 20_000).toISOString());
+      await runWorker(afterWindow);
+      const emails = sentEmails();
+      expect(emails).toHaveLength(2);
+      expect(emails[0]?.subject).toBe("Fireblocks policy blocked a recurring payment in Acme Pay");
     });
 
     it("emails for an Earn operation the policy refused", async () => {
@@ -1019,7 +1095,7 @@ describe("admin alert emails (HOO-2299)", () => {
     it("emails once per flow when one wallet refuses two flows", async () => {
       await seedPolicyWallet();
       await refuseTransfer("ptx_refused", inWindow);
-      await pauseRecurringPayment(inWindow);
+      await refuseCollection(inWindow);
       await runWorker(afterWindow);
       expect(sentEmails()).toHaveLength(4);
     });

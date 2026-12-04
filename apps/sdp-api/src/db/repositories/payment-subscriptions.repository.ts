@@ -169,6 +169,8 @@ export interface CreatePaymentSubscriptionCollectionAttemptInput {
   status: PaymentSubscriptionCollectionAttemptStatus;
   signature: string | null;
   error: string | null;
+  /** The failure's error code, for an attempt created failed. */
+  errorCode?: string | null;
   metadata: PaymentSubscriptionCollectionAttemptMetadata;
   createdAt: string;
   updatedAt: string;

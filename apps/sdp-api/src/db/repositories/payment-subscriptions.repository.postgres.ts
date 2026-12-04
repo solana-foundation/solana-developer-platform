@@ -563,11 +563,12 @@ export function createPostgresPaymentSubscriptionsRepository(
              status,
              signature,
              error,
+             error_code,
              metadata,
              created_at,
              updated_at,
              idempotency_key
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT DO NOTHING`
         )
         .bind(
@@ -583,6 +584,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status,
           input.signature,
           input.error,
+          input.errorCode ?? null,
           JSON.stringify(input.metadata),
           input.createdAt,
           input.updatedAt,
