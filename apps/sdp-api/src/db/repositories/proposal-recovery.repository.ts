@@ -235,7 +235,6 @@ export async function requestPendingProposalRecovery(
   }
 ): Promise<void> {
   const principal = moneyPrincipalSchema.parse(input.principal);
-  await adoptLegacyCustodyProposals(db, input);
   const projectClause = input.projectId === undefined ? "" : " AND cp.project_id = ?";
   await db.execute(
     `UPDATE custody_proposals cp
@@ -255,8 +254,8 @@ export async function requestPendingProposalRecovery(
 
 /**
  * Expedite recovery after withdrawing authority, without making withdrawal
- * depend on legacy adoption. The caller must hold an open transaction and
- * complete its authority writes first. The minute sweep remains the fallback.
+ * depend on the wake. The caller must hold an open transaction and complete
+ * its authority writes first. The minute sweep remains the fallback.
  * Savepoint failures propagate because the outer transaction is then unsafe.
  */
 export async function wakePendingProposalRecoveryBestEffort(
@@ -270,7 +269,7 @@ export async function wakePendingProposalRecoveryBestEffort(
     await tx.execute("ROLLBACK TO SAVEPOINT custody_proposal_recovery_wake");
     await tx.execute("RELEASE SAVEPOINT custody_proposal_recovery_wake");
     // A PostgreSQL CHECK failure can include the full row in its DETAIL.
-    // Never log that error, its message, or legacy provider metadata.
+    // Never log that error or its message.
     getLogger().error(
       {
         event: "proposal_recovery_wake_failed",

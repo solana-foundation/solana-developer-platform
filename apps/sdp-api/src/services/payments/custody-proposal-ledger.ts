@@ -7,10 +7,7 @@ import type {
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { conflict } from "@/lib/errors";
 import { type AuditLogEntry, criticalOutcomeEntry } from "@/services/audit.service";
-import {
-  claimLegacyProposalSubmission,
-  legacyProposalProjection,
-} from "./fireblocks-proposal-compatibility";
+import { fireblocksStatusProjection } from "./fireblocks-proposal-compatibility";
 
 /** Both repositories in audited work share the audit transaction. */
 export interface ProposalLedger {
@@ -71,16 +68,6 @@ export async function applyProposalEventInTransaction(
   if (latest.version !== proposal.version) {
     return { entry: null, result: { transfer: current, proposal: latest, written: false } };
   }
-  // The legacy claim participates in this transaction so an overlapping older
-  // revision cannot submit the same intent. PRO-2520 removes it after serving and
-  // rollback images no longer read the compatibility projection:
-  // https://linear.app/solana-fndn/issue/PRO-2520
-  if (
-    event.type === "submission_claimed" &&
-    !(await claimLegacyProposalSubmission(repo, latest, event.at))
-  ) {
-    return { entry: null, result: { transfer: current, proposal: latest, written: false } };
-  }
   const transitioned = await proposals.transition({
     ...identity(row),
     expectedVersion: proposal.version,
@@ -118,7 +105,7 @@ export async function applyProposalEventInTransaction(
     signature: observation.signature,
     fee: observation.fee,
     error: projectionError(projection?.status === "failed", event, observation),
-    providerData: { ...observation.providerData, ...legacyProposalProjection(next) },
+    providerData: { ...observation.providerData, ...fireblocksStatusProjection(next) },
     updatedAt: event.at,
   });
   if (updated === null) throw conflict("The proposal payment changed concurrently");
