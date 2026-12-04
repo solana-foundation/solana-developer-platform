@@ -68,9 +68,9 @@ describe("fireblocksProposal", () => {
       { phase: "failed", providerId: "tx-1", providerStatus: "BLOCKED", reason: "blocked" },
     ],
     [
-      "an unrecognised status as pending",
+      "an unrecognised status as executing",
       { status: "SOME_FUTURE_STATUS" },
-      { phase: "pending", providerId: "tx-1", providerStatus: "SOME_FUTURE_STATUS" },
+      { phase: "executing", providerId: "tx-1", providerStatus: "SOME_FUTURE_STATUS" },
     ],
     [
       "an empty transaction hash as no broadcast",

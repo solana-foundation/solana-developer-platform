@@ -464,14 +464,12 @@ describe("createCustodyClient", () => {
       throw new Error("Not admitted");
     });
     const { records, hooks } = recorder(admit);
-    const { client } = answeringClient("fireblocks", hooks, [
-      { status: 200, body: { ...PROPOSAL_READ, status: "BROADCASTING" } },
-    ]);
+    const { client } = answeringClient("fireblocks", hooks, [proposalSigned(walletSignature)]);
     assert.isDefined(client.proposal);
 
     await expect(
       client.proposal.status({ by: "provider_id", id: "tx-1" }, FIREBLOCKS_SIGN_REQUEST.wallet)
-    ).resolves.toEqual({ providerId: "tx-1", phase: "signed", providerStatus: "BROADCASTING" });
+    ).resolves.toEqual({ providerId: "tx-1", phase: "signed", providerStatus: "SIGNED" });
     expect(admit).not.toHaveBeenCalled();
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
   });

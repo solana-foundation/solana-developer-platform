@@ -237,26 +237,14 @@ describe("fireblocksProvider", () => {
     expect(sent).toEqual([{ method: "POST", path: "/v1/transactions/tx-1/cancel" }]);
   });
 
-  it.each([
-    ["SUBMITTED", "pending"],
-    ["SOME_FUTURE_STATUS", "executing"],
-    ["BROADCASTING", "signed"],
-    ["FAILED", "failed"],
-    ["CANCELLED", "cancelled"],
-  ] as const)(
-    "reads a sign-only request at %s as %s without reading a signature",
-    async (status, phase) => {
-      const { sent, proposal } = fireblocksAnswering({
-        status: 200,
-        body: { ...SIGNED_READ, status, txHash: "not-a-signature" },
-      });
+  it("reads a signed request's status without handing over its signature", async () => {
+    const { sent, proposal } = fireblocksAnswering({ status: 200, body: SIGNED_READ });
 
-      await expect(
-        proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet)
-      ).resolves.toEqual({ providerId: "tx-1", phase, providerStatus: status });
-      expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
-    }
-  );
+    await expect(
+      proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet)
+    ).resolves.toStrictEqual({ providerId: "tx-1", phase: "signed", providerStatus: "SIGNED" });
+    expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
+  });
 
   it("reads the status of a proposal Fireblocks does not hold as none", async () => {
     const { proposal } = fireblocksAnswering({ status: 404, body: { code: 1404 } });
@@ -266,11 +254,11 @@ describe("fireblocksProvider", () => {
     ).resolves.toBe(null);
   });
 
-  it("refuses a status answer about another request as a conflict", async () => {
-    const { proposal } = fireblocksAnswering({
-      status: 200,
-      body: { ...SIGNED_READ, operation: "TRANSFER" },
-    });
+  it.each<[string, Record<string, unknown>]>([
+    ["about another request", { operation: "TRANSFER" }],
+    ["for a request Fireblocks is broadcasting", { status: "BROADCASTING" }],
+  ])("refuses a status answer %s as a conflict", async (_case, patch) => {
+    const { proposal } = fireblocksAnswering({ status: 200, body: { ...SIGNED_READ, ...patch } });
 
     const reading = proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet);
 
