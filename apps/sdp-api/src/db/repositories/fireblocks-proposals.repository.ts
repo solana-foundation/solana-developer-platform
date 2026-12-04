@@ -132,18 +132,14 @@ export class FireblocksProposalsRepository {
     });
   }
 
-  private async change<T>(
+  private change<T>(
     id: string,
-    work: (
-      tx: DatabaseExecutor,
-      row: FireblocksSigningProposalRow
-    ) => Promise<{ row: FireblocksSigningProposalRow; result: T }>
+    work: (tx: DatabaseExecutor, row: FireblocksSigningProposalRow) => Promise<T>
   ): Promise<T> {
     return this.db.transaction(async (tx) => {
       const current = await this.load(tx, id);
       if (!current) throw notFound("Fireblocks proposal");
-      const { result } = await work(tx, current);
-      return result;
+      return work(tx, current);
     });
   }
 
@@ -182,11 +178,7 @@ export class FireblocksProposalsRepository {
         providerStatus: status,
         providerSubStatus: null,
       });
-      return {
-        row,
-        result:
-          row.state.authorizationState === "authorized" && row.state.providerStatus === status,
-      };
+      return row.state.authorizationState === "authorized" && row.state.providerStatus === status;
     });
   }
 
@@ -198,7 +190,7 @@ export class FireblocksProposalsRepository {
         at: new Date().toISOString(),
         error: "Provider never accepted signing request",
       });
-      return { row, result: row.version !== current.version };
+      return row.version !== current.version;
     });
   }
 
@@ -211,38 +203,30 @@ export class FireblocksProposalsRepository {
         Date.parse(at) >= Date.parse(current.signing_deadline) ? "deadline_elapsed" : reason,
         at
       );
-      return { row, result: !isTerminalCustodyProposalPhase(row.state.providerPhase) };
+      return !isTerminalCustodyProposalPhase(row.state.providerPhase);
     });
   }
 
   withholdSignature(id: string): Promise<void> {
-    return this.change(id, async (tx, current) => ({
-      row: await this.apply(tx, current, {
-        type: "signature_withheld",
-        at: new Date().toISOString(),
-      }),
-      result: undefined,
-    }));
+    return this.change(id, async (tx, current) => {
+      await this.apply(tx, current, { type: "signature_withheld", at: new Date().toISOString() });
+    });
   }
 
   expire(id: string): Promise<void> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
-      const row =
-        Date.parse(at) >= Date.parse(current.signing_deadline)
-          ? await this.stop(tx, current, "deadline_elapsed", at)
-          : current;
-      return { row, result: undefined };
+      if (Date.parse(at) >= Date.parse(current.signing_deadline))
+        await this.stop(tx, current, "deadline_elapsed", at);
     });
   }
 
   claimCancellation(id: string): Promise<FireblocksSigningProposalRow | null> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
-      if (!canRequestCustodyProposalCancellation(current.state, at))
-        return { row: current, result: null };
+      if (!canRequestCustodyProposalCancellation(current.state, at)) return null;
       const row = await this.apply(tx, current, { type: "cancel_requested", at });
-      return { row, result: row.version === current.version ? null : row };
+      return row.version === current.version ? null : row;
     });
   }
 
@@ -252,11 +236,8 @@ export class FireblocksProposalsRepository {
     outcome: "cancel_accepted" | "cancel_declined" | "cancel_ambiguous"
   ): Promise<void> {
     return this.change(id, async (tx, current) => {
-      const row =
-        current.state.cancelAttempt === attempt
-          ? await this.apply(tx, current, { type: outcome, at: new Date().toISOString() })
-          : current;
-      return { row, result: undefined };
+      if (current.state.cancelAttempt === attempt)
+        await this.apply(tx, current, { type: outcome, at: new Date().toISOString() });
     });
   }
 
@@ -289,12 +270,9 @@ export class FireblocksProposalsRepository {
           : "request_ended",
         at
       );
-      if (!canRequestCustodyProposalCancellation(row.state, at)) return { row, result: null };
+      if (!canRequestCustodyProposalCancellation(row.state, at)) return null;
       const claimed = await this.apply(tx, row, { type: "cancel_requested", at });
-      return {
-        row: claimed,
-        result: claimed.version === row.version ? null : claimed.state.cancelAttempt,
-      };
+      return claimed.version === row.version ? null : claimed.state.cancelAttempt;
     });
   }
 
