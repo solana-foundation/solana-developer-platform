@@ -1,7 +1,11 @@
 import { normalizePrivyWalletId } from "@sdp/custody/provider-wallet-ids";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
-import type { ProvisionPrivyResult } from "@sdp/custody/providers/privy/provisioning";
+import {
+  findPrivyWalletByExternalId,
+  type ProvisionPrivyResult,
+} from "@sdp/custody/providers/privy/provisioning";
 import { SigningError } from "@sdp/custody/signing";
+import { createWallet } from "@sdp/custody/wallets";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { ByokCustodyProvider, ProviderPolicyCheck } from "@sdp/types/custody";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -36,11 +40,9 @@ import {
   getPrivyProviderAccountFingerprint,
   type PrivyCredentialAuthentication,
 } from "@/services/custody/privy-credential";
-import {
-  findPrivyWalletByExternalId,
-  getFireblocksVault,
-  provisionPrivyWallet,
-} from "@/services/custody/provisioning";
+import { getFireblocksVault } from "@/services/custody/provisioning";
+import { walletCreateHooks } from "@/services/custody/signing/admitted-signer";
+import { createCustodySender } from "@/services/custody/signing/custody-sender";
 import {
   admitByokCustodySetup,
   type CustodySetupAdmission,
@@ -836,7 +838,7 @@ async function executeCompletionMode(
     return { kind: "failed", code: "wallet_conflict" };
   }
   if (mode === "reconcile_only") {
-    return lookupProviderWallet(context.c.env, externalId, credential);
+    return lookupProviderWallet(externalId, credential);
   }
 
   const validation = await checkPrivyCredential(credential);
@@ -870,27 +872,36 @@ async function executeCompletionMode(
   }
 
   try {
-    const wallet = await provisionPrivyWallet(
-      context.c.env,
-      { externalId, idempotencyKey: `sdp_install_${target.id}` },
-      credential
+    const wallet = await createWallet(
+      {
+        provider: "privy",
+        sender: await createCustodySender({
+          provider: "privy",
+          appId: credential.appId,
+          appSecret: credential.appSecret,
+        }),
+      },
+      {
+        organizationId: context.organizationId,
+        projectId: context.projectId,
+        idempotencyKey: `sdp_install_${target.id}`,
+        externalId,
+        displayName: `sdp-${context.projectId}`,
+      },
+      walletCreateHooks("byok")
     );
-    return {
-      kind: "success",
-      wallet: { walletId: normalizePrivyWalletId(wallet.walletId), address: wallet.address },
-    };
+    return { kind: "success", wallet };
   } catch (error) {
     return providerErrorOutcome(error);
   }
 }
 
 async function lookupProviderWallet(
-  env: Env,
   externalId: string,
   credential: PrivyCredentialAuthentication
 ): Promise<ProviderOutcome> {
   try {
-    const wallet = await findPrivyWalletByExternalId(env, externalId, credential);
+    const wallet = await findPrivyWalletByExternalId(credential, externalId);
     return wallet
       ? {
           kind: "success",

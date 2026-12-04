@@ -208,6 +208,11 @@
       "types": "./src/providers/fireblocks/api.ts",
       "import": "./src/providers/fireblocks/api.ts",
       "default": "./src/providers/fireblocks/api.ts"
+    },
+    "./wallets": {
+      "types": "./src/wallets.ts",
+      "import": "./src/wallets.ts",
+      "default": "./src/wallets.ts"
     }
   },
   "imports": {

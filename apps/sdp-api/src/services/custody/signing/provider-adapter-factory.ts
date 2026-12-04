@@ -7,6 +7,11 @@ import { KeychainParaAdapter } from "@sdp/custody/providers/para/keychain.adapte
 import { KeychainTurnkeyAdapter } from "@sdp/custody/providers/turnkey/keychain.adapter";
 import { buildKeychainUtilaConfig } from "@sdp/custody/providers/utila/config";
 import { KeychainUtilaAdapter } from "@sdp/custody/providers/utila/keychain.adapter";
+import {
+  type DefinedCustodyProvider,
+  hasCustodyDefinition,
+  type KeychainCustodyProvider,
+} from "@sdp/custody/registry";
 import { SigningError, type SigningPort } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
@@ -29,14 +34,13 @@ import {
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
-import {
-  type DefinedCustodyProvider,
-  hasCustodyDefinition,
-  type WalletSignerFactory,
-  walletSignerFactory,
-} from "./admitted-signer";
+import { type WalletSignerFactory, walletSignerFactory } from "./admitted-signer";
 import { keychainSigner } from "./keychain-signer";
-import { managedFireblocksCredential, managedLocalCredential } from "./provider-config";
+import {
+  managedFireblocksCredential,
+  managedLocalCredential,
+  managedPrivyCredential,
+} from "./provider-config";
 
 type AdapterFactory = (env: Env) => Promise<SigningPort>;
 
@@ -101,7 +105,7 @@ const providerAdapterFactories = {
   utila: async (env) => {
     return new KeychainUtilaAdapter(buildKeychainUtilaConfig(env));
   },
-} satisfies { [K in Exclude<CustodyProvider, DefinedCustodyProvider>]: AdapterFactory };
+} satisfies { [K in KeychainCustodyProvider]: AdapterFactory };
 
 const walletSignerFactories = {
   fireblocks: async (env) => {
@@ -134,16 +138,8 @@ const walletSignerFactories = {
     };
   },
   privy: async (env) => {
-    const appId = env.PRIVY_APP_ID;
-    const appSecret = env.PRIVY_APP_SECRET;
-    if (!appId || !appSecret) {
-      throw new SigningError(
-        "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
     return walletSignerFactory({
-      credential: { provider: "privy", appId, appSecret },
+      credential: managedPrivyCredential(env),
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,

@@ -11,6 +11,7 @@ import {
 import type {
   CreateProposalRequest,
   CreateTransferRequest,
+  CreateWalletRequest,
   CustodyProviderDefinition,
   ProposalRef,
   ProposalStatus,
@@ -27,6 +28,7 @@ const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
 
 export const CUSTODY_OPERATIONS = [
   "wallet.get",
+  "wallet.create",
   "wallet.sign",
   "proposal.create",
   "proposal.read",
@@ -37,9 +39,13 @@ export const CUSTODY_OPERATIONS = [
 ] as const;
 export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
-/** Whether an operation starts something at the provider, and so asks for admission first. */
-const STARTS_AT_PROVIDER = {
+/**
+ * Whether an operation asks for admission first. A wallet create starts something but asks for
+ * none: SDP's create checks run before the call is made.
+ */
+const ASKS_ADMISSION = {
   "wallet.get": false,
+  "wallet.create": false,
   "wallet.sign": true,
   "proposal.create": true,
   "proposal.read": false,
@@ -64,7 +70,7 @@ export type ProviderCallRecord = {
 export interface CustodyClientHooks {
   /**
    * Runs before every call that starts something at the provider (`sign`, `proposal.create`,
-   * `transfer.create`) and throws to refuse it. Reads and cancellations never ask.
+   * `transfer.create`) and throws to refuse it. Reads, cancellations and wallet creates never ask.
    */
   admit(): Promise<void>;
   /** Synchronous and must not throw: it runs after the provider has answered. */
@@ -75,6 +81,13 @@ type ClientSign = (request: SignRequest, signal?: AbortSignal) => Promise<SignRe
 
 export interface CustodyClient {
   getWallet(walletId: string, signal?: AbortSignal): Promise<{ address: Address }>;
+  /** The wallet id comes back as SDP stores it, under the provider's prefix. */
+  createWallet:
+    | ((
+        request: CreateWalletRequest,
+        signal?: AbortSignal
+      ) => Promise<{ walletId: string; address: Address }>)
+    | undefined;
   sign: ClientSign | undefined;
   proposal:
     | {
@@ -140,7 +153,7 @@ export function createCustodyClient(
   ): Promise<T> {
     callerSignal?.throwIfAborted();
     // Admission comes first and is not a provider call: a refusal is neither timed nor recorded.
-    if (STARTS_AT_PROVIDER[operation]) await hooks.admit();
+    if (ASKS_ADMISSION[operation]) await hooks.admit();
     const startedAt = Date.now();
     const ended = new AbortController();
     const callSignal = callerSignal ? AbortSignal.any([callerSignal, ended.signal]) : ended.signal;
@@ -204,7 +217,10 @@ export function createCustodyClient(
     wallet: forProviderWallet(request.wallet),
   });
 
-  const { sign, proposal, transfer } = provider;
+  const storedWalletId = (walletId: string): string =>
+    provider.walletIdPrefix === null ? walletId : `${provider.walletIdPrefix}${walletId}`;
+
+  const { createWallet, sign, proposal, transfer } = provider;
   return {
     getWallet: (walletId, signal) =>
       call(
@@ -213,6 +229,18 @@ export function createCustodyClient(
         (send) => provider.getWallet(send, providerWalletId(walletId)),
         () => null
       ),
+    createWallet: createWallet
+      ? (request, signal) =>
+          call(
+            "wallet.create",
+            signal,
+            async (send) => {
+              const created = await createWallet(send, request);
+              return { walletId: storedWalletId(created.walletId), address: created.address };
+            },
+            () => null
+          )
+      : undefined,
     sign: sign
       ? (request, signal) =>
           call(

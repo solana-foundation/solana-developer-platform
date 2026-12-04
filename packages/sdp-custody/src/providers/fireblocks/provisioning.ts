@@ -1,71 +1,66 @@
+import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
-import type { Send, VaultAddresses } from "#/provider";
-import { normalizePem } from "#/shared/common";
+import { type ProviderCallError, parseAnswer, unexpectedAnswer } from "#/outcome";
+import type { CreateWalletRequest, ProviderRequest, ProviderResponse, Send } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
-import { fireblocksProvider } from "./definition";
-import { createFireblocksSender } from "./sender";
+import {
+  FIREBLOCKS_VAULT_ACCOUNTS_PATH,
+  fireblocksAddressListSchema,
+  fireblocksApiError,
+  fireblocksCreatedVaultSchema,
+  fireblocksFirstAddressPath,
+  fireblocksListedAddressSchema,
+  fireblocksVaultAssetPath,
+  isFireblocksSuccess,
+} from "./api";
+import type { FireblocksApiError } from "./http";
 
-const FIREBLOCKS_REQUEST_TIMEOUT_MS = 10_000;
+/** Fireblocks' limit on a vault account's name. */
+const MAX_VAULT_NAME_LENGTH = 64;
 
-export interface ProvisionFireblocksOptions {
-  idempotencyKey?: string;
-  orgId: string;
-  orgSlug: string;
-  vaultAccountId?: string;
-}
+/**
+ * The addresses a vault lists for one asset: none yet, or the first one listed, null when that
+ * entry is not a Solana address.
+ */
+type VaultAddresses = { listed: false } | { listed: true; first: Address | null };
 
-export interface FireblocksProvisioningConfig {
-  apiKey?: string;
-  apiSecretPem?: string;
-}
-
-export interface ProvisionFireblocksResult {
-  publicKey: string;
-  vaultAccountId: string;
-}
-
-export async function provisionFireblocksVaultAccount(
-  { sleep }: Pick<CustodyProvisioningRuntime, "sleep">,
-  config: FireblocksProvisioningConfig,
-  options: ProvisionFireblocksOptions
-): Promise<ProvisionFireblocksResult> {
-  const apiKey = config.apiKey;
-  const apiSecretPem = config.apiSecretPem ? normalizePem(config.apiSecretPem) : undefined;
-
-  if (!apiKey || !apiSecretPem) {
-    throw new SigningError(
-      "Fireblocks environment variables not configured: FIREBLOCKS_API_KEY, FIREBLOCKS_API_SECRET",
-      "PROVIDER_NOT_CONFIGURED"
-    );
-  }
-
+/**
+ * Creates a vault account, adds the cluster's native asset to it and waits for its address. The
+ * wallet id is the new vault's id.
+ */
+export async function createFireblocksVaultWallet(
+  send: Send,
+  { organizationId, idempotencyKey, displayName }: CreateWalletRequest,
+  sleep: CustodyProvisioningRuntime["sleep"]
+): Promise<{ walletId: string; address: Address }> {
   const assetId = custodyClusterConfig().fireblocks.nativeAsset;
-  const sender = await createFireblocksSender({ apiKey, apiSecretPem });
-  // Each request gets its own deadline, as the address polling below makes several.
-  const send: Send = (request) =>
-    sender(request, AbortSignal.timeout(FIREBLOCKS_REQUEST_TIMEOUT_MS));
 
-  let vaultAccountId = options.vaultAccountId;
+  const createVault: ProviderRequest = {
+    method: "POST",
+    path: FIREBLOCKS_VAULT_ACCOUNTS_PATH,
+    body: { name: displayName.slice(0, MAX_VAULT_NAME_LENGTH), customerRefId: organizationId },
+  };
+  if (idempotencyKey !== null) createVault.idempotencyKey = `${idempotencyKey}:vault`;
+  const vaultResponse = await send(createVault);
+  if (!isFireblocksSuccess(vaultResponse)) throw createAnswerError(vaultResponse);
+  // A success SDP cannot read may still have created the vault.
+  const vaultId = parseAnswer(fireblocksCreatedVaultSchema, vaultResponse).id;
 
-  if (!vaultAccountId) {
-    vaultAccountId = await fireblocksProvider.vaults.create(send, {
-      name: `sdp-${options.orgSlug || options.orgId}`.slice(0, 64),
-      customerRefId: options.orgId,
-      idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}:vault` : undefined,
-    });
+  const addAsset: ProviderRequest = {
+    method: "POST",
+    path: fireblocksVaultAssetPath(vaultId, assetId),
+    body: {},
+  };
+  if (idempotencyKey !== null) addAsset.idempotencyKey = `${idempotencyKey}:asset`;
+  const assetResponse = await send(addAsset);
+  // 409: the vault already holds the asset's wallet.
+  if (!isFireblocksSuccess(assetResponse) && assetResponse.status !== 409) {
+    throw createAnswerError(assetResponse);
   }
 
-  // Ensure the asset wallet exists for this vault account.
-  await fireblocksProvider.vaults.addAsset(send, {
-    vaultId: vaultAccountId,
-    assetId,
-    idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}:asset` : undefined,
-  });
-
-  // Ensure the address exists (Fireblocks signer expects addresses_paginated to return at least one).
-  const addresses = await readAddressesWithRetry(send, sleep, vaultAccountId, assetId);
-
+  // The Fireblocks signer expects addresses_paginated to return at least one address.
+  const addresses = await readAddressesWithRetry(send, sleep, vaultId, assetId);
   if (!addresses.listed || !addresses.first) {
     throw new SigningError(
       "Fireblocks vault wallet created, but no addresses are available",
@@ -73,20 +68,25 @@ export async function provisionFireblocksVaultAccount(
     );
   }
 
-  return { vaultAccountId, publicKey: addresses.first };
+  return { walletId: vaultId, address: addresses.first };
+}
+
+/** A 5xx leaves the create's outcome unknown: the vault may exist, so it is not a refusal. */
+function createAnswerError(response: ProviderResponse): ProviderCallError | FireblocksApiError {
+  return response.status >= 500 ? unexpectedAnswer(response) : fireblocksApiError(response);
 }
 
 async function readAddressesWithRetry(
   send: Send,
   sleep: CustodyProvisioningRuntime["sleep"],
-  vaultAccountId: string,
+  vaultId: string,
   assetId: string
 ): Promise<VaultAddresses> {
   const maxAttempts = 5;
   const delayMs = 1000;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const addresses = await fireblocksProvider.vaults.addresses(send, vaultAccountId, assetId);
+    const addresses = await readAddresses(send, vaultId, assetId);
 
     if (addresses.listed) {
       return addresses;
@@ -98,4 +98,20 @@ async function readAddressesWithRetry(
   }
 
   return { listed: false };
+}
+
+async function readAddresses(
+  send: Send,
+  vaultId: string,
+  assetId: string
+): Promise<VaultAddresses> {
+  const response = await send({
+    method: "GET",
+    path: fireblocksFirstAddressPath(vaultId, assetId),
+  });
+  if (!isFireblocksSuccess(response)) throw createAnswerError(response);
+  const list = fireblocksAddressListSchema.safeParse(response.body);
+  if (!list.success || list.data.addresses.length === 0) return { listed: false };
+  const first = fireblocksListedAddressSchema.safeParse(list.data.addresses[0]);
+  return { listed: true, first: first.success ? first.data.address : null };
 }
