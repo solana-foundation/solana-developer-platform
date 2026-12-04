@@ -214,7 +214,6 @@ type ProviderConfigJson =
  * Manages provider resolution, initialization, and async signing coordination.
  */
 export class SigningService {
-  private providerCache = new Map<string, WalletSignerFactory>();
   private custodyCipher: CustodyCipher | null = null;
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
@@ -229,7 +228,7 @@ export class SigningService {
     },
     private env: Env
   ) {
-    this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env, this.providerCache);
+    this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env);
   }
 
   /**
@@ -368,8 +367,6 @@ export class SigningService {
       },
     });
 
-    this.providerCache.delete(configId);
-
     return {
       configId,
       publicKey: params.publicKey,
@@ -393,8 +390,6 @@ export class SigningService {
       provider: configJson.provider,
       configJson,
     });
-
-    this.providerCache.delete(reusable.configId);
 
     return {
       configId: reusable.configId,
@@ -1092,23 +1087,7 @@ export class SigningService {
     config: SigningConfigRecord
   ): Promise<WalletSignerFactory> {
     await this.assertManagedConfigUsable(config);
-
-    const cacheKey = config.id;
-
-    const cached = this.providerCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const makeSigner = await createSignerFromEncryptedConfig(
-      this.env,
-      orgId,
-      config,
-      this.getCustodyCipher()
-    );
-
-    this.providerCache.set(cacheKey, makeSigner);
-    return makeSigner;
+    return createSignerFromEncryptedConfig(this.env, orgId, config, this.getCustodyCipher());
   }
 
   /**

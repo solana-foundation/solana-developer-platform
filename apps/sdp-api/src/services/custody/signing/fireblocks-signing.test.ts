@@ -723,8 +723,7 @@ describe("signing a managed Fireblocks wallet at the custody waist", () => {
     const transaction = await sponsoredTransaction("managed");
     const signer = await new CustodyRuntimeTargets(
       getDb(testEnv),
-      testEnv,
-      new Map()
+      testEnv
     ).getTransactionSignerForWalletRecord(
       ORGANIZATION_ID,
       PROJECT_ID,

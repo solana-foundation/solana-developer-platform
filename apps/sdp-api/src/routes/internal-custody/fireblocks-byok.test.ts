@@ -609,7 +609,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
     );
     await inSandboxScope(async () => {
-      const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+      const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
       const managedAdapter = vi.fn();
       const signer = await resolver.getTransactionSignerForWalletRecord(
         ORGANIZATION_ID,
@@ -641,7 +641,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     if (wallet === null) throw new Error("Missing connected wallet");
     await inSandboxScope(async () => {
-      const targets = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), testEnv);
       const handle = await targets.getTransactionHandleForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
@@ -713,7 +713,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       .mockResolvedValueOnce(Response.json({ id: "42" }))
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ addresses: [{ address: OTHER_ADDRESS }] }));
-    const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+    const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
     const wallet = await inSandboxScope(() =>
       resolver.createConnectionWallet({
         auditContext,
@@ -1274,7 +1274,7 @@ describe("Fireblocks vault discovery and selection", () => {
     ).toBe(409);
     expect(
       required(
-        await new CustodyRuntimeTargets(getDb(env), testEnv, new Map()).resolve({
+        await new CustodyRuntimeTargets(getDb(env), testEnv).resolve({
           kind: "wallet",
           organizationId: ORGANIZATION_ID,
           projectId: PROJECT_ID,

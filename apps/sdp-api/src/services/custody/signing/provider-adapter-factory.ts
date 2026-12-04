@@ -30,19 +30,13 @@ import { type CustodyCipher, createCustodyCipher } from "@/services/custody-ciph
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import {
-  type CustodyProposals,
-  type CustodyTransfers,
-  custodyProposals,
-  custodyTransfers,
   type DefinedCustodyProvider,
   hasCustodyDefinition,
   type WalletSignerFactory,
-  walletSigner,
+  walletSignerFactory,
 } from "./admitted-signer";
-import { createCustodySender } from "./custody-sender";
 import { keychainSigner } from "./keychain-signer";
 import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
-import type { ProposalTracking } from "./sign-with-wallet";
 
 type AdapterFactoryContext<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = {
   env: Env;
@@ -58,13 +52,6 @@ type AdapterFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord>
 type SignerFactory<TParsed extends ProviderConfigRecord> = (
   context: AdapterFactoryContext<TParsed>
 ) => Promise<WalletSignerFactory>;
-
-export interface PrivyCredentialAdapterInput {
-  appId: string;
-  appSecret: string;
-  walletId: string;
-  requestDelayMs?: number;
-}
 
 const providerAdapterFactories = {
   coinbase_cdp: async ({ env, parsed }) => {
@@ -151,8 +138,13 @@ const walletSignerFactories = {
       );
     }
     const apiSecretPem = await cipher.decrypt(orgId, parsed.apiSecretEncrypted);
-    // A Managed wallet's proposals are waited on without a record.
-    return fireblocksSigner("managed", { apiKey: parsed.apiKey, apiSecretPem }, 0, null);
+    return walletSignerFactory({
+      credential: { provider: "fireblocks", apiKey: parsed.apiKey, apiSecretPem },
+      custodyMode: "managed",
+      requestDelayMs: 0,
+      // A Managed wallet's proposals are waited on without a record.
+      tracking: null,
+    });
   },
   local: async ({ orgId, parsed, cipher }) => {
     if (!parsed.encryptedPrivateKey) {
@@ -162,16 +154,12 @@ const walletSignerFactories = {
       );
     }
     const privateKeyBase58 = await cipher.decrypt(orgId, parsed.encryptedPrivateKey);
-    const sender = await createCustodySender({ provider: "local", privateKeyBase58 });
-    return async (input) =>
-      walletSigner({
-        provider: "local",
-        custodyMode: "managed",
-        sender,
-        requestDelayMs: 0,
-        tracking: null,
-        ...input,
-      });
+    return walletSignerFactory({
+      credential: { provider: "local", privateKeyBase58 },
+      custodyMode: "managed",
+      requestDelayMs: 0,
+      tracking: null,
+    });
   },
   privy: async ({ env, parsed }) => {
     const appId = env.PRIVY_APP_ID ?? parsed.privyAppId;
@@ -182,7 +170,12 @@ const walletSignerFactories = {
         "PROVIDER_NOT_CONFIGURED"
       );
     }
-    return privySigner("managed", { appId, appSecret }, parsed.requestDelayMs ?? 0);
+    return walletSignerFactory({
+      credential: { provider: "privy", appId, appSecret },
+      custodyMode: "managed",
+      requestDelayMs: parsed.requestDelayMs ?? 0,
+      tracking: null,
+    });
   },
 } satisfies {
   [K in DefinedCustodyProvider]: SignerFactory<Extract<ProviderConfigRecord, { provider: K }>>;
@@ -241,41 +234,6 @@ export async function createSignerFromEncryptedConfig(
     ),
     parsed.provider
   );
-}
-
-async function privySigner(
-  custodyMode: CustodyMode,
-  credential: { appId: string; appSecret: string },
-  requestDelayMs: number
-): Promise<WalletSignerFactory> {
-  const sender = await createCustodySender({ provider: "privy", ...credential });
-  return async (input) =>
-    walletSigner({
-      provider: "privy",
-      custodyMode,
-      sender,
-      requestDelayMs,
-      tracking: null,
-      ...input,
-    });
-}
-
-async function fireblocksSigner(
-  custodyMode: CustodyMode,
-  credential: { apiKey: string; apiSecretPem: string },
-  requestDelayMs: number,
-  tracking: ProposalTracking | null
-): Promise<WalletSignerFactory> {
-  const sender = await createCustodySender({ provider: "fireblocks", ...credential });
-  return async (input) =>
-    walletSigner({
-      provider: "fireblocks",
-      custodyMode,
-      sender,
-      requestDelayMs,
-      tracking,
-      ...input,
-    });
 }
 
 // Adapters cache one signer per wallet and kit rejects two signer objects for
@@ -380,91 +338,4 @@ function defineTimedCall<TArgs extends unknown[], TResult>(
     }
   };
   Object.defineProperty(target, operation, { value: timed });
-}
-
-/**
- * Builds what signs for a BYOK Privy Connection's stored credential. The one function every BYOK
- * Privy signing path passes through, so it refuses the (privy, byok) pair when the release
- * channel leaves it out, before reading the input.
- *
- * @param env - Process environment naming the release channel.
- * @param input - The connection's decrypted Privy credential and request delay.
- * @returns What makes the Connection's signer for one wallet.
- * @throws 403 when the (privy, byok) pair is outside the release channel.
- */
-export async function createPrivySignerFromCredential(
-  env: Env,
-  input: PrivyCredentialAdapterInput
-): Promise<WalletSignerFactory> {
-  assertCustodyProviderAvailable(env, "privy", "byok");
-  if (!input.appId || !input.appSecret || !input.walletId) {
-    throw new SigningError("Privy credential or wallet is unavailable", "PROVIDER_NOT_CONFIGURED");
-  }
-  return privySigner(
-    "byok",
-    { appId: input.appId, appSecret: input.appSecret },
-    input.requestDelayMs ?? 0
-  );
-}
-
-/**
- * Builds what signs, inside a request, for a BYOK Fireblocks Connection's stored credential. It
- * refuses the (fireblocks, byok) pair when the release channel leaves it out, before reading the
- * input.
- */
-export async function createFireblocksSignerFromCredential(
-  env: Env,
-  input: {
-    apiKey: string;
-    apiSecretPem: string;
-    walletId: string;
-    requestDelayMs?: number;
-    tracking: ProposalTracking;
-  }
-): Promise<WalletSignerFactory> {
-  assertCustodyProviderAvailable(env, "fireblocks", "byok");
-  if (!input.apiKey || !input.apiSecretPem || !input.walletId) {
-    throw new SigningError(
-      "Fireblocks credential or wallet is unavailable",
-      "PROVIDER_NOT_CONFIGURED"
-    );
-  }
-  return fireblocksSigner(
-    "byok",
-    { apiKey: input.apiKey, apiSecretPem: input.apiSecretPem },
-    input.requestDelayMs ?? 0,
-    input.tracking
-  );
-}
-
-/**
- * The Custody Proposal handlers of a BYOK Fireblocks Connection's credential, for the admitted
- * proposer that keeps a proposal across requests. `admit` runs before every create.
- */
-export async function createFireblocksProposalsFromCredential(
-  credential: { apiKey: string; apiSecretPem: string },
-  admit: () => Promise<void>
-): Promise<CustodyProposals> {
-  return custodyProposals({
-    provider: "fireblocks",
-    custodyMode: "byok",
-    sender: await createCustodySender({ provider: "fireblocks", ...credential }),
-    admit,
-  });
-}
-
-/**
- * The transfer handlers of a BYOK Fireblocks Connection's credential, for the admitted proposer
- * and its recovery. `admit` runs before every create.
- */
-export async function createFireblocksTransfersFromCredential(
-  credential: { apiKey: string; apiSecretPem: string },
-  admit: () => Promise<void>
-): Promise<CustodyTransfers> {
-  return custodyTransfers({
-    provider: "fireblocks",
-    custodyMode: "byok",
-    sender: await createCustodySender({ provider: "fireblocks", ...credential }),
-    admit,
-  });
 }

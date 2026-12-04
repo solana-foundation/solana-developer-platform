@@ -1,11 +1,11 @@
 import type { ProposalStatus } from "@sdp/custody/provider";
 import {
+  connectionProposals,
   neverCreates,
   type ProposalAccess,
   proposalWallet,
   refuseMismatchedAnswer,
 } from "./admitted-transfer-proposer";
-import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 
 /**
  * Recovery for a recorded signing proposal: it reads the proposal's id and status and can ask
@@ -29,16 +29,12 @@ export interface SigningProposalObserver {
 export function signingProposalObserver(
   loadAccess: () => Promise<ProposalAccess>
 ): SigningProposalObserver {
-  const proposalsOf = (access: ProposalAccess) =>
-    createFireblocksProposalsFromCredential(
-      { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
-      neverCreates
-    );
+  const proposalsFor = (access: ProposalAccess) => connectionProposals(access, neverCreates);
   return {
     async status(externalId) {
       const access = await loadAccess();
       return refuseMismatchedAnswer(
-        (await proposalsOf(access)).status(
+        (await proposalsFor(access)).status(
           { by: "external_id", id: externalId },
           proposalWallet(access)
         ),
@@ -48,7 +44,7 @@ export function signingProposalObserver(
     },
     prepare: loadAccess,
     async cancel(providerId, access) {
-      return (await proposalsOf(access)).cancel(providerId);
+      return (await proposalsFor(access)).cancel(providerId);
     },
   };
 }
