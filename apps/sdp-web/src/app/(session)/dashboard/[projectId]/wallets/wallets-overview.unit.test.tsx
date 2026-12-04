@@ -80,7 +80,7 @@ function renderOverview(
   return render(
     <WalletsOverview
       canManageCustody={role === "admin"}
-      configsError={null}
+      providersError={null}
       wallets={[SETTLEMENT, OFF_RAMP]}
       walletsError={null}
       {...overrides}
