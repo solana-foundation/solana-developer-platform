@@ -61,6 +61,11 @@ correct itself, so a date a first-time visitor reads (the public pay page's
 expiry) renders in a client component. `suppressHydrationWarning` is no fix:
 React keeps the server's text and never corrects it.
 
+An age or a deadline a viewer reads ("4 min ago", a lapsed term) computes from
+`useNow` (`src/lib`), never from `Date.now()` in render: it is null on the
+server and in the hydrating render, so the two agree, and it ticks while
+mounted, one shared timer per cadence.
+
 A catalog value is a plain `{name}` template: `translate` renders no ICU, and
 `src/i18n/messages.unit.test.ts` rejects `plural` or `select` in any catalog. A
 count takes a singular key beside its plural one (`entriesOne` beside
