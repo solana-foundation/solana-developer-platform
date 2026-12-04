@@ -84,6 +84,11 @@ const AWAITS_CUSTODY_WORK = `(
         AND op.signed_transaction IS NULL AND op.submission_started_at IS NULL))
 )`;
 
+// Time since the soft delete. An organization deleted before deleted_at was
+// recorded falls back to its last update, which the deletion set.
+const WAITING_MS = `floor(extract(epoch FROM
+  clock_timestamp() - COALESCE(o.deleted_at, o.updated_at)::timestamptz) * 1000)`;
+
 export interface DeletedOrganizationProposal {
   id: string;
   project_id: string;
@@ -100,7 +105,7 @@ export interface RetiredOrganizationSecrets {
 
 export type OrganizationSecretRetirement =
   | { outcome: "retired"; retired: RetiredOrganizationSecrets }
-  /** `waitingMs` counts from the soft delete (the organization's last update). */
+  /** `waitingMs` counts from the soft delete. */
   | { outcome: "awaiting_custody_work"; waitingMs: number }
   | { outcome: "not_deleted" };
 
@@ -154,19 +159,48 @@ export class DeletedOrganizationSecretsStore {
    */
   retire(organizationId: string): Promise<OrganizationSecretRetirement> {
     return this.db.transaction(async (tx) => {
-      const org = await tx.queryOne<{ awaits: boolean; waiting_ms: string }>(
-        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits,
-           floor(extract(epoch FROM clock_timestamp() - o.updated_at::timestamptz) * 1000)::text
-             AS waiting_ms
-         FROM organizations o
-         WHERE o.id = ? AND o.status = 'deleted' FOR UPDATE`,
+      const org = await tx.queryOne<{ id: string }>(
+        "SELECT id FROM organizations WHERE id = ? AND status = 'deleted' FOR UPDATE",
         [organizationId]
       );
       if (!org) return { outcome: "not_deleted" };
-      if (org.awaits)
-        return { outcome: "awaiting_custody_work", waitingMs: Number(org.waiting_ms) };
+      // Proposal inserts and Rings operations share-lock the Connection they pin,
+      // so holding every Connection makes the wait check below final: no new
+      // work can start on a Connection between the check and its deactivation.
+      await tx.queryMany(
+        `SELECT id FROM custody_connections WHERE organization_id = ?
+         ORDER BY project_id, id FOR UPDATE`,
+        [organizationId]
+      );
+      await tx.queryMany(
+        `SELECT id FROM helius_rings_connections WHERE organization_id = ?
+         ORDER BY project_id, id FOR UPDATE`,
+        [organizationId]
+      );
+      const state = await tx.queryOne<{ awaits: boolean; waiting_ms: string }>(
+        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits, ${WAITING_MS} AS waiting_ms
+         FROM organizations o WHERE o.id = ?`,
+        [organizationId]
+      );
+      if (!state) throw new Error("Deleted organization disappeared while locked");
+      if (state.awaits)
+        return { outcome: "awaiting_custody_work", waitingMs: Number(state.waiting_ms) };
       return { outcome: "retired", retired: await retireWithin(tx, organizationId) };
     });
+  }
+
+  /**
+   * Every deleted organization still waiting on custody work, however many
+   * the sweep's batch reaches: how many, and the longest wait.
+   */
+  async waitingSummary(): Promise<{ waiting: number; oldestWaitingMs: number }> {
+    const row = await this.db.queryOne<{ waiting: number; oldest_waiting_ms: string | null }>(
+      `SELECT count(*)::int AS waiting, max(${WAITING_MS})::text AS oldest_waiting_ms
+       FROM organizations o
+       WHERE o.status = 'deleted' AND ${HOLDS_SECRETS} AND ${AWAITS_CUSTODY_WORK}`
+    );
+    if (!row) throw new Error("Missing deleted organization wait summary");
+    return { waiting: row.waiting, oldestWaitingMs: Number(row.oldest_waiting_ms ?? 0) };
   }
 }
 

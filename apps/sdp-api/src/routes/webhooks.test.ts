@@ -11,6 +11,7 @@ import {
   lockClerkUser,
   pseudonymizeDeletedPerson,
 } from "@/services/organization-membership.service";
+import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { readAuditActions } from "@/test/helpers/audit-logs";
 import { stubClerkBackend } from "@/test/helpers/clerk-backend";
@@ -1077,32 +1078,11 @@ describe("Clerk webhooks", () => {
       { user_id: KNOWN_ADMIN.userId, role: "admin", status: "removed" },
     ]);
   });
-  it("retires the organization's stored secrets when Clerk deletes it", async () => {
+  it("acknowledges a deletion whose secret retirement fails, leaving it to the sweep", async () => {
     await seedKnownOrganization();
-    const db = getDb(env);
-    const projectId = "prj_webhook_known_secrets";
-    await seedDefaultProjects(db, {
-      organizationId: KNOWN_ORGANIZATION.id,
-      createdBy: KNOWN_ADMIN.userId,
-      members: [],
-      ids: { sandbox: projectId, production: `${projectId}_production` },
-    });
-    await db.execute(
-      `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, secret_version_ref, status, created_by
-       ) VALUES ('pcred_webhook_fb', ?, ?, 'fireblocks', 'Fireblocks', 'project', 'stored',
-         'gcp_secret_manager', 'projects/p/secrets/fb', 'projects/p/secrets/fb/versions/1',
-         'active', ?)`,
-      [KNOWN_ORGANIZATION.id, projectId, KNOWN_ADMIN.userId]
-    );
-    await db.execute(
-      `INSERT INTO fireblocks_csr_requests
-         (id, organization_id, project_id, idempotency_key, csr_pem, encrypted_private_key,
-          created_by, expires_at)
-       VALUES ('csr_webhook', ?, ?, 'csr-key', 'pem', 'v2.key', ?, '2999-01-01T00:00:00.000Z')`,
-      [KNOWN_ORGANIZATION.id, projectId, KNOWN_ADMIN.userId]
-    );
+    const retire = vi
+      .spyOn(DeletedOrganizationSecretsStore.prototype, "retire")
+      .mockRejectedValue(new Error("retirement unavailable"));
 
     const response = await simulateClerkWebhook({
       type: "organization.deleted",
@@ -1110,17 +1090,13 @@ describe("Clerk webhooks", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(retire).toHaveBeenCalledWith(KNOWN_ORGANIZATION.id);
     expect(
-      await db.queryOne(
-        `SELECT status, secret_retention_expires_at IS NOT NULL AS due
-         FROM provider_credentials WHERE id = 'pcred_webhook_fb'`
+      await getDb(env).queryOne(
+        "SELECT status, deleted_at IS NOT NULL AS recorded FROM organizations WHERE id = ?",
+        [KNOWN_ORGANIZATION.id]
       )
-    ).toEqual({ status: "deactivated", due: true });
-    expect(
-      await db.queryOne(
-        "SELECT encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_webhook'"
-      )
-    ).toEqual({ encrypted_private_key: null });
+    ).toEqual({ status: "deleted", recorded: true });
   });
 });
 

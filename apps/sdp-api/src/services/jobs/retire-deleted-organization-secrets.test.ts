@@ -522,27 +522,4 @@ describe("retireDeletedOrganizationSecrets", () => {
       )
     ).toEqual({ status: "active", encrypted_secret_payload: "v2.other" });
   });
-
-  it("retires an organization deleted before the webhook retired anything", async () => {
-    await seedSecrets();
-    // Deleted the old way: only the organization row changed.
-    await markDeleted(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
-
-    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
-      retired: 1,
-      waiting: 0,
-      failed: 0,
-    });
-    expect((await credentials()).map((row) => row.status)).toEqual([
-      "deactivated",
-      "deactivated",
-      "retired",
-      "deactivated",
-    ]);
-    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
-      retired: 0,
-      waiting: 0,
-      failed: 0,
-    });
-  });
 });

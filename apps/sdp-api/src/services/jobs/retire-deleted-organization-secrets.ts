@@ -26,10 +26,6 @@ const WAIT_WARNING_MS = 24 * 60 * 60 * 1000;
 /**
  * Stop the organization's in-flight custody work, then retire its secrets once
  * nothing needs them to cancel at the provider. Idempotent.
- *
- * @param env - The deployment's environment.
- * @param organizationId - A deleted organization.
- * @returns What moved, or why nothing did.
  */
 export async function retireOrganizationSecrets(
   env: Env,
@@ -56,12 +52,10 @@ export async function retireOrganizationSecrets(
       );
       break;
     case "awaiting_custody_work": {
-      // A wait past a day means a proposal or operation is not reaching a
-      // terminal result; the warning is what alerting keys on.
-      const log = { organizationId, waitingMs: retirement.waitingMs };
-      if (retirement.waitingMs > WAIT_WARNING_MS)
-        getLogger().warn(log, "deleted_organization_secrets_awaiting_custody_work");
-      else getLogger().info(log, "deleted_organization_secrets_awaiting_custody_work");
+      getLogger().info(
+        { organizationId, waitingMs: retirement.waitingMs },
+        "deleted_organization_secrets_awaiting_custody_work"
+      );
       break;
     }
     case "not_deleted":
@@ -85,9 +79,8 @@ export async function retireDeletedOrganizationSecrets(
   env: Env
 ): Promise<RetireDeletedOrganizationSecretsResult> {
   const result: RetireDeletedOrganizationSecretsResult = { retired: 0, waiting: 0, failed: 0 };
-  const organizationIds = await new DeletedOrganizationSecretsStore(getDb(env)).listHolding(
-    SWEEP_LIMIT
-  );
+  const store = new DeletedOrganizationSecretsStore(getDb(env));
+  const organizationIds = await store.listHolding(SWEEP_LIMIT);
   for (const organizationId of organizationIds) {
     try {
       const retirement = await retireOrganizationSecrets(env, organizationId);
@@ -112,6 +105,16 @@ export async function retireDeletedOrganizationSecrets(
         "deleted_organization_secret_retirement_failed"
       );
     }
+  }
+  // Counted over every waiting organization, not just this batch, so a wait
+  // past a day warns however many organizations are queued. A proposal or
+  // operation that never reaches a terminal result is what alerting keys on.
+  const { waiting, oldestWaitingMs } = await store.waitingSummary();
+  if (waiting > 0) {
+    const log = { waiting, oldestWaitingMs };
+    if (oldestWaitingMs > WAIT_WARNING_MS)
+      getLogger().warn(log, "deleted_organization_secrets_wait_summary");
+    else getLogger().info(log, "deleted_organization_secrets_wait_summary");
   }
   return result;
 }

@@ -14,6 +14,7 @@ import { AppError, badRequest, notFound } from "@/lib/errors";
 import { productionProjectsAllowed } from "@/lib/production-entitlement";
 import { success } from "@/lib/response";
 import { getLogger } from "@/runtime/logger";
+import { describeError } from "@/runtime/money-path-events";
 import { type AuditLogEntry, AuditService } from "@/services/audit.service";
 import {
   findClerkOrganizationId,
@@ -166,7 +167,8 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
     db
       .prepare(
         `UPDATE organizations
-         SET status = 'deleted', updated_at = datetime('now')
+         SET status = 'deleted', deleted_at = COALESCE(deleted_at, sdp_iso_now()),
+             updated_at = datetime('now')
          WHERE id = ?`
       )
       .bind(mapping.organization_id),
@@ -201,7 +203,7 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
       {
         requestId: c.get("requestId"),
         organizationId: mapping.organization_id,
-        errorName: error instanceof Error ? error.name : "UnknownError",
+        ...describeError(error),
       },
       "webhooks: deleted organization secret retirement deferred to the sweep"
     );
