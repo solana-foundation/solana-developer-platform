@@ -1103,6 +1103,7 @@ export async function journalAutomatedCollectionFailure(input: {
       signature: null,
       error: recurringPaymentErrorMessage(input.error),
       errorCode: collectionErrorCode(input.error),
+      failedCustodyWalletId: recurringPayment.source_custody_wallet_id,
       metadata: retryCollectionMetadata({
         metadata: initialCollectionMetadata({
           recurringPaymentId: recurringPayment.id,
@@ -1157,6 +1158,8 @@ async function settleCollectionAttempt(
     error: string | null;
     /** The failure's error code, which the custody policy admin alert reads; null otherwise. */
     errorCode: string | null;
+    /** The custody wallet asked to sign, which the same alert names; null when unknown. */
+    failedCustodyWalletId: string | null;
     metadata: PaymentSubscriptionCollectionAttemptMetadata;
     updatedAt: string;
   }
@@ -1177,6 +1180,7 @@ async function settleCollectionAttempt(
               signature = CASE WHEN ?::boolean THEN ? ELSE attempt.signature END,
               error = ?,
               error_code = ?,
+              failed_custody_wallet_id = ?,
               metadata = ?::jsonb,
               updated_at = ?
          FROM prior
@@ -1195,6 +1199,7 @@ async function settleCollectionAttempt(
       input.signature,
       input.error,
       input.errorCode,
+      input.failedCustodyWalletId,
       JSON.stringify(input.metadata),
       input.updatedAt,
       [...COLLECTION_ATTEMPT_STATUSES_SETTLING_TO[input.status]]
@@ -1349,6 +1354,9 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
       signature: attemptSignature,
       error: attemptError,
       errorCode: confirmedTransferSignature ? null : collectionErrorCode(input.error),
+      failedCustodyWalletId: confirmedTransferSignature
+        ? null
+        : (input.transfer?.custody_wallet_id ?? null),
       metadata: attemptMetadata,
       updatedAt: failedAt,
     });

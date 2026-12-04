@@ -965,6 +965,14 @@ describe("admin alert emails (HOO-2299)", () => {
            VALUES ('psub_policy', ?, ?, 'pplan_policy', 'cp_policy', 'subscriber', 'active')`,
           [ORGANIZATION_ID, PRODUCTION_PROJECT]
         );
+        if (resumedAt) {
+          await db.execute(
+            `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key, label,
+               purpose, status)
+             VALUES ('cwlt_replacement', 'cconn_policy', 'vault_2', 'replacementAddress',
+               'Replacement', 'transfer', 'active')`
+          );
+        }
         await db.execute(
           `INSERT INTO payment_recurring_payments (id, organization_id, project_id,
              source_custody_wallet_id, source_wallet_id, source_address, counterparty_id,
@@ -975,7 +983,7 @@ describe("admin alert emails (HOO-2299)", () => {
           [
             ORGANIZATION_ID,
             PRODUCTION_PROJECT,
-            WALLET,
+            resumedAt ? "cwlt_replacement" : WALLET,
             refusedAt,
             resumedAt ? "active" : "paused",
             resumedAt ? null : "custody_policy_refused",
@@ -985,13 +993,13 @@ describe("admin alert emails (HOO-2299)", () => {
         );
         await db.execute(
           `INSERT INTO payment_subscription_collection_attempts (id, organization_id, project_id,
-             subscription_id, token, amount, due_at, status, error, error_code, metadata,
-             created_at, updated_at)
+             subscription_id, token, amount, due_at, status, error, error_code,
+             failed_custody_wallet_id, metadata, created_at, updated_at)
            VALUES ('psca_policy', ?, ?, 'psub_policy', 'USDC', '1000000', ?, 'failed',
-             'Fireblocks blocked signing due to a wallet policy.', 'CUSTODY_POLICY_REFUSED',
+             'Fireblocks blocked signing due to a wallet policy.', 'CUSTODY_POLICY_REFUSED', ?,
              '{"source":"automated","recurringPaymentId":"prp_policy","initiatedByKeyId":null}'::jsonb,
              ?, ?)`,
-          [ORGANIZATION_ID, PRODUCTION_PROJECT, refusedAt, refusedAt, refusedAt]
+          [ORGANIZATION_ID, PRODUCTION_PROJECT, refusedAt, WALLET, refusedAt, refusedAt]
         );
       });
     }
@@ -1074,13 +1082,16 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(email?.body).toContain("resume the recurring payment");
     });
 
-    it("still emails when the recurring payment is resumed before the window is read", async () => {
+    it("names the refused wallet even after a resume moves the schedule to another", async () => {
       await seedPolicyWallet();
+      // Resumed onto a replacement wallet before the window is read.
       await refuseCollection(inWindow, new Date(windowStart + 20_000).toISOString());
       await runWorker(afterWindow);
       const emails = sentEmails();
       expect(emails).toHaveLength(2);
       expect(emails[0]?.subject).toBe("Fireblocks policy blocked a recurring payment in Acme Pay");
+      expect(emails[0]?.body).toContain("Wallet: Treasury");
+      expect(emails[0]?.body).toContain(`/wallets/${WALLET}`);
     });
 
     it("emails for an Earn operation the policy refused", async () => {

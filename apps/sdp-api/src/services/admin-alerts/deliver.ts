@@ -146,7 +146,7 @@ type DeliveryOutcome = "sent" | "failed" | "suppressed" | "held";
 const UNKNOWN_KIND_HOLD_MS = RETRY_MAX_MS;
 
 function isKnownKind(kind: string): kind is AdminAlertKind {
-  return (ADMIN_ALERT_KINDS as readonly string[]).includes(kind);
+  return ADMIN_ALERT_KINDS.some((candidate) => candidate === kind);
 }
 
 async function deliverOne(

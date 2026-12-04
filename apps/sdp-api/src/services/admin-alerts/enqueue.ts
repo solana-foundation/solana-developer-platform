@@ -592,7 +592,8 @@ interface PolicyRefusalRow {
 /**
  * The window's custody policy refusals, one row per wallet, flow and UTC day, dated by the first.
  * A row is dated by its last update, which the refusal wrote. A recurring payment's refusal is
- * read from its failed collection attempt, never from the pause, which a resume clears. A
+ * read from its failed collection attempt, with the wallet that attempt was refused for: never
+ * from the pause, which a resume clears, or the schedule's wallet, which an edit changes. A
  * collection's own transfer counts as that recurring payment, not as a direct payment.
  */
 async function policyRefusals(
@@ -614,15 +615,12 @@ async function policyRefusals(
             AND NOT EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca
                              WHERE psca.transfer_id = pt.id)
          UNION ALL
-         SELECT psca.organization_id, psca.project_id, rp.source_custody_wallet_id,
+         SELECT psca.organization_id, psca.project_id, psca.failed_custody_wallet_id,
                 'recurring_payment', psca.updated_at
            FROM payment_subscription_collection_attempts psca
-           JOIN payment_recurring_payments rp
-             ON rp.id = psca.metadata ->> 'recurringPaymentId'
-            AND rp.organization_id = psca.organization_id AND rp.project_id = psca.project_id
           WHERE psca.status = 'failed' AND psca.error_code = 'CUSTODY_POLICY_REFUSED'
             AND psca.updated_at >= ? AND psca.updated_at < ?
-            AND rp.source_custody_wallet_id IS NOT NULL
+            AND psca.failed_custody_wallet_id IS NOT NULL
          UNION ALL
          SELECT o.organization_id, o.project_id, o.source ->> 'walletId', 'earn', o.updated_at
            FROM operations o
