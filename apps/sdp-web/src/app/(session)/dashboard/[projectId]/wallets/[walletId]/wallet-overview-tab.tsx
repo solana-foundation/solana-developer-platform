@@ -343,6 +343,7 @@ function TokensBlock({
               type="button"
               variant="outline"
               size="sm"
+              data-test-funds-trigger={wallet.walletId}
               onClick={() => setTestFundsOpen(true)}
             >
               {t("DashboardCustody.testFunds.open")}

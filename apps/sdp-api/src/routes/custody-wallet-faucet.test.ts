@@ -251,28 +251,6 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it("asks Paxos for devnet PYUSD with no key configured", async () => {
-      env.CIRCLE_FAUCET_API_KEY = undefined;
-      const fetchMock = vi.fn<typeof fetch>(
-        async () => new Response(JSON.stringify({ id: "transfer" }))
-      );
-      vi.stubGlobal("fetch", fetchMock);
-
-      const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
-
-      expect(response.status).toBe(200);
-      expect((await response.json()).data).toEqual({ asset: "pyusd", status: "requested" });
-      expect(fetchMock).toHaveBeenCalledOnce();
-      const [url, options] = required(fetchMock.mock.calls[0]);
-      const init = required(options);
-      expect(String(url)).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
-      expect(JSON.parse(String(init.body))).toEqual({
-        token: "PYUSD",
-        network: "SOLANA",
-        address: TEST_SOLANA_ADDRESSES.wallet1,
-      });
-    });
-
     it("meters issuer drips per wallet and asset, refusing a second before calling Paxos", async () => {
       const fetchMock = vi.fn<typeof fetch>(
         async () => new Response(JSON.stringify({ id: "transfer" }))

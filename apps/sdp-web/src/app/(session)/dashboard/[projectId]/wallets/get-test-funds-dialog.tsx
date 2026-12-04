@@ -7,13 +7,14 @@ import { Button } from "@sdp/ui/button";
 import { Modal } from "@sdp/ui/modal";
 import { ArrowUpRight } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useSWRConfig } from "swr";
 import { requestDevnetFaucetAction } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { BALANCE_WATCH_DELAYS_MS } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-balance-watch";
 import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { useTranslations } from "@/i18n/provider";
+import { useModalFocus } from "@/lib/use-modal-focus";
 
 /**
  * The dialog's own view of one row, not a status the API returns. `received`: SOL confirmed;
@@ -159,9 +160,9 @@ export function GetTestFundsDialog({
       closeDisabled={isPending}
       size="md"
     >
-      <div className="flex flex-col gap-5 p-6">
+      <FocusScope walletId={walletId}>
         <div className="flex flex-col gap-1.5">
-          <h2 className="font-medium text-lg text-primary">
+          <h2 data-test-funds-heading tabIndex={-1} className="font-medium text-lg text-primary">
             {t("DashboardCustody.testFunds.title")}
           </h2>
           <p className="text-secondary text-sm">{t("DashboardCustody.testFunds.description")}</p>
@@ -208,8 +209,26 @@ export function GetTestFundsDialog({
             {t("DashboardCustody.testFunds.done")}
           </Button>
         </div>
-      </div>
+      </FocusScope>
     </Modal>
+  );
+}
+
+/**
+ * Mounted only while the modal shows: moves focus to the heading, keeps Tab inside the dialog,
+ * and hands focus back to the trigger on close.
+ */
+function FocusScope({ walletId, children }: { walletId: string; children: ReactNode }) {
+  const focusRef = useModalFocus({
+    focusKey: walletId,
+    initialFocusSelector: "[data-test-funds-heading]",
+    fallbackAttribute: "data-test-funds-trigger",
+    fallbackValue: walletId,
+  });
+  return (
+    <div ref={focusRef} className="flex flex-col gap-5 p-6">
+      {children}
+    </div>
   );
 }
 

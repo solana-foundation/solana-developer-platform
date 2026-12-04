@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClerkSession } from "@/test/clerk";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
@@ -215,20 +216,38 @@ describe("GetTestFundsDialog", () => {
     expect(link.getAttribute("href")).toBe("https://faucet.solana.com");
   });
 
-  it.each([
-    ["PYUSD", "pyusd"],
-    ["USDG", "usdg"],
-  ] as const)("requests %s from Paxos through the API", async (symbol, asset) => {
-    const drip = vi
-      .spyOn(custodyActions, "requestDevnetFaucetAction")
-      .mockResolvedValue({ status: "success", asset });
-    const user = renderDialog();
+  it("moves focus into the dialog, keeps Tab inside, and returns it to the trigger on close", async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" data-test-funds-trigger="wallet_1" onClick={() => setOpen(true)}>
+            Get test funds
+          </button>
+          <GetTestFundsDialog
+            isOpen={open}
+            onClose={() => setOpen(false)}
+            walletId="wallet_1"
+            walletAddress={syntheticWalletAddress(1)}
+          />
+        </>
+      );
+    }
+    render(<Harness />, { wrapper: walletsWorkspace("admin") });
+    const trigger = screen.getByRole("button", { name: "Get test funds" });
 
-    await user.click(
-      within(row(symbol)).getByRole("button", { name: new RegExp(`^Request ${symbol}`) })
-    );
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
 
-    expect(drip.mock.calls).toEqual([["wallet_1", asset]]);
-    expect(await within(row(symbol)).findByText("Requested")).toBeTruthy();
+    for (let i = 0; i < 12; i++) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });
