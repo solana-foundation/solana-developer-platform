@@ -16,7 +16,7 @@ import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import type { AppContext } from "@/routes/payments/context";
 import {
   getSplTokenAccountAddresses,
-  isOwnersAssociatedTokenAccount,
+  isAssociatedTokenAccount,
 } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 
@@ -63,6 +63,8 @@ interface RpcTokenBalanceRecord {
   accountIndex?: number;
   mint?: string;
   owner?: string;
+  /** The token program that owns the balance's account. */
+  programId?: string;
   uiTokenAmount?: RpcTokenBalanceAmount;
 }
 
@@ -800,6 +802,8 @@ interface TokenAccountMetadata {
   decimals: number | null;
   mint: string | null;
   owner: string | null;
+  /** The token program the balances name for the account. */
+  programId: string | null;
 }
 
 interface TransactionTokenAccounts {
@@ -811,9 +815,11 @@ interface TransactionTokenAccounts {
 
 /**
  * Each token account's owner, mint and decimals from a transaction's token balances, and which of
- * them are their owner's associated token account. The ATA check uses the same owner and mint the
- * rows are built from, so a legacy account that changes owners mid-transaction is judged against
- * the owner it is attributed to. Derives addresses; reads nothing.
+ * them are their owner's associated token account. Each account is derived once, under the token
+ * program its balance names; an account whose balances name none is not treated as one. The check
+ * uses the same owner and mint the rows are built from, so a legacy account that changes owners
+ * mid-transaction is judged against the owner it is attributed to. Derives addresses; reads
+ * nothing.
  */
 async function readTransactionTokenAccounts(
   parsedTransaction: ParsedTransactionResponse["result"]
@@ -839,6 +845,7 @@ async function readTransactionTokenAccounts(
     const current = tokenAccountMetadata.get(accountAddress) ?? {
       owner: null,
       mint: null,
+      programId: null,
       decimals: null,
     };
 
@@ -846,6 +853,10 @@ async function readTransactionTokenAccounts(
       owner:
         typeof balance.owner === "string" && balance.owner.trim() ? balance.owner : current.owner,
       mint: typeof balance.mint === "string" && balance.mint.trim() ? balance.mint : current.mint,
+      programId:
+        typeof balance.programId === "string" && balance.programId.trim()
+          ? balance.programId
+          : current.programId,
       decimals:
         typeof balance.uiTokenAmount?.decimals === "number" &&
         Number.isFinite(balance.uiTokenAmount.decimals) &&
@@ -856,8 +867,13 @@ async function readTransactionTokenAccounts(
   }
 
   const associated = await Promise.all(
-    [...tokenAccountMetadata].map(async ([account, { owner, mint }]) =>
-      owner && mint && (await isOwnersAssociatedTokenAccount(account, owner, mint)) ? account : null
+    [...tokenAccountMetadata].map(async ([account, { owner, mint, programId }]) =>
+      owner &&
+      mint &&
+      programId &&
+      (await isAssociatedTokenAccount(account, owner, mint, programId))
+        ? account
+        : null
     )
   );
   return {

@@ -1,7 +1,6 @@
 import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
-import type * as solanaRpc from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
   isCollectableRecurringPaymentStatus,
@@ -357,8 +356,9 @@ async function seedIssuedTokenMint(params: {
 }
 
 /** An active schedule on a token issued in the project, and a way to pause that token. */
-async function activateOnIssuedToken() {
+async function activateOnIssuedToken(execution: ReturnType<typeof installRecurringExecutionHooks>) {
   const issuedMint = (await generateKeyPairSigner()).address;
+  await execution.holdSource(issuedMint);
   const issuedTokenId = await seedIssuedTokenMint({
     projectId: TEST_PROJECT.id,
     mintAddress: issuedMint,
@@ -1237,7 +1237,7 @@ describe("Payments routes — recurring", () => {
   });
 
   it("refuses a fresh update that keeps its issued token after the token pauses, sending nothing", async () => {
-    const { activated, pauseToken } = await activateOnIssuedToken();
+    const { activated, pauseToken } = await activateOnIssuedToken(recurringExecution);
     await pauseToken();
     const sendsBefore = sendTransactionMock.mock.calls.length;
 
@@ -2928,14 +2928,7 @@ describe("Payments routes — recurring", () => {
       tokenProgram: address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),
       mint: address(DEVNET_USDC_MINT),
     });
-    getAccountInfoMock.mockImplementation(async (_rpc, accountAddress) =>
-      accountAddress === expectedSourceAta
-        ? null
-        : ({
-            lamports: 4200000000n,
-            owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-          } as Awaited<ReturnType<typeof solanaRpc.getAccountInfo>>)
-    );
+    await recurringExecution.dropSource(address(DEVNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
 
     const activateRes = await app.request(
       `/v1/payments/recurring-payments/${recurringPaymentId}/activate`,
@@ -3269,6 +3262,7 @@ describe("Payments routes — recurring", () => {
 
   it("cancels an active recurring payment whose issued token was paused after activation", async () => {
     const issuedMint = (await generateKeyPairSigner()).address;
+    await recurringExecution.holdSource(issuedMint);
     const issuedTokenId = await seedIssuedTokenMint({
       projectId: TEST_PROJECT.id,
       mintAddress: issuedMint,
@@ -7233,7 +7227,7 @@ describe("Payments routes — recurring", () => {
       .prepare("UPDATE payment_recurring_payments SET updated_at = ? WHERE id = ?")
       .bind(new Date(Date.now() - 16 * 60 * 1000).toISOString(), created.id)
       .run();
-    getAccountInfoMock.mockRejectedValueOnce(new Error("RPC unavailable"));
+    recurringExecution.failNextSourceRead();
 
     expect(await collectDueRecurringPaymentsIn("sandbox", new Date())).toMatchObject({
       recovered: 0,
@@ -9442,7 +9436,8 @@ describe("Payments routes — recurring", () => {
       ])(
         "refuses a claimed update before sending when its issued token pauses: %j",
         async (update) => {
-          const { activated, issuedMint, pauseToken } = await activateOnIssuedToken();
+          const { activated, issuedMint, pauseToken } =
+            await activateOnIssuedToken(recurringExecution);
           const key = crypto.randomUUID();
           const request = () =>
             app.request(
@@ -9476,7 +9471,8 @@ describe("Payments routes — recurring", () => {
       );
 
       it("settles a landed replacement plan but refuses new authorization when its token pauses", async () => {
-        const { activated, issuedMint, pauseToken } = await activateOnIssuedToken();
+        const { activated, issuedMint, pauseToken } =
+          await activateOnIssuedToken(recurringExecution);
         const key = crypto.randomUUID();
         const request = () =>
           app.request(
@@ -9506,7 +9502,8 @@ describe("Payments routes — recurring", () => {
       });
 
       it("finishes a landed update naming its issued token after the token pauses, without sending it again", async () => {
-        const { activated, issuedMint, pauseToken } = await activateOnIssuedToken();
+        const { activated, issuedMint, pauseToken } =
+          await activateOnIssuedToken(recurringExecution);
         const key = crypto.randomUUID();
         const metadataUri = "https://example.com/recurring/paused-token.json";
         const request = () =>
