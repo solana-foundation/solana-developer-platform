@@ -1,15 +1,13 @@
 import { SigningError } from "@sdp/custody/signing";
-import { type CustodyProvider, isCustodyProvider } from "@sdp/types/custody";
-import type { Address } from "@solana/kit";
+import type { CustodyProvider } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
-import { AppError, conflict, internalError } from "@/lib/errors";
+import { AppError, conflict } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import {
   assertManagedModeAdmitted,
   assertManagedProviderEnabled,
   assertManagedUseAdmitted,
-  managedSignerFactory,
 } from "@/services/custody/managed-custody";
 import type { ManagedScope } from "@/services/custody/signing/custody-runtime-target";
 import type { ProviderConfigRecord } from "@/services/custody/signing/provider-config";
@@ -136,37 +134,6 @@ export class SigningService {
       throw error;
     }
   }
-
-  async getPublicKey(orgId: string, projectId: string, walletId: string): Promise<Address> {
-    const walletRow = await getDb(this.env)
-      .prepare(
-        `SELECT w.provider, w.public_key AS wallet_public_key
-         FROM custody_wallets w
-         WHERE w.organization_id = ?
-           AND w.project_id = ?
-           AND w.custody_connection_id IS NULL
-           AND w.wallet_id = ?
-           AND w.status = 'active'
-         ORDER BY w.created_at DESC, w.id DESC
-         LIMIT 1`
-      )
-      .bind(orgId, projectId, walletId)
-      .first<{ provider: string; wallet_public_key: string }>();
-
-    if (!walletRow) {
-      throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
-    }
-
-    if (!isCustodyProvider(walletRow.provider)) {
-      throw internalError(`Custody wallet holds an unknown provider: ${walletRow.provider}`);
-    }
-    await managedSignerFactory(this.env, {
-      organizationId: orgId,
-      projectId,
-      provider: walletRow.provider,
-    });
-    return walletRow.wallet_public_key as Address;
-  }
 }
 
 export function createSigningService(env: Env, scope?: TenantScope): SigningService {
@@ -177,7 +144,7 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     return service;
   }
 
-  const tenantMethods = new Set(["createWallet", "deleteWallet", "getPublicKey"]);
+  const tenantMethods = new Set(["createWallet", "deleteWallet"]);
 
   return new Proxy(service, {
     get(target, property, receiver) {

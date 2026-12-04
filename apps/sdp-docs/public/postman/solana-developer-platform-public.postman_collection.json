@@ -166,15 +166,6 @@
           }
         },
         {
-          "name": "Get wallet public key",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/wallets/public-key",
-            "description": "Returns the persisted public key for an exact active walletId. walletId is required (400 without it); an API key with selected wallets gets 404 for a wallet it does not list. Resolution is DB-backed only."
-          }
-        },
-        {
           "name": "Check signer via simulated memo transaction",
           "request": {
             "method": "POST",

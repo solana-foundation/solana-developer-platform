@@ -120,7 +120,6 @@
   "GET /v1/wallets": "wallets.read",
   "GET /v1/wallets/:_": "wallets.read",
   "GET /v1/wallets/balances/aggregate": "wallets.read",
-  "GET /v1/wallets/public-key": "wallets.read",
   "PATCH /v1/api-keys/:_": "api_keys.manage",
   "PATCH /v1/counterparties/:_": "counterparties.manage",
   "PATCH /v1/counterparties/:_/accounts/:_": "counterparties.execute",
