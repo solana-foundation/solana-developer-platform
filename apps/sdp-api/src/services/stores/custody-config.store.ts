@@ -103,7 +103,6 @@ export class CustodyConfigStore {
         .prepare(
           `INSERT INTO custody_wallets (
              id,
-             custody_config_id,
              organization_id,
              project_id,
              provider,
@@ -117,7 +116,7 @@ export class CustodyConfigStore {
              idempotency_fingerprint,
              updated_at
            )
-           SELECT ?, NULL, project.organization_id, project.id, ?, project.environment,
+           SELECT ?, project.organization_id, project.id, ?, project.environment,
                   ?, ?, ?, ?, 'active', ?, ?, STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
              FROM projects project
             WHERE project.id = ? AND project.organization_id = ?`
