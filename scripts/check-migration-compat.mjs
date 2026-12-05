@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { splitSqlStatements } from "../apps/sdp-api/scripts/lib/run-postgres-migrations.mjs";
 
 export const MIGRATIONS_DIR = "apps/sdp-api/src/db/migrations/";
-const SQL_DIR = `${MIGRATIONS_DIR}postgres/`;
+export const SQL_DIR = `${MIGRATIONS_DIR}postgres/`;
 const REPEATABLE_DIR = `${SQL_DIR}repeatable/`;
-const BREAKING_DIRECTIVE = /^--\s*sdp:migration-compat:\s*breaking\s*$/m;
+export const BREAKING_DIRECTIVE = /^--\s*sdp:migration-compat:\s*breaking\s*$/m;
 const BLOCKING_DIRECTIVE = /^--\s*sdp:migration-locks:\s*blocking\s*$/m;
 // Test files and test-only helpers never run in the deployed image, so they cannot break a
 // traffic rollback. No production module imports either helper root.
