@@ -59,6 +59,7 @@ export function isIdempotencyKeyOutcomeUnknown(status: number, code: string | nu
 }
 
 function isAsciiDigit(character: string | undefined): boolean {
+  //@ verify
   return character !== undefined && character >= "0" && character <= "9";
 }
 
@@ -68,13 +69,28 @@ function isAsciiDigit(character: string | undefined): boolean {
  * `"1.0"`, `"01"` and `"1"` are one amount. The API's Idempotency-Key
  * fingerprints and the dashboard's browser keys both spell amounts with it, so
  * one intent gets one key on either side.
+ *
+ * Formally verified against LemmaScript (Dafny): see
+ * `docs/verification/normalize-decimal.md`. The `indexOf`/`slice` shape below
+ * (rather than `split`) is what makes the parts that the proofs reason about
+ * the parts the runtime computes; it is behavior-preserving, checked by the
+ * differential test next to the API's idempotency tests.
  */
 export function normalizeDecimalString(value: string): string {
-  const [integer = "0", fraction = ""] = value.split(".");
+  //@ verify
+  //@ pure
+  const dot = value.indexOf(".");
+  const integer = dot === -1 ? value : value.slice(0, dot);
+  const secondDot = dot === -1 ? -1 : value.indexOf(".", dot + 1);
+  const fraction =
+    dot === -1 ? "" : secondDot === -1 ? value.slice(dot + 1) : value.slice(dot + 1, secondDot);
   // Index scans, not regular expressions: linear in the input whatever it holds.
   let start = 0;
   // A leading zero goes only while a digit follows it, so "0" and "0x" keep theirs.
-  while (integer[start] === "0" && isAsciiDigit(integer[start + 1])) start += 1;
+  // `start + 1 < integer.length` guards the reads: `integer[start]` is undefined
+  // exactly then, so the loop exits where the unguarded condition would.
+  while (start + 1 < integer.length && integer[start] === "0" && isAsciiDigit(integer[start + 1]))
+    start += 1;
   let end = fraction.length;
   while (end > 0 && fraction[end - 1] === "0") end -= 1;
   const normalizedInteger = integer.slice(start) || "0";
