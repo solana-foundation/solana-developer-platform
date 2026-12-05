@@ -104,6 +104,19 @@ test("a breaking migration targeting a branch other than main fails without read
   assert.equal(report(result).state, "failure");
 });
 
+test("a breaking migration whose head lacks main's tip fails as behind without reading prod", async () => {
+  // main moved on to `after` since `breaking` branched off `mainTip`.
+  const result = await evaluate(pull(6), { head: breaking, mainTip: after }, prodNeverRead);
+  assert.deepEqual(result, {
+    state: "behind",
+    number: 6,
+    head: breaking,
+    migrations,
+    required: after,
+  });
+  assert.equal(report(result).state, "failure");
+});
+
 test("an unknown state is refused instead of reported", () => {
   assert.throws(() => report({ state: "merged", number: 5 }), /unknown guard state/);
 });
