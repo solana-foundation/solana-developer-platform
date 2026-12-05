@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { BREAKING_DIRECTIVE, SQL_DIR } from "./check-migration-compat.mjs";
@@ -125,6 +124,9 @@ export async function evaluate(pull, { head, mainTip }, serving) {
   if (pull.base.ref !== MAIN) {
     return { state: "off-main", number, head, migrations, base: pull.base.ref };
   }
+  if (!isAncestor(mainTip, head)) {
+    return { state: "behind", number, head, migrations, required: mainTip };
+  }
   const prod = await serving();
   if (prod.kind === "unreadable") {
     return { state: "error", number, head, migrations, required: mainTip, reason: prod.reason };
@@ -156,6 +158,12 @@ export function report(result) {
         description: `Breaking migration targets ${result.base}; it merges into ${MAIN} once prod serves ${MAIN}`,
         detail: `${result.migrations.join(", ")} is marked breaking and this pull request targets ${result.base}. Once it targets ${MAIN}, it merges when prod serves the ${MAIN} commit it sits on.`,
       };
+    case "behind":
+      return {
+        state: "failure",
+        description: `Rebase onto ${MAIN} (${short(result.required)}): ${result.migrations.join(", ")}`,
+        detail: `${result.migrations.join(", ")} is marked breaking, so this pull request must sit on the current ${MAIN} tip ${result.required} before it can merge. Rebase it onto ${MAIN}.`,
+      };
     case "waiting":
       return {
         state: "failure",
@@ -181,7 +189,6 @@ async function publish(result) {
   }
   const line = `#${result.number} (${result.head}): ${outcome.state} — ${outcome.detail}`;
   console.log(line);
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
   await github(`/statuses/${result.head}`, {
     method: "POST",
     body: {
@@ -199,6 +206,11 @@ async function evaluatePullRequest(number, serving, { onFetched }) {
   const fetched = fetchPullRequest(number);
   await onFetched(fetched.head);
   return evaluate(pull, fetched, serving);
+}
+
+async function hasGuardStatus(head) {
+  const combined = await github(`/commits/${head}/status`);
+  return combined.statuses.some((status) => status.context === STATUS_CONTEXT);
 }
 
 const markPending = (head) =>
@@ -233,13 +245,16 @@ async function main([mode, argument]) {
     }
     case "open": {
       // Pull requests without a breaking migration keep the status their own
-      // run posted; a failure on one pull request does not stop the sweep.
+      // run posted, and get one only when they have none yet; a failure on one
+      // pull request does not stop the sweep.
       const serving = servingOnce();
       const failures = [];
       for (const number of await openPullRequestsIntoMain()) {
         try {
           const result = await evaluatePullRequest(number, serving, { onFetched: async () => {} });
-          if (result.state !== "not-applicable") await publish(result);
+          if (result.state !== "not-applicable" || !(await hasGuardStatus(result.head))) {
+            await publish(result);
+          }
         } catch (error) {
           failures.push(`#${number}: ${error.message}`);
         }
