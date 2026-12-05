@@ -79,7 +79,8 @@
       "degraded": "Lectura parcial: el indexer no pudo devolver todas las notas, así que trátalo como incompleto y no como el saldo de la Wallet.",
       "observedAt": "Observado {when}",
       "readFailed": "No se pudo leer el saldo protegido. Inténtalo de nuevo en un momento.",
-      "paused": "Esta Wallet está en pausa, por lo que su saldo no puede leerse: las claves publicadas para su propietario no son las que este despliegue deriva. Haz re-key de ella para publicar las claves derivadas y volver a hacerla usable, a costa de todo lo que contienen las claves publicadas."
+      "paused": "Esta Wallet está en pausa, por lo que su saldo no puede leerse: las claves publicadas para su propietario no son las que este despliegue deriva. Haz re-key de ella para publicar las claves derivadas y volver a hacerla usable, a costa de todo lo que contienen las claves publicadas.",
+      "readOnly": "Los saldos protegidos se leen mediante una sincronización de Wallet que el acceso de solo lectura no puede ejecutar."
     },
     "activity": {
       "title": "Actividad",

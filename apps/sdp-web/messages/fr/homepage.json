@@ -1,0 +1,318 @@
+{
+  "Homepage": {
+    "metadata": {
+      "description": "Connectez-vous à plus de 30 partenaires de custody d'entreprise, de rampes fiat et d'infrastructure grâce à une interface unifiée. Lancez-vous sur Solana en quelques jours et changez de fournisseur sans reconstruire votre stack."
+    },
+    "cta": {
+      "createAccount": "Créer un compte",
+      "signIn": "Se connecter",
+      "dashboard": "Tableau de bord",
+      "readDocs": "Lire la documentation",
+      "joinWaitlist": "Rejoindre la liste d'attente",
+      "trySandbox": "Essayer le sandbox"
+    },
+    "comingSoon": "Bientôt disponible",
+    "nav": {
+      "skip": "Aller au contenu",
+      "home": "Accueil de la Solana Developer Platform",
+      "primary": "Principal",
+      "menu": "Menu",
+      "openMenu": "Ouvrir le menu",
+      "closeMenu": "Fermer le menu",
+      "platform": {
+        "label": "Plateforme",
+        "issuance": {
+          "title": "Émission",
+          "body": "Lancez l'actif. Gardez-en le contrôle ensuite."
+        },
+        "payments": {
+          "title": "Paiements",
+          "body": "Stablecoins et fiat, une seule API."
+        },
+        "markets": {
+          "title": "Marchés",
+          "body": "Gagnez dessus. Réglez contre."
+        },
+        "partners": "Partenaires",
+        "interfaces": "Interfaces",
+        "network": "Le réseau",
+        "sandbox": "Ouvrir la sandbox"
+      },
+      "docs": {
+        "label": "Docs",
+        "docs": {
+          "title": "Docs",
+          "body": "Guides et références pour toute la surface."
+        },
+        "openapi": {
+          "title": "OpenAPI",
+          "body": "Le contrat API complet, lisible par machine."
+        },
+        "llms": {
+          "title": "llms.txt",
+          "body": "Contexte pour les assistants de codage."
+        },
+        "dashboard": "Tableau de bord"
+      }
+    },
+    "hero": {
+      "title": {
+        "lead": "L'",
+        "selected": "interface",
+        "secondLead": "vers",
+        "chosen": "la finance onchain"
+      },
+      "lede": "Connectez-vous à plus de 30 partenaires de custody d'entreprise, de rampes fiat et d'infrastructure via une interface unifiée unique. Lancez-vous sur Solana en quelques jours et changez de fournisseurs sans reconstruire votre stack.",
+      "globe": {
+        "label": "Paiements traversant le réseau",
+        "from": "depuis {city}",
+        "confirmed": "Confirmé",
+        "landed": "{city} · en moins d'une seconde"
+      },
+      "logos": {
+        "withSdp": "Ils construisent avec Solana Developer Platform",
+        "onSolana": "Ils construisent sur Solana"
+      }
+    },
+    "stack": {
+      "title": "Une infrastructure modulaire, de niveau institutionnel",
+      "sub": "Assemblez votre stack de custody, paiements et infrastructure avec plus de 30 partenaires vérifiés. Branchez custody, rails fiat, nœuds RPC dédiés et wallets sans aucun travail d'intégration sur mesure, et changez de fournisseurs sans arrêt de service.",
+      "labels": {
+        "partners": "APIs partenaires",
+        "sdp": "Solana Developer Platform",
+        "product": "Votre produit"
+      },
+      "aria": {
+        "partners": "APIs partenaires : custody, rampes, nœuds, wallets",
+        "partnersComingSoon": "APIs partenaires : custody, rampes, nœuds, wallets. Bientôt : {services}",
+        "sdp": "Solana Developer Platform",
+        "product": "Votre produit : un wallet, un checkout, une paie, une trésorerie"
+      },
+      "services": {
+        "custody": "Custody",
+        "ramps": "Rampes",
+        "nodes": "Nœuds",
+        "wallets": "Wallets"
+      },
+      "products": {
+        "wallet": "Wallet",
+        "checkout": "Checkout",
+        "payroll": "Paie",
+        "treasury": "Trésorerie"
+      },
+      "received": "{amount} USDC reçus",
+      "partnersLabel": "Partenaires sur la plateforme"
+    },
+    "network": {
+      "headlineHighlight": "Finalité en moins d'une seconde",
+      "headlineEnd": " au débit d'entreprise",
+      "intro": "Réglez vos transactions en 150 ms pour une fraction de centime. Solana Developer Platform orchestre toute votre infrastructure onchain via un endpoint unique conçu pour une échelle à haut débit.",
+      "raceLabel": "Le même paiement sur quatre rails : Solana règle en moins d'une seconde tandis que les autres prennent des jours",
+      "lanes": {
+        "solana": {
+          "name": "Solana Developer Platform",
+          "time": "150ms"
+        },
+        "cards": {
+          "name": "Réseaux de cartes",
+          "time": "1 à 2 jours"
+        },
+        "ach": {
+          "name": "ACH",
+          "time": "1 à 3 jours"
+        },
+        "swift": {
+          "name": "SWIFT",
+          "time": "1 à 5 jours"
+        }
+      },
+      "feedHeading": "Règlement sur Solana",
+      "feedAmount": "{amount} {token}",
+      "feedSlot": "slot {slot}",
+      "stats": {
+        "finality": {
+          "value": "{count}ms",
+          "label": "Finalité sans aucun goulot d'étranglement réseau"
+        },
+        "partners": {
+          "value": "{count}+",
+          "label": "Partenaires custody, paiement et infrastructure"
+        },
+        "currencies": {
+          "value": "{count}+",
+          "label": "devises fiduciaires, on et off ramp"
+        },
+        "contract": {
+          "value": "{count}",
+          "label": "Contrat API : REST, OpenAPI, llms.txt"
+        }
+      }
+    },
+    "issuance": {
+      "title": "Contrôle d'actif entièrement programmatique, du mint au freeze",
+      "body": "Déployez des tokens SPL prêts pour la production en quelques minutes avec une authority personnalisée. Appliquez des contrôles de politique granulaires — pause, freeze, burn et screening automatisé des adresses — directement via l'API avec des clés API, ou depuis le dashboard.",
+      "sandboxLink": "Ouvrir l'émission dans le sandbox",
+      "sheet": {
+        "asset": "USDx",
+        "assetNote": "un exemple d'actif",
+        "standardLabel": "Standard",
+        "standardValue": "Token-2022",
+        "supplyLabel": "Supply",
+        "transferControlsLabel": "Contrôles de transfert",
+        "blocklist": "Blocklist",
+        "paused": "En pause",
+        "authorityLabel": "Authority",
+        "authorityValue": "Multisig de l'émetteur",
+        "status": {
+          "live": "Live",
+          "minted": "Minté",
+          "paused": "En pause",
+          "resumed": "Repris",
+          "burned": "Burned"
+        }
+      }
+    },
+    "payments": {
+      "kindsLabel": "Types de paiement",
+      "pause": "Pause",
+      "play": "Lecture",
+      "kinds": {
+        "pay": {
+          "name": "Pay",
+          "body": "Envoyez des stablecoins vers n'importe quel wallet on-chain ou réglez directement sur des comptes bancaires locaux dans plus de 100 pays. Vos politiques personnalisées préétablies vérifient chaque paiement en premier.",
+          "figure": "Pay : un paiement de 250 USDC à Jane Smith passe la politique et arrive dans son wallet, ou est versé sur sa banque en USD."
+        },
+        "request": {
+          "name": "Request",
+          "body": "Partagez un lien ou un code QR, recevez des stablecoins et suivez chaque demande jusqu'à sa finalité on-chain.",
+          "figure": "Request : une demande de paiement de 120 USDC, partagée sous forme de code QR et de lien, payée par le payeur et suivie de « processed » jusqu'à « finalized »."
+        },
+        "recurring": {
+          "name": "Récurrent",
+          "body": "Définissez le montant et la fréquence une seule fois. Paie, abonnements et factures fournisseurs partent ensuite à temps.",
+          "figure": "Récurrent : un échéancier mensuel de 1 200 USDC s'exécute tout seul, chaque exécution étant validée avant la suivante."
+        },
+        "batch": {
+          "name": "Batch",
+          "body": "Payez des milliers de personnes à partir d'un seul fichier ou d'un seul appel API, avec un statut que vous pouvez suivre pour chaque ligne.",
+          "figure": "Batch : les lignes d'un fichier de versements sont payées les unes après les autres, chacune cochée au moment où elle est réglée."
+        },
+        "micro": {
+          "name": "Micro",
+          "body": "Envoyez des paiements jusqu'à quelques centimes. Les frais Solana restent assez bas pour qu'il vaille la peine d'envoyer de petites sommes.",
+          "figure": "Micro : un wallet d'agent verse un millième de dollar par appel à une API, appel après appel, chacun réglé."
+        },
+        "deposit": {
+          "name": "Dépôt",
+          "body": "Les clients approvisionnent un wallet par carte ou virement bancaire et reçoivent des stablecoins via la rampe que vous avez choisie.",
+          "figure": "Dépôt : un paiement par carte remonte la rampe et arrive dans le wallet sous forme de 500 USDC, le dépôt reçu."
+        }
+      },
+      "figure": {
+        "opsWallet": "Wallet Ops",
+        "pay": "Payer",
+        "send": "ENVOYER",
+        "received": "Reçu",
+        "bankUsd": "USD bancaires",
+        "paidOut": "Versé",
+        "paymentRequest": "Demande de paiement",
+        "paidTo": "à {address}",
+        "processed": "Traité",
+        "confirmed": "Confirmé",
+        "finalized": "Finalisé",
+        "schedule": "Planification",
+        "howOften": "Fréquence",
+        "monthly": "Mensuel",
+        "startsOn": "Commence le",
+        "nextRun": "Prochaine exécution",
+        "paidCount": "{paid} sur {total} versés",
+        "agentWallet": "Wallet d'agent",
+        "api": "API",
+        "perCall": "par appel",
+        "callsPaid": "appels versés",
+        "wallet": "Wallet",
+        "depositReceived": "Dépôt reçu"
+      }
+    },
+    "markets": {
+      "titleLine1": "Faites-le fructifier.",
+      "titleLine2": "Réglez vos transactions dessus.",
+      "body": "Maximisez l'efficacité du capital sur un seul solde. Générez un rendement plancher grâce aux bons du Trésor tokenisés, accédez à du potentiel de hausse via de la DeFi sélectionnée, et réglez vos opérations de manière atomique, pour que les liquidités et la garantie soient dénouées ensemble ou pas du tout.",
+      "sandboxLink": "Ouvrir les marchés dans le sandbox",
+      "chart": {
+        "description": "Graphique du rendement d'un solde au fil du temps. Tant que le solde est inactif, il ne rapporte presque rien. Une fois déployé, les bons du Trésor tokenisés montent à environ 4,5 % par an et la DeFi sélectionnée grimpe jusqu'à 8 % par an aujourd'hui.",
+        "legendDefi": "DeFi sélectionnée · jusqu'à 8 %",
+        "legendTreasuries": "Bons du Trésor tokenisés · ~4,5 %",
+        "axisIdle": "Inactif",
+        "axisDeployed": "Déployé",
+        "axisToday": "Aujourd'hui",
+        "rateValue": "3,5–8 %",
+        "rateLabel": "par an sur les soldes inactifs, à titre indicatif",
+        "withdrawValue": "À tout moment",
+        "withdrawLabel": "pour retirer, quelle que soit la stratégie"
+      }
+    },
+    "interfaces": {
+      "headline": "Intégrez directement via API ou gérez depuis un tableau de bord unique",
+      "intro": "REST pour les intégrations backend, console pour les opérations d'équipe, OpenAPI pour les agents autonomes. Une interface unifiée.",
+      "modes": "Façons de travailler avec la plateforme",
+      "response": "Réponse",
+      "api": {
+        "title": "API REST",
+        "body": "Un appel par opération, pour les flux serveur‑à‑serveur.",
+        "status": "200 · confirmé"
+      },
+      "dashboard": {
+        "title": "Dashboard",
+        "body": "Approbations, politiques, activité et journaux d'audit, au même endroit.",
+        "status": "200 · 1 en attente"
+      },
+      "links": {
+        "openapi": "OpenAPI",
+        "llms": "llms.txt",
+        "docs": "Documentation"
+      }
+    },
+    "builders": {
+      "label": "Rencontrez les builders",
+      "intro": {
+        "title": "Rencontrez les builders",
+        "body": "Découvrez comment des équipes leaders comme Coinbase, Fireblocks et MoonPay conçoivent et font évoluer leur infrastructure onchain sur Solana."
+      },
+      "films": "Les films",
+      "film": "{name} : regardez la conversation sur YouTube (s'ouvre dans un nouvel onglet)",
+      "series": "Regardez la série",
+      "seriesLabel": "Regardez la série sur YouTube (s'ouvre dans un nouvel onglet)"
+    },
+    "start": {
+      "titleBefore": "Construisez la prochaine ",
+      "titleHighlight": "vague de la finance",
+      "titleAfter": " sur Solana",
+      "sub": "Une seule plateforme pour l'émission, les paiements et l'infrastructure qui les sous-tend.",
+      "openSandbox": "Ouvrir le sandbox",
+      "doorNote": "Clés Devnet et console complète. Pas de wallet, pas de contrat, pas d'attente."
+    },
+    "footer": {
+      "home": "Accueil Solana Developer Platform",
+      "tagline": "L'interface vers la finance onchain.",
+      "columns": {
+        "platform": "Plateforme",
+        "developers": "Développeurs",
+        "ecosystem": "Écosystème"
+      },
+      "links": {
+        "issuance": "Émission",
+        "payments": "Paiements",
+        "markets": "Marchés",
+        "interfaces": "Interfaces",
+        "docs": "Documentation",
+        "openApi": "OpenAPI",
+        "github": "GitHub",
+        "partners": "Partenaires",
+        "builders": "Builders"
+      },
+      "providedBy": "Fourni par {organization}",
+      "terms": "Conditions d'utilisation"
+    }
+  }
+}
