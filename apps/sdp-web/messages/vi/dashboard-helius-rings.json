@@ -79,7 +79,8 @@
       "degraded": "Đọc một phần — indexer không trả về mọi note, nên hãy coi đây là dữ liệu không đầy đủ thay vì số dư của wallet.",
       "observedAt": "Ghi nhận {when}",
       "readFailed": "Không thể đọc số dư shielded. Thử lại sau.",
-      "paused": "Wallet này đang bị tạm dừng, nên không thể đọc số dư: các khóa đã công bố cho chủ sở hữu của nó không phải là khóa mà deployment này sinh ra. Hãy re-key để công bố các khóa đã sinh và khiến nó dùng lại được, đánh đổi bằng mọi thứ mà các khóa đã công bố đang giữ."
+      "paused": "Wallet này đang bị tạm dừng, nên không thể đọc số dư: các khóa đã công bố cho chủ sở hữu của nó không phải là khóa mà deployment này sinh ra. Hãy re-key để công bố các khóa đã sinh và khiến nó dùng lại được, đánh đổi bằng mọi thứ mà các khóa đã công bố đang giữ.",
+      "readOnly": "Số dư shielded được đọc qua wallet sync, mà quyền read-only không thể thực hiện được."
     },
     "activity": {
       "title": "Hoạt động",

@@ -1,0 +1,318 @@
+{
+  "Homepage": {
+    "metadata": {
+      "description": "Kết nối với hơn 30 đối tác custody doanh nghiệp, fiat ramp và hạ tầng qua một giao diện thống nhất duy nhất. Triển khai trên Solana trong vài ngày và đổi nhà cung cấp mà không cần dựng lại hệ thống."
+    },
+    "cta": {
+      "createAccount": "Tạo tài khoản",
+      "signIn": "Đăng nhập",
+      "dashboard": "Dashboard",
+      "readDocs": "Đọc tài liệu",
+      "joinWaitlist": "Tham gia danh sách chờ",
+      "trySandbox": "Dùng thử sandbox"
+    },
+    "comingSoon": "Sắp ra mắt",
+    "nav": {
+      "skip": "Bỏ qua đến nội dung",
+      "home": "Trang chủ Solana Developer Platform",
+      "primary": "Chính",
+      "menu": "Trình đơn",
+      "openMenu": "Mở trình đơn",
+      "closeMenu": "Đóng trình đơn",
+      "platform": {
+        "label": "Nền tảng",
+        "issuance": {
+          "title": "Phát hành",
+          "body": "Phát hành asset. Quản lý sau đó."
+        },
+        "payments": {
+          "title": "Thanh toán",
+          "body": "Stablecoin và fiat, chỉ một API."
+        },
+        "markets": {
+          "title": "Thị trường",
+          "body": "Sinh lời. Thanh toán trực tiếp."
+        },
+        "partners": "Đối tác",
+        "interfaces": "Giao diện",
+        "network": "Mạng lưới",
+        "sandbox": "Mở sandbox"
+      },
+      "docs": {
+        "label": "Tài liệu",
+        "docs": {
+          "title": "Tài liệu",
+          "body": "Hướng dẫn và tham chiếu cho toàn bộ nền tảng."
+        },
+        "openapi": {
+          "title": "OpenAPI",
+          "body": "Toàn bộ hợp đồng API, có thể đọc bằng máy."
+        },
+        "llms": {
+          "title": "llms.txt",
+          "body": "Ngữ cảnh cho trợ lý lập trình."
+        },
+        "dashboard": "Dashboard"
+      }
+    },
+    "hero": {
+      "title": {
+        "lead": "Giao diện",
+        "selected": "dẫn",
+        "secondLead": "đến",
+        "chosen": "onchain finance"
+      },
+      "lede": "Kết nối với hơn 30 đối tác custody dành cho doanh nghiệp, ramp fiat và hạ tầng qua một giao diện hợp nhất duy nhất. Ra mắt trên Solana trong vài ngày và đổi nhà cung cấp mà không cần xây lại stack.",
+      "globe": {
+        "label": "Thanh toán đang di chuyển qua mạng lưới",
+        "from": "từ {city}",
+        "confirmed": "Đã xác nhận",
+        "landed": "{city} · dưới một giây"
+      },
+      "logos": {
+        "withSdp": "Xây dựng bằng Solana Developer Platform",
+        "onSolana": "Xây dựng trên Solana"
+      }
+    },
+    "stack": {
+      "title": "Hạ tầng mô-đun, đạt chuẩn doanh nghiệp",
+      "sub": "Lắp ráp stack custody, thanh toán và hạ tầng của bạn từ hơn 30 đối tác đã được kiểm duyệt. Gắn nhanh custody, rails fiat, node RPC chuyên dụng và wallets mà không cần tích hợp tùy biến, và nâng cấp nhà cung cấp mà không gián đoạn.",
+      "labels": {
+        "partners": "API đối tác",
+        "sdp": "Solana Developer Platform",
+        "product": "Sản phẩm của bạn"
+      },
+      "aria": {
+        "partners": "API đối tác: custody, ramps, nodes, wallets",
+        "partnersComingSoon": "API đối tác: custody, ramps, nodes, wallets. Sắp ra mắt: {services}",
+        "sdp": "Solana Developer Platform",
+        "product": "Sản phẩm của bạn: một wallet, checkout, payroll, treasury"
+      },
+      "services": {
+        "custody": "Custody",
+        "ramps": "Ramps",
+        "nodes": "Nodes",
+        "wallets": "Wallets"
+      },
+      "products": {
+        "wallet": "Wallet",
+        "checkout": "Checkout",
+        "payroll": "Payroll",
+        "treasury": "Treasury"
+      },
+      "received": "Đã nhận {amount} USDC",
+      "partnersLabel": "Đối tác trên nền tảng"
+    },
+    "network": {
+      "headlineHighlight": "Finality dưới một giây",
+      "headlineEnd": " với thông lượng cấp doanh nghiệp",
+      "intro": "Thanh toán giao dịch trong 150ms chỉ với một phần nhỏ chi phí. Solana Developer Platform điều phối toàn bộ hạ tầng onchain của bạn qua một endpoint duy nhất được xây dựng cho quy mô thông lượng cao.",
+      "raceLabel": "Cùng một khoản thanh toán trên bốn rails: Solana thanh toán trong chưa đầy một giây trong khi các hệ khác mất nhiều ngày",
+      "lanes": {
+        "solana": {
+          "name": "Solana Developer Platform",
+          "time": "150ms"
+        },
+        "cards": {
+          "name": "Mạng thẻ",
+          "time": "1–2 ngày"
+        },
+        "ach": {
+          "name": "ACH",
+          "time": "1–3 ngày"
+        },
+        "swift": {
+          "name": "SWIFT",
+          "time": "1–5 ngày"
+        }
+      },
+      "feedHeading": "Đã thanh toán trên Solana",
+      "feedAmount": "{amount} {token}",
+      "feedSlot": "slot {slot}",
+      "stats": {
+        "finality": {
+          "value": "{count}ms",
+          "label": "Finality không có nút thắt mạng"
+        },
+        "partners": {
+          "value": "{count}+",
+          "label": "Custody, payment và đối tác hạ tầng"
+        },
+        "currencies": {
+          "value": "{count}+",
+          "label": "tiền pháp định, on và off ramp"
+        },
+        "contract": {
+          "value": "{count}",
+          "label": "API contract: REST, OpenAPI, llms.txt"
+        }
+      }
+    },
+    "issuance": {
+      "title": "Kiểm soát Asset lập trình hoàn toàn, từ mint đến freeze",
+      "body": "Triển khai SPL token sẵn sàng production trong vài phút với Authority tùy chỉnh. Áp dụng các chính sách chi tiết gồm pause, freeze, burn và sàng lọc địa chỉ tự động trực tiếp qua API bằng API keys hoặc từ Dashboard.",
+      "sandboxLink": "Mở issuance trong sandbox",
+      "sheet": {
+        "asset": "USDx",
+        "assetNote": "một Asset ví dụ",
+        "standardLabel": "Standard",
+        "standardValue": "Token-2022",
+        "supplyLabel": "Supply",
+        "transferControlsLabel": "Kiểm soát chuyển",
+        "blocklist": "Blocklist",
+        "paused": "Đã tạm dừng",
+        "authorityLabel": "Authority",
+        "authorityValue": "Multisig của Issuer",
+        "status": {
+          "live": "Hoạt động",
+          "minted": "Đã mint",
+          "paused": "Đã tạm dừng",
+          "resumed": "Đã tiếp tục",
+          "burned": "Đã burn"
+        }
+      }
+    },
+    "payments": {
+      "kindsLabel": "Loại thanh toán",
+      "pause": "Tạm dừng",
+      "play": "Phát",
+      "kinds": {
+        "pay": {
+          "name": "Thanh toán",
+          "body": "Gửi stablecoin đến bất kỳ Wallet onchain nào hoặc thanh toán trực tiếp vào tài khoản ngân hàng địa phương tại hơn 100 quốc gia. Các chính sách tùy chỉnh cài sẵn của bạn kiểm tra từng thanh toán trước.",
+          "figure": "Pay: khoản thanh toán 250 USDC cho Jane Smith vượt qua chính sách và đến Wallet của cô ấy, hoặc được thanh toán vào ngân hàng của cô ấy bằng USD."
+        },
+        "request": {
+          "name": "Yêu cầu",
+          "body": "Chia sẻ một link hoặc mã QR, nhận thanh toán bằng stablecoin và theo dõi từng yêu cầu cho đến khi final trên onchain.",
+          "figure": "Request: yêu cầu thanh toán 120 USDC, chia sẻ dưới dạng mã QR và link, được người trả thanh toán và theo dõi từ processed đến finalized."
+        },
+        "recurring": {
+          "name": "Định kỳ",
+          "body": "Cài số tiền và lịch trình một lần. Lương, đăng ký định kỳ và hóa đơn nhà cung cấp sau đó được thanh toán đúng hạn.",
+          "figure": "Recurring: lịch trình hàng tháng 1.200 USDC tự chạy, mỗi lần chạy được đánh dấu khi lần tiếp theo đến."
+        },
+        "batch": {
+          "name": "Batch",
+          "body": "Thanh toán cho hàng nghìn người từ một file hoặc một API call, với trạng thái bạn có thể theo dõi cho từng dòng.",
+          "figure": "Batch: các dòng của một file payout được thanh toán lần lượt, mỗi dòng được đánh dấu khi hoàn tất."
+        },
+        "micro": {
+          "name": "Micro",
+          "body": "Gửi các khoản thanh toán nhỏ tới vài cent. Phí Solana đủ thấp để các khoản nhỏ vẫn đáng gửi.",
+          "figure": "Micro: một agent wallet trả cho một API một phần nghìn đô la cho mỗi call, hết call này đến call khác, tất cả đều được thanh toán."
+        },
+        "deposit": {
+          "name": "Deposit",
+          "body": "Khách hàng nạp tiền vào wallet bằng thẻ hoặc chuyển khoản ngân hàng và nhận stablecoin qua ramp bạn đã chọn.",
+          "figure": "Deposit: một khoản thanh toán bằng thẻ đi qua ramp và vào trong wallet dưới dạng 500 USDC, khoản nạp đã nhận."
+        }
+      },
+      "figure": {
+        "opsWallet": "Ops wallet",
+        "pay": "Trả",
+        "send": "GỬI",
+        "received": "Đã nhận",
+        "bankUsd": "Ngân hàng USD",
+        "paidOut": "Đã chi trả",
+        "paymentRequest": "Yêu cầu thanh toán",
+        "paidTo": "tới {address}",
+        "processed": "Đã xử lý",
+        "confirmed": "Đã xác nhận",
+        "finalized": "Đã hoàn tất",
+        "schedule": "Lịch trình",
+        "howOften": "Tần suất",
+        "monthly": "Hàng tháng",
+        "startsOn": "Bắt đầu từ",
+        "nextRun": "Lần chạy tiếp theo",
+        "paidCount": "Đã trả {paid}/{total}",
+        "agentWallet": "Agent wallet",
+        "api": "API",
+        "perCall": "mỗi call",
+        "callsPaid": "call đã trả",
+        "wallet": "Wallet",
+        "depositReceived": "Deposit đã nhận"
+      }
+    },
+    "markets": {
+      "titleLine1": "Kiếm lời từ đó.",
+      "titleLine2": "Thanh toán từ đó.",
+      "body": "Tối đa hiệu quả vốn trên một số dư duy nhất. Tạo lợi suất nền từ tokenized treasuries, nắm bắt tiềm năng tăng trưởng qua curated DeFi, và thanh toán giao dịch theo cơ chế atomic, để tiền mặt và tài sản thế chấp được thanh toán cùng nhau hoặc không gì cả.",
+      "sandboxLink": "Mở markets trong sandbox",
+      "chart": {
+        "description": "Biểu đồ lợi suất của một số dư theo thời gian. Khi số dư nhàn rỗi, nó gần như không sinh lời. Khi được deploy, tokenized treasuries tăng lên khoảng 4,5%/năm và curated DeFi tăng lên tới 8%/năm tính đến nay.",
+        "legendDefi": "Curated DeFi · tới 8%",
+        "legendTreasuries": "Tokenized treasuries · ~4,5%",
+        "axisIdle": "Nhàn rỗi",
+        "axisDeployed": "Đã deploy",
+        "axisToday": "Hôm nay",
+        "rateValue": "3,5–8%",
+        "rateLabel": "mỗi năm trên số dư nhàn rỗi, mang tính tham khảo",
+        "withdrawValue": "Bất cứ lúc nào",
+        "withdrawLabel": "để rút, theo cả hai chiến lược"
+      }
+    },
+    "interfaces": {
+      "headline": "Tích hợp trực tiếp qua API hoặc quản lý từ một Dashboard duy nhất",
+      "intro": "REST cho tích hợp backend, console cho thao tác của đội ngũ, OpenAPI cho các agent tự động. Một giao diện thống nhất.",
+      "modes": "Cách làm việc với nền tảng",
+      "response": "Response",
+      "api": {
+        "title": "REST API",
+        "body": "Một lời gọi cho mỗi thao tác, dành cho quy trình giữa các server.",
+        "status": "200 · đã xác nhận"
+      },
+      "dashboard": {
+        "title": "Dashboard",
+        "body": "Phê duyệt, chính sách, hoạt động và nhật ký kiểm toán, tất cả trong một nơi.",
+        "status": "200 · 1 đang chờ"
+      },
+      "links": {
+        "openapi": "OpenAPI",
+        "llms": "llms.txt",
+        "docs": "Tài liệu"
+      }
+    },
+    "builders": {
+      "label": "Gặp gỡ các nhà phát triển",
+      "intro": {
+        "title": "Gặp gỡ các nhà phát triển",
+        "body": "Xem cách các đội hàng đầu như Coinbase, Fireblocks và MoonPay thiết kế và mở rộng hạ tầng onchain của họ trên Solana."
+      },
+      "films": "Các video",
+      "film": "{name}: xem cuộc trò chuyện trên YouTube (mở trong tab mới)",
+      "series": "Xem chuỗi video",
+      "seriesLabel": "Xem chuỗi video trên YouTube (mở trong tab mới)"
+    },
+    "start": {
+      "titleBefore": "Xây dựng ",
+      "titleHighlight": "làn sóng tài chính",
+      "titleAfter": " trên Solana",
+      "sub": "Một nền tảng cho phát hành, thanh toán và hạ tầng đứng sau chúng.",
+      "openSandbox": "Mở sandbox",
+      "doorNote": "Khóa Devnet và toàn bộ console. Không cần Wallet, không hợp đồng, không chờ đợi."
+    },
+    "footer": {
+      "home": "Trang chủ Solana Developer Platform",
+      "tagline": "Giao diện cho nền tài chính onchain.",
+      "columns": {
+        "platform": "Nền tảng",
+        "developers": "Nhà phát triển",
+        "ecosystem": "Hệ sinh thái"
+      },
+      "links": {
+        "issuance": "Phát hành",
+        "payments": "Thanh toán",
+        "markets": "Thị trường",
+        "interfaces": "Giao diện",
+        "docs": "Tài liệu",
+        "openApi": "OpenAPI",
+        "github": "GitHub",
+        "partners": "Đối tác",
+        "builders": "Nhà phát triển"
+      },
+      "providedBy": "Được cung cấp bởi {organization}",
+      "terms": "Điều khoản sử dụng"
+    }
+  }
+}
