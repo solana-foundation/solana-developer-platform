@@ -139,8 +139,13 @@ export function deriveKaminoDepositQuote(estimate: KaminoDepositEstimate): Kamin
   };
 }
 
-/** What `sdk.ts` observed from the SDK's exit plan, all in integer token base units. */
-export interface KaminoExitPlanObservation {
+/**
+ * The exit-plan fields the conservative quote reads, named so the verified
+ * invariant below has a resolvable type to verify against (a `Pick` of
+ * {@link KaminoExitPlanObservation} is outside the verification toolchain's
+ * fragment). All in integer token base units.
+ */
+export interface KaminoExitPlanNet {
   /** Net tokens after the SDK's aggregate penalty (`netTokenLamportsToWithdraw`). */
   netBaseUnits: bigint;
   /** Effective flat penalty per withdraw instruction, `max(vault, global config)`. */
@@ -152,6 +157,14 @@ export interface KaminoExitPlanObservation {
    * Empty when the plan draws nothing.
    */
   legNetBaseUnits: readonly bigint[];
+}
+
+/**
+ * What `sdk.ts` observed from the SDK's exit plan: the fields the conservative
+ * quote reads ({@link KaminoExitPlanNet}) plus the liquidity and minimum
+ * withdrawal facts the quote's issues name.
+ */
+export interface KaminoExitPlanObservation extends KaminoExitPlanNet {
   /** Net tokens the vault and its reserves cannot cover right now (`remainingNetTokenLamportsToWithdraw`). */
   remainingBaseUnits: bigint;
   /** The vault's `minWithdrawAmount`; the program refuses a net amount at or below it. */
@@ -166,6 +179,10 @@ export interface KaminoExitPlanObservation {
  * `withdraw_from_available` instruction.
  */
 export function exitInstructionCount(legNetBaseUnits: readonly bigint[]): number {
+  //@ verify
+  //@ contract One withdraw instruction per leg, and never fewer than one: an exit the
+  //@ contract idle liquidity covers is still one `withdraw_from_available` instruction.
+  //@ ensures \result >= 1
   return Math.max(1, legNetBaseUnits.length);
 }
 
@@ -181,12 +198,17 @@ export function exitInstructionCount(legNetBaseUnits: readonly bigint[]): number
  * Subtracting that bound keeps the quote at or below what the exit pays out,
  * so a floor derived from it is never higher than what lands.
  */
-export function conservativeExitNetBaseUnits(
-  observation: Pick<
-    KaminoExitPlanObservation,
-    "netBaseUnits" | "flatPenaltyBaseUnits" | "legNetBaseUnits"
-  >
-): bigint {
+export function conservativeExitNetBaseUnits(observation: KaminoExitPlanNet): bigint {
+  //@ verify
+  //@ contract Conservatism: the quote never overstates what the exit pays out. For any
+  //@ contract observation whose aggregate net and per-instruction flat penalty are
+  //@ contract non-negative, the result lies in [0, netBaseUnits] — at or below the
+  //@ contract payout (so a floor derived from it is never higher than what lands) and
+  //@ contract never negative (the quote floors at zero rather than going under).
+  //@ requires observation.netBaseUnits >= 0n
+  //@ requires observation.flatPenaltyBaseUnits >= 0n
+  //@ ensures 0n <= \result
+  //@ ensures \result <= observation.netBaseUnits
   const extraInstructions = BigInt(exitInstructionCount(observation.legNetBaseUnits) - 1);
   const overstatement = extraInstructions * (observation.flatPenaltyBaseUnits + 1n);
   return observation.netBaseUnits > overstatement ? observation.netBaseUnits - overstatement : 0n;

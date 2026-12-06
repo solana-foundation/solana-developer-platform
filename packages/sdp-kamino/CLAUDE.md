@@ -179,7 +179,8 @@ crank funds.
   charges the penalty once on the aggregate, while the program charges
   `max(bps x gross, flat)` **per withdraw instruction**, so for an exit split
   across N reserves the quote subtracts a further `(N - 1) x (flat + 1)` base
-  units and can only understate what lands (`conservativeExitNetBaseUnits`).
+  units and can only understate what lands (`conservativeExitNetBaseUnits`;
+  that bound is machine-checked — see `VERIFICATION.md`).
   `min_withdraw_amount` is a per-instruction guard on the NET amount, so the
   quote checks every planned leg (the idle-liquidity leg plus one per reserve)
   and reports `BELOW_MINIMUM_WITHDRAWAL` when any leg is at or below it, not
