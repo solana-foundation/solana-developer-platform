@@ -358,6 +358,35 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
+  it("detects coverage from a gated Transfer rule alone when no RAW or program-call rule exists", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/tap/active_policy")
+        return Response.json({
+          policy: {
+            rules: [
+              {
+                type: "TRANSFER",
+                asset: "SOL_TEST",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "2-TIER",
+              },
+            ],
+          },
+        });
+      return Response.json({ addresses: [{ address: ADDRESS }] });
+    });
+    const connected = await connect();
+    await inSandboxScope(() => checkDueProviderPolicies(testEnv));
+    const detail = await request(`/connections/${connected.connectionId}`);
+    // Fireblocks blocks RAW and program-call requests no rule matches, so their
+    // absence is covered and the gated Transfer rule decides.
+    expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
+      status: "present",
+      reason: "policy_detected",
+    });
+  });
+
   it("detects a gated USDC rule despite an unrelated asset's allow rule", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;

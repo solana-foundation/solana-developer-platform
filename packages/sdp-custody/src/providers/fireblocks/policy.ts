@@ -262,9 +262,10 @@ function verdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): Pol
  * rule matches, so an operation without a governing rule cannot be signed alone and
  * counts as covered; rules that do govern it are judged as for transfers.
  */
-function signingVerdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): PolicyResult {
-  if (!walk.ungated && !walk.unknown) return { status: "present", reason: "policy_detected" };
-  return verdictOf(walk);
+function signingVerdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown">): PolicyResult {
+  if (walk.ungated) return { status: "missing", reason: "no_policy" };
+  if (walk.unknown) return { status: "unknown", reason: "unsupported_response" };
+  return { status: "present", reason: "policy_detected" };
 }
 
 /** Whether a rule governs `operation` for the credential's Solana asset (or any asset). */
@@ -289,7 +290,7 @@ export function inspectFireblocksSigningPolicy(
   assets: string[]
 ): Pick<FireblocksOperationResults, "raw" | "program_call"> {
   const judge = (operation: "raw" | "program_call"): PolicyResult => {
-    const walk = { unknown: false, gated: false, ungated: false };
+    const walk = { unknown: false, ungated: false };
     for (const rule of policy.policy.rules) {
       if (rule.type !== "TRANSFER") continue;
       const parsed = transferRuleSchema.safeParse(rule);
@@ -308,8 +309,7 @@ export function inspectFireblocksSigningPolicy(
       if (!source.matches) continue;
       const gate = ruleGate(parsed.data, operation, src.data.ids);
       if (gate === null) walk.unknown = true;
-      else if (gate === "gated") walk.gated = true;
-      else walk.ungated = true;
+      else if (gate === "ungated") walk.ungated = true;
     }
     return signingVerdictOf(walk);
   };
