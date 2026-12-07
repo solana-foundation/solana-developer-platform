@@ -10,35 +10,29 @@ import { z } from "zod";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import { parsePaymentApiErrorText } from "./payment-api-errors";
 
-const paymentsWalletSchema = z
-  .object({
-    id: z.string().min(1),
-    walletId: z.string().min(1),
-    publicKey: z.string().min(1),
-    label: z.string().nullable().default(null),
-    provider: z.enum(CUSTODY_PROVIDERS).optional(),
-    custodyConfigId: z.string().min(1).optional(),
-    custodyConnectionId: z.string().min(1).optional(),
-    isRuntimeExecutionAllowed: z.boolean(),
-    balances: z
-      .array(
-        z.object({
-          token: z.string(),
-          mint: z.string(),
-          amount: z.string(),
-          uiAmount: z.string(),
-          decimals: z.number(),
-          usdPrice: z.number().optional(),
-          usdValue: z.number().optional(),
-        })
-      )
-      .optional(),
-  })
-  .refine(
-    (wallet) =>
-      (wallet.custodyConfigId !== undefined) !== (wallet.custodyConnectionId !== undefined),
-    { message: "Wallet must have exactly one custody owner" }
-  );
+const paymentsWalletSchema = z.object({
+  id: z.string().min(1),
+  walletId: z.string().min(1),
+  publicKey: z.string().min(1),
+  label: z.string().nullable().default(null),
+  provider: z.enum(CUSTODY_PROVIDERS).optional(),
+  // Absent on a Managed wallet; a BYOK wallet names its Connection.
+  custodyConnectionId: z.string().min(1).optional(),
+  isRuntimeExecutionAllowed: z.boolean(),
+  balances: z
+    .array(
+      z.object({
+        token: z.string(),
+        mint: z.string(),
+        amount: z.string(),
+        uiAmount: z.string(),
+        decimals: z.number(),
+        usdPrice: z.number().optional(),
+        usdValue: z.number().optional(),
+      })
+    )
+    .optional(),
+});
 
 export const paymentsWalletsResponseSchema = z.object({
   data: z.object({ wallets: z.array(paymentsWalletSchema) }),

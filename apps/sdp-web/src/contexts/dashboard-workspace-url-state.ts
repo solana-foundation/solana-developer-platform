@@ -1,5 +1,9 @@
 import { SETTINGS_TABS } from "@/app/(session)/dashboard/[projectId]/settings/settings-tabs";
-import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
+import {
+  DASHBOARD_MARKETS_SUBNAV_HREFS,
+  DASHBOARD_SIDE_NAV_HREFS,
+} from "@/lib/dashboard-navigation-loading";
+import { EARN_TABS } from "@/lib/earn-routes";
 
 const PLAYGROUND_TAB = ["playground"];
 
@@ -13,6 +17,8 @@ const ROUTE_TABS = new Map<string, readonly string[]>([
   [DASHBOARD_SIDE_NAV_HREFS.integrations, ["custody", "rpc", "ramps", "compliance"]],
   // Organization settings serves General, Members and Security as ?tab= tabs of one page.
   ["/dashboard/settings", SETTINGS_TABS.map((settingsTab) => settingsTab.id)],
+  // Earn serves its five views as ?tab= tabs of one page; the landing and View in Earn link to them.
+  [DASHBOARD_MARKETS_SUBNAV_HREFS.earn, EARN_TABS.map((earnTab) => earnTab.id)],
 ]);
 
 function normalizePathname(pathname: string): string {

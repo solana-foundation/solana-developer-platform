@@ -283,6 +283,6 @@ pnpm --filter @sdp/earn typecheck
 ```
 
 API-layer earn tests (routes, repository, availability) live in
-`apps/sdp-api` and run under vitest + testcontainers. Canonical web route files
-live in `apps/sdp-web/src/app/(session)/dashboard/markets/embedded-yield`; shared internal
-module tests remain in `apps/sdp-web/src/app/(session)/dashboard/markets/earn`.
+`apps/sdp-api` and run under vitest + testcontainers. The dashboard's Earn page,
+its tabs and their tests live in
+`apps/sdp-web/src/app/(session)/dashboard/[projectId]/markets/earn`.

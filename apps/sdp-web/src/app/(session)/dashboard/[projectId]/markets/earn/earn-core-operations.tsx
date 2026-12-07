@@ -1,16 +1,26 @@
 "use client";
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationStatus } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
+import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { StatusText } from "@sdp/ui/status-text";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { EarnMovementsSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-core-data";
+import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { EarnOperationReview } from "./earn-core-action-modal";
 import { EARN_OPERATION_STATUS_TONE, formatIntentAmount, formatTokenValue } from "./earn-format";
+import {
+  awaitsProviderRequest,
+  type EarnWithdrawalRecovery,
+  isWithdrawalPosition,
+  recoverableWithdrawalPosition,
+} from "./earn-withdrawal-recovery";
 
 /** How a settled amount reads: a recovery releases assets and a cancellation returns them. */
 const SETTLED_MESSAGE = {
@@ -23,37 +33,57 @@ const SETTLED_MESSAGE = {
 >;
 
 /**
- * Where a withdrawal waiting on its provider request can reopen its position's exit. The parent
- * decides which positions qualify and who may act; without it the feed offers no recovery.
+ * Calls `onChange` whenever an operation in the shared feed changes status, so holdings and cash
+ * refresh on Strategies and Movements alike, whether or not the activity list is on screen. It
+ * reads the feed the list reads (one shared query, no timer of its own). The first read of an
+ * operation is only recorded, except an operation the feed reported active that has already
+ * finished: that is a completion this page has not seen. Historical completions never call it.
+ *
+ * @param onChange - Receives the operation as the feed now has it.
  */
-export interface EarnWithdrawalRecovery<Position extends Pick<EarnVaultPosition, "id">> {
-  /** Positions the holdings list no longer offers an exit for. */
-  positions: readonly Position[];
-  /** Opens a withdrawal of All, where the API offers any recovery route that applies. */
-  onOpen: (position: Position) => void;
+export function useEarnOperationStatusChanges(onChange: (operation: Operation) => void): void {
+  const { operations, activeIds } = useEarnOperations();
+  const statuses = useRef(new Map<string, OperationStatus>());
+  useEffect(() => {
+    if (operations === undefined) return;
+    const active = new Set(activeIds);
+    for (const operation of operations) {
+      const previous = statuses.current.get(operation.id);
+      statuses.current.set(operation.id, operation.status);
+      const changed =
+        previous === undefined
+          ? active.has(operation.id) && isEarnOperationTerminal(operation)
+          : previous !== operation.status;
+      // `onChange` belongs to the component calling this hook, which refreshes its caches once
+      // a status change commits: no child state moves to a parent.
+      // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
+      if (changed) onChange(operation);
+    }
+  }, [activeIds, onChange, operations]);
 }
 
 /**
- * A withdrawal whose provider request landed and has not resolved. An expired request keeps
- * this state, and its escrow returns only through a new withdrawal the API prepares.
+ * The older pages a "View in Earn" link reads to find its movement, 1,000 rows of history: no
+ * read finds an operation by its ledger row, so the list pages back until the row loads.
  */
-function awaitsProviderRequest(operation: Operation): boolean {
+const LINKED_MOVEMENT_PAGE_LIMIT = 20;
+
+/** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
+function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
   return (
-    operation.kind === "earn.withdraw" &&
-    operation.status === "settling" &&
-    operation.resourceRef?.kind === "earn.withdrawal_request"
+    movementId !== null &&
+    (operation.id === movementId ||
+      (operation.resourceRef?.kind === "earn.movement" && operation.resourceRef.id === movementId))
   );
 }
 
-/** A withdrawal names its position by intent, or by the recorded one once SDP tracks it. */
-function isWithdrawalPosition(operation: Operation, positionId: string): boolean {
-  return (
-    (operation.intent.kind === "earn.withdraw" && operation.intent.positionId === positionId) ||
-    operation.result?.positionId === positionId
-  );
-}
-
-/** Pending work survives the action dialog and reloads through the shared operation feed. */
+/**
+ * Earn's movements: pending work survives the action dialog and reloads through the shared
+ * operation feed. The parent watches completions (`useEarnOperationStatusChanges`), so this list
+ * only draws them. A "View in Earn" link's movement scrolls into view once its row is loaded,
+ * paging back through older history until it is, and the URL then lets the link go: this list
+ * keeps the row marked, a later visit opens unmarked.
+ */
 export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
   onUpdated,
   strategies,
@@ -66,31 +96,70 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   withdrawalRecovery?: EarnWithdrawalRecovery<RecoverablePosition>;
 }) {
   const t = useTranslations();
-  const { operations, activeIds, error, hasMore, isLoadingMore, isRefreshing, loadMore, refresh } =
+  const { operations, error, hasMore, isLoadingMore, isRefreshingHistory, loadMore } =
     useEarnOperations();
-  if (!operations?.length && !error) return null;
-  const activeOperationIds = new Set(activeIds);
+  const linkedParam = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
+  // The mark outlives the param, which its row drops once shown, and follows a newer link.
+  const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
+  if (linkedParam !== null && linkedParam !== linkedMovementId) setLinkedMovementId(linkedParam);
+  const linkedLoaded =
+    linkedMovementId === null ||
+    (operations?.some((operation) => isLinkedMovement(operation, linkedMovementId)) ?? false);
+  // One page at a time, until the row loads, the history ends, a page fails or the limit is
+  // spent, and never while a refresh reads the newest page. The ref counts this link's pages,
+  // holds a second call while one is in flight, and remembers that the row has shown: a refresh
+  // back to the newest page then stays there.
+  const linkPaging = useRef<{
+    movementId: string | null;
+    pages: number;
+    inFlight: boolean;
+    shown: boolean;
+  }>({ movementId: null, pages: 0, inFlight: false, shown: false });
+  useEffect(() => {
+    const paging = linkPaging.current;
+    if (paging.movementId !== linkedMovementId) {
+      paging.movementId = linkedMovementId;
+      paging.pages = 0;
+      paging.shown = false;
+    }
+    if (linkedLoaded) paging.shown = true;
+    if (paging.shown || operations === undefined || error || !hasMore) return;
+    if (isLoadingMore || isRefreshingHistory) return;
+    if (paging.inFlight || paging.pages >= LINKED_MOVEMENT_PAGE_LIMIT) return;
+    paging.pages += 1;
+    paging.inFlight = true;
+    void loadMore().finally(() => {
+      paging.inFlight = false;
+    });
+  }, [
+    error,
+    hasMore,
+    isLoadingMore,
+    isRefreshingHistory,
+    linkedLoaded,
+    linkedMovementId,
+    loadMore,
+    operations,
+  ]);
+  if (operations === undefined && !error) return <EarnMovementsSkeleton />;
+  if (operations?.length === 0 && !error) {
+    return (
+      <ListEmptyState
+        description={t("DashboardEarn.core.noOperationsDescription")}
+        message={t("DashboardEarn.core.noOperationsTitle")}
+      />
+    );
+  }
   const recoveryFor = (operation: Operation): (() => void) | undefined => {
     if (!withdrawalRecovery) return undefined;
-    const position = withdrawalRecovery.positions.find(({ id }) =>
-      isWithdrawalPosition(operation, id)
-    );
+    const position = recoverableWithdrawalPosition(operation, withdrawalRecovery);
     return position ? () => withdrawalRecovery.onOpen(position) : undefined;
   };
   return (
-    <section className="mt-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-subheading font-medium text-primary">
-          {t("DashboardEarn.core.operations")}
-        </h2>
-        <Button
-          variant="secondary"
-          disabled={isLoadingMore || isRefreshing}
-          onClick={() => void refresh()}
-        >
-          {t("DashboardMarkets.treasury.refresh")}
-        </Button>
-      </div>
+    <section className="space-y-4">
+      <h2 className="text-subheading font-medium text-primary">
+        {t("DashboardEarn.core.operations")}
+      </h2>
       {error ? <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout> : null}
       {operations?.map((operation) => {
         const intent = operation.intent;
@@ -111,7 +180,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
             operation={operation}
             strategyName={strategyName}
             shareMint={position?.shareMint ?? strategy?.shareMint}
-            observeInitialTerminal={activeOperationIds.has(operation.id)}
+            linked={isLinkedMovement(operation, linkedMovementId)}
             onUpdated={onUpdated}
             recoverySlot={recoverySlot}
             onRecover={recoverySlot ? recoveryFor(operation) : undefined}
@@ -119,7 +188,12 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
         );
       })}
       {hasMore ? (
-        <Button variant="secondary" loading={isLoadingMore} onClick={() => void loadMore()}>
+        <Button
+          variant="secondary"
+          disabled={isRefreshingHistory}
+          loading={isLoadingMore}
+          onClick={() => void loadMore()}
+        >
           {t("Shared.SharedComponents.loadMore")}
         </Button>
       ) : null}
@@ -131,7 +205,7 @@ function EarnCoreOperationRow({
   operation,
   strategyName,
   shareMint,
-  observeInitialTerminal,
+  linked,
   onUpdated,
   recoverySlot,
   onRecover,
@@ -139,7 +213,8 @@ function EarnCoreOperationRow({
   operation: Operation;
   strategyName: string | undefined;
   shareMint: string | undefined;
-  observeInitialTerminal: boolean;
+  /** The movement a "View in Earn" link opened this tab on. */
+  linked: boolean;
   onUpdated: (operation: Operation) => void;
   recoverySlot: boolean;
   onRecover: (() => void) | undefined;
@@ -147,13 +222,13 @@ function EarnCoreOperationRow({
   const t = useTranslations();
   const locale = useLocale();
   const terminal = isEarnOperationTerminal(operation);
-  const wasActive = useRef(!terminal || observeInitialTerminal);
+  const rowRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    const completedWhileVisible = wasActive.current && terminal;
-    wasActive.current = !terminal;
-    // The feed can finish first and remove the detail poll before its callback.
-    if (completedWhileVisible) onUpdated(operation);
-  }, [onUpdated, operation, terminal]);
+    if (!linked) return;
+    rowRef.current?.scrollIntoView({ block: "center" });
+    // Shown: the link is spent, so switching back to Movements later does not mark the row again.
+    replaceDashboardSearchParams({ [EARN_MOVEMENT_PARAM]: null });
+  }, [linked]);
   const settled = operation.result?.settledAmount;
   const requested = formatIntentAmount(operation.intent, locale, t);
   const title =
@@ -161,7 +236,15 @@ function EarnCoreOperationRow({
       ? t("DashboardEarn.core.deposit")
       : t("DashboardEarn.core.withdraw");
   return (
-    <article className="border-b border-[var(--table-border)] pb-5">
+    <article
+      ref={rowRef}
+      aria-current={linked ? "true" : undefined}
+      className={cn(
+        "border-b border-[var(--table-border)] pb-5",
+        // The linked row takes the rail's wash; the negative margin keeps its text in line.
+        linked && "-mx-3 rounded-control bg-primary/4 px-3 pt-3"
+      )}
+    >
       <div
         className={cn(
           "flex flex-wrap items-center justify-between gap-3",

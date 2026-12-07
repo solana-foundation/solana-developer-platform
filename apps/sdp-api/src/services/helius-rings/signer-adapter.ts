@@ -329,13 +329,15 @@ export async function signRingsMessage(input: SignRingsMessageInput): Promise<st
  * signer decides the same record the route's scope check named (HOO-2099).
  */
 async function resolveOwnerSigner(input: OwnerSignerInput): Promise<TransactionSigner> {
-  const wallet = await new CustodyConfigStore(
-    getDb(input.env),
-    input.env
-  ).findActiveWalletByPublicKey(input.organizationId, input.projectId, input.owner, {
-    custodyWalletId: input.custodyWalletId ?? null,
-    ringsWalletId: input.ringsWalletId ?? null,
-  });
+  const wallet = await new CustodyConfigStore(getDb(input.env)).findActiveWalletByPublicKey(
+    input.organizationId,
+    input.projectId,
+    input.owner,
+    {
+      custodyWalletId: input.custodyWalletId ?? null,
+      ringsWalletId: input.ringsWalletId ?? null,
+    }
+  );
   if (!wallet) {
     throw new SigningError(`custody does not control ${input.owner}`, "WALLET_NOT_FOUND");
   }

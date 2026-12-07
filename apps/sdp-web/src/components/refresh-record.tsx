@@ -105,7 +105,7 @@ export function RecordBlock({
   children,
   className,
 }: {
-  title?: string;
+  title?: ReactNode;
   hint?: string;
   quiet?: boolean;
   aside?: ReactNode;

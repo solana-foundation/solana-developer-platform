@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import { visibleDashboardTabs } from "@/lib/dashboard-tab-visibility";
 import { selectActiveDashboardTab, useDashboardTab } from "@/lib/dashboard-url-state";
 import { SETTINGS_TABS } from "./settings-tabs";
 
@@ -18,11 +19,11 @@ export function SettingsWorkspace({
   members: ReactNode;
   security: ReactNode;
 }) {
-  const { dashboardAccess } = useDashboardWorkspace();
-  const visibleTabs = SETTINGS_TABS.filter(
-    (tab) => !("capability" in tab) || dashboardAccess.capabilities[tab.capability]
+  const { dashboardAccess, flags } = useDashboardWorkspace();
+  const activeTab = selectActiveDashboardTab(
+    visibleDashboardTabs(SETTINGS_TABS, dashboardAccess.capabilities, flags),
+    useDashboardTab()
   );
-  const activeTab = selectActiveDashboardTab(visibleTabs, useDashboardTab());
   switch (activeTab.id) {
     case "general":
       return general;

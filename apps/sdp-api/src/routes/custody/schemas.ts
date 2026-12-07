@@ -2,26 +2,10 @@
  * Wallet API Schemas
  */
 
-import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import { CUSTODY_PROVIDERS, WALLET_FAUCET_ASSETS } from "@sdp/types/custody";
 import { z } from "zod";
 
 const custodyProviderSchema = z.enum(CUSTODY_PROVIDERS);
-
-// Provider API endpoints are deployment configuration, not tenant input.
-// Keep initialize payloads limited to wallet-scoped choices.
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Initialize Signing
-// ═══════════════════════════════════════════════════════════════════════════
-
-// Local is the one Managed provider with a setup step: it generates and stores the
-// project's key. Every other Managed provider is set up by its first wallet create.
-export const initializeSigningSchema = z.strictObject({
-  provider: z.literal("local"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-export type InitializeSigningRequest = z.infer<typeof initializeSigningSchema>;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Create Wallet
@@ -88,5 +72,8 @@ export const walletIdParamsSchema = z.object({
   walletId: z.string().trim().min(1),
 });
 
-// The amount is the server's: a body naming one is refused.
-export const walletFaucetSchema = z.object({}).strict();
+// The asset is the caller's, the amount the server's: a body naming one is refused. No body
+// (or no asset) asks for SOL.
+export const walletFaucetSchema = z
+  .object({ asset: z.enum(WALLET_FAUCET_ASSETS).default("sol") })
+  .strict();

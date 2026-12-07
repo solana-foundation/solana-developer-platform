@@ -45,7 +45,6 @@ const WALLET: PaymentsDashboardWallet = {
   id: "wallet-moonpay",
   walletId: "provider-moonpay",
   isRuntimeExecutionAllowed: true,
-  custodyConfigId: "cc_test",
   publicKey: "wallet-pubkey",
   label: "USDC Treasury",
   balances: [{ token: "USDC", mint: USDC_MINT, amount: "1000000", uiAmount: "1", decimals: 6 }],

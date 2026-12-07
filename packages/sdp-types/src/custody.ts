@@ -33,27 +33,8 @@ export const CUSTODY_PROVIDERS = [
 export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
 export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
-/**
- * Managed providers with no setup step: the project's first wallet create for
- * one makes its Managed config, and the setup endpoint does not accept it.
- */
-export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
-  "fireblocks",
-  "privy",
-  "coinbase_cdp",
-  "para",
-  "turnkey",
-  "dfns",
-  "ibm_haven",
-  "utila",
-] as const satisfies readonly ManagedCustodyProvider[];
-export type ManagedCustodyProviderWithoutSetup =
-  (typeof MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP)[number];
-
-export function isManagedCustodyProviderWithoutSetup(
-  provider: CustodyProvider
-): provider is ManagedCustodyProviderWithoutSetup {
-  return MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP.some((withoutSetup) => withoutSetup === provider);
+export function isCustodyProvider(value: string): value is CustodyProvider {
+  return CUSTODY_PROVIDERS.some((provider) => provider === value);
 }
 
 /** Whose provider account an integration runs under: the deployment's own (`managed`) or one the project supplied (`byok`). */
@@ -182,14 +163,6 @@ export function isStagedProviderRefusalReason(
 ): reason is StagedProviderRefusalReason {
   return STAGED_PROVIDER_REFUSAL_REASONS.some((stagedReason) => stagedReason === reason);
 }
-
-/**
- * A custody provider's status on a dashboard that lists only the providers the
- * project can use: `active` once it is set up, `available` until then. A
- * provider the project cannot use is hidden, never shown with a status.
- */
-export const CUSTODY_PROVIDER_DISPLAY_STATUSES = ["available", "active"] as const;
-export type CustodyProviderDisplayStatus = (typeof CUSTODY_PROVIDER_DISPLAY_STATUSES)[number];
 
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
@@ -529,34 +502,11 @@ export type CustodyWalletPurpose =
    * tokens around.
    */
   | "dvp_settlement_authority";
-/**
- * Legacy Config lifecycle states; an absent Config is not a stored status. An
- * `archived` Config is retired for good: it never resolves, never re-activates,
- * and never arbitrates the per-scope provider uniqueness.
- */
-export const CUSTODY_CONFIG_STATUSES = ["active", "inactive", "archived"] as const;
-export type CustodyConfigStatus = (typeof CUSTODY_CONFIG_STATUSES)[number];
-
-export type InactiveCustodyConfigStatus = Exclude<CustodyConfigStatus, "active">;
-
-/** Config statuses that leave the provider unconnected for the project. */
-export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigStatus[] =
-  CUSTODY_CONFIG_STATUSES.filter(
-    (status): status is InactiveCustodyConfigStatus => status !== "active"
-  );
 export type CustodyWalletStatus = "active" | "inactive";
 
-export interface InitializeLocalSigningRequest {
-  provider: "local";
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export type InitializeSigningRequest = InitializeLocalSigningRequest;
-
 /**
- * The provider account a new custody wallet lives under: the project's Managed
- * config for a provider, or a BYOK connection. Exactly one is named.
+ * The provider account a new custody wallet lives under: SDP's Managed account
+ * for a provider, or a BYOK connection. Exactly one is named.
  */
 export type CustodyWalletOwnerTarget =
   | { provider: CustodyProvider; connectionId?: never }
@@ -578,20 +528,9 @@ export interface SignerCheckRequest {
   walletId?: string;
 }
 
-export interface CustodyConfigSummary {
-  id: string;
-  organizationId: string;
-  projectId: string | null;
-  provider: CustodyProvider;
-  status: CustodyConfigStatus;
-  createdAt: string;
-}
-
-export type CustodyWalletOwner =
-  | { custodyConfigId: string; custodyConnectionId?: never }
-  | { custodyConfigId?: never; custodyConnectionId: string };
-
-export type CustodyWalletSummary = CustodyWalletOwner & {
+export interface CustodyWalletSummary {
+  /** Present for a BYOK wallet; absent for a Managed one. */
+  custodyConnectionId?: string;
   id: string;
   provider?: CustodyProvider;
   isRuntimeExecutionAllowed: boolean;
@@ -602,7 +541,7 @@ export type CustodyWalletSummary = CustodyWalletOwner & {
   status: CustodyWalletStatus;
   createdAt: string;
   balances?: CustodyWalletTokenBalance[];
-};
+}
 
 export interface CustodyWalletBalance {
   token: "SOL";
@@ -659,19 +598,9 @@ export interface CustodyWalletMetadataResponse {
   wallet: CustodyWalletMetadata;
 }
 
-export interface CustodyConfigsResponse {
-  configs: CustodyConfigSummary[];
-}
-
 export interface DeleteWalletResponse {
   walletId: string;
   deleted: true;
-}
-
-export interface InitializeSigningResponse {
-  configId: string;
-  publicKey: string;
-  walletId: string;
 }
 
 export interface SignerCheckResponse {
@@ -694,12 +623,77 @@ export interface SignerCheckResponse {
 /** Where a devnet faucet airdrop stood when the endpoint stopped waiting for it. */
 export const WALLET_FAUCET_STATUSES = ["confirmed", "failed", "timeout"] as const;
 export type WalletFaucetStatus = (typeof WALLET_FAUCET_STATUSES)[number];
+/** A stablecoin drip's only status: the issuer took it and sends on its own schedule. */
+export const WALLET_STABLECOIN_FAUCET_STATUSES = ["requested"] as const;
+export type WalletStablecoinFaucetStatus = (typeof WALLET_STABLECOIN_FAUCET_STATUSES)[number];
 
-export interface WalletFaucetResponse {
+/**
+ * `error.details.reason` on a failed stablecoin drip. `outcomeUnknown`: SDP cannot tell whether
+ * the issuer sent it (no answer, a cut connection, an issuer 5xx), so the tokens may still arrive
+ * and the wallet's hour stays spent. `notSent`: the issuer refused (a 4xx) or was never called,
+ * so the hour is given back.
+ */
+export const WALLET_FAUCET_FAILURE_REASONS = {
+  outcomeUnknown: "issuer_outcome_unknown",
+  notSent: "issuer_not_sent",
+} as const;
+
+/**
+ * What the devnet faucet can send a sandbox wallet. SOL is the cluster's own airdrop; the
+ * stablecoins come from their issuer's faucet (Circle for USDC and EURC, Paxos for PYUSD and
+ * USDG), so SDP never holds or signs for them.
+ */
+export const WALLET_STABLECOIN_FAUCET_ASSETS = ["usdc", "eurc", "pyusd", "usdg"] as const;
+export type WalletStablecoinFaucetAsset = (typeof WALLET_STABLECOIN_FAUCET_ASSETS)[number];
+export const WALLET_FAUCET_ASSETS = ["sol", ...WALLET_STABLECOIN_FAUCET_ASSETS] as const;
+export type WalletFaucetAsset = (typeof WALLET_FAUCET_ASSETS)[number];
+
+/** The issuer whose faucet sends each stablecoin, and the token name that faucet takes. */
+export type WalletStablecoinFaucetIssuer =
+  | { name: "circle"; token: "USDC" | "EURC" }
+  | { name: "paxos"; token: "PYUSD" | "USDG" };
+export const WALLET_STABLECOIN_FAUCET_ISSUERS = {
+  usdc: { name: "circle", token: "USDC" },
+  eurc: { name: "circle", token: "EURC" },
+  pyusd: { name: "paxos", token: "PYUSD" },
+  usdg: { name: "paxos", token: "USDG" },
+} as const satisfies Record<WalletStablecoinFaucetAsset, WalletStablecoinFaucetIssuer>;
+
+/**
+ * Each issuer's own faucet site, where a person requests by hand when SDP does not. Beside the
+ * issuer map, so the dashboard links each token to the issuer the API asks.
+ */
+export const WALLET_STABLECOIN_FAUCET_SITES = {
+  circle: "https://faucet.circle.com",
+  paxos: "https://faucet.paxos.com",
+} as const satisfies Record<WalletStablecoinFaucetIssuer["name"], string>;
+
+/** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */
+export interface WalletSolFaucetResponse {
+  asset: "sol";
   signature: string;
   status: WalletFaucetStatus;
   /** The airdropped amount in lamports, as a decimal string. */
   lamports: string;
+}
+
+/**
+ * A stablecoin drip the issuer's faucet accepted. The issuer sends it on its own schedule and
+ * names no transaction, so there is no signature to wait on.
+ */
+export interface WalletStablecoinFaucetResponse {
+  asset: WalletStablecoinFaucetAsset;
+  status: WalletStablecoinFaucetStatus;
+}
+
+export type WalletFaucetResponse = WalletSolFaucetResponse | WalletStablecoinFaucetResponse;
+
+/**
+ * The assets this deployment requests itself. The rest (Circle's, without its key) are left to
+ * the token's own faucet site.
+ */
+export interface WalletFaucetAssetsResponse {
+  requestable: WalletFaucetAsset[];
 }
 
 /**
@@ -773,21 +767,10 @@ export function isProviderCredentialCreationInProgress(status: ProviderCredentia
   return status === "creating";
 }
 
-/**
- * Which record actually backs signing for a provider in the current scope.
- *
- * `none` covers the case that matters most for setup: a provider the deployment
- * has environment credentials for is *available to install*, not installed. Only
- * an explicit initialize produces a Config, and only a checked credential
- * produces a Connection.
- */
-export type CustodyEffectiveTargetType = "none" | "config" | "connection";
-
 export interface CustodyProviderSetupStatus {
   provider: CustodyProvider;
-  /** An active `custody_configs` row exists in this scope — the legacy path. */
-  hasLegacyConfig: boolean;
-  effectiveTargetType: CustodyEffectiveTargetType;
+  /** SDP supplies the provider to this project as Managed custody (Integration State Provided). */
+  managedProvided: boolean;
   /** Bounded per provider: counts only, never a nested Connection inventory. */
   connectionCounts: Record<CustodyConnectionLifecycle, number>;
 }

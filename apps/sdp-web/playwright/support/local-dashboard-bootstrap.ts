@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Browser, Page, Response } from "@playwright/test";
 import type { CounterpartyAccountResponse, CounterpartyResponse } from "@sdp/types/counterparties";
-import type { WalletFaucetResponse } from "@sdp/types/custody";
+import type { WalletSolFaucetResponse } from "@sdp/types/custody";
 import type { OrganizationSettings, OrganizationTier } from "@sdp/types/organizations";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import type { ListProjectsResponse } from "@sdp/types/projects";
@@ -64,12 +64,6 @@ type PlaywrightCustodyProvider = "local" | "privy";
 
 interface CreateWalletResponse {
   wallet: PlaywrightWalletFixture;
-}
-
-interface InitializeWalletResponse {
-  configId: string;
-  publicKey: string;
-  walletId: string;
 }
 
 interface ListWalletsResponse {
@@ -441,7 +435,7 @@ async function requestWalletAirdropLamports(
     }
   }
 
-  const airdrop = await api.post<WalletFaucetResponse>(
+  const airdrop = await api.post<WalletSolFaucetResponse>(
     `/internal/dashboard/wallets/${encodeURIComponent(wallet.walletId)}/faucet`
   );
   if (airdrop.status === "failed") {
@@ -723,7 +717,7 @@ export async function bootstrapLocalWalletFixtures(input: {
   const api = createLocalApiClient(runtimeEnv.localApiBaseUrl, bearerToken, projectId);
 
   const createdWalletIds = [
-    await initializeOrCreateWallet(api, provider, input.walletLabel ?? "Treasury"),
+    await createFirstWallet(api, provider, input.walletLabel ?? "Treasury"),
   ];
 
   for (let index = 1; index < walletCount; index += 1) {
@@ -766,38 +760,35 @@ export async function bootstrapLocalWalletFixtures(input: {
   };
 }
 
-// Local signing has a setup step; a hosted provider's first create sets its config up.
-async function initializeOrCreateWallet(
+// A project holds one local wallet, so a bootstrap rerun on the same project gets 409 and uses
+// the wallet the earlier run made.
+async function createFirstWallet(
   api: LocalApiClient,
   provider: PlaywrightCustodyProvider,
   label: string
 ): Promise<string> {
-  if (provider === "local") {
-    try {
-      const initialized = await api.post<InitializeWalletResponse>(
-        "/v1/wallets/managed-signing/initialize-with-wallet",
-        {
-          provider,
-          walletLabel: label,
-        }
-      );
-      return initialized.walletId;
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.includes("Signing already initialized for org")
-      ) {
-        throw error;
-      }
+  try {
+    const created = await api.post<CreateWalletResponse>("/v1/wallets", {
+      provider,
+      label,
+      purpose: "transfer",
+    });
+    return created.wallet.walletId;
+  } catch (error) {
+    if (
+      provider !== "local" ||
+      !(error instanceof Error) ||
+      !error.message.startsWith("Local API request failed (409)")
+    ) {
+      throw error;
     }
   }
-
-  const created = await api.post<CreateWalletResponse>("/v1/wallets", {
-    provider,
-    label,
-    purpose: "transfer",
-  });
-  return created.wallet.walletId;
+  const { wallets } = await api.get<ListWalletsResponse>("/v1/wallets?provider=local");
+  const [existing, ...others] = wallets;
+  if (!existing || others.length > 0) {
+    throw new Error(`Expected one local wallet after a 409, found ${wallets.length}`);
+  }
+  return existing.walletId;
 }
 
 export async function createExternalSolanaAddress(): Promise<string> {

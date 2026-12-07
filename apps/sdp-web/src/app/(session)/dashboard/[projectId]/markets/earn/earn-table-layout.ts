@@ -1,5 +1,5 @@
-import type { TreasuryTableColumns } from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-layout";
 import type { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./embedded-yield-layout";
+import type { TreasuryTableColumns } from "./treasury/treasury-layout";
 
 /**
  * What Earn's tables share, Treasury's and Embedded Yield's alike: the

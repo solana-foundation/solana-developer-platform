@@ -9,7 +9,6 @@ import { getOrCreateDvpSettlementWallet } from "@/services/dvp/settlement-wallet
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
-import { seedManagedCustodyConfig } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -36,7 +35,6 @@ const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWa
 const ORGANIZATION_ID = "org_api_key_provisioning";
 const PROJECT_ID = "prj_api_key_provisioning";
 const CONNECTION_ID = "cconn_api_key_provisioning";
-const MANAGED_CONFIG_ID = "cust_api_key_provisioning_privy";
 const FOREIGN_PROJECT_ID = "prj_api_key_provisioning_foreign";
 const FOREIGN_CONNECTION_ID = "cconn_api_key_provisioning_foreign";
 const USER_ID = "usr_api_key_provisioning";
@@ -102,29 +100,22 @@ describe("provisionApiKeyWallet", () => {
     expect(
       await getDb(env)
         .prepare(
-          `SELECT custody_connection_id, custody_config_id, label, purpose, status
+          `SELECT custody_connection_id, label, purpose, status
            FROM custody_wallets WHERE id = ?`
         )
         .bind(wallet.id)
         .first()
     ).toEqual({
       custody_connection_id: CONNECTION_ID,
-      custody_config_id: null,
       label: "Settlement wallet",
       purpose: "dvp_settlement_authority",
       status: "active",
     });
   });
 
-  it("provisions a DvP settlement wallet under the named provider's Managed config", async () => {
+  it("provisions a DvP settlement wallet as a Managed wallet of the named provider", async () => {
     env.PRIVY_APP_ID = "api-key-provisioning-managed-app";
     env.PRIVY_APP_SECRET = "api-key-provisioning-managed-secret";
-    await seedManagedCustodyConfig(getDb(env), {
-      id: MANAGED_CONFIG_ID,
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-    });
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "managed_settlement_wallet",
       address: TEST_SOLANA_ADDRESSES.wallet2,
@@ -145,13 +136,14 @@ describe("provisionApiKeyWallet", () => {
     expect(wallet.walletId).toBe("privy_managed_settlement_wallet");
     expect(
       await getDb(env).queryOne(
-        `SELECT custody_connection_id, custody_config_id, public_key, label, purpose, status
+        `SELECT custody_connection_id, project_id, provider, public_key, label, purpose, status
          FROM custody_wallets WHERE id = ?`,
         [wallet.id]
       )
     ).toEqual({
       custody_connection_id: null,
-      custody_config_id: MANAGED_CONFIG_ID,
+      project_id: PROJECT_ID,
+      provider: "privy",
       public_key: TEST_SOLANA_ADDRESSES.wallet2,
       label: "Settlement wallet",
       purpose: "dvp_settlement_authority",

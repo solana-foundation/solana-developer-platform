@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
-import type { CustodyWalletOwner, CustodyWalletSummary } from "@sdp/types/custody";
+import type { CustodyWalletSummary } from "@sdp/types/custody";
 import type { OrganizationRole } from "@sdp/types/roles";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
 import { Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { readWalletFavorites, walletFavoritesKey } from "@/lib/wallet-favorites";
 import { stubClerkSession } from "@/test/clerk";
 import {
@@ -37,11 +37,10 @@ function favoritesKey(): string {
 }
 
 function makeWallet(
-  overrides: Partial<Omit<CustodyWalletSummary, keyof CustodyWalletOwner>>
+  overrides: Partial<Omit<CustodyWalletSummary, "custodyConnectionId">>
 ): CustodyWalletSummary {
   return {
     id: "row",
-    custodyConfigId: "config",
     provider: "fireblocks",
     isRuntimeExecutionAllowed: true,
     walletId: "fb_wallet",
@@ -80,7 +79,7 @@ function renderOverview(
   return render(
     <WalletsOverview
       canManageCustody={role === "admin"}
-      configsError={null}
+      providersError={null}
       wallets={[SETTLEMENT, OFF_RAMP]}
       walletsError={null}
       {...overrides}

@@ -116,7 +116,8 @@ async function inspectBatch(
       // it without parsing the payload again.
       const vaultId = denormalizeFireblocksWalletId(target.wallet_id);
       // Transfers, RAW signing and program calls are judged apart: SDP signs
-      // recurring payments, batches and Earn through the last two. Their verdicts
+      // recurring payments, batches and Earn as program calls and never sends RAW,
+      // which is judged because a bare RAW allow lets the credential sign alone. Their verdicts
       // read only the policy already in hand, so a failed USDC catalogue read
       // leaves Transfer unknown without hiding missing signing coverage.
       const signing = inspectFireblocksSigningPolicy(policy.value, vaultId, [credential.assetId]);

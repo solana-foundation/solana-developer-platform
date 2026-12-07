@@ -34,7 +34,7 @@ import { getLogger } from "@/runtime/logger";
 import { VENDOR_CALL_EVENT } from "@/runtime/vendor-calls";
 import { cancelFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createManagedSigner } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
@@ -743,8 +743,7 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
       PROJECT_ID,
       MANAGED_WALLET_ID,
       "recurring.cancel",
-      (organizationId, record) =>
-        createSignerFromEncryptedConfig(signingEnv, organizationId, record)
+      (scope) => createManagedSigner(signingEnv, scope.provider)
     );
   }
 });
