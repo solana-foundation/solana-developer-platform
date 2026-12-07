@@ -1,19 +1,16 @@
-import type { DashboardFlags } from "@/flags/dashboard";
 import type { MessageKey } from "@/i18n/messages";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 
 /**
- * Earn's view tabs in display order. The first is the default and carries no `?tab=`. A tab
- * naming a flag shows only while that flag is on: Cash lists custody wallets, so it follows the
- * custody flag the way every wallet surface does.
+ * Earn's view tabs in display order. The first is the default and carries no `?tab=`, and a
+ * `?tab=` naming no tab here (a stale `?tab=cash`) opens it.
  */
 export const EARN_TABS = [
   { id: "strategies", labelKey: "DashboardMarkets.earn.tabs.strategies" },
-  { id: "cash", labelKey: "DashboardMarkets.earn.tabs.cash", flag: "custody" },
   { id: "movements", labelKey: "DashboardMarkets.earn.tabs.movements" },
   { id: "customers", labelKey: "DashboardMarkets.earn.tabs.customers" },
   { id: "integration", labelKey: "DashboardMarkets.earn.tabs.integration" },
-] as const satisfies readonly { id: string; labelKey: MessageKey; flag?: keyof DashboardFlags }[];
+] as const satisfies readonly { id: string; labelKey: MessageKey }[];
 
 export type EarnTabId = (typeof EARN_TABS)[number]["id"];
 

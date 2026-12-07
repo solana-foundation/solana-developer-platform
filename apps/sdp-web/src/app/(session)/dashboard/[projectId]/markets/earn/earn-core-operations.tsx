@@ -76,8 +76,7 @@ function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPosition, 
 
 /**
  * Calls `onChange` whenever an operation in the shared feed changes status, so holdings and cash
- * refresh on Strategies, Cash and Movements alike, whether or not the activity list is on
- * screen. It reads the feed the list reads (one shared query, no timer of its own). The first
+ * refresh on Strategies and Movements alike, whether or not the activity list is on screen. It reads the feed the list reads (one shared query, no timer of its own). The first
  * read of an operation is only recorded, except an operation the feed reported active that has
  * already finished: that is a completion this page has not seen. Historical completions never
  * call it.

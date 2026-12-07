@@ -22,7 +22,6 @@ import {
   useEarnOperation,
   useEarnOperations,
 } from "@/lib/earn-core-data";
-import { TREASURY_WALLETS_BODY } from "./treasury-layout";
 import {
   EarnTransactionModalLoading,
   TreasurySolutionsWorkspace,
@@ -71,7 +70,6 @@ if (!window.matchMedia) {
 }
 
 const mocks = vi.hoisted(() => ({
-  canManageCustody: true,
   canWrite: true,
   environment: "sandbox" as "sandbox" | "production",
   // Every cluster value useEarnStrategies was asked for, across renders.
@@ -117,7 +115,6 @@ const mocks = vi.hoisted(() => ({
   mainnetStrategiesUnavailable: false,
   strategyMissingShareMint: false,
   walletsError: false,
-  walletsEmpty: false,
   corruptStableShareMint: false,
   secondWalletBalances: undefined as
     | Array<{ token: string; mint: string; amount: string; uiAmount: string; decimals: number }>
@@ -137,7 +134,7 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({ sdpEnvironment: mocks.environment }),
   useCanWrite: () => mocks.canWrite,
   useOptionalDashboardWorkspace: () => ({
-    dashboardAccess: { capabilities: { canManageCustody: mocks.canManageCustody } },
+    dashboardAccess: { capabilities: { canManageCustody: true } },
     flags: { custody: true },
   }),
 }));
@@ -148,40 +145,38 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding
     isLoading: false,
     refreshBalances: mocks.refreshWalletBalances,
     refresh: mocks.refreshWallets,
-    wallets: mocks.walletsEmpty
-      ? []
-      : [
-          {
-            id: "cwlt_live",
-            custodyConfigId: "custody_live",
-            isRuntimeExecutionAllowed: true,
-            walletId: "privy_live",
-            publicKey: "LiveWallet111111111111111111111111111111111",
-            label: "Operating treasury",
-            purpose: null,
-            status: "active",
-            createdAt: "2026-08-18T00:00:00.000Z",
-            provider: "privy",
-            balances: mocks.walletBalances,
-          },
-          ...(mocks.secondWalletBalances
-            ? [
-                {
-                  id: "cwlt_second",
-                  custodyConfigId: "custody_live",
-                  isRuntimeExecutionAllowed: true,
-                  walletId: "privy_second",
-                  publicKey: "SecondWallet1111111111111111111111111111111",
-                  label: "Reserve treasury",
-                  purpose: null,
-                  status: "active",
-                  createdAt: "2026-08-18T00:00:00.000Z",
-                  provider: "privy",
-                  balances: mocks.secondWalletBalances,
-                },
-              ]
-            : []),
-        ],
+    wallets: [
+      {
+        id: "cwlt_live",
+        custodyConfigId: "custody_live",
+        isRuntimeExecutionAllowed: true,
+        walletId: "privy_live",
+        publicKey: "LiveWallet111111111111111111111111111111111",
+        label: "Operating treasury",
+        purpose: null,
+        status: "active",
+        createdAt: "2026-08-18T00:00:00.000Z",
+        provider: "privy",
+        balances: mocks.walletBalances,
+      },
+      ...(mocks.secondWalletBalances
+        ? [
+            {
+              id: "cwlt_second",
+              custodyConfigId: "custody_live",
+              isRuntimeExecutionAllowed: true,
+              walletId: "privy_second",
+              publicKey: "SecondWallet1111111111111111111111111111111",
+              label: "Reserve treasury",
+              purpose: null,
+              status: "active",
+              createdAt: "2026-08-18T00:00:00.000Z",
+              provider: "privy",
+              balances: mocks.secondWalletBalances,
+            },
+          ]
+        : []),
+    ],
   }),
 }));
 
@@ -685,7 +680,6 @@ beforeEach(() => {
   feed.recent = [];
   mocks.canWrite = true;
   mocks.positionsAfterMovementIds = [];
-  mocks.canManageCustody = true;
   mocks.environment = "sandbox";
   mocks.strategiesClusterRequests = [];
   mocks.coreAction = undefined;
@@ -711,7 +705,6 @@ beforeEach(() => {
   mocks.secondWalletBalances = undefined;
   mocks.strategyMissingShareMint = false;
   mocks.walletsError = false;
-  mocks.walletsEmpty = false;
   mocks.corruptStableShareMint = false;
   mocks.composition = undefined;
   vi.clearAllMocks();
@@ -746,8 +739,8 @@ describe("TreasurySolutionsWorkspace", () => {
   });
 
   it("refreshes holdings when work finishes on a tab that does not list it", async () => {
-    // Cash and Strategies draw no activity rows, so the workspace's own watch must refresh.
-    renderWorkspace("cash");
+    // Strategies draws no activity rows, so the workspace's own watch must refresh.
+    renderWorkspace("strategies");
     expect(coreFeed).toBeUndefined();
     await observe(coreOperation("submitted"));
     await observe(coreOperation("completed"));
@@ -891,30 +884,6 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(screen.getByRole("status").textContent).toBe("Loading…");
   });
 
-  it("guides a treasury with no wallet straight into wallet setup", () => {
-    mocks.walletsEmpty = true;
-    mocks.positionsEmpty = true;
-    const view = renderWorkspace("cash");
-
-    expect(screen.getByText("No custody wallets yet")).toBeTruthy();
-    const action = screen.getByRole("link", { name: "Create wallet" });
-    expect(action.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/wallets/setup");
-    expect(screen.queryByRole("link", { name: "View all" })).toBeNull();
-    // The strategies still list on their own tab.
-    view.rerender(workspaceElement("strategies"));
-    expect(screen.getByRole("heading", { name: "Available strategies" })).toBeTruthy();
-  });
-
-  it("does not offer wallet setup without custody management permission", () => {
-    mocks.canManageCustody = false;
-    mocks.walletsEmpty = true;
-    mocks.positionsEmpty = true;
-    renderWorkspace("cash");
-
-    expect(screen.getByText("No custody wallets yet")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Create wallet" })).toBeNull();
-  });
-
   it("renders live wallets, positions and the strategy catalogue", async () => {
     const user = userEvent.setup();
     const view = renderWorkspace();
@@ -972,15 +941,8 @@ describe("TreasurySolutionsWorkspace", () => {
     await user.click(within(vaultStrategyRow).getByRole("button", { name: "Deposit" }));
     expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
 
-    // The Cash tab: vault ownership renders as the wallet's deployed line, never as a
-    // receipt-token tile or a raw share count, and the open dialog survives the switch.
-    view.rerender(workspaceElement("cash"));
-    expect(screen.getByRole("heading", { name: "Custody wallets" })).toBeTruthy();
-    expect(screen.getAllByText("Available cash").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Deployed").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("$130.50").length).toBeGreaterThan(0);
-    expect(screen.queryByText("kUSDC")).toBeNull();
-    expect(screen.queryByText("119.5")).toBeNull();
+    // The open dialog survives a switch to Movements.
+    view.rerender(workspaceElement("movements"));
     expect(screen.queryByRole("heading", { name: "Active positions" })).toBeNull();
     expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
   });
@@ -1320,7 +1282,7 @@ describe("TreasurySolutionsWorkspace", () => {
 
   it("reads an unreadable wallet balance as unavailable across every figure, never zero", () => {
     mocks.walletBalances = undefined;
-    const view = renderWorkspace();
+    renderWorkspace();
 
     expect(screen.getByLabelText("A wallet balance could not be read")).toBeTruthy();
     // Deployed goes unavailable too: an unread wallet may hold a receipt token
@@ -1332,10 +1294,6 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(screen.queryByText("100.0%")).toBeNull();
     // And the strategy rows stop claiming an absence they cannot support.
     expect(screen.queryByText("No active position")).toBeNull();
-    // Nor do the wallet tiles claim an empty or a known balance.
-    view.rerender(workspaceElement("cash"));
-    expect(screen.queryByText("$0.00")).toBeNull();
-    expect(screen.queryByText("$2,500.00")).toBeNull();
   });
 
   it("counts an SDP-issued stablecoin the static catalogue cannot know", () => {
@@ -1412,7 +1370,7 @@ describe("TreasurySolutionsWorkspace", () => {
 
   it("says nothing it cannot witness when the wallet read fails outright", () => {
     mocks.walletsError = true;
-    const view = renderWorkspace();
+    renderWorkspace();
 
     expect(screen.getByLabelText("A wallet balance could not be read")).toBeTruthy();
     expect(screen.getByLabelText("A position value could not be read")).toBeTruthy();
@@ -1420,21 +1378,18 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(screen.queryByText("No active position")).toBeNull();
     // No bar without a share: an empty track would read as 0% deployed.
     expect(screen.queryByTestId("treasury-allocation-bar")).toBeNull();
-
-    view.rerender(workspaceElement("cash"));
-    const walletsError = screen.getByText("Wallets could not be loaded. Refresh to try again.");
-    // The failed read keeps the tile row's footprint, so the tab does not collapse.
-    expect(walletsError.parentElement?.className).toContain(TREASURY_WALLETS_BODY);
-    expect(screen.queryByText("$0.00")).toBeNull();
   });
 
-  it("never hides a cash tile because a catalogue row claims a stable mint as its share mint", () => {
-    // A corrupt or mis-synced row must not make real USDC disappear while the
-    // summary still counts it: the page would contradict itself about cash.
+  it("never reads held cash as vault shares when a catalogue row claims a stable mint", () => {
+    // A corrupt or mis-synced row must not turn the wallet's USDC into shares no
+    // position records, which would leave the deployed total uncertified.
     mocks.corruptStableShareMint = true;
-    renderWorkspace("cash");
+    renderWorkspace();
 
-    // The tile's amount, which only the wallet card renders.
+    expect(summaryFigure()).toBe("$130.50");
+    expect(
+      screen.queryByLabelText("A wallet holds vault shares with no matching position")
+    ).toBeNull();
     expect(screen.getAllByText("$2,500.00").length).toBeGreaterThan(0);
   });
 
@@ -1487,7 +1442,7 @@ describe("TreasurySolutionsWorkspace", () => {
 
   it("keeps a deployed wallet honest when the positions read fails", () => {
     mocks.positionsError = true;
-    const view = renderWorkspace();
+    renderWorkspace();
 
     expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
     expect(within(livePositionRow()).getByText("Last verified balance")).toBeTruthy();
@@ -1495,23 +1450,15 @@ describe("TreasurySolutionsWorkspace", () => {
 
     // Summary side: deployed unavailable, never zero.
     expect(screen.getByLabelText("A position value could not be read")).toBeTruthy();
-    // Wallet card: receipt tiles stay hidden (their mints are known from the
-    // stale read), but the deployment must read unavailable, not idle.
-    view.rerender(workspaceElement("cash"));
-    expect(screen.queryByText("kUSDC")).toBeNull();
-    expect(screen.getByText("Deployed")).toBeTruthy();
-    expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
-    expect(screen.queryByText("$130.50")).toBeNull();
-    expect(screen.queryByText("0.0%")).toBeNull();
   });
 
   it("never erases a receipt-token holding that no recorded position accounts for", () => {
     // kPYUSD's mint is known only from the strategy catalogue and has no
-    // position row (deposited outside SDP), so its tile is hidden. The
+    // position row (deposited outside SDP), so it is not cash. The
     // deployment must then read unavailable rather than the recorded-only
     // total, and the summary must not claim a share of a float it cannot see
     // in full. Also pins the catalogue half of the share-mint union: drop it
-    // and the tile reappears here.
+    // and the summary certifies the recorded-only total here.
     mocks.walletBalances = [
       { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
       { token: "kUSDC", mint: SHARE_MINT, amount: "119500000", uiAmount: "119.5", decimals: 6 },
@@ -1523,7 +1470,7 @@ describe("TreasurySolutionsWorkspace", () => {
         decimals: 6,
       },
     ];
-    const view = renderWorkspace();
+    renderWorkspace();
 
     // Every read came back here, so the caption names the real problem rather
     // than blaming a position value the table below is listing fine.
@@ -1543,14 +1490,7 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
-
-    // The Cash tab hides the receipt tile and reads the deployment unavailable.
-    view.rerender(workspaceElement("cash"));
     expect(screen.queryByText("kPYUSD")).toBeNull();
-    expect(screen.getByText("Deployed")).toBeTruthy();
-    expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
-    expect(screen.queryByText("$0.00")).toBeNull();
-    expect(screen.queryByText("0.0%")).toBeNull();
   });
 
   it("reports every money figure as unavailable while the strategy catalogue is not", () => {

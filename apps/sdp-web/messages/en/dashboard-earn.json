@@ -49,7 +49,6 @@
     "earn": {
       "tabs": {
         "strategies": "Strategies",
-        "cash": "Cash",
         "movements": "Movements",
         "customers": "Customers",
         "integration": "Integration"
@@ -70,7 +69,6 @@
     "treasury": {
       "eyebrow": "Portfolio overview",
       "description": "Review custody balances for the selected project, provider strategies for its environment, and organization-wide custodial positions.",
-      "summaryCash": "Available cash",
       "summaryDeposited": "Deposited",
       "summaryApyCaption": "Value-weighted live rate across open positions",
       "summaryApyUnavailable": "Shows once every position has a live value and rate.",
@@ -85,18 +83,11 @@
       "summaryRemainingCaption": "Still in custody wallets",
       "summaryEmptyFloat": "No stablecoin balances to allocate yet",
       "summaryShareUnavailable": "Unavailable until every figure reads",
-      "connectedWallets": "Custody wallets",
-      "viewAll": "View all",
       "walletDescription": "Active wallets and token balances read from the selected project.",
       "liveBalances": "Live balances",
       "balanceUnavailable": "Balance unavailable",
       "noTokenBalances": "No cash balances",
-      "walletDeployed": "Deployed",
-      "walletsError": "Wallets could not be loaded. Refresh to try again.",
-      "walletsEmptyTitle": "No custody wallets yet",
-      "walletsEmptyDescription": "Create a wallet to deposit into a strategy.",
       "unnamedWallet": "Unnamed wallet",
-      "walletProviderUnknown": "Custody",
       "vaultPositionsTitle": "Active positions",
       "vaultPositionsDescription": "Every open vault position recorded for the selected project, hydrated from chain when the provider is available.",
       "vaultPositionsErrorTitle": "Positions could not be loaded",

@@ -2,13 +2,14 @@
 
 Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
-them and `earnTabHref` links to one; no other route serves a tab. Strategies,
-Cash and Movements are views of one holdings workspace
-(`TreasurySolutionsWorkspace`), kept mounted across them so an open dialog and
-its reads survive a switch. Customers is Embedded Yield and Integration is the
-guide. The server renders the requested tab, so a page opened on Customers
-or Integration never mounts the holdings workspace or starts its RPC-backed
-reads. A link to a sibling tab is a `DashboardTabLink`, which switches in place
+them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
+naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
+Movements are views of one holdings workspace (`TreasurySolutionsWorkspace`),
+kept mounted across them so an open dialog and its reads survive a switch.
+Customers is Embedded Yield and Integration is the guide. No Earn tab lists
+custody wallets; the Strategies summary carries their stablecoin total. The
+server renders the requested tab, so a page opened on Customers or Integration
+never mounts the holdings workspace or starts its RPC-backed reads. A link to a sibling tab is a `DashboardTabLink`, which switches in place
 like the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
@@ -54,9 +55,9 @@ The default activity view polls active work and the newest 50 history entries.
 Older pages load on demand and keep their snapshot while expanded; Refresh
 returns to the newest page. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
-either feed or detail must refresh holdings on Strategies, Cash and Movements
-alike: the holdings workspace watches the feed
-(`useEarnOperationStatusChanges`) whichever of the three is open.
+either feed or detail must refresh holdings on Strategies and Movements alike:
+the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
+whichever of the two is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
 the loaded row whose operation id or `earn.movement` reference matches. No read

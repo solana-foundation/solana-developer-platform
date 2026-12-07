@@ -30,23 +30,11 @@ export const TREASURY_PROGRAM_COLUMNS = {
   actions: "w-[28%] text-right @2xl:w-[22%]",
 } as const;
 
-/**
- * The custody wallet tiles: one column on a phone, two once the column is 528px (`@xl`), the
- * Wallets page's gap.
- */
-export const TREASURY_WALLET_GRID = "grid min-w-0 gap-5 @xl:grid-cols-2";
-
 /** Any Treasury table's columns, as the route skeleton draws them. */
 export type TreasuryTableColumns =
   | typeof TREASURY_POSITION_COLUMNS
   | typeof TREASURY_STRATEGY_COLUMNS
   | typeof TREASURY_PROGRAM_COLUMNS;
-
-/**
- * The wallets body keeps one tile row's height in every state (a tile is 137px), so a load that
- * ends in an error moves nothing under it.
- */
-export const TREASURY_WALLETS_BODY = "flex min-h-[8.5625rem] min-w-0 flex-col";
 
 /**
  * The strategies body keeps the four-row table's height in every state (a 30px head over four

@@ -97,7 +97,7 @@ describe("dashboard workspace tab URL state", () => {
   });
 
   // The Markets landing and a transaction's View in Earn open Earn on one of its tabs.
-  it.each(["strategies", "cash", "movements", "customers", "integration"])(
+  it.each(["strategies", "movements", "customers", "integration"])(
     "keeps Earn's %s tab when a link from another page opens it",
     (tab) => {
       expect(
@@ -110,12 +110,13 @@ describe("dashboard workspace tab URL state", () => {
     }
   );
 
-  it("clears a tab Earn does not own", () => {
+  // Cash was cut from Earn, so an old `?tab=cash` link opens Strategies.
+  it.each(["playground", "cash"])("clears a tab Earn does not own (%s)", (tab) => {
     expect(
       shouldClearDashboardTabAfterPathnameChange({
         previousPathname: "/dashboard/payments",
         pathname: "/dashboard/markets/earn",
-        tab: "playground",
+        tab,
       })
     ).toBe(true);
   });
