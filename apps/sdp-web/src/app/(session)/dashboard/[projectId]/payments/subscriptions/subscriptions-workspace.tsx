@@ -279,6 +279,7 @@ function PlansTable({
                         body={t("DashboardPayments.subscriptions.archiveConfirmBody")}
                         confirmLabel={t("DashboardPayments.subscriptions.archivePlan")}
                         busy={busy && pending?.action === "archive"}
+                        held={pending !== null}
                         onKeep={() => setConfirmingArchive(null)}
                         onConfirm={() => void run(plan, "archive")}
                       />

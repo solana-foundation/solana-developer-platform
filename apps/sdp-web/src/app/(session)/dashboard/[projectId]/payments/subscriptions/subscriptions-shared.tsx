@@ -13,13 +13,17 @@ export function ConfirmPanel({
   body,
   confirmLabel,
   busy,
+  held = false,
   onKeep,
   onConfirm,
 }: {
   head: string;
   body: string;
   confirmLabel: string;
+  /** This confirmation's own request is running: the confirm button spins. */
   busy: boolean;
+  /** Another request on the page is running: both buttons wait for it. */
+  held?: boolean;
   onKeep: () => void;
   onConfirm: () => void;
 }) {
@@ -40,10 +44,17 @@ export function ConfirmPanel({
         {body}
       </p>
       <div className="mt-3 flex flex-wrap items-center justify-end gap-4">
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onKeep}>
+        <Button type="button" variant="ghost" size="sm" disabled={busy || held} onClick={onKeep}>
           {t("DashboardPayments.subscriptions.keep")}
         </Button>
-        <Button type="button" variant="destructive" size="sm" loading={busy} onClick={onConfirm}>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          loading={busy}
+          disabled={held && !busy}
+          onClick={onConfirm}
+        >
           {confirmLabel}
         </Button>
       </div>

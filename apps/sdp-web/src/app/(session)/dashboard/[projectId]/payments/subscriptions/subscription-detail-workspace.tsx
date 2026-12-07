@@ -262,6 +262,7 @@ function SubscriptionActions({
           body={t("DashboardPayments.subscriptions.cancelConfirmBody")}
           confirmLabel={t("DashboardPayments.subscriptions.cancelSubscription")}
           busy={pendingAction === "cancel"}
+          held={pendingAction !== null}
           onKeep={() => setConfirmingCancel(false)}
           onConfirm={() => void submit("cancel")}
         />
