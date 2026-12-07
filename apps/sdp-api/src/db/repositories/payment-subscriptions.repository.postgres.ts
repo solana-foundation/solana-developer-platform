@@ -1211,6 +1211,41 @@ export function createPostgresPaymentSubscriptionsRepository(
       return row ? mapAttemptRow(row) : null;
     },
 
+    async recordDirectCollectionSend(params) {
+      const row = await db
+        .prepare(
+          `UPDATE payment_subscription_collection_attempts attempt
+              SET signature = ?, last_valid_block_height = ?::numeric, updated_at = ?
+            WHERE attempt.id = ?
+              AND attempt.organization_id = ?
+              AND attempt.project_id = ?
+              AND attempt.status = 'processing'
+              AND attempt.signature IS NULL
+              AND EXISTS (
+                    SELECT 1 FROM payment_subscriptions s
+                      JOIN payment_subscription_plans plan
+                        ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+                       AND plan.project_id = s.project_id
+                     WHERE s.id = attempt.subscription_id
+                       AND s.organization_id = attempt.organization_id
+                       AND s.project_id = attempt.project_id
+                       AND s.status = ANY(?::text[])
+                       AND plan.status = 'active')
+          RETURNING attempt.*`
+        )
+        .bind(
+          params.signature,
+          params.lastValidBlockHeight,
+          params.updatedAt,
+          params.attemptId,
+          params.organizationId,
+          params.projectId,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES]
+        )
+        .first<AttemptQueryRow>();
+      return row ? mapAttemptRow(row) : null;
+    },
+
     async listCollectionAttempts(params: ListPaymentSubscriptionCollectionAttemptsInput) {
       const clauses = ["organization_id = ?", "project_id = ?", "subscription_id = ?"];
       const values: unknown[] = [params.organizationId, params.projectId, params.subscriptionId];

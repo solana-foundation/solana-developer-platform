@@ -550,6 +550,19 @@ export interface PaymentSubscriptionsRepository {
   updateCollectionAttempt(
     input: UpdatePaymentSubscriptionCollectionAttemptInput
   ): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
+  /**
+   * Saves a direct collection's signed send before it is broadcast, only while the attempt is
+   * `processing` with no send saved, its subscription is still collectible and its plan still
+   * `active`: a merchant cancel or an archive that landed while it signed stops the broadcast.
+   */
+  recordDirectCollectionSend(params: {
+    attemptId: string;
+    organizationId: string;
+    projectId: string;
+    signature: string;
+    lastValidBlockHeight: string;
+    updatedAt: string;
+  }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   listCollectionAttempts(
     params: ListPaymentSubscriptionCollectionAttemptsInput
   ): Promise<ListPaymentSubscriptionCollectionAttemptsResult>;

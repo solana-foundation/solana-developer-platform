@@ -1,4 +1,7 @@
-import { COLLECTION_ATTEMPT_STATUS_SOURCES } from "@sdp/types/payments";
+import {
+  COLLECTION_ATTEMPT_STATUS_SOURCES,
+  isDirectSubscriptionCollectible,
+} from "@sdp/types/payments";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,6 +195,8 @@ function heldAttempt(
 interface Store {
   subscription: PaymentSubscriptionRow;
   attempts: PaymentSubscriptionCollectionAttemptRow[];
+  /** Whether the plan is still `active` when the send is saved. */
+  planActive?: boolean;
 }
 let store: Store;
 
@@ -245,6 +250,23 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
         row.last_valid_block_height = input.lastValidBlockHeight;
       }
       if (input.error !== undefined) row.error = input.error;
+      row.updated_at = input.updatedAt;
+      return { ...row };
+    },
+    async recordDirectCollectionSend(input) {
+      const current = state();
+      const row = current.attempts.find((candidate) => candidate.id === input.attemptId);
+      if (
+        row === undefined ||
+        row.status !== "processing" ||
+        row.signature !== null ||
+        !isDirectSubscriptionCollectible(current.subscription.status) ||
+        current.planActive === false
+      ) {
+        return null;
+      }
+      row.signature = input.signature;
+      row.last_valid_block_height = input.lastValidBlockHeight;
       row.updated_at = input.updatedAt;
       return { ...row };
     },
@@ -382,6 +404,13 @@ describe("collectDirectSubscription", () => {
     chain.sends = 0;
     expect((await collect({ ...store.subscription, status: "canceling" })).outcome).toBe("ended");
     expect(chain.sends).toBe(0);
+  });
+
+  it("saves no send when the plan was archived while the collector signed", async () => {
+    store.planActive = false;
+    // Nothing was sent, so the attempt fails as a send that never left.
+    expect((await collectSeeded()).outcome).toBe("failed");
+    expect(store.attempts[0]).toMatchObject({ status: "failed", signature: null });
   });
 
   it("refuses a wallet that is not the plan's collector", async () => {
