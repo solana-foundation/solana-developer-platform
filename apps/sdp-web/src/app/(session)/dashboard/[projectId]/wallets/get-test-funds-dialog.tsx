@@ -8,8 +8,11 @@ import { Modal } from "@sdp/ui/modal";
 import { ArrowUpRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
-import { useSWRConfig } from "swr";
-import { requestDevnetFaucetAction } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
+import useSWR, { useSWRConfig } from "swr";
+import {
+  readDevnetFaucetAssetsAction,
+  requestDevnetFaucetAction,
+} from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { BALANCE_WATCH_DELAYS_MS } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-balance-watch";
 import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
@@ -21,10 +24,11 @@ import { useModalFocus } from "@/lib/use-modal-focus";
  * `requested`: sent on, not yet seen on chain (any stablecoin, or SOL that outlived the API's
  * wait); `later`: a limit refused it, or the faucet timed out and may still send, so the row
  * gives the reason and no link; `fallback`: SDP's request failed otherwise (an outage, an API
- * closed to SDP, a lost connection), so the row links out.
+ * closed to SDP, a lost connection), so the row links out; `site`: this deployment does not
+ * request the token (no Circle key), so the row links out from the start.
  */
 type RowState =
-  | { state: "idle" | "pending" | "received" | "requested" }
+  | { state: "idle" | "pending" | "received" | "requested" | "site" }
   | { state: "later" | "fallback"; reason: string };
 
 /**
@@ -138,6 +142,15 @@ export function GetTestFundsDialog({
   };
 
   const isPending = Object.values(rows).some((row) => row.state === "pending");
+  // Read while the dialog is open; until it answers, or if it fails, every row offers Request.
+  const { data: requestable } = useSWR(
+    isOpen ? custodyQueryKeys.faucetAssets() : null,
+    readDevnetFaucetAssetsAction
+  );
+  const rowOf = (asset: WalletFaucetAsset): RowState =>
+    rows[asset].state === "idle" && requestable && !requestable.includes(asset)
+      ? { state: "site" }
+      : rows[asset];
 
   return (
     <Modal
@@ -158,7 +171,7 @@ export function GetTestFundsDialog({
         <ul className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-default">
           {WALLET_FAUCET_ASSETS.map((asset) => {
             const { token, detail, site } = ROWS[asset];
-            const row = rows[asset];
+            const row = rowOf(asset);
             return (
               <li key={asset} className="flex items-center gap-3 px-4 py-3">
                 <div className="flex min-w-0 grow flex-col gap-0.5">
@@ -210,6 +223,8 @@ function rowDetail(
     case "received":
     case "requested":
       return description;
+    case "site":
+      return `${description} · ${t("DashboardCustody.testFunds.requestOnSite")}`;
     case "later":
       return row.reason;
     case "fallback":
@@ -278,6 +293,7 @@ function RowAction({
       return <Badge variant="success">{t(`DashboardCustody.testFunds.${row.state}`)}</Badge>;
     case "later":
       return <Badge variant="warning">{t("DashboardCustody.testFunds.tryLater")}</Badge>;
+    case "site":
     case "fallback":
       return (
         <Button asChild size="sm" variant="ghost">

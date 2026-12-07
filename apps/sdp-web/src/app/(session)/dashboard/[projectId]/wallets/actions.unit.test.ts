@@ -22,6 +22,7 @@ import {
   checkWalletSignerMemoAction,
   createCustodySetupWalletAction,
   initializeCustodySetupAction,
+  readDevnetFaucetAssetsAction,
   requestDevnetFaucetAction,
 } from "./actions";
 
@@ -253,6 +254,23 @@ describe("checkWalletSignerMemoAction", () => {
       headers: undefined,
       body: { walletId: "wallet_one" },
     });
+  });
+});
+
+describe("readDevnetFaucetAssetsAction", () => {
+  it("returns the tokens the API requests itself", async () => {
+    client.fetch.mockResolvedValue({ requestable: ["sol", "pyusd", "usdg"] });
+
+    await expect(readDevnetFaucetAssetsAction()).resolves.toEqual(["sol", "pyusd", "usdg"]);
+    expect(client.fetch.mock.calls.map(([path]) => path)).toEqual([
+      "/internal/dashboard/wallets/faucet",
+    ]);
+  });
+
+  it("returns null when the read fails, so the dialog keeps its Request buttons", async () => {
+    client.fetch.mockRejectedValue(new Error("unreachable"));
+
+    await expect(readDevnetFaucetAssetsAction()).resolves.toBeNull();
   });
 });
 

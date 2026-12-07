@@ -307,3 +307,42 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
     });
   });
 });
+
+describe("GET /internal/dashboard/wallets/faucet", () => {
+  beforeEach(async () => {
+    await seedTestDatabase(env);
+    await clearKVStores(env);
+    await seedSandboxWalletAndApiKey();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function readFaucetAssets(): Promise<unknown> {
+    const headers = await clerkAdminHeaders(env, getDb(env), {
+      userId: USER_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: SANDBOX_PROJECT_ID,
+    });
+    const response = await app.request("/internal/dashboard/wallets/faucet", { headers }, env);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { data: unknown }).data;
+  }
+
+  it("lists every asset while Circle's key is configured", async () => {
+    vi.stubEnv("CIRCLE_FAUCET_API_KEY", "circle-faucet-fixture");
+
+    await expect(readFaucetAssets()).resolves.toEqual({
+      requestable: ["sol", "usdc", "eurc", "pyusd", "usdg"],
+    });
+  });
+
+  it("leaves Circle's tokens to Circle's site without its key", async () => {
+    vi.stubEnv("CIRCLE_FAUCET_API_KEY", "  ");
+
+    await expect(readFaucetAssets()).resolves.toEqual({
+      requestable: ["sol", "pyusd", "usdg"],
+    });
+  });
+});

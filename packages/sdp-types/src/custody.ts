@@ -844,6 +844,14 @@ export interface WalletStablecoinFaucetResponse {
 export type WalletFaucetResponse = WalletSolFaucetResponse | WalletStablecoinFaucetResponse;
 
 /**
+ * The assets this deployment requests itself. The rest (Circle's, without its key) are left to
+ * the token's own faucet site.
+ */
+export interface WalletFaucetAssetsResponse {
+  requestable: WalletFaucetAsset[];
+}
+
+/**
  * Lifecycle a custody Connection can be in. Counts of these are safe to publish
  * per provider; the Connections themselves are read from their own resource.
  */

@@ -15,6 +15,13 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 beforeEach(() => {
   resetDashboardNavigation();
   stubClerkSession();
+  vi.spyOn(custodyActions, "readDevnetFaucetAssetsAction").mockResolvedValue([
+    "sol",
+    "usdc",
+    "eurc",
+    "pyusd",
+    "usdg",
+  ]);
 });
 
 afterEach(() => {
@@ -60,6 +67,35 @@ function row(symbol: string): HTMLElement {
 }
 
 describe("GetTestFundsDialog", () => {
+  it("links Circle's tokens to Circle's faucet up front when SDP cannot request them", async () => {
+    vi.spyOn(custodyActions, "readDevnetFaucetAssetsAction").mockResolvedValue([
+      "sol",
+      "pyusd",
+      "usdg",
+    ]);
+    const drip = vi.spyOn(custodyActions, "requestDevnetFaucetAction");
+    renderDialog();
+
+    for (const symbol of ["USDC", "EURC"]) {
+      const link = await within(row(symbol)).findByRole("link", {
+        name: `Open the ${symbol} faucet`,
+      });
+      expect(link.getAttribute("href")).toBe("https://faucet.circle.com");
+      expect(within(row(symbol)).queryByRole("button", { name: /^Request/ })).toBeNull();
+      expect(within(row(symbol)).getByText("From Circle · request on its site")).toBeTruthy();
+    }
+    expect(within(row("PYUSD")).getByRole("button", { name: /^Request PYUSD/ })).toBeTruthy();
+    expect(drip).not.toHaveBeenCalled();
+  });
+
+  it("keeps every Request button when the faucet's assets cannot be read", async () => {
+    const read = vi.spyOn(custodyActions, "readDevnetFaucetAssetsAction").mockResolvedValue(null);
+    renderDialog();
+
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    expect(within(row("USDC")).getByRole("button", { name: /^Request USDC/ })).toBeTruthy();
+  });
+
   it("asks Circle for USDC through the API and marks the row requested", async () => {
     const drip = vi
       .spyOn(custodyActions, "requestDevnetFaucetAction")

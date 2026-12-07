@@ -1,5 +1,6 @@
 import { WALLET_FAUCET_FAILURE_REASONS } from "@sdp/types/custody";
 import { address } from "@solana/kit";
+import type { Context } from "hono";
 import { getAuth } from "@/lib/auth";
 import { AppError, notFound, rateLimited, serviceUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
@@ -8,13 +9,19 @@ import type { walletFaucetSchema, walletIdParamsSchema } from "@/routes/custody/
 import { getLogger } from "@/runtime/logger";
 import {
   assertDevnetScope,
+  readRequestableFaucetAssets,
   requestDevnetFaucetAirdrop,
   requestDevnetStablecoinDrip,
 } from "@/services/custody/devnet-faucet";
+import type { Env } from "@/types/env";
 import { findProjectOperationalWallet } from "./wallets";
 
 /** One issuer drip per wallet and asset an hour: the issuers' own limits are per wallet too. */
 const ISSUER_DRIP_CLAIM_TTL_SECONDS = 60 * 60;
+
+/** `GET /internal/dashboard/wallets/faucet`: the assets the dialog can ask SDP for. */
+export const getWalletFaucetAssets = (c: Context<{ Bindings: Env }>) =>
+  success(c, readRequestableFaucetAssets());
 
 export const requestWalletFaucet = async (
   c: ValidatedContext<{ param: typeof walletIdParamsSchema; json: typeof walletFaucetSchema }>

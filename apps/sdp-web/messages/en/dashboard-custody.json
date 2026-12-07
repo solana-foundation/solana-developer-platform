@@ -891,7 +891,8 @@
       "walletAddress": "Wallet address",
       "done": "Done",
       "requestFailed": "The request did not reach SDP.",
-      "useFaucetSite": "Request it on the faucet’s site with this wallet’s address."
+      "useFaucetSite": "Request it on the faucet’s site with this wallet’s address.",
+      "requestOnSite": "request on its site"
     }
   }
 }

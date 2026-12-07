@@ -6,6 +6,7 @@ import {
   type InitializeSigningResponse,
   WALLET_FAUCET_FAILURE_REASONS,
   type WalletFaucetAsset,
+  type WalletFaucetAssetsResponse,
   type WalletSolFaucetResponse,
   type WalletStablecoinFaucetAsset,
   type WalletStablecoinFaucetResponse,
@@ -375,6 +376,23 @@ export async function checkWalletSignerMemoAction(
       status: "error",
       message: toApiActionErrorMessage(error, t),
     };
+  }
+}
+
+/**
+ * The tokens SDP requests itself on this deployment; the dialog links the rest to their own
+ * faucet sites. Null when the read fails, so every row keeps its Request button and a refusal
+ * still falls back to the site.
+ */
+export async function readDevnetFaucetAssetsAction(): Promise<WalletFaucetAsset[] | null> {
+  try {
+    const client = await createSdpApiClient();
+    const { requestable } = await client.fetch<WalletFaucetAssetsResponse>(
+      "/internal/dashboard/wallets/faucet"
+    );
+    return requestable;
+  } catch {
+    return null;
   }
 }
 

@@ -11,6 +11,8 @@ export const custodyQueryKeys = {
   walletBalances: ({ walletId, readAt }: { walletId: string; readAt: number }) =>
     ["wallet-balances", walletId, readAt] as const,
   walletCardBalances: () => "wallet-card-balances",
+  /** The tokens the deployment's faucet requests itself; the same for every wallet. */
+  faucetAssets: () => "wallet-faucet-assets",
   /** The Project's pending Fireblocks registration; the SWR cache itself is per Project. */
   pendingFireblocksCsr: () => "pending-fireblocks-csr",
   /** The custody wallet's Fireblocks proposal lists, one page per kind. */

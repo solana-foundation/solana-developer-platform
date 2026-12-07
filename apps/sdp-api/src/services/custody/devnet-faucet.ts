@@ -1,8 +1,10 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
+  WALLET_FAUCET_ASSETS,
   WALLET_FAUCET_FAILURE_REASONS,
   WALLET_STABLECOIN_FAUCET_ISSUERS,
+  type WalletFaucetAssetsResponse,
   type WalletFaucetStatus,
   type WalletSolFaucetResponse,
   type WalletStablecoinFaucetAsset,
@@ -70,6 +72,32 @@ export async function requestDevnetFaucetAirdrop(
     signature,
     status: await waitForAirdropConfirmation(rpc, signature),
     lamports: DEVNET_FAUCET_LAMPORTS.toString(),
+  };
+}
+
+/**
+ * The assets SDP requests itself on this deployment: SOL and Paxos's always, Circle's only with
+ * Circle's key, read here as where Circle is called. The dashboard links the rest to their sites.
+ *
+ * @returns The requestable assets, in `WALLET_FAUCET_ASSETS` order.
+ */
+export function readRequestableFaucetAssets(): WalletFaucetAssetsResponse {
+  const hasCircleKey = Boolean(getProcessEnv().CIRCLE_FAUCET_API_KEY?.trim());
+  return {
+    requestable: WALLET_FAUCET_ASSETS.filter((asset) => {
+      if (asset === "sol") return true;
+      const issuer = WALLET_STABLECOIN_FAUCET_ISSUERS[asset];
+      switch (issuer.name) {
+        case "paxos":
+          return true;
+        case "circle":
+          return hasCircleKey;
+        default: {
+          const unreachable: never = issuer;
+          return unreachable;
+        }
+      }
+    }),
   };
 }
 
