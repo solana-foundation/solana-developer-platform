@@ -307,6 +307,7 @@ export async function collectDirectSubscription(input: {
           // custody provider signed stops it here, since the delegation on chain still allows it.
           const written = await repo.recordDirectCollectionSend({
             ...attemptKey,
+            subscriptionId: subscription.id,
             signature: sent,
             lastValidBlockHeight,
             updatedAt: new Date().toISOString(),

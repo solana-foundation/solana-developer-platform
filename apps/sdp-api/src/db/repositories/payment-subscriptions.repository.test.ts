@@ -642,6 +642,28 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     }
   });
 
+  it("saves a collection send only under the attempt's own subscription", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_parent",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    const send = (parent: string) =>
+      repo.recordDirectCollectionSend({
+        attemptId: "psca_parent",
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId: parent,
+        signature: "sig_parent",
+        lastValidBlockHeight: "150",
+        updatedAt: DUE,
+      });
+    expect(await send("psub_another")).toBeNull();
+    expect(await send(subscriptionId)).toMatchObject({ signature: "sig_parent" });
+  });
+
   it("lists a stale saved send once its subscription no longer holds the period", async () => {
     const subscriptionId = await seedDirect();
     await seedDirectAttempt({

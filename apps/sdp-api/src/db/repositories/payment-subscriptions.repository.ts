@@ -574,6 +574,7 @@ export interface PaymentSubscriptionsRepository {
     attemptId: string;
     organizationId: string;
     projectId: string;
+    subscriptionId: string;
     signature: string;
     lastValidBlockHeight: string;
     updatedAt: string;
