@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ComponentProps, ReactNode } from "react";
 import { Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { readWalletFavorites, walletFavoritesKey } from "@/lib/wallet-favorites";
 import { stubClerkSession } from "@/test/clerk";
 import {

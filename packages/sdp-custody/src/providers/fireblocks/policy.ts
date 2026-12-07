@@ -50,8 +50,10 @@ const transferRuleSchema = z.object({
 type PolicyRule = z.infer<typeof transferRuleSchema>;
 
 /**
- * The operations SDP signs through on a Fireblocks vault: direct transfers, and the
- * sign-only RAW and program-call requests behind recurring payments, batches and Earn.
+ * The operations a Fireblocks policy governs for SDP's credential: transfers (direct
+ * payments) and sign-only program calls (recurring payments, batches and Earn). SDP
+ * never sends RAW requests; RAW is judged because a bare `ALLOW` would still let the
+ * credential sign arbitrary data alone.
  */
 export const FIREBLOCKS_POLICY_OPERATIONS = ["transfer", "raw", "program_call"] as const;
 export type FireblocksPolicyOperation = (typeof FIREBLOCKS_POLICY_OPERATIONS)[number];
@@ -243,16 +245,27 @@ function walkTransferRules(
   return walk;
 }
 
-/** A walk's verdict: an ungated rule wins, then an unreadable one, then a gated one. */
-function verdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): PolicyResult {
+const PRESENT: PolicyResult = { status: "present", reason: "policy_detected" };
+const MISSING: PolicyResult = { status: "missing", reason: "no_policy" };
+
+/**
+ * A walk's verdict: an ungated rule wins, then an unreadable one, then a gated one.
+ * `noGatedRule` decides when no rule gates the operation: Transfer reports it
+ * missing, while Fireblocks blocks a RAW or program-call request no rule matches,
+ * so a signing operation without a governing rule cannot be signed alone and
+ * counts as covered.
+ */
+function verdictOf(
+  walk: Pick<PolicyWalk, "ungated" | "unknown"> & { gated?: boolean },
+  noGatedRule: PolicyResult
+): PolicyResult {
   // An ungated rule wins over any safer matching rule: the credential could act
   // without limits, so the operation reports missing coverage.
-  if (walk.ungated) return { status: "missing", reason: "no_policy" };
+  if (walk.ungated) return MISSING;
   // A matching rule that could not be read keeps the coverage unread, however the
   // readable rules around it judge.
   if (walk.unknown) return { status: "unknown", reason: "unsupported_response" };
-  if (walk.gated) return { status: "present", reason: "policy_detected" };
-  return { status: "missing", reason: "no_policy" };
+  return walk.gated ? PRESENT : noGatedRule;
 }
 
 /** Whether a rule governs `operation` for the credential's Solana asset (or any asset). */
@@ -268,7 +281,8 @@ function governsSigning(
  * The RAW and program-call verdicts for one vault. Fireblocks scopes these rules by
  * the wallet's base asset, so only a rule naming `assets` (the credential's Solana
  * asset) or `*` governs SDP's requests; one that matches the vault then decides as
- * {@link ruleGate} says.
+ * {@link ruleGate} says, and an operation no rule governs is blocked
+ * ({@link verdictOf}).
  */
 export function inspectFireblocksSigningPolicy(
   policy: FireblocksPolicyEnvelope,
@@ -276,7 +290,7 @@ export function inspectFireblocksSigningPolicy(
   assets: string[]
 ): Pick<FireblocksOperationResults, "raw" | "program_call"> {
   const judge = (operation: "raw" | "program_call"): PolicyResult => {
-    const walk = { unknown: false, gated: false, ungated: false };
+    const walk = { unknown: false, ungated: false };
     for (const rule of policy.policy.rules) {
       if (rule.type !== "TRANSFER") continue;
       const parsed = transferRuleSchema.safeParse(rule);
@@ -295,10 +309,9 @@ export function inspectFireblocksSigningPolicy(
       if (!source.matches) continue;
       const gate = ruleGate(parsed.data, operation, src.data.ids);
       if (gate === null) walk.unknown = true;
-      else if (gate === "gated") walk.gated = true;
-      else walk.ungated = true;
+      else if (gate === "ungated") walk.ungated = true;
     }
-    return verdictOf(walk);
+    return verdictOf(walk, PRESENT);
   };
   return { raw: judge("raw"), program_call: judge("program_call") };
 }
@@ -329,7 +342,7 @@ export function inspectFireblocksPolicy(
   vaultId: string,
   assets: string[] | null
 ): PolicyResult {
-  return verdictOf(walkTransferRules(policy, vaultId, assets));
+  return verdictOf(walkTransferRules(policy, vaultId, assets), MISSING);
 }
 
 /**

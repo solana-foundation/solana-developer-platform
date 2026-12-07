@@ -216,7 +216,7 @@
     "requestFailed": "Request failed",
     "httpRequestFailed": "{error} (HTTP {status})",
     "walletIdRequired": "Wallet ID is required.",
-    "signInToRequestDevnetSol": "Sign in to request devnet SOL.",
+    "signInToRequestTestFunds": "Sign in to request test funds.",
     "devnetFaucetTransactionFailed": "The devnet airdrop transaction failed.",
     "walletAddress": "Wallet address",
     "walletMetadataCopied": "{label} copied.",
@@ -878,6 +878,28 @@
     "providerPolicyNotCheckedBody": "SDP has not checked the policy in {provider} yet. The first check runs a few minutes after the wallet connects. Signing is not blocked.",
     "providerPolicyStaleBody": "SDP's last policy check is more than two hours old, so it may no longer match {provider}. Review the policy in {provider} before sending funds. Signing is not blocked.",
     "providerPolicyCredentialChangedBody": "The credential changed since SDP last checked the policy. SDP checks the new credential within a few minutes. Signing is not blocked.",
-    "providerPolicyCheckedAt": "Last checked {at}"
+    "providerPolicyCheckedAt": "Last checked {at}",
+    "testFunds": {
+      "open": "Get test funds",
+      "title": "Get test funds",
+      "description": "Devnet tokens for testing payments from this wallet. They have no monetary value.",
+      "solDetail": "1 SOL · pays network fees",
+      "circleDetail": "From Circle",
+      "paxosDetail": "From Paxos",
+      "request": "Request",
+      "requestToken": "Request {symbol}",
+      "received": "Received",
+      "requested": "Requested",
+      "tryLater": "Try later",
+      "retryLater": "Too many requests for now. Try again later.",
+      "openFaucet": "Open faucet",
+      "openTokenFaucet": "Open the {symbol} faucet",
+      "walletAddress": "Wallet address",
+      "done": "Done",
+      "unconfirmed": "Unconfirmed",
+      "outcomeUnknown": "The answer was lost, so it may still arrive. Watching the balance.",
+      "useFaucetSite": "Request it on the faucet’s site with this wallet’s address.",
+      "requestOnSite": "request on its site"
+    }
   }
 }
