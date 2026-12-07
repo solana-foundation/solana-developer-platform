@@ -27995,6 +27995,10 @@ A prepared transaction the subscriber signed.
 
         ISO 8601 timestamp.
 
+      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+
       - **`createdBy`** · `string | null` · required
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
@@ -28175,6 +28179,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "failed_attempts",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
