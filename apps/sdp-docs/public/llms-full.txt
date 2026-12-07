@@ -29208,7 +29208,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/unpause-payment-
 
 The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -29356,7 +29356,7 @@ Takes no fields.
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -29445,9 +29445,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
