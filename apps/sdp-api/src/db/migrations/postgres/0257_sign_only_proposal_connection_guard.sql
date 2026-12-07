@@ -3,7 +3,9 @@
 -- insert waits out a deleted organization's secret retirement, which holds the
 -- Connection while it checks for in-flight work, and then reads the Connection
 -- as retirement left it. The repository's own guard does the same; this one
--- also covers a request still served by the previous revision.
+-- also covers a request still served by the previous revision. Importing a
+-- legacy row (signing_origin 'legacy') starts no new work, so history of an
+-- archived wallet still imports.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -29,5 +31,5 @@ $$;
 CREATE TRIGGER custody_proposals_connection_active
     BEFORE INSERT ON custody_proposals
     FOR EACH ROW
-    WHEN (NEW.kind = 'sign_only')
+    WHEN (NEW.kind = 'sign_only' AND NEW.signing_origin = 'request')
     EXECUTE FUNCTION sdp_sign_only_proposal_connection_active();

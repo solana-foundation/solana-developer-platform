@@ -448,6 +448,26 @@ describe("retireOrganizationSecrets", () => {
     await expect(creating).rejects.toThrow("deactivated custody connection");
   });
 
+  it("still imports a finished legacy request whose Connection was deactivated", async () => {
+    await seedSecrets();
+    await db().execute(
+      `INSERT INTO fireblocks_signing_proposals
+         (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint,
+          vault_account_id, source_address, asset_id, operation, provider_transaction_id, status,
+          finished_at)
+       VALUES ('legacy-finished', ?, ?, 'wallet_fb', 'conn_fb', 'account', '0', ?, 'SOL_TEST',
+         'RAW', 'old-provider', 'COMPLETED', sdp_iso_now())`,
+      [ORG, PROJECT, TEST_CUSTODY_PUBLIC_KEY]
+    );
+    await db().execute(
+      "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'conn_fb'"
+    );
+
+    const history = await signingProposals().list("wallet_fb", 0);
+
+    expect(history.map((row) => row.id)).toContain("legacy-finished");
+  });
+
   it("waits on an unfinished Earn operation bound to a provider proposal", async () => {
     await seedSecrets();
     await db().execute(
