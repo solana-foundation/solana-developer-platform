@@ -709,6 +709,11 @@
     },
     "detailsTitle": "Details",
     "name": "Name",
+    "rename": "Rename organization",
+    "cancelRename": "Cancel",
+    "saveRename": "Save",
+    "renamed": "Organization renamed",
+    "renameFailed": "Could not rename the organization: {error}",
     "dangerZoneTitle": "Danger zone"
   },
   "account": {

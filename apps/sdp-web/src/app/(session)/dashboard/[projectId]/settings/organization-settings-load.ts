@@ -5,6 +5,7 @@ import { resolveOrganizationId } from "./organization-id";
 import {
   organizationAlertEmailsSchema,
   organizationAllowlistSchema,
+  organizationNameSchema,
 } from "./organization-settings";
 
 const loadFailureSchema = z.object({ ok: z.literal(false), error: z.string() });
@@ -16,6 +17,11 @@ const organizationIpAllowlistLoadSchema = z.discriminatedUnion("ok", [
 
 const organizationAlertEmailsLoadSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), organizationId: z.string(), enabled: z.boolean() }),
+  loadFailureSchema,
+]);
+
+const organizationNameLoadSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), organizationId: z.string(), name: z.string() }),
   loadFailureSchema,
 ]);
 
@@ -49,6 +55,16 @@ export async function loadOrganizationAlertEmails(): Promise<
   try {
     const { organizationId, setting } = await readOrganization(organizationAlertEmailsSchema);
     return { ok: true, organizationId, enabled: setting };
+  } catch (error) {
+    return { ok: false, error: readableApiError(error) };
+  }
+}
+
+/** The organization's SDP id and name, for renaming it. */
+export async function loadOrganizationName(): Promise<z.infer<typeof organizationNameLoadSchema>> {
+  try {
+    const { organizationId, setting } = await readOrganization(organizationNameSchema);
+    return { ok: true, organizationId, name: setting };
   } catch (error) {
     return { ok: false, error: readableApiError(error) };
   }

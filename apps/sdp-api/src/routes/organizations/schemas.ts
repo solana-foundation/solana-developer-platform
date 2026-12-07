@@ -27,7 +27,7 @@ export const createOrganizationSchema = z.object({
 });
 
 export const updateOrgSchema = z.object({
-  name: z.string().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
   settings: z
     .strictObject({
       defaultEnvironment: z.enum(["sandbox", "production"]).optional(),
