@@ -245,27 +245,27 @@ function walkTransferRules(
   return walk;
 }
 
-/** A walk's verdict: an ungated rule wins, then an unreadable one, then a gated one. */
-function verdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): PolicyResult {
+const PRESENT: PolicyResult = { status: "present", reason: "policy_detected" };
+const MISSING: PolicyResult = { status: "missing", reason: "no_policy" };
+
+/**
+ * A walk's verdict: an ungated rule wins, then an unreadable one, then a gated one.
+ * `noGatedRule` decides when no rule gates the operation: Transfer reports it
+ * missing, while Fireblocks blocks a RAW or program-call request no rule matches,
+ * so a signing operation without a governing rule cannot be signed alone and
+ * counts as covered.
+ */
+function verdictOf(
+  walk: Pick<PolicyWalk, "ungated" | "unknown"> & { gated?: boolean },
+  noGatedRule: PolicyResult
+): PolicyResult {
   // An ungated rule wins over any safer matching rule: the credential could act
   // without limits, so the operation reports missing coverage.
-  if (walk.ungated) return { status: "missing", reason: "no_policy" };
+  if (walk.ungated) return MISSING;
   // A matching rule that could not be read keeps the coverage unread, however the
   // readable rules around it judge.
   if (walk.unknown) return { status: "unknown", reason: "unsupported_response" };
-  if (walk.gated) return { status: "present", reason: "policy_detected" };
-  return { status: "missing", reason: "no_policy" };
-}
-
-/**
- * A signing operation's verdict. Fireblocks blocks a RAW or program-call request no
- * rule matches, so an operation without a governing rule cannot be signed alone and
- * counts as covered; rules that do govern it are judged as for transfers.
- */
-function signingVerdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown">): PolicyResult {
-  if (walk.ungated) return { status: "missing", reason: "no_policy" };
-  if (walk.unknown) return { status: "unknown", reason: "unsupported_response" };
-  return { status: "present", reason: "policy_detected" };
+  return walk.gated ? PRESENT : noGatedRule;
 }
 
 /** Whether a rule governs `operation` for the credential's Solana asset (or any asset). */
@@ -282,7 +282,7 @@ function governsSigning(
  * the wallet's base asset, so only a rule naming `assets` (the credential's Solana
  * asset) or `*` governs SDP's requests; one that matches the vault then decides as
  * {@link ruleGate} says, and an operation no rule governs is blocked
- * ({@link signingVerdictOf}).
+ * ({@link verdictOf}).
  */
 export function inspectFireblocksSigningPolicy(
   policy: FireblocksPolicyEnvelope,
@@ -311,7 +311,7 @@ export function inspectFireblocksSigningPolicy(
       if (gate === null) walk.unknown = true;
       else if (gate === "ungated") walk.ungated = true;
     }
-    return signingVerdictOf(walk);
+    return verdictOf(walk, PRESENT);
   };
   return { raw: judge("raw"), program_call: judge("program_call") };
 }
@@ -342,7 +342,7 @@ export function inspectFireblocksPolicy(
   vaultId: string,
   assets: string[] | null
 ): PolicyResult {
-  return verdictOf(walkTransferRules(policy, vaultId, assets));
+  return verdictOf(walkTransferRules(policy, vaultId, assets), MISSING);
 }
 
 /**
