@@ -160,6 +160,8 @@ function corePosition(id: string, value: string, movementId: string, slot: numbe
     tokenValue: value,
     source: { walletId: "wallet" },
     costBasisKnown: true,
+    costBasis: null,
+    earned: null,
     balanceReadContext: {
       afterMovementIds: [movementId],
       minimumSlot: slot,

@@ -31,6 +31,7 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
+import { readSettledPrincipals, settledPrincipalOf } from "./position-ledger";
 import { type earnPositionParamsSchema, earnPositionQuerySchema } from "./read-schemas";
 
 function positionSelector(positionId: string): DiscoveredEarnPositionLocator | null {
@@ -145,6 +146,7 @@ export async function readEarnPosition(
     ownerAddress: row.owner_address ?? undefined,
     position: { id: row.id, provider: row.provider, providerReference: row.vault_address },
   });
+  const liveReadStartedAt = Date.now();
   const { holdings, live, closedPositionIds } = await hydrateEarnPositionRows(c, [row], addresses, {
     sourceType: row.custody_wallet_id ? "wallet" : "address",
     discoveredIds: discovered ? new Set([row.id]) : undefined,
@@ -154,11 +156,22 @@ export async function readEarnPosition(
   if (!holding) throw internalError("Earn position is missing its instrument identity");
   const value = live.get(row.id);
   if (discovered) requireDiscoveredHolding(value);
-  row = await readPersistedClosure(repository, row, closedPositionIds.has(row.id));
+  // The ledger reads after the live read, as the list's does.
+  const [principals, current] = await Promise.all([
+    readSettledPrincipals(
+      repository,
+      { organizationId: row.organization_id, environment: row.environment },
+      [row],
+      liveReadStartedAt
+    ),
+    readPersistedClosure(repository, row, closedPositionIds.has(row.id)),
+  ]);
+  row = current;
   const position = projectEarnCorePosition(row, holding, value, {
     discovered,
     feeSponsored: isEarnVaultSponsorshipEnabled(c.env, cluster),
     strategyIds: earnStrategyIdsByInstrument(strategies),
+    principal: settledPrincipalOf(principals, row.id),
   });
   if (balanceContext) {
     position.balanceReadContext = {
