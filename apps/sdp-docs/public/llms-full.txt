@@ -1779,6 +1779,10 @@ SDP reads the wallet's whole balance in the strategy, so shares moved in or out
 of the wallet outside SDP shift `earned` by their value. Two positions on the
 same wallet and strategy each subtract their own `costBasis` from that balance.
 
+A summary total counts that balance once, against both positions' `costBasis`,
+so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
+3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
+
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
 Show the pending amount from the withdrawal operation's `terms.inputAmount`.
@@ -36219,7 +36223,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-            Total `earned` of the positions this total covers. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.
+            Total `earned` across the covered holdings: their live value minus their total `costBasis`. Two positions on the same wallet and strategy share one balance, and the total counts it once against both positions' `costBasis`, so adding up `positions[].earned` doesn't reproduce it. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.
 
       - **`totalsByToken`** · `object[]` · required
 
@@ -36241,7 +36245,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-          Total `earned` of the positions this total covers. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.
+          Total `earned` across the covered holdings: their live value minus their total `costBasis`. Two positions on the same wallet and strategy share one balance, and the total counts it once against both positions' `costBasis`, so adding up `positions[].earned` doesn't reproduce it. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.
 
       - **`costBasisCoverage`** · `string` · required · one of `complete`, `unknown`
 

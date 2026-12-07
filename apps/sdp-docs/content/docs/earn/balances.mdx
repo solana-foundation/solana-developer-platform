@@ -129,6 +129,10 @@ SDP reads the wallet's whole balance in the strategy, so shares moved in or out
 of the wallet outside SDP shift `earned` by their value. Two positions on the
 same wallet and strategy each subtract their own `costBasis` from that balance.
 
+A summary total counts that balance once, against both positions' `costBasis`,
+so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
+3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
+
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
 Show the pending amount from the withdrawal operation's `terms.inputAmount`.

@@ -89,7 +89,7 @@ const coreTokenTotalSchema = summarySchema.shape.totalsByToken.element.extend({
   }),
   earned: signedDecimalAmount.nullable().openapi({
     description:
-      "Total `earned` of the positions this total covers. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.",
+      "Total `earned` across the covered holdings: their live value minus their total `costBasis`. Two positions on the same wallet and strategy share one balance, and the total counts it once against both positions' `costBasis`, so adding up `positions[].earned` doesn't reproduce it. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.",
     example: "0.37",
   }),
 });
