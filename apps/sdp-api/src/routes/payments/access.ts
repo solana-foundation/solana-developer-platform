@@ -5,6 +5,7 @@ import { notFound, walletNotFound } from "@/lib/errors";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { AuthorizeInput } from "@/middleware/authorize";
 import { paymentRequestParamsSchema } from "@/routes/payments/payment-requests/schemas";
+import type { SubscriptionPlanDestinationInput } from "@/routes/payments/subscription-plans/schemas";
 import {
   type AppContext,
   getCounterpartiesRepository,
@@ -65,11 +66,6 @@ export async function authorizeExistingPaymentRequest(
   return row;
 }
 
-/** A plan destination as the body names it: a wallet, or a counterparty's account. */
-type PlanDestinationBody =
-  | { walletId: string }
-  | { counterpartyId: string; counterpartyAccountId: string };
-
 /**
  * The owner wallet, any puller wallet, and the destination the body names (a wallet, or a
  * counterparty and its account), each in the caller's project whatever its status, so a foreign
@@ -79,14 +75,14 @@ async function authorizePlanWallets(
   c: AppContext,
   ownerWalletId: string,
   pullerWalletId: string | null | undefined,
-  destination?: PlanDestinationBody | null
+  destination?: SubscriptionPlanDestinationInput | null
 ): Promise<void> {
   const walletIds = [ownerWalletId];
   if (typeof pullerWalletId === "string") walletIds.push(pullerWalletId);
-  if (destination && "walletId" in destination) walletIds.push(destination.walletId);
+  if (destination?.type === "wallet") walletIds.push(destination.walletId);
   const [wallets] = await Promise.all([
     Promise.all(walletIds.map((walletId) => findRetainedPaymentWalletByWalletId(c, walletId))),
-    destination && "counterpartyId" in destination
+    destination?.type === "counterparty_account"
       ? authorizeCounterpartyAccount(c, destination)
       : Promise.resolve(),
   ]);
@@ -121,7 +117,7 @@ export async function authorizeSubscriptionPlanCreate(c: AppContext, input: Auth
   const { ownerWalletId, pullerWalletId, destination } = body<{
     ownerWalletId: string;
     pullerWalletId?: string;
-    destination?: PlanDestinationBody;
+    destination?: SubscriptionPlanDestinationInput;
   }>(input);
   await authorizePlanWallets(c, ownerWalletId, pullerWalletId, destination);
 }
@@ -138,7 +134,7 @@ export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: Auth
   }
   const { pullerWalletId, destination } = body<{
     pullerWalletId?: string | null;
-    destination?: PlanDestinationBody | null;
+    destination?: SubscriptionPlanDestinationInput | null;
   }>(input);
   await authorizePlanWallets(c, plan.owner_wallet_id, pullerWalletId, destination);
   return plan;

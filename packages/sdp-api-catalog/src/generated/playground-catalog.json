@@ -2705,7 +2705,7 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"destination\": {\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
+            "defaultValue": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"destination\": {\n    \"type\": \"counterparty_account\",\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
             "required": true
           }
         ],
@@ -2971,7 +2971,7 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"destination\": {\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"archived\"\n}",
+            "defaultValue": "{\n  \"destination\": {\n    \"type\": \"counterparty_account\",\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"archived\"\n}",
             "required": true
           }
         ],

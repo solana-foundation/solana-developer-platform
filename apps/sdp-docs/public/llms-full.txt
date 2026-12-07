@@ -25401,15 +25401,19 @@ Creates a `draft` subscription plan. It changes nothing on chain until you activ
 
   Where the plan pays: an entry in the project's address book. SDP derives the address from it, whitelists only that address on chain, and collects only into it.
 
-  Any of:
+  One of:
 
-  - **An active counterparty's Solana `crypto_wallet` account.**
+  - **type: "counterparty_account"**
+
+    - **`type`** · `string` · required · always `counterparty_account`
 
     - **`counterpartyId`** · `string` · required · min length 1 · example `cp_example`
 
     - **`counterpartyAccountId`** · `string` · required · min length 1 · example `cpa_example`
 
-  - **One of the project's custody wallets.**
+  - **type: "wallet"**
+
+    - **`type`** · `string` · required · always `wallet`
 
     - **`walletId`** · `string` · required · min length 1 · example `privy_wallet_123`
 
@@ -25609,6 +25613,7 @@ curl -X POST 'https://sdp-api.solana.com/v1/payments/subscription-plans' \
     "amount": "25.00",
     "periodHours": 720,
     "destination": {
+      "type": "counterparty_account",
       "counterpartyId": "cp_example",
       "counterpartyAccountId": "cpa_example"
     },
@@ -25633,6 +25638,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-pla
     "amount": "25.00",
     "periodHours": 720,
     "destination": {
+      "type": "counterparty_account",
       "counterpartyId": "cp_example",
       "counterpartyAccountId": "cpa_example"
     },
@@ -25655,6 +25661,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans",
     "amount": "25.00",
     "periodHours": 720,
     "destination": {
+      "type": "counterparty_account",
       "counterpartyId": "cp_example",
       "counterpartyAccountId": "cpa_example"
     },
@@ -26557,15 +26564,19 @@ A `draft` plan may change its destination, puller and metadata. Any plan that is
 
   Where the plan pays: an entry in the project's address book. SDP derives the address from it, whitelists only that address on chain, and collects only into it.
 
-  Any of:
+  One of:
 
-  - **An active counterparty's Solana `crypto_wallet` account.**
+  - **type: "counterparty_account"**
+
+    - **`type`** · `string` · required · always `counterparty_account`
 
     - **`counterpartyId`** · `string` · required · min length 1 · example `cp_example`
 
     - **`counterpartyAccountId`** · `string` · required · min length 1 · example `cpa_example`
 
-  - **One of the project's custody wallets.**
+  - **type: "wallet"**
+
+    - **`type`** · `string` · required · always `wallet`
 
     - **`walletId`** · `string` · required · min length 1 · example `privy_wallet_123`
 
@@ -26761,6 +26772,7 @@ curl -X PATCH 'https://sdp-api.solana.com/v1/payments/subscription-plans/psp_exa
   -H "Content-Type: application/json" \
   -d '{
     "destination": {
+      "type": "counterparty_account",
       "counterpartyId": "cp_example",
       "counterpartyAccountId": "cpa_example"
     },
@@ -26781,6 +26793,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-pla
   },
   body: JSON.stringify({
     "destination": {
+      "type": "counterparty_account",
       "counterpartyId": "cp_example",
       "counterpartyAccountId": "cpa_example"
     },
@@ -26799,6 +26812,7 @@ r = requests.patch("https://sdp-api.solana.com/v1/payments/subscription-plans/ps
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "destination": {
+      "type": "counterparty_account",
       "counterpartyId": "cp_example",
       "counterpartyAccountId": "cpa_example"
     },

@@ -167,7 +167,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
           token: USDC,
           amount: "1",
           periodHours: PERIOD_HOURS,
-          destination: { walletId: ownerWalletId },
+          destination: { type: "wallet", walletId: ownerWalletId },
         },
         201
       )

@@ -367,7 +367,7 @@ describe("Payments routes — subscriptions", () => {
   it("stores a draft plan's fields, edits it as a draft, and only activation makes it active", async () => {
     const pullerWalletId = await seedPullerWallet();
     const plan = await createPlan({
-      destination: { walletId: TEST_WALLET_ID },
+      destination: { type: "wallet", walletId: TEST_WALLET_ID },
       metadataUri: "https://sdp.dev/plan.json",
     });
     expect(plan).toMatchObject({
@@ -434,7 +434,11 @@ describe("Payments routes — subscriptions", () => {
         token: DEVNET_USDC_MINT,
         amount: "25.00",
         periodHours: 720,
-        destination: { counterpartyId: "cp_foreign", counterpartyAccountId: "cpa_foreign" },
+        destination: {
+          type: "counterparty_account",
+          counterpartyId: "cp_foreign",
+          counterpartyAccountId: "cpa_foreign",
+        },
       },
       "plan-foreign-destination"
     );

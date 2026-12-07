@@ -1282,7 +1282,7 @@
             "description": "Creates a `draft` subscription plan: its owner wallet, token, amount, period, and optionally its destination (an address-book entry), collector wallet and metadata. A draft changes nothing on chain. Activate it to create it on chain.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"destination\": {\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
+              "raw": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"destination\": {\n    \"type\": \"counterparty_account\",\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1339,7 +1339,7 @@
             "description": "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`. A plan a recurring payment created answers 409.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"destination\": {\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"archived\"\n}",
+              "raw": "{\n  \"destination\": {\n    \"type\": \"counterparty_account\",\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"archived\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
