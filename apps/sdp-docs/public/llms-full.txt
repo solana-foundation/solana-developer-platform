@@ -45465,7 +45465,10 @@ Refused submissions and replays return **HTTP 422** with
 the dashboard shows a wallet-policy error.
 
 On a mainnet project, SDP also emails your organization admins when a Fireblocks
-policy blocks a payment or another signing request. The email names the project,
+policy blocks a payment or an operation SDP submits from the wallet. Wallet setup
+checks, such as the ownership check, don't send one.
+
+The email names the project,
 wallet and flow, says which rule to add, and links the wallet page. Native
 transfers need a **Transfer** rule; program calls need a **Program Call** rule.
 SDP sends at most one email a day for each wallet and flow. Admins can turn off
