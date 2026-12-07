@@ -302,16 +302,19 @@ export function listSdpProjectsForToken(token: string): Promise<Project[]> {
   return fetchRequestProjects(token);
 }
 
-const currentMemberSchema = z.object({ role: z.enum(ORGANIZATION_ROLES) });
+const currentMemberSchema = z.object({
+  organizationId: z.string().min(1),
+  role: z.enum(ORGANIZATION_ROLES),
+});
 
-const getRequestMemberRole = cache(async (): Promise<OrganizationRole> => {
+const getRequestCurrentMember = cache(async (): Promise<z.infer<typeof currentMemberSchema>> => {
   const client = assembleSdpApiClient(
     createSdpApiRequest(await getRequestClerkToken(), null, {
       traceId: newWebTraceId(),
       source: "dashboard.members.me",
     })
   );
-  return currentMemberSchema.parse(await client.fetch<unknown>("/v1/members/me")).role;
+  return currentMemberSchema.parse(await client.fetch<unknown>("/v1/members/me"));
 });
 
 /**
@@ -321,8 +324,13 @@ const getRequestMemberRole = cache(async (): Promise<OrganizationRole> => {
  *
  * @returns The caller's Organization Role.
  */
-export function requestMemberRole(): Promise<OrganizationRole> {
-  return getRequestMemberRole();
+export async function requestMemberRole(): Promise<OrganizationRole> {
+  return (await getRequestCurrentMember()).role;
+}
+
+/** The active organization's SDP id, from the same once-per-request member read. */
+export async function requestOrganizationId(): Promise<string> {
+  return (await getRequestCurrentMember()).organizationId;
 }
 
 const getRequestOnboardingStatus = cache(async (): Promise<OnboardingStatusResponse> => {

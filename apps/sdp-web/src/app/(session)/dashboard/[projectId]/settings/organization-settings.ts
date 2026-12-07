@@ -27,6 +27,20 @@ function saveResultSchema<TValue extends z.ZodType>(valueSchema: TValue) {
   ]);
 }
 
+/** The one SWR key the organization's read lives under. */
+export function organizationQueryKey(organizationId: string) {
+  return ["dashboard", "organization", organizationId] as const;
+}
+
+/** The organization's name as SDP stores it; a failed read throws for SWR to hold as its error. */
+export async function readOrganizationName(organizationId: string): Promise<string> {
+  const result = await dashboardFetch<unknown>(
+    `/api/dashboard/organizations/${encodeURIComponent(organizationId)}`
+  );
+  if (!result.ok) throw new Error(result.error);
+  return z.object({ data: organizationNameSchema }).parse(result.data).data;
+}
+
 const allowlistSaveResultSchema = saveResultSchema(z.array(z.string()));
 const alertEmailsSaveResultSchema = saveResultSchema(z.boolean());
 const nameSaveResultSchema = saveResultSchema(z.string());

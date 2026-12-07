@@ -2,13 +2,13 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { requestMemberRole } from "@/lib/sdp-api";
+import { requestMemberRole, requestOrganizationId } from "@/lib/sdp-api";
 import { LeaveOrganizationSection } from "./leave-organization-section";
 import { MainnetAccessSection } from "./mainnet-access-section";
 import { MembersSection } from "./members-section";
 import { OrganizationAccessSection } from "./organization-access-section";
 import { OrganizationAlertEmailsSection } from "./organization-alert-emails-section";
-import { OrganizationDetailsSection } from "./organization-details-section";
+import { OrganizationDetails } from "./organization-details";
 import { SettingsWorkspace } from "./settings-workspace";
 
 /** Anything that is not a positive integer falls back to the first page. */
@@ -40,14 +40,19 @@ export default async function SettingsPage({
     redirect("/dashboard");
   }
 
-  const dashboardAccess = resolveDashboardAccess(await requestMemberRole());
+  const [role, organizationId] = await Promise.all([requestMemberRole(), requestOrganizationId()]);
+  const dashboardAccess = resolveDashboardAccess(role);
   const { canManageApiKeys, canManageOrgSettings } = dashboardAccess.capabilities;
 
   return (
     <SettingsWorkspace
       general={
         <div className="@container flex w-full flex-col gap-2.5">
-          <OrganizationDetailsSection canRename={canManageOrgSettings} />
+          <OrganizationDetails
+            organizationId={organizationId}
+            clerkOrganizationId={orgId}
+            canRename={canManageOrgSettings}
+          />
           {canManageApiKeys ? <DashboardQuickStart variant="settings" /> : null}
           {canManageOrgSettings ? <MainnetAccessSection /> : null}
           {canManageOrgSettings ? <OrganizationAlertEmailsSection /> : null}
