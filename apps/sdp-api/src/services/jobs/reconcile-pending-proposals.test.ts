@@ -78,7 +78,7 @@ function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferR
     fiat_currency: null,
     fiat_amount: null,
     ramps_memo: {},
-    provider_data: { fireblocksTransfer: binding },
+    provider_data: {},
     signature: null,
     serialized_tx: null,
     signed_transaction: null,
@@ -98,6 +98,7 @@ function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferR
     created_at: "2026-11-11T00:00:00.000Z",
     updated_at: "2026-11-11T00:00:00.000Z",
     proposal: {
+      provider: "fireblocks",
       phase: "pending",
       providerStatus: "PENDING_AUTHORIZATION",
       providerSubStatus: null,

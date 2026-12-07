@@ -83,7 +83,7 @@ export async function seedFireblocksTransfer(
       deliveryMode: null,
       fiatCurrency: null,
       fiatAmount: null,
-      providerData: { fireblocksTransfer: TEST_FIREBLOCKS_INTENT, ...seed.providerData },
+      providerData: seed.providerData ?? {},
       serializedTx: null,
       signature: null,
       slot: null,

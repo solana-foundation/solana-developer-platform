@@ -26,7 +26,7 @@ import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { createPostgresCustodyProposalsRepository } from "./custody-proposals.repository.postgres";
 import { createPostgresPaymentTransferBatchesRepository } from "./payment-transfer-batches.repository.postgres";
-import type { PaymentsRepository } from "./payments.repository";
+import type { CreatePaymentTransferInput, PaymentsRepository } from "./payments.repository";
 import { createPostgresPaymentsRepository } from "./payments.repository.postgres";
 
 const TEST_PROJECT_ID = "prj_payments_repo_test";
@@ -803,6 +803,7 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
       })
     );
     expect(created.proposal).toEqual({
+      provider: "fireblocks",
       phase: "unsent",
       providerStatus: null,
       providerSubStatus: null,
@@ -867,6 +868,7 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
       })
     );
     const live = {
+      provider: "fireblocks",
       phase: "pending",
       providerStatus: "PENDING_AUTHORIZATION",
       providerSubStatus: "AWAITING_SIGNERS",
@@ -879,6 +881,48 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
       updatedAt: "2026-08-21T10:01:00.000Z",
     });
     expect(required(updated).proposal).toEqual(live);
+  });
+
+  it("classifies a transfer as Fireblocks by its proposal's provider in the job queues", async () => {
+    const seed = async (
+      suffix: string,
+      custodyProposal: CreatePaymentTransferInput["custodyProposal"]
+    ) => {
+      const { id } = required(
+        await repo.createTransfer({ ...transferInput({ suffix }), custodyProposal })
+      );
+      required(
+        await repo.persistSignedTransfer({
+          transferId: id,
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          signature: `sig_${suffix}`,
+          signedTransaction: "AQ==",
+          lastValidBlockHeight: "1000",
+          updatedAt: "2026-08-21T10:00:00.000Z",
+        })
+      );
+    };
+    await seed("a_direct", null);
+    await seed("b_privy", { provider: "privy", binding: { walletId: TEST_WALLET_ID } });
+    await seed("c_fireblocks", FIREBLOCKS_PROPOSAL);
+    const listed = async (fireblocks: boolean) =>
+      (
+        await repo.listTransfersByStatus({
+          environment: "sandbox",
+          statuses: ["processing"],
+          fireblocks,
+          limit: 10,
+        })
+      ).map((row) => row.id);
+
+    expect(await listed(true)).toEqual(["xfr_c_fireblocks"]);
+    expect(await listed(false)).toEqual(["xfr_a_direct", "xfr_b_privy"]);
+    const queued = await repo.listProcessingSignedSubmissions({
+      environment: "sandbox",
+      limit: 10,
+    });
+    expect(queued.map((row) => row.id)).toEqual(["xfr_a_direct", "xfr_b_privy"]);
   });
 });
 

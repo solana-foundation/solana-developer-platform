@@ -2,7 +2,6 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
-import { TEST_FIREBLOCKS_INTENT } from "@/test/helpers/fireblocks-transfers";
 import { mapTransferRow } from "./mappers";
 
 const SALE_REFERENCE = "826ca171-dd61-46e8-bfa1-8a22c7372f64";
@@ -143,13 +142,13 @@ describe("mapTransferRow Fireblocks status", () => {
       kind: "pay",
       provider: null,
       provider_reference: "fb_mapper",
-      provider_data: { fireblocksTransfer: TEST_FIREBLOCKS_INTENT },
       proposal,
     });
 
   it.each([
     {
       proposal: {
+        provider: "fireblocks",
         phase: "pending",
         providerStatus: "PENDING_AUTHORIZATION",
         providerSubStatus: "AWAITING_SIGNERS",
@@ -157,7 +156,12 @@ describe("mapTransferRow Fireblocks status", () => {
       fireblocks: { status: "PENDING_AUTHORIZATION", subStatus: "AWAITING_SIGNERS" },
     },
     {
-      proposal: { phase: "submitting", providerStatus: null, providerSubStatus: null },
+      proposal: {
+        provider: "fireblocks",
+        phase: "submitting",
+        providerStatus: null,
+        providerSubStatus: null,
+      },
       fireblocks: { status: "SUBMISSION_PENDING", subStatus: null },
     },
   ] as const)("reports the proposal's provider status $proposal.providerStatus", (entry) => {
@@ -167,9 +171,13 @@ describe("mapTransferRow Fireblocks status", () => {
     });
   });
 
-  it("refuses a Fireblocks transfer that has no custody proposal", () => {
-    expect(() => mapTransferRow(proposing(null))).toThrow(
-      expect.objectContaining({ code: "INTERNAL_ERROR" })
-    );
+  it("reports no Fireblocks status for a transfer another provider proposes", () => {
+    const row = proposing({
+      provider: "privy",
+      phase: "pending",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    expect(onTheWire(row)).not.toHaveProperty("fireblocks");
   });
 });
