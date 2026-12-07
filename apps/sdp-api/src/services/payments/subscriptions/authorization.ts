@@ -6,7 +6,6 @@ import {
   address,
   createNoopSigner,
   getPublicKeyFromAddress,
-  getSignatureFromTransaction,
   getTransactionDecoder,
   type Instruction,
   type Signature,

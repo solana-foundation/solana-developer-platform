@@ -190,7 +190,11 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
     expect(pending.status).toBe("pending_authorization");
 
     const authorization = preparedSchema.parse(
-      await post(`/v1/payments/subscriptions/${pending.id}/authorize/build-unsigned-transaction`, {}, 201)
+      await post(
+        `/v1/payments/subscriptions/${pending.id}/authorize/build-unsigned-transaction`,
+        {},
+        201
+      )
     );
     const authorized = await signAndSubmit(subscriber, pending.id, authorization);
     expect(authorized.data.preparedTransaction).toMatchObject({
@@ -221,21 +225,33 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
     expect(balance.result.value).toBe(0);
 
     const cancel = preparedSchema.parse(
-      await post(`/v1/payments/subscriptions/${pending.id}/cancel/build-unsigned-transaction`, {}, 201)
+      await post(
+        `/v1/payments/subscriptions/${pending.id}/cancel/build-unsigned-transaction`,
+        {},
+        201
+      )
     );
     const canceling = await signAndSubmit(subscriber, pending.id, cancel);
     expect(canceling.data.subscription.status).toBe("canceling");
     expect(canceling.data.subscription.cancelAt).not.toBeNull();
 
     const resume = preparedSchema.parse(
-      await post(`/v1/payments/subscriptions/${pending.id}/resume/build-unsigned-transaction`, {}, 201)
+      await post(
+        `/v1/payments/subscriptions/${pending.id}/resume/build-unsigned-transaction`,
+        {},
+        201
+      )
     );
     const resumed = await signAndSubmit(subscriber, pending.id, resume);
     expect(resumed.data.subscription).toMatchObject({ status: "active", cancelAt: null });
 
     // Cancel again and let the period end: the reconciler records it as canceled.
     const finalCancel = preparedSchema.parse(
-      await post(`/v1/payments/subscriptions/${pending.id}/cancel/build-unsigned-transaction`, {}, 201)
+      await post(
+        `/v1/payments/subscriptions/${pending.id}/cancel/build-unsigned-transaction`,
+        {},
+        201
+      )
     );
     await signAndSubmit(subscriber, pending.id, finalCancel);
     await surfnetCheat("surfnet_timeTravel", [
