@@ -11,13 +11,13 @@ import {
 } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 
-export async function assertManagedModeAdmitted(env: Env, scope: ManagedScope): Promise<void> {
+async function assertManagedModeAdmitted(env: Env, scope: ManagedScope): Promise<void> {
   const { organizationId, projectId, provider } = scope;
   assertCustodyProviderAvailable(env, provider, "managed");
   await assertManagedCustodyUseAllowed(getDb(env), { organizationId, projectId, provider });
 }
 
-export async function assertManagedProviderEnabled(env: Env, scope: ManagedScope): Promise<void> {
+async function assertManagedProviderEnabled(env: Env, scope: ManagedScope): Promise<void> {
   const { organizationId, provider } = scope;
   try {
     await assertCustodyProviderEnabled(env, getDb(env), organizationId, provider);

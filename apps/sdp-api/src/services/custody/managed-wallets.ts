@@ -7,10 +7,6 @@ import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
 import { AppError, conflict } from "@/lib/errors";
 import {
-  assertManagedModeAdmitted,
-  assertManagedProviderEnabled,
-} from "@/services/custody/managed-custody";
-import {
   createWalletWithCredential,
   walletCreateHooks,
 } from "@/services/custody/signing/admitted-signer";
@@ -52,9 +48,7 @@ export async function createManagedWallet(
 ): Promise<ManagedCustodyWallet> {
   const { organizationId, projectId, provider } = params;
   const scope: ManagedScope = { organizationId, projectId, provider };
-  await assertManagedModeAdmitted(env, scope);
   await assertCustodySetupAdmitted(env, getDb(env), { ...scope, mode: "managed" });
-  await assertManagedProviderEnabled(env, scope);
 
   const requestId = params.idempotency ? params.idempotency.requestId : null;
   const request: CreateWalletRequest = {
