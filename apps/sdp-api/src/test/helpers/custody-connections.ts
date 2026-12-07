@@ -429,18 +429,29 @@ export async function seedTestByokConnection(
  * @param wallet.publicKey - The wallet's address.
  * @returns Resolves once the connection is active with its wallet.
  */
-export async function seedUnreadPrivyWallet(
+export function seedUnreadPrivyWallet(
   db: DatabaseExecutor,
-  wallet: {
-    organizationId: string;
-    projectId: string;
-    createdBy: string;
-    custodyWalletId: string;
-    walletId: string;
-    publicKey: string;
-  }
+  wallet: UnreadByokWalletSeed
 ): Promise<void> {
-  await seedTestPrivyConnection(db, {
+  return seedUnreadByokWallet(db, "privy", wallet);
+}
+
+interface UnreadByokWalletSeed {
+  organizationId: string;
+  projectId: string;
+  createdBy: string;
+  custodyWalletId: string;
+  walletId: string;
+  publicKey: string;
+}
+
+/** {@link seedUnreadPrivyWallet} for any BYOK provider. */
+export async function seedUnreadByokWallet(
+  db: DatabaseExecutor,
+  provider: ByokCustodyProvider,
+  wallet: UnreadByokWalletSeed
+): Promise<void> {
+  await seedTestByokConnection(db, provider, {
     organizationId: wallet.organizationId,
     projectId: wallet.projectId,
     connectionId: `cconn_${wallet.custodyWalletId}`,

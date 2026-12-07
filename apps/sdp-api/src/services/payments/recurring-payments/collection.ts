@@ -944,6 +944,7 @@ async function claimCollectionUnderRecurringLock(input: {
       signature: null,
       slot: null,
       initiatedByKeyId: input.initiatedByKeyId,
+      custodyProposal: null,
     });
     if (!transfer) {
       throw internalError("Failed to create collection transfer");

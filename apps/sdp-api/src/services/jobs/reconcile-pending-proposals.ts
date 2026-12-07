@@ -30,10 +30,7 @@ import type {
   ProposalLedger,
 } from "@/services/payments/custody-proposal-ledger";
 import { applyProposalEvent } from "@/services/payments/custody-proposal-ledger";
-import {
-  applyProposalObservation,
-  reconcileRecordedProposalOutcome,
-} from "@/services/payments/fireblocks-transfer";
+import { applyProposalObservation } from "@/services/payments/fireblocks-transfer";
 import type { Env } from "@/types/env";
 
 const RECOVERY_PAGE_SIZE = 50;
@@ -84,14 +81,6 @@ async function recoverProposalPass(
 ): Promise<boolean> {
   const initial = await ledger.repo.getTransferById(identity(snapshot));
   if (initial === null) throw internalError("Custody proposal payment is missing");
-  const recorded = await reconcileRecordedProposalOutcome(ledger, initial, snapshot, Date.now());
-  if (recorded !== null) {
-    if (!recorded.written) return false;
-    if (hasUnalertedCustodyProposalRefusal(recorded.proposal.state)) {
-      await emitRefusalAlert(ledger, recorded.transfer, recorded.proposal);
-    }
-    return true;
-  }
   if (snapshot.custody_wallet_id === null)
     throw internalError("Custody proposal wallet is missing");
   const custody = new CustodyRuntimeTargets(getDb(env), env);
@@ -205,17 +194,12 @@ async function recordCancellationResult(
 async function recoverDue(env: Env, ledger: ProposalLedger, scope: CustodyProposalRecoveryScope) {
   const environment = currentClusterScope().environment;
   const now = new Date().toISOString();
-  const adoption = await Promise.allSettled([
-    (async () => {
-      await ledger.proposals.adoptLegacyTransfers({ environment, now, limit: RECOVERY_PAGE_SIZE });
-    })(),
-  ]);
-  // A malformed legacy row cannot starve already-recorded proposals. Report the
-  // bridge failure after processing them, so the cron still signals failed work.
-  const recovery = await Promise.allSettled([
-    recoverClaimedProposals(env, ledger, { ...scope, environment, now, limit: RECOVERY_PAGE_SIZE }),
-  ]);
-  rethrowFailures([...adoption, ...recovery]);
+  await recoverClaimedProposals(env, ledger, {
+    ...scope,
+    environment,
+    now,
+    limit: RECOVERY_PAGE_SIZE,
+  });
 }
 
 async function recoverClaimedProposals(
@@ -325,7 +309,7 @@ async function drainAlerts(ledger: ProposalLedger, scope: CustodyProposalRecover
 
 /**
  * Reconcile bounded proposal pages under the dedicated cron identity. Terminal alerts drain
- * independently, including when legacy adoption or the active recovery queue is unavailable.
+ * independently, including when the active recovery queue is unavailable.
  */
 export async function reconcilePendingProposals(
   env: Env,

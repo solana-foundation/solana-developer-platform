@@ -7,10 +7,6 @@ import type {
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { conflict } from "@/lib/errors";
 import { type AuditLogEntry, criticalOutcomeEntry } from "@/services/audit.service";
-import {
-  claimLegacyProposalSubmission,
-  legacyProposalProjection,
-} from "./fireblocks-proposal-compatibility";
 
 /** Both repositories in audited work share the audit transaction. */
 export interface ProposalLedger {
@@ -71,16 +67,6 @@ export async function applyProposalEventInTransaction(
   if (latest.version !== proposal.version) {
     return { entry: null, result: { transfer: current, proposal: latest, written: false } };
   }
-  // The legacy claim participates in this transaction so an overlapping older
-  // revision cannot submit the same intent. PRO-2520 removes it after serving and
-  // rollback images no longer read the compatibility projection:
-  // https://linear.app/solana-fndn/issue/PRO-2520
-  if (
-    event.type === "submission_claimed" &&
-    !(await claimLegacyProposalSubmission(repo, latest, event.at))
-  ) {
-    return { entry: null, result: { transfer: current, proposal: latest, written: false } };
-  }
   const transitioned = await proposals.transition({
     ...identity(row),
     expectedVersion: proposal.version,
@@ -96,12 +82,10 @@ export async function applyProposalEventInTransaction(
       result: { transfer: freshPayment, proposal: freshProposal, written: false },
     };
   }
-  // transition locks the payment before the proposal. Re-read under that
-  // lock: older live revisions do not participate in proposal versions.
+  // transition locks the payment before the proposal. Re-read the payment under that lock.
   current = await repo.getTransferById(identity(row));
   if (current === null) throw conflict("The proposal payment no longer exists");
-  // A previous revision can settle without changing the proposal version.
-  // Never manufacture a later refusal or cancellation after that known outcome.
+  // Never record a refusal or cancellation over a payment that already has an outcome.
   assertPendingDecision(current, event);
   const { proposal: next, effects } = transitioned;
   const projection = effects.find((effect) => effect.type === "payment_status");
@@ -118,7 +102,7 @@ export async function applyProposalEventInTransaction(
     signature: observation.signature,
     fee: observation.fee,
     error: projectionError(projection?.status === "failed", event, observation),
-    providerData: { ...observation.providerData, ...legacyProposalProjection(next) },
+    providerData: observation.providerData,
     updatedAt: event.at,
   });
   if (updated === null) throw conflict("The proposal payment changed concurrently");
@@ -196,7 +180,7 @@ function projectionError(
   return observation.error === null ? null : undefined;
 }
 
-/** Legacy payment guards remain until PRO-2520 drains serving and rollback images. */
+/** The payment row must still agree with the proposal it is projected from. */
 function assertPaymentProjection(
   current: PaymentTransferRow,
   proposal: CustodyProposalRow,
@@ -217,7 +201,6 @@ function assertPaymentProjection(
   }
 }
 
-/** PRO-2520 removes this payment-status gate with the old-writer bridge. */
 function assertPendingDecision(current: PaymentTransferRow, event: CustodyProposalEvent): void {
   switch (event.type) {
     case "admission_refused":
