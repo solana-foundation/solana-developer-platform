@@ -259,6 +259,7 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       const row = current.attempts.find((candidate) => candidate.id === input.attemptId);
       if (
         row === undefined ||
+        row.subscription_id !== input.subscriptionId ||
         row.status !== "processing" ||
         row.signature !== null ||
         !isDirectSubscriptionCollectible(current.subscription.status) ||

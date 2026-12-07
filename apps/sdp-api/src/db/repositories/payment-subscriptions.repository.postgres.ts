@@ -1246,6 +1246,7 @@ export function createPostgresPaymentSubscriptionsRepository(
             WHERE attempt.id = ?
               AND attempt.organization_id = ?
               AND attempt.project_id = ?
+              AND attempt.subscription_id = ?
               AND attempt.status = 'processing'
               AND attempt.signature IS NULL
               AND EXISTS (
@@ -1267,6 +1268,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           params.attemptId,
           params.organizationId,
           params.projectId,
+          params.subscriptionId,
           [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES]
         )
         .first<AttemptQueryRow>();
