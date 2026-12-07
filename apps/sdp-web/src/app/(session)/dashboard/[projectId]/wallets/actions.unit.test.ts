@@ -257,9 +257,9 @@ describe("checkWalletSignerMemoAction", () => {
 });
 
 describe("requestDevnetFaucetAction", () => {
-  it("revalidates the wallet pages once the API has waited for the airdrop", async () => {
+  it("asks for SOL the way the previous API accepts and revalidates once it has waited", async () => {
+    // The previous API answers without `asset` and refuses any body field.
     client.fetch.mockResolvedValue({
-      asset: "sol",
       signature: "sig_airdrop",
       status: "confirmed",
       lamports: "1000000000",
@@ -277,7 +277,6 @@ describe("requestDevnetFaucetAction", () => {
     });
     expect(client.fetch).toHaveBeenCalledWith("/internal/dashboard/wallets/wallet_one/faucet", {
       method: "POST",
-      body: JSON.stringify({ asset: "sol" }),
     });
     expect(revalidatePath.mock.calls).toEqual([[WALLETS_PATH], [`${WALLETS_PATH}/wallet_one`]]);
   });

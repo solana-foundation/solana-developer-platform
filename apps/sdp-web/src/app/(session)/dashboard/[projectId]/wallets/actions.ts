@@ -6,8 +6,9 @@ import {
   type InitializeSigningResponse,
   WALLET_FAUCET_FAILURE_REASONS,
   type WalletFaucetAsset,
-  type WalletFaucetResponse,
+  type WalletSolFaucetResponse,
   type WalletStablecoinFaucetAsset,
+  type WalletStablecoinFaucetResponse,
 } from "@sdp/types/custody";
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
@@ -403,11 +404,20 @@ export async function requestDevnetFaucetAction(
     }
 
     const client = await createSdpApiClient();
-    const result = await client.fetch<WalletFaucetResponse>(
-      `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`,
-      { method: "POST", body: JSON.stringify({ asset }) }
-    );
-    if (result.asset !== "sol") return { status: "success", asset: result.asset };
+    const path = `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`;
+    if (asset !== "sol") {
+      await client.fetch<WalletStablecoinFaucetResponse>(path, {
+        method: "POST",
+        body: JSON.stringify({ asset }),
+      });
+      return { status: "success", asset };
+    }
+
+    // SOL goes without a body and is read without `asset`, as before stablecoin drips: an API
+    // rolled back under this dashboard refuses any field and answers without `asset`.
+    const result = await client.fetch<Omit<WalletSolFaucetResponse, "asset">>(path, {
+      method: "POST",
+    });
     if (result.status === "failed") {
       return {
         status: "error",
