@@ -27,6 +27,12 @@ import type { Env } from "@/types/env";
 
 const ACTIVATION_IN_FLIGHT =
   "This plan's activation was sent and has not landed yet. Retry once it settles.";
+const ACTIVATION_CLAIMED = "This plan is being activated. Retry once that activation settles.";
+/**
+ * How long an activation holds its claim before another may take it over. It outlasts the
+ * custody signing bound, so a claim is only taken from an activation that died holding it.
+ */
+const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Activates a direct subscription plan (PRO-2493): SDP signs `createPlan` with the plan's owner
@@ -138,39 +144,67 @@ export async function activateSubscriptionPlan(input: {
       pullers: [puller],
       tokenProgram: runtime.tokenProgram,
     });
-    const signature: Signature = await sendCustodySignedSubscriptionInstructions<"subscriptions">({
-      env,
-      movement: "subscriptions.plan_activate",
-      organizationId: plan.organization_id,
-      projectId: plan.project_id,
-      sourceWallet: ownerWallet,
-      sourceSigner: ownerSigner,
-      instructions: [instruction],
-      submissionStore: {
-        persistSigned: async ({ signature: sent, lastValidBlockHeight }) => {
-          const saved = await repo.recordPlanActivationSend({
-            ...key,
-            signature: sent,
-            lastValidBlockHeight,
-            expectedUpdatedAt,
-            updatedAt: new Date().toISOString(),
-          });
-          if (saved === null) {
-            throw conflict("Subscription plan changed concurrently");
-          }
-          expectedUpdatedAt = saved.updated_at;
-        },
-        markStarted: async () => {},
-        hasStarted: async () => false,
-        clearSigned: async (refused) => {
-          await repo.clearPlanActivationSend({
-            ...key,
-            signature: refused,
-            updatedAt: new Date().toISOString(),
-          });
-        },
-      },
+    // One activation at a time asks custody to sign: a second request meets the claim and
+    // stops here, so the provider never sees two approvals for one plan.
+    const claimedAt = new Date();
+    const claimToken = claimedAt.toISOString();
+    const claimed = await repo.claimPlanActivation({
+      ...key,
+      expectedUpdatedAt,
+      claimedAt: claimToken,
+      staleBefore: new Date(claimedAt.getTime() - ACTIVATION_CLAIM_TTL_MS).toISOString(),
     });
+    if (claimed === null) {
+      throw conflict(ACTIVATION_CLAIMED);
+    }
+    expectedUpdatedAt = claimed.updated_at;
+    let sendSaved = false;
+    const sendInstructions = () =>
+      sendCustodySignedSubscriptionInstructions<"subscriptions">({
+        env,
+        movement: "subscriptions.plan_activate",
+        organizationId: plan.organization_id,
+        projectId: plan.project_id,
+        sourceWallet: ownerWallet,
+        sourceSigner: ownerSigner,
+        instructions: [instruction],
+        submissionStore: {
+          persistSigned: async ({ signature: sent, lastValidBlockHeight }) => {
+            const saved = await repo.recordPlanActivationSend({
+              ...key,
+              signature: sent,
+              lastValidBlockHeight,
+              claimedAt: claimToken,
+              expectedUpdatedAt,
+              updatedAt: new Date().toISOString(),
+            });
+            if (saved === null) {
+              throw conflict("Subscription plan changed concurrently");
+            }
+            expectedUpdatedAt = saved.updated_at;
+            sendSaved = true;
+          },
+          markStarted: async () => {},
+          hasStarted: async () => false,
+          clearSigned: async (refused) => {
+            await repo.clearPlanActivationSend({
+              ...key,
+              signature: refused,
+              updatedAt: new Date().toISOString(),
+            });
+          },
+        },
+      });
+    let signature: Signature;
+    try {
+      signature = await sendInstructions();
+    } catch (error) {
+      // Ended before a send was saved (a refusal or a failed signing): free the plan now.
+      if (!sendSaved) {
+        await repo.releasePlanActivationClaim({ ...key, claimedAt: claimToken }).catch(() => null);
+      }
+      throw error;
+    }
     await confirmSubscriptionSignature(signature, "Subscription plan creation failed on chain");
     onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
     if (!onChain.exists) {

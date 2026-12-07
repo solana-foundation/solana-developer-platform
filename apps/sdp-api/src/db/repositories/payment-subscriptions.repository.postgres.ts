@@ -61,6 +61,7 @@ const planRowSchema = z.object({
   activation_signature: z.string().nullable(),
   // NUMERIC comes back from pg as a string.
   activation_last_valid_block_height: z.string().nullable(),
+  activation_claimed_at: z.string().nullable(),
   activated_at: z.string().nullable(),
   puller_custody_wallet_id: z.string().nullable(),
   created_by: z.string().nullable(),
@@ -758,14 +759,39 @@ export function createPostgresPaymentSubscriptionsRepository(
       );
     },
 
+    claimPlanActivation(params) {
+      return updateDirectPlan(
+        db,
+        params,
+        "activation_claimed_at = ?, updated_at = ?",
+        [params.claimedAt, params.claimedAt],
+        `status = 'draft' AND activation_signature IS NULL AND updated_at = ?
+         AND (activation_claimed_at IS NULL OR activation_claimed_at < ?)`,
+        [params.expectedUpdatedAt, params.staleBefore]
+      );
+    },
+
+    releasePlanActivationClaim(params) {
+      return updateDirectPlan(
+        db,
+        params,
+        "activation_claimed_at = NULL",
+        [],
+        "status = 'draft' AND activation_signature IS NULL AND activation_claimed_at = ?",
+        [params.claimedAt]
+      );
+    },
+
     recordPlanActivationSend(params) {
       return updateDirectPlan(
         db,
         params,
-        `activation_signature = ?, activation_last_valid_block_height = ?::numeric, updated_at = ?`,
+        `activation_signature = ?, activation_last_valid_block_height = ?::numeric,
+         activation_claimed_at = NULL, updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
-        "status = 'draft' AND activation_signature IS NULL AND updated_at = ?",
-        [params.expectedUpdatedAt]
+        `status = 'draft' AND activation_signature IS NULL AND activation_claimed_at = ?
+         AND updated_at = ?`,
+        [params.claimedAt, params.expectedUpdatedAt]
       );
     },
 

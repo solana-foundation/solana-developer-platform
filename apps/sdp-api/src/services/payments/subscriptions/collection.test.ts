@@ -124,6 +124,7 @@ const plan: PaymentSubscriptionPlanRow = {
   program_plan_created_at: "1770000000",
   activation_signature: null,
   activation_last_valid_block_height: null,
+  activation_claimed_at: null,
   activated_at: iso(ANCHOR),
   puller_custody_wallet_id: "cwlt_owner",
   created_by: null,
