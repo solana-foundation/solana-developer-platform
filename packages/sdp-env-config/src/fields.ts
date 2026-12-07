@@ -273,7 +273,7 @@ export const FIELDS: EnvField[] = [
     label: "Local signer key (base58)",
     required: true,
     visibleWhen: listIncludes("SIGNING_PROVIDERS", "local"),
-    help: "SDP offers the local signer only while this is set, and never signs with it: each project's local signer generates its own keypair.",
+    help: "Every project's local wallet signs with this key, and SDP offers the local signer only while it is set. Projects share it, so use it for testing only.",
   },
   {
     key: "FIREBLOCKS_API_KEY",

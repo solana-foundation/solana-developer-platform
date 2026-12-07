@@ -132,13 +132,12 @@ export const CAPABILITIES = [
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
   },
   {
-    id: "config-signing-adapter",
-    why: "Builds what signs from an encrypted custody config; only the custody signer waist may.",
+    id: "managed-signing-adapter",
+    why: "Builds what signs from the deployment's Managed credentials; only the custody signer waist may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        // biome-ignore lint/security/noSecrets: a function name, not a secret.
-        name: "createSignerFromEncryptedConfig",
+        name: "createManagedSigner",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
@@ -299,7 +298,7 @@ export const CAPABILITIES = [
   },
   {
     id: "keypair-signer",
-    why: "Turns raw private-key bytes into a signer or key pair; only local key creation in the signing service may.",
+    why: "Turns raw private-key bytes into a signer or key pair; only the local provider's sender may.",
     // Every constructor Kit offers from stored bytes, resolved through
     // `@solana/kit` so its re-exports of `@solana/signers` and `@solana/keys`
     // count however they are imported.
@@ -311,8 +310,7 @@ export const CAPABILITIES = [
     ],
     owners: [],
     allow: [
-      `${API}/services/custody/signing.service.ts`,
-      // Each builds the keypair inside a constructor that is pinned itself.
+      // Builds the keypair for the sender, which is pinned itself, and for its address.
       "packages/sdp-custody/src/providers/local/sender.ts",
     ],
   },

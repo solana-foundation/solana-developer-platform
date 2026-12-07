@@ -12,6 +12,7 @@ import {
   createIbmHavenApiClient,
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
+import { localKeyAddress } from "@sdp/custody/providers/local/sender";
 import { SigningError } from "@sdp/custody/signing";
 import {
   provisionCoinbaseCdpAccount,
@@ -22,7 +23,11 @@ import {
   provisionUtilaWallet,
 } from "@/services/custody/provisioning";
 import type { Env } from "@/types/env";
-import { managedFireblocksCredential, type ProviderConfigRecord } from "./provider-config";
+import {
+  managedFireblocksCredential,
+  managedLocalCredential,
+  type ProviderConfigRecord,
+} from "./provider-config";
 
 export type ProvisionedProviderWallet = {
   walletId: string;
@@ -66,7 +71,14 @@ type WalletLifecycleHandler<TParsed extends ProviderConfigRecord = ProviderConfi
 };
 
 const providerWalletLifecycleRegistry = {
-  local: {},
+  local: {
+    // The project's one local wallet is the deployment key's address, so a second create in the
+    // project names the same wallet and is refused when it is recorded.
+    create: async ({ env }) => {
+      const address = await localKeyAddress(managedLocalCredential(env).privateKeyBase58);
+      return { walletId: address, publicKey: address };
+    },
+  },
   fireblocks: {
     create: async ({ env, orgId, params }) => {
       const { apiKey, apiSecretPem } = managedFireblocksCredential(env);

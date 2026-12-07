@@ -23,43 +23,14 @@ const CUSTODY_AVAILABILITY = availableCustodyProviders(
 
 describe("custody provider availability", () => {
   it("lists only the providers with modes, in catalog order, each with its modes", () => {
-    expect(
-      resolveCustodyProviderAvailability({
-        connectedProviders: [],
-        custodyAvailability: CUSTODY_AVAILABILITY,
-      })
-    ).toEqual([
-      { entry: getCustodyProviderEntry("local"), status: "available", modes: ["managed"] },
-      { entry: getCustodyProviderEntry("privy"), status: "available", modes: ["managed", "byok"] },
-      { entry: getCustodyProviderEntry("fireblocks"), status: "available", modes: ["managed"] },
+    expect(resolveCustodyProviderAvailability(CUSTODY_AVAILABILITY)).toEqual([
+      { entry: getCustodyProviderEntry("local"), modes: ["managed"] },
+      { entry: getCustodyProviderEntry("privy"), modes: ["managed", "byok"] },
+      { entry: getCustodyProviderEntry("fireblocks"), modes: ["managed"] },
     ]);
-  });
-
-  it("marks a connected provider active and the rest available", () => {
-    expect(
-      resolveCustodyProviderAvailability({
-        connectedProviders: ["privy"],
-        custodyAvailability: CUSTODY_AVAILABILITY,
-      }).map((provider) => [provider.entry.id, provider.status])
-    ).toEqual([
-      ["local", "available"],
-      ["privy", "active"],
-      ["fireblocks", "available"],
-    ]);
-  });
-
-  it("hides a connected provider the project can no longer use", () => {
-    expect(
-      resolveCustodyProviderAvailability({
-        connectedProviders: ["turnkey"],
-        custodyAvailability: CUSTODY_AVAILABILITY,
-      }).map((provider) => provider.entry.id)
-    ).toEqual(["local", "privy", "fireblocks"]);
   });
 
   it("lists nothing when the project can use no custody provider", () => {
-    expect(
-      resolveCustodyProviderAvailability({ connectedProviders: [], custodyAvailability: [] })
-    ).toEqual([]);
+    expect(resolveCustodyProviderAvailability([])).toEqual([]);
   });
 });

@@ -104,9 +104,7 @@ describe("/api/playground/v1/[...path]", () => {
   it("rejects an unauthenticated caller before creating an API client", async () => {
     mocks.getSdpAuth.mockResolvedValue({ userId: null, orgId: null });
 
-    const response = await GET(
-      playgroundRequest("GET", "/v1/wallets/managed-signing/configurations")
-    );
+    const response = await GET(playgroundRequest("GET", "/v1/wallets/public-key"));
 
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toEqual({
@@ -116,9 +114,7 @@ describe("/api/playground/v1/[...path]", () => {
   });
 
   it("requires the calling tab's project, like every other dashboard route", async () => {
-    const response = await GET(
-      new Request(`${ORIGIN}/api/playground/v1/wallets/managed-signing/configurations`)
-    );
+    const response = await GET(new Request(`${ORIGIN}/api/playground/v1/wallets/public-key`));
 
     expect(response.status).toBe(400);
     expect(mocks.createSdpApiClient).not.toHaveBeenCalled();
@@ -177,11 +173,7 @@ describe("/api/playground/v1/[...path]", () => {
     ],
     ["percent-encoded parent segments", "GET", "/v1/%2e%2e/admin/onboarding-allowlist"],
     ["backslash parent segments", "GET", "/v1/wallets/..\\..\\admin/onboarding-allowlist"],
-    [
-      "a parent segment out of the proxy",
-      "GET",
-      "/v1/../v1/wallets/managed-signing/configurations/../../../../health",
-    ],
+    ["a parent segment out of the proxy", "GET", "/v1/../v1/wallets/public-key/../../../../health"],
   ])("refuses %s that is not in the playground catalog", async (_label, method, path) => {
     const request = upstreamRequest();
     mocks.createSdpApiClient.mockResolvedValue({ request });
@@ -226,14 +218,12 @@ describe("/api/playground/v1/[...path]", () => {
     const request = upstreamRequest().mockResolvedValue(upstreamOk());
     mocks.createSdpApiClient.mockResolvedValue({ request });
 
-    const response = await GET(
-      playgroundRequest("GET", "/v1/wallets/managed-signing/configurations")
-    );
+    const response = await GET(playgroundRequest("GET", "/v1/wallets/public-key"));
 
     expect(response.status).toBe(200);
     expect(mocks.logRouteResult).toHaveBeenLastCalledWith(expect.anything(), 200, {
       method: "GET",
-      operation: "/v1/wallets/managed-signing/configurations",
+      operation: "/v1/wallets/public-key",
       ok: true,
     });
   });
@@ -302,9 +292,7 @@ describe("/api/playground/v1/[...path]", () => {
       const request = upstreamRequest();
       mocks.createSdpApiClient.mockResolvedValue({ request });
 
-      const response = await GET(
-        playgroundRequest("GET", "/v1/wallets/managed-signing/configurations", { headers })
-      );
+      const response = await GET(playgroundRequest("GET", "/v1/wallets/public-key", { headers }));
 
       expect(response.status).toBe(400);
       expect(mocks.createSdpApiClient).not.toHaveBeenCalled();
@@ -346,9 +334,7 @@ describe("/api/playground/v1/[...path]", () => {
     );
     mocks.createSdpApiClient.mockResolvedValue({ request });
 
-    const response = await GET(
-      playgroundRequest("GET", "/v1/wallets/managed-signing/configurations")
-    );
+    const response = await GET(playgroundRequest("GET", "/v1/wallets/public-key"));
 
     expect(Object.fromEntries(response.headers)).toEqual({
       "cache-control": "private, no-store",
@@ -364,9 +350,7 @@ describe("/api/playground/v1/[...path]", () => {
     const request = upstreamRequest().mockRejectedValue(new Error("socket hang up"));
     mocks.createSdpApiClient.mockResolvedValue({ request });
 
-    const response = await GET(
-      playgroundRequest("GET", "/v1/wallets/managed-signing/configurations")
-    );
+    const response = await GET(playgroundRequest("GET", "/v1/wallets/public-key"));
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({

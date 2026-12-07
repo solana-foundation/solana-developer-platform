@@ -7,7 +7,7 @@ export const organizationOnboardingSetupSchema = z.object({
   currentStep: z.enum(["custody", "complete"]),
   custodyProviders: z.array(orgCustodyProviderSchema).openapi({
     description:
-      "Custody providers with an active Managed config or active BYOK connection in the default sandbox project, in provider-catalog order.",
+      "Custody providers SDP provides as Managed custody, or with an active BYOK connection in the default sandbox project, in provider-catalog order.",
   }),
   completedAt: z.string().nullable(),
   version: z.number().int().positive(),

@@ -18,13 +18,10 @@ import {
   assertIsTransactionPartialSigner,
   blockhash,
   compileTransaction,
-  createKeyPairFromPrivateKeyBytes,
   createTransactionMessage,
   generateKeyPair,
   generateKeyPairSigner,
-  getAddressEncoder,
   getAddressFromPublicKey,
-  getBase58Decoder,
   getBase64EncodedWireTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -32,24 +29,36 @@ import {
   signBytes,
 } from "@solana/kit";
 import { Context } from "hono";
-import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  aroundEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { getDb } from "@/db/client";
 import { custodyPolicyRefusalMessage } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
-import type { SigningConfigRecord } from "@/services/adapters/signing";
 import * as credentialSecretStore from "@/services/credential-secret-store";
 import * as custodyProvisioning from "@/services/custody/provisioning";
-import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import {
+  CustodyRuntimeTargets,
+  type ManagedScope,
+} from "@/services/custody/signing/custody-runtime-target";
 import { keychainSigner } from "@/services/custody/signing/keychain-signer";
-import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
-import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
+import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
@@ -60,6 +69,7 @@ import {
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
+import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 import { recordLoggedEvents } from "@/test/helpers/log-events";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -79,9 +89,7 @@ const ORGANIZATION_ID = "org_runtime_targets";
 const PROJECT_ID = "prj_runtime_targets";
 const OTHER_PROJECT_ID = "prj_runtime_targets_other";
 const USER_ID = "usr_runtime_targets";
-// The Config wallet's key is held as bytes too, so a local config can store it.
-const CONFIG_KEY_SEED = crypto.getRandomValues(new Uint8Array(32));
-const CONFIG_KEYS = await createKeyPairFromPrivateKeyBytes(CONFIG_KEY_SEED);
+const CONFIG_KEYS = await generateKeyPair();
 const CONFIG_PUBLIC_KEY = await getAddressFromPublicKey(CONFIG_KEYS.publicKey);
 const CONNECTION_KEYS = await generateKeyPair();
 const CONNECTION_PUBLIC_KEY = await getAddressFromPublicKey(CONNECTION_KEYS.publicKey);
@@ -193,7 +201,7 @@ describe("CustodyRuntimeTargets", () => {
         project_id: PROJECT_ID,
         provider: "privy",
         custody_mode: "managed",
-        target_id: config.id,
+        target_id: null,
         custody_wallet_id: custodyWalletId,
         reason: "runtime_execution_unavailable",
       }),
@@ -582,28 +590,6 @@ describe("CustodyRuntimeTargets", () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
-  it("reports an inactive exact Config as runtime-unavailable", async () => {
-    const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
-    await getDb(env)
-      .prepare("UPDATE custody_configs SET status = 'inactive' WHERE id = ?")
-      .bind(config.id)
-      .run();
-    vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-    const targets = new CustodyRuntimeTargets(getDb(env), env);
-
-    await expect(
-      targets.admitRuntimeExecution({
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        custodyWalletId: `cwlt_${config.id}`,
-      })
-    ).rejects.toMatchObject({
-      code: "CONFLICT",
-      statusCode: 409,
-      details: { reason: "runtime_execution_unavailable" },
-    });
-  });
-
   it("keeps inactive wallet rows out of the public wallet-record resolver", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     await getDb(env)
@@ -922,11 +908,11 @@ describe("CustodyRuntimeTargets", () => {
     expect(getConfigAdapter).not.toHaveBeenCalled();
   });
 
-  it.each(["config", "connection"] as const)(
+  it.each(["managed", "connection"] as const)(
     "never resolves a %s wallet from another project of the organization",
     async (owner) => {
       const wallet =
-        owner === "config"
+        owner === "managed"
           ? await seedConfig({ provider: "privy", projectId: PROJECT_ID })
           : await seedConnection(DEFAULT_CONNECTION);
       const custodyWalletId = `cwlt_${wallet.id}`;
@@ -1259,42 +1245,50 @@ describe("CustodyRuntimeTargets", () => {
     });
   });
 
-  it("signs a local wallet's transaction with the key its config holds", async () => {
-    const config = await seedConfig({ provider: "local", projectId: PROJECT_ID });
-    await getDb(env).execute("UPDATE custody_configs SET config_encrypted = ? WHERE id = ?", [
-      JSON.stringify({ provider: "local", encryptedPrivateKey: "sealed-local-key" }),
-      config.id,
-    ]);
-    const decrypt = vi
-      .fn<CustodyCipher["decrypt"]>()
-      .mockResolvedValue(
-        getBase58Decoder().decode(
-          new Uint8Array([...CONFIG_KEY_SEED, ...getAddressEncoder().encode(CONFIG_PUBLIC_KEY)])
-        )
-      );
-    const signer = await new CustodyRuntimeTargets(
-      getDb(env),
-      env
-    ).getTransactionSignerForWalletRecord(
+  it("signs a payments transfer from a Managed local wallet with the deployment key", async () => {
+    const key = await generateTestLocalCustodyKey();
+    const original = { mode: env.SDP_DEPLOYMENT_MODE, key: env.CUSTODY_PRIVATE_KEY };
+    env.SDP_DEPLOYMENT_MODE = "self_hosted";
+    env.CUSTODY_PRIVATE_KEY = key.privateKeyBase58;
+    onTestFinished(() => {
+      env.SDP_DEPLOYMENT_MODE = original.mode;
+      env.CUSTODY_PRIVATE_KEY = original.key;
+    });
+    const custodyWalletId = "cwlt_runtime_targets_local";
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "local",
+      id: custodyWalletId,
+      walletId: key.address,
+      publicKey: key.address,
+      purpose: "transfer",
+    });
+
+    const signer = await createOrgSignerForCustodyWallet<"payments">(
+      env,
       ORGANIZATION_ID,
       PROJECT_ID,
-      `cwlt_${config.id}`,
-      "recurring.cancel",
-      (organizationId, record) =>
-        createSignerFromEncryptedConfig(
-          { ...env, SDP_DEPLOYMENT_MODE: "self_hosted" },
-          organizationId,
-          record,
-          { encrypt: vi.fn<CustodyCipher["encrypt"]>(), decrypt }
-        )
+      custodyWalletId,
+      "payments.transfer"
     );
     assertIsTransactionPartialSigner(signer);
-    const transaction = transactionFor(CONFIG_PUBLIC_KEY);
+    const transaction = transactionFor(key.address);
+    await seedProjectApiKey(getDb(env), env, {
+      key: { id: AUDIT_API_KEY.id, raw: "test-runtime-targets-key", prefix: "test" },
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      createdBy: USER_ID,
+      grants: ALL_API_KEY_GRANTS,
+    });
 
-    await expect(signer.signTransactions([transaction])).resolves.toEqual([
-      { [CONFIG_PUBLIC_KEY]: await signBytes(CONFIG_KEYS.privateKey, transaction.messageBytes) },
+    await expect(
+      runAsMoneyPrincipal({ kind: "api_key", apiKeyId: AUDIT_API_KEY.id }, () =>
+        signer.signTransactions([transaction])
+      )
+    ).resolves.toEqual([
+      { [key.address]: await signBytes(key.keys.privateKey, transaction.messageBytes) },
     ]);
-    expect(decrypt).toHaveBeenCalledExactlyOnceWith(ORGANIZATION_ID, "sealed-local-key");
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1332,8 +1326,7 @@ describe("CustodyRuntimeTargets", () => {
     async (mode, owner) => {
       const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
       const connection = await seedConnection(DEFAULT_CONNECTION);
-      const targetId = owner === "config" ? config.id : connection.id;
-      const custodyWalletId = `cwlt_${targetId}`;
+      const custodyWalletId = `cwlt_${owner === "config" ? config.id : connection.id}`;
       custodyReleaseChannel.outOfChannelMode = mode;
       const read = mockStoredCredentialRead();
       const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
@@ -1359,7 +1352,7 @@ describe("CustodyRuntimeTargets", () => {
           project_id: PROJECT_ID,
           provider: "privy",
           custody_mode: mode,
-          target_id: targetId,
+          target_id: owner === "config" ? null : connection.id,
           custody_wallet_id: custodyWalletId,
           reason: "not_in_release_channel",
         }),
@@ -1384,7 +1377,6 @@ describe("CustodyRuntimeTargets", () => {
       ).resolves.toEqual([
         {
           id: `cwlt_${config.id}`,
-          custodyConfigId: config.id,
           provider: "privy",
           isRuntimeExecutionAllowed: mode !== "managed",
           walletId: config.walletId,
@@ -1454,7 +1446,6 @@ async function seedConfig(params: {
     organizationId: ORGANIZATION_ID,
     projectId: params.projectId,
     provider: params.provider,
-    custodyConfigId: id,
     id: `cwlt_${id}`,
     walletId,
     publicKey: CONFIG_PUBLIC_KEY,
@@ -1634,7 +1625,7 @@ function createConfigAdapterFactory(signerAddress: string) {
   };
   const makeSigner = keychainSigner(adapter, "privy");
 
-  return vi.fn(async (_orgId: string, _config: SigningConfigRecord) => makeSigner);
+  return vi.fn(async (_scope: ManagedScope) => makeSigner);
 }
 
 interface SeededPrivyWallet {

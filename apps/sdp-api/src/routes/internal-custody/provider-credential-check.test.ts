@@ -40,7 +40,6 @@ const PROJECT_ID = "prj_provider_credential_installation";
 const USER_ID = "usr_test_provider_credential_installation";
 const CREDENTIAL_ID = "pcred_provider_credential_installation";
 const CONNECTION_ID = "cconn_provider_credential_installation";
-const MANAGED_CONFIG_ID = "cust_cfg_provider_credential_installation";
 const SEEDED_AT = "2026-01-01T00:00:00.000Z";
 const INSTALLATION_COMPLETED_EVENT = "sdp_api_provider_credential_installation_completed";
 const APP_ID = "privy-app-1234";
@@ -223,12 +222,11 @@ async function seedActiveFingerprintConnection(options: {
   });
 }
 
-async function seedManagedConfig(): Promise<void> {
+async function seedManagedWallet(): Promise<void> {
   await seedManagedCustodyWallet(getDb(env), {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     provider: "privy",
-    custodyConfigId: MANAGED_CONFIG_ID,
     id: "cwlt_provider_credential_installation_managed",
     walletId: "managed-wallet",
     publicKey: "managed-wallet-address",
@@ -358,7 +356,7 @@ describe("exact Custody Connection installation routes", () => {
 
   it("completes an exact Connection and replays terminal success out of channel beside an untouched Managed Config", async () => {
     const info = vi.spyOn(getLogger(), "info");
-    await seedManagedConfig();
+    await seedManagedWallet();
     const providerFetch = successfulPrivyFetch(CONNECTION_ID);
     const { app, token } = buildApp();
 
@@ -422,7 +420,7 @@ describe("exact Custody Connection installation routes", () => {
         wallet_id: "managed-wallet",
         public_key: "managed-wallet-address",
         label: null,
-        custody_config_id: MANAGED_CONFIG_ID,
+        custody_config_id: null,
         custody_connection_id: null,
         status: "active",
       },
@@ -436,11 +434,6 @@ describe("exact Custody Connection installation routes", () => {
         status: "active",
       },
     ]);
-    expect(
-      await getDb(env).queryOne("SELECT status FROM custody_configs WHERE id = ?", [
-        MANAGED_CONFIG_ID,
-      ])
-    ).toEqual({ status: "active" });
 
     custodyReleaseChannel.outOfChannelMode = "byok";
     providerFetch.mockClear();

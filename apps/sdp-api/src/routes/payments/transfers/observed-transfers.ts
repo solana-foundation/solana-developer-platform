@@ -7,6 +7,7 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import type { PaymentTransferStatus as TransferStatus } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import type { Address, Signature } from "@solana/kit";
+import { z } from "zod";
 import { observedTransferKind } from "@/db/repositories/payments.kind";
 import type {
   PaymentTransferDirection as TransferDirection,
@@ -16,7 +17,7 @@ import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import type { AppContext } from "@/routes/payments/context";
 import {
   getSplTokenAccountAddresses,
-  isOwnersAssociatedTokenAccount,
+  isAssociatedTokenAccount,
 } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 
@@ -59,13 +60,6 @@ interface RpcTokenBalanceAmount {
   uiAmountString?: string | null;
 }
 
-interface RpcTokenBalanceRecord {
-  accountIndex?: number;
-  mint?: string;
-  owner?: string;
-  uiTokenAmount?: RpcTokenBalanceAmount;
-}
-
 interface ParsedTransactionResponse {
   error?: {
     message?: string;
@@ -76,8 +70,10 @@ interface ParsedTransactionResponse {
       err?: unknown;
       fee?: bigint;
       innerInstructions?: readonly ParsedInstructionGroup[] | null;
-      postTokenBalances?: readonly RpcTokenBalanceRecord[] | null;
-      preTokenBalances?: readonly RpcTokenBalanceRecord[] | null;
+      /** Parsed per entry by `tokenAccountBalanceSchema`. */
+      postTokenBalances?: readonly unknown[] | null;
+      /** Parsed per entry by `tokenAccountBalanceSchema`. */
+      preTokenBalances?: readonly unknown[] | null;
     } | null;
     slot?: bigint;
     transaction?: {
@@ -796,10 +792,30 @@ function buildObservedTransferRows(
   return observedRows;
 }
 
+const nonBlankString = z.string().refine((value) => value.trim() !== "");
+
+/**
+ * The fields of an RPC token balance that attribute its account. Every balance names its mint, so
+ * a record without one is malformed and skipped. Any other field that is missing or malformed
+ * parses as absent, so the account keeps what its other balance named.
+ */
+const tokenAccountBalanceSchema = z.object({
+  accountIndex: z.number(),
+  owner: nonBlankString.optional().catch(undefined),
+  mint: nonBlankString,
+  programId: nonBlankString.optional().catch(undefined),
+  uiTokenAmount: z
+    .object({ decimals: z.number().int().optional().catch(undefined) })
+    .optional()
+    .catch(undefined),
+});
+
 interface TokenAccountMetadata {
   decimals: number | null;
   mint: string | null;
   owner: string | null;
+  /** The token program the balances name for the account. */
+  programId: string | null;
 }
 
 interface TransactionTokenAccounts {
@@ -811,9 +827,11 @@ interface TransactionTokenAccounts {
 
 /**
  * Each token account's owner, mint and decimals from a transaction's token balances, and which of
- * them are their owner's associated token account. The ATA check uses the same owner and mint the
- * rows are built from, so a legacy account that changes owners mid-transaction is judged against
- * the owner it is attributed to. Derives addresses; reads nothing.
+ * them are their owner's associated token account. Each account is derived once, under the token
+ * program its balance names, or under both when the node sends none (the field is optional). The check
+ * uses the same owner and mint the rows are built from, so a legacy account that changes owners
+ * mid-transaction is judged against the owner it is attributed to. Derives addresses; reads
+ * nothing.
  */
 async function readTransactionTokenAccounts(
   parsedTransaction: ParsedTransactionResponse["result"]
@@ -826,10 +844,12 @@ async function readTransactionTokenAccounts(
   const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
   const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
 
-  for (const balance of [...preTokenBalances, ...postTokenBalances]) {
-    if (typeof balance.accountIndex !== "number") {
+  for (const record of [...preTokenBalances, ...postTokenBalances]) {
+    const parsed = tokenAccountBalanceSchema.safeParse(record);
+    if (!parsed.success) {
       continue;
     }
+    const balance = parsed.data;
 
     const accountAddress = accountKeys[balance.accountIndex];
     if (!accountAddress) {
@@ -839,25 +859,23 @@ async function readTransactionTokenAccounts(
     const current = tokenAccountMetadata.get(accountAddress) ?? {
       owner: null,
       mint: null,
+      programId: null,
       decimals: null,
     };
 
     tokenAccountMetadata.set(accountAddress, {
-      owner:
-        typeof balance.owner === "string" && balance.owner.trim() ? balance.owner : current.owner,
-      mint: typeof balance.mint === "string" && balance.mint.trim() ? balance.mint : current.mint,
-      decimals:
-        typeof balance.uiTokenAmount?.decimals === "number" &&
-        Number.isFinite(balance.uiTokenAmount.decimals) &&
-        Number.isInteger(balance.uiTokenAmount.decimals)
-          ? balance.uiTokenAmount.decimals
-          : current.decimals,
+      owner: balance.owner ?? current.owner,
+      mint: balance.mint,
+      programId: balance.programId ?? current.programId,
+      decimals: balance.uiTokenAmount?.decimals ?? current.decimals,
     });
   }
 
   const associated = await Promise.all(
-    [...tokenAccountMetadata].map(async ([account, { owner, mint }]) =>
-      owner && mint && (await isOwnersAssociatedTokenAccount(account, owner, mint)) ? account : null
+    [...tokenAccountMetadata].map(async ([account, { owner, mint, programId }]) =>
+      owner && mint && (await isAssociatedTokenAccount(account, owner, mint, programId))
+        ? account
+        : null
     )
   );
   return {

@@ -292,7 +292,7 @@ export async function fetchConnectionPickerOptions(
 /**
  * The connections list itself carries no wallet columns, but every
  * connection-owned wallet knows its connection: `/v1/wallets` rows carry
- * `custodyConnectionId` when a Connection (not a legacy Config) owns them.
+ * `custodyConnectionId` when a Connection owns them; Managed wallets carry none.
  */
 export async function fetchWalletsByConnection(
   request: SdpApiClient["request"]

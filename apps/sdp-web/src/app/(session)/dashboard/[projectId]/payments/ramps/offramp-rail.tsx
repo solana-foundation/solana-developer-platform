@@ -61,6 +61,7 @@ function showOfframpInlineStatus(wizard: OfframpWizard, hosted: boolean): boolea
 export function OfframpRail({
   wallets,
   walletsError,
+  issuedTokenSymbolsByMint,
   enabledRampProviders,
   rampProviderAccess,
   counterpartiesResult,
@@ -139,7 +140,7 @@ export function OfframpRail({
       }
       hidePrimary={wizard.currentStepId === "COMPLETE"}
     >
-      <OfframpStepContent wizard={wizard} />
+      <OfframpStepContent wizard={wizard} issuedTokenSymbolsByMint={issuedTokenSymbolsByMint} />
     </RampWizardShell>
   );
 }
