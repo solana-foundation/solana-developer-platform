@@ -621,6 +621,45 @@ describe("Payments routes — subscriptions", () => {
     expect((await getSubscription(created.id)).status).toBe("pending_authorization");
   });
 
+  it("lets a key that may manage but not execute submit a cancel, and only a cancel", async () => {
+    const plan = await createPlan();
+    await activatePlan(plan.id);
+    const created = await subscribe(plan.id);
+    const built = successResponseSchema(paymentSubscriptionPreparedTransactionResponseSchema).parse(
+      await (
+        await send(
+          "POST",
+          `${SUBSCRIPTIONS}/${created.id}/authorize/build-unsigned-transaction`,
+          {},
+          null
+        )
+      ).json()
+    ).data.preparedTransaction;
+    await seedCachedKey({ grants: ["subscriptions.manage", "subscriptions.read"] });
+    const submit = (path: string) =>
+      send("POST", path, { signedTransaction: built.transaction }, null);
+    const generic = `${SUBSCRIPTIONS}/${created.id}/prepared-transactions/${built.id}/submit`;
+    const cancel = `${SUBSCRIPTIONS}/${created.id}/cancel/prepared-transactions/${built.id}/submit`;
+
+    // The shared submit needs execute; the cancel route finds no cancel in an authorization.
+    expect((await submit(generic)).status).toBe(403);
+    expect((await submit(cancel)).status).toBe(404);
+
+    // A cancel of an active subscription reaches the submit itself, which checks the signature.
+    await markAuthorized(created.id);
+    await getDb(env)
+      .prepare(
+        "UPDATE payment_subscription_prepared_transactions SET operation = 'cancel' WHERE id = ?"
+      )
+      .bind(built.id)
+      .run();
+    const cancelRes = await submit(cancel);
+    expect(cancelRes.status).toBe(400);
+    expect((await errorOf(cancelRes)).message).toBe(
+      "signedTransaction is missing the subscriber's signature"
+    );
+  });
+
   it("builds an authorization only for an active plan and a subscription awaiting authorization", async () => {
     const plan = await createPlan();
     const subscription = await subscribe(plan.id);

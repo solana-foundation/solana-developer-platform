@@ -22,6 +22,7 @@ import {
   getSubscription,
   listSubscriptionCollectionAttempts,
   listSubscriptions,
+  submitSubscriptionCancelTransaction,
   submitSubscriptionTransaction,
   unpauseSubscriptionRoute,
 } from "./handlers";
@@ -78,6 +79,18 @@ subscriptions.post(
   idempotent({ key: "accepted", serverErrors: "rerun" }),
   meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
   submitSubscriptionTransaction
+);
+// An exit takes `manage`, so a key that can no longer execute can still finish a cancel it built.
+subscriptions.post(
+  "/:subscriptionId/cancel/prepared-transactions/:transactionId/submit",
+  requireAction("subscriptions.manage"),
+  validateParams(preparedTransactionParamsSchema),
+  validateBody(submitSubscriptionTransactionSchema),
+  authorize(authorizeExistingSubscription),
+  // A submitted build answers as it stands for the same signed bytes, so a 5xx re-runs safely.
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
+  submitSubscriptionCancelTransaction
 );
 subscriptions.post(
   "/:subscriptionId/cancel/build-unsigned-transaction",

@@ -207,6 +207,7 @@ exports[`route actions > pins each route's action 1`] = `
   "subscriptions.manage POST /v1/payments/subscriptions",
   "subscriptions.manage POST /v1/payments/subscriptions/:subscriptionId/cancel",
   "subscriptions.manage POST /v1/payments/subscriptions/:subscriptionId/cancel/build-unsigned-transaction",
+  "subscriptions.manage POST /v1/payments/subscriptions/:subscriptionId/cancel/prepared-transactions/:transactionId/submit",
   "subscriptions.read GET /v1/payments/subscription-plans",
   "subscriptions.read GET /v1/payments/subscription-plans/:planId",
   "subscriptions.read GET /v1/payments/subscriptions",

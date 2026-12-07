@@ -1,8 +1,8 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
-import type { SolanaRpc } from "@sdp/rpc/solana";
+import { getSignatureStatuses, type SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import { isRunningPaymentSubscriptionStatus } from "@sdp/types/payments";
-import { type Address, createNoopSigner, type MaybeAccount } from "@solana/kit";
+import { type Address, createNoopSigner, type MaybeAccount, signature } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
   findSubscriptionDelegationPda,
@@ -195,6 +195,30 @@ export function statusFromDelegation(
 }
 
 /**
+ * Re-reads a delegation an earlier read found absent, from a node at least as far as the slot the
+ * subscription's authorization landed in: a lagging node can answer "no account" for a delegation
+ * that is live. Null when that slot is unknown (no saved authorization, or no node that has it);
+ * a node behind it throws, and the caller retries on its next run.
+ */
+async function readDelegationPastAuthorization(
+  rpc: SolanaRpc,
+  subscription: PaymentSubscriptionRow,
+  subscriptionPda: Address
+): Promise<MaybeAccount<SubscriptionDelegation> | null> {
+  if (subscription.authorization_signature === null) return null;
+  const [landed] = await getSignatureStatuses(
+    rpc,
+    [signature(subscription.authorization_signature)],
+    { searchTransactionHistory: true }
+  );
+  if (!landed) return null;
+  return fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
+    commitment: "confirmed",
+    minContextSlot: landed.slot,
+  });
+}
+
+/**
  * Brings one direct subscription in line with its delegation on chain: a pending one is settled
  * by the activation rule; a running one picks up a cancel, a resume or an end that happened
  * outside SDP, from the subscriber's wallet or a lapsed period. A subscription SDP canceled for
@@ -225,9 +249,15 @@ export async function reconcileDirectSubscription(input: {
     return subscription;
   }
   const { subscriptionPda } = await delegationAddress(subscription, plan);
-  const delegation =
+  let delegation =
     input.delegation ??
     (await fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, { commitment: "confirmed" }));
+  if (!delegation.exists) {
+    const confirmed = await readDelegationPastAuthorization(rpc, subscription, subscriptionPda);
+    // No chain evidence recent enough to prove the absence: leave it for the next run.
+    if (confirmed === null) return subscription;
+    delegation = confirmed;
+  }
   const { status, endsAt } = statusFromDelegation(
     delegation,
     subscription.status,

@@ -15613,6 +15613,7 @@ Source: https://platform.solana.com/docs/reference/api/payments
 | `GET` | `/v1/payments/subscriptions` | [List subscriptions](/docs/reference/api/payments/list-payment-subscriptions.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/authorize/build-unsigned-transaction` | [Build unsigned subscription authorization transaction](/docs/reference/api/payments/build-payment-subscription-authorization-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit` | [Submit subscriber transaction](/docs/reference/api/payments/submit-payment-subscription-transaction.md) |
+| `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit` | [Submit subscriber cancel transaction](/docs/reference/api/payments/submit-payment-subscription-cancel-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction` | [Build unsigned subscription cancel transaction](/docs/reference/api/payments/build-payment-subscription-cancel-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` | [Build unsigned subscription resume transaction](/docs/reference/api/payments/build-payment-subscription-resume-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel` | [Cancel subscription](/docs/reference/api/payments/cancel-payment-subscription.md) |
@@ -27857,6 +27858,338 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
     "message": "Missing action: subscriptions.execute",
     "details": {
       "action": "subscriptions.execute"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+Error responses use the [standard error shape](/docs/reference/conventions/errors).
+
+---
+
+### Submit subscriber cancel transaction
+Source: https://platform.solana.com/docs/reference/api/payments/submit-payment-subscription-cancel-transaction
+
+> Submits a cancel the subscriber signed, exactly as the prepared-transaction submit does, for a key that may manage subscriptions without executing them: a cancel is an exit, so it never needs more than the cancel build did.
+
+`POST /v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit`
+
+Any build other than a cancel answers 404 here.
+
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+
+## Path parameters
+
+- **`subscriptionId`** · `string` · required · example `psub_example`
+
+- **`transactionId`** · `string` · required · example `pspt_example`
+
+## Headers
+
+- **`Idempotency-Key`** · `string`
+
+  Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
+
+## Request body
+
+`application/json` · required
+
+A prepared transaction the subscriber signed.
+
+- **`signedTransaction`** · `string` · required · min length 1 · max length 1700
+
+  The prepared `transaction`, base64, signed by the subscriber and nobody else. SDP refuses any other bytes.
+
+## Responses
+
+- **`200`** Cancel submitted
+
+  - **`data`** · `object` · required
+
+    A subscription and the transaction prepared for its subscriber.
+
+    - **`subscription`** · `object` · required
+
+      Recurring payment subscription record.
+
+      - **`id`** · `string` · required · example `psub_example`
+
+        SDP subscription ID.
+
+      - **`organizationId`** · `string` · required · min length 1 · example `org_example`
+
+        Organization identifier.
+
+      - **`projectId`** · `string` · required · min length 1 · example `prj_example`
+
+        Project identifier.
+
+      - **`planId`** · `string` · required
+
+        SDP subscription plan ID.
+
+      - **`counterpartyId`** · `string` · required
+
+        Counterparty ID.
+
+      - **`subscriberAddress`** · `string` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        Base58-encoded Solana address.
+
+      - **`subscriberTokenAccount`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        Subscriber token account address.
+
+      - **`subscriptionPda`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        On-chain subscription PDA.
+
+      - **`subscriptionAuthorityAddress`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        On-chain subscription authority address.
+
+      - **`authorizationSignature`** · `string | null` · required
+
+        Customer authorization transaction signature.
+
+      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+
+        Subscription status.
+
+      - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`cancelAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`createdBy`** · `string | null` · required
+
+      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+    - **`preparedTransaction`** · `object` · required
+
+      A transaction SDP built for the subscriber to sign. SDP pays its fee and any rent.
+
+      - **`id`** · `string` · required · example `pspt_example`
+
+      - **`subscriptionId`** · `string` · required
+
+      - **`operation`** · `string` · required · one of `authorize`, `cancel`, `resume`
+
+      - **`status`** · `string` · required · one of `built`, `submitted`, `confirmed`, `failed`, `expired`
+
+        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+
+      - **`transaction`** · `string` · required
+
+        Base64 wire transaction with empty signature slots. Sign it as it is.
+
+      - **`lastValidBlockHeight`** · `string` · required
+
+        The block height after which the transaction can no longer land.
+
+      - **`requiredSigners`** · `string[]` · required · each min length 32 · each max length 44 · each example `So11111111111111111111111111111111111111112`
+
+        The subscriber, who signs, and SDP's fee payer, who signs at submit.
+
+      - **`signature`** · `string | null` · required
+
+      - **`error`** · `string | null` · required
+
+      - **`submittedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`finishedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+  - **`meta`** · `object` · required
+
+    Response metadata.
+
+    - **`requestId`** · `string` · required · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+      ISO 8601 timestamp.
+
+- **`400`** Bad Request
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      Optional error details for debugging.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
+
+  Same fields as `400`.
+
+- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+
+  Same fields as `400`.
+
+- **`404`** Not Found
+
+  Same fields as `400`.
+
+- **`409`** Conflict
+
+  Same fields as `400`.
+
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
+- **`500`** Internal Server Error
+
+  Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Example request
+
+```bash tab="cURL"
+IDEMPOTENCY_KEY=$(uuidgen)
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/prepared-transactions/pspt_example/submit' \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "signedTransaction": "example"
+  }'
+```
+
+```ts tab="TypeScript"
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/prepared-transactions/pspt_example/submit", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
+    "Content-Type": "application/json"
+  },
+  body: JSON.stringify({
+    "signedTransaction": "example"
+  })
+});
+```
+
+```python tab="Python"
+import os, requests, uuid
+
+# Reuse this key when you retry this request.
+idempotency_key = str(uuid.uuid4())
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/prepared-transactions/pspt_example/submit",
+  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
+  json={
+    "signedTransaction": "example"
+  })
+```
+
+## Example responses
+
+```json tab="200"
+{
+  "data": {
+    "subscription": {
+      "id": "psub_example",
+      "organizationId": "org_example",
+      "projectId": "prj_example",
+      "planId": "plan_example",
+      "counterpartyId": "counterparty_example",
+      "subscriberAddress": "So11111111111111111111111111111111111111112",
+      "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
+      "subscriptionPda": "So11111111111111111111111111111111111111112",
+      "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
+      "authorizationSignature": "example",
+      "status": "active",
+      "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
+      "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
+      "cancelAt": "2025-01-01T00:00:00.000Z",
+      "canceledAt": "2025-01-01T00:00:00.000Z",
+      "createdBy": "example",
+      "createdAt": "2025-01-01T00:00:00.000Z",
+      "updatedAt": "2025-01-01T00:00:00.000Z"
+    },
+    "preparedTransaction": {
+      "id": "pspt_example",
+      "subscriptionId": "subscription_example",
+      "operation": "authorize",
+      "status": "built",
+      "transaction": "example",
+      "lastValidBlockHeight": "example",
+      "requiredSigners": [
+        "So11111111111111111111111111111111111111112"
+      ],
+      "signature": "example",
+      "error": "example",
+      "submittedAt": "2025-01-01T00:00:00.000Z",
+      "finishedAt": "2025-01-01T00:00:00.000Z",
+      "createdAt": "2025-01-01T00:00:00.000Z"
+    }
+  },
+  "meta": {
+    "requestId": "req_example",
+    "timestamp": "2025-01-01T00:00:00.000Z"
+  }
+}
+```
+
+```json tab="403"
+{
+  "error": {
+    "code": "INSUFFICIENT_PERMISSIONS",
+    "message": "Missing action: subscriptions.manage",
+    "details": {
+      "action": "subscriptions.manage"
     }
   },
   "meta": {
