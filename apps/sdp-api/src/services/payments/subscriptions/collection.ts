@@ -466,6 +466,60 @@ async function recoverHeldAttempt(input: {
 }
 
 /**
+ * Settles, from the chain, a collection send whose attempt no longer holds its subscription's due
+ * period (the subscription ended or moved on while the send was unresolved). Only the attempt is
+ * written: a landed pull is recorded `confirmed`, a failed or expired one `failed`, and nothing
+ * reopens or advances the subscription. A pull that may still land stays open.
+ *
+ * @returns The attempt as written, or as it was while its outcome is unknown.
+ */
+export async function settleOrphanedDirectCollectionSend(input: {
+  repo: Pick<PaymentSubscriptionsRepository, "updateCollectionAttempt">;
+  rpc: ReturnType<typeof createClusterRpc>;
+  attempt: PaymentSubscriptionCollectionAttemptRow;
+}): Promise<PaymentSubscriptionCollectionAttemptRow> {
+  const { repo, attempt } = input;
+  if (attempt.signature === null) {
+    throw internalError(`Collection attempt ${attempt.id} saved no send`);
+  }
+  assertIsSignature(attempt.signature);
+  const outcome = await readSavedSend(input.rpc, {
+    signature: attempt.signature,
+    lastValidBlockHeight:
+      attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
+  });
+  const write = async (
+    status: "confirmed" | "failed",
+    error: string | null
+  ): Promise<PaymentSubscriptionCollectionAttemptRow> => {
+    const written = await repo.updateCollectionAttempt({
+      attemptId: attempt.id,
+      organizationId: attempt.organization_id,
+      projectId: attempt.project_id,
+      status,
+      error,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!written) throw conflict("The collection attempt changed concurrently");
+    return written;
+  };
+  switch (outcome) {
+    case "succeeded":
+      return write("confirmed", null);
+    case "failed":
+      return write("failed", "The collection failed on chain");
+    case "expired":
+      return write("failed", "The collection expired without landing on chain");
+    case "pending":
+      return attempt;
+    default: {
+      const exhaustive: never = outcome;
+      throw internalError(`Unknown collection outcome: ${exhaustive}`);
+    }
+  }
+}
+
+/**
  * Settles a collection attempt and writes its subscription in one transaction.
  *
  * @throws AppError `CONFLICT` when either compare-and-swap matched nothing; neither is written.

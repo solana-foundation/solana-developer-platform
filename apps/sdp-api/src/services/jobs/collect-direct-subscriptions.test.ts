@@ -6,6 +6,8 @@ const state = vi.hoisted(() => ({
   due: [] as Record<string, unknown>[],
   recoverable: [] as Record<string, unknown>[],
   recoverableQuery: null as null | { staleBefore: string },
+  orphaned: [] as Record<string, unknown>[],
+  settledOrphans: [] as string[],
   plans: new Map<string, Record<string, unknown>>(),
   wallets: new Map<string, Record<string, unknown>>(),
   calls: [] as { subscriptionId: string; principal: unknown; walletId: string }[],
@@ -18,6 +20,7 @@ vi.mock("@sdp/rpc/scope", async (importOriginal) => ({
 vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
   createPostgresPaymentSubscriptionsRepository: () => ({
     listDueDirectSubscriptions: async () => state.due,
+    listOrphanedDirectCollectionSends: async () => state.orphaned,
     listRecoverableDirectCollections: async (query: { staleBefore: string }) => {
       state.recoverableQuery = query;
       return state.recoverable;
@@ -32,7 +35,15 @@ vi.mock("@/services/custody/signing/custody-runtime-target", () => ({
     }
   },
 }));
+vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/factory")>()),
+  createClusterRpc: () => ({}),
+}));
 vi.mock("@/services/payments/subscriptions/collection", () => ({
+  settleOrphanedDirectCollectionSend: async ({ attempt }: { attempt: { id: string } }) => {
+    state.settledOrphans.push(attempt.id);
+    return attempt;
+  },
   directCollectionTransaction: () => async () => {
     throw new Error("the collection is mocked: nothing settles");
   },
@@ -60,6 +71,8 @@ const row = (id: string, planId: string) => ({
 
 describe("collectDueDirectSubscriptions", () => {
   beforeEach(() => {
+    state.orphaned = [];
+    state.settledOrphans = [];
     state.due = [];
     state.recoverable = [];
     state.recoverableQuery = null;
@@ -106,6 +119,13 @@ describe("collectDueDirectSubscriptions", () => {
       },
     ]);
     expect(result.collected).toBe(2);
+  });
+
+  it("settles saved sends whose subscription ended or moved on, without collecting them", async () => {
+    state.orphaned = [{ id: "psca_orphan", subscription_id: "psub_ended" }];
+    await collectDueDirectSubscriptions(env, new Date());
+    expect(state.settledOrphans).toEqual(["psca_orphan"]);
+    expect(state.calls).toEqual([]);
   });
 
   it("first resolves subscriptions whose due period an attempt still holds", async () => {
