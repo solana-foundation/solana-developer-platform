@@ -138,4 +138,20 @@ describe("OrganizationDetails", () => {
     view.rerender(details({ ok: true, organizationId: "org_sdp", name: "Acme Group" }));
     screen.getByText("Acme Group");
   });
+
+  it("shows another admin's rename back to the name this page's save replaced", async () => {
+    mocks.save.mockResolvedValue({ ok: true, value: "Acme Holdings" });
+    const user = userEvent.setup();
+    const view = renderDetails({ ok: true, organizationId: "org_sdp", name: "Acme Labs" });
+
+    await user.click(screen.getByRole("button", { name: "Rename organization" }));
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Acme Holdings");
+    await user.click(screen.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => screen.getByText("Acme Holdings"));
+
+    view.rerender(details({ ok: true, organizationId: "org_sdp", name: "Acme Holdings" }));
+    view.rerender(details({ ok: true, organizationId: "org_sdp", name: "Acme Labs" }));
+    screen.getByText("Acme Labs");
+  });
 });

@@ -1,4 +1,5 @@
 import { canonicalizeIpRange } from "@sdp/ip/ip-range";
+import { ORGANIZATION_NAME_MAX_LENGTH } from "@sdp/types/organizations";
 import { z } from "zod";
 
 /** Rebuilt per authenticated request, so bounded; 100 dwarfs any real footprint. */
@@ -22,12 +23,15 @@ const organizationAllowedIpSchema = z.string().transform((value, ctx) => {
   return canonical;
 });
 
+/** One rule for a name, at creation and at rename. */
+const organizationNameSchema = z.string().trim().min(1).max(ORGANIZATION_NAME_MAX_LENGTH);
+
 export const createOrganizationSchema = z.object({
-  name: z.string().trim().min(1).max(100),
+  name: organizationNameSchema,
 });
 
 export const updateOrgSchema = z.object({
-  name: z.string().trim().min(1).max(100).optional(),
+  name: organizationNameSchema.optional(),
   settings: z
     .strictObject({
       defaultEnvironment: z.enum(["sandbox", "production"]).optional(),

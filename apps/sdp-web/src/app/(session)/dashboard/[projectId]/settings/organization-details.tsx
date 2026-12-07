@@ -1,6 +1,7 @@
 "use client";
 
 import { useOrganization } from "@clerk/nextjs";
+import { ORGANIZATION_NAME_MAX_LENGTH } from "@sdp/types/organizations";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { PencilIcon } from "lucide-react";
@@ -17,8 +18,6 @@ import { refreshKeepingDashboardUrl } from "@/lib/dashboard-url-state";
 import { saveOrganizationName } from "./organization-settings";
 import type { OrganizationNameLoad } from "./organization-settings-load";
 
-const MAX_NAME_LENGTH = 100;
-
 /**
  * The organization's name and ID; with `rename`, the name row carries a pencil that edits it.
  *
@@ -28,9 +27,15 @@ const MAX_NAME_LENGTH = 100;
 export function OrganizationDetails({ rename }: { rename: OrganizationNameLoad | null }) {
   const t = useTranslations();
   const { organization } = useOrganization();
-  // A save shows at once; it gives way as soon as the server's name differs from the one it
-  // renamed, which is the save itself after the refresh or another admin's rename.
-  const [saved, setSaved] = useState<{ from: string; name: string } | null>(null);
+  // A save shows at once and gives way to the next name the server sends: the save itself after
+  // the refresh, or another admin's rename, even one back to the name this save replaced.
+  const serverName = rename?.ok ? rename.name : null;
+  const [savedName, setSavedName] = useState<string | null>(null);
+  const [seenServerName, setSeenServerName] = useState(serverName);
+  if (serverName !== seenServerName) {
+    setSeenServerName(serverName);
+    setSavedName(null);
+  }
 
   if (!organization) {
     return null;
@@ -48,9 +53,9 @@ export function OrganizationDetails({ rename }: { rename: OrganizationNameLoad |
               return (
                 <OrganizationNameRow
                   organizationId={rename.organizationId}
-                  name={saved?.from === rename.name ? saved.name : rename.name}
+                  name={savedName ?? rename.name}
                   onSaved={(name) => {
-                    setSaved({ from: rename.name, name });
+                    setSavedName(name);
                     // The switcher reads Clerk's copy, which the API renamed after its commit.
                     void organization.reload();
                   }}
@@ -153,7 +158,7 @@ function OrganizationNameRow({
         <Input
           id="organization-name"
           value={draft}
-          maxLength={MAX_NAME_LENGTH}
+          maxLength={ORGANIZATION_NAME_MAX_LENGTH}
           autoFocus
           disabled={isPending}
           onChange={(event) => setDraft(event.target.value)}
