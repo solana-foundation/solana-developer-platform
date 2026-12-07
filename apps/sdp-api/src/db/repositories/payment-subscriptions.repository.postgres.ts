@@ -207,6 +207,31 @@ async function getAttemptByIdInternal(
   return row ? mapAttemptRow(row) : null;
 }
 
+/**
+ * Whether a recurring payment owns the subscription `ref` names: it points at it, or an update
+ * attempt created or replaced it. The one predicate the direct routes use to leave those rows out
+ * of every read, so a recurring record needs `recurring_payments.read`.
+ */
+function recurringOwnsSubscription(ref: string): string {
+  return `(EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                    WHERE owner.subscription_id = ${ref}.id
+                      AND owner.organization_id = ${ref}.organization_id
+                      AND owner.project_id = ${ref}.project_id)
+           OR EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                       WHERE (linked.new_subscription_id = ${ref}.id
+                              OR linked.old_subscription_id = ${ref}.id)
+                         AND linked.organization_id = ${ref}.organization_id
+                         AND linked.project_id = ${ref}.project_id))`;
+}
+
+/** Whether a recurring payment uses the plan `ref` names; see {@link recurringOwnsSubscription}. */
+function recurringUsesPlan(ref: string): string {
+  return `EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                   WHERE owner.plan_id = ${ref}.id
+                     AND owner.organization_id = ${ref}.organization_id
+                     AND owner.project_id = ${ref}.project_id)`;
+}
+
 export function createPostgresPaymentSubscriptionsRepository(
   db: DatabaseExecutor
 ): PaymentSubscriptionsRepository {
@@ -324,6 +349,9 @@ export function createPostgresPaymentSubscriptionsRepository(
       if (params.status) {
         clauses.push("status = ?");
         values.push(params.status);
+      }
+      if (params.directOnly) {
+        clauses.push(`NOT ${recurringUsesPlan("payment_subscription_plans")}`);
       }
 
       const whereClause = clauses.join(" AND ");
@@ -470,31 +498,25 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async isRecurringPaymentSubscription(params) {
+      // A subscription that is not there is not a recurring payment's.
       const row = await db.queryOne<{ owned: boolean }>(
-        `SELECT EXISTS (
-                  SELECT 1 FROM payment_recurring_payments owner
-                   WHERE owner.subscription_id = ?
-                     AND owner.organization_id = ?
-                     AND owner.project_id = ?)
-             OR EXISTS (
-                  SELECT 1 FROM payment_recurring_payment_update_attempts linked
-                   WHERE (linked.new_subscription_id = ? OR linked.old_subscription_id = ?)
-                     AND linked.organization_id = ?
-                     AND linked.project_id = ?) AS owned`,
-        [
-          params.subscriptionId,
-          params.organizationId,
-          params.projectId,
-          params.subscriptionId,
-          params.subscriptionId,
-          params.organizationId,
-          params.projectId,
-        ]
+        `SELECT ${recurringOwnsSubscription("s")} AS owned
+           FROM payment_subscriptions s
+          WHERE s.id = ? AND s.organization_id = ? AND s.project_id = ?`,
+        [params.subscriptionId, params.organizationId, params.projectId]
       );
-      if (row === null) {
-        throw internalError("Failed to read whether a recurring payment owns the subscription");
-      }
-      return row.owned;
+      return row?.owned === true;
+    },
+
+    async isRecurringPaymentPlan(params) {
+      // A plan that is not there is not a recurring payment's.
+      const row = await db.queryOne<{ owned: boolean }>(
+        `SELECT ${recurringUsesPlan("plan")} AS owned
+           FROM payment_subscription_plans plan
+          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
+        [params.planId, params.organizationId, params.projectId]
+      );
+      return row?.owned === true;
     },
 
     getSubscriptionById(params) {
@@ -561,6 +583,9 @@ export function createPostgresPaymentSubscriptionsRepository(
       if (params.dueBefore) {
         clauses.push("next_collection_due_at <= ?");
         values.push(params.dueBefore);
+      }
+      if (params.directOnly) {
+        clauses.push(`NOT ${recurringOwnsSubscription("payment_subscriptions")}`);
       }
 
       const whereClause = clauses.join(" AND ");

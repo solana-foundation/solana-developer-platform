@@ -4074,6 +4074,60 @@ describe("Payments routes — recurring", () => {
     }
   );
 
+  it("answers 404 on the direct read routes for a recurring payment's subscription and plan", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    const read = (path: string) =>
+      app.request(path, { method: "GET", headers: RECURRING_HEADERS }, env);
+
+    const reads = await Promise.all([
+      read(`/v1/payments/subscriptions/${activated.subscriptionId}`),
+      read(`/v1/payments/subscriptions/${activated.subscriptionId}/collection-attempts`),
+      read(`/v1/payments/subscription-plans/${activated.planId}`),
+    ]);
+
+    expect(reads.map((res) => res.status)).toEqual([404, 404, 404]);
+  });
+
+  it("keeps a recurring payment's plan out of the direct plan routes, so none can archive it", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    const call = (method: string, path: string, body?: unknown) =>
+      app.request(
+        path,
+        {
+          method,
+          headers: RECURRING_HEADERS,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        },
+        env
+      );
+
+    const archive = await call("PATCH", `/v1/payments/subscription-plans/${activated.planId}`, {
+      status: "archived",
+    });
+    const plans = await call("GET", "/v1/payments/subscription-plans");
+    const subscriptions = await call("GET", "/v1/payments/subscriptions");
+
+    expect(archive.status).toBe(404);
+    const planIds = z
+      .object({ data: z.object({ subscriptionPlans: z.array(z.object({ id: z.string() })) }) })
+      .parse(await plans.json())
+      .data.subscriptionPlans.map((plan) => plan.id);
+    const subscriptionIds = z
+      .object({ data: z.object({ subscriptions: z.array(z.object({ id: z.string() })) }) })
+      .parse(await subscriptions.json())
+      .data.subscriptions.map((subscription) => subscription.id);
+    expect(planIds).not.toContain(activated.planId);
+    expect(subscriptionIds).not.toContain(activated.subscriptionId);
+    expect(
+      (
+        await getDb(env)
+          .prepare("SELECT status FROM payment_subscription_plans WHERE id = ?")
+          .bind(activated.planId)
+          .first<{ status: string }>()
+      )?.status
+    ).not.toBe("archived");
+  });
+
   it.each(RECURRING_PAYMENT_LIFECYCLE_TRANSITIONS.cancel.claimableStatuses)(
     "puts a %s schedule back when its cancel fails subscription validation",
     async (claimedFrom) => {
