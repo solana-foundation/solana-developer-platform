@@ -64,7 +64,7 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** One row of `payment_subscription_prepared_transactions` (migration 0257). */
+/** One row of `payment_subscription_prepared_transactions` (migration 0258). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
