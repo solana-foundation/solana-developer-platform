@@ -20,6 +20,7 @@ import type { ValidatedBodyContext } from "@/middleware/validate";
 import { AuditService } from "@/services/audit.service";
 import { findClerkOrganizationId } from "@/services/clerk-organization-provisioning.service";
 import { ClerkOrganizationsService } from "@/services/clerk-organizations.service";
+import { notifyUnsyncedRename } from "@/services/organization-rename-slack";
 import { getProviderAvailability } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import type { updateOrgSchema } from "./schemas";
@@ -201,20 +202,30 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
     if (clerkOrganizationId === null) {
       throw badRequest("Organization is not linked to Clerk");
     }
-    await new ClerkOrganizationsService(c.env).updateOrganizationName({
-      organizationId: clerkOrganizationId,
-      // Read per attempt: a retry after another admin's rename sends theirs, never this one.
-      readName: async () => {
-        const current = await getDb(c.env)
-          .prepare("SELECT name FROM organizations WHERE id = ?")
-          .bind(orgId)
-          .first<{ name: string }>();
-        if (!current) {
-          throw notFound("Organization");
-        }
-        return current.name;
-      },
-    });
+    try {
+      await new ClerkOrganizationsService(c.env).updateOrganizationName({
+        organizationId: clerkOrganizationId,
+        // Read per attempt: a retry after another admin's rename sends theirs, never this one.
+        readName: async () => {
+          const current = await getDb(c.env)
+            .prepare("SELECT name FROM organizations WHERE id = ?")
+            .bind(orgId)
+            .first<{ name: string }>();
+          if (!current) {
+            throw notFound("Organization");
+          }
+          return current.name;
+        },
+      });
+    } catch (error) {
+      // Every retry failed: the rename stands in SDP, so an operator is told what Clerk lacks.
+      await notifyUnsyncedRename(c.env, {
+        organizationId: orgId,
+        clerkOrganizationId,
+        name: org.name,
+      });
+      throw error;
+    }
   }
 
   return success(c, toOrganizationResponse(org));
