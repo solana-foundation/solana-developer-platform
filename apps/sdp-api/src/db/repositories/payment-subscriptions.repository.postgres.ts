@@ -1,7 +1,10 @@
 import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   paymentSubscriptionCollectionAttemptMetadataSchema,
 } from "@sdp/types/payments";
@@ -29,7 +32,6 @@ import type {
   UpdatePaymentSubscriptionInput,
   UpdatePaymentSubscriptionPlanInput,
 } from "./payment-subscriptions.repository";
-import { PAYMENT_SUBSCRIPTION_PAUSE_REASONS } from "./payment-subscriptions.repository";
 
 const planRowSchema = z.object({
   id: z.string(),
@@ -151,13 +153,13 @@ const preparedTransactionRowSchema = z.object({
   organization_id: z.string(),
   project_id: z.string(),
   subscription_id: z.string(),
-  operation: z.enum(["authorize", "cancel", "resume"]),
+  operation: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS),
   subscriber_address: z.string(),
   fee_payer: z.string(),
   unsigned_transaction: z.string(),
   // NUMERIC comes back from pg as a string.
   last_valid_block_height: z.string(),
-  status: z.enum(["built", "submitted", "confirmed", "failed", "expired"]),
+  status: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES),
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   request_id: z.string().nullable(),

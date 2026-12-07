@@ -61,10 +61,7 @@ export async function resolveSolanaCounterpartyAccount(input: {
     throw new AppError("NOT_FOUND", "Counterparty not found");
   }
   if (counterparty.status !== "active") {
-    throw new AppError(
-      "BAD_REQUEST",
-      `Counterparty must be active before ${use.subject}`
-    );
+    throw new AppError("BAD_REQUEST", `Counterparty must be active before ${use.subject}`);
   }
 
   const account = await createCounterpartyAccountsRepository(
@@ -80,10 +77,7 @@ export async function resolveSolanaCounterpartyAccount(input: {
     throw new AppError("NOT_FOUND", "Counterparty account not found");
   }
   if (account.status !== "active") {
-    throw new AppError(
-      "BAD_REQUEST",
-      `Counterparty account must be active before ${use.subject}`
-    );
+    throw new AppError("BAD_REQUEST", `Counterparty account must be active before ${use.subject}`);
   }
   if (account.account_kind !== "crypto_wallet") {
     throw new AppError("BAD_REQUEST", use.requirement);
