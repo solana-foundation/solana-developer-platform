@@ -4,6 +4,7 @@ import {
   address,
   generateKeyPairSigner,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
   getTransactionDecoder,
   type KeyPairSigner,
   partiallySignTransaction,
@@ -114,7 +115,7 @@ async function signAndSubmit(
 ) {
   const prepared = built.data.preparedTransaction;
   expect(prepared.requiredSigners[0]).toBe(subscriber.address);
-  const unsigned = getTransactionDecoder().decode(Buffer.from(prepared.transaction, "base64"));
+  const unsigned = getTransactionDecoder().decode(getBase64Encoder().encode(prepared.transaction));
   const signed = await partiallySignTransaction([subscriber.keyPair], unsigned);
   return preparedSchema.parse(
     await post(
