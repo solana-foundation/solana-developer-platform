@@ -3,7 +3,7 @@
  * organization and project, who did it, and a dashboard link. It never carries an address, an
  * amount or a secret; the dashboard shows those to someone signed in.
  */
-import type { AdminAlertAudience } from "@sdp/types/admin-alerts";
+import type { AdminAlertAudience, AdminAlertUnsentStatus } from "@sdp/types/admin-alerts";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
   CUSTODY_PROVIDER_CATALOG_BY_ID,
@@ -57,7 +57,7 @@ export const KINDS_EVERY_REVISION_RENDERS: ReadonlySet<AdminAlertKind> = new Set
 ]);
 
 /** The status a new delivery of this kind starts in; see `KINDS_EVERY_REVISION_RENDERS`. */
-export function initialDeliveryStatus(kind: AdminAlertKind): "pending" | "queued" {
+export function initialDeliveryStatus(kind: AdminAlertKind): AdminAlertUnsentStatus {
   return KINDS_EVERY_REVISION_RENDERS.has(kind) ? "pending" : "queued";
 }
 

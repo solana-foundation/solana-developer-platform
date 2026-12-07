@@ -1,3 +1,4 @@
+import { ADMIN_ALERT_UNSENT_STATUSES } from "@sdp/types/admin-alerts";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
@@ -7,6 +8,10 @@ import {
 } from "@/services/data-retention-policy";
 import type { Env } from "@/types/env";
 
+/** Admin alert deliveries not yet sent, which a scrub suppresses. */
+const UNSENT_ALERT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'${status}'`).join(
+  ", "
+);
 const RETENTION_BATCH_SIZE = 1000;
 const RETENTION_MAX_BATCHES = 20;
 const RETENTION_MAX_ROWS = RETENTION_BATCH_SIZE * RETENTION_MAX_BATCHES;
@@ -99,7 +104,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
       const deliveries = await tx.execute(
         `UPDATE admin_alert_deliveries SET
            email = encode(sha256(convert_to(user_id, 'UTF8')), 'hex') || '@deleted.invalid',
-           status = CASE WHEN status IN ('pending', 'queued') THEN 'suppressed' ELSE status END,
+           status = CASE WHEN status IN (${UNSENT_ALERT_STATUSES_SQL}) THEN 'suppressed' ELSE status END,
            claim_id = NULL, claimed_until = NULL, last_error = NULL, updated_at = sdp_iso_now()
          WHERE (alert_id, user_id) IN (
            SELECT alert_id, user_id FROM admin_alert_deliveries

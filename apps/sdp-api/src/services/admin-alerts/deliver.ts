@@ -10,7 +10,7 @@
  * or an organization that has since turned alert emails off, suppresses it. An `affected`
  * delivery, to the person a change took admin access from, needs only their account active.
  */
-import { ADMIN_ALERT_AUDIENCES } from "@sdp/types/admin-alerts";
+import { ADMIN_ALERT_AUDIENCES, ADMIN_ALERT_UNSENT_STATUSES } from "@sdp/types/admin-alerts";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
@@ -31,6 +31,8 @@ import { ADMIN_ALERT_MAX_AGE_MS } from "./enqueue";
 export const ADMIN_ALERT_DELIVERY_BATCH = 50;
 /** Attempts before a delivery is abandoned. */
 export const ADMIN_ALERT_MAX_ATTEMPTS = 8;
+/** `ADMIN_ALERT_UNSENT_STATUSES` as a SQL list: the statuses this Worker claims and settles. */
+const UNSENT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'${status}'`).join(", ");
 /** How long a claim holds its one delivery: far above one send's 10 s timeout. */
 const CLAIM_LEASE_MS = 5 * 60_000;
 /** The wait after the first failure, doubling per attempt up to an hour. */
@@ -79,7 +81,7 @@ async function claimNext(db: DatabaseExecutor, now: Date, claimId: string) {
     `WITH due AS (
        SELECT alert_id, user_id
          FROM admin_alert_deliveries
-        WHERE status IN ('pending', 'queued') AND (claimed_until IS NULL OR claimed_until < ?)
+        WHERE status IN (${UNSENT_STATUSES_SQL}) AND (claimed_until IS NULL OR claimed_until < ?)
         ORDER BY created_at
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -134,7 +136,7 @@ async function settle(
   const changed = await db.execute(
     `UPDATE admin_alert_deliveries
         SET ${update.set}, claim_id = NULL, updated_at = ?
-      WHERE alert_id = ? AND user_id = ? AND claim_id = ? AND status IN ('pending', 'queued')`,
+      WHERE alert_id = ? AND user_id = ? AND claim_id = ? AND status IN (${UNSENT_STATUSES_SQL})`,
     [...update.values, new Date().toISOString(), delivery.alert_id, delivery.user_id, claimId]
   );
   return changed > 0;
@@ -260,7 +262,7 @@ export async function deliverAdminAlerts(
   const abandoned = await db.execute(
     `UPDATE admin_alert_deliveries
         SET status = 'abandoned', claim_id = NULL, claimed_until = NULL, updated_at = ?
-      WHERE status IN ('pending', 'queued')
+      WHERE status IN (${UNSENT_STATUSES_SQL})
         AND (claimed_until IS NULL OR claimed_until < ?)
         AND (attempts >= ? OR created_at < ?)`,
     [
