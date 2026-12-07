@@ -1,4 +1,5 @@
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
+import type { PaymentSubscriptionPlanRow } from "@/db/repositories/payment-subscriptions.repository";
 import { createPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { notFound, walletNotFound } from "@/lib/errors";
@@ -122,9 +123,26 @@ export async function authorizeSubscriptionPlanCreate(c: AppContext, input: Auth
   await authorizePlanWallets(c, ownerWalletId, pullerWalletId, destination);
 }
 
+/**
+ * A plan the direct-subscription routes may touch, or null: one a recurring payment uses is the
+ * recurring payment's, so these routes neither show it nor change it (an archive would stop the
+ * recurring payment's collections).
+ */
+export async function getDirectPlanById(
+  c: AppContext,
+  key: { planId: string; organizationId: string; projectId: string }
+): Promise<PaymentSubscriptionPlanRow | null> {
+  const repo = getPaymentSubscriptionsRepository(c);
+  const [plan, owned] = await Promise.all([
+    repo.getPlanById(key),
+    repo.isRecurringPaymentPlan(key),
+  ]);
+  return plan && !owned ? plan : null;
+}
+
 /** Plan update: the plan in the caller's project, its owner wallet, and any new puller wallet. */
 export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: AuthorizeInput) {
-  const plan = await getPaymentSubscriptionsRepository(c).getPlanById({
+  const plan = await getDirectPlanById(c, {
     planId: planIdParam(input),
     organizationId: getAuth(c).organizationId,
     projectId: requireProjectId(c),
@@ -142,7 +160,7 @@ export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: Auth
 
 /** Plan activation: the plan in the caller's project and its owner wallet, which signs. */
 export async function authorizeSubscriptionPlanActivate(c: AppContext, input: AuthorizeInput) {
-  const plan = await getPaymentSubscriptionsRepository(c).getPlanById({
+  const plan = await getDirectPlanById(c, {
     planId: planIdParam(input),
     organizationId: getAuth(c).organizationId,
     projectId: requireProjectId(c),
@@ -175,7 +193,7 @@ export async function authorizeSubscriptionCreate(c: AppContext, input: Authoriz
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
   const [plan, counterparty] = await Promise.all([
-    getPaymentSubscriptionsRepository(c).getPlanById({
+    getDirectPlanById(c, {
       planId,
       organizationId: auth.organizationId,
       projectId,

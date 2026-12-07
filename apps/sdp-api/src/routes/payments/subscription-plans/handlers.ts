@@ -13,6 +13,7 @@ import { AppError, badRequestParams, badRequestQuery, conflict } from "@/lib/err
 import { created, success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
 import type { ValidatedBodyContext } from "@/middleware/validate";
+import { getDirectPlanById } from "@/routes/payments/access";
 import { type AppContext, getPaymentSubscriptionsRepository } from "@/routes/payments/context";
 import { resolveScope, resolveWallet } from "@/routes/payments/wallets";
 import { normalizePaymentToken } from "@/services/payment-operation.service";
@@ -184,6 +185,7 @@ export const listSubscriptionPlans = async (c: AppContext) => {
     organizationId: auth.organizationId,
     projectId,
     status,
+    directOnly: true,
     limit: pageSize,
     offset: (page - 1) * pageSize,
   });
@@ -207,8 +209,7 @@ export const getSubscriptionPlan = async (c: AppContext) => {
     throw badRequestParams();
   }
 
-  const repo = getPaymentSubscriptionsRepository(c);
-  const plan = await repo.getPlanById({
+  const plan = await getDirectPlanById(c, {
     planId: params.data.planId,
     organizationId: auth.organizationId,
     projectId,
