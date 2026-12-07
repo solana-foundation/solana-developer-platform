@@ -3,6 +3,7 @@ import { createClerkClient } from "@clerk/backend";
 import { clerk, clerkSetup } from "@clerk/testing/playwright";
 import { expect, type Page } from "@playwright/test";
 import { Client } from "pg";
+import { z } from "zod";
 import { projectHref } from "@/lib/dashboard-project-path";
 import { getE2EEnv } from "@/playwright/env";
 import { authStatePath } from "@/playwright/support/auth-state";
@@ -65,19 +66,26 @@ async function switchOrganization(page: Page, from: string, to: string, projectI
 async function describeOrganizations(page: Page): Promise<string> {
   const clientOrg = await page.evaluate(() => window.Clerk?.organization?.id).catch(() => null);
   const cookie = (await page.context().cookies()).find(({ name }) => name === "__session");
-  const payload = cookie?.value.split(".")[1];
-  const cookieOrg = payload
-    ? readTokenOrganization(JSON.parse(Buffer.from(payload, "base64url").toString()))
-    : undefined;
+  const cookieOrg = cookie ? readTokenOrganization(cookie.value) : undefined;
   return `url=${page.url()} clerk=${clientOrg ?? "none"} cookie=${cookieOrg ?? "none"} primary=${primaryOrgId} second=${secondOrgId}`;
 }
 
-/** The organization a Clerk session token names: `o.id` in v2 tokens, `org_id` in v1. */
-function readTokenOrganization(claims: {
-  o?: { id?: string };
-  org_id?: string;
-}): string | undefined {
-  return claims.o?.id ?? claims.org_id;
+/** The organization claims of a Clerk session token: `o.id` in v2 tokens, `org_id` in v1. */
+const sessionTokenClaimsSchema = z.object({
+  o: z.object({ id: z.string().optional() }).optional(),
+  org_id: z.string().optional(),
+});
+
+/** The organization a Clerk session token names, or "unreadable" when it does not decode. */
+function readTokenOrganization(token: string): string | undefined {
+  try {
+    const payload = Buffer.from(token.split(".")[1] ?? "", "base64url").toString();
+    const claims = sessionTokenClaimsSchema.safeParse(JSON.parse(payload));
+    if (!claims.success) return "unreadable";
+    return claims.data.o?.id ?? claims.data.org_id;
+  } catch {
+    return "unreadable";
+  }
 }
 
 /**
@@ -91,6 +99,23 @@ async function sweepStaleFixtureOrganizations(userId: string) {
     if (organization.name.startsWith(SECOND_ORG_PREFIX) && organization.createdAt < cutoff) {
       await clerkAdmin.organizations.deleteOrganization(organization.id);
     }
+  }
+}
+
+/** Removes the fixture organization's local rows; it owns its projects, memberships and auth mapping. */
+async function deleteSecondLocalOrganization(organizationId: string) {
+  const db = new Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("DELETE FROM counterparties WHERE id = ANY($1::text[])", [contactIds]);
+    await db.query("DELETE FROM organizations WHERE id = $1", [organizationId]);
+    await db.query("COMMIT");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  } finally {
+    await db.end();
   }
 }
 
@@ -197,24 +222,12 @@ test.describe
             await page.close();
           }
         }
-        if (secondLocalOrg) {
-          const db = new Client({ connectionString: process.env.DATABASE_URL });
-          await db.connect();
-          try {
-            await db.query("BEGIN");
-            await db.query("DELETE FROM counterparties WHERE id = ANY($1::text[])", [contactIds]);
-            // The fixture's organization owns its projects, memberships and auth mapping.
-            await db.query("DELETE FROM organizations WHERE id = $1", [secondLocalOrg]);
-            await db.query("COMMIT");
-          } catch (error) {
-            await db.query("ROLLBACK");
-            throw error;
-          } finally {
-            await db.end();
-          }
-        }
       } finally {
-        if (secondOrgId) await clerkAdmin.organizations.deleteOrganization(secondOrgId);
+        try {
+          if (secondLocalOrg) await deleteSecondLocalOrganization(secondLocalOrg);
+        } finally {
+          if (secondOrgId) await clerkAdmin.organizations.deleteOrganization(secondOrgId);
+        }
       }
     });
 
