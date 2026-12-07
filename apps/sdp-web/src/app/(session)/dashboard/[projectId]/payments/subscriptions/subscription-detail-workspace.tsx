@@ -3,6 +3,7 @@
 import type {
   PaymentSubscription,
   PaymentSubscriptionCollectionAttempt,
+  PaymentSubscriptionPauseReason,
   PaymentSubscriptionPlan,
   PaymentsDashboardWallet,
 } from "@sdp/types/payments";
@@ -115,17 +116,7 @@ function statusBand({
     case "paused":
       return {
         tone: "warn",
-        body: t(
-          subscription.pausedReason === "failed_attempts"
-            ? "DashboardPayments.subscriptions.band.pausedFailedAttempts"
-            : subscription.pausedReason === "custody_policy_refused"
-              ? "DashboardPayments.subscriptions.band.pausedCustodyPolicy"
-              : subscription.pausedReason === "custody_approval_required"
-                ? "DashboardPayments.subscriptions.band.pausedCustodyApproval"
-                : subscription.pausedReason === "destination_unavailable"
-                  ? "DashboardPayments.subscriptions.band.pausedDestination"
-                  : "DashboardPayments.subscriptions.band.paused"
-        ),
+        body: t(pausedBandKey(subscription.pausedReason)),
         detail: lastFailure,
       };
     case "canceling":
@@ -144,6 +135,25 @@ function statusBand({
     default: {
       const exhaustive: never = subscription.status;
       throw new Error(`Unhandled subscription status: ${exhaustive}`);
+    }
+  }
+}
+
+/** The paused band's words for why SDP paused it; a pause with no reason reads plainly. */
+function pausedBandKey(reason: PaymentSubscriptionPauseReason | null): MessageKey {
+  if (reason === null) return "DashboardPayments.subscriptions.band.paused";
+  switch (reason) {
+    case "failed_attempts":
+      return "DashboardPayments.subscriptions.band.pausedFailedAttempts";
+    case "custody_policy_refused":
+      return "DashboardPayments.subscriptions.band.pausedCustodyPolicy";
+    case "custody_approval_required":
+      return "DashboardPayments.subscriptions.band.pausedCustodyApproval";
+    case "destination_unavailable":
+      return "DashboardPayments.subscriptions.band.pausedDestination";
+    default: {
+      const exhaustive: never = reason;
+      throw new Error(`Unhandled pause reason: ${exhaustive}`);
     }
   }
 }

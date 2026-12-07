@@ -1,5 +1,8 @@
 import {
+  isDirectSubscriptionCollectible,
+  isTerminalPaymentSubscriptionStatus,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   type PaymentSubscription,
@@ -13,6 +16,7 @@ import {
   getPaymentApiError,
   parsePaymentApiErrorText,
 } from "@/app/(session)/dashboard/[projectId]/payments/payment-api-errors";
+import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
@@ -80,14 +84,7 @@ const subscriptionSchema = z.object({
   nextCollectionDueAt: z.string().nullable(),
   cancelAt: z.string().nullable(),
   canceledAt: z.string().nullable(),
-  pausedReason: z
-    .enum([
-      "failed_attempts",
-      "custody_policy_refused",
-      "custody_approval_required",
-      "destination_unavailable",
-    ])
-    .nullable(),
+  pausedReason: z.enum(PAYMENT_SUBSCRIPTION_PAUSE_REASONS).nullable(),
   createdBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -163,29 +160,30 @@ export interface SubscriptionsListState {
   status: PaymentSubscriptionStatus | null;
 }
 
-function firstParamValue(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
+/** A search param's first value: a repeated param (`?page=2&page=3`) reads as its first. */
+function firstParamValue<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value) => (Array.isArray(value) ? value[0] : value), schema);
 }
 
-function parseListInteger(value: string | undefined, fallback: number): number {
-  if (value === undefined || !/^\d+$/.test(value)) return fallback;
-  const parsed = Number(value);
-  return parsed > 0 ? parsed : fallback;
-}
+const listIntegerSchema = z
+  .string()
+  .regex(/^\d+$/)
+  .pipe(z.coerce.number<string>().int().positive());
+
+/** A page link's page, page size and status; anything it does not recognize reads as unset. */
+const subscriptionsListQuerySchema = z.object({
+  page: firstParamValue(listIntegerSchema).catch(1),
+  pageSize: firstParamValue(listIntegerSchema)
+    .catch(SUBSCRIPTIONS_LIST_DEFAULT_PAGE_SIZE)
+    .transform((pageSize) => Math.min(pageSize, MAX_PAGE_SIZE)),
+  status: firstParamValue(z.enum(PAYMENT_SUBSCRIPTION_STATUSES)).nullable().catch(null),
+}) satisfies z.ZodType<SubscriptionsListState>;
 
 /** The subscriptions list's page, page size and status filter, from the page's search params. */
 export function parseSubscriptionsListParams(
   params: Record<string, string | string[] | undefined>
 ): SubscriptionsListState {
-  const status = z.enum(PAYMENT_SUBSCRIPTION_STATUSES).safeParse(firstParamValue(params.status));
-  return {
-    page: parseListInteger(firstParamValue(params.page), 1),
-    pageSize: Math.min(
-      parseListInteger(firstParamValue(params.pageSize), SUBSCRIPTIONS_LIST_DEFAULT_PAGE_SIZE),
-      MAX_PAGE_SIZE
-    ),
-    status: status.success ? status.data : null,
-  };
+  return subscriptionsListQuerySchema.parse(params);
 }
 
 export function buildSubscriptionsQuery(state: SubscriptionsListState): URLSearchParams {
@@ -252,17 +250,11 @@ export function subscriptionMerchantActions(
   const due =
     subscription.nextCollectionDueAt !== null &&
     Date.parse(subscription.nextCollectionDueAt) <= now;
-  if (
-    planActive &&
-    (subscription.status === "active" || subscription.status === "canceling") &&
-    due
-  ) {
+  if (planActive && isDirectSubscriptionCollectible(subscription.status) && due) {
     actions.push("collect");
   }
   if (planActive && subscription.status === "paused") actions.push("unpause");
-  if (subscription.status !== "canceled" && subscription.status !== "expired") {
-    actions.push("cancel");
-  }
+  if (!isTerminalPaymentSubscriptionStatus(subscription.status)) actions.push("cancel");
   return actions;
 }
 
@@ -306,8 +298,16 @@ export type SubscriptionPlanDestinationView =
   | { kind: "counterparty_account"; label: string; address: string | null }
   | { kind: "none" };
 
-function shortAddress(address: string): string {
-  return address.length <= 12 ? address : `${address.slice(0, 4)}…${address.slice(-4)}`;
+/** A contact account as the page names it: the contact, then the account's label when it has one. */
+export function subscriptionCounterpartyAccountLabel(
+  account: Pick<SubscriptionCounterpartyAccountView, "name" | "label">
+): string {
+  return account.label ? `${account.name} · ${account.label}` : account.name;
+}
+
+/** An address-book entry the page could not read, named by the address the plan stored. */
+function storedDestinationLabel(entryId: string, destinationAddress: string | null): string {
+  return destinationAddress === null ? entryId : shortenAddress(destinationAddress);
 }
 
 /**
@@ -322,55 +322,59 @@ export function subscriptionPlanDestinationView(
 ): SubscriptionPlanDestinationView {
   const { destination, destinationAddress } = plan;
   if (destination === null) {
-    return destinationAddress === null
-      ? { kind: "none" }
-      : { kind: "wallet", label: shortAddress(destinationAddress), address: destinationAddress };
-  }
-  if (destination.type === "wallet") {
-    const wallet = wallets.find((entry) => entry.walletId === destination.walletId);
+    if (destinationAddress === null) return { kind: "none" };
     return {
       kind: "wallet",
-      label: wallet
-        ? (wallet.label ?? shortAddress(wallet.publicKey))
-        : destinationAddress === null
-          ? destination.walletId
-          : shortAddress(destinationAddress),
-      address: wallet?.publicKey ?? destinationAddress,
+      label: shortenAddress(destinationAddress),
+      address: destinationAddress,
     };
   }
-  const account = accounts.find(
-    (entry) => entry.counterpartyAccountId === destination.counterpartyAccountId
-  );
-  return {
-    kind: "counterparty_account",
-    label: account
-      ? account.label
-        ? `${account.name} · ${account.label}`
-        : account.name
-      : destinationAddress === null
-        ? destination.counterpartyAccountId
-        : shortAddress(destinationAddress),
-    address: account?.address ?? destinationAddress,
-  };
+  switch (destination.type) {
+    case "wallet": {
+      const wallet = wallets.find((entry) => entry.walletId === destination.walletId);
+      if (wallet === undefined) {
+        return {
+          kind: "wallet",
+          label: storedDestinationLabel(destination.walletId, destinationAddress),
+          address: destinationAddress,
+        };
+      }
+      return {
+        kind: "wallet",
+        label: wallet.label ?? shortenAddress(wallet.publicKey),
+        address: wallet.publicKey,
+      };
+    }
+    case "counterparty_account": {
+      const account = accounts.find(
+        (entry) => entry.counterpartyAccountId === destination.counterpartyAccountId
+      );
+      if (account === undefined) {
+        return {
+          kind: "counterparty_account",
+          label: storedDestinationLabel(destination.counterpartyAccountId, destinationAddress),
+          address: destinationAddress,
+        };
+      }
+      return {
+        kind: "counterparty_account",
+        label: subscriptionCounterpartyAccountLabel(account),
+        address: account.address,
+      };
+    }
+    default: {
+      const exhaustive: never = destination;
+      throw new Error(`Unhandled plan destination: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Create a draft plan
 // ---------------------------------------------------------------------------
 
-export type SubscriptionPlanDestinationKind = "wallet" | "counterparty_account";
-
-export interface SubscriptionPlanDraftFields {
-  ownerWalletId: string;
-  pullerWalletId: string;
-  token: string;
-  amount: string;
-  periodHours: string;
-  destinationKind: SubscriptionPlanDestinationKind;
-  destinationWalletId: string;
-  /** The account picked, which names its counterparty. */
-  destinationCounterpartyAccountId: string;
-}
+export const SUBSCRIPTION_PLAN_DESTINATION_KINDS = ["wallet", "counterparty_account"] as const;
+export type SubscriptionPlanDestinationKind = (typeof SUBSCRIPTION_PLAN_DESTINATION_KINDS)[number];
 
 export interface CreateSubscriptionPlanBody {
   ownerWalletId: string;
@@ -383,66 +387,137 @@ export interface CreateSubscriptionPlanBody {
   pullerWalletId: string;
 }
 
-export type SubscriptionPlanDraftError =
-  | "ownerWallet"
-  | "pullerWallet"
-  | "token"
-  | "amount"
-  | "periodHours"
-  | "destination";
+/** What the create form can be missing, named as its message is; each field reports its own. */
+export const SUBSCRIPTION_PLAN_DRAFT_ERRORS = [
+  "ownerWallet",
+  "pullerWallet",
+  "token",
+  "amount",
+  "periodHours",
+  "destination",
+] as const;
+export type SubscriptionPlanDraftError = (typeof SUBSCRIPTION_PLAN_DRAFT_ERRORS)[number];
 
 const AMOUNT_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d{1,9})?$/;
 const MAX_PERIOD_HOURS = 24 * 365;
 
+function draftError(error: SubscriptionPlanDraftError) {
+  return { message: error };
+}
+
 /**
- * The create body for the draft the form describes, or the first field it is missing. The
- * collecting wallet is required and must not be the owner: the owner stays approved by people,
- * while the collecting wallet signs each period on a standing custody rule.
+ * The create form's fields and the create body they describe. The collecting wallet is required
+ * and must not be the owner: the owner stays approved by people, while the collecting wallet signs
+ * each period on a standing custody rule. A contact account must be one the page read, which
+ * names its counterparty.
  */
+export function subscriptionPlanDraftSchema(
+  accounts: readonly SubscriptionCounterpartyAccountView[]
+) {
+  return z
+    .object({
+      ownerWalletId: z.string().min(1, draftError("ownerWallet")),
+      pullerWalletId: z.string().min(1, draftError("pullerWallet")),
+      token: z.string().min(1, draftError("token")),
+      amount: z
+        .string()
+        .trim()
+        .regex(AMOUNT_PATTERN, draftError("amount"))
+        .regex(/[1-9]/, draftError("amount")),
+      periodHours: z
+        .string()
+        .trim()
+        .regex(/^\d+$/, draftError("periodHours"))
+        .pipe(
+          z.coerce
+            .number<string>()
+            .int(draftError("periodHours"))
+            .min(1, draftError("periodHours"))
+            .max(MAX_PERIOD_HOURS, draftError("periodHours"))
+        ),
+      destinationKind: z.enum(SUBSCRIPTION_PLAN_DESTINATION_KINDS),
+      destinationWalletId: z.string(),
+      /** The account picked, which names its counterparty. */
+      destinationCounterpartyAccountId: z.string(),
+    })
+    .transform((fields, ctx): CreateSubscriptionPlanBody => {
+      if (fields.pullerWalletId === fields.ownerWalletId) {
+        ctx.addIssue({ code: "custom", path: ["pullerWalletId"], ...draftError("pullerWallet") });
+        return z.NEVER;
+      }
+      const destination = planDraftDestination(fields, accounts);
+      if (destination === null) {
+        ctx.addIssue({
+          code: "custom",
+          path: [
+            fields.destinationKind === "wallet"
+              ? "destinationWalletId"
+              : "destinationCounterpartyAccountId",
+          ],
+          ...draftError("destination"),
+        });
+        return z.NEVER;
+      }
+      return {
+        ownerWalletId: fields.ownerWalletId,
+        token: fields.token,
+        amount: canonicalDecimalAmount(fields.amount),
+        periodHours: fields.periodHours,
+        destination,
+        pullerWalletId: fields.pullerWalletId,
+      };
+    });
+}
+
+export type SubscriptionPlanDraftFields = z.input<ReturnType<typeof subscriptionPlanDraftSchema>>;
+
+function planDraftDestination(
+  fields: Pick<
+    SubscriptionPlanDraftFields,
+    "destinationKind" | "destinationWalletId" | "destinationCounterpartyAccountId"
+  >,
+  accounts: readonly SubscriptionCounterpartyAccountView[]
+): CreateSubscriptionPlanBody["destination"] | null {
+  switch (fields.destinationKind) {
+    case "wallet":
+      return fields.destinationWalletId
+        ? { type: "wallet", walletId: fields.destinationWalletId }
+        : null;
+    case "counterparty_account": {
+      const account = accounts.find(
+        (entry) => entry.counterpartyAccountId === fields.destinationCounterpartyAccountId
+      );
+      if (account === undefined) return null;
+      return {
+        type: "counterparty_account",
+        counterpartyId: account.counterpartyId,
+        counterpartyAccountId: account.counterpartyAccountId,
+      };
+    }
+    default: {
+      const exhaustive: never = fields.destinationKind;
+      throw new Error(`Unhandled destination kind: ${exhaustive}`);
+    }
+  }
+}
+
+/** A draft-error message from the schema's issues, read back as the error it names. */
+export function parseSubscriptionPlanDraftError(
+  message: string | undefined
+): SubscriptionPlanDraftError {
+  return z.enum(SUBSCRIPTION_PLAN_DRAFT_ERRORS).parse(message);
+}
+
+/** The create body for the draft the form describes, or the first field it is missing. */
 export function buildCreateSubscriptionPlanBody(
   fields: SubscriptionPlanDraftFields,
   accounts: readonly SubscriptionCounterpartyAccountView[]
 ):
   | { ok: true; body: CreateSubscriptionPlanBody }
   | { ok: false; error: SubscriptionPlanDraftError } {
-  if (!fields.ownerWalletId) return { ok: false, error: "ownerWallet" };
-  if (!fields.pullerWalletId || fields.pullerWalletId === fields.ownerWalletId) {
-    return { ok: false, error: "pullerWallet" };
-  }
-  if (!fields.token) return { ok: false, error: "token" };
-  const amount = fields.amount.trim();
-  if (!AMOUNT_PATTERN.test(amount) || !/[1-9]/.test(amount)) return { ok: false, error: "amount" };
-  const periodText = fields.periodHours.trim();
-  const periodHours = /^\d+$/.test(periodText) ? Number(periodText) : Number.NaN;
-  if (!Number.isInteger(periodHours) || periodHours < 1 || periodHours > MAX_PERIOD_HOURS) {
-    return { ok: false, error: "periodHours" };
-  }
-  let destination: CreateSubscriptionPlanBody["destination"];
-  if (fields.destinationKind === "wallet") {
-    if (!fields.destinationWalletId) return { ok: false, error: "destination" };
-    destination = { type: "wallet", walletId: fields.destinationWalletId };
-  } else {
-    const account = accounts.find(
-      (entry) => entry.counterpartyAccountId === fields.destinationCounterpartyAccountId
-    );
-    if (!account) return { ok: false, error: "destination" };
-    destination = {
-      type: "counterparty_account",
-      counterpartyId: account.counterpartyId,
-      counterpartyAccountId: account.counterpartyAccountId,
-    };
-  }
-  return {
-    ok: true,
-    body: {
-      ownerWalletId: fields.ownerWalletId,
-      token: fields.token,
-      amount: canonicalDecimalAmount(amount),
-      periodHours,
-      destination,
-      pullerWalletId: fields.pullerWalletId,
-    },
-  };
+  const result = subscriptionPlanDraftSchema(accounts).safeParse(fields);
+  if (result.success) return { ok: true, body: result.data };
+  return { ok: false, error: parseSubscriptionPlanDraftError(result.error.issues[0]?.message) };
 }
 
 // ---------------------------------------------------------------------------
@@ -598,7 +673,17 @@ async function readDashboardAnswer<T>(
   return body.data;
 }
 
-function post(path: string, method: "POST" | "PATCH", body: unknown): Promise<Response> {
+/** What the dashboard sends: a plan to create, an archive, or an action with nothing to add. */
+type SubscriptionsRequestBody =
+  | CreateSubscriptionPlanBody
+  | { status: "archived" }
+  | Record<string, never>;
+
+function post(
+  path: string,
+  method: "POST" | "PATCH",
+  body: SubscriptionsRequestBody
+): Promise<Response> {
   return dashboardRequest(path, {
     method,
     headers: { "Content-Type": "application/json" },

@@ -47,6 +47,7 @@ function navOptions(overrides: Partial<Parameters<typeof getNavSections>[1]>) {
     paymentsEnabled: true,
     privateChannelsEnabled: false,
     rampsEnabled: true,
+    subscriptionsEnabled: false,
     canWrite: true,
     ...overrides,
   };

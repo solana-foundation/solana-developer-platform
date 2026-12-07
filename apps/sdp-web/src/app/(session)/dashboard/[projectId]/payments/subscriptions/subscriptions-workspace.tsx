@@ -119,11 +119,14 @@ function PlansTable({
   wallets,
   accounts,
   issuedTokensByMint,
+  held,
 }: {
   plans: PaymentSubscriptionPlan[];
   wallets: PaymentsDashboardWallet[];
   accounts: SubscriptionCounterpartyAccountView[];
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  /** Another request on the page is in flight, so no plan action starts. */
+  held: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -168,7 +171,7 @@ function PlansTable({
   return (
     <div className="overflow-x-auto">
       <Table
-        className="min-w-[760px] table-fixed rounded-none border-0 [&_td:first-child]:ps-0 [&_td:last-child]:pe-0 [&_th:first-child]:ps-0 [&_th:last-child]:pe-0"
+        className="min-w-[47.5rem] table-fixed rounded-none border-0 [&_td:first-child]:ps-0 [&_td:last-child]:pe-0 [&_th:first-child]:ps-0 [&_th:last-child]:pe-0"
         data-subscription-plans-table
       >
         <TableHeader>
@@ -197,7 +200,7 @@ function PlansTable({
             const busy = pending?.planId === plan.id;
             return (
               <Fragment key={plan.id}>
-                <TableRow className="[--table-cell-padding-y:10px] [&>td]:align-top">
+                <TableRow className="[--table-cell-padding-y:--spacing(2.5)] [&>td]:align-top">
                   <TableCell className={cn(PAYMENTS_TABLE_CELL, "whitespace-nowrap")}>
                     <StatusText tone={PLAN_STATUS_TONES[plan.status]}>
                       {t(PLAN_STATUS_KEYS[plan.status])}
@@ -238,7 +241,7 @@ function PlansTable({
                           <Button
                             type="button"
                             size="sm"
-                            disabled={pending !== null && !busy}
+                            disabled={held || (pending !== null && !busy)}
                             loading={busy && pending?.action === "activate"}
                             onClick={() => void run(plan, "activate")}
                           >
@@ -250,7 +253,7 @@ function PlansTable({
                             type="button"
                             variant="outline"
                             size="sm"
-                            disabled={pending !== null}
+                            disabled={held || pending !== null}
                             aria-expanded={confirmingArchive === plan.id}
                             onClick={() =>
                               setConfirmingArchive((open) => (open === plan.id ? null : plan.id))
@@ -305,7 +308,7 @@ function SubscriptionsTable({
   return (
     <div className="overflow-x-auto">
       <Table
-        className="min-w-[760px] table-fixed rounded-none border-0 [&_td:first-child]:ps-0 [&_td:last-child]:pe-0 [&_th:first-child]:ps-0 [&_th:last-child]:pe-0"
+        className="min-w-[47.5rem] table-fixed rounded-none border-0 [&_td:first-child]:ps-0 [&_td:last-child]:pe-0 [&_th:first-child]:ps-0 [&_th:last-child]:pe-0"
         data-subscriptions-table
       >
         <TableHeader>
@@ -331,7 +334,7 @@ function SubscriptionsTable({
             return (
               <TableRow
                 key={subscription.id}
-                className="cursor-pointer [--table-cell-padding-y:10px] [&>td]:align-top"
+                className="cursor-pointer [--table-cell-padding-y:--spacing(2.5)] [&>td]:align-top"
                 onClick={() => router.push(href)}
               >
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, "whitespace-nowrap")}>
@@ -382,9 +385,11 @@ function SubscriptionsTable({
 function SubscriptionsToolbar({
   status,
   onStatusChange,
+  disabled,
 }: {
   status: PaymentSubscriptionStatus | null;
   onStatusChange: (status: PaymentSubscriptionStatus | null) => void;
+  disabled: boolean;
 }) {
   const t = useTranslations();
   const label = (value: PaymentSubscriptionStatus) => t(SUBSCRIPTION_STATUS_KEYS[value]);
@@ -392,6 +397,7 @@ function SubscriptionsToolbar({
     <ListToolbar
       filters={
         <FilterMenu
+          disabled={disabled}
           label={t("Shared.SharedComponents.filter")}
           searchPlaceholder={t("Shared.SharedComponents.filterBy")}
           sections={[
@@ -429,6 +435,8 @@ function PlansBlock({
   accounts,
   issuedTokensByMint,
   issuedTokenSymbolsByMint,
+  createPending,
+  onCreatePendingChange,
 }: Pick<
   SubscriptionsWorkspaceProps,
   | "plans"
@@ -437,7 +445,10 @@ function PlansBlock({
   | "accounts"
   | "issuedTokensByMint"
   | "issuedTokenSymbolsByMint"
->) {
+> & {
+  createPending: boolean;
+  onCreatePendingChange: (pending: boolean) => void;
+}) {
   const t = useTranslations();
   const canWrite = useCanWrite();
   const [creating, setCreating] = useState(false);
@@ -458,6 +469,7 @@ function PlansBlock({
           accounts={accounts}
           issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
           onClose={() => setCreating(false)}
+          onPendingChange={onCreatePendingChange}
         />
       ) : null}
       {plansError ? (
@@ -476,6 +488,7 @@ function PlansBlock({
           wallets={wallets}
           accounts={accounts}
           issuedTokensByMint={issuedTokensByMint}
+          held={createPending}
         />
       )}
     </RecordBlock>
@@ -490,10 +503,15 @@ function SubscriptionsList({
   planById,
   wallets,
   issuedTokensByMint,
+  held,
 }: Pick<
   SubscriptionsWorkspaceProps,
   "subscriptions" | "subscriptionsTotal" | "listState" | "wallets" | "issuedTokensByMint"
-> & { planById: Map<string, PaymentSubscriptionPlan> }) {
+> & {
+  planById: Map<string, PaymentSubscriptionPlan>;
+  /** Another request on the page is in flight, so the filter and pages hold. */
+  held: boolean;
+}) {
   const t = useTranslations();
   const { apply, isPending } = useSubscriptionsListParams();
   const pageCount = Math.max(1, Math.ceil(subscriptionsTotal / listState.pageSize));
@@ -502,6 +520,7 @@ function SubscriptionsList({
       <SubscriptionsToolbar
         status={listState.status}
         onStatusChange={(status) => apply({ status })}
+        disabled={held || isPending}
       />
       {subscriptions.length === 0 ? (
         <p className="py-12 text-center text-body text-tertiary">
@@ -520,7 +539,7 @@ function SubscriptionsList({
           page={listState.page}
           pageCount={pageCount}
           onPageChange={(next) => apply({ page: Math.min(next, pageCount) })}
-          disabled={isPending}
+          disabled={held || isPending}
         />
       )}
     </div>
@@ -547,6 +566,9 @@ export function SubscriptionsWorkspace({
 }: SubscriptionsWorkspaceProps) {
   const t = useTranslations();
   const planById = new Map(plans.map((plan) => [plan.id, plan]));
+  // The create form's request, from its `onPendingChange`: while it runs, nothing else on the
+  // page changes the list it will land in.
+  const [createPending, setCreatePending] = useState(false);
 
   return (
     <DashboardWorkspaceOverviewPanel>
@@ -559,6 +581,8 @@ export function SubscriptionsWorkspace({
           accounts={accounts}
           issuedTokensByMint={issuedTokensByMint}
           issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
+          createPending={createPending}
+          onCreatePendingChange={setCreatePending}
         />
 
         <RecordBlock title={t("DashboardPayments.subscriptions.subscriptions")}>
@@ -580,6 +604,7 @@ export function SubscriptionsWorkspace({
               planById={planById}
               wallets={wallets}
               issuedTokensByMint={issuedTokensByMint}
+              held={createPending}
             />
           )}
         </RecordBlock>

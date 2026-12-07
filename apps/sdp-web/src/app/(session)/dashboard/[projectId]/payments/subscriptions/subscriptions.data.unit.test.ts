@@ -3,6 +3,7 @@ import type {
   PaymentSubscriptionCollectionAttempt,
   PaymentSubscriptionPlan,
 } from "@sdp/types/payments";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
   buildCreateSubscriptionPlanBody,
@@ -17,6 +18,7 @@ import {
   subscriptionPlanDestinationView,
 } from "./subscriptions.data";
 
+const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
 const NOW = Date.parse("2026-11-17T12:00:00.000Z");
 const PAST = "2026-11-17T11:00:00.000Z";
 const FUTURE = "2026-11-18T12:00:00.000Z";
@@ -28,7 +30,7 @@ function plan(overrides: Partial<PaymentSubscriptionPlan> = {}): PaymentSubscrip
     projectId: "prj_1",
     ownerWalletId: "w_owner",
     ownerAddress: "OwnerAddress1111111111111111111111111111111",
-    token: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    token: USDC_MINT,
     amount: "25",
     periodHours: 720,
     programPlanId: "1",
@@ -254,7 +256,7 @@ describe("buildCreateSubscriptionPlanBody", () => {
   const fields: SubscriptionPlanDraftFields = {
     ownerWalletId: "w_owner",
     pullerWalletId: "w_collector",
-    token: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    token: USDC_MINT,
     amount: "25.50",
     periodHours: "720",
     destinationKind: "wallet",

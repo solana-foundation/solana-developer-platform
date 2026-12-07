@@ -1,3 +1,7 @@
+import {
+  PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES,
+  type PaymentSubscriptionStatus,
+} from "@sdp/types/payments";
 import { z } from "zod";
 import { closeDatabasePools, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
@@ -38,15 +42,20 @@ async function main(): Promise<void> {
         WHERE ${LEGACY_PLANS}
         ORDER BY plan.created_at`
     );
-    const subscriptions = await db.queryMany<{ id: string; plan_id: string; status: string }>(
+    const subscriptions = await db.queryMany<{
+      id: string;
+      plan_id: string;
+      status: PaymentSubscriptionStatus;
+    }>(
       `SELECT s.id, s.plan_id, s.status
          FROM payment_subscriptions s
          JOIN payment_subscription_plans plan ON plan.id = s.plan_id
         WHERE ${LEGACY_PLANS}
-          AND s.status NOT IN ('canceled', 'expired')
+          AND s.status <> ALL(?::text[])
           AND NOT EXISTS (SELECT 1 FROM payment_recurring_payments owner
                            WHERE owner.subscription_id = s.id)
-        ORDER BY s.created_at`
+        ORDER BY s.created_at`,
+      [[...PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES]]
     );
     console.log(
       JSON.stringify({ mode: args.apply ? "apply" : "dry-run", plans, subscriptions }, null, 2)
@@ -61,10 +70,10 @@ async function main(): Promise<void> {
             SET status = 'canceled', canceled_at = ?, next_collection_due_at = NULL, updated_at = ?
            FROM payment_subscription_plans plan
           WHERE plan.id = s.plan_id AND ${LEGACY_PLANS}
-            AND s.status NOT IN ('canceled', 'expired')
+            AND s.status <> ALL(?::text[])
             AND NOT EXISTS (SELECT 1 FROM payment_recurring_payments owner
                              WHERE owner.subscription_id = s.id)`,
-        [now, now]
+        [now, now, [...PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES]]
       );
       await tx.execute(
         `UPDATE payment_subscription_plans plan

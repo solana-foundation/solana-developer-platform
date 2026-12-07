@@ -127,7 +127,7 @@ export function findCurrentNavRow(
 export function getPaymentsActions(
   t: ReturnType<typeof useTranslations>,
   canWrite: boolean,
-  subscriptionsEnabled = false
+  subscriptionsEnabled: boolean
 ): SubNavItem[] {
   const actions: SubNavItem[] = [
     {
@@ -154,15 +154,13 @@ export function getPaymentsActions(
       label: t("Shared.dashboardShell.newDesign.recurring"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.recurring,
     },
-    ...(subscriptionsEnabled
-      ? [
-          {
-            label: t("Shared.dashboardShell.subscriptions"),
-            href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.subscriptions,
-          },
-        ]
-      : []),
   ];
+  if (subscriptionsEnabled) {
+    actions.push({
+      label: t("Shared.dashboardShell.subscriptions"),
+      href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.subscriptions,
+    });
+  }
   return canWrite
     ? actions
     : actions.filter((action) => action.href !== DASHBOARD_PAYMENTS_SUBNAV_HREFS.pay);
@@ -219,8 +217,8 @@ export function getNavSections(
     /** Wallets pinned from the Wallets page, listed under Wallets in the order they were pinned. */
     walletFavorites?: SubNavItem[];
     rampsEnabled: boolean;
-    /** Whether the release channel runs direct subscriptions; absent counts as not. */
-    subscriptionsEnabled?: boolean;
+    /** Whether the release channel runs direct subscriptions. */
+    subscriptionsEnabled: boolean;
   }
 ): NavSection[] {
   const marketsActions = getMarketsActions(t, options.earnEnabled, options.dvpEnabled);
@@ -266,11 +264,7 @@ export function getNavSections(
                 label: t("Shared.dashboardShell.payments"),
                 href: DASHBOARD_SIDE_NAV_HREFS.payments,
                 icon: ArrowLeftRightIcon,
-                children: getPaymentsActions(
-                  t,
-                  options.canWrite,
-                  options.subscriptionsEnabled === true
-                ),
+                children: getPaymentsActions(t, options.canWrite, options.subscriptionsEnabled),
                 subnavKey: "payments" as const,
               },
             ]

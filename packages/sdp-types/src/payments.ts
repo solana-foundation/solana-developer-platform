@@ -881,6 +881,19 @@ export function isRunningPaymentSubscriptionStatus(
   );
 }
 
+/** A subscription in these is over: nothing collects from, resumes or cancels it again. */
+export const PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES = [
+  "canceled",
+  "expired",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/** Whether a subscription in `status` is over. */
+export function isTerminalPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES)[number] {
+  return PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES.some((candidate) => candidate === status);
+}
+
 /** The plan statuses a direct plan can be archived from. */
 export const PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES = [
   "draft",

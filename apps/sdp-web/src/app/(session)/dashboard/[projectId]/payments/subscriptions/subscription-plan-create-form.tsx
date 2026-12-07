@@ -7,7 +7,7 @@ import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { refreshIfOutcomeUnknown } from "@/app/(session)/dashboard/[projectId]/payments/recurring/recurring-payment-detail-state";
@@ -15,12 +15,15 @@ import { walletLabel } from "@/app/(session)/dashboard/[projectId]/payments/recu
 import { recurringPaymentAssetOptions } from "@/app/(session)/dashboard/[projectId]/payments/recurring/use-recurring-payment-create";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
+import { useZodForm } from "@/lib/use-zod-form";
 import {
-  buildCreateSubscriptionPlanBody,
   createSubscriptionPlan,
+  parseSubscriptionPlanDraftError,
   type SubscriptionCounterpartyAccountView,
   type SubscriptionPlanDraftError,
   type SubscriptionPlanDraftFields,
+  subscriptionCounterpartyAccountLabel,
+  subscriptionPlanDraftSchema,
 } from "./subscriptions.data";
 
 const DRAFT_ERROR_KEYS = {
@@ -54,23 +57,29 @@ export function SubscriptionPlanCreateForm({
   accounts,
   issuedTokenSymbolsByMint,
   onClose,
+  onPendingChange,
 }: {
   wallets: PaymentsDashboardWallet[];
   accounts: SubscriptionCounterpartyAccountView[];
   issuedTokenSymbolsByMint: Record<string, string>;
   onClose: () => void;
+  /** Whether the create request is in flight, so the page holds the controls around the form. */
+  onPendingChange: (pending: boolean) => void;
 }) {
   const t = useTranslations();
   const router = useRouter();
-  const [fields, setFields] = useState<SubscriptionPlanDraftFields>(EMPTY_FIELDS);
-  const [error, setError] = useState<SubscriptionPlanDraftError | null>(null);
-  const [saving, setSaving] = useState(false);
-  const setField = <K extends keyof SubscriptionPlanDraftFields>(
-    key: K,
-    value: SubscriptionPlanDraftFields[K]
-  ) => {
-    setError(null);
-    setFields((current) => ({ ...current, [key]: value }));
+  const schema = useMemo(() => subscriptionPlanDraftSchema(accounts), [accounts]);
+  const form = useZodForm(schema, EMPTY_FIELDS, (message) =>
+    t(DRAFT_ERROR_KEYS[parseSubscriptionPlanDraftError(message)])
+  );
+  const fields = form.values;
+  const setField = form.setField;
+  // The form shows one problem at a time: the first field, in the form's order, that is refused.
+  const [error] = Object.values(form.errors);
+  const [saving, setSavingState] = useState(false);
+  const setSaving = (pending: boolean) => {
+    setSavingState(pending);
+    onPendingChange(pending);
   };
 
   // The subscriber pays, not the owner, so any token the project holds is offered, and a mint
@@ -90,14 +99,12 @@ export function SubscriptionPlanCreateForm({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = buildCreateSubscriptionPlanBody(fields, accounts);
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
+    if (saving) return;
+    const result = form.validate();
+    if (!result.ok) return;
     setSaving(true);
     try {
-      await createSubscriptionPlan(result.body, t);
+      await createSubscriptionPlan(result.data, t);
       toast.success(t("DashboardPayments.subscriptions.planCreated"), { position: "bottom-right" });
       onClose();
       router.refresh();
@@ -122,7 +129,10 @@ export function SubscriptionPlanCreateForm({
         <Combobox
           label={t("DashboardPayments.subscriptions.form.ownerWallet")}
           value={fields.ownerWalletId || null}
-          onChange={(value) => setField("ownerWalletId", value)}
+          // The collector is refused for matching the owner, so a new owner clears that too.
+          onChange={(value) =>
+            form.setFields({ ownerWalletId: value, pullerWalletId: fields.pullerWalletId })
+          }
           options={walletOptions}
           placeholder={t("DashboardPayments.subscriptions.form.selectWallet")}
           searchPlaceholder={t("DashboardPayments.recurring.searchWallets")}
@@ -191,8 +201,13 @@ export function SubscriptionPlanCreateForm({
         <SegmentedControl
           ariaLabel={t("DashboardPayments.subscriptions.form.paysInto")}
           value={fields.destinationKind}
+          // Either destination's refusal clears once the kind changes.
           onChange={(value) =>
-            setField("destinationKind", value === "counterparty_account" ? value : "wallet")
+            form.setFields({
+              destinationKind: value === "counterparty_account" ? value : "wallet",
+              destinationWalletId: fields.destinationWalletId,
+              destinationCounterpartyAccountId: fields.destinationCounterpartyAccountId,
+            })
           }
           options={[
             { value: "wallet", label: t("DashboardPayments.subscriptions.form.projectWallet") },
@@ -220,7 +235,7 @@ export function SubscriptionPlanCreateForm({
             onChange={(value) => setField("destinationCounterpartyAccountId", value)}
             options={accounts.map((account) => ({
               value: account.counterpartyAccountId,
-              label: account.label ? `${account.name} · ${account.label}` : account.name,
+              label: subscriptionCounterpartyAccountLabel(account),
               description: shortenAddress(account.address),
             }))}
             placeholder={
@@ -238,7 +253,7 @@ export function SubscriptionPlanCreateForm({
       </p>
       {error ? (
         <p role="alert" className="text-meta text-error">
-          {t(DRAFT_ERROR_KEYS[error])}
+          {error}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-3">

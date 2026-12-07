@@ -1321,7 +1321,8 @@ export function getDashboardPageConfig(
     return privateChannelsConfig;
   }
   if (pathname.startsWith("/dashboard/payments/")) {
-    const action = getPaymentsActions(t, true).find((item) => pathname.startsWith(item.href));
+    // Every action is listed: this only names the page the pathname is already on.
+    const action = getPaymentsActions(t, true, true).find((item) => pathname.startsWith(item.href));
     const title = action
       ? action.label
       : pathname.endsWith("/receive")
