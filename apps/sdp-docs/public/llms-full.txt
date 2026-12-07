@@ -44470,7 +44470,9 @@ little balance, then resume collections with `POST /v1/payments/subscriptions/{s
 
 - **Your customer cancels.** Build the cancel with `POST
   /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`, have your customer sign it and
-  submit it. The subscription is `canceling` until the end of the current period: SDP may still
+  submit it to `POST
+  /v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit`,
+  which needs only `subscriptions.manage`. The subscription is `canceling` until the end of the current period: SDP may still
   collect that period, and your customer may change their mind.
 - **Your customer resumes.** Before the period ends, build the resume with `POST
   /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` and submit it the same way. After
