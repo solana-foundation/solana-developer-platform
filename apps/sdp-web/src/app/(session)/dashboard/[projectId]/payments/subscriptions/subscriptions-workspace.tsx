@@ -120,6 +120,7 @@ function PlansTable({
   accounts,
   issuedTokensByMint,
   held,
+  onPendingChange,
 }: {
   plans: PaymentSubscriptionPlan[];
   wallets: PaymentsDashboardWallet[];
@@ -127,6 +128,8 @@ function PlansTable({
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** Another request on the page is in flight, so no plan action starts. */
   held: boolean;
+  /** Reports an activate or archive in flight, so the page holds its other controls. */
+  onPendingChange: (pending: boolean) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -138,6 +141,7 @@ function PlansTable({
 
   const run = async (plan: PaymentSubscriptionPlan, action: PlanAction) => {
     setPending({ planId: plan.id, action });
+    onPendingChange(true);
     try {
       if (action === "activate") {
         await activateSubscriptionPlan(plan.id, t);
@@ -164,6 +168,7 @@ function PlansTable({
       );
     } finally {
       setPending(null);
+      onPendingChange(false);
       setConfirmingArchive(null);
     }
   };
@@ -437,6 +442,8 @@ function PlansBlock({
   issuedTokenSymbolsByMint,
   createPending,
   onCreatePendingChange,
+  planPending,
+  onPlanPendingChange,
 }: Pick<
   SubscriptionsWorkspaceProps,
   | "plans"
@@ -448,6 +455,8 @@ function PlansBlock({
 > & {
   createPending: boolean;
   onCreatePendingChange: (pending: boolean) => void;
+  planPending: boolean;
+  onPlanPendingChange: (pending: boolean) => void;
 }) {
   const t = useTranslations();
   const canWrite = useCanWrite();
@@ -457,7 +466,7 @@ function PlansBlock({
       title={t("DashboardPayments.subscriptions.plans")}
       aside={
         canWrite && !creating ? (
-          <Button type="button" size="sm" onClick={() => setCreating(true)}>
+          <Button type="button" size="sm" disabled={planPending} onClick={() => setCreating(true)}>
             {t("DashboardPayments.subscriptions.newPlan")}
           </Button>
         ) : null
@@ -489,6 +498,7 @@ function PlansBlock({
           accounts={accounts}
           issuedTokensByMint={issuedTokensByMint}
           held={createPending}
+          onPendingChange={onPlanPendingChange}
         />
       )}
     </RecordBlock>
@@ -566,9 +576,10 @@ export function SubscriptionsWorkspace({
 }: SubscriptionsWorkspaceProps) {
   const t = useTranslations();
   const planById = new Map(plans.map((plan) => [plan.id, plan]));
-  // The create form's request, from its `onPendingChange`: while it runs, nothing else on the
-  // page changes the list it will land in.
+  // The create form's request and a plan's activate or archive, from their `onPendingChange`:
+  // while either runs, nothing else on the page changes the lists they land in.
   const [createPending, setCreatePending] = useState(false);
+  const [planPending, setPlanPending] = useState(false);
 
   return (
     <DashboardWorkspaceOverviewPanel>
@@ -583,6 +594,8 @@ export function SubscriptionsWorkspace({
           issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
           createPending={createPending}
           onCreatePendingChange={setCreatePending}
+          planPending={planPending}
+          onPlanPendingChange={setPlanPending}
         />
 
         <RecordBlock title={t("DashboardPayments.subscriptions.subscriptions")}>
@@ -604,7 +617,7 @@ export function SubscriptionsWorkspace({
               planById={planById}
               wallets={wallets}
               issuedTokensByMint={issuedTokensByMint}
-              held={createPending}
+              held={createPending || planPending}
             />
           )}
         </RecordBlock>
