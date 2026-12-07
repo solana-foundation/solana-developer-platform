@@ -670,7 +670,8 @@ describe("admin alert emails (HOO-2299)", () => {
         );
       });
       await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
-      expect(await runWorker()).toMatchObject({ sent: 2, held: 1, failed: 0 });
+      const now = new Date();
+      expect(await runWorker(now)).toMatchObject({ sent: 2, held: 1, failed: 0 });
       expect(sentEmails()).toHaveLength(2);
       const held = await asWorker(() =>
         getDb(env).queryOne<{ status: string; attempts: number; claimed_until: string | null }>(
@@ -678,7 +679,8 @@ describe("admin alert emails (HOO-2299)", () => {
         )
       );
       expect(held).toMatchObject({ status: "pending", attempts: 0 });
-      expect(held?.claimed_until).not.toBeNull();
+      // Held for the hour, not the five-minute claim.
+      expect(new Date(held?.claimed_until ?? 0).getTime()).toBe(now.getTime() + 60 * 60_000);
     });
 
     it("does not email an admin twice when a run repeats", async () => {
