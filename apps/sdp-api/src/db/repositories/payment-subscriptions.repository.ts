@@ -525,6 +525,15 @@ export interface PaymentSubscriptionsRepository {
     idempotencyKey: string;
   }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   /**
+   * A direct subscription's attempt under a collect's Idempotency-Key, in any status: a failed or
+   * skipped one answers the key too (migration 0259), so a retry never charges another period.
+   */
+  findDirectCollectionAttemptByIdempotencyKey(params: {
+    organizationId: string;
+    projectId: string;
+    idempotencyKey: string;
+  }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
+  /**
    * Records a keyed collect request's Idempotency-Key on the attempt it adopts
    * (a recovered collection), when the attempt has none (HOO-1918), so its
    * retry is answered from the attempt instead of pulling another period.
