@@ -1,6 +1,6 @@
 "use client";
 
-import { useOrganization } from "@clerk/nextjs";
+import { useOrganization, useOrganizationList } from "@clerk/nextjs";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
@@ -38,6 +38,8 @@ export function OrganizationDetails({
 }) {
   const t = useTranslations();
   const { organization: clerkOrganization } = useOrganization();
+  // The workspace switcher's own parameters, so both share one Clerk membership list.
+  const { userMemberships } = useOrganizationList({ userMemberships: { infinite: true } });
   const organizationName = useSWR(organizationQueryKey(organizationId), () =>
     readOrganizationName(organizationId)
   );
@@ -82,9 +84,10 @@ export function OrganizationDetails({
       await organizationName.mutate(result.value, { revalidate: false });
       setEdit({ mode: "viewing" });
       pendingSave.current = null;
-      // The API has renamed the Clerk organization; reloading it relabels the workspace switcher.
+      // The API has renamed the Clerk organization; reloading the active organization relabels
+      // the switcher's trigger, revalidating the membership list relabels its menu.
       try {
-        await clerkOrganization?.reload();
+        await Promise.all([clerkOrganization?.reload(), userMemberships.revalidate?.()]);
       } catch {
         toast.success(t("Shared.organizationSettings.renamedSwitcherStale"));
         return;
