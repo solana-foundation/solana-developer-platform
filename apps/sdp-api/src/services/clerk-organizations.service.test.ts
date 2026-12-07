@@ -61,7 +61,7 @@ describe("ClerkOrganizationsService.updateOrganizationName", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(clerkError(429))
       .mockResolvedValueOnce(Response.json({ id: "org_1" }));
-    const names = ["Acme Holdings", "Acme Group"];
+    const names = ["Acme Holdings", "Acme Group", "Acme Group"];
 
     await rename(async () => {
       const name = names.shift();
@@ -73,6 +73,41 @@ describe("ClerkOrganizationsService.updateOrganizationName", () => {
       { name: "Acme Holdings" },
       { name: "Acme Group" },
     ]);
+  });
+
+  it("pushes again when another rename committed while Clerk took this one", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ id: "org_1" }));
+    const names = ["Acme Holdings", "Acme Group", "Acme Group"];
+
+    await rename(async () => {
+      const name = names.shift();
+      if (name === undefined) throw new Error("Unexpected name read");
+      return name;
+    });
+
+    expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { name: "Acme Holdings" },
+      { name: "Acme Group" },
+    ]);
+  });
+
+  it("stops pushing when the name keeps changing", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ id: "org_1" }));
+    let read = 0;
+
+    await expect(
+      rename(async () => {
+        read += 1;
+        return `Acme ${read}`;
+      })
+    ).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
   it("gives up after three attempts", async () => {

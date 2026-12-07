@@ -63,6 +63,9 @@ const CLERK_REQUEST_TIMEOUT_MS = 10_000;
  */
 const CLERK_RENAME_RETRY_DELAYS_MS = [200, 800] as const;
 
+/** Caps a rename's Clerk writes, retries and re-pushes after a concurrent rename together. */
+const CLERK_RENAME_MAX_WRITES = 4;
+
 /** A Clerk failure worth retrying: rate limited, a Clerk server error, or the call never landed. */
 function isTransientClerkFailure(error: unknown): boolean {
   if (error instanceof ClerkRequestError) {
@@ -269,8 +272,9 @@ export class ClerkOrganizationsService {
 
   /**
    * Renames the Clerk organization to the name SDP holds, retrying a transient failure. Each
-   * attempt sends the name SDP holds at that moment, so a retry after a later rename sends the
-   * later name instead of overwriting it with its own.
+   * attempt sends the name SDP holds at that moment, and after Clerk takes one it reads SDP's name
+   * again and pushes once more if it changed: two renames racing can reach Clerk out of order, and
+   * whichever request Clerk applies last then sends the newest name.
    *
    * @param params.organizationId - The Clerk organization id.
    * @param params.readName - Reads the organization's committed name from SDP.
@@ -279,19 +283,30 @@ export class ClerkOrganizationsService {
     organizationId: string;
     readName: () => Promise<string>;
   }): Promise<void> {
-    for (let attempt = 0; ; attempt += 1) {
+    let landed: string | null = null;
+    let writes = 0;
+    for (let failures = 0; ; ) {
+      const name = await params.readName();
+      if (name === landed) return;
+      if (writes === CLERK_RENAME_MAX_WRITES) {
+        throw new AppError(
+          "INTERNAL_ERROR",
+          "The organization name kept changing while it was pushed to Clerk"
+        );
+      }
       try {
-        const name = await params.readName();
+        writes += 1;
         await this.request<unknown>(`/organizations/${params.organizationId}`, {
           method: "PATCH",
           body: JSON.stringify({ name }),
         });
-        return;
+        landed = name;
       } catch (error) {
-        const delay = CLERK_RENAME_RETRY_DELAYS_MS[attempt];
+        const delay = CLERK_RENAME_RETRY_DELAYS_MS[failures];
         if (delay === undefined || !isTransientClerkFailure(error)) {
           throw error;
         }
+        failures += 1;
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
