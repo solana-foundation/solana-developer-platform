@@ -1,20 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { compareUnsignedDecimals, parseUnsignedDecimal } from "./earn-decimal";
+import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
 
 describe("Earn unsigned decimal utilities", () => {
-  it("validates syntax and canonicalizes without converting through a number", () => {
-    expect(parseUnsignedDecimal(" 0009007199254740993.230000 ")).toEqual({
-      canonical: "9007199254740993.23",
-      whole: "9007199254740993",
-      fraction: "230000",
-    });
-    expect(parseUnsignedDecimal(" 1 ", { trim: false })).toBeUndefined();
-    expect(parseUnsignedDecimal("123", { maxLength: 2 })).toBeUndefined();
-    for (const value of ["", "-1", "+1", ".5", "1.", "1e3", "NaN"]) {
-      expect(parseUnsignedDecimal(value)).toBeUndefined();
-    }
-  });
-
   it("compares equivalent and arbitrary-magnitude decimals exactly", () => {
     expect(compareUnsignedDecimals("9007199254740993.000001", "9007199254740993")).toBe(1);
     expect(compareUnsignedDecimals("9007199254740993", "9007199254740993.000001")).toBe(-1);
@@ -29,5 +16,11 @@ describe("Earn unsigned decimal utilities", () => {
     expect(compareUnsignedDecimals("1", "not-a-decimal")).toBeUndefined();
     expect(compareUnsignedDecimals("not-a-decimal", "1")).toBeUndefined();
     expect(compareUnsignedDecimals("", "1")).toBeUndefined();
+  });
+
+  it("sums at the widest scale and refuses a malformed or empty list", () => {
+    expect(sumDecimalStrings(["9007199254740993.5", "0.25", "1"])).toBe("9007199254740994.75");
+    expect(sumDecimalStrings(["1", "1,5"])).toBeUndefined();
+    expect(sumDecimalStrings([])).toBeUndefined();
   });
 });

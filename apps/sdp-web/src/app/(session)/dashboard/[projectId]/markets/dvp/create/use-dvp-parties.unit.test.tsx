@@ -28,7 +28,6 @@ const wallets: DvpCreateWallet[] = [
     id: "cwlt_1",
     address: WALLET_ADDRESS,
     label: "Treasury",
-    custodyConfigId: "cc_config",
     isRuntimeExecutionAllowed: true,
     balances: [],
   },

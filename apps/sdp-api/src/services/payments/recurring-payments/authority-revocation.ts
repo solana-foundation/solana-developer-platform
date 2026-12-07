@@ -299,11 +299,7 @@ export async function revokeSubscriptionAuthorityNow(
   },
   chain: SubscriptionAuthorityChain = createClusterSubscriptionAuthorityChain(env)
 ): Promise<OperatorRevokeResult> {
-  const wallet = await new CustodyRuntimeTargets(
-    getDb(env),
-    env,
-    new Map()
-  ).findOperationalWalletById({
+  const wallet = await new CustodyRuntimeTargets(getDb(env), env).findOperationalWalletById({
     organizationId: input.organizationId,
     projectId: input.projectId,
     custodyWalletId: input.custodyWalletId,
@@ -517,11 +513,7 @@ async function sendRevoke(
   input: Parameters<SubscriptionAuthorityChain["sendRevoke"]>[0]
 ): Promise<Signature> {
   const { revocation } = input;
-  const wallet = await new CustodyRuntimeTargets(
-    getDb(env),
-    env,
-    new Map()
-  ).findOperationalWalletById({
+  const wallet = await new CustodyRuntimeTargets(getDb(env), env).findOperationalWalletById({
     organizationId: revocation.organization_id,
     projectId: revocation.project_id,
     custodyWalletId: revocation.custody_wallet_id,

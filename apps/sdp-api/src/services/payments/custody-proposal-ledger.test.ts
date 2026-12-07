@@ -3,7 +3,7 @@ import {
   hasUnalertedCustodyProposalRefusal,
 } from "@sdp/types/custody-proposals";
 import { SUCCESSFUL_PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
-import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
@@ -13,6 +13,7 @@ import {
   criticalOutcomeEntry,
 } from "@/services/audit.service";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
+import { refuseAuditInserts } from "@/test/helpers/audit-logs";
 import { env } from "@/test/helpers/env";
 import { organizationMember, seedOrganizationMembers } from "@/test/helpers/organization-members";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -103,25 +104,13 @@ async function outcomes() {
 }
 
 /** Fail the actual audit INSERT after proposal and payment writes have executed. */
-async function refuseAudit(): Promise<() => Promise<void>> {
-  const db = getDb(env);
-  await db.execute(`CREATE FUNCTION test_refuse_custody_proposal_audit()
-    RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      IF NEW.metadata::jsonb ->> 'eventType' LIKE 'proposal_%'
-         OR NEW.metadata::jsonb ->> 'auditPhase' = 'outcome' THEN
-        RAISE EXCEPTION 'custody proposal audit refused';
-      END IF;
-      RETURN NEW;
-    END $$`);
-  await db.execute(`CREATE TRIGGER test_refuse_custody_proposal_audit BEFORE INSERT ON audit_logs
-    FOR EACH ROW EXECUTE FUNCTION test_refuse_custody_proposal_audit()`);
-  const restore = async () => {
-    await db.execute("DROP TRIGGER IF EXISTS test_refuse_custody_proposal_audit ON audit_logs");
-    await db.execute("DROP FUNCTION IF EXISTS test_refuse_custody_proposal_audit()");
-  };
-  onTestFinished(restore);
-  return restore;
+function refuseAudit(): Promise<() => Promise<void>> {
+  return refuseAuditInserts(
+    getDb(env),
+    "test_refuse_custody_proposal_audit",
+    `NEW.metadata::jsonb ->> 'eventType' LIKE 'proposal_%'
+       OR NEW.metadata::jsonb ->> 'auditPhase' = 'outcome'`
+  );
 }
 
 async function seedTransfer(transferId: string, intentId: string | null) {

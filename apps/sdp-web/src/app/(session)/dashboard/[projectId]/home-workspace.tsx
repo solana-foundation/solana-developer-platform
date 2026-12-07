@@ -16,6 +16,7 @@ import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -24,6 +25,7 @@ import {
   DASHBOARD_PAYMENTS_SUBNAV_HREFS,
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -44,6 +46,7 @@ import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
 import { payLineKey } from "./payments/payments-command-center.utils";
 import {
+  balanceTokenLabel,
   formatCurrencyAmount,
   formatDisplayAmount,
   formatTokenAmount,
@@ -241,6 +244,8 @@ function BalanceSummary({
     BALANCE_ROW_COUNT
   );
   const heldTokenCount = countHeldTokens(balances);
+  // A receipt token's own symbol is whatever its mint reports; Recent activity names it from Earn.
+  const receiptTokens = useEarnReceiptTokens();
   const holdings = [
     {
       key: "wallets",
@@ -304,11 +309,12 @@ function BalanceSummary({
         // 52px rows: a 36px mark beside a 16px name over its 14px amount, 8px apart.
         <ul className="mt-8 space-y-2">
           {topBalances.map((balance) => {
-            const resolved = resolveTokenByMint(balance.mint, issuedTokensByMint, balance.token);
-            const label =
-              resolved.tokenName.length > 12
-                ? shortenAddress(resolved.tokenName)
-                : resolved.tokenName;
+            const resolved = resolveTokenByMint(
+              balance.mint,
+              issuedTokensByMint,
+              receiptTokens.get(balance.mint) ?? balance.token
+            );
+            const label = balanceTokenLabel(resolved.tokenName);
             const usdValue = resolveUsdBalanceValue(balance);
             return (
               <li key={`${balance.token}-${balance.mint}`}>
@@ -332,6 +338,7 @@ function BalanceSummary({
                           {t("Shared.SharedComponents.sdpMintedToken")}
                         </Badge>
                       ) : null}
+                      <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                     </span>
                     <span className="block text-body text-secondary tabular-nums">
                       {formatTokenAmount(balance.uiAmount, locale)}
@@ -481,6 +488,7 @@ function RecentActivity({
   const locale = useLocale();
   const cluster = useSolanaCluster();
   const href = useProjectHref();
+  const names = withReceiptTokenNames(symbolsByMint, useEarnReceiptTokens());
   return (
     <section
       aria-labelledby="overview-activity-title"
@@ -534,11 +542,11 @@ function RecentActivity({
                 const timeLabel = formatRelativeTime(row.createdAt, locale);
                 // `row.token` is resolved against issued tokens only; the balances carry the
                 // symbols for everything else.
-                const tokenSymbol =
-                  resolveTransferTokenLabel(row.tokenMint, symbolsByMint) ?? row.token;
+                const tokenSymbol = resolveTransferTokenLabel(row.tokenMint, names) ?? row.token;
                 const resolvedToken = row.tokenMint
                   ? resolveTokenByMint(row.tokenMint, issuedTokensByMint, tokenSymbol)
                   : null;
+                const issued = Boolean(row.tokenMint && row.tokenMint in issuedTokensByMint);
                 const status = activityStatusLabel(row, t, locale);
                 const tone = PAYMENT_STATUS_TONE[row.status];
                 const amount = activityAmountLabel(row, t, locale);
@@ -563,8 +571,11 @@ function RecentActivity({
                         <StatusText tone={tone} className="truncate">
                           {status}
                         </StatusText>
-                        <span className="shrink-0 text-primary tabular-nums">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-primary tabular-nums">
                           {amount.missing ? amount.text : `${amount.text} ${tokenSymbol}`}
+                          {amount.missing ? null : (
+                            <UnknownMintBadge mint={row.tokenMint} issued={issued} />
+                          )}
                         </span>
                       </div>
                     </TableCell>
@@ -584,6 +595,7 @@ function RecentActivity({
                         <span className="truncate" title={tokenSymbol}>
                           {tokenSymbol}
                         </span>
+                        <UnknownMintBadge mint={row.tokenMint} issued={issued} />
                       </span>
                     </TableCell>
                     <TableCell className="hidden text-right md:table-cell">

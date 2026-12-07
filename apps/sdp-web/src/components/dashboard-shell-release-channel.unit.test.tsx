@@ -224,13 +224,13 @@ describe("Earn in the shell", () => {
     expect(title.parentElement?.textContent).not.toContain("Beta");
   });
 
-  it.each([
-    [true, ["Strategies", "Cash", "Movements", "Customers", "Integration"]],
-    [false, ["Strategies", "Movements", "Customers", "Integration"]],
-  ])("draws Earn's view tabs, Cash only while custody runs (custody %s)", (custody, labels) => {
-    const container = renderEarn({ ...dashboardFlagsAt("beta"), custody });
+  it.each([true, false])(
+    "draws Earn's four view tabs whether custody runs or not (%s)",
+    (custody) => {
+      const container = renderEarn({ ...dashboardFlagsAt("beta"), custody });
 
-    const tabs = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-    expect(tabs).toEqual(labels);
-  });
+      const tabs = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+      expect(tabs).toEqual(["Strategies", "Movements", "Customers", "Integration"]);
+    }
+  );
 });

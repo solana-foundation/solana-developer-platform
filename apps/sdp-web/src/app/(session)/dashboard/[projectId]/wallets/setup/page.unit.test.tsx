@@ -1,4 +1,3 @@
-import type { CustodyConfigStatus, CustodyProvider } from "@sdp/types/custody";
 import { isValidElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as providerAvailabilityServer from "@/lib/provider-availability.server";
@@ -21,17 +20,6 @@ const fetchAvailability =
   vi.fn<typeof providerAvailabilityServer.fetchProjectProviderAvailability>();
 const memberRole = vi.fn<typeof sdpApi.requestMemberRole>();
 
-function config(provider: CustodyProvider, status: CustodyConfigStatus) {
-  return {
-    id: `cfg_${provider}`,
-    organizationId: "org_test",
-    projectId: PRODUCTION_PROJECT.id,
-    provider,
-    status,
-    createdAt: "2026-07-18T00:00:00.000Z",
-  };
-}
-
 beforeEach(() => {
   vi.restoreAllMocks();
   organizationFetch.mockReset().mockResolvedValue({
@@ -39,11 +27,6 @@ beforeEach(() => {
     organization: { id: "org_test" },
   });
   projectRequest.mockReset().mockImplementation(async (path: string) => {
-    if (path === "/v1/wallets/managed-signing/configurations") {
-      return Response.json({
-        data: { configs: [config("privy", "active"), config("fireblocks", "archived")] },
-      });
-    }
     if (path.startsWith("/internal/dashboard/custody/connections?")) {
       return Response.json({
         data: { connections: [], pagination: { limit: 100, offset: 0, total: 0 } },
@@ -70,7 +53,7 @@ describe("custody setup page", () => {
       projectProviderAvailability({
         project: PRODUCTION_PROJECT,
         custody: [{ provider: "privy", modes: ["byok"] }],
-        connected: [{ provider: "privy", mode: "byok" }],
+        connected: ["privy"],
         compliance: ["range"],
         ramps: ["moonpay"],
         earn: [],
@@ -83,8 +66,6 @@ describe("custody setup page", () => {
     if (!isValidElement(page)) throw new Error("The page rendered no element");
     expect(page.type).toBe(WalletSetupFlow);
     expect(page.props).toEqual({
-      // Only an active config counts as a provider the project already uses.
-      connectedProviders: ["privy"],
       custodyAvailability: [
         {
           family: "custody",

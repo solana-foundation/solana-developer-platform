@@ -1,5 +1,5 @@
 import type { EarnVaultPositionIntermediate } from "@sdp/types/earn";
-import { sumDecimalStrings } from "./earn-market-presentation";
+import { sumDecimalStrings } from "./earn-decimal";
 
 /**
  * A position's whole deposit-token value: its shares plus any par

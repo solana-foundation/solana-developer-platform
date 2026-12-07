@@ -47,7 +47,7 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
       throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
     }
     // Keep the legacy selector's retained-Connection checks; inventory hides inactive rows.
-    const target = await new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).resolve({
+    const target = await new CustodyRuntimeTargets(getDb(c.env), c.env).resolve({
       kind: "wallet",
       organizationId: auth.organizationId,
       projectId,

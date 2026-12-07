@@ -10,12 +10,17 @@ import {
 import { getSysvarClockEncoder, SYSVAR_CLOCK_ADDRESS } from "@solana/sysvars";
 import {
   getMintEncoder as getLegacyMintEncoder,
-  type TOKEN_PROGRAM_ADDRESS,
+  getTokenEncoder as getLegacyTokenEncoder,
+  AccountState as LegacyAccountState,
+  TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
 import {
+  AccountState,
   type ExtensionArgs,
   extension,
+  findAssociatedTokenPda,
   getMintEncoder,
+  getTokenEncoder,
   TOKEN_2022_PROGRAM_ADDRESS,
 } from "@solana-program/token-2022";
 import { z } from "zod";
@@ -123,6 +128,72 @@ function mintAccountValue(mint: StubMint | LegacyStubMint) {
   });
 }
 
+/** A token account as a stubbed `getAccountInfo` serves it, encoded by its program's encoder. */
+export interface StubTokenAccountData {
+  /** The program that owns it; Token-2022 unless set. */
+  tokenProgram?: typeof TOKEN_PROGRAM_ADDRESS | typeof TOKEN_2022_PROGRAM_ADDRESS;
+  mint: Address;
+  owner: Address;
+  amount: bigint;
+  frozen?: boolean;
+}
+
+/**
+ * `owner`'s associated token account address for `mint` under `tokenProgram`.
+ *
+ * @param owner - The wallet.
+ * @param mint - The mint.
+ * @param tokenProgram - The mint's token program; Token-2022 unless set.
+ * @returns The derived address.
+ */
+export async function associatedTokenAddress(
+  owner: Address,
+  mint: Address,
+  tokenProgram: Address = TOKEN_2022_PROGRAM_ADDRESS
+): Promise<Address> {
+  const [ata] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+  return ata;
+}
+
+function tokenAccountValue(account: StubTokenAccountData) {
+  const base = {
+    mint: account.mint,
+    owner: account.owner,
+    amount: account.amount,
+    delegate: none<Address>(),
+    isNative: none<bigint>(),
+    delegatedAmount: 0n,
+    closeAuthority: none<Address>(),
+  };
+  if (account.tokenProgram === TOKEN_PROGRAM_ADDRESS) {
+    return base64AccountValue({
+      owner: TOKEN_PROGRAM_ADDRESS,
+      data: getLegacyTokenEncoder().encode({
+        ...base,
+        state: account.frozen ? LegacyAccountState.Frozen : LegacyAccountState.Initialized,
+      }),
+    });
+  }
+  return base64AccountValue({
+    owner: TOKEN_2022_PROGRAM_ADDRESS,
+    data: getTokenEncoder().encode({
+      ...base,
+      state: account.frozen ? AccountState.Frozen : AccountState.Initialized,
+      extensions: none(),
+    }),
+  });
+}
+
+/**
+ * A base64 `getAccountInfo` result for a legacy SPL Token or Token-2022 token account.
+ *
+ * @param account - The account's program, mint, owner, amount and state.
+ * @returns The JSON-RPC `result` to pass to `answer("getAccountInfo", …)`.
+ */
+export function tokenAccountInfoResult(account: StubTokenAccountData): JsonRpcResult {
+  return { context: { slot: 1 }, value: tokenAccountValue(account) };
+}
+
 /**
  * A base64 `getAccountInfo` result for the Clock sysvar at `clockUnixTimestamp`.
  *
@@ -144,22 +215,29 @@ function clockAccountInfoResult(clockUnixTimestamp: bigint): JsonRpcResult {
 
 /**
  * Answer every `getAccountInfo` of the current test by the address it asks for: each of `mints`
- * as its Token-2022 or legacy SPL Token mint, the Clock sysvar at `clockUnixTimestamp`, and any
- * other address as no account.
+ * as its Token-2022 or legacy SPL Token mint, each of `tokenAccounts` as its token account, the
+ * Clock sysvar at `clockUnixTimestamp`, and any other address as no account.
  *
  * @param rpc - The suite's cluster RPC responder.
  * @param params.mints - The mints the cluster holds, by address.
+ * @param params.tokenAccounts - The token accounts the cluster holds, by address.
  * @param params.clockUnixTimestamp - The Unix timestamp the Clock sysvar reads.
  */
 export function respondMintAccounts(
   rpc: ClusterRpcResponder,
-  params: { mints: ReadonlyMap<string, StubMint | LegacyStubMint>; clockUnixTimestamp: bigint }
+  params: {
+    mints: ReadonlyMap<string, StubMint | LegacyStubMint>;
+    tokenAccounts?: ReadonlyMap<string, StubTokenAccountData>;
+    clockUnixTimestamp: bigint;
+  }
 ): void {
   rpc.respond("getAccountInfo", (request) => {
     const accountAddress = z.string().parse(request.params[0]);
     if (accountAddress === SYSVAR_CLOCK_ADDRESS) {
       return { result: clockAccountInfoResult(params.clockUnixTimestamp) };
     }
+    const tokenAccount = params.tokenAccounts?.get(accountAddress);
+    if (tokenAccount !== undefined) return { result: tokenAccountInfoResult(tokenAccount) };
     const mint = params.mints.get(accountAddress);
     return {
       result:

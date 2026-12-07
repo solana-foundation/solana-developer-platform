@@ -71,7 +71,7 @@ export async function callerPartyAddresses(
   env: Env,
   request: DvpInboundRequest
 ): Promise<Map<string, DvpCallerWallet>> {
-  const wallets = await new CustodyRuntimeTargets(getDb(env), env, new Map()).listWallets({
+  const wallets = await new CustodyRuntimeTargets(getDb(env), env).listWallets({
     organizationId: request.organizationId,
     projectId: request.projectId,
   });

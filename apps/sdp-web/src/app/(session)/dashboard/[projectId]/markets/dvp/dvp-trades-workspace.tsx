@@ -621,7 +621,6 @@ export function DvpTradesWorkspace({
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col gap-4">
-      {/* The same section heading treasury-solutions renders over its card. */}
       <h2 className="flex items-center gap-1 text-[19px] leading-6 font-medium text-primary">
         {t("DashboardMarkets.dvp.tradesTitle")}
       </h2>

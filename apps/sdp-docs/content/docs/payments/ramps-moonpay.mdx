@@ -23,5 +23,5 @@ A Sandbox project uses the `MOONPAY_SANDBOX_*` keys, and a Production project th
 
 - Quotes return `deliveryMode: "hosted"`: send the customer to `quote.hostedUrl`.
 - An offramp quote without `fiatCurrency` pays out in `USD`.
-- An offramp quote checks the source wallet's balance first, and refuses a sale the wallet can't fund with `400 INSUFFICIENT_TOKEN_BALANCE`.
+- An offramp quote checks the source wallet's balance first (for a token, what its [associated token account](/docs/payments/concepts#associated-token-accounts) holds), and refuses a sale the wallet can't fund with `400 INSUFFICIENT_TOKEN_BALANCE`.
 - Send SDP's asset rails, such as `usdc.solana`. SDP maps them to MoonPay's currency codes, such as `usdc_sol`.

@@ -44,11 +44,15 @@ const PRIVY_CONNECTED: DisplayedCustodyIntegration = {
   integration: {
     family: "custody",
     provider: "privy",
-    modes: ["managed"],
+    modes: ["managed", "byok"],
     unavailableModes: [],
-    setup: { status: "connected", mode: "managed" },
+    setup: { status: "connected", mode: "byok" },
   },
-  state: { status: "connected", mode: "managed" },
+  state: { status: "connected", mode: "byok" },
+};
+const PRIVY_PROVIDED: DisplayedCustodyIntegration = {
+  integration: { ...PRIVY_CONNECTED.integration, setup: { status: "provided" } },
+  state: { status: "provided" },
 };
 const PARA_NOT_CONFIGURED = notConfigured("para");
 const FIREBLOCKS_NOT_CONFIGURED = notConfigured("fireblocks");
@@ -169,6 +173,24 @@ describe("IntegrationDetailView", () => {
     expect(markup).not.toContain(`href="${PROJECT_PATH}/wallets"`);
   });
 
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    "offers Create wallet on a provided provider beside its connections only to a custody manager (%s)",
+    async (canManageCustody, offered) => {
+      const markup = await render({
+        displayed: PRIVY_PROVIDED,
+        releaseChannel: "experimental",
+        canManageCustody,
+        custodyConnections: "restricted",
+      });
+      expect(markup).toContain("Provided by SDP");
+      expect(markup.includes(`${PROJECT_PATH}/wallets/setup?provider=privy`)).toBe(offered);
+      expect(markup.includes("Create wallet")).toBe(offered);
+    }
+  );
+
   it("tells a viewer who cannot read connections why, without a band action", async () => {
     const markup = await render({
       displayed: PRIVY_CONNECTED,
@@ -181,16 +203,19 @@ describe("IntegrationDetailView", () => {
     expect(markup).not.toContain(`href="${PROJECT_PATH}/wallets"`);
   });
 
-  it("details a self-service provider's credentials without the name or scope fields", async () => {
+  it("shows only the facts that help choose a provider, leaving setup inputs to the setup flow", async () => {
     const markup = await renderWithoutConnections(PRIVY_CONNECTED, true);
     expect(recordLine(markup, "Family")).toBe("Custody");
     expect(recordLine(markup, "Kind")).toBe("API");
     expect(recordLine(markup, "Set up by")).toBe("You, with your Privy app");
-    expect(recordLine(markup, "App ID")).toBe("From your Privy dashboard");
-    expect(recordLine(markup, "App secret")).toBe("Write-only, never shown again");
-    expect(recordLine(markup, "Connection name")).toBeNull();
-    expect(recordLine(markup, "Credential scope")).toBeNull();
     expect(recordLine(markup, "Resources")).toBe("View documentation");
+    // Setup inputs and rows every provider shares are not details.
+    expect(recordLine(markup, "App ID")).toBeNull();
+    expect(recordLine(markup, "App secret")).toBeNull();
+    expect(recordLine(markup, "Transaction signing")).toBeNull();
+    expect(recordLine(markup, "Additional wallets")).toBeNull();
+    // Privy creates more wallets after the first, so the single-wallet limit is not shown.
+    expect(recordLine(markup, "Wallets")).toBeNull();
   });
 
   it("links the Fireblocks guide only where the channel runs its BYOK setup", async () => {

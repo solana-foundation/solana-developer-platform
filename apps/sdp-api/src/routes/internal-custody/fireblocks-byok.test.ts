@@ -33,6 +33,7 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
@@ -176,6 +177,19 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+/**
+ * Approval-gated RAW and program-call rules on every vault: what recurring payments,
+ * batches and Earn sign through. A test about the Transfer judgement includes them so
+ * the other operations do not decide the wallet's observation.
+ */
+const GATED_SIGNING_RULES = ["RAW", "PROGRAM_CALL"].map((transactionType) => ({
+  type: "TRANSFER",
+  transactionType,
+  asset: "*",
+  src: { ids: [["*", "VAULT", "*"]] },
+  action: "2-TIER",
+}));
+
 describe("Fireblocks BYOK lifecycle on experimental", () => {
   it("refuses stable CSR and discovery before provider calls or writes", async () => {
     const fetch = providerResponse();
@@ -308,6 +322,35 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
+  it("reports missing coverage when a gated Transfer rule has no RAW or program-call rule beside it", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/tap/active_policy")
+        return Response.json({
+          policy: {
+            rules: [
+              {
+                type: "TRANSFER",
+                asset: "SOL_TEST",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "2-TIER",
+              },
+            ],
+          },
+        });
+      return Response.json({ addresses: [{ address: ADDRESS }] });
+    });
+    const connected = await connect();
+    await inSandboxScope(() => checkDueProviderPolicies(testEnv));
+    const detail = await request(`/connections/${connected.connectionId}`);
+    // Recurring payments, batches and Earn sign as RAW or program calls, so a
+    // transfer rule alone does not cover the wallet.
+    expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
+      status: "missing",
+      reason: "no_policy",
+    });
+  });
+
   it("detects a gated USDC rule despite an unrelated asset's allow rule", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
@@ -315,6 +358,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         return Response.json({
           policy: {
             rules: [
+              ...GATED_SIGNING_RULES,
               {
                 type: "TRANSFER",
                 asset: "ETH",
@@ -379,6 +423,36 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
+  it("reports missing signing coverage when the token catalogue read fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/tap/active_policy")
+        return Response.json({
+          policy: {
+            rules: [
+              {
+                type: "TRANSFER",
+                asset: "ETH",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "2-TIER",
+              },
+            ],
+          },
+        });
+      if (path === "/v1/supported_assets") return new Response("catalogue down", { status: 500 });
+      return Response.json({ addresses: [{ address: ADDRESS }] });
+    });
+    const connected = await connect();
+    await inSandboxScope(() => checkDueProviderPolicies(testEnv));
+    const detail = await request(`/connections/${connected.connectionId}`);
+    // The Transfer verdict is unknown without the catalogue, but no RAW or
+    // Program Call rule exists, which no catalogue read can revise.
+    expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
+      status: "missing",
+      reason: "no_policy",
+    });
+  });
+
   it("keeps an unreadable USDC rule from reporting missing coverage", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
@@ -386,6 +460,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         return Response.json({
           policy: {
             rules: [
+              ...GATED_SIGNING_RULES,
               {
                 type: "TRANSFER",
                 asset: "USDC_TEST",
@@ -535,7 +610,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
     );
     await inSandboxScope(async () => {
-      const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+      const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
       const managedAdapter = vi.fn();
       const signer = await resolver.getTransactionSignerForWalletRecord(
         ORGANIZATION_ID,
@@ -567,7 +642,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     if (wallet === null) throw new Error("Missing connected wallet");
     await inSandboxScope(async () => {
-      const targets = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), testEnv);
       const handle = await targets.getTransactionHandleForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
@@ -639,7 +714,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       .mockResolvedValueOnce(Response.json({ id: "42" }))
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(Response.json({ addresses: [{ address: OTHER_ADDRESS }] }));
-    const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
+    const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
     const wallet = await inSandboxScope(() =>
       resolver.createConnectionWallet({
         auditContext,
@@ -1145,11 +1220,14 @@ describe("Fireblocks vault discovery and selection", () => {
               [ADDRESS, connected.connectionId]
             );
           } else {
-            await getDb(env).execute(
-              `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key)
-             VALUES (?, ?, 'fb_8', ?)`,
-              [`cwlt_${crypto.randomUUID()}`, connected.connectionId, OTHER_ADDRESS]
-            );
+            await seedByokCustodyWallet(getDb(env), {
+              organizationId: ORGANIZATION_ID,
+              projectId: PROJECT_ID,
+              provider: "fireblocks",
+              custodyConnectionId: connected.connectionId,
+              walletId: "fb_8",
+              publicKey: OTHER_ADDRESS,
+            });
           }
           return Response.json({ addresses: [{ address: OTHER_ADDRESS }] });
         }
@@ -1200,7 +1278,7 @@ describe("Fireblocks vault discovery and selection", () => {
     ).toBe(409);
     expect(
       required(
-        await new CustodyRuntimeTargets(getDb(env), testEnv, new Map()).resolve({
+        await new CustodyRuntimeTargets(getDb(env), testEnv).resolve({
           kind: "wallet",
           organizationId: ORGANIZATION_ID,
           projectId: PROJECT_ID,

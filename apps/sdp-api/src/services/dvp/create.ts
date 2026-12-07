@@ -198,7 +198,7 @@ async function resolveParties(
     partyB: DvpPartyInput;
   }
 ): Promise<[ResolvedParty, ResolvedParty]> {
-  const custodyTargets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+  const custodyTargets = new CustodyRuntimeTargets(getDb(env), env);
   const counterpartyAccounts = createCounterpartyAccountsRepository(
     env,
     createTenantScope({
@@ -385,7 +385,7 @@ export async function createDvpTrade(
     organizationId: input.organizationId,
     projectId: input.projectId,
   });
-  await new CustodyRuntimeTargets(getDb(env), env, new Map()).admitRuntimeExecution({
+  await new CustodyRuntimeTargets(getDb(env), env).admitRuntimeExecution({
     organizationId: input.organizationId,
     projectId: input.projectId,
     custodyWalletId: settlement.custodyWalletId,

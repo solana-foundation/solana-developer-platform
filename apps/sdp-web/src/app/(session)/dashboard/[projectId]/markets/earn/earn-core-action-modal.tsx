@@ -27,17 +27,19 @@ import { Modal } from "@sdp/ui/modal";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { StatusText } from "@sdp/ui/status-text";
+import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { earnCoreClient, isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-core-data";
 import { createIdempotencyKeyStore } from "@/lib/idempotency-key-store";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { useStepFade } from "@/lib/use-step-fade";
 import { useZodForm } from "@/lib/use-zod-form";
-import { useEarnFundingWallets, walletDisplayName } from "./deposit/earn-funding-wallets";
 import { isPositiveDecimal } from "./earn-decimal";
 import {
   EARN_OPERATION_STATUS_TONE,
@@ -48,6 +50,7 @@ import {
   formatTokenValue,
   tokenSymbol,
 } from "./earn-format";
+import { useEarnFundingWallets, walletDisplayName } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME, STRATEGY_DETAILS_MODAL_FRAME } from "./earn-modal";
 import { EarnStrategyDetails } from "./earn-strategy-details";
 import { routesStillOpen } from "./earn-withdrawal-route-refusal";
@@ -327,6 +330,8 @@ function useEarnPreparation(props: ActionProps) {
   return {
     form,
     eligibleWallets,
+    // Read, and the project has none: nothing to choose, so the dialog says where to make one.
+    noWallets: wallets?.length === 0,
     selectedWallet,
     tokenMint,
     prepared,
@@ -1096,25 +1101,29 @@ function EarnFundingSourceFields({
   preparation: ReturnType<typeof useEarnPreparation>;
 }) {
   const t = useTranslations();
-  const { form, eligibleWallets, selectedWallet, tokenMint, busy } = preparation;
+  const { form, eligibleWallets, noWallets, selectedWallet, tokenMint, busy } = preparation;
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor="earn-core-wallet">{t("DashboardEarn.core.wallet")}</Label>
-        <Select
-          id="earn-core-wallet"
-          value={selectedWallet}
-          disabled={busy}
-          onValueChange={(walletId) => form.setField("walletId", walletId)}
-          placeholder={t("DashboardEarn.core.chooseWallet")}
-        >
-          {eligibleWallets.map((wallet) => (
-            <SelectItem key={wallet.id} value={wallet.id}>
-              {walletDisplayName(wallet, t("DashboardMarkets.treasury.unnamedWallet"))}
-            </SelectItem>
-          ))}
-        </Select>
-      </div>
+      {noWallets ? (
+        <EarnNoFundingWallets />
+      ) : (
+        <div className="space-y-2">
+          <Label htmlFor="earn-core-wallet">{t("DashboardEarn.core.wallet")}</Label>
+          <Select
+            id="earn-core-wallet"
+            value={selectedWallet}
+            disabled={busy}
+            onValueChange={(walletId) => form.setField("walletId", walletId)}
+            placeholder={t("DashboardEarn.core.chooseWallet")}
+          >
+            {eligibleWallets.map((wallet) => (
+              <SelectItem key={wallet.id} value={wallet.id}>
+                {walletDisplayName(wallet, t("DashboardMarkets.treasury.unnamedWallet"))}
+              </SelectItem>
+            ))}
+          </Select>
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="earn-core-token">{t("DashboardEarn.core.asset")}</Label>
         <Select
@@ -1131,6 +1140,30 @@ function EarnFundingSourceFields({
         </Select>
       </div>
     </>
+  );
+}
+
+/**
+ * The wallet step of a project with no custody wallet: a deposit has nothing to spend from, so
+ * it says so, and offers Create wallet to a member who may make one where custody runs.
+ */
+function EarnNoFundingWallets() {
+  const t = useTranslations();
+  const href = useProjectHref();
+  const workspace = useOptionalDashboardWorkspace();
+  const canCreateWallet =
+    workspace?.flags.custody === true && workspace.dashboardAccess.capabilities.canManageCustody;
+  return (
+    <Callout title={t("DashboardMarkets.treasury.walletsEmptyTitle")} variant="info">
+      <p>{t("DashboardMarkets.treasury.walletsEmptyDescription")}</p>
+      {canCreateWallet ? (
+        <Button asChild className="mt-3" size="sm" variant="outline">
+          <Link href={href(`${DASHBOARD_SIDE_NAV_HREFS.wallets}/setup`)}>
+            {t("DashboardCustody.createWallet")}
+          </Link>
+        </Button>
+      ) : null}
+    </Callout>
   );
 }
 

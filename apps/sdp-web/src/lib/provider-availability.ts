@@ -143,3 +143,10 @@ export function offersCustodyMode(
       entry.family === "custody" && entry.provider === provider && entry.modes.includes(mode)
   );
 }
+
+/** Custody providers this project may use as Managed. */
+export function managedCustodyProviders(availability: Integrations): CustodyProvider[] {
+  return availability.providers.flatMap((entry) =>
+    entry.family === "custody" && entry.modes.includes("managed") ? [entry.provider] : []
+  );
+}

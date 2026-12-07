@@ -10,7 +10,7 @@ import {
 } from "@sdp/types/earn";
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
-import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import {
@@ -36,7 +36,6 @@ const ORG_OTHER = "org_earn_mv_other";
 const USER = "usr_earn_mv";
 const PROJECT = "prj_earn_mv";
 const WALLET = "cw_earn_mv";
-const CONFIG = "cc_earn_mv";
 const TOKEN_MINT = "TokenMint1111111111111111111111111111111111";
 const SHARE_MINT = "ShareMint1111111111111111111111111111111111";
 // Exposure spans organizations, so this vault must be unique to the suite.
@@ -90,7 +89,6 @@ describe("Unified earn movement ledger (postgres)", () => {
         .run();
     }
     await db.prepare("DELETE FROM custody_wallets WHERE id = ?").bind(WALLET).run();
-    await db.prepare("DELETE FROM custody_configs WHERE id = ?").bind(CONFIG).run();
     await db.prepare("DELETE FROM projects WHERE id = ?").bind(PROJECT).run();
     await db.prepare("DELETE FROM organizations WHERE id IN (?, ?)").bind(ORG, ORG_OTHER).run();
     await db.prepare("DELETE FROM users WHERE id = ?").bind(USER).run();
@@ -122,22 +120,12 @@ describe("Unified earn movement ledger (postgres)", () => {
       members: [],
       ids: { sandbox: "prj_earn_mv_other", production: "prj_earn_mv_other_production" },
     });
-    await insertTestCustodyConfigRow(db, {
-      id: CONFIG,
+    await seedManagedCustodyWallet(db, {
       organizationId: ORG,
       projectId: PROJECT,
       provider: "local",
-      configEncrypted: "encrypted",
-      status: "active",
-    });
-    await insertTestCustodyWalletRow(db, {
       id: WALLET,
-      owner: { kind: "config", custodyConfigId: CONFIG },
-      walletId: "earn-mv-wallet",
       publicKey: WALLET_PUBKEY,
-      label: "Earn movements wallet",
-      purpose: null,
-      status: "active",
     });
 
     ledger = createPostgresEarnMovementsRepository(db);
@@ -1059,22 +1047,12 @@ describe("Unified earn movement ledger (postgres)", () => {
       // 0059's founding constraint: a public vault is not claimable by whoever
       // deposits first. The unified holdings table must not quietly reintroduce a
       // global unique that would refuse the second organization.
-      await insertTestCustodyConfigRow(db, {
-        id: "cc_earn_mv_other",
+      await seedManagedCustodyWallet(db, {
         organizationId: ORG_OTHER,
         projectId: "prj_earn_mv_other",
         provider: "local",
-        configEncrypted: "encrypted",
-        status: "active",
-      });
-      await insertTestCustodyWalletRow(db, {
         id: "cw_earn_mv_other",
-        owner: { kind: "config", custodyConfigId: "cc_earn_mv_other" },
-        walletId: "other-wallet",
         publicKey: "OtherPubkey1111",
-        label: "Other",
-        purpose: null,
-        status: "active",
       });
 
       const mine = await ledger.createSignedVaultDepositIntent(intent());
@@ -1116,7 +1094,6 @@ describe("Unified earn movement ledger (postgres)", () => {
         .bind(ORG_OTHER)
         .run();
       await db.prepare("DELETE FROM custody_wallets WHERE id = 'cw_earn_mv_other'").run();
-      await db.prepare("DELETE FROM custody_configs WHERE id = 'cc_earn_mv_other'").run();
       await db.prepare("DELETE FROM projects WHERE id = 'prj_earn_mv_other'").run();
     });
 

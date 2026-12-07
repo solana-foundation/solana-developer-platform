@@ -9,7 +9,7 @@ import * as heliusDasService from "@/services/helius-das.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcResponder, systemAccountInfoResult } from "@/test/helpers/cluster-rpc";
-import { insertTestCustodyWalletRow, seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -60,9 +60,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-const PRIVY_CONFIG_ID = "cust_cfg_wallet_by_id_privy";
-const PARA_CONFIG_ID = "cust_cfg_wallet_by_id_para";
-
 async function seedAuthAndConfigs(): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
@@ -97,45 +94,25 @@ async function seedAuthAndConfigs(): Promise<void> {
       "active",
     ]
   );
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: PRIVY_CONFIG_ID,
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "privy",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-      {
-        id: PARA_CONFIG_ID,
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "para",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: "cwlt_wallet_by_id_privy_a",
-        owner: { kind: "config", custodyConfigId: PRIVY_CONFIG_ID },
-        walletId: "privy_wallet_a",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-        label: "Privy Wallet A",
-        purpose: "root",
-        status: "active",
-      },
-      {
-        id: "cwlt_wallet_by_id_para_a",
-        owner: { kind: "config", custodyConfigId: PARA_CONFIG_ID },
-        walletId: "para_wallet_a",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet2,
-        label: "Para Wallet A",
-        purpose: "transfer",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    id: "cwlt_wallet_by_id_privy_a",
+    walletId: "privy_wallet_a",
+    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+    label: "Privy Wallet A",
+    purpose: "root",
+  });
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "para",
+    id: "cwlt_wallet_by_id_para_a",
+    walletId: "para_wallet_a",
+    publicKey: TEST_SOLANA_ADDRESSES.wallet2,
+    label: "Para Wallet A",
+    purpose: "transfer",
   });
 }
 
@@ -174,14 +151,15 @@ describe("Custody wallet by ID route", () => {
     // so returning it would fail the "only the selected wallet's" assertion.
     const siblingId = "cwlt_wallet_by_id_connection_2";
     const siblingWalletId = "privy_wallet_by_id_connection_2";
-    await insertTestCustodyWalletRow(getDb(env), {
+    await seedByokCustodyWallet(getDb(env), {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      provider: "privy",
+      custodyConnectionId: connection.connectionId,
       id: siblingId,
-      owner: { kind: "connection", custodyConnectionId: connection.connectionId },
       walletId: siblingWalletId,
       publicKey: TEST_SOLANA_ADDRESSES.wallet1,
       label: "Connection wallet 2",
-      purpose: null,
-      status: "active",
     });
     const observed = (credentialId: string, status: "missing" | "present") => ({
       credentialId,
@@ -322,14 +300,14 @@ describe("Custody wallet by ID route", () => {
 
   it("returns 409 when the record-ID alias collides with a canonical wallet ID", async () => {
     const connection = await seedConnectionWallet();
-    await insertTestCustodyWalletRow(getDb(env), {
+    await seedByokCustodyWallet(getDb(env), {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      provider: "privy",
+      custodyConnectionId: connection.connectionId,
       id: connection.walletId,
-      owner: { kind: "connection", custodyConnectionId: connection.connectionId },
       walletId: "privy_alias_collision_other",
       publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-      label: null,
-      purpose: null,
-      status: "active",
     });
 
     const detail = await app.request(
@@ -547,7 +525,6 @@ const WALLET_NOT_FOUND = {
 function paraWalletMetadata() {
   return {
     id: "cwlt_wallet_by_id_para_a",
-    custodyConfigId: PARA_CONFIG_ID,
     provider: "para",
     isRuntimeExecutionAllowed: true,
     walletId: "para_wallet_a",

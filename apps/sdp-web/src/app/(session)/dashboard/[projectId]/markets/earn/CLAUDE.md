@@ -2,14 +2,17 @@
 
 Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
-them and `earnTabHref` links to one; no other route serves a tab. Strategies,
-Cash and Movements are views of one holdings workspace
-(`TreasurySolutionsWorkspace`), kept mounted across them so an open dialog and
-its reads survive a switch. Customers is Embedded Yield and Integration is the
-guide. The server renders the requested tab, so a page opened on Customers
-or Integration never mounts the holdings workspace or starts its RPC-backed
-reads. A link to a sibling tab is a `DashboardTabLink`, which switches in place
-like the header strip. Every tab shares the core Earn API. New money uses
+them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
+naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
+Movements are views of one holdings workspace (`TreasuryWorkspace`),
+kept mounted across them so an open dialog and its reads survive a switch.
+Customers is Embedded Yield and Integration is the guide. No Earn tab lists
+custody wallets; the Strategies summary carries their stablecoin total, and the
+deposit dialog tells a project with none, offering Create wallet to a custody
+manager. The server renders the requested tab, so a page opened on Customers or
+Integration never mounts the holdings workspace or starts its RPC-backed reads.
+A link to a sibling tab is a `DashboardTabLink`, which switches in place like
+the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
@@ -54,13 +57,16 @@ The default activity view polls active work and the newest 50 history entries.
 Older pages load on demand and keep their snapshot while expanded; Refresh
 returns to the newest page. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
-either feed or detail must refresh holdings on Strategies, Cash and Movements
-alike: the holdings workspace watches the feed
-(`useEarnOperationStatusChanges`) whichever of the three is open.
+either feed or detail must refresh holdings on Strategies and Movements alike:
+the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
+whichever of the two is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
-the loaded row whose operation id or `earn.movement` reference matches, and
-names nothing when the row is not loaded. Once shown, the row drops
+the loaded row whose operation id or `earn.movement` reference matches. No read
+finds an operation by its ledger row, so the list pages back through older
+history, one page at a time and at most 20, until that row loads, and names
+nothing when it never does. It pages for a link once: after the row has shown,
+a refresh stays on the newest page. Once shown, the row drops
 `transaction` from the URL and stays marked for that visit, so switching back
 to Movements later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report

@@ -2663,26 +2663,11 @@ async function claimVaultPosition(
        FROM projects project
        INNER JOIN custody_wallets wallet
          ON wallet.id = ?
-       LEFT JOIN custody_configs config
-         ON config.id = wallet.custody_config_id
-       LEFT JOIN custody_connections connection
-         ON connection.id = wallet.custody_connection_id
        WHERE project.id = ?
          AND project.organization_id = ?
          AND project.environment = ?
-         AND (
-           (
-             wallet.custody_config_id IS NOT NULL
-             AND config.organization_id = project.organization_id
-             AND config.project_id = project.id
-           )
-           OR
-           (
-             wallet.custody_connection_id IS NOT NULL
-             AND connection.organization_id = project.organization_id
-             AND connection.project_id = project.id
-           )
-         )
+         AND wallet.organization_id = project.organization_id
+         AND wallet.project_id = project.id
        ON CONFLICT (organization_id, environment, provider, vault_address, custody_wallet_id)
          WHERE kind = 'vault_direct'
        DO UPDATE SET

@@ -76,11 +76,10 @@ function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPosition, 
 
 /**
  * Calls `onChange` whenever an operation in the shared feed changes status, so holdings and cash
- * refresh on Strategies, Cash and Movements alike, whether or not the activity list is on
- * screen. It reads the feed the list reads (one shared query, no timer of its own). The first
- * read of an operation is only recorded, except an operation the feed reported active that has
- * already finished: that is a completion this page has not seen. Historical completions never
- * call it.
+ * refresh on Strategies and Movements alike, whether or not the activity list is on screen. It
+ * reads the feed the list reads (one shared query, no timer of its own). The first read of an
+ * operation is only recorded, except an operation the feed reported active that has already
+ * finished: that is a completion this page has not seen. Historical completions never call it.
  *
  * @param onChange - Receives the operation as the feed now has it.
  */
@@ -97,6 +96,9 @@ export function useEarnOperationStatusChanges(onChange: (operation: Operation) =
         previous === undefined
           ? active.has(operation.id) && isEarnOperationTerminal(operation)
           : previous !== operation.status;
+      // `onChange` belongs to the component calling this hook, which refreshes its caches once
+      // a status change commits: no child state moves to a parent.
+      // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
       if (changed) onChange(operation);
     }
   }, [activeIds, onChange, operations]);
@@ -119,6 +121,12 @@ export function useRecoverableWithdrawal<Position extends Pick<EarnVaultPosition
   );
 }
 
+/**
+ * The older pages a "View in Earn" link reads to find its movement, 1,000 rows of history: no
+ * read finds an operation by its ledger row, so the list pages back until the row loads.
+ */
+const LINKED_MOVEMENT_PAGE_LIMIT = 20;
+
 /** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
 function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
   return (
@@ -132,7 +140,8 @@ function isLinkedMovement(operation: Operation, movementId: string | null): bool
  * Earn's movements: pending work survives the action dialog and reloads through the shared
  * operation feed. The parent watches completions (`useEarnOperationStatusChanges`), so this list
  * only draws them. A "View in Earn" link's movement scrolls into view once its row is loaded,
- * and the URL then lets the link go: this list keeps the row marked, a later visit opens unmarked.
+ * paging back through older history until it is, and the URL then lets the link go: this list
+ * keeps the row marked, a later visit opens unmarked.
  */
 export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
   onUpdated,
@@ -152,6 +161,34 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   // The mark outlives the param, which its row drops once shown, and follows a newer link.
   const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
   if (linkedParam !== null && linkedParam !== linkedMovementId) setLinkedMovementId(linkedParam);
+  const linkedLoaded =
+    linkedMovementId === null ||
+    (operations?.some((operation) => isLinkedMovement(operation, linkedMovementId)) ?? false);
+  // One page at a time, until the row loads, the history ends, a page fails or the limit is
+  // spent. The ref counts this link's pages, holds a second call while one is in flight, and
+  // remembers that the row has shown: a refresh back to the newest page then stays there.
+  const linkPaging = useRef<{
+    movementId: string | null;
+    pages: number;
+    inFlight: boolean;
+    shown: boolean;
+  }>({ movementId: null, pages: 0, inFlight: false, shown: false });
+  useEffect(() => {
+    const paging = linkPaging.current;
+    if (paging.movementId !== linkedMovementId) {
+      paging.movementId = linkedMovementId;
+      paging.pages = 0;
+      paging.shown = false;
+    }
+    if (linkedLoaded) paging.shown = true;
+    if (paging.shown || operations === undefined || error || !hasMore || isLoadingMore) return;
+    if (paging.inFlight || paging.pages >= LINKED_MOVEMENT_PAGE_LIMIT) return;
+    paging.pages += 1;
+    paging.inFlight = true;
+    void loadMore().finally(() => {
+      paging.inFlight = false;
+    });
+  }, [error, hasMore, isLoadingMore, linkedLoaded, linkedMovementId, loadMore, operations]);
   if (operations === undefined && !error) return <EarnMovementsSkeleton />;
   if (operations?.length === 0 && !error) {
     return (
