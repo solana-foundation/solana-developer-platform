@@ -406,6 +406,48 @@ describe("retireOrganizationSecrets", () => {
     await expect(creating).rejects.toThrow("Fireblocks proposal wallet is unavailable");
   });
 
+  it("refuses a sign-only request from a revision without the repository guard", async () => {
+    await seedSecrets();
+    const existing = await pendingSigningProposal();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked = () => {};
+    const acquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const retirement = db()
+      .transaction(async (tx) => {
+        await tx.execute("SELECT id FROM custody_connections WHERE id = 'conn_fb' FOR UPDATE");
+        await tx.execute(
+          "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'conn_fb'"
+        );
+        locked();
+        await held;
+      })
+      .catch((error: unknown) => {
+        locked();
+        throw error;
+      });
+    await acquired;
+
+    // The previous revision's insert names the Connection without locking or
+    // checking it.
+    const creating = db().execute(
+      `INSERT INTO custody_proposals
+       SELECT (jsonb_populate_record(NULL::custody_proposals,
+         to_jsonb(p) || '{"id": "fbp_previous_revision", "request_id": "req_previous"}'::jsonb)).*
+       FROM custody_proposals p WHERE p.id = ?`,
+      [existing]
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await retirement;
+
+    await expect(creating).rejects.toThrow("deactivated custody connection");
+  });
+
   it("waits on an unfinished Earn operation bound to a provider proposal", async () => {
     await seedSecrets();
     await db().execute(
