@@ -21,6 +21,7 @@ import {
   type TransactionPartialSigner,
 } from "@solana/signers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import type { Env } from "@/types/env";
 import { RingsAdapterError } from "./adapter-error";
 import { submitRingsOuterTransaction } from "./rpc-adapter";
@@ -35,7 +36,7 @@ const env = {} as Env;
 
 // Only the resolution path uses these; a test that passes `signer` does not.
 const findActiveWalletByPublicKey = vi.hoisted(() => vi.fn());
-const createOrgSignerForCustodyWallet = vi.hoisted(() => vi.fn());
+const custodySigner = vi.hoisted(() => vi.fn());
 
 vi.mock("@/db/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/db/client")>()),
@@ -46,7 +47,8 @@ vi.mock("@/services/stores/custody-config.store", () => ({
     findActiveWalletByPublicKey = findActiveWalletByPublicKey;
   },
 }));
-vi.mock("@/services/solana/signer", () => ({ createOrgSignerForCustodyWallet }));
+
+spyOnCustodySigner().mockImplementation(custodySigner);
 
 function unsignedTxBase64(): string {
   const message = pipe(
@@ -147,9 +149,7 @@ describe("signRingsOuterTransaction", () => {
         publicKey: FEE_PAYER,
         provider: "turnkey",
       });
-      createOrgSignerForCustodyWallet.mockResolvedValue(
-        partialSigner(async () => [{ [FEE_PAYER]: signature }])
-      );
+      custodySigner.mockResolvedValue(partialSigner(async () => [{ [FEE_PAYER]: signature }]));
 
       const signed = await signRingsOuterTransaction(signInput());
 
@@ -159,11 +159,8 @@ describe("signRingsOuterTransaction", () => {
         custodyWalletId: null,
         ringsWalletId: null,
       });
-      expect(createOrgSignerForCustodyWallet).toHaveBeenCalledWith(
-        env,
-        "org_1",
-        "prj_1",
-        "cw_owner",
+      expect(custodySigner).toHaveBeenCalledWith(
+        { organizationId: "org_1", projectId: "prj_1", custodyWalletId: "cw_owner" },
         "helius_rings.operation_start"
       );
       expect(getTransactionDecoder().decode(base64.encode(signed)).signatures[FEE_PAYER]).toEqual(
@@ -181,7 +178,7 @@ describe("signRingsOuterTransaction", () => {
       expect(error).toBeInstanceOf(RingsAdapterError);
       expect(error).toMatchObject({ failureCode: "signer_failed", retryable: false });
       expect((error as Error).message).toContain(OTHER_KEY);
-      expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+      expect(custodySigner).not.toHaveBeenCalled();
     });
 
     // The custody row and its provider have diverged.
@@ -191,7 +188,7 @@ describe("signRingsOuterTransaction", () => {
         publicKey: FEE_PAYER,
         provider: "turnkey",
       });
-      createOrgSignerForCustodyWallet.mockResolvedValue(
+      custodySigner.mockResolvedValue(
         partialSigner(
           async () => [{ [OTHER_KEY]: new Uint8Array(64) as SignatureBytes }],
           OTHER_KEY
@@ -229,7 +226,7 @@ describe("signRingsOuterTransaction", () => {
         // this must not read as an outage. Non-retryable, because no retry
         // changes how a provider signs.
         expect(error).toMatchObject({ failureCode: "provider_unsupported", retryable: false });
-        expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+        expect(custodySigner).not.toHaveBeenCalled();
 
         // The message is the remedy: an operator has to move the wallet, so it
         // names the provider refused and the ones that would work.
@@ -253,9 +250,7 @@ describe("signRingsOuterTransaction", () => {
           publicKey: FEE_PAYER,
           provider,
         });
-        createOrgSignerForCustodyWallet.mockResolvedValue(
-          partialSigner(async () => [{ [FEE_PAYER]: signature }])
-        );
+        custodySigner.mockResolvedValue(partialSigner(async () => [{ [FEE_PAYER]: signature }]));
 
         const signed = await signRingsOuterTransaction(signInput());
 
@@ -271,7 +266,7 @@ describe("signRingsOuterTransaction", () => {
         publicKey: FEE_PAYER,
         provider: "turnkey",
       });
-      createOrgSignerForCustodyWallet.mockRejectedValue(
+      custodySigner.mockRejectedValue(
         new SigningError("provider not set up", "PROVIDER_NOT_CONFIGURED")
       );
 
@@ -366,15 +361,12 @@ describe("signRingsMessage", () => {
       publicKey: FEE_PAYER,
       provider: "turnkey",
     });
-    createOrgSignerForCustodyWallet.mockResolvedValue(messageSigner());
+    custodySigner.mockResolvedValue(messageSigner());
 
     await signRingsMessage(messageInput({ messageBase64: message() }));
 
-    expect(createOrgSignerForCustodyWallet).toHaveBeenCalledWith(
-      env,
-      "org_1",
-      "prj_1",
-      "cw_owner",
+    expect(custodySigner).toHaveBeenCalledWith(
+      { organizationId: "org_1", projectId: "prj_1", custodyWalletId: "cw_owner" },
       movement
     );
   });

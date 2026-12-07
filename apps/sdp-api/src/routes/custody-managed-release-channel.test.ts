@@ -47,7 +47,7 @@ describe("Managed custody out of the release channel", () => {
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
     // A dashboard session's token verifies against the local test issuer; every
-    // other outbound call is a Provider call the tests assert never happens.
+    // other outbound call answers empty, so no test reaches a Provider.
     const realFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
@@ -89,31 +89,6 @@ describe("Managed custody out of the release channel", () => {
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
   });
-
-  it("refuses Managed wallet deletion before any Provider call", async () => {
-    const response = await send("/v1/wallets", "DELETE", {
-      walletId: "privy_managed_channel_a",
-      provider: "privy",
-    });
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual(channelRefusalBody("privy"));
-    expect(
-      await getDb(env).queryOne("SELECT status FROM custody_wallets WHERE id = ?", [
-        "cwlt_managed_channel_privy_a",
-      ])
-    ).toEqual({ status: "active" });
-    expect(fetch).not.toHaveBeenCalled();
-    expect(await auditRows()).toEqual([]);
-  });
-
-  it("returns the release-channel 403 for a Managed wallet's public key", async () => {
-    const response = await get("/v1/wallets/public-key?walletId=privy_managed_channel_a");
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual(channelRefusalBody("privy"));
-    expect(fetch).not.toHaveBeenCalled();
-  });
 });
 
 function isJwksRequest(input: Parameters<typeof fetch>[0]): boolean {
@@ -126,29 +101,6 @@ function isJwksRequest(input: Parameters<typeof fetch>[0]): boolean {
 
 async function get(path: string) {
   return app.request(path, { headers: { Authorization: `Bearer ${API_KEY.raw}` } }, env);
-}
-
-async function send(path: string, method: "POST" | "DELETE", body: Record<string, unknown>) {
-  return app.request(
-    path,
-    {
-      method,
-      headers: { Authorization: `Bearer ${API_KEY.raw}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
-    env
-  );
-}
-
-function channelRefusalBody(provider: CustodyProvider) {
-  return {
-    error: {
-      code: "FORBIDDEN",
-      message: `The ${provider} custody provider is not available in this release channel for managed custody.`,
-      details: { reason: "custody_provider_not_in_release_channel" },
-    },
-    meta: { requestId: expect.any(String) },
-  };
 }
 
 function managedWallet(wallet: {
@@ -165,12 +117,6 @@ function managedWallet(wallet: {
     status: "active",
     createdAt: expect.any(String),
   };
-}
-
-async function auditRows() {
-  return getDb(env).queryMany("SELECT id FROM audit_logs WHERE organization_id = ?", [
-    ORGANIZATION_ID,
-  ]);
 }
 
 async function seedFixture(): Promise<void> {

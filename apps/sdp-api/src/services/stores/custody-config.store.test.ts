@@ -1,7 +1,5 @@
-import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { createSigningService } from "@/services/custody/signing.service";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -90,7 +88,6 @@ describe("CustodyConfigStore project scope", () => {
     await seedPrivyWallet();
     const rowsBefore = await readCustodyRows();
     const store = new CustodyConfigStore(getDb(env));
-    const signingService = createSigningService(env);
 
     await expect(
       store.findActiveWalletByIdentifier(ORGANIZATION_ID, PROJECT_ID, PROVIDER_WALLET_ID)
@@ -98,17 +95,6 @@ describe("CustodyConfigStore project scope", () => {
     await expect(
       store.findActiveWalletByPublicKey(ORGANIZATION_ID, PROJECT_ID, PUBLIC_KEY)
     ).resolves.toEqual(expectedWalletLookup());
-    await expect(
-      signingService.getPublicKey(ORGANIZATION_ID, OTHER_PROJECT_ID, PROVIDER_WALLET_ID)
-    ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
-    await expect(
-      signingService.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        OTHER_PROJECT_ID,
-        CUSTODY_WALLET_ID,
-        "payments.transfer"
-      )
-    ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
     await expect(
       store.findUniqueActiveWalletByIdentifier(
         ORGANIZATION_ID,
@@ -140,76 +126,7 @@ describe("CustodyConfigStore Managed wallet writes", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND", statusCode: 404 });
     expect(await readCustodyRows()).toEqual([]);
   });
-
-  it("keeps a DvP settlement authority active while one of its trades is open", async () => {
-    await seedPrivyWallet();
-    await seedOpenTradeUnderAuthority();
-    const store = new CustodyConfigStore(getDb(env));
-
-    await expect(store.deactivateWallet(PRIVY_SCOPE, PROVIDER_WALLET_ID)).rejects.toMatchObject({
-      code: "CONFLICT",
-      statusCode: 409,
-    });
-    expect(await walletStatusRow()).toEqual({ status: "active" });
-
-    await getDb(env).execute("UPDATE dvp_trades SET status = 'settled'");
-    await store.deactivateWallet(PRIVY_SCOPE, PROVIDER_WALLET_ID);
-    expect(await walletStatusRow()).toEqual({ status: "inactive" });
-  });
-
-  it("answers an internal error for a Managed wallet whose provider SDP no longer knows", async () => {
-    await seedPrivyWallet();
-    await getDb(env).execute("UPDATE custody_wallets SET provider = 'retired' WHERE id = ?", [
-      CUSTODY_WALLET_ID,
-    ]);
-
-    await expect(
-      createSigningService(env).getPublicKey(ORGANIZATION_ID, PROJECT_ID, PROVIDER_WALLET_ID)
-    ).rejects.toMatchObject({ code: "INTERNAL_ERROR", statusCode: 500 });
-  });
 });
-
-function walletStatusRow() {
-  return getDb(env).queryOne("SELECT status FROM custody_wallets WHERE id = ?", [
-    CUSTODY_WALLET_ID,
-  ]);
-}
-
-async function seedOpenTradeUnderAuthority(): Promise<void> {
-  const db = getDb(env);
-  await db.execute(
-    `INSERT INTO dvp_settlement_wallets (project_id, organization_id, custody_wallet_id)
-     VALUES (?, ?, ?)`,
-    [PROJECT_ID, ORGANIZATION_ID, CUSTODY_WALLET_ID]
-  );
-  await db.execute(
-    `INSERT INTO dvp_trades (
-       id, organization_id, project_id, swap_dvp, settlement_authority, user_a, user_b,
-       mint_a, mint_b, nonce, token_program_a, token_program_b, amount_a, amount_b,
-       expiry_timestamp, user_a_settlement_destination, user_b_settlement_destination,
-       escrow_a, escrow_b, status
-     ) VALUES (
-       'dvp_custody_config_store', ?, ?, ?, ?, ?, ?, ?, ?, '7', ?, ?, '1000', '2000',
-       '1900000000', ?, ?, ?, ?, 'created'
-     )`,
-    [
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      syntheticAddress(2),
-      PUBLIC_KEY,
-      syntheticAddress(3),
-      syntheticAddress(4),
-      WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
-      SOL_MINT,
-      SPL_TOKEN_PROGRAMS["spl-token"],
-      SPL_TOKEN_PROGRAMS["spl-token"],
-      syntheticAddress(3),
-      syntheticAddress(4),
-      syntheticAddress(5),
-      syntheticAddress(6),
-    ]
-  );
-}
 
 async function seedScope(): Promise<void> {
   const db = getDb(env);

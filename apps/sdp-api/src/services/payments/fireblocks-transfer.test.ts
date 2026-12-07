@@ -18,7 +18,7 @@ import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { requestPendingProposalRecovery } from "@/db/repositories/proposal-recovery.repository";
 import { createSystemPaymentsRepository } from "@/db/repositories/repository-factory";
 import { verifyClerkJwt } from "@/lib/clerk-token";
-import { AppError } from "@/lib/errors";
+import { AppError, serviceUnavailable } from "@/lib/errors";
 import type { MoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
@@ -28,7 +28,6 @@ import * as moneyPathEvents from "@/runtime/money-path-events";
 import { ApiKeyService } from "@/services/api-key.service";
 import { AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { reconcilePendingProposals } from "@/services/jobs/reconcile-pending-proposals";
@@ -37,6 +36,7 @@ import { applyProposalEvent } from "@/services/payments/custody-proposal-ledger"
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
@@ -423,11 +423,7 @@ describe("native Fireblocks BYOK payment routes", () => {
           );
           expect(await recoverPendingProposal(id)).toMatchObject({ status: "processing" });
         }
-        const proposal = await db.queryOne<{ provider_phase: string }>(
-          "SELECT provider_phase FROM custody_proposals WHERE payment_transfer_id = ?",
-          [id]
-        );
-        expect(proposal?.provider_phase).toBe("unsent");
+        expect(await proposalPhase(id)).toBe("unsent");
         expect(
           mock.mock.calls.filter(([url]) => String(url).includes("/transactions/external_tx_id/"))
         ).toHaveLength(0);
@@ -438,11 +434,7 @@ describe("native Fireblocks BYOK payment routes", () => {
         expect(response.status, await response.clone().text()).toBe(200);
         expect((await response.json()).data.transfer).toMatchObject({ status: "processing" });
       }
-      const proposal = await db.queryOne<{ provider_phase: string }>(
-        "SELECT provider_phase FROM custody_proposals WHERE payment_transfer_id = ?",
-        [id]
-      );
-      expect(proposal?.provider_phase).toBe("pending");
+      expect(await proposalPhase(id)).toBe("pending");
       expect(
         mock.mock.calls.filter(
           ([url, init]) => String(url).endsWith("/v1/transactions") && init?.method === "POST"
@@ -605,8 +597,7 @@ describe("native Fireblocks BYOK payment routes", () => {
       [ORGANIZATION_ID]
     );
     await getDb(env).execute(
-      `UPDATE payment_transfers SET provider_data = jsonb_set(provider_data, '{fireblocksTransfer}',
-       (provider_data->'fireblocksTransfer') || ?::jsonb) WHERE id = ?`,
+      "UPDATE custody_proposals SET binding = binding || ?::jsonb WHERE payment_transfer_id = ?",
       [JSON.stringify(patch), transfer.id]
     );
     mock.mockClear();
@@ -1038,7 +1029,7 @@ describe("native Fireblocks BYOK payment routes", () => {
       }),
     ]);
   });
-  it("rolls proposal creation and the submission claim back together before any provider call", async () => {
+  it("rolls the submission claim back before any provider call", async () => {
     const mock = await ready();
     const original = AuditService.prototype.logWithin;
     let rolledBackClaim = false;
@@ -1049,11 +1040,15 @@ describe("native Fireblocks BYOK payment routes", () => {
     ) {
       return original.call(this, c, async (tx) => {
         const outcome = await work(tx);
-        const proposal = await tx.queryOne<{ provider_phase: string }>(
-          "SELECT provider_phase FROM custody_proposals WHERE organization_id = ?",
-          [ORGANIZATION_ID]
-        );
-        if (proposal?.provider_phase === "submitting") {
+        const proposal = z
+          .object({ provider_phase: z.enum(CUSTODY_PROPOSAL_PROVIDER_PHASES) })
+          .parse(
+            await tx.queryOne(
+              "SELECT provider_phase FROM custody_proposals WHERE organization_id = ?",
+              [ORGANIZATION_ID]
+            )
+          );
+        if (proposal.provider_phase === "submitting") {
           rolledBackClaim = true;
           throw new Error("submission transaction failed");
         }
@@ -1062,14 +1057,99 @@ describe("native Fireblocks BYOK payment routes", () => {
     });
     expect((await send()).status).toBe(500);
     expect(rolledBackClaim).toBe(true);
-    const row = await getDb(env).queryOne<{ status: string }>(
-      "SELECT status FROM payment_transfers WHERE organization_id = ?",
-      [ORGANIZATION_ID]
-    );
-    // Only the durable payment remains for observation-only orphan recovery.
-    expect(row).toMatchObject({ status: "processing" });
-    expect(await getDb(env).queryMany("SELECT id FROM custody_proposals")).toEqual([]);
+    const row = z
+      .object({ id: z.string(), status: z.enum(PAYMENT_TRANSFER_STATUSES) })
+      .parse(
+        await getDb(env).queryOne(
+          "SELECT id, status FROM payment_transfers WHERE organization_id = ?",
+          [ORGANIZATION_ID]
+        )
+      );
+    // The payment and its unsent proposal remain for observation-only orphan recovery.
+    expect(row.status).toBe("processing");
+    expect(await proposalPhase(row.id)).toBe("unsent");
     expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  });
+  it("fails the payment and its proposal when audit admission fails, leaving recovery nothing to claim", async () => {
+    const mock = await ready();
+    vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockRejectedValueOnce(
+      new Error("audit ledger unavailable")
+    );
+    expect((await send()).status).toBe(500);
+    const db = getDb(env);
+    const row = z
+      .object({
+        id: z.string(),
+        status: z.enum(PAYMENT_TRANSFER_STATUSES),
+        error: z.string().nullable(),
+        code: z.string().nullable(),
+      })
+      .parse(
+        await db.queryOne(
+          `SELECT id, status, error, provider_data->'executionFailure'->>'code' AS code
+             FROM payment_transfers WHERE organization_id = ?`,
+          [ORGANIZATION_ID]
+        )
+      );
+    expect(row).toMatchObject({
+      status: "failed",
+      error: "Audit ledger admission failed before execution",
+      code: "INTERNAL_ERROR",
+    });
+    expect(await proposalPhase(row.id)).toBe("not_sent");
+    // Past the creation grace and due now: an unsent proposal would be claimed here.
+    const longAgo = "2000-01-01T00:00:00.000Z";
+    await db.execute("UPDATE payment_transfers SET created_at = ?, updated_at = ? WHERE id = ?", [
+      longAgo,
+      longAgo,
+      row.id,
+    ]);
+    await db.execute(
+      "UPDATE custody_proposals SET next_check_at = ? WHERE payment_transfer_id = ?",
+      [longAgo, row.id]
+    );
+    const claimed = await runWithSystemDatabaseIdentity("cron:reconcile-custody-proposals", () =>
+      systemProposalLedger(testEnv).proposals.claimDue({
+        environment: "sandbox",
+        now: new Date().toISOString(),
+        limit: 10,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+      })
+    );
+    expect(claimed).toEqual([]);
+    expect(
+      mock.mock.calls.filter(([url]) => String(url).includes("/v1/transactions"))
+    ).toHaveLength(0);
+  });
+  it("keeps the admission error and leaves the proposal unsent when the refusal cannot be audited either", async () => {
+    await ready();
+    const refusal = vi.spyOn(AuditService.prototype, "logWithin");
+    vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockImplementationOnce(async () => {
+      refusal.mockRejectedValueOnce(new Error("audit append failed"));
+      throw serviceUnavailable("Audit ledger unavailable");
+    });
+    const log = vi.spyOn(moneyPathEvents, "logEvent");
+    const response = await send();
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+    const row = z
+      .object({ id: z.string(), status: z.enum(PAYMENT_TRANSFER_STATUSES), error: z.null() })
+      .parse(
+        await getDb(env).queryOne(
+          "SELECT id, status, error FROM payment_transfers WHERE organization_id = ?",
+          [ORGANIZATION_ID]
+        )
+      );
+    expect(row.status).toBe("processing");
+    expect(await proposalPhase(row.id)).toBe("unsent");
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      expect.objectContaining({
+        event: "sdp_api_unaudited_transfer_refusal_failed",
+        transfer_id: row.id,
+      })
+    );
   });
   it("rolls the settle back when the audit append fails, and a retry records exactly one outcome", async () => {
     await ready();
@@ -1311,16 +1391,32 @@ describe("native Fireblocks BYOK payment routes", () => {
   it("does not expire an intent acknowledged while the absence lookup is in flight", async () => {
     const mock = await ready();
     lostResponse = true;
+    readMissing = true;
     const id = (await (await send()).json()).data.transfer.id;
+    expect(await refresh(id)).toMatchObject({ status: "processing" });
+    expect(await proposalPhase(id)).toBe("absent");
     await getDb(env).execute(
       "UPDATE custody_proposals SET first_missing_at = ? WHERE payment_transfer_id = ?",
       [new Date(Date.now() - 86_400_001).toISOString(), id]
     );
     mock.mockImplementationOnce(async () => {
-      await getDb(env).execute(
-        "UPDATE payment_transfers SET provider_reference = 'fb-proposal' WHERE id = ?",
-        [id]
-      );
+      await runWithSystemDatabaseIdentity("cron:reconcile-custody-proposals", async () => {
+        const ledger = systemProposalLedger(testEnv);
+        const identity = { transferId: id, organizationId: ORGANIZATION_ID, projectId: PROJECT_ID };
+        const acknowledged = await applyProposalObservation(
+          ledger,
+          required(await ledger.repo.getTransferById(identity)),
+          {
+            phase: "pending",
+            providerId: "fb-proposal",
+            providerStatus: "PENDING_AUTHORIZATION",
+            providerSubStatus: null,
+          },
+          Date.now(),
+          required(await ledger.proposals.getForTransfer(identity))
+        );
+        expect(acknowledged.written).toBe(true);
+      });
       return Response.json({}, { status: 404 });
     });
     expect(await refresh(id)).toMatchObject({ status: "processing" });
@@ -1329,6 +1425,7 @@ describe("native Fireblocks BYOK payment routes", () => {
       [id]
     );
     expect(row).toEqual({ provider_reference: "fb-proposal", error: null });
+    expect(await proposalPhase(id)).toBe("pending");
   });
   it("joins concurrent sends under one intent and throttles concurrent status reads", async () => {
     const mock = await ready();
@@ -1482,9 +1579,8 @@ describe("native Fireblocks BYOK payment routes", () => {
           break;
         case "changed connection intent":
           await db.execute(
-            `UPDATE payment_transfers SET provider_data = jsonb_set(provider_data,
-             '{fireblocksTransfer,connectionId}', '"another-connection"'::jsonb)
-             WHERE organization_id = ?`,
+            `UPDATE custody_proposals SET binding = jsonb_set(binding,
+             '{connectionId}', '"another-connection"'::jsonb) WHERE organization_id = ?`,
             [ORGANIZATION_ID]
           );
           break;
@@ -2027,10 +2123,7 @@ describe("native Fireblocks pending proposal recovery (PRO-2435 D4)", () => {
     const transfer = (await response.json()).data.transfer;
     await getDb(env).execute("UPDATE api_keys SET status = 'revoked' WHERE id = ?", [apiKeyId]);
     await useTransferApiKey("key_fireblocks_pending_viewer", ["transfers.read"]);
-    const recoveryFactory = vi.spyOn(
-      CustodyRuntimeTargets.prototype,
-      "getTransferProposalRecoveryForWalletRecord"
-    );
+    const recoveryFactory = spyOnCustodyProposalRecovery();
     mock.mockClear();
     expect(await refresh(transfer.id)).toMatchObject({ id: transfer.id, status: "processing" });
     expect(recoveryFactory).not.toHaveBeenCalled();

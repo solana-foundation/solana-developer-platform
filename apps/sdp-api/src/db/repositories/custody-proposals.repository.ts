@@ -6,7 +6,6 @@ import type {
   CustodyProposalState,
 } from "@sdp/types/custody-proposals";
 import type { MoneyPrincipal } from "@/lib/money-principal";
-import type { PaymentTransferRow } from "./payments.repository";
 
 /** A provider proposal bound permanently to one payment and custody account. */
 export interface CustodyProposalRow {
@@ -56,15 +55,16 @@ export interface CustodyProposalTransition {
 
 /** Proposal lifecycle storage; providers never run within these operations. */
 export interface CustodyProposalsRepository {
-  /** First write wins; tenant, payment, wallet, provider and binding never change. */
-  ensureForTransfer(input: {
-    transfer: PaymentTransferRow;
-    provider: CustodyProvider;
-    binding: Record<string, unknown>;
-    state: CustodyProposalState;
-    now: string;
-  }): Promise<CustodyProposalRow>;
   getForTransfer(input: CustodyProposalIdentity): Promise<CustodyProposalRow | null>;
+  /** A wallet's proposals for one provider, newest first. */
+  listForWallet(input: {
+    organizationId: string;
+    projectId: string;
+    custodyWalletId: string;
+    provider: CustodyProvider;
+    limit: number;
+    offset: number;
+  }): Promise<CustodyProposalRow[]>;
   /** Use the caller's payment/audit transaction; stale or illegal events return null. */
   transition(
     input: CustodyProposalIdentity & {
@@ -84,10 +84,4 @@ export interface CustodyProposalsRepository {
   listUnalerted(
     input: CustodyProposalRecoveryScope & { environment: SdpEnvironment; limit: number }
   ): Promise<CustodyProposalRow[]>;
-  /** System only; also discovers payments written by older live revisions. */
-  adoptLegacyTransfers(input: {
-    environment: SdpEnvironment;
-    now: string;
-    limit: number;
-  }): Promise<number>;
 }

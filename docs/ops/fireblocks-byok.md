@@ -442,56 +442,33 @@ cancellation request and remains sticky if authority is restored. Connection
 health checks and deployment release-channel restrictions are availability
 failures: recovery retries them without recording refusal or cancelling.
 Explicit wallet, connection or credential revocation still refuses admission.
-Legacy rows without a principal refuse in every environment, including stage
-and writes from an older API revision during a rolling deploy; the audit actor
-is never a fallback authority.
+A payment without a recorded principal is refused in every environment; the
+audit actor is never a fallback authority.
 
 `custody_proposals` owns provider progress, sticky authorization decisions and
 recovery scheduling. The initiating principal and public status stay on the
-payment. One shared reducer selects transitions; versioned writes commit the
-proposal, payment projection, audit and pending cancellation or alert together.
-A stale observation loses its version check and cannot overwrite newer state.
-New proposal creation and its submission claim share one transaction, before any
-provider call. A crash before that transaction leaves only the payment intent;
-the worker adopts it after two minutes and observes by `externalTxId`. Viewer
-reads or revocation wakes can adopt it earlier, but neither polling claim can
-observe an unsent proposal until that same two-minute grace has passed. The
-creator can still claim submission immediately. Recovery never submits it
-automatically. Unclaimed proposals use the same authenticated absence
-horizon as ambiguous submissions.
+payment. A Fireblocks-proposing payment and its proposal row are written in one
+statement, so the payment never exists without its proposal. One shared reducer
+selects transitions; versioned writes commit the proposal, payment projection,
+audit and pending cancellation or alert together. Every lifecycle write locks
+the payment before its proposal. A stale observation loses its version check and
+cannot overwrite newer state.
 
-Key revocation and member removal try to enqueue affected proposals in a
+The proposal starts unsent. The creator claims submission in its own
+transaction, before any provider call, and can do so immediately. A crash before
+that claim leaves an unsent proposal. Neither the worker nor a viewer read
+observes an unsent proposal until two minutes after the payment was created;
+after that, recovery observes it by `externalTxId`. Recovery never submits it
+automatically. Unclaimed proposals use the same authenticated absence horizon as
+ambiguous submissions.
+
+Key revocation and member removal try to flag affected proposals in a
 savepoint inside their database transaction. A failed wake rolls back only its
-adoption and flags; authority withdrawal still commits. The error event
+flags; authority withdrawal still commits, and the minute worker picks the
+proposals up on its normal schedule. The error event
 `proposal_recovery_wake_failed` records tenant scope and available SQLSTATE
-without raw provider data. The minute worker continues checking known proposals
-when legacy adoption fails; that failure still fails the cron. Ordinary recovery
-failures use the per-payment age signal described below. Malformed legacy records
-need repair before adoption.
-
-Set `organization_id` and `project_id` as psql variables. This read-only query
-lists suspicious legacy refusal rows oldest first, including already-adopted rows:
-
-```sql
-SELECT pt.id, pt.organization_id, pt.project_id, pt.created_at
-  FROM payment_transfers pt
- WHERE pt.organization_id = :'organization_id'
-   AND pt.project_id = :'project_id'
-   AND jsonb_typeof(pt.provider_data->'fireblocksTransfer') = 'object'
-   AND pt.provider_data->'proposalRefusal' IS NOT NULL
-   AND (
-     jsonb_typeof(pt.provider_data->'proposalRefusal') IS DISTINCT FROM 'object'
-     OR NULLIF(btrim(pt.provider_data #>> '{proposalRefusal,at}'), '') IS NULL
-     OR NULLIF(btrim(pt.provider_data #>> '{proposalRefusal,reason}'), '') IS NULL
-     OR NULLIF(btrim(pt.provider_data #>> '{proposalRefusal,message}'), '') IS NULL
-   )
- ORDER BY pt.created_at, pt.id
- LIMIT 50;
-```
-
-Inspect each row's proposal before choosing a repair. Preserve refusal evidence;
-do not clear it to unblock adoption. Invalid nonblank timestamps and malformed
-bindings need separate inspection.
+without raw provider data. Ordinary recovery failures use the per-payment age
+signal described below.
 
 The dedicated `reconcile-custody-proposals` cron runs every minute,
 claims at most 50 rows per environment and makes five concurrent provider calls.
@@ -501,34 +478,15 @@ admission. Backlog, upstream timeouts and credential availability extend recover
 latency; a one-minute schedule is not a cancellation guarantee. HTTP handlers do
 not run recovery. Provider webhooks are deferred.
 
-**Remove the rollout bridge after old revisions drain.**
+**Remaining contract cleanup.** A later change will:
 
-[PRO-2520](https://linear.app/solana-fndn/issue/PRO-2520/remove-the-custody-proposal-rollout-bridge-after-old-revisions-drain)
-tracks the contract migration. Keep the bridge until old serving and rollback
-revisions have drained, every pending payment and unalerted refusal has a
-canonical proposal, and race/crash tests pass with compatibility disabled.
-Include payment rows written after the expansion migration in that inventory.
-
-Remove these together in that contract change:
-
-- Bounded legacy adoption and unsent advancement in
-  `proposal-recovery.repository.ts`, including the legacy queue indexes.
-- The old JSON decoder in `lib/fireblocks-proposal-compatibility.ts` and
-  transition projection in `services/payments/fireblocks-proposal-compatibility.ts`,
-  the legacy submission claim in
-  `custody-proposal-ledger.ts`, and legacy poll timestamps.
-- Payment-status decision guards in `custody-proposal-ledger.ts`,
-  `pollFireblocksTransfer` (including viewer refresh),
-  `reconcileRecordedProposalOutcome`, and
-  `requestPendingProposalRecovery`. Replace them with proposal-phase gates;
-  retain payment updates as the public projection.
-
-Until then, the viewer and adoption bridge share one legacy lifecycle decoder.
-Adoption checks the selected payment snapshot again while locking the parent
-before its proposal, so an overlapping old writer cannot import stale state.
-Legacy JSON remains a projection for old readers; its submission claim joins
-the new transaction to prevent a second create attempt. Keep refusal,
-cancellation and alert evidence during backfill and removal.
+- Drop `fireblocks_signing_proposals` and its poll index.
+- Drop `payment_transfers_legacy_proposals_idx` and
+  `custody_proposals_legacy_unsent_idx`.
+- Remove the legacy and Fireblocks-specific parts of the `custody_proposals`
+  kind check.
+- Replace the payment-status decision guards in `custody-proposal-ledger.ts`
+  with proposal-phase gates, keeping payment updates as the public projection.
 
 Recovery reads the proposal, validates its recorded account and intent, and
 rechecks live admission while the provider reports a known cancellable state.
@@ -578,7 +536,7 @@ Monitor `proposal_recovery_unavailable` for stalled mitigation. Every ordinary
 recovery failure emits this event, whether the rest of its page succeeds or fails.
 It includes the environment, `pending_age_seconds` from the durable payment
 creation time, and organization, project and transfer IDs. Ordinary row failures do not fail the cron;
-selection, legacy adoption and critical-alert delivery failures still do.
+selection and critical-alert delivery failures still do.
 
 Route this event by environment and pending age before rollout, independently of
 cron success. For example, select `pending_age_seconds >= 300` and deduplicate by
@@ -612,15 +570,9 @@ the provider POST. It contains no payload bytes, keys or signatures. `signed` is
 for sign-only requests and never projects payment state or emits a committed-after-refusal
 alert. Expiry, operator cancellation and request cleanup retain a sticky refusal.
 
-During rollout, a bounded bridge adopts rows from `fireblocks_signing_proposals` through
-the reducer and projects canonical writes back atomically for older serving revisions.
-Adopted rows explicitly record legacy provenance: the old table had no movement, so it
-stays null, and the deadline is creation plus the previous 90-second cap. Recovery only
-reads and cancels; it never restores a caller or signs again. The initiating principal for
-native transfer recovery remains on the payment, unchanged by this cleanup.
-Keep the legacy table and bridge until serving and rollback revisions have drained. Remove
-the bridge first, then drop the legacy table in a later migrations-only PR. PRO-2520's native
-payment bridge remains independent. Neither cleanup is required for Safe Proxy.
+SDP reads and writes sign-only state only in `custody_proposals`.
+Recovery only reads and cancels; it never restores a caller or signs again. The initiating
+principal for native transfer recovery remains on the payment.
 
 Both kinds use the same reducer and versioned write path. The SDK's status hook and manual
 cancellation claim serialize in PostgreSQL: if cancellation wins, a later signature cannot
@@ -634,10 +586,10 @@ provider outcomes remain pending; `success: true` from cancel is an acknowledgem
 `CANCELLED`. A native TRANSFER can still execute during cancellation; its existing settlement
 validation records the real result. No automatic replacement is submitted.
 
-The dashboard approval list reads worker cancellation attempts from the proposal
-row; manual attempts retain their existing timestamp. This adds one indexed DB
-read per displayed native transfer, bounded at 20, and zero provider or Solana
-calls.
+The dashboard approval list and the transfer response read Fireblocks status from the
+proposal row. The list also reads worker cancellation attempts from that row;
+manual attempts retain their existing timestamp. This adds one indexed DB read
+per displayed native transfer, bounded at 20, and zero provider or Solana calls.
 
 Request budget: each cancellation makes one status GET, at most one cancel POST and one
 follow-up GET; zero Solana RPC. A competing unchanged status write permits one
@@ -645,9 +597,8 @@ extra status GET before cancellation. Further contention returns a conflict for
 an explicit retry. The paginated list reads at most 20 pending proposals per
 page, throttled to one status GET per proposal per 15 seconds across concurrent requests.
 Terminal rows need no provider read. SDK tracking writes on status transitions, not each
-identical poll. Malformed legacy rows record the failed poll time before returning
-an error, so they rotate behind other pending rows. Failed adoption adds one scoped
-DB write and no provider or Solana calls. List pages show the last known
+identical poll. A poll claim records its time before the provider read, so a failed
+read rotates the row behind other pending rows. List pages show the last known
 status during provider outages. Historical
 rows are paginated; a retention policy remains follow-up work.
 
@@ -712,12 +663,11 @@ resolution and one Fireblocks GET; zero Solana RPC. Before this cleanup the stat
 made zero provider POSTs. An expired or cancelled sign-only request now adds at most one
 cancel POST and a retained-credential resolution per eligible attempt; ordinary pending
 and terminal reads add none. The worker caps the combined batch at 100 GETs, five in flight.
-A bounded legacy-signing discovery pass precedes the candidate query during rollout;
-it adds only database work. The post-run aggregate and per-row lookup, claim and status
+The post-run aggregate and per-row lookup, claim and status
 writes stay scoped to the recorded environment and organization/project. Native wallet resolution
 currently uses two owner queries plus one credential query; encrypted DB credentials
 need no external fetch, while Secret Manager-backed credentials retain their existing
-secret read. The signing queue has a concurrent partial pending index (0230).
+secret read.
 
 Native transfers persist their initiating principal. A separate one-minute
 authority-recovery worker rechecks that principal and requests cancellation after

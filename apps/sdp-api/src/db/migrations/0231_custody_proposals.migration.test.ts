@@ -164,18 +164,6 @@ async function expectRejected(operation: () => Promise<void>, code: string): Pro
 }
 
 describe("0231 custody proposals", () => {
-  it("keeps previous payment writers compatible without adding queue columns", async () => {
-    await client.query(
-      "INSERT INTO payment_transfers VALUES ('old_writer', 'org', 'project', 'processing')"
-    );
-    await client.query("UPDATE payment_transfers SET status = 'confirmed' WHERE id = 'old_writer'");
-    expect(
-      (await client.query("SELECT * FROM payment_transfers WHERE id = 'old_writer'")).rows
-    ).toEqual([
-      { id: "old_writer", organization_id: "org", project_id: "project", status: "confirmed" },
-    ]);
-  });
-
   it("enforces exact payment and project tenant parents", async () => {
     await client.query(
       "INSERT INTO payment_transfers VALUES ('cross_tenant_payment', 'org', 'other_project', 'processing')"
@@ -226,12 +214,6 @@ describe("0231 custody proposals", () => {
       indexes.rows.find((row) => row.indexname === "custody_proposals_due_idx")
     ).definition;
     for (const phase of CUSTODY_PROPOSAL_ACTIVE_PHASES) expect(due).toContain(`'${phase}'::text`);
-    const legacy = indexes.rows.find(
-      (row) => row.indexname === "custody_proposals_legacy_unsent_idx"
-    )?.definition;
-    expect(legacy).toContain("(payment_transfer_id)");
-    expect(legacy).toContain("'unsent'::text");
-    expect(legacy).toContain("'authorized'::text");
     const alerts = required(
       indexes.rows.find((row) => row.indexname === "custody_proposals_unalerted_idx")
     ).definition;

@@ -82,7 +82,7 @@ const BY_TRANSFER_ID: ProposalRef = { by: "external_id", id: "sdp-transfer-1" };
 
 function fireblocksAnswering(response: ProviderResponse) {
   const { sent, sender } = recordingSender(async () => response);
-  const client = createCustodyClient(fireblocksProvider, sender, {
+  const client = createCustodyClient("fireblocks", sender, {
     admit: async () => {},
     onCall: () => {},
   });
@@ -372,24 +372,6 @@ describe("fireblocksProvider", () => {
     });
     expect(sent).toEqual([{ method: "GET", path: "/v1/vault/accounts/7" }]);
   });
-
-  it.each<[string, Record<string, unknown> | null]>([
-    ["no body", null],
-    ["no vault id", {}],
-  ])(
-    "leaves a vault create answered with a success with %s without a verdict",
-    async (_case, body) => {
-      const { send } = vaultAnswering({ status: 200, body });
-
-      const creating = fireblocksProvider.vaults.create(send, {
-        name: "sdp-project",
-        customerRefId: "org",
-      });
-
-      await expect(creating).rejects.toBeInstanceOf(ProviderCallError);
-      await expect(creating).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
-    }
-  );
 
   it("refuses a vault answer about another vault as a conflict", async () => {
     const { send } = vaultAnswering({

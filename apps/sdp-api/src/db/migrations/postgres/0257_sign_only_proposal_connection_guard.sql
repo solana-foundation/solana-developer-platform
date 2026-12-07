@@ -3,9 +3,8 @@
 -- insert waits out a deleted organization's secret retirement, which holds the
 -- Connection while it checks for in-flight work, and then reads the Connection
 -- as retirement left it. The repository's own guard does the same; this one
--- also covers a request still served by the previous revision. Importing a
--- legacy row (signing_origin 'legacy') starts no new work, so history of an
--- archived wallet still imports.
+-- also covers a request still served by the previous revision. A legacy row
+-- (signing_origin 'legacy') records work an older revision already started.
 
 SET LOCAL lock_timeout = '5s';
 

@@ -7,10 +7,6 @@ import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { ACTIVE_PHASES_SQL } from "@/db/repositories/custody-proposal-lifecycle";
-import {
-  LEGACY_FIREBLOCKS_TRANSFER_PENDING_SQL,
-  LEGACY_SIGNING_UNADOPTED_SQL,
-} from "@/db/repositories/fireblocks-reconciliation.repository";
 import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
 
 /**
@@ -61,9 +57,8 @@ const HOLDS_SECRETS = `(
 )`;
 
 // Retirement waits for every piece of work that still needs the org's
-// Credentials or Connections: cancelling or observing a provider proposal
-// (canonical, or a legacy sign-only row an older revision wrote and the
-// reconciliation worker has not adopted yet), an unfinished Earn operation
+// Credentials or Connections: cancelling or observing a provider proposal,
+// an unfinished Earn operation
 // bound to a provider proposal, and reconciling a Helius Rings
 // operation through its pinned connection. A Rings operation with signed bytes
 // or a started submission may be on chain, so it waits until it settles; a
@@ -77,10 +72,6 @@ const AWAITS_CUSTODY_WORK = `(
   EXISTS (SELECT 1 FROM custody_proposals cp
     WHERE cp.organization_id = o.id AND cp.status = 'active'
       AND cp.provider_phase IN (${ACTIVE_PHASES_SQL}))
-  OR EXISTS (SELECT 1 FROM fireblocks_signing_proposals sp
-    WHERE sp.organization_id = o.id AND ${LEGACY_SIGNING_UNADOPTED_SQL})
-  OR EXISTS (SELECT 1 FROM payment_transfers pt
-    WHERE pt.organization_id = o.id AND ${LEGACY_FIREBLOCKS_TRANSFER_PENDING_SQL})
   OR EXISTS (SELECT 1 FROM operation_attempts a
     JOIN operations op ON op.id = a.operation_id
     WHERE op.organization_id = o.id AND op.status NOT IN ${OPERATION_TERMINAL}

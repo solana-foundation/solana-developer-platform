@@ -2,15 +2,13 @@ import {
   canRequestCustodyProposalCancellation,
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
+import { getDb } from "@/db/client";
 import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import { AppError, conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
-import {
-  createOrgSigningProposalObserver,
-  createOrgSigningProposalStatusReader,
-} from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import type { Env } from "@/types/env";
 
 /** A create the provider never accepted is expired once it ages past a day unread. */
@@ -21,15 +19,17 @@ export async function readFireblocksSigningProposal(
   repo: FireblocksProposalsRepository,
   row: FireblocksSigningProposalRow
 ) {
-  const reader = await createOrgSigningProposalStatusReader(
-    env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const { status: readStatus } = await custody.proposalObserver(
+    {
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      custodyWalletId: row.custody_wallet_id,
+    },
     row.binding
   );
   // The read refuses a transaction that is not this wallet's sign-only request under this id.
-  const status = await reader.status(row.id);
+  const status = await readStatus(row.id);
   if (!status) {
     if (
       row.state.providerTransactionId === null &&
@@ -64,11 +64,13 @@ export async function cancelFireblocksSigningProposal(
   const current = await repo.require(row.id);
   if (!canRequestCustodyProposalCancellation(current.state, new Date().toISOString()))
     return { attempted: false, acknowledged: false };
-  const observer = await createOrgSigningProposalObserver(
-    env,
-    current.organization_id,
-    current.project_id,
-    current.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const observer = await custody.proposalObserver(
+    {
+      organizationId: current.organization_id,
+      projectId: current.project_id,
+      custodyWalletId: current.custody_wallet_id,
+    },
     current.binding
   );
   // A credential, binding or KMS failure never sent the POST: it throws here, before the claim

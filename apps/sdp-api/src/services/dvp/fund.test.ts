@@ -33,9 +33,10 @@ import {
   DVP_TEST_T22,
 } from "@/test/fixtures/dvp";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 
-const createOrgSignerForCustodyWallet = vi.hoisted(() => vi.fn());
+const custodySigner = spyOnCustodySigner();
 const sendTransaction = vi.hoisted(() => vi.fn());
 const readEscrowState = vi.hoisted(() => vi.fn());
 const readDvpAccounts = vi.hoisted(() => vi.fn());
@@ -54,7 +55,6 @@ const fetchMaybeToken = vi.hoisted(() => vi.fn());
 
 let sponsor: Awaited<ReturnType<typeof createTestSponsor>>;
 
-vi.mock("@/services/solana/signer", () => ({ createOrgSignerForCustodyWallet }));
 vi.mock("./read-chain", () => ({ readEscrowState, readDvpAccounts }));
 vi.mock("@sdp/dvp", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/dvp")>()),
@@ -119,7 +119,7 @@ describe("fundDvpTradeLeg", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     sponsor = await createTestSponsor();
-    createOrgSignerForCustodyWallet.mockResolvedValue(await generateKeyPairSigner());
+    custodySigner.mockResolvedValue(await generateKeyPairSigner());
     readEscrowState.mockResolvedValue({ amount: 0n, frozen: false });
     readDvpAccounts.mockImplementation(async () => {
       const state = await readEscrowState();
@@ -462,7 +462,7 @@ describe("fundDvpTradeLeg", () => {
 
   it("refuses before claiming when the funding wallet has no source token account", async () => {
     const signer = await generateKeyPairSigner();
-    createOrgSignerForCustodyWallet.mockResolvedValue(signer);
+    custodySigner.mockResolvedValue(signer);
     fetchMaybeToken.mockResolvedValue({ address: signer.address, exists: false });
 
     await expect(fundDvpTradeLeg(context, trade(), FUNDER_A)).rejects.toMatchObject({
