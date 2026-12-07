@@ -13,7 +13,7 @@ import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import { TEST_ORG } from "@/test/fixtures/organizations";
 import { setupTestAuth } from "@/test/helpers/auth";
-import { insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   activateTestCustodyConnection,
@@ -143,13 +143,14 @@ async function seedActiveConnection(walletStatus: CustodyWalletStatus) {
   await seedConnection("pending");
   const db = getDb(env);
   await db.execute("UPDATE provider_credentials SET status = 'active' WHERE id = ?", [CREDENTIAL]);
-  await insertTestCustodyWalletRow(db, {
+  await seedByokCustodyWallet(db, {
+    organizationId: ORG,
+    projectId: PROJECT,
+    provider: "privy",
+    custodyConnectionId: CONNECTION,
     id: "cwlt_connection_deactivation",
-    owner: { kind: "connection", custodyConnectionId: CONNECTION },
     walletId: "provider-wallet-deactivation",
     publicKey: syntheticAddress(1),
-    label: null,
-    purpose: null,
     status: walletStatus,
   });
   await activateTestCustodyConnection(db, {
@@ -516,14 +517,14 @@ describe("custody Connection deactivation", () => {
       await tx.queryOne("SELECT id FROM projects WHERE id = ? FOR UPDATE", [PROJECT]);
       signalLocked();
       await released;
-      await insertTestCustodyWalletRow(tx, {
+      await seedByokCustodyWallet(tx, {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "privy",
+        custodyConnectionId: CONNECTION,
         id: "cwlt_racing_creation",
-        owner: { kind: "connection", custodyConnectionId: CONNECTION },
         walletId: "racing-provider-wallet",
         publicKey: syntheticAddress(2),
-        label: null,
-        purpose: null,
-        status: "active",
       });
     });
     await locked;

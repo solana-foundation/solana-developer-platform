@@ -10,23 +10,17 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-
+import { TREASURY_POSITIONS_BODY, TREASURY_STRATEGIES_BODY } from "./earn/treasury/treasury-layout";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
   DvpTradesSkeleton,
-  EarnCashSkeleton,
   EarnIntegrationGuideSkeleton,
   EarnMovementsPageSkeleton,
   EarnStrategiesSkeleton,
   EmbeddedYieldPortfolioSkeleton,
   MarketsLandingSkeleton,
 } from "./markets-route-skeletons";
-import {
-  TREASURY_POSITIONS_BODY,
-  TREASURY_STRATEGIES_BODY,
-  TREASURY_WALLETS_BODY,
-} from "./treasury-solutions/treasury-layout";
 
 /**
  * The text a reader would actually hear, i.e. everything outside a tag.
@@ -56,7 +50,6 @@ function textOutsideTags(markup: string): string {
 const SKELETONS = [
   ["MarketsLanding", () => <MarketsLandingSkeleton earn dvp />],
   ["EarnStrategies", EarnStrategiesSkeleton],
-  ["EarnCash", EarnCashSkeleton],
   ["EarnMovements", EarnMovementsPageSkeleton],
   ["EmbeddedYieldPortfolio", EmbeddedYieldPortfolioSkeleton],
   ["EarnIntegrationGuide", EarnIntegrationGuideSkeleton],
@@ -85,7 +78,7 @@ function occurrences(markup: string, needle: string): number {
 }
 
 // Each Earn tab loads into the footprint it ends with, so nothing under it moves when the reads
-// land: Strategies the summary and both tables, Cash the wallet tiles, Movements the list.
+// land: Strategies the summary and both tables, Movements the list.
 describe("Earn tab skeletons", () => {
   it("draws Strategies as the summary, then the positions and strategy tables", () => {
     const html = renderToStaticMarkup(<EarnStrategiesSkeleton />);
@@ -97,20 +90,9 @@ describe("Earn tab skeletons", () => {
     expect(html).toContain(TREASURY_STRATEGIES_BODY);
     // The positions and strategies heads, five columns each.
     expect(occurrences(html, "<th ")).toBe(10);
-    // The wallets moved to Cash.
+    // No Earn tab lists custody wallets.
     expect(html).not.toContain("data-treasury-loading");
     expect(html).not.toContain("max-w-[90rem]");
-  });
-
-  it("draws Cash as one wallet tile where tiles stack and two where they pair", () => {
-    const html = renderToStaticMarkup(<EarnCashSkeleton />);
-
-    expect(html).toContain('data-loading-layout="earn-cash"');
-    expect(html).toContain(TREASURY_WALLETS_BODY);
-    const wallets = html.slice(html.indexOf('data-treasury-loading="wallets"'));
-    expect(occurrences(wallets, "rounded-card bg-surface-tile")).toBe(2);
-    expect(wallets).toContain("hidden @xl:flex");
-    expect(html).not.toContain("data-earn-loading");
   });
 
   it("draws Movements as the list's heading and Refresh over three ruled rows", () => {

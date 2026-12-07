@@ -2,8 +2,8 @@
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { useEarnFundingWallets } from "@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets";
 import { useEarnVaultPositions } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { useEarnFundingWallets } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
   displayedVaultBalance,
   hasUnconfirmedVaultMovement,

@@ -28,7 +28,7 @@ export async function listReadableEarnWallets(
   auth: ApiKeyContext,
   projectId: string
 ): Promise<CustodyRuntimeWalletProjection[]> {
-  const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).listWallets({
+  const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets({
     organizationId: auth.organizationId,
     projectId,
   });

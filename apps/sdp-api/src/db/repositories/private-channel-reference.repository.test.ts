@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -15,7 +16,6 @@ const CHANNEL_ARCHIVED = "pch_pcref_archived";
 const PCU_A = "pcu_pcref_a";
 const PCU_B = "pcu_pcref_b";
 const USER_B = "usr_pcref_b";
-const CUSTODY_CONFIG_ID = "ccfg_pcref_test";
 const CUSTODY_WALLET_ROW_ID = "cwlt_pcref_test";
 const WALLET_ID = "wallet_pcref_treasury";
 const PUBLIC_KEY = "TreasuryPubkey1111111111111111111111111";
@@ -123,34 +123,26 @@ describe("PrivateChannelReferenceRepository (postgres)", () => {
       .bind(CHANNEL_A, PCU_A, CHANNEL_B, PCU_B)
       .run();
 
-    await db
-      .prepare(
-        `INSERT INTO custody_configs
-           (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES (?, ?, ?, 'local', 'encrypted', 'active')`
-      )
-      .bind(CUSTODY_CONFIG_ID, TEST_ORG.id, TEST_PROJECT_ID)
-      .run();
-
-    await db
-      .prepare(
-        `INSERT INTO custody_wallets
-           (id, custody_config_id, wallet_id, public_key, label, purpose, status)
-         VALUES
-           (?, ?, ?, ?, 'Treasury Wallet', 'transfer', 'active'),
-           (?, ?, ?, ?, '', 'transfer', 'active')`
-      )
-      .bind(
-        CUSTODY_WALLET_ROW_ID,
-        CUSTODY_CONFIG_ID,
-        WALLET_ID,
-        PUBLIC_KEY,
-        BLANK_LABEL_WALLET_ROW_ID,
-        CUSTODY_CONFIG_ID,
-        BLANK_LABEL_WALLET_ID,
-        BLANK_LABEL_PUBLIC_KEY
-      )
-      .run();
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT_ID,
+      provider: "local",
+      id: CUSTODY_WALLET_ROW_ID,
+      walletId: WALLET_ID,
+      publicKey: PUBLIC_KEY,
+      label: "Treasury Wallet",
+      purpose: "transfer",
+    });
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT_ID,
+      provider: "local",
+      id: BLANK_LABEL_WALLET_ROW_ID,
+      walletId: BLANK_LABEL_WALLET_ID,
+      publicKey: BLANK_LABEL_PUBLIC_KEY,
+      label: "",
+      purpose: "transfer",
+    });
 
     await db
       .prepare(

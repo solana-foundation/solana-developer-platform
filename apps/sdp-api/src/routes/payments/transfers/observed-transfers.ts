@@ -7,6 +7,7 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import type { PaymentTransferStatus as TransferStatus } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import type { Address, Signature } from "@solana/kit";
+import { z } from "zod";
 import { observedTransferKind } from "@/db/repositories/payments.kind";
 import type {
   PaymentTransferDirection as TransferDirection,
@@ -14,7 +15,10 @@ import type {
 } from "@/db/repositories/payments.repository";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import type { AppContext } from "@/routes/payments/context";
-import { getSplTokenAccountAddresses } from "@/routes/payments/token-accounts";
+import {
+  getSplTokenAccountAddresses,
+  isAssociatedTokenAccount,
+} from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 
 export const SIGNATURE_HISTORY_LOOKUP_CONCURRENCY = 5;
@@ -56,13 +60,6 @@ interface RpcTokenBalanceAmount {
   uiAmountString?: string | null;
 }
 
-interface RpcTokenBalanceRecord {
-  accountIndex?: number;
-  mint?: string;
-  owner?: string;
-  uiTokenAmount?: RpcTokenBalanceAmount;
-}
-
 interface ParsedTransactionResponse {
   error?: {
     message?: string;
@@ -73,8 +70,10 @@ interface ParsedTransactionResponse {
       err?: unknown;
       fee?: bigint;
       innerInstructions?: readonly ParsedInstructionGroup[] | null;
-      postTokenBalances?: readonly RpcTokenBalanceRecord[] | null;
-      preTokenBalances?: readonly RpcTokenBalanceRecord[] | null;
+      /** Parsed per entry by `tokenAccountBalanceSchema`. */
+      postTokenBalances?: readonly unknown[] | null;
+      /** Parsed per entry by `tokenAccountBalanceSchema`. */
+      preTokenBalances?: readonly unknown[] | null;
     } | null;
     slot?: bigint;
     transaction?: {
@@ -94,12 +93,18 @@ interface ObservedTransferContext {
 
 type SignatureHistoryEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
 
+/**
+ * The wallet a token account belongs to. An owner match counts only for the owner's associated
+ * token account: SDP holds tokens nowhere else, so a deposit into any other token account the
+ * wallet owns is not its activity, as balances leave it out too.
+ */
 function resolveWalletIdForTokenAccount(
   context: ObservedTransferContext,
   tokenAccountAddress: string,
-  ownerAddress: string | null
+  ownerAddress: string | null,
+  associatedTokenAccounts: ReadonlySet<string>
 ): string | null {
-  if (ownerAddress) {
+  if (ownerAddress && associatedTokenAccounts.has(tokenAccountAddress)) {
     const ownerWalletId = context.walletIdsByAddress.get(ownerAddress);
     if (ownerWalletId) return ownerWalletId;
   }
@@ -482,11 +487,13 @@ function observedFee(
 function buildObservedTransferRows(
   parsedTransaction: ParsedTransactionResponse["result"],
   signatureInfo: SignatureHistoryEntry,
-  context: ObservedTransferContext
+  context: ObservedTransferContext,
+  tokenAccounts: TransactionTokenAccounts
 ): TransferRow[] {
   if (!parsedTransaction) {
     return [];
   }
+  const { associated: associatedTokenAccounts, metadata: tokenAccountMetadata } = tokenAccounts;
 
   const signature = String(signatureInfo.signature);
   // A transaction confirmed on a minority fork can be dropped and re-land in a
@@ -502,42 +509,7 @@ function buildObservedTransferRows(
   const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
     .map((accountKey) => resolveParsedAccountKey(accountKey))
     .filter((accountKey): accountKey is string => Boolean(accountKey));
-  const tokenAccountMetadata = new Map<
-    string,
-    { decimals: number | null; mint: string | null; owner: string | null }
-  >();
   const observedRows: TransferRow[] = [];
-  const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
-  const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
-
-  for (const balance of [...preTokenBalances, ...postTokenBalances]) {
-    if (typeof balance.accountIndex !== "number") {
-      continue;
-    }
-
-    const accountAddress = accountKeys[balance.accountIndex];
-    if (!accountAddress) {
-      continue;
-    }
-
-    const current = tokenAccountMetadata.get(accountAddress) ?? {
-      owner: null,
-      mint: null,
-      decimals: null,
-    };
-
-    tokenAccountMetadata.set(accountAddress, {
-      owner:
-        typeof balance.owner === "string" && balance.owner.trim() ? balance.owner : current.owner,
-      mint: typeof balance.mint === "string" && balance.mint.trim() ? balance.mint : current.mint,
-      decimals:
-        typeof balance.uiTokenAmount?.decimals === "number" &&
-        Number.isFinite(balance.uiTokenAmount.decimals) &&
-        Number.isInteger(balance.uiTokenAmount.decimals)
-          ? balance.uiTokenAmount.decimals
-          : current.decimals,
-    });
-  }
 
   for (const { instruction, position } of flattenParsedInstructions(parsedTransaction)) {
     const parsedType = instruction.parsed?.type;
@@ -634,7 +606,8 @@ function buildObservedTransferRows(
       const destinationWalletId = resolveWalletIdForTokenAccount(
         context,
         destinationTokenAccount,
-        destinationOwner
+        destinationOwner,
+        associatedTokenAccounts
       );
 
       if (!destinationWalletId) {
@@ -724,11 +697,17 @@ function buildObservedTransferRows(
     const destinationTokenMetadata = tokenAccountMetadata.get(destinationTokenAccount);
     const sourceOwner = sourceTokenMetadata?.owner ?? null;
     const destinationOwner = destinationTokenMetadata?.owner ?? null;
-    const sourceWalletId = resolveWalletIdForTokenAccount(context, sourceTokenAccount, sourceOwner);
+    const sourceWalletId = resolveWalletIdForTokenAccount(
+      context,
+      sourceTokenAccount,
+      sourceOwner,
+      associatedTokenAccounts
+    );
     const destinationWalletId = resolveWalletIdForTokenAccount(
       context,
       destinationTokenAccount,
-      destinationOwner
+      destinationOwner,
+      associatedTokenAccounts
     );
     const walletId = sourceWalletId ?? destinationWalletId;
 
@@ -813,6 +792,98 @@ function buildObservedTransferRows(
   return observedRows;
 }
 
+const nonBlankString = z.string().refine((value) => value.trim() !== "");
+
+/**
+ * The fields of an RPC token balance that attribute its account. Every balance names its mint, so
+ * a record without one is malformed and skipped. Any other field that is missing or malformed
+ * parses as absent, so the account keeps what its other balance named.
+ */
+const tokenAccountBalanceSchema = z.object({
+  accountIndex: z.number(),
+  owner: nonBlankString.optional().catch(undefined),
+  mint: nonBlankString,
+  programId: nonBlankString.optional().catch(undefined),
+  uiTokenAmount: z
+    .object({ decimals: z.number().int().optional().catch(undefined) })
+    .optional()
+    .catch(undefined),
+});
+
+interface TokenAccountMetadata {
+  decimals: number | null;
+  mint: string | null;
+  owner: string | null;
+  /** The token program the balances name for the account. */
+  programId: string | null;
+}
+
+interface TransactionTokenAccounts {
+  /** Token accounts that are the associated token account of the owner and mint in `metadata`. */
+  associated: ReadonlySet<string>;
+  /** Owner, mint and decimals per token account; the post-balance owner wins over the pre one. */
+  metadata: ReadonlyMap<string, TokenAccountMetadata>;
+}
+
+/**
+ * Each token account's owner, mint and decimals from a transaction's token balances, and which of
+ * them are their owner's associated token account. Each account is derived once, under the token
+ * program its balance names, or under both when the node sends none (the field is optional). The check
+ * uses the same owner and mint the rows are built from, so a legacy account that changes owners
+ * mid-transaction is judged against the owner it is attributed to. Derives addresses; reads
+ * nothing.
+ */
+async function readTransactionTokenAccounts(
+  parsedTransaction: ParsedTransactionResponse["result"]
+): Promise<TransactionTokenAccounts> {
+  if (!parsedTransaction) return { associated: new Set(), metadata: new Map() };
+  const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
+    .map((accountKey) => resolveParsedAccountKey(accountKey))
+    .filter((accountKey): accountKey is string => Boolean(accountKey));
+  const tokenAccountMetadata = new Map<string, TokenAccountMetadata>();
+  const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
+  const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
+
+  for (const record of [...preTokenBalances, ...postTokenBalances]) {
+    const parsed = tokenAccountBalanceSchema.safeParse(record);
+    if (!parsed.success) {
+      continue;
+    }
+    const balance = parsed.data;
+
+    const accountAddress = accountKeys[balance.accountIndex];
+    if (!accountAddress) {
+      continue;
+    }
+
+    const current = tokenAccountMetadata.get(accountAddress) ?? {
+      owner: null,
+      mint: null,
+      programId: null,
+      decimals: null,
+    };
+
+    tokenAccountMetadata.set(accountAddress, {
+      owner: balance.owner ?? current.owner,
+      mint: balance.mint,
+      programId: balance.programId ?? current.programId,
+      decimals: balance.uiTokenAmount?.decimals ?? current.decimals,
+    });
+  }
+
+  const associated = await Promise.all(
+    [...tokenAccountMetadata].map(async ([account, { owner, mint, programId }]) =>
+      owner && mint && (await isAssociatedTokenAccount(account, owner, mint, programId))
+        ? account
+        : null
+    )
+  );
+  return {
+    associated: new Set(associated.filter((account): account is string => account !== null)),
+    metadata: tokenAccountMetadata,
+  };
+}
+
 export async function buildObservedTransfersForSignatures(
   signatures: Array<Awaited<ReturnType<typeof getSignaturesForAddress>>[number]>,
   context: ObservedTransferContext
@@ -832,7 +903,8 @@ export async function buildObservedTransfersForSignatures(
       // confirmationStatus is the current finality signal for the body gate.
       const isFinalized = signatureInfo.confirmationStatus === "finalized";
       const parsedTransaction = await fetchParsedTransaction(signatureInfo.signature, isFinalized);
-      return buildObservedTransferRows(parsedTransaction, signatureInfo, context);
+      const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
+      return buildObservedTransferRows(parsedTransaction, signatureInfo, context, tokenAccounts);
     }
   );
 

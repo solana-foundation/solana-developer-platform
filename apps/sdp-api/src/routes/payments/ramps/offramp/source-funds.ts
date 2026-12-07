@@ -1,8 +1,10 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { AmountError, formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import { SOL_DECIMALS, SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
+import { type Address, address } from "@solana/kit";
 import { AppError, accountFrozen, badRequest } from "@/lib/errors";
+import { readOwnerAssociatedTokenAccount } from "@/routes/payments/token-accounts";
+import { loadPaymentMint } from "@/services/payments/token-amount";
 
 interface SourceHolding {
   amount: bigint;
@@ -10,29 +12,27 @@ interface SourceHolding {
 }
 
 /**
- * What the wallet holds of `mint`, in one RPC read: its SOL balance, or its
- * largest token account for the mint, since a deposit sends from one account.
+ * What the wallet can send of `mint`, in one RPC read: its SOL balance, or
+ * what its associated token account for the mint holds (nothing when it has
+ * none). The deposit sends from that account and from no other.
  */
-async function readSourceHolding(owner: string, mint: string): Promise<SourceHolding> {
-  const rpc = createClusterRpc();
-  if (mint === SOL_MINT) {
-    const { value } = await rpc.getBalance(address(owner), { commitment: "confirmed" }).send();
+async function readSourceHolding(
+  owner: string,
+  mint: string,
+  tokenProgram: Address | null
+): Promise<SourceHolding> {
+  if (tokenProgram === null) {
+    const { value } = await createClusterRpc()
+      .getBalance(address(owner), { commitment: "confirmed" })
+      .send();
     return { amount: value, frozen: false };
   }
-  const { value } = await rpc
-    .getTokenAccountsByOwner(
-      address(owner),
-      { mint: address(mint) },
-      { encoding: "jsonParsed", commitment: "confirmed" }
-    )
-    .send();
-  let holding: SourceHolding = { amount: 0n, frozen: false };
-  for (const account of value) {
-    const info = account.account.data.parsed.info;
-    const amount = BigInt(info.tokenAmount.amount);
-    if (amount > holding.amount) holding = { amount, frozen: info.state === "frozen" };
-  }
-  return holding;
+  const account = await readOwnerAssociatedTokenAccount(
+    address(owner),
+    address(mint),
+    tokenProgram
+  );
+  return account ?? { amount: 0n, frozen: false };
 }
 
 /**
@@ -49,10 +49,14 @@ export async function assertOfframpSourceFunded(
   cryptoAmount: string
 ): Promise<void> {
   const token = WELL_KNOWN_TOKEN_BY_MINT.get(mint);
-  const decimals = mint === SOL_MINT ? SOL_DECIMALS : token?.decimals;
-  if (decimals === undefined) {
+  if (mint !== SOL_MINT && token === undefined) {
     throw badRequest("Off-ramp asset is not a well-known token");
   }
+  // A mint catalogued for this cluster reads nothing here; on any other cluster the mint is read
+  // once, and its program and decimals both come from that read.
+  const paymentMint = mint === SOL_MINT ? null : await loadPaymentMint(address(mint));
+  const decimals = paymentMint?.decimals ?? SOL_DECIMALS;
+  const tokenProgram = paymentMint?.tokenProgram ?? null;
   const symbol = token?.symbol ?? "SOL";
   let needed: bigint;
   try {
@@ -64,7 +68,7 @@ export async function assertOfframpSourceFunded(
     }
     throw cause;
   }
-  const holding = await readSourceHolding(owner, mint);
+  const holding = await readSourceHolding(owner, mint, tokenProgram);
   if (holding.frozen) {
     throw accountFrozen(`Source wallet's ${symbol} account is frozen`);
   }

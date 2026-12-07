@@ -34,12 +34,11 @@ import { getLogger } from "@/runtime/logger";
 import { VENDOR_CALL_EVENT } from "@/runtime/vendor-calls";
 import { cancelFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createManagedSigner } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
-import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
@@ -685,57 +684,29 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
   });
 });
 
-describe("signing a managed Fireblocks wallet at the custody waist", () => {
+describe("a managed Fireblocks wallet at the custody waist", () => {
+  const managedEnv: Env = {
+    ...testEnv,
+    FIREBLOCKS_API_KEY: MANAGED_API_KEY,
+    FIREBLOCKS_API_SECRET: API_SECRET_PEM,
+  };
+
   beforeEach(async () => {
-    const configId = "cust_fireblocks_signing";
-    await seedTestCustodyRows(testEnv, {
-      configs: [
-        {
-          id: configId,
-          organizationId: ORGANIZATION_ID,
-          projectId: PROJECT_ID,
-          provider: "fireblocks",
-          configEncrypted: JSON.stringify({
-            provider: "fireblocks",
-            apiKey: MANAGED_API_KEY,
-            apiSecretEncrypted: "sealed-api-secret",
-            vaultAccountId: "42",
-          }),
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: MANAGED_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: configId },
-          walletId: "fb_42",
-          publicKey: WALLET,
-          label: null,
-          purpose: "transfer",
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(getDb(testEnv), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "fireblocks",
+      id: MANAGED_WALLET_ID,
+      walletId: "fb_42",
+      publicKey: WALLET,
+      purpose: "transfer",
     });
   });
 
   it("waits on a sign-only program call without recording it, and cancels it at the deadline", async () => {
     holdPendingUntilCancelled();
     const transaction = await sponsoredTransaction("managed");
-    const signer = await new CustodyRuntimeTargets(
-      getDb(testEnv),
-      testEnv,
-      new Map()
-    ).getTransactionSignerForWalletRecord(
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      MANAGED_WALLET_ID,
-      "recurring.cancel",
-      (organizationId, record) =>
-        createSignerFromEncryptedConfig(testEnv, organizationId, record, {
-          encrypt: vi.fn<CustodyCipher["encrypt"]>(),
-          decrypt: vi.fn<CustodyCipher["decrypt"]>().mockResolvedValue(API_SECRET_PEM),
-        })
-    );
+    const signer = await managedSigner(managedEnv);
     assertIsTransactionPartialSigner(signer);
 
     const run = await onFakedClock(() => signer.signTransactions([transaction]));
@@ -756,6 +727,25 @@ describe("signing a managed Fireblocks wallet at the custody waist", () => {
     });
     expect(await recordedProposals(MANAGED_WALLET_ID)).toEqual([]);
   });
+
+  it("refuses a signer when the deployment has no Fireblocks credential", async () => {
+    await expect(managedSigner(testEnv)).rejects.toMatchObject({
+      code: "PROVIDER_NOT_CONFIGURED",
+    });
+  });
+
+  function managedSigner(signingEnv: Env) {
+    return new CustodyRuntimeTargets(
+      getDb(signingEnv),
+      signingEnv
+    ).getTransactionSignerForWalletRecord(
+      ORGANIZATION_ID,
+      PROJECT_ID,
+      MANAGED_WALLET_ID,
+      "recurring.cancel",
+      (scope) => createManagedSigner(signingEnv, scope.provider)
+    );
+  }
 });
 
 /** The custody waist's signer for the BYOK wallet, for an exit, which needs no money principal. */

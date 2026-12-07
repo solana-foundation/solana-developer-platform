@@ -4,6 +4,7 @@ import { getDb } from "@/db/client";
 import type { ApiKeyContext } from "@/lib/auth";
 import * as solanaSigner from "@/services/solana/signer";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env as testEnv } from "@/test/helpers/env";
 import { createTokenTransaction } from "@/test/helpers/factories";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -87,29 +88,15 @@ async function seedConfigWallet(input: {
 }): Promise<void> {
   const organizationId = input.organizationId ?? "org_test";
   const projectId = input.projectId ?? "proj_test";
-  await getDb(testEnv).batch([
-    getDb(testEnv)
-      .prepare(
-        `INSERT INTO custody_configs (
-           id, organization_id, project_id, provider, config_encrypted,
-           encryption_version, status
-         ) VALUES (?, ?, ?, 'local', 'encrypted', 'test', 'active')`
-      )
-      .bind(`cfg_${input.id}`, organizationId, projectId),
-    getDb(testEnv)
-      .prepare(
-        `INSERT INTO custody_wallets (
-           id, custody_config_id, wallet_id, public_key, status
-         ) VALUES (?, ?, ?, ?, ?)`
-      )
-      .bind(
-        input.id,
-        `cfg_${input.id}`,
-        input.walletId,
-        input.publicKey ?? AUTHORITY,
-        input.status ?? "active"
-      ),
-  ]);
+  await seedManagedCustodyWallet(getDb(testEnv), {
+    organizationId,
+    projectId,
+    provider: "local",
+    id: input.id,
+    walletId: input.walletId,
+    publicKey: input.publicKey ?? AUTHORITY,
+    status: input.status,
+  });
 }
 
 async function seedConnectionWallet(input: {
@@ -143,29 +130,27 @@ async function seedConnectionWallet(input: {
          )`
       )
       .bind(connectionId, credentialId),
-    getDb(testEnv)
-      .prepare(
-        `INSERT INTO custody_wallets (
-           id, custody_connection_id, wallet_id, public_key, status
-         ) VALUES (?, ?, ?, ?, ?)`
-      )
-      .bind(
-        input.id,
-        connectionId,
-        input.walletId,
-        input.publicKey ?? AUTHORITY,
-        input.status ?? "active"
-      ),
-    getDb(testEnv)
-      .prepare(
-        `UPDATE custody_connections
+  ]);
+  await seedByokCustodyWallet(getDb(testEnv), {
+    organizationId: "org_test",
+    projectId: "proj_test",
+    provider: "privy",
+    custodyConnectionId: connectionId,
+    id: input.id,
+    walletId: input.walletId,
+    publicKey: input.publicKey ?? AUTHORITY,
+    status: input.status,
+  });
+  await getDb(testEnv)
+    .prepare(
+      `UPDATE custody_connections
          SET default_custody_wallet_id = ?, status = 'active',
              last_check_status = 'success', last_check_at = sdp_iso_now(),
              activated_at = sdp_iso_now()
          WHERE id = ?`
-      )
-      .bind(input.id, connectionId),
-  ]);
+    )
+    .bind(input.id, connectionId)
+    .run();
 }
 
 function createToken(overrides: Partial<Token> = {}): Token {

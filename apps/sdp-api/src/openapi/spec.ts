@@ -71,7 +71,7 @@ const OPENAPI_TAG = {
   MEMBERS: { name: "Members", description: "Organization membership invitations and roles." },
   WALLETS: {
     name: "Wallets",
-    description: "Wallet signing provider configuration and wallet management.",
+    description: "Custody wallet creation, reads, updates and signer checks.",
   },
   PROJECTS: {
     name: "Projects",

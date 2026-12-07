@@ -17,6 +17,10 @@ Pass `token` as `SOL` for native SOL, a well-known symbol such as `USDC`, or an 
 
 Amounts are decimal strings in whole-token units: `"100.00"` is 100 tokens, whatever the mint's decimals. Every amount you send SDP takes this form, and SDP converts it to base units when it builds the transaction. Wallet balance responses return both forms: `amount` in base units and `uiAmount` as a decimal string.
 
+## Associated token accounts
+
+Payments reads and sends SPL tokens only through a wallet's associated token account: the one address derived from the wallet, the mint and the mint's token program (SPL Token or Token-2022). Wallet balances count that account, and transfers, payouts and off-ramp sales spend from it. Tokens in any other token account the wallet owns are left out of wallet balances and can't be sent through Payments. Move them into the associated token account first.
+
 ## Transfer execution
 
 `POST /v1/payments/transfers/execute` runs the whole transfer on the server. SDP builds the transaction, has the source wallet's custody provider sign it, submits it to your project's cluster, and waits for the cluster to finalize it before it answers.

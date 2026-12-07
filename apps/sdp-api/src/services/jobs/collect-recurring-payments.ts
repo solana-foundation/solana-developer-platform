@@ -131,11 +131,7 @@ async function resolveSourceWallet(
     return null;
   }
 
-  const wallet = await new CustodyRuntimeTargets(
-    getDb(env),
-    env,
-    new Map()
-  ).findOperationalWalletById({
+  const wallet = await new CustodyRuntimeTargets(getDb(env), env).findOperationalWalletById({
     organizationId: row.organization_id,
     projectId: row.project_id,
     custodyWalletId: row.source_custody_wallet_id,

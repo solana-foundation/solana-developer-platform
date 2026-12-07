@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -63,11 +64,14 @@ beforeEach(async () => {
     VALUES ('conn_sign_only', ?, ?, 'fireblocks', 'project', 'cred_sign_only', ?, 'pending')`,
     [scope.organizationId, scope.projectId, scope.projectId]
   );
-  await db().execute(
-    `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key)
-    VALUES ('wallet_sign_only', 'conn_sign_only', 'fb_0', ?)`,
-    [TEST_CUSTODY_PUBLIC_KEY]
-  );
+  await seedByokCustodyWallet(db(), {
+    ...scope,
+    provider: "fireblocks",
+    custodyConnectionId: "conn_sign_only",
+    id: "wallet_sign_only",
+    walletId: "fb_0",
+    publicKey: TEST_CUSTODY_PUBLIC_KEY,
+  });
 });
 afterEach(() => vi.restoreAllMocks());
 

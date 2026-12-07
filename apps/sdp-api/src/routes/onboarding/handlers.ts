@@ -7,6 +7,7 @@ import { notFound } from "@/lib/errors";
 import { projectOrganizationSettings } from "@/lib/organization-access";
 import { success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
+import { getProjectProviderAvailability } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import type { OnboardingAccess } from "./access";
 import { ONBOARDING_VERSION, resolveOnboardingSetup } from "./state";
@@ -55,52 +56,67 @@ async function fetchOrganization(db: DatabaseClient, orgId: string) {
 
 /**
  * The distinct custody providers backing the organization's default sandbox
- * project: every provider with an active Managed config or an active BYOK
- * connection there, in `CUSTODY_PROVIDERS` order.
+ * project: every provider SDP provides there as Managed custody and every
+ * provider with an active BYOK connection there, in `CUSTODY_PROVIDERS` order.
+ * Read from one snapshot so a project or connection that changes mid-read is
+ * never half reported.
  *
+ * @param env - Process environment the Managed availability is decided against.
  * @param db - Database client.
  * @param organizationId - The organization whose default sandbox project is read.
- * @returns The providers in tuple order, empty when the project has no custody backend.
+ * @returns The providers in tuple order, empty when the organization has no active default sandbox project.
  */
 async function fetchCustodyProviders(
+  env: Env,
   db: DatabaseClient,
   organizationId: string
 ): Promise<CustodyProvider[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT cc.provider
-         FROM projects p
-         JOIN custody_configs cc
-           ON cc.organization_id = p.organization_id AND cc.project_id = p.id
-        WHERE p.organization_id = ?
-          AND p.slug = 'default-sandbox'
-          AND p.environment = 'sandbox'
-          AND p.status = 'active'
-          AND cc.status = 'active'
-       UNION
-       SELECT conn.provider
-         FROM projects p
-         JOIN custody_connections conn
-           ON conn.organization_id = p.organization_id AND conn.project_id = p.id
-        WHERE p.organization_id = ?
-          AND p.slug = 'default-sandbox'
-          AND p.environment = 'sandbox'
-          AND p.status = 'active'
-          AND conn.status = 'active'`
-    )
-    .bind(organizationId, organizationId)
-    .all<{ provider: string }>();
+  return db.transaction(async (tx) => {
+    await tx.queryMany("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    const project = await tx.queryOne<{ id: string }>(
+      `SELECT id
+         FROM projects
+        WHERE organization_id = ?
+          AND slug = 'default-sandbox'
+          AND environment = 'sandbox'
+          AND status = 'active'`,
+      [organizationId]
+    );
+    if (!project) {
+      return [];
+    }
+    const scope = { organizationId, projectId: project.id };
+    const availability = await getProjectProviderAvailability(env, tx, scope);
+    const connections = await tx.queryMany<{ provider: string }>(
+      `SELECT DISTINCT provider
+         FROM custody_connections
+        WHERE organization_id = ?
+          AND project_id = ?
+          AND status = 'active'`,
+      [scope.organizationId, scope.projectId]
+    );
 
-  const backed = new Set(results.map((row) => row.provider));
-  return CUSTODY_PROVIDERS.filter((provider) => backed.has(provider));
+    const backed = new Set<string>(connections.map((row) => row.provider));
+    for (const entry of availability.providers) {
+      if (entry.family === "custody" && entry.modes.includes("managed")) {
+        backed.add(entry.provider);
+      }
+    }
+    return CUSTODY_PROVIDERS.filter((provider) => backed.has(provider));
+  });
 }
 
 async function buildOnboardingSetup(params: {
   canManage: boolean;
+  env: Env;
   db: DatabaseClient;
   organization: Awaited<ReturnType<typeof fetchOrganization>>;
 }) {
-  const custodyProviders = await fetchCustodyProviders(params.db, params.organization.id);
+  const custodyProviders = await fetchCustodyProviders(
+    params.env,
+    params.db,
+    params.organization.id
+  );
   return resolveOnboardingSetup({
     completedAt: params.organization.onboardingCompletedAt,
     custodyProviders,
@@ -120,6 +136,7 @@ export const getOnboardingStatus = async (c: AppContext) => {
   const organization = await fetchOrganization(db, session.organizationId);
   const setup = await buildOnboardingSetup({
     canManage: memberRole === "admin",
+    env: c.env,
     db,
     organization,
   });

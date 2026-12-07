@@ -62,7 +62,7 @@ describe("isCredentialKey", () => {
   });
 
   it("leaves public ids alone", () => {
-    // `signingKeyId` is a persisted resource id on the DFNS provider config,
+    // `signingKeyId` is a persisted resource id (a Fireblocks signing key registration),
     // the join key for signing-path debugging — only the bare `signingKey`
     // key-material name is a credential.
     for (const key of ["tokenId", "walletId", "apiKeyId", "credentialId", "signingKeyId"]) {

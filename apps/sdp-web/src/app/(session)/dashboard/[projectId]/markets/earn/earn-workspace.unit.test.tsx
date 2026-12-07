@@ -5,36 +5,23 @@ import { type ComponentProps, useEffect } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as treasuryWorkspace from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace";
-import * as workspace from "@/contexts/dashboard-workspace-context";
-import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { DashboardUrlStateProvider, replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
-import { dashboardFlagsAt } from "@/test/release-channel-flags";
 import * as integrationGuide from "./earn-integration-guide";
 import { EarnWorkspace } from "./earn-workspace";
 import * as embeddedYield from "./embedded-yield-dashboard";
+import * as treasuryWorkspace from "./treasury/treasury-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 let treasuryMounts = 0;
 
 /** The holdings workspace, as the view it was asked for, counting its mounts. */
-function TreasuryStub({
-  view,
-}: ComponentProps<typeof treasuryWorkspace.TreasurySolutionsWorkspace>) {
+function TreasuryStub({ view }: ComponentProps<typeof treasuryWorkspace.TreasuryWorkspace>) {
   useEffect(() => {
     treasuryMounts += 1;
   }, []);
   return <div data-panel="treasury" data-view={view} />;
-}
-
-/** The deployment's flags on beta, custody on or off. */
-function stubWorkspace(custody: boolean) {
-  vi.mocked(vi.spyOn(workspace, "useDashboardWorkspace"), { partial: true }).mockReturnValue({
-    dashboardAccess: resolveDashboardAccess("admin"),
-    flags: { ...dashboardFlagsAt("beta"), custody },
-  });
 }
 
 const EARN_URL = "/dashboard/prj_test_sandbox/markets/earn";
@@ -53,8 +40,7 @@ function panel(container: HTMLElement): Record<string, string | undefined> {
 
 beforeEach(() => {
   treasuryMounts = 0;
-  stubWorkspace(true);
-  vi.spyOn(treasuryWorkspace, "TreasurySolutionsWorkspace").mockImplementation(TreasuryStub);
+  vi.spyOn(treasuryWorkspace, "TreasuryWorkspace").mockImplementation(TreasuryStub);
   vi.spyOn(embeddedYield, "EmbeddedYieldDashboard").mockImplementation(({ integrationHref }) => (
     <div data-panel="customers" data-href={integrationHref} />
   ));
@@ -73,17 +59,12 @@ afterEach(() => {
 describe("EarnWorkspace", () => {
   it.each([
     ["", "strategies"],
-    ["?tab=cash", "cash"],
     ["?tab=movements", "movements"],
+    // A stale link from before Cash was cut opens Strategies, as the strip does.
+    ["?tab=cash", "strategies"],
     ["?tab=unknown", "strategies"],
   ])("renders the holdings workspace's view for %s", (search, view) => {
     expect(panel(renderAt(search))).toEqual({ panel: "treasury", view });
-  });
-
-  it("falls back to Strategies on Cash where custody does not run, as the strip leaves it out", () => {
-    stubWorkspace(false);
-
-    expect(panel(renderAt("?tab=cash"))).toEqual({ panel: "treasury", view: "strategies" });
   });
 
   it("renders Customers with Integrate leading to the Integration tab", () => {
@@ -100,15 +81,15 @@ describe("EarnWorkspace", () => {
     });
   });
 
-  // One holdings workspace serves the three tabs, so an open deposit or withdrawal dialog and
-  // the reads behind it survive a tab switch.
-  it("keeps the holdings workspace mounted across Strategies, Cash and Movements", () => {
+  // One holdings workspace serves both tabs, so an open deposit or withdrawal dialog and the
+  // reads behind it survive a tab switch.
+  it("keeps the holdings workspace mounted across Strategies and Movements", () => {
     const container = renderAt("");
 
-    act(() => replaceDashboardSearchParams({ tab: "cash" }));
-    expect(panel(container)).toEqual({ panel: "treasury", view: "cash" });
     act(() => replaceDashboardSearchParams({ tab: "movements" }));
     expect(panel(container)).toEqual({ panel: "treasury", view: "movements" });
+    act(() => replaceDashboardSearchParams({ tab: null }));
+    expect(panel(container)).toEqual({ panel: "treasury", view: "strategies" });
 
     expect(treasuryMounts).toBe(1);
   });

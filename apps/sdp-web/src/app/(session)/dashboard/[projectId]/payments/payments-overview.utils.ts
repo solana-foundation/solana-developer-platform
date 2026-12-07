@@ -7,6 +7,7 @@ import {
 } from "@sdp/types/payments";
 import { SOL_DECIMALS, SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import type { BadgeVariant } from "@sdp/ui/badge";
+import { isAddress } from "@solana/kit";
 import { toTitleCase } from "@/app/(session)/dashboard/[projectId]/activity-format-utils";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
@@ -85,6 +86,14 @@ export function isSolBalance(balance: Pick<CustodyWalletTokenBalance, "token" | 
 
 export function shortenAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+}
+
+/**
+ * A balance row's token name as shown: a mint address standing in for a name is shortened, and a
+ * real name is left whole for the row's `truncate` to clip at its width.
+ */
+export function balanceTokenLabel(name: string): string {
+  return isAddress(name) ? shortenAddress(name) : name;
 }
 
 /**
@@ -443,7 +452,7 @@ export function countUnpricedHoldings(balances: CustodyWalletTokenBalance[]): nu
 
 /**
  * The rows a balance list shows: every holding, priced or not, so the list agrees with the
- * "Tokens held" count beside it. A row holding nothing (a spent token account) is dropped; a
+ * "Tokens" count beside it. A row holding nothing (a spent token account) is dropped; a
  * holding with no price feed, such as SOL off mainnet, stays and shows no dollar value.
  */
 export function normalizeAggregateBalances(

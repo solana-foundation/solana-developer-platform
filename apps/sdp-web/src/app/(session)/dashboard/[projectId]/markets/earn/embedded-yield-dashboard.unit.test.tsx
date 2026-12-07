@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   error: undefined as Error | undefined,
   isInitialLoading: false,
   strategies: [] as EarnStrategy[],
-  fetchPositions: vi.fn<() => Promise<EarnWalletPosition[]>>(),
   summaryOptions: vi.fn<(options?: { detailsVisible?: boolean }) => void>(),
 }));
 
@@ -29,7 +28,6 @@ vi.mock("@/lib/use-solana-cluster", () => ({
 }));
 
 vi.mock("./earn-data", () => ({
-  fetchEarnWalletPositions: mocks.fetchPositions,
   useEarnWalletPositionSummary: (options?: { detailsVisible?: boolean }) => {
     mocks.summaryOptions(options);
     return {
@@ -119,7 +117,6 @@ afterEach(() => {
   mocks.error = undefined;
   mocks.isInitialLoading = false;
   mocks.strategies = [];
-  mocks.fetchPositions.mockReset();
   mocks.summaryOptions.mockReset();
   vi.useRealTimers();
 });
@@ -573,7 +570,6 @@ describe("EmbeddedYieldDashboard", () => {
     expect(screen.getByText("September 2, 2026")).toBeTruthy();
     expect(within(details).getAllByRole("article")).toHaveLength(positions.length);
     expect(within(details).getAllByText("$1.00")).toHaveLength(positions.length);
-    expect(mocks.fetchPositions).not.toHaveBeenCalled();
   });
 
   it("opens wallet addresses on the active project cluster", async () => {
@@ -619,23 +615,6 @@ describe("EmbeddedYieldDashboard", () => {
         },
       ],
     };
-    mocks.fetchPositions.mockResolvedValue([
-      {
-        id: "position_1",
-        ownerAddress: "11111111111111111111111111111111",
-        provider: "kamino",
-        providerReference: "vault_1",
-        label: "USDC Core Yield",
-        tokenMint: USDC,
-        shareMint: "share_mint",
-        createdAt: "2026-09-02T00:00:00.000Z",
-        closedAt: null,
-        shares: "5.9",
-        withdrawableShares: "5.9",
-        tokenValue: "5.9",
-      },
-    ]);
-
     renderDashboard();
     fireEvent.click(
       screen.getByRole("button", { name: "View customer wallets for USDC Core Yield" })

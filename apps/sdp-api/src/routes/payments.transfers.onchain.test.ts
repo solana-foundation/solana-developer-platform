@@ -2,10 +2,12 @@ import { FeePaymentError } from "@sdp/fee-payment/port";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import {
+  address,
   generateKeyPairSigner,
   getSignatureFromTransaction,
   getTransactionDecoder,
 } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "@/app";
@@ -17,7 +19,7 @@ import { AuditService } from "@/services/audit.service";
 import { INSUFFICIENT_FUNDS_MESSAGE } from "@/services/fee-payment-errors";
 import { moonpayWebhook } from "@/services/ramps/webhooks/moonpay";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { installClusterRpcStub, tokenAccountsByOwnerResult } from "@/test/helpers/cluster-rpc";
+import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
 import { env } from "@/test/helpers/env";
 import {
@@ -50,6 +52,7 @@ import {
 } from "@/test/helpers/payments-transfers";
 import { required } from "@/test/helpers/required";
 import { TEST_MOCK_FEE_PAYER } from "@/test/helpers/sponsor-signing";
+import { tokenAccountInfoResult } from "@/test/helpers/token-mints";
 
 /**
  * An off-ramp awaiting its 1-unit deposit to wallet2, as a MoonPay sell leaves it. Defaults to a
@@ -127,19 +130,19 @@ describe("Payments routes — on-chain transfers", () => {
   installPaymentsRouteTestHooks();
   const rpc = installClusterRpcStub();
 
-  function answerSourceUsdcTokenAccount(mint: string) {
+  /** The source wallet's USDC ATA, as the one `getAccountInfo` an SPL send makes reads it. */
+  function answerSourceUsdcTokenAccount(
+    mint: string,
+    owner: string = TEST_SOLANA_ADDRESSES.wallet1
+  ) {
     rpc.answer(
-      "getTokenAccountsByOwner",
-      tokenAccountsByOwnerResult(1, [
-        {
-          pubkey: TEST_SOLANA_ADDRESSES.wallet3,
-          mint,
-          amount: "1000000000",
-          decimals: 6,
-          uiAmountString: "1000",
-          state: "initialized",
-        },
-      ])
+      "getAccountInfo",
+      tokenAccountInfoResult({
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+        mint: address(mint),
+        owner: address(owner),
+        amount: 1_000_000_000n,
+      })
     );
   }
 
@@ -537,7 +540,7 @@ describe("Payments routes — on-chain transfers", () => {
       publicKey: productionSigner.address,
     });
     await enableMainnetSponsorship();
-    answerSourceUsdcTokenAccount(MAINNET_USDC_MINT);
+    answerSourceUsdcTokenAccount(MAINNET_USDC_MINT, productionSigner.address);
     const transferId = generatePaymentTransferId();
     await seedOfframpDeposit({
       transferId,
@@ -652,7 +655,7 @@ describe("Payments routes — on-chain transfers", () => {
       publicKey: productionSigner.address,
     });
     await enableMainnetSponsorship();
-    answerSourceUsdcTokenAccount(MAINNET_USDC_MINT);
+    answerSourceUsdcTokenAccount(MAINNET_USDC_MINT, productionSigner.address);
 
     const res = await postTransfer(
       {
@@ -667,7 +670,7 @@ describe("Payments routes — on-chain transfers", () => {
     expect(res.status).toBe(200);
     expect(rpc.calls).toContainEqual({
       cluster: "mainnet-beta",
-      method: "getTokenAccountsByOwner",
+      method: "getAccountInfo",
     });
     expect(rpc.calls.filter((call) => call.cluster === "devnet")).toEqual([]);
     const stored = await getDb(env)

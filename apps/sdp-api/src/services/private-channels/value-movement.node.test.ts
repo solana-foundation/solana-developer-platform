@@ -158,7 +158,6 @@ function execute(kind: "deposit" | "withdrawal" | "transfer") {
     userId: "usr_pc_execution",
     wallet: {
       id: "cw_execution",
-      custodyConfigId: "cfg_execution",
       walletId: "wallet_execution",
       publicKey: signer.address,
       status: "active" as const,

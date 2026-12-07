@@ -68,6 +68,7 @@ describe("coinbase account provisioning", () => {
       {
         orgId: "org_abc",
         projectId: "proj_1",
+        walletSeed: "seed-1",
       }
     );
 
@@ -80,7 +81,7 @@ describe("coinbase account provisioning", () => {
     const names: string[] = [];
     mockCreateCapturingNames(names);
 
-    const base = { orgId: "org_abc", projectId: "proj_1" };
+    const base = { orgId: "org_abc", projectId: "proj_1", walletSeed: "seed-1" };
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), base);
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), base);
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), { ...base, orgId: "org_other" });
@@ -92,7 +93,6 @@ describe("coinbase account provisioning", () => {
       createCoinbaseEnv({ COINBASE_CDP_ACCOUNT_NAMESPACE: "staging" }),
       base
     );
-    await provisionCoinbaseInSandbox(createCoinbaseEnv(), { ...base, walletSeed: "seed-1" });
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), { ...base, walletSeed: "seed-2" });
 
     // Retries of the same identity are deterministic…
@@ -132,10 +132,12 @@ describe("coinbase account provisioning", () => {
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), {
       orgId: `${longPrefix}x`,
       projectId: "proj_1",
+      walletSeed: "seed-1",
     });
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), {
       orgId: `${longPrefix}y`,
       projectId: "proj_1",
+      walletSeed: "seed-1",
     });
 
     expect(names[0]).not.toBe(names[1]);
@@ -172,6 +174,7 @@ describe("coinbase account provisioning", () => {
       {
         orgId: "org_abc",
         projectId: "proj_1",
+        walletSeed: "seed-1",
         reuseExisting: true,
       }
     );
@@ -220,6 +223,7 @@ describe("coinbase account provisioning", () => {
     await provisionCoinbaseInSandbox(createCoinbaseEnv(), {
       orgId: "org_abc",
       projectId: "proj_1",
+      walletSeed: "seed-1",
     });
 
     const headers = new Headers(required(required(fetchMock.mock.calls[0])[1]).headers);
@@ -261,6 +265,7 @@ describe("coinbase account provisioning", () => {
 
     const result = await provisionCoinbaseInSandbox(createCoinbaseEnv(), {
       orgId: "org_abc",
+      walletSeed: "seed-1",
       reuseExisting: true,
     });
 
@@ -288,6 +293,7 @@ describe("coinbase account provisioning", () => {
     await expect(
       provisionCoinbaseInSandbox(createCoinbaseEnv(), {
         orgId: "org_abc",
+        walletSeed: "seed-1",
         reuseExisting: true,
       })
     ).rejects.toThrowError(/could not be resolved by name/i);
@@ -315,6 +321,7 @@ describe("coinbase account provisioning", () => {
     await expect(
       provisionCoinbaseInSandbox(createCoinbaseEnv(), {
         orgId: "org_abc",
+        walletSeed: "seed-1",
         reuseExisting: true,
       })
     ).rejects.toThrowError(/could not be resolved by name/i);

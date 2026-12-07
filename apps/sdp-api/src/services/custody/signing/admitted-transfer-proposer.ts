@@ -1,3 +1,4 @@
+import type { CustodyClient } from "@sdp/custody/client";
 import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import { ProviderCallError, type ProviderCallFailure, type Transfer } from "@sdp/custody/outcome";
 import type { WalletRef } from "@sdp/custody/provider";
@@ -20,8 +21,13 @@ import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, serviceUnavailable } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
-import type { CustodyTransfers } from "./admitted-signer";
-import { createFireblocksTransfersFromCredential } from "./provider-adapter-factory";
+import {
+  type CustodyProposals,
+  type CustodyTransfers,
+  custodyClient,
+  proposalsOf,
+  transfersOf,
+} from "./admitted-signer";
 import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /**
@@ -292,7 +298,7 @@ export function admittedTransferProposer(
         assertWalletMovementAdmitted(decision, context);
         assertBoundTo(live, request.intent, request.sourceAddress);
         // Built here, so a credential or wallet that cannot be used refuses before anything is sent.
-        transfers = await transfersOf(live, admitted);
+        transfers = transfersOf(await proposalClient(live, admitted));
         wallet = proposalWallet(live);
       } catch (error) {
         throw new ProposalNotSentError(error);
@@ -318,11 +324,28 @@ export async function neverCreates(): Promise<void> {
   throw new Error("This custody handle cannot create at the provider");
 }
 
-function transfersOf(access: ProposalAccess, admit: () => Promise<void>) {
-  return createFireblocksTransfersFromCredential(
-    { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
-    admit
-  );
+/** The Custody Proposal handlers of a Connection's BYOK credential. `admit` runs before every create. */
+export async function connectionProposals(
+  access: ProposalAccess,
+  admit: () => Promise<void>
+): Promise<CustodyProposals> {
+  return proposalsOf(await proposalClient(access, admit));
+}
+
+/** The custody client for a Connection's proposals and transfers, under its BYOK credential. */
+function proposalClient(
+  access: ProposalAccess,
+  admit: () => Promise<void>
+): Promise<CustodyClient> {
+  return custodyClient({
+    credential: {
+      provider: "fireblocks",
+      apiKey: access.apiKey,
+      apiSecretPem: access.apiSecretPem,
+    },
+    custodyMode: "byok",
+    admit,
+  });
 }
 
 export function proposalWallet(access: ProposalAccess): WalletRef {
@@ -356,7 +379,7 @@ async function readRecorded(
   externalId: string
 ): Promise<Transfer | null> {
   return refuseMismatchedAnswer(
-    (await transfersOf(access, neverCreates)).read(
+    transfersOf(await proposalClient(access, neverCreates)).read(
       { by: "external_id", id: externalId },
       { wallet: proposalWallet(access), assetId: recorded.assetId }
     ),
@@ -396,7 +419,7 @@ export function proposalRecovery(
       // still verified against the recorded intent before the only mutation this can make.
       const transfer = await readRecorded(access, binding, externalId);
       if (transfer === null || transfer.phase !== "pending") return false;
-      return (await transfersOf(access, neverCreates)).cancel(transfer.providerId);
+      return transfersOf(await proposalClient(access, neverCreates)).cancel(transfer.providerId);
     },
   };
 }
@@ -431,7 +454,7 @@ export function proposalCanceller(
     },
     prepare: loadAccess,
     async cancel(transactionId, access) {
-      return (await transfersOf(access, neverCreates)).cancel(transactionId);
+      return transfersOf(await proposalClient(access, neverCreates)).cancel(transactionId);
     },
   };
 }

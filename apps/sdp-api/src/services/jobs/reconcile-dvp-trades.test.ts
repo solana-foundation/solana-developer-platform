@@ -15,7 +15,7 @@ import {
   signatureStatusesRead,
   signatureStatusesReply,
 } from "@/test/helpers/cluster-rpc";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -35,7 +35,6 @@ const { reconcileDvpTrades } = await import("./reconcile-dvp-trades");
 
 const PROJECT_ID = "prj_dvp_job_test";
 const PRODUCTION_PROJECT_ID = `${PROJECT_ID}_production`;
-const CUSTODY_CONFIG_ID = "cust_dvp_job_test";
 const CUSTODY_WALLET_ID = "cwlt_dvp_job_test";
 
 /** A real base58 64-byte signature, so the resolving job's validation accepts it. */
@@ -183,7 +182,6 @@ describe("reconcileDvpTrades", () => {
     const db = getDb(env);
     await db.prepare("DELETE FROM dvp_trades").run();
     await db.prepare("DELETE FROM custody_wallets").run();
-    await db.prepare("DELETE FROM custody_configs").run();
     await db.prepare("DELETE FROM projects").run();
     await db
       .prepare(
@@ -203,28 +201,13 @@ describe("reconcileDvpTrades", () => {
       members: [],
       ids: { sandbox: PROJECT_ID, production: PRODUCTION_PROJECT_ID },
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: CUSTODY_CONFIG_ID,
-          organizationId: TEST_ORG.id,
-          projectId: PROJECT_ID,
-          provider: "local",
-          configEncrypted: "x",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: CUSTODY_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: CUSTODY_CONFIG_ID },
-          walletId: "w1",
-          publicKey: "5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn",
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT_ID,
+      provider: "local",
+      id: CUSTODY_WALLET_ID,
+      walletId: "w1",
+      publicKey: "5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn",
     });
   });
 

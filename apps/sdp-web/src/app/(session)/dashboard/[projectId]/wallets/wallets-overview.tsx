@@ -50,7 +50,7 @@ import {
 
 interface WalletsOverviewProps {
   canManageCustody: boolean;
-  configsError: string | null;
+  providersError: string | null;
   wallets: CustodyWalletSummary[];
   walletsError: string | null;
 }
@@ -409,16 +409,16 @@ function WalletsToolbar({
 
 function EmptyWallets({
   canManageCustody,
-  configsError,
+  providersError,
 }: {
   canManageCustody: boolean;
-  configsError: string | null;
+  providersError: string | null;
 }) {
   const t = useTranslations();
   const projectHref = useProjectHref();
   return (
     <div className="contents" data-wallets-empty>
-      {configsError ? <p className="text-body text-error">{configsError}</p> : null}
+      {providersError ? <p className="text-body text-error">{providersError}</p> : null}
       <ListEmptyState
         message={
           canManageCustody
@@ -447,7 +447,7 @@ function EmptyWallets({
 
 export function WalletsOverview({
   canManageCustody,
-  configsError,
+  providersError,
   wallets,
   walletsError,
 }: WalletsOverviewProps) {
@@ -544,7 +544,7 @@ export function WalletsOverview({
     return (
       <>
         {toolbarRowHold}
-        <EmptyWallets canManageCustody={canManageCustody} configsError={configsError} />
+        <EmptyWallets canManageCustody={canManageCustody} providersError={providersError} />
       </>
     );
   }
@@ -576,7 +576,7 @@ export function WalletsOverview({
         </DashboardHeaderTabsTrailing>
       ) : null}
 
-      {configsError ? <p className="text-body text-secondary">{configsError}</p> : null}
+      {providersError ? <p className="text-body text-secondary">{providersError}</p> : null}
 
       {searchable ? (
         <div className="max-w-md">
