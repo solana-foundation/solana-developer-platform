@@ -458,19 +458,25 @@ export async function submitSubscriptionPreparedTransaction(input: {
     throw error;
   }
   const audit = new AuditService(getDb(env));
-  const intent = await audit.beginCritical(c, {
-    organizationId: input.subscription.organization_id,
-    action: "sign",
-    resourceType: "payment_subscription",
-    resourceId: input.subscription.id,
-    metadata: {
-      projectId: input.subscription.project_id,
-      planId: plan.id,
-      operation: build.operation,
-      preparedTransactionId: build.id,
-      subscriber: build.subscriber_address,
-    },
-  });
+  // A failed audit write sends nothing, so it frees the claim for an immediate retry.
+  const intent = await audit
+    .beginCritical(c, {
+      organizationId: input.subscription.organization_id,
+      action: "sign",
+      resourceType: "payment_subscription",
+      resourceId: input.subscription.id,
+      metadata: {
+        projectId: input.subscription.project_id,
+        planId: plan.id,
+        operation: build.operation,
+        preparedTransactionId: build.id,
+        subscriber: build.subscriber_address,
+      },
+    })
+    .catch(async (error: unknown) => {
+      await releaseClaim();
+      throw error;
+    });
   let signature: Signature;
   try {
     signature = await submitSponsoredTransaction({
