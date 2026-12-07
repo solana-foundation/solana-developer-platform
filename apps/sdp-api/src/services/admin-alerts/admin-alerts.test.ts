@@ -649,6 +649,38 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(sentEmails().map((email) => email.to)).toEqual([TEST_USER.email]);
     });
 
+    it("holds a kind a newer revision wrote and still sends the rest of the batch", async () => {
+      // As after a rollback: an alert of a kind this revision does not know, written first.
+      await asWorker(async () => {
+        const db = getDb(env);
+        await db.execute(
+          `INSERT INTO admin_alerts (id, organization_id, kind, source_key, details, occurred_at, created_at)
+           VALUES ('aalt_future', ?, 'from_a_newer_revision', 'future:1', '{}'::jsonb, ?, ?)`,
+          [ORGANIZATION_ID, new Date().toISOString(), "2026-01-01T00:00:00.000Z"]
+        );
+        await db.execute(
+          `INSERT INTO admin_alert_deliveries (alert_id, organization_id, user_id, email, audience, created_at)
+           VALUES ('aalt_future', ?, ?, ?, 'admin', ?)`,
+          [
+            ORGANIZATION_ID,
+            TEST_USER.id,
+            TEST_USER.email,
+            new Date(Date.now() - 1000).toISOString(),
+          ]
+        );
+      });
+      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
+      expect(await runWorker()).toMatchObject({ sent: 2, held: 1, failed: 0 });
+      expect(sentEmails()).toHaveLength(2);
+      const held = await asWorker(() =>
+        getDb(env).queryOne<{ status: string; attempts: number; claimed_until: string | null }>(
+          "SELECT status, attempts, claimed_until FROM admin_alert_deliveries WHERE alert_id = 'aalt_future'"
+        )
+      );
+      expect(held).toMatchObject({ status: "pending", attempts: 0 });
+      expect(held?.claimed_until).not.toBeNull();
+    });
+
     it("does not email an admin twice when a run repeats", async () => {
       await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
       await runWorker();

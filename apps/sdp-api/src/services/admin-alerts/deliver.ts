@@ -20,6 +20,7 @@ import { iterableEmailConfig, sendIterableEmail } from "@/services/iterable-emai
 import type { Env } from "@/types/env";
 import {
   ADMIN_ALERT_KINDS,
+  type AdminAlertKind,
   ALERT_KINDS_SENT_WHEN_OFF,
   adminAlertDetailsSchema,
   adminAlertEmail,
@@ -43,7 +44,8 @@ const claimedDeliverySchema = z.object({
 });
 
 const deliveryTargetSchema = z.object({
-  kind: z.enum(ADMIN_ALERT_KINDS),
+  /** Read as text: a kind a newer revision wrote is held for it, not a reason to stop the batch. */
+  kind: z.string(),
   details: z.unknown(),
   occurred_at: z.string(),
   audience: z.enum(ADMIN_ALERT_AUDIENCES),
@@ -138,7 +140,14 @@ async function settle(
   return changed > 0;
 }
 
-type DeliveryOutcome = "sent" | "failed" | "suppressed";
+type DeliveryOutcome = "sent" | "failed" | "suppressed" | "held";
+
+/** How long a delivery of a kind this revision cannot render waits for one that can. */
+const UNKNOWN_KIND_HOLD_MS = RETRY_MAX_MS;
+
+function isKnownKind(kind: string): kind is AdminAlertKind {
+  return ADMIN_ALERT_KINDS.some((candidate) => candidate === kind);
+}
 
 async function deliverOne(
   env: Env,
@@ -148,10 +157,25 @@ async function deliverOne(
   context: { clock: () => Date; dashboardOrigin: string }
 ): Promise<DeliveryOutcome> {
   const target = await deliveryTarget(db, delivery);
+  if (!isKnownKind(target.kind)) {
+    // A newer revision wrote this kind, and this one (after a rollback) cannot render it. Hold
+    // the delivery without counting the claim, so a revision that can still sends it; the age
+    // limit abandons it if none does within a day.
+    await settle(db, delivery, claimId, {
+      set: "status = 'pending', claimed_until = ?, attempts = attempts - 1",
+      values: [new Date(context.clock().getTime() + UNKNOWN_KIND_HOLD_MS).toISOString()],
+    });
+    getLogger().warn(
+      { event: "sdp_admin_alert_kind_unknown", alertId: delivery.alert_id, kind: target.kind },
+      "admin alert kind is unknown to this revision; its delivery is held for a newer one"
+    );
+    return "held";
+  }
+  const kind = target.kind;
   const turnedOff =
     target.audience === "admin" &&
     target.alert_emails === "false" &&
-    !ALERT_KINDS_SENT_WHEN_OFF.has(target.kind);
+    !ALERT_KINDS_SENT_WHEN_OFF.has(kind);
   if (target.recipient_email === null || turnedOff) {
     await settle(db, delivery, claimId, {
       set: "status = 'suppressed', claimed_until = NULL",
@@ -168,7 +192,7 @@ async function deliverOne(
     await sendIterableEmail(env, {
       to: target.recipient_email,
       ...adminAlertEmail({
-        kind: target.kind,
+        kind,
         audience: target.audience,
         details,
         occurredAt: target.occurred_at,
@@ -215,12 +239,19 @@ async function deliverOne(
  * already past.
  *
  * @param clock - The time now; tests pass a fixed or stepping clock.
- * @returns How many were sent, failed (to be retried), suppressed, and abandoned.
+ * @returns How many were sent, failed (to be retried), suppressed, held for a newer revision (a
+ *   kind this one cannot render), and abandoned.
  */
 export async function deliverAdminAlerts(
   env: Env,
   clock: () => Date = () => new Date()
-): Promise<{ sent: number; failed: number; suppressed: number; abandoned: number }> {
+): Promise<{
+  sent: number;
+  failed: number;
+  suppressed: number;
+  held: number;
+  abandoned: number;
+}> {
   const dashboardOrigin = new URL(dashboardUrlSchema.parse(env.FRONTEND_URL)).origin;
   const db = getDb(env);
   const now = clock();
@@ -246,7 +277,7 @@ export async function deliverAdminAlerts(
     );
   }
 
-  const outcomes = { sent: 0, failed: 0, suppressed: 0 };
+  const outcomes = { sent: 0, failed: 0, suppressed: 0, held: 0 };
   for (let index = 0; index < ADMIN_ALERT_DELIVERY_BATCH; index += 1) {
     const claimId = crypto.randomUUID();
     const delivery = await claimNext(db, clock(), claimId);
