@@ -24,11 +24,8 @@ import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repo
  *   them, so each version moves into `secret_retirements` for
  *   `retire-secrets`, and the row stops naming it.
  * - Ciphertext held in Postgres (`encrypted_db` Credentials, Fireblocks CSR
- *   keys, legacy custody configs, private channel SPC credentials): erased in
- *   place, which is how each of those stores already ends.
- *
- * Kept: a self-hosted `local` custody config, whose ciphertext is the wallet's
- * signing key itself.
+ *   keys, private channel SPC credentials): erased in place, which is how
+ *   each of those stores already ends.
  */
 
 // The BYOK providers own scanned Secret Manager containers.
@@ -59,9 +56,6 @@ const HOLDS_SECRETS = `(
     WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
     WHERE csr.organization_id = o.id AND csr.encrypted_private_key IS NOT NULL)
-  OR EXISTS (SELECT 1 FROM custody_configs cc
-    WHERE cc.organization_id = o.id AND cc.config_encrypted IS NOT NULL
-      AND cc.provider <> 'local')
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
@@ -114,7 +108,6 @@ export interface RetiredOrganizationSecrets {
   queuedVersions: number;
   connections: number;
   csrKeys: number;
-  custodyConfigs: number;
   privateChannelCredentials: number;
 }
 
@@ -322,14 +315,6 @@ async function retireWithin(
      WHERE organization_id = ? AND encrypted_private_key IS NOT NULL`,
     [organizationId]
   );
-  const custodyConfigs = await tx.execute(
-    // A self-hosted `local` config holds the wallet's own signing key, the only
-    // way to its balances and authorities, so it is kept rather than erased.
-    `UPDATE custody_configs SET status = 'archived', config_encrypted = NULL,
-       updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND config_encrypted IS NOT NULL AND provider <> 'local'`,
-    [organizationId]
-  );
   const privateChannelCredentials = await tx.execute(
     `UPDATE private_channel_users SET spc_credential_ciphertext = NULL,
        disabled_at = COALESCE(disabled_at, sdp_iso_now()), updated_at = sdp_iso_now()
@@ -342,7 +327,6 @@ async function retireWithin(
     queuedVersions: uncontained.length,
     connections: custodyConnections + ringsConnections,
     csrKeys,
-    custodyConfigs,
     privateChannelCredentials,
   };
 }

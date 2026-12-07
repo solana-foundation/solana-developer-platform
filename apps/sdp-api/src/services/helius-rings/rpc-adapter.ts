@@ -18,6 +18,11 @@ import {
   SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
 } from "@solana/kit";
+import {
+  identifySystemInstruction,
+  SYSTEM_PROGRAM_ADDRESS,
+  SystemInstruction,
+} from "@solana-program/system";
 import { createCustomerRpcTransport } from "@/services/rpc-egress";
 import type { Env } from "@/types/env";
 import { RingsAdapterError, type RingsAdapterFailureCode } from "./adapter-error";
@@ -191,9 +196,13 @@ export async function readRingsSignatureStatus(input: {
   }
 }
 
-/** The System program's AdvanceNonceAccount instruction, as its u32 LE tag. */
-const ADVANCE_NONCE_INSTRUCTION = 4;
-const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+/** The one RPC method the liveness read calls; `SolanaRpc` satisfies it. */
+export interface BlockhashValidityRpc {
+  isBlockhashValid(
+    blockhash: Blockhash,
+    config: { commitment: "processed" }
+  ): { send(): Promise<{ value: boolean }> };
+}
 
 /**
  * Whether signed bytes can still land, judged by the blockhash they carry.
@@ -204,14 +213,6 @@ const SYSTEM_PROGRAM = "11111111111111111111111111111111";
  * `null` is "could not tell": an RPC that failed, bytes that do not decode, or a
  * durable-nonce transaction, which never expires by blockhash.
  */
-/** The one RPC method the liveness read calls; `SolanaRpc` satisfies it. */
-export interface BlockhashValidityRpc {
-  isBlockhashValid(
-    blockhash: Blockhash,
-    config: { commitment: "processed" }
-  ): { send(): Promise<{ value: boolean }> };
-}
-
 export async function readRingsTransactionLive(input: {
   signedTransaction: string;
   rpc?: BlockhashValidityRpc;
@@ -224,10 +225,12 @@ export async function readRingsTransactionLive(input: {
     const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
     if (!("instructions" in message)) return null;
     const [first] = message.instructions;
+    // A durable-nonce transaction opens with AdvanceNonceAccount.
     const nonce =
       first !== undefined &&
-      message.staticAccounts[first.programAddressIndex] === SYSTEM_PROGRAM &&
-      first.data?.[0] === ADVANCE_NONCE_INSTRUCTION;
+      message.staticAccounts[first.programAddressIndex] === SYSTEM_PROGRAM_ADDRESS &&
+      first.data !== undefined &&
+      isAdvanceNonceInstruction(first.data);
     if (nonce || !("lifetimeToken" in message) || typeof message.lifetimeToken !== "string") {
       return null;
     }
@@ -240,5 +243,14 @@ export async function readRingsTransactionLive(input: {
     return (await rpc.isBlockhashValid(blockhash, { commitment: "processed" }).send()).value;
   } catch {
     return null;
+  }
+}
+
+/** Whether instruction data decodes as System's AdvanceNonceAccount; unknown data is not. */
+function isAdvanceNonceInstruction(data: Parameters<typeof identifySystemInstruction>[0]): boolean {
+  try {
+    return identifySystemInstruction(data) === SystemInstruction.AdvanceNonceAccount;
+  } catch {
+    return false;
   }
 }

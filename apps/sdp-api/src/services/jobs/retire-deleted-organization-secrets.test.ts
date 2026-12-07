@@ -83,8 +83,12 @@ async function seedSecrets() {
   await insertCredential({ id: "cred_fb", provider: "fireblocks", backend: "gcp_secret_manager" });
   await insertCustodyConnection("conn_fb", "cred_fb", "fireblocks");
   await db().execute(
-    `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key)
-     VALUES ('wallet_fb', 'conn_fb', 'fb_0', ?)`,
+    `INSERT INTO custody_wallets
+       (id, custody_connection_id, wallet_id, public_key,
+        organization_id, project_id, provider, environment)
+     SELECT 'wallet_fb', c.id, 'fb_0', ?, c.organization_id, c.project_id, c.provider, p.environment
+       FROM custody_connections c JOIN projects p ON p.id = c.project_id
+      WHERE c.id = 'conn_fb'`,
     [TEST_CUSTODY_PUBLIC_KEY]
   );
   await insertCredential({
@@ -114,12 +118,6 @@ async function seedSecrets() {
         created_by, expires_at)
      VALUES ('csr_deleted', ?, ?, 'csr-key', 'pem', 'v2.key', ?, '2999-01-01T00:00:00.000Z')`,
     [ORG, PROJECT, USER]
-  );
-  await db().execute(
-    `INSERT INTO custody_configs
-       (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
-     VALUES ('cfg_deleted', ?, ?, 'utila', 'v2.config', 'sdp-custody-kms-v2', 'active')`,
-    [ORG, PROJECT]
   );
   await db().execute(
     `INSERT INTO private_channel_users (id, organization_id, project_id, spc_credential_ciphertext)
@@ -231,7 +229,6 @@ describe("retireOrganizationSecrets", () => {
         queuedVersions: 1,
         connections: 3,
         csrKeys: 1,
-        custodyConfigs: 1,
         privateChannelCredentials: 1,
       },
     });
@@ -275,11 +272,6 @@ describe("retireOrganizationSecrets", () => {
         "SELECT status, encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_deleted'"
       )
     ).toEqual({ status: "archived", encrypted_private_key: null });
-    expect(
-      await db().queryOne(
-        "SELECT status, config_encrypted FROM custody_configs WHERE id = 'cfg_deleted'"
-      )
-    ).toEqual({ status: "archived", config_encrypted: null });
     expect(
       await db().queryOne(
         `SELECT spc_credential_ciphertext, disabled_at IS NOT NULL AS disabled
@@ -531,27 +523,6 @@ describe("retireOrganizationSecrets", () => {
         WHERE id = 'hrop_draft'`
     );
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
-  });
-
-  it("keeps a self-hosted local custody config, whose ciphertext is the wallet's key", async () => {
-    await db().execute(
-      `INSERT INTO custody_configs
-         (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
-       VALUES ('cfg_local', ?, ?, 'local', 'v2.keypair', 'sdp-custody-kms-v2', 'active')`,
-      [ORG, PROJECT]
-    );
-    await markDeleted();
-
-    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
-      retired: 0,
-      waiting: 0,
-      failed: 0,
-    });
-    expect(
-      await db().queryOne(
-        "SELECT status, config_encrypted FROM custody_configs WHERE id = 'cfg_local'"
-      )
-    ).toEqual({ status: "active", config_encrypted: "v2.keypair" });
   });
 });
 
