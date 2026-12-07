@@ -433,6 +433,35 @@ function SubscriptionsToolbar({
   );
 }
 
+/** The plans under the block's heading: their load error, an empty state, or the table. */
+function PlansBody({
+  plans,
+  plansError,
+  ...table
+}: Omit<Parameters<typeof PlansTable>[0], "plans"> & {
+  plans: PaymentSubscriptionPlan[];
+  plansError?: string;
+}) {
+  const t = useTranslations();
+  if (plansError) {
+    return (
+      <LoadError
+        title={t("DashboardPayments.subscriptions.unableToLoadPlans")}
+        error={plansError}
+      />
+    );
+  }
+  if (plans.length === 0) {
+    return (
+      <ListEmptyState
+        message={t("DashboardPayments.subscriptions.noPlansTitle")}
+        description={t("DashboardPayments.subscriptions.noPlansBody")}
+      />
+    );
+  }
+  return <PlansTable plans={plans} {...table} />;
+}
+
 /** The plans block: New plan opens the create form above the plans, their error, or none yet. */
 function PlansBlock({
   plans,
@@ -482,26 +511,15 @@ function PlansBlock({
           onPendingChange={onCreatePendingChange}
         />
       ) : null}
-      {plansError ? (
-        <LoadError
-          title={t("DashboardPayments.subscriptions.unableToLoadPlans")}
-          error={plansError}
-        />
-      ) : plans.length === 0 ? (
-        <ListEmptyState
-          message={t("DashboardPayments.subscriptions.noPlansTitle")}
-          description={t("DashboardPayments.subscriptions.noPlansBody")}
-        />
-      ) : (
-        <PlansTable
-          plans={plans}
-          wallets={wallets}
-          accounts={accounts}
-          issuedTokensByMint={issuedTokensByMint}
-          held={createPending}
-          onPendingChange={onPlanPendingChange}
-        />
-      )}
+      <PlansBody
+        plans={plans}
+        plansError={plansError}
+        wallets={wallets}
+        accounts={accounts}
+        issuedTokensByMint={issuedTokensByMint}
+        held={createPending}
+        onPendingChange={onPlanPendingChange}
+      />
     </RecordBlock>
   );
 }

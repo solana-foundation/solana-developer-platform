@@ -1,6 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import {
+  type CounterpartyLookup,
   fetchProjectCounterpartyAccounts,
   lookupCounterparty,
 } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-page.data";
@@ -80,13 +81,7 @@ export default async function SubscriptionDetailPage({
         <SubscriptionDetailWorkspace
           subscription={subscription}
           plan={planResult.ok ? planResult.data.subscriptionPlan : null}
-          counterpartyLabel={
-            counterparty.kind === "found"
-              ? counterparty.counterparty.displayName
-              : counterparty.kind === "missing"
-                ? t("DashboardPayments.recurring.counterpartyArchived")
-                : t("DashboardPayments.recurring.counterpartyUnavailable")
-          }
+          counterpartyLabel={counterpartyLabel(counterparty, t)}
           wallets={walletsResult.data ?? []}
           accounts={accountsResult.data}
           issuedTokensByMint={Object.fromEntries(
@@ -100,4 +95,23 @@ export default async function SubscriptionDetailPage({
       );
     }
   );
+}
+
+/** What the detail page names the subscriber as, for each answer the lookup gives. */
+function counterpartyLabel(
+  counterparty: CounterpartyLookup,
+  t: Awaited<ReturnType<typeof getTranslations>>
+): string {
+  switch (counterparty.kind) {
+    case "found":
+      return counterparty.counterparty.displayName;
+    case "missing":
+      return t("DashboardPayments.recurring.counterpartyArchived");
+    case "failed":
+      return t("DashboardPayments.recurring.counterpartyUnavailable");
+    default: {
+      const exhaustive: never = counterparty;
+      throw new Error(`Unknown counterparty lookup: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
