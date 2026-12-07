@@ -154,11 +154,13 @@ async function activatePlan(planId: string): Promise<PaymentSubscriptionPlan> {
       .bind(plan.pullerWalletId ?? plan.ownerWalletId)
       .first<{ id: string }>()
   );
+  const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+  const key = { planId, organizationId: TEST_ORG.id, projectId: TEST_PROJECT.id };
+  const draft = required(await repo.getPlanById(key));
   required(
-    await createPostgresPaymentSubscriptionsRepository(getDb(env)).markPlanActive({
-      planId,
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PROJECT.id,
+    await repo.markPlanActive({
+      ...key,
+      expectedUpdatedAt: draft.updated_at,
       planPda: PLAN_PDA,
       programPlanCreatedAt: "1770000000",
       pullerCustodyWalletId: puller.id,
@@ -345,7 +347,7 @@ describe("Payments routes — subscriptions", () => {
   it("stores a draft plan's fields, edits it as a draft, and only activation makes it active", async () => {
     const pullerWalletId = await seedPullerWallet();
     const plan = await createPlan({
-      destination: { walletId: TEST_WALLET_ID },
+      destination: { type: "wallet", walletId: TEST_WALLET_ID },
       metadataUri: "https://sdp.dev/plan.json",
     });
     expect(plan).toMatchObject({
@@ -401,6 +403,32 @@ describe("Payments routes — subscriptions", () => {
     expect(await getPlan(draft.id)).toEqual(draft);
     expect(await listedIds("status=draft")).toEqual([draft.id]);
     expect(await listedIds("status=active")).toEqual([active.id]);
+  });
+
+  it("refuses a destination counterparty outside the project before the Idempotency-Key", async () => {
+    const res = await send(
+      "POST",
+      PLANS,
+      {
+        ownerWalletId: TEST_WALLET_ID,
+        token: DEVNET_USDC_MINT,
+        amount: "25.00",
+        periodHours: 720,
+        destination: {
+          type: "counterparty_account",
+          counterpartyId: "cp_foreign",
+          counterpartyAccountId: "cpa_foreign",
+        },
+      },
+      "plan-foreign-destination"
+    );
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toEqual({ code: "NOT_FOUND", message: "Counterparty not found" });
+    const stored = await getDb(env)
+      .prepare("SELECT count(*)::int AS n FROM idempotency_keys WHERE idempotency_key = ?")
+      .bind("plan-foreign-destination")
+      .first<{ n: number }>();
+    expect(stored?.n ?? 0).toBe(0);
   });
 
   it("rejects archived counterparties when creating subscriptions", async () => {
@@ -666,7 +694,7 @@ describe("Payments routes — subscriptions", () => {
   });
 
   it("collects only under an Idempotency-Key, takes no fields, and refuses a period not yet due or a plan no longer active", async () => {
-    const plan = await createPlan({ destination: { walletId: TEST_WALLET_ID } });
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
     await updatePlan(plan.id, { pullerWalletId: await seedPullerWallet() });
     await activatePlan(plan.id);
     const subscription = await subscribe(plan.id);
@@ -707,7 +735,7 @@ describe("Payments routes — subscriptions", () => {
   });
 
   it("refuses collect by a selected-wallet key outside the plan's collector wallet, writing nothing", async () => {
-    const plan = await createPlan({ destination: { walletId: TEST_WALLET_ID } });
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
     await activatePlan(plan.id);
     const subscription = await subscribe(plan.id);
     await markAuthorized(subscription.id);

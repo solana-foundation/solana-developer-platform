@@ -1,3 +1,4 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { type Address, address } from "@solana/kit";
 import { PlanStatus, ZERO_ADDRESS } from "@solana/subscriptions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ import { env } from "@/test/helpers/env";
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 const DESTINATION = address("9wVmMF2GpxZMsJLxCv2xXWjDWVv8HtqTmKqnZxNKkYTz");
 const PULLER = address("7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs");
-const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const PLAN_PDA = address("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
 const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 

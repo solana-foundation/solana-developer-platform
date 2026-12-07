@@ -1124,16 +1124,17 @@ export const paymentRecurringPaymentListResponseSchema = z
   .openapi({ description: "Recurring payment list response payload." });
 
 const subscriptionPlanDestinationRequestSchema = z
-  .union([
+  .discriminatedUnion("type", [
     z
       .object({
+        type: z.literal("counterparty_account"),
         counterpartyId: z.string().min(1).openapi({ example: "cp_example" }),
         counterpartyAccountId: z.string().min(1).openapi({ example: "cpa_example" }),
       })
       .strict()
       .openapi({ description: "An active counterparty's Solana `crypto_wallet` account." }),
     z
-      .object({ walletId: walletIdParamSchema })
+      .object({ type: z.literal("wallet"), walletId: walletIdParamSchema })
       .strict()
       .openapi({ description: "One of the project's custody wallets." }),
   ])

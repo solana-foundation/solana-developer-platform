@@ -843,6 +843,50 @@ export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
 export type PaymentSubscriptionPreparedTransactionStatus =
   (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
 
+/** The subscription statuses each subscriber operation proceeds from. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_OPERATION_SOURCE_STATUSES = {
+  authorize: ["pending_authorization"],
+  cancel: ["active", "paused"],
+  resume: ["canceling"],
+} as const satisfies Record<
+  PaymentSubscriptionPreparedTransactionOperation,
+  readonly PaymentSubscriptionStatus[]
+>;
+
+/** Whether a subscriber operation may proceed from the subscription's status. */
+export function isPaymentSubscriptionPreparedOperationAllowed(
+  operation: PaymentSubscriptionPreparedTransactionOperation,
+  status: PaymentSubscriptionStatus
+): boolean {
+  const sources: readonly PaymentSubscriptionStatus[] =
+    PAYMENT_SUBSCRIPTION_PREPARED_OPERATION_SOURCE_STATUSES[operation];
+  return sources.includes(status);
+}
+
+/**
+ * The statuses of a running direct subscription whose delegation can change on chain, so the
+ * reconciler reads it. A pending one is read too once its build saved the delegation's address.
+ */
+export const PAYMENT_SUBSCRIPTION_RUNNING_STATUSES = [
+  "active",
+  "paused",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+export function isRunningPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_RUNNING_STATUSES)[number] {
+  return (PAYMENT_SUBSCRIPTION_RUNNING_STATUSES as readonly PaymentSubscriptionStatus[]).includes(
+    status
+  );
+}
+
+/** The plan statuses a direct plan can be archived from. */
+export const PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES = [
+  "draft",
+  "active",
+] as const satisfies readonly PaymentSubscriptionPlanStatus[];
+
 const collectionAttemptMetadataBaseSchema = z.object({
   recurringPaymentId: z.string(),
   initiatedByKeyId: z.string().nullable(),

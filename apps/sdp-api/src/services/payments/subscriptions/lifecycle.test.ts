@@ -1,3 +1,4 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -10,7 +11,7 @@ import { env } from "@/test/helpers/env";
 
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 const SUBSCRIBER = address("7iQJKBEwzBccKMvyZgnPmXfSPJB5XjN7hE2vgGYX5Kkv");
-const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const NOW_S = 1_800_000_000n;
 
 const chain = vi.hoisted(() => ({
@@ -52,7 +53,7 @@ vi.mock("./authorization", async (importOriginal) => {
   return {
     ...actual,
     answerLiveBuild: async () => null,
-    createSponsor: async () => ({ getFeePayer: async () => OWNER }),
+    sponsorFeePayer: async () => OWNER,
     storeBuild: async (input: { subscription: PaymentSubscriptionRow; operation: string }) => {
       chain.built.push(input.operation);
       return { subscription: input.subscription, transaction: { operation: input.operation } };
@@ -102,6 +103,10 @@ const repo = {
   expirePreparedTransaction: async ({ id }: { id: string }) => {
     expired.push(id);
     return null;
+  },
+  cancelSubscriptionForMerchant: async (input: Record<string, unknown>) => {
+    updates.push(input);
+    return { ...subscription("canceled") } as PaymentSubscriptionRow;
   },
 } as unknown as PaymentSubscriptionsRepository;
 
@@ -222,21 +227,14 @@ describe("subscriber builds", () => {
 });
 
 describe("cancelSubscriptionForMerchant", () => {
-  it("cancels and expires every build not yet submitted", async () => {
-    liveBuilds = {
-      authorize: { id: "pspt_authorize" } as PaymentSubscriptionPreparedTransactionRow,
-      resume: { id: "pspt_resume" } as PaymentSubscriptionPreparedTransactionRow,
-    };
-    await cancelSubscriptionForMerchant({
+  // The repository's test covers the statement that ends builds with the subscription.
+  it("cancels through the one statement that also expires unsubmitted builds", async () => {
+    const canceled = await cancelSubscriptionForMerchant({
       repo,
       subscription: subscription("pending_authorization"),
     });
-    expect(updates[0]).toMatchObject({
-      status: "canceled",
-      nextCollectionDueAt: null,
-      expectedStatus: "pending_authorization",
-    });
-    expect(expired.sort()).toEqual(["pspt_authorize", "pspt_resume"]);
+    expect(canceled.status).toBe("canceled");
+    expect(updates[0]).toMatchObject({ expectedStatus: "pending_authorization" });
   });
 
   it("answers a canceled subscription as it is", async () => {
