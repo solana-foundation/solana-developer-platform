@@ -379,6 +379,41 @@ describe("retireOrganizationSecrets", () => {
     );
   });
 
+  it("refuses a sign-only request that waited on a retirement holding its Connection", async () => {
+    await seedSecrets();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked = () => {};
+    const acquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    // Stands in for a retirement that holds the Connection between its wait
+    // check and the deactivation it commits.
+    const retirement = db()
+      .transaction(async (tx) => {
+        await tx.execute("SELECT id FROM custody_connections WHERE id = 'conn_fb' FOR UPDATE");
+        await tx.execute(
+          "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'conn_fb'"
+        );
+        locked();
+        await held;
+      })
+      .catch((error: unknown) => {
+        locked();
+        throw error;
+      });
+    await acquired;
+
+    const creating = pendingSigningProposal();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await retirement;
+
+    await expect(creating).rejects.toThrow("Fireblocks proposal wallet is unavailable");
+  });
+
   it("waits on an unfinished Earn operation bound to a provider proposal", async () => {
     await seedSecrets();
     await db().execute(

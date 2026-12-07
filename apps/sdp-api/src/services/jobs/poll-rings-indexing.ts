@@ -1,16 +1,18 @@
 /**
  * Background job: settle rings operations that have already been broadcast.
  *
- * Each tick runs four passes:
+ * Each tick runs five passes:
  *  1. Signed bytes whose blockhash has expired — they either landed or never
  *     will, so Photon is asked once and, when it has nothing, the chain is
  *     asked before anything becomes `manual_reconciliation_required`.
  *  2. Signed failures (e.g. `submit_failed`) whose blockhash has expired —
  *     Photon is asked once, then the failure code is upgraded so an operator
  *     can void the wallet's blocked slot.
- *  3. Signed failures Photon has since indexed, completed from that positive
+ *  3. A deleted organization's expired signed failures, voided once the chain
+ *     and Photon have no record of them, since no operator can reach them.
+ *  4. Signed failures Photon has since indexed, completed from that positive
  *     evidence. Never the reverse: absence from an indexer is not proof.
- *  4. In-flight rows, advanced by `executeOperation`, with `indexing` past the
+ *  5. In-flight rows, advanced by `executeOperation`, with `indexing` past the
  *     budget failed so nothing sits in limbo.
  *
  * Ships dormant: its Cron Definition is enabled only when the Helius Rings flag is on.
@@ -26,7 +28,11 @@ import {
   readRingsBlockHeight,
   readRingsSignatureStatus,
 } from "@/services/helius-rings/rpc-adapter";
-import { createHeliusRingsService, type HeliusRingsService } from "@/services/helius-rings/service";
+import {
+  createHeliusRingsService,
+  type HeliusRingsActor,
+  type HeliusRingsService,
+} from "@/services/helius-rings/service";
 import type { Env } from "@/types/env";
 
 /** An operation may sit in `indexing` this long before it times out. */
@@ -128,6 +134,9 @@ export async function pollRingsIndexing(
       readSignatureStatus,
     });
     await escalateExpiredSignedFailures(repository, serviceFor, logger, blockHeight);
+    await voidDeletedOrganizationFailures(repository, serviceFor, logger, blockHeight, {
+      readSignatureStatus,
+    });
   }
 
   await completeIndexedFailures(repository, serviceFor, logger);
@@ -216,13 +225,60 @@ async function escalateExpiredSignedFailures(
   }
 }
 
+/** Recorded as the actor on a void the poll makes for a deleted organization. */
+const DELETED_ORGANIZATION_VOID_ACTOR: HeliusRingsActor = {
+  apiKeyId: null,
+  actor: { type: "system", id: "deleted_organization_reconciliation" },
+};
+
+/**
+ * Voids a deleted organization's expired signed failures.
+ *
+ * Deletion revokes every route into the organization, so the void an operator
+ * would make never comes, and the operation would keep the organization's
+ * Rings Connection, and every other secret it holds, from being retired. The
+ * blockhash has expired, so the transaction can no longer land; the chain is
+ * asked whether it already did, and `voidOperation` asks Photon again and
+ * completes the operation instead if Photon holds it.
+ */
+async function voidDeletedOrganizationFailures(
+  repository: OperationRepository,
+  serviceFor: (operation: HeliusRingsOperationRow) => HeliusRingsService,
+  logger: Logger,
+  blockHeight: string,
+  chain: ChainCheck
+): Promise<void> {
+  const failures = await repository.listDeletedOrganizationExpiredFailures({
+    blockHeight,
+    limit: MAX_PER_RUN,
+  });
+  for (const operation of failures) {
+    const signature = operation.outer_tx_signature;
+    if (signature === null) continue;
+    try {
+      if (await chainForbidsFailure(operation, chain.readSignatureStatus)) continue;
+      await serviceFor(operation).voidOperation(
+        operation.id,
+        signature,
+        DELETED_ORGANIZATION_VOID_ACTOR
+      );
+    } catch (error) {
+      logger.warn(
+        { operationId: operation.id, err: error },
+        "rings deleted-organization void failed"
+      );
+    }
+  }
+}
+
 /**
  * Completes a signed failure Photon turns out to hold.
  *
  * Safe without a human because Photon holding a transaction is positive
  * evidence from the same authority the happy path already trusts. The opposite
  * conclusion is not symmetric, so this pass never voids anything — that stays
- * with the operator, on the void route.
+ * with the operator, on the void route, except for a deleted organization
+ * (see voidDeletedOrganizationFailures).
  */
 async function completeIndexedFailures(
   repository: OperationRepository,

@@ -481,6 +481,26 @@ export function createPostgresHeliusRingsOperationRepository(
       return result.results.map(mapRow);
     },
 
+    async listDeletedOrganizationExpiredFailures(input: HeliusRingsExpiredSubmissionsInput) {
+      const result = await db
+        .prepare(
+          `SELECT op.* FROM helius_rings_operations op
+             JOIN organizations o ON o.id = op.organization_id
+            WHERE o.status = 'deleted'
+              AND op.state = 'failed'
+              AND op.failure_code = 'manual_reconciliation_required'
+              AND op.signed_transaction IS NOT NULL
+              AND op.outer_tx_signature IS NOT NULL
+              AND op.last_valid_block_height IS NOT NULL
+              AND op.last_valid_block_height < ?
+            ORDER BY op.last_valid_block_height ASC
+            LIMIT ?`
+        )
+        .bind(input.blockHeight, input.limit ?? DEFAULT_RINGS_IN_FLIGHT_SWEEP_LIMIT)
+        .all<Record<string, unknown>>();
+      return result.results.map(mapRow);
+    },
+
     async listExpiredSignedFailures(input: HeliusRingsExpiredSubmissionsInput) {
       // Same shape as listExpiredSubmissions, but for rows that already failed
       // with signed bytes and a resolvable code — the ones the reconcile pass

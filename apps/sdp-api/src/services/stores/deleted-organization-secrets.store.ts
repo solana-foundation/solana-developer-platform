@@ -64,8 +64,10 @@ const HOLDS_SECRETS = `(
 // reconciliation worker has not adopted yet), an unfinished Earn operation
 // bound to a provider proposal, and reconciling a Helius Rings
 // operation through its pinned connection. A Rings failure that never signed or
-// submitted can reach no chain, so nothing reconciles it and it does not wait. It waits for a terminal result,
-// however long that takes; the sweep logs each org it keeps waiting on.
+// submitted can reach no chain, so nothing reconciles it and it does not wait;
+// a signed one is voided by the Rings poll once its blockhash expires with no
+// record on chain or in Photon. It waits for a terminal result, however long
+// that takes; the sweep logs each org it keeps waiting on.
 const AWAITS_CUSTODY_WORK = `(
   EXISTS (SELECT 1 FROM custody_proposals cp
     WHERE cp.organization_id = o.id AND cp.status = 'active'
@@ -160,13 +162,17 @@ export class DeletedOrganizationSecretsStore {
   retire(organizationId: string): Promise<OrganizationSecretRetirement> {
     return this.db.transaction(async (tx) => {
       const org = await tx.queryOne<{ id: string }>(
-        "SELECT id FROM organizations WHERE id = ? AND status = 'deleted' FOR UPDATE",
+        "SELECT id FROM organizations WHERE id = ? AND status = 'deleted' FOR NO KEY UPDATE",
         [organizationId]
       );
       if (!org) return { outcome: "not_deleted" };
-      // Proposal inserts and Rings operations share-lock the Connection they pin,
-      // so holding every Connection makes the wait check below final: no new
-      // work can start on a Connection between the check and its deactivation.
+      // Sign-only proposal inserts and Rings operations share-lock the Connection
+      // they pin, so holding every Connection makes the wait check below final:
+      // no new work can start on a Connection between the check and its
+      // deactivation. (A transfer proposal belongs to a payment the check already
+      // waits on.) The organization lock serializes retirements without blocking
+      // the foreign-key checks those inserts take on it, so they cannot deadlock
+      // against the Connection locks.
       await tx.queryMany(
         `SELECT id FROM custody_connections WHERE organization_id = ?
          ORDER BY project_id, id FOR UPDATE`,
