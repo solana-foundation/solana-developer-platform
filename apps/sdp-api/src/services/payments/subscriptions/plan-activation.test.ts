@@ -22,6 +22,8 @@ const chain = vi.hoisted(() => ({
   landed: null as null | Record<string, unknown>,
   blockHeight: 100n,
   sends: [] as string[],
+  /** Custody refuses the next signing before anything is saved. */
+  refuse: false,
 }));
 
 vi.mock("@sdp/rpc/factory", () => ({ createClusterRpc: () => ({}) }));
@@ -58,6 +60,7 @@ vi.mock("@/services/payments/recurring-payments/shared", () => ({
       }): Promise<void>;
     };
   }) => {
+    if (chain.refuse) throw new Error("custody refused");
     const signature = `sig_${chain.sends.length + 1}`;
     await input.submissionStore.persistSigned({
       signature,
@@ -114,6 +117,7 @@ function draftPlan(
     program_plan_created_at: null,
     activation_signature: null,
     activation_last_valid_block_height: null,
+    activation_claimed_at: null,
     activated_at: null,
     puller_custody_wallet_id: null,
     created_by: null,
@@ -128,15 +132,31 @@ function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
   let row = initial;
   const repo = {
     isRecurringPaymentPlan: async () => recurringOwned,
+    claimPlanActivation: async (input: { claimedAt: string; staleBefore: string }) => {
+      if (row.status !== "draft" || row.activation_signature !== null) return null;
+      if (row.activation_claimed_at !== null && row.activation_claimed_at >= input.staleBefore) {
+        return null;
+      }
+      row = { ...row, activation_claimed_at: input.claimedAt };
+      return row;
+    },
+    releasePlanActivationClaim: async (input: { claimedAt: string }) => {
+      if (row.activation_claimed_at !== input.claimedAt) return null;
+      row = { ...row, activation_claimed_at: null };
+      return row;
+    },
     recordPlanActivationSend: async (input: {
       signature: string;
       lastValidBlockHeight: string;
+      claimedAt: string;
     }) => {
       if (row.status !== "draft" || row.activation_signature !== null) return null;
+      if (row.activation_claimed_at !== input.claimedAt) return null;
       row = {
         ...row,
         activation_signature: input.signature,
         activation_last_valid_block_height: input.lastValidBlockHeight,
+        activation_claimed_at: null,
       };
       return row;
     },
@@ -182,6 +202,35 @@ describe("activateSubscriptionPlan", () => {
     chain.landed = onChainPlan();
     chain.blockHeight = 100n;
     chain.sends = [];
+    chain.refuse = false;
+  });
+
+  it("refuses while another activation holds a live claim, so custody signs once", async () => {
+    const claimedAt = new Date().toISOString();
+    const { repo, current } = repoFor(draftPlan({ activation_claimed_at: claimedAt }));
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toEqual([]);
+    expect(current().activation_claimed_at).toBe(claimedAt);
+  });
+
+  it("takes over a claim an activation died holding", async () => {
+    const { repo, current } = repoFor(
+      draftPlan({ activation_claimed_at: "2026-11-17T00:00:00.000Z" })
+    );
+    await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    expect(chain.sends).toEqual(["sig_1"]);
+    expect(current()).toMatchObject({ status: "active", activation_claimed_at: null });
+  });
+
+  it("frees its claim when custody refuses before a send is saved", async () => {
+    chain.refuse = true;
+    const { repo, current } = repoFor(draftPlan());
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+    ).rejects.toThrow("custody refused");
+    expect(current().activation_claimed_at).toBeNull();
   });
 
   it("sends createPlan once, saving the send first, and activates on a matching read", async () => {
