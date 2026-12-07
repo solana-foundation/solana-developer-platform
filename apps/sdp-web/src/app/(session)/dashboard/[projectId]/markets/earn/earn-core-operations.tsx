@@ -7,6 +7,7 @@ import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
 import { StatusText } from "@sdp/ui/status-text";
 import { useEffect, useRef } from "react";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-core-data";
 import { EarnOperationReview } from "./earn-core-action-modal";
@@ -21,6 +22,16 @@ const SETTLED_MESSAGE = {
   NonNullable<NonNullable<Operation["result"]>["settlementOutcome"]>,
   string
 >;
+
+/**
+ * A settled amount without a recorded outcome reads neutrally: the queue accepted the
+ * request, and only a named outcome says the assets moved.
+ */
+function settledMessage(
+  outcome: NonNullable<NonNullable<Operation["result"]>["settlementOutcome"]> | null | undefined
+): MessageKey {
+  return outcome == null ? "DashboardEarn.core.settledAmount" : SETTLED_MESSAGE[outcome];
+}
 
 /**
  * Where a withdrawal waiting on its provider request can reopen its position's exit. The parent
@@ -192,7 +203,7 @@ function EarnCoreOperationRow({
       ) : null}
       {settled ? (
         <p className="mt-2 text-body text-secondary">
-          {t(SETTLED_MESSAGE[operation.result?.settlementOutcome ?? "delivered"])}:{" "}
+          {t(settledMessage(operation.result?.settlementOutcome))}:{" "}
           {formatTokenValue(settled.value, settled.mint, locale)}
         </p>
       ) : null}

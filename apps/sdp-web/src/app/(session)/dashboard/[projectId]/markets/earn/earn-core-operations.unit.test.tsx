@@ -238,6 +238,24 @@ it("leaves recovery to the parent: no handler or an unlisted position offers non
   expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
 });
 
+it("reads a settled amount without a recorded outcome neutrally, not as delivered", () => {
+  feed.operations = [
+    requestOperation("completed", {
+      result: {
+        positionId: "closed-position",
+        strategyId: "strategy",
+        source: { walletId: "wallet" },
+        signature: "signature",
+        settledAmount: { mint: "usdc", value: "10" },
+        settlementOutcome: null,
+      },
+    }),
+  ];
+  render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(screen.getByText(/settledAmount:/)).toBeDefined();
+  expect(screen.queryByText("delivered")).toBeNull();
+});
+
 it.each<[string, Operation]>([
   ["its request is still being created", requestOperation("submitted")],
   ["its request has resolved", requestOperation("completed")],

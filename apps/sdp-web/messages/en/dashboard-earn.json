@@ -1150,6 +1150,7 @@
         "failed": "Failed",
         "cancelled": "Cancelled"
       },
+      "settledAmount": "Settled amount",
       "delivered": "Delivered",
       "returned": "Returned",
       "recovered": "Recovered",
