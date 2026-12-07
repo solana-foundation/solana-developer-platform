@@ -44,7 +44,9 @@ export const EARN_STRATEGY_EXAMPLE = {
   liquidityTerm: "instant",
   riskMetadata: { managementFeeBps: 0, performanceFeeBps: 500 },
   status: "active",
-  depositSlippage: { quoteRequired: true, defaultToleranceBps: 10 },
+  // Kamino cannot enforce a deposit share floor on devnet
+  // (`KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT`), so the policy publishes none.
+  depositSlippage: null,
   withdrawalSlippage: null,
   hostCluster: "devnet",
   fundable: true,

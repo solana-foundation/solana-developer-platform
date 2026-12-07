@@ -35590,10 +35590,7 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
           "performanceFeeBps": 500
         },
         "status": "active",
-        "depositSlippage": {
-          "quoteRequired": true,
-          "defaultToleranceBps": 10
-        },
+        "depositSlippage": null,
         "withdrawalSlippage": null,
         "hostCluster": "devnet",
         "fundable": true,
