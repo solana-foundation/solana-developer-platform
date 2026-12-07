@@ -9,8 +9,9 @@ kept mounted across them so an open dialog and its reads survive a switch.
 Customers is Embedded Yield and Integration is the guide. No Earn tab lists
 custody wallets; the Strategies summary carries their stablecoin total. The
 server renders the requested tab, so a page opened on Customers or Integration
-never mounts the holdings workspace or starts its RPC-backed reads. A link to a sibling tab is a `DashboardTabLink`, which switches in place
-like the header strip. Every tab shares the core Earn API. New money uses
+never mounts the holdings workspace or starts its RPC-backed reads. A link to
+a sibling tab is a `DashboardTabLink`, which switches in place like the header
+strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
