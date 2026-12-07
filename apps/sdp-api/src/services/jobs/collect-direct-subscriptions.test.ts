@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   recoverableQuery: null as null | { staleBefore: string },
   orphaned: [] as Record<string, unknown>[],
   settledOrphans: [] as string[],
+  touchedOrphans: [] as string[],
   plans: new Map<string, Record<string, unknown>>(),
   wallets: new Map<string, Record<string, unknown>>(),
   calls: [] as { subscriptionId: string; principal: unknown; walletId: string }[],
@@ -41,7 +42,12 @@ vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
 }));
 vi.mock("@/services/payments/subscriptions/collection", () => ({
   settleOrphanedDirectCollectionSend: async ({ attempt }: { attempt: { id: string } }) => {
+    if (attempt.id === "psca_unreadable") throw new Error("rpc down");
     state.settledOrphans.push(attempt.id);
+    return attempt;
+  },
+  touchOrphanedDirectCollectionSend: async (_repo: unknown, attempt: { id: string }) => {
+    state.touchedOrphans.push(attempt.id);
     return attempt;
   },
   directCollectionTransaction: () => async () => {
@@ -73,6 +79,7 @@ describe("collectDueDirectSubscriptions", () => {
   beforeEach(() => {
     state.orphaned = [];
     state.settledOrphans = [];
+    state.touchedOrphans = [];
     state.due = [];
     state.recoverable = [];
     state.recoverableQuery = null;
@@ -126,6 +133,13 @@ describe("collectDueDirectSubscriptions", () => {
     await collectDueDirectSubscriptions(env, new Date());
     expect(state.settledOrphans).toEqual(["psca_orphan"]);
     expect(state.calls).toEqual([]);
+  });
+
+  it("stamps an orphaned send whose read failed, so the queue rotates past it", async () => {
+    state.orphaned = [{ id: "psca_unreadable", subscription_id: "psub_ended" }];
+    const result = await collectDueDirectSubscriptions(env, new Date());
+    expect(state.touchedOrphans).toEqual(["psca_unreadable"]);
+    expect(result.errors).toBe(1);
   });
 
   it("first resolves subscriptions whose due period an attempt still holds", async () => {

@@ -632,7 +632,11 @@ describe("settleOrphanedDirectCollectionSend", () => {
   ] as const)("records a %s send as %s, writing only the attempt", async (outcome, status) => {
     chain.savedSend = outcome;
     store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
-    const attempt = heldAttempt({ signature: SIGNATURE, last_valid_block_height: "150" });
+    const attempt = heldAttempt({
+      signature: SIGNATURE,
+      last_valid_block_height: "150",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    });
     store.attempts = [attempt];
     const before = { ...store.subscription };
     const settled = await settleOrphanedDirectCollectionSend({
@@ -642,5 +646,7 @@ describe("settleOrphanedDirectCollectionSend", () => {
     });
     expect(settled.status).toBe(status);
     expect(store.subscription).toEqual(before);
+    // A read without a verdict takes its turn: the attempt is stamped, nothing else changes.
+    if (outcome === "pending") expect(settled.updated_at).not.toBe("2026-01-01T00:00:00.000Z");
   });
 });
