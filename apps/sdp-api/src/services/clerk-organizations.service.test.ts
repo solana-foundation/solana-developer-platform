@@ -24,3 +24,52 @@ describe("ClerkOrganizationsService.updateOrganizationPrivateMetadata", () => {
     });
   });
 });
+
+describe("ClerkOrganizationsService.updateOrganizationName", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const clerkError = (status: number) =>
+    Response.json({ errors: [{ code: "x", message: "x" }] }, { status });
+
+  function rename() {
+    return new ClerkOrganizationsService({
+      ...env,
+      CLERK_SECRET_KEY: "sk_test_1",
+    }).updateOrganizationName({ organizationId: "org_1", name: "Acme Holdings" });
+  }
+
+  it("retries a rate limit and a Clerk server error, then lands the rename", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(clerkError(429))
+      .mockResolvedValueOnce(clerkError(503))
+      .mockResolvedValueOnce(Response.json({ id: "org_1", name: "Acme Holdings" }));
+
+    await rename();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    for (const [url, init] of fetchSpy.mock.calls) {
+      expect(url).toBe("https://api.clerk.com/v1/organizations/org_1");
+      expect(JSON.parse(String(init?.body))).toEqual({ name: "Acme Holdings" });
+    }
+  });
+
+  it("gives up after three attempts", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => clerkError(502));
+
+    await expect(rename()).rejects.toMatchObject({ clerkStatus: 502 });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry a refusal or a timeout", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(clerkError(422));
+    await expect(rename()).rejects.toMatchObject({ clerkStatus: 422 });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fetchSpy.mockReset().mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+    await expect(rename()).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});

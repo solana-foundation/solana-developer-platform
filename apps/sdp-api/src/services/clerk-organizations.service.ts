@@ -57,6 +57,20 @@ const clerkOrganizationSchema = z.object({
  */
 const CLERK_REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * Waits before each retry of a rename: three attempts in about a second, inside the request that
+ * committed it. A timeout is not retried, so a hung Clerk costs one timeout, not three.
+ */
+const CLERK_RENAME_RETRY_DELAYS_MS = [200, 800] as const;
+
+/** A Clerk failure worth retrying: rate limited, a Clerk server error, or the call never landed. */
+function isTransientClerkFailure(error: unknown): boolean {
+  if (error instanceof ClerkRequestError) {
+    return error.clerkStatus === 429 || error.clerkStatus >= 500;
+  }
+  return error instanceof TypeError;
+}
+
 export class ClerkOrganizationsService {
   private apiBase: string;
   private secretKey: string;
@@ -254,16 +268,28 @@ export class ClerkOrganizationsService {
   }
 
   /**
-   * Renames the Clerk organization to the name SDP holds.
+   * Renames the Clerk organization to the name SDP holds, retrying a transient failure: setting a
+   * name is idempotent, so a repeat after a lost answer changes nothing.
    *
    * @param params.organizationId - The Clerk organization id.
    * @param params.name - The organization's name.
    */
   async updateOrganizationName(params: { organizationId: string; name: string }): Promise<void> {
-    await this.request<unknown>(`/organizations/${params.organizationId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ name: params.name }),
-    });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.request<unknown>(`/organizations/${params.organizationId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name: params.name }),
+        });
+        return;
+      } catch (error) {
+        const delay = CLERK_RENAME_RETRY_DELAYS_MS[attempt];
+        if (delay === undefined || !isTransientClerkFailure(error)) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   /**
