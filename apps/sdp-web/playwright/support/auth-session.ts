@@ -1,5 +1,6 @@
 import { type Browser, expect, type Page } from "@playwright/test";
 import { authStatePath } from "./auth-state";
+import { activateClerkOrganization } from "./clerk-activation";
 import type { ClerkTestIdentity } from "./clerk-admin";
 import { resolveClerkTestIdentity } from "./clerk-admin";
 import { routeVercelBypass } from "./vercel-bypass";
@@ -80,7 +81,15 @@ export function createClerkBearerTokenProvider(page: Page): () => Promise<string
 export async function getPlaywrightAdminSession(browser: Browser): Promise<PlaywrightAdminSession> {
   const identity = await resolveClerkTestIdentity();
   const page = await openAuthenticatedBootstrapPage(browser);
-  const bearerToken = await getClerkBearerToken(page);
+  // Loads the dashboard, so Clerk is ready, before pinning the organization.
+  await getClerkBearerToken(page);
+  // The saved session keeps whichever organization the last spec left active, which can be a
+  // fixture organization that spec has since deleted; its tokens then carry no organization.
+  await activateClerkOrganization(page, identity.organizationId);
+  const bearerToken = await readClerkBearerToken(page);
+  if (!bearerToken) {
+    throw new Error("Failed to acquire a Clerk JWT after activating the Playwright organization");
+  }
   const getBearerToken = createClerkBearerTokenProvider(page);
 
   return {

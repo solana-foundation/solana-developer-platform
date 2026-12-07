@@ -7,12 +7,12 @@ import {
   type SdpModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectNotFound from "@/app/(session)/dashboard/[projectId]/not-found";
-import { useHiddenHeaderTabs } from "@/components/dashboard-header-tabs";
+import { useHeaderTabCount, useHiddenHeaderTabs } from "@/components/dashboard-header-tabs";
 import * as quickStart from "@/components/dashboard-quick-start";
 import { DashboardShell } from "@/components/dashboard-shell";
 import * as languagePicker from "@/components/language-picker";
@@ -99,6 +99,11 @@ function shell(flags: DashboardFlags, page: ReactNode) {
 
 function IntegrationsPageNamingNoHiddenFamily() {
   useHiddenHeaderTabs([]);
+  return <div />;
+}
+
+function EarnPageCountingStrategies({ count }: { count: number }) {
+  useHeaderTabCount("strategies", count, count === 1 ? "needs action" : "need action");
   return <div />;
 }
 
@@ -234,4 +239,23 @@ describe("Earn in the shell", () => {
       expect(tabs).toEqual(["Strategies", "Movements", "Customers", "Integration"]);
     }
   );
+
+  it("counts beside the Strategies tab while its page sets a count, and none at zero or after", () => {
+    setDashboardUrl(`${PROJECT}/markets/earn`, {});
+    const flags = dashboardFlagsAt("beta");
+    const view = render(shell(flags, <EarnPageCountingStrategies count={2} />));
+    expect(screen.getByRole("tab", { name: "Strategies 2 need action" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Movements" })).toBeTruthy();
+
+    view.rerender(shell(flags, <EarnPageCountingStrategies count={1} />));
+    expect(screen.getByRole("tab", { name: "Strategies 1 needs action" })).toBeTruthy();
+
+    view.rerender(shell(flags, <EarnPageCountingStrategies count={0} />));
+    expect(screen.getByRole("tab", { name: "Strategies" }).textContent).toBe("Strategies");
+
+    view.rerender(shell(flags, <EarnPageCountingStrategies count={3} />));
+    // A page that unmounts takes its count with it.
+    view.rerender(shell(flags, <div />));
+    expect(screen.getByRole("tab", { name: "Strategies" }).textContent).toBe("Strategies");
+  });
 });

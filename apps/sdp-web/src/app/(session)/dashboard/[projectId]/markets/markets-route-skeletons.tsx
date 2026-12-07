@@ -11,6 +11,7 @@ import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
 } from "@/components/dashboard-workspace-panel";
+import { TabRowReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
@@ -157,10 +158,14 @@ function EarnSectionSkeleton({ children }: { children: ReactNode }) {
   );
 }
 
-/** Earn's Strategies tab while it loads: the summary, then the positions and strategy tables. */
+/**
+ * Earn's Strategies tab while it loads: the read stamp's hold in the tab row, the summary, then
+ * the positions and strategy tables.
+ */
 export function EarnStrategiesSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-strategies">
+      <TabRowReadStampHold />
       <RecordStack>
         <EarnSummarySkeleton />
         <EarnSectionSkeleton>
@@ -179,17 +184,14 @@ export function EarnStrategiesSkeleton() {
 }
 
 /**
- * Earn's movements while the feed loads, as the list sets them: the heading row with its
- * Refresh button, then rows of a title over two lines, each closed by the table rule.
+ * Earn's movements while the feed loads, as the list sets them: the heading, then rows of a
+ * title over two lines, each closed by the table rule. The tab row's read stamp is the refresh.
  */
 export function EarnMovementsSkeleton() {
   return (
     <section aria-busy="true" className="space-y-4" data-earn-loading="movements">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex h-6 items-center">
-          <SkeletonBlock className="h-4 w-28" />
-        </div>
-        <SkeletonBlock className="h-[var(--button-height-md)] w-20 rounded-control" />
+      <div className="flex h-6 items-center">
+        <SkeletonBlock className="h-4 w-28" />
       </div>
       {EARN_MOVEMENT_SKELETON_ROW_IDS.map((id) => (
         <div className="border-b border-[var(--table-border)] pb-5" key={id}>
@@ -208,10 +210,11 @@ export function EarnMovementsSkeleton() {
   );
 }
 
-/** Earn's Movements tab while it loads. */
+/** Earn's Movements tab while it loads, with the read stamp's hold in the tab row. */
 export function EarnMovementsPageSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">
+      <TabRowReadStampHold />
       <EarnMovementsSkeleton />
     </DashboardWorkspaceOverviewPanel>
   );

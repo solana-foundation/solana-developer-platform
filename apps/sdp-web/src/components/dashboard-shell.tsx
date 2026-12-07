@@ -7,7 +7,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { ChevronDownIcon, ChevronLeftIcon, LockIcon, PanelLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { integrationTabFamilies } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
 import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
@@ -19,9 +19,11 @@ import {
 } from "@/components/dashboard-header";
 import { DashboardHeaderTabs } from "@/components/dashboard-header-tabs";
 import {
+  type DashboardHeaderTabCount,
+  DashboardHeaderTabsCountContext,
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
-} from "@/components/dashboard-header-tabs-trailing-context";
+} from "@/components/dashboard-header-tabs-context";
 import { DashboardLoadingScreen } from "@/components/dashboard-loading-screen";
 import {
   DASHBOARD_SUBNAV_GROUPS,
@@ -330,25 +332,30 @@ function DashboardSidebarContent({
 }
 
 /**
- * What the shell hands its pages: the setter a page names itself through, and the slot at the
- * right end of the header tab row that `DashboardHeaderTabsTrailing` portals into.
+ * What the shell hands its pages: the setter a page names itself through, the slot at the
+ * right end of the header tab row that `DashboardHeaderTabsTrailing` portals into, and the
+ * setters that hide header tabs and count beside them.
  */
 function DashboardShellPageContexts({
   setPageTitle,
   headerTabsTrailingSlot,
   setHiddenHeaderTabIds,
+  setHeaderTabCount,
   children,
 }: {
   setPageTitle: (override: DashboardPageTitleOverride | null) => void;
   headerTabsTrailingSlot: HTMLElement | null;
   setHiddenHeaderTabIds: (tabIds: readonly string[] | null) => void;
+  setHeaderTabCount: (tabId: string, count: DashboardHeaderTabCount | null) => void;
   children: ReactNode;
 }) {
   return (
     <DashboardPageTitleContext.Provider value={setPageTitle}>
       <DashboardHeaderTabsTrailingContext.Provider value={headerTabsTrailingSlot}>
         <DashboardHeaderTabsHideContext.Provider value={setHiddenHeaderTabIds}>
-          {children}
+          <DashboardHeaderTabsCountContext.Provider value={setHeaderTabCount}>
+            {children}
+          </DashboardHeaderTabsCountContext.Provider>
         </DashboardHeaderTabsHideContext.Provider>
       </DashboardHeaderTabsTrailingContext.Provider>
     </DashboardPageTitleContext.Provider>
@@ -423,6 +430,22 @@ export function DashboardShell({
   // Set once the header tab row's trailing slot mounts, so a page's controls portal into it.
   const [headerTabsTrailingSlot, setHeaderTabsTrailingSlot] = useState<HTMLElement | null>(null);
   const [hiddenHeaderTabIds, setHiddenHeaderTabIds] = useState<readonly string[] | null>(null);
+  // The counts pages set beside header tabs (`useHeaderTabCount`), by tab id.
+  const [headerTabCounts, setHeaderTabCounts] = useState<
+    ReadonlyMap<string, DashboardHeaderTabCount>
+  >(() => new Map());
+  const setHeaderTabCount = useCallback(
+    (tabId: string, count: DashboardHeaderTabCount | null) =>
+      setHeaderTabCounts((current) => {
+        const held = current.get(tabId);
+        if (held?.count === count?.count && held?.label === count?.label) return current;
+        const next = new Map(current);
+        if (count === null) next.delete(tabId);
+        else next.set(tabId, count);
+        return next;
+      }),
+    []
+  );
   const [openSubnavs, setOpenSubnavs] = useState<Record<DashboardSubnavKey, boolean>>(() => {
     const initial = {} as Record<DashboardSubnavKey, boolean>;
     for (const [key, group] of Object.entries(DASHBOARD_SUBNAV_GROUPS)) {
@@ -485,11 +508,9 @@ export function DashboardShell({
   const hiddenHeaderTabIdSet = new Set(hiddenHeaderTabIds);
   const headerTabs = pageConfig.headerTabs && {
     ...pageConfig.headerTabs,
-    tabs: visibleDashboardTabs(
-      pageConfig.headerTabs.tabs,
-      dashboardAccess.capabilities,
-      flags
-    ).filter((tab) => !hiddenHeaderTabIdSet.has(tab.id)),
+    tabs: visibleDashboardTabs(pageConfig.headerTabs.tabs, dashboardAccess.capabilities, flags)
+      .filter((tab) => !hiddenHeaderTabIdSet.has(tab.id))
+      .map((tab) => ({ ...tab, count: headerTabCounts.get(tab.id) })),
   };
   const routeTabs = pageConfig.routeTabs;
   const hasHeaderTabs = Boolean(headerTabs || routeTabs);
@@ -658,6 +679,7 @@ export function DashboardShell({
         setPageTitle={setPageTitleOverride}
         headerTabsTrailingSlot={headerTabsTrailingSlot}
         setHiddenHeaderTabIds={setHiddenHeaderTabIds}
+        setHeaderTabCount={setHeaderTabCount}
       >
         <SentryUserContext />
         <NetworkDebugPanel />

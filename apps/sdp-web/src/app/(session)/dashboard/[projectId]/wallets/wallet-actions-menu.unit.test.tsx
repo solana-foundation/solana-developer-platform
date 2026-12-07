@@ -87,11 +87,13 @@ describe("WalletActionsMenu", () => {
   });
 
   it("re-reads the cards' and the wallet page's balances once the faucet has funded the wallet", async () => {
-    const faucet = vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
+    const faucet = vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "success",
+      asset: "sol",
       walletId: "wallet_1",
       signature: "sig_airdrop",
       amountSol: 1,
+      confirmed: true,
     });
     const card = vi.fn(async () => ({}));
     const page = vi.fn(async () => ({}));
@@ -101,15 +103,16 @@ describe("WalletActionsMenu", () => {
 
     await choose("Request devnet SOL");
 
-    expect(faucet.mock.calls).toEqual([["wallet_1"]]);
+    expect(faucet.mock.calls).toEqual([["wallet_1", "sol"]]);
     await waitFor(() => expect(card).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(page).toHaveBeenCalledTimes(2));
   });
 
   it("leaves the cached balances alone when the faucet refuses", async () => {
-    const faucet = vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
+    const faucet = vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "error",
       message: "Rate limited",
+      retryLater: true,
     });
     // No Toaster is mounted; the refusal is reported through toast.error.
     const toastError = vi.spyOn(toast, "error").mockReturnValue("toast");
@@ -121,7 +124,7 @@ describe("WalletActionsMenu", () => {
 
     await choose("Request devnet SOL");
 
-    expect(faucet.mock.calls).toEqual([["wallet_1"]]);
+    expect(faucet.mock.calls).toEqual([["wallet_1", "sol"]]);
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
         "Devnet faucet failed.",

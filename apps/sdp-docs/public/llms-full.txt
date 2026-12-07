@@ -46473,12 +46473,15 @@ minute, then hourly. The connection and wallet detail pages show the result.
 The Editor user cannot read policies, so this setup shows **Provider policy not
 verified**; ask an authorized operator to review the published policy.
 
-When SDP can read the policy, it checks Transfer, RAW and Program Call rules for
-the vault. Each needs a rule that requires approval, blocks, or is an `ALLOW`
-with a designated signer and limits. For Transfer the limit is whitelisted or
-named destinations; for RAW and Program Call it is a source naming this vault.
-A missing rule, or an `ALLOW` without those limits, shows **No provider policy
-detected**.
+When SDP can read the policy, it checks Transfer rules for SOL and canonical
+USDC, and RAW and Program Call rules for the vault's native Solana asset. A rule
+counts when it requires approval, blocks, or is an `ALLOW` with a designated
+signer and limits: whitelisted or named destinations for Transfer, a source
+naming this vault for RAW and Program Call. A missing Transfer rule, or any `ALLOW` without those limits, shows
+**No provider policy detected**.
+
+Fireblocks blocks RAW and Program Call requests no rule allows, so leaving those
+rules out does not raise the warning.
 
 A workspace that prefers automated verification can register the connection
 with an API user whose role may read the workspace's active policy, accepting
@@ -46548,7 +46551,8 @@ policies alone do not authorize program calls.
 
 SDP sends the complete transaction for approval, verifies the returned signature,
 then handles fee sponsorship and broadcast where applicable. Fireblocks does
-not broadcast these proposals. Off-chain message signing still requires RAW.
+not broadcast these proposals. SDP sends no RAW requests, and Fireblocks wallets
+cannot sign off-chain messages in SDP.
 
 Open the wallet's **Settings → Ownership → Prove ownership** and approve promptly
 in Fireblocks. SDP simulates the signed transaction without broadcasting.
