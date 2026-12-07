@@ -267,8 +267,72 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     projectId: PLAN_PROJECT_ID,
   });
 
+  it("lets one activation claim a draft at a time, until its claim goes stale", async () => {
+    const draft = await seedDraft("psp_direct_claim");
+    const first = "2026-12-07T12:00:00.000Z";
+    const claimed = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_claim"),
+        expectedUpdatedAt: draft.updated_at,
+        claimedAt: first,
+        staleBefore: "2026-12-07T11:45:00.000Z",
+      })
+    );
+    expect(claimed.activation_claimed_at).toBe(first);
+    // A second activation inside the claim's window takes nothing.
+    expect(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_claim"),
+        expectedUpdatedAt: claimed.updated_at,
+        claimedAt: "2026-12-07T12:01:00.000Z",
+        staleBefore: "2026-12-07T11:46:00.000Z",
+      })
+    ).toBeNull();
+    // Only the holder frees it.
+    expect(
+      await repo.releasePlanActivationClaim({
+        ...key("psp_direct_claim"),
+        claimedAt: "2026-12-07T12:01:00.000Z",
+      })
+    ).toBeNull();
+    // Past the window it is taken over, and a send saved under the old claim matches nothing.
+    const takenOver = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_claim"),
+        expectedUpdatedAt: claimed.updated_at,
+        claimedAt: "2026-12-07T12:20:00.000Z",
+        staleBefore: "2026-12-07T12:05:00.000Z",
+      })
+    );
+    expect(
+      await repo.recordPlanActivationSend({
+        ...key("psp_direct_claim"),
+        signature: "sig_late",
+        lastValidBlockHeight: "150",
+        claimedAt: first,
+        expectedUpdatedAt: takenOver.updated_at,
+        updatedAt: new Date().toISOString(),
+      })
+    ).toBeNull();
+    expect(
+      await repo.releasePlanActivationClaim({
+        ...key("psp_direct_claim"),
+        claimedAt: "2026-12-07T12:20:00.000Z",
+      })
+    ).toMatchObject({ activation_claimed_at: null });
+  });
+
   it("saves one activation send at a time and clears only that one", async () => {
-    const draft = await seedDraft("psp_direct_send");
+    const seeded = await seedDraft("psp_direct_send");
+    const claimedAt = new Date().toISOString();
+    const draft = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_send"),
+        expectedUpdatedAt: seeded.updated_at,
+        claimedAt,
+        staleBefore: "2026-11-16T00:00:00.000Z",
+      })
+    );
     const updatedAt = new Date().toISOString();
     // A send built from an older version of the row (a PATCH landed since) saves nothing.
     expect(
@@ -276,6 +340,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_send"),
         signature: "sig_stale",
         lastValidBlockHeight: "149",
+        claimedAt,
         expectedUpdatedAt: "2026-11-16T00:00:00.000Z",
         updatedAt,
       })
@@ -285,6 +350,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_send"),
         signature: "sig_one",
         lastValidBlockHeight: "150",
+        claimedAt,
         expectedUpdatedAt: draft.updated_at,
         updatedAt,
       })
@@ -299,6 +365,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_send"),
         signature: "sig_two",
         lastValidBlockHeight: "151",
+        claimedAt,
         expectedUpdatedAt: saved.updated_at,
         updatedAt,
       })

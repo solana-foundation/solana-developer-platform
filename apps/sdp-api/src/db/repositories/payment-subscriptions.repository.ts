@@ -31,6 +31,8 @@ export interface PaymentSubscriptionPlanRow {
   program_plan_created_at: string | null;
   activation_signature: string | null;
   activation_last_valid_block_height: string | null;
+  /** Direct plans: set while an activation holds the right to ask custody to sign. */
+  activation_claimed_at: string | null;
   activated_at: string | null;
   created_by: string | null;
   created_at: string;
@@ -353,13 +355,26 @@ export interface PaymentSubscriptionsRepository {
     params: DirectPlanKey & { updatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved
-   * and the row is still the version the send was built from.
+   * Claims a draft's activation before its owner wallet signs: while no send is saved, the row
+   * is the version the activation read, and no claim is newer than `staleBefore`.
+   */
+  claimPlanActivation(
+    params: DirectPlanKey & { expectedUpdatedAt: string; claimedAt: string; staleBefore: string }
+  ): Promise<PaymentSubscriptionPlanRow | null>;
+  /** Frees this activation's claim when it ends before saving a send. */
+  releasePlanActivationClaim(
+    params: DirectPlanKey & { claimedAt: string }
+  ): Promise<PaymentSubscriptionPlanRow | null>;
+  /**
+   * Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved,
+   * this activation still holds its claim, and the row is still the version the send was built
+   * from. The saved send then holds the plan, so the claim clears.
    */
   recordPlanActivationSend(
     params: DirectPlanKey & {
       signature: string;
       lastValidBlockHeight: string;
+      claimedAt: string;
       expectedUpdatedAt: string;
       updatedAt: string;
     }
