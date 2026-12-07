@@ -217,7 +217,7 @@ const TRANSFER_ROW_SQL = {
 };
 
 // Both NOT NULL in custody_proposals, so the LEFT JOIN yields both or neither.
-const transferProposalColumnsSchema = z.union([
+const transferProposalColumnsSchema = z.discriminatedUnion("proposal_provider", [
   z.object({
     proposal_provider: z.enum(CUSTODY_PROVIDERS),
     proposal_provider_phase: z.enum(CUSTODY_PROPOSAL_PROVIDER_PHASES),
@@ -534,7 +534,7 @@ export function createPostgresPaymentsRepository(
                     pt.created_at
                FROM pt
               WHERE ?::boolean
-             RETURNING provider_phase, provider_status, provider_sub_status
+             RETURNING provider, provider_phase, provider_status, provider_sub_status
            )
            SELECT ${TRANSFER_ROW_SQL.columns} FROM pt LEFT JOIN cp ON true`
         )
