@@ -674,6 +674,15 @@ export const WALLET_STABLECOIN_FAUCET_ISSUERS = {
   usdg: { name: "paxos", token: "USDG" },
 } as const satisfies Record<WalletStablecoinFaucetAsset, WalletStablecoinFaucetIssuer>;
 
+/**
+ * Each issuer's own faucet site, where a person requests by hand when SDP does not. Beside the
+ * issuer map, so the dashboard links each token to the issuer the API asks.
+ */
+export const WALLET_STABLECOIN_FAUCET_SITES = {
+  circle: "https://faucet.circle.com",
+  paxos: "https://faucet.paxos.com",
+} as const satisfies Record<WalletStablecoinFaucetIssuer["name"], string>;
+
 /** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */
 export interface WalletSolFaucetResponse {
   asset: "sol";

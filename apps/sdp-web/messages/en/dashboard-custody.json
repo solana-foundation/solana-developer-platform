@@ -892,7 +892,8 @@
       "openTokenFaucet": "Open the {symbol} faucet",
       "walletAddress": "Wallet address",
       "done": "Done",
-      "requestFailed": "The request did not reach SDP.",
+      "unconfirmed": "Unconfirmed",
+      "outcomeUnknown": "The answer was lost, so it may still arrive. Watching the balance.",
       "useFaucetSite": "Request it on the faucet’s site with this wallet’s address.",
       "requestOnSite": "request on its site"
     }

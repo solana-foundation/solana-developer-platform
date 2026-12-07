@@ -144,7 +144,7 @@ describe("GetTestFundsDialog", () => {
     expect(within(row("SOL")).queryByText("Received")).toBeNull();
   });
 
-  it("links out instead of staying pending when the server action rejects", async () => {
+  it("shows an unconfirmed row, with no second request, when the server action's answer is lost", async () => {
     vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockRejectedValue(
       new TypeError("Failed to fetch")
     );
@@ -152,10 +152,11 @@ describe("GetTestFundsDialog", () => {
 
     await user.click(within(row("USDG")).getByRole("button", { name: /^Request USDG/ }));
 
-    expect(
-      await within(row("USDG")).findByRole("link", { name: "Open the USDG faucet" })
-    ).toBeTruthy();
-    expect(within(row("USDG")).getByText(/The request did not reach SDP\./)).toBeTruthy();
+    expect(await within(row("USDG")).findByText("Unconfirmed")).toBeTruthy();
+    expect(within(row("USDG")).getByText(/may still arrive\. Watching the balance\./)).toBeTruthy();
+    // The faucet may have sent already: neither a Request button nor the faucet's site.
+    expect(within(row("USDG")).queryByRole("button", { name: /^Request/ })).toBeNull();
+    expect(within(row("USDG")).queryByRole("link")).toBeNull();
     // Nothing is left pending, so Done closes the dialog.
     expect(screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")).toBe(false);
   });

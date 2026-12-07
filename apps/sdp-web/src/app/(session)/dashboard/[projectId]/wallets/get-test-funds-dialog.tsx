@@ -1,6 +1,11 @@
 "use client";
 
-import { WALLET_FAUCET_ASSETS, type WalletFaucetAsset } from "@sdp/types/custody";
+import {
+  WALLET_FAUCET_ASSETS,
+  WALLET_STABLECOIN_FAUCET_ISSUERS,
+  WALLET_STABLECOIN_FAUCET_SITES,
+  type WalletFaucetAsset,
+} from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
@@ -24,40 +29,35 @@ import { useModalFocus } from "@/lib/use-modal-focus";
  * `requested`: sent on, not yet seen on chain (any stablecoin, or SOL that outlived the API's
  * wait); `later`: a limit refused it, or the faucet timed out and may still send, so the row
  * gives the reason and no link; `fallback`: SDP's request failed otherwise (an outage, an API
- * closed to SDP, a lost connection), so the row links out; `site`: this deployment does not
- * request the token (no Circle key), so the row links out from the start.
+ * closed to SDP), so the row links out; `unknown`: the answer was lost (a dropped connection)
+ * after the request may have reached the faucet, so the row offers no second request and the
+ * balance is watched; `site`: this deployment does not request the token (no Circle key), so the
+ * row links out from the start.
  */
 type RowState =
-  | { state: "idle" | "pending" | "received" | "requested" | "site" }
+  | { state: "idle" | "pending" | "received" | "requested" | "unknown" | "site" }
   | { state: "later" | "fallback"; reason: string };
 
+/** The airdrop's own site, where a person requests SOL by hand when SDP's request fails. */
+const SOL_FAUCET = {
+  token: WELL_KNOWN_TOKENS.SOL,
+  detail: "solDetail",
+  site: "https://faucet.solana.com",
+} as const;
+
 /**
- * Each token's own faucet site: where a person requests by hand when SDP's request fails. Keyed
- * by asset, so an asset added to the faucet fails the typecheck until it has a row; shown in
- * `WALLET_FAUCET_ASSETS` order.
+ * What a row shows for `asset`: its token, the line under it, and the site to request it by hand.
+ * A stablecoin's come from the issuer the API asks, so the two cannot name different faucets.
  */
-const ROWS = {
-  sol: { token: WELL_KNOWN_TOKENS.SOL, detail: "solDetail", site: "https://faucet.solana.com" },
-  usdc: {
-    token: WELL_KNOWN_TOKENS.USDC,
-    detail: "circleDetail",
-    site: "https://faucet.circle.com",
-  },
-  eurc: {
-    token: WELL_KNOWN_TOKENS.EURC,
-    detail: "circleDetail",
-    site: "https://faucet.circle.com",
-  },
-  pyusd: {
-    token: WELL_KNOWN_TOKENS.PYUSD,
-    detail: "paxosDetail",
-    site: "https://faucet.paxos.com",
-  },
-  usdg: { token: WELL_KNOWN_TOKENS.USDG, detail: "paxosDetail", site: "https://faucet.paxos.com" },
-} as const satisfies Record<
-  WalletFaucetAsset,
-  { token: { symbol: string }; detail: string; site: string }
->;
+function faucetOf(asset: WalletFaucetAsset) {
+  if (asset === "sol") return SOL_FAUCET;
+  const issuer = WALLET_STABLECOIN_FAUCET_ISSUERS[asset];
+  return {
+    token: WELL_KNOWN_TOKENS[issuer.token],
+    detail: `${issuer.name}Detail`,
+    site: WALLET_STABLECOIN_FAUCET_SITES[issuer.name],
+  } as const;
+}
 
 const IDLE: RowState = { state: "idle" };
 const INITIAL_ROWS = {
@@ -127,13 +127,16 @@ export function GetTestFundsDialog({
     try {
       next = await requestAsset(asset);
     } catch {
-      // A rejected server action (a lost connection): the row must not stay pending.
-      next = { state: "fallback", reason: t("DashboardCustody.testFunds.requestFailed") };
+      // A rejected server action (a lost connection): the faucet may have sent already, so the
+      // row offers no second request and the balance is watched instead.
+      next = { state: "unknown" };
     }
     setRow(asset, next);
-    if (next.state !== "received" && next.state !== "requested") return;
+    if (next.state !== "received" && next.state !== "requested" && next.state !== "unknown") {
+      return;
+    }
     void mutate(custodyQueryKeys.isWalletLiveDataKey);
-    if (next.state === "requested") setWatch((count) => count + 1);
+    if (next.state !== "received") setWatch((count) => count + 1);
   };
 
   const close = () => {
@@ -172,7 +175,7 @@ export function GetTestFundsDialog({
 
         <ul className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-default">
           {WALLET_FAUCET_ASSETS.map((asset) => {
-            const { token, detail, site } = ROWS[asset];
+            const { token, detail, site } = faucetOf(asset);
             const row = rowOf(asset);
             return (
               <li key={asset} className="flex items-center gap-3 px-4 py-3">
@@ -227,6 +230,8 @@ function rowDetail(
       return description;
     case "site":
       return `${description} · ${t("DashboardCustody.testFunds.requestOnSite")}`;
+    case "unknown":
+      return t("DashboardCustody.testFunds.outcomeUnknown");
     case "later":
       return row.reason;
     case "fallback":
@@ -295,6 +300,8 @@ function RowAction({
       return <Badge variant="success">{t(`DashboardCustody.testFunds.${row.state}`)}</Badge>;
     case "later":
       return <Badge variant="warning">{t("DashboardCustody.testFunds.tryLater")}</Badge>;
+    case "unknown":
+      return <Badge variant="warning">{t("DashboardCustody.testFunds.unconfirmed")}</Badge>;
     case "site":
     case "fallback":
       return (
