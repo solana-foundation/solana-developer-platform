@@ -400,7 +400,7 @@ export interface PaymentSubscriptionsRepository {
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0254). Each
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0258). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
   /** Submitted builds in an environment, oldest first, for the reconciler. */
