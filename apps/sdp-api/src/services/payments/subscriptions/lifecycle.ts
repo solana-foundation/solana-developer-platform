@@ -192,27 +192,56 @@ export function statusFromDelegation(
 }
 
 /**
- * Re-reads a delegation an earlier read found absent, from a node at least as far as the slot the
- * subscription's authorization landed in: a lagging node can answer "no account" for a delegation
- * that is live. Null when that slot is unknown (no saved authorization, or no node that has it);
- * a node behind it throws, and the caller retries on its next run.
+ * Re-reads a delegation from a node at least as far as the latest lifecycle transaction SDP saw
+ * land for the subscription (its authorization, and any confirmed cancel or resume): a lagging
+ * node can answer "no account" for a live delegation, or an old `expiresAtTs` after a resume.
+ * Null when one of those transactions has no status on the node asked, so no read can be shown
+ * to be recent; a node behind the slot throws, and the caller retries on its next run.
  */
-async function readDelegationPastAuthorization(
+async function readDelegationPastLifecycle(
   rpc: SolanaRpc,
+  repo: PaymentSubscriptionsRepository,
   subscription: PaymentSubscriptionRow,
   subscriptionPda: Address
 ): Promise<MaybeAccount<SubscriptionDelegation> | null> {
-  if (subscription.authorization_signature === null) return null;
-  const [landed] = await getSignatureStatuses(
-    rpc,
-    [signature(subscription.authorization_signature)],
-    { searchTransactionHistory: true }
+  const key = { ...tenantOf(subscription), subscriptionId: subscription.id };
+  const builds = await Promise.all(
+    (["cancel", "resume"] as const).map((operation) =>
+      repo.getConfirmedPreparedTransactionSignature({ ...key, operation })
+    )
   );
-  if (!landed) return null;
+  const signatures = [subscription.authorization_signature, ...builds].filter(
+    (sent): sent is string => sent !== null
+  );
+  if (signatures.length === 0) return null;
+  const landed = await getSignatureStatuses(rpc, signatures.map(signature), {
+    searchTransactionHistory: true,
+  });
+  let floor = 0n;
+  for (const status of landed) {
+    if (status === null) return null;
+    if (status.slot > floor) floor = status.slot;
+  }
   return fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
     commitment: "confirmed",
-    minContextSlot: landed.slot,
+    minContextSlot: floor,
   });
+}
+
+/** Records that the reconciler read the subscription, leaving its status as it was. */
+async function stampReconciled(
+  repo: PaymentSubscriptionsRepository,
+  subscription: PaymentSubscriptionRow
+): Promise<PaymentSubscriptionRow> {
+  const now = new Date().toISOString();
+  const stamped = await repo.updateSubscription({
+    subscriptionId: subscription.id,
+    ...tenantOf(subscription),
+    lastReconciledAt: now,
+    expectedStatus: subscription.status,
+    updatedAt: now,
+  });
+  return stamped ?? subscription;
 }
 
 /**
@@ -246,20 +275,18 @@ export async function reconcileDirectSubscription(input: {
     return subscription;
   }
   const { subscriptionPda } = await delegationAddress(subscription, plan);
-  let delegation =
+  const nowSeconds = BigInt(Math.floor(now.getTime() / 1000));
+  const first =
     input.delegation ??
     (await fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, { commitment: "confirmed" }));
-  if (!delegation.exists) {
-    const confirmed = await readDelegationPastAuthorization(rpc, subscription, subscriptionPda);
-    // No chain evidence recent enough to prove the absence: leave it for the next run.
-    if (confirmed === null) return subscription;
-    delegation = confirmed;
+  let { status, endsAt } = statusFromDelegation(first, subscription.status, nowSeconds);
+  if (status !== subscription.status) {
+    // A change is written only from a read past every lifecycle transaction SDP saw land.
+    const confirmed = await readDelegationPastLifecycle(rpc, repo, subscription, subscriptionPda);
+    // No chain evidence recent enough: the read still takes its turn, and the status stays.
+    if (confirmed === null) return stampReconciled(repo, subscription);
+    ({ status, endsAt } = statusFromDelegation(confirmed, subscription.status, nowSeconds));
   }
-  const { status, endsAt } = statusFromDelegation(
-    delegation,
-    subscription.status,
-    BigInt(Math.floor(now.getTime() / 1000))
-  );
   const endsAtIso = endsAt === null ? null : new Date(Number(endsAt) * 1000).toISOString();
   const updated = await repo.updateSubscription({
     subscriptionId: subscription.id,

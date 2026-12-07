@@ -1,10 +1,7 @@
 -- Direct subscription plans (PRO-2493). A plan becomes `active` only after SDP sends
 -- `createPlan` and reads the plan account back with the expected terms, so the row keeps the
 -- send's signature and blockhash window (for recovery after a crash between send and read) and
--- the chain's `terms.createdAt`, which every later subscribe must name.
--- `activation_claimed_at` is held from just before the owner wallet signs until the send is
--- saved, so two activations never both ask custody to sign; a claim older than the custody
--- signing bound is taken over. The destination is an
+-- the chain's `terms.createdAt`, which every later subscribe must name. The destination is an
 -- address-book entry: an active counterparty account or one of the organization's wallets (its
 -- public wallet id, like owner_wallet_id), never both. Recurring payments write none of these
 -- columns.
@@ -17,7 +14,6 @@ ALTER TABLE payment_subscription_plans
     ADD COLUMN activation_signature TEXT,
     ADD COLUMN activation_last_valid_block_height NUMERIC,
     ADD COLUMN activated_at TEXT,
-    ADD COLUMN activation_claimed_at TEXT,
     ADD CONSTRAINT payment_subscription_plans_destination_one_check
         CHECK (num_nonnulls(destination_counterparty_account_id, destination_wallet_id) <= 1)
         NOT VALID,
