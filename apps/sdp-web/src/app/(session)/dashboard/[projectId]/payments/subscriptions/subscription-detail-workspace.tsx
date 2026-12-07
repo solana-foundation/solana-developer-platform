@@ -39,7 +39,6 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import type { SubscriptionMerchantAction } from "./subscription-merchant-actions";
 import {
-  isDirectSubscriptionPlan,
   latestCollectionAttempt,
   runSubscriptionAction,
   type SubscriptionCollectOutcome,
@@ -494,11 +493,9 @@ export function SubscriptionDetailWorkspace({
   const lastAttempt = latestCollectionAttempt(collectionAttempts);
   const lastFailure = lastAttempt?.status === "failed" ? (lastAttempt.error ?? "") : null;
   const band = statusBand({ subscription, lastFailure, locale, timeZone, t });
-  // A recurring payment's subscription is managed on its schedule; the API refuses these here.
+  // The API answers a recurring payment's subscription 404 here, so this page is always direct.
   const actions =
-    canWrite && plan !== null && isDirectSubscriptionPlan(plan)
-      ? subscriptionMerchantActions(subscription, plan, renderedAt)
-      : [];
+    canWrite && plan !== null ? subscriptionMerchantActions(subscription, plan, renderedAt) : [];
 
   return (
     <DashboardWorkspaceOverviewPanel>

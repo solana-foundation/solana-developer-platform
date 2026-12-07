@@ -191,36 +191,6 @@ export function buildSubscriptionsQuery(state: SubscriptionsListState): URLSearc
 // What the page offers
 // ---------------------------------------------------------------------------
 
-/**
- * Whether a plan is a direct one (PRO-2493) rather than the plan behind a recurring payment. A
- * recurring payment's plan names its address with no address-book entry; a direct plan's address
- * always comes from its entry, so it has neither or both.
- */
-export function isDirectSubscriptionPlan(
-  plan: Pick<PaymentSubscriptionPlan, "destination" | "destinationAddress">
-): boolean {
-  return plan.destination !== null || plan.destinationAddress === null;
-}
-
-/**
- * The page's plans and subscriptions without a recurring payment's: those are managed on its
- * schedule, and the API refuses to activate, archive or collect them directly.
- */
-export function directSubscriptionRows(
-  plans: readonly PaymentSubscriptionPlan[],
-  subscriptions: readonly PaymentSubscription[]
-): { plans: PaymentSubscriptionPlan[]; subscriptions: PaymentSubscription[] } {
-  const recurringPlanIds = new Set(
-    plans.filter((plan) => !isDirectSubscriptionPlan(plan)).map((plan) => plan.id)
-  );
-  return {
-    plans: plans.filter((plan) => !recurringPlanIds.has(plan.id)),
-    subscriptions: subscriptions.filter(
-      (subscription) => !recurringPlanIds.has(subscription.planId)
-    ),
-  };
-}
-
 /** Activate is a draft's; archive is any plan's that is not archived yet. */
 export function subscriptionPlanActions(plan: Pick<PaymentSubscriptionPlan, "status">): {
   activate: boolean;

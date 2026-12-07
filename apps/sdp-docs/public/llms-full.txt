@@ -44322,6 +44322,9 @@ wallet at any time.
 
 ## Prerequisites
 
+- A sandbox project. Subscriptions are in beta: the sandbox API (`sdp-api-devnet.solana.com`)
+  serves them to every organization, and the examples below call it. On the production API
+  (`sdp-api.solana.com`) they are a private preview, open only to organizations SDP has enabled.
 - Two custody wallets: one that owns the plan, and a different one that collects each period
   (`pullerWalletId`). The collecting wallet needs no balance. See
   [Set up the collecting wallet](#set-up-the-collecting-wallet).
@@ -44364,7 +44367,7 @@ amount, period and destination are fixed: to change them, archive the plan and c
 <StepPanel>
 
 ```bash
-curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans" \
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscription-plans" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44376,7 +44379,7 @@ curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans" \
     "destination": { "type": "wallet", "walletId": "wal_merchant" }
   }'
 
-curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example/activate" \
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscription-plans/psp_example/activate" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)"
 ```
@@ -44395,7 +44398,7 @@ lands, the subscription is `active` and its first collection is due at once.
 <StepPanel>
 
 ```bash
-curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions" \
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscriptions" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -44404,7 +44407,7 @@ curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions" \
     "subscriberAddress": "CustomerWa11et1111111111111111111111111111"
   }'
 
-curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction" \
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -44423,7 +44426,7 @@ const unsigned = getTransactionDecoder().decode(
 const signed = await partiallySignTransaction([customer.keyPair], unsigned);
 
 await fetch(
-  `https://sdp-api.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
+  `https://sdp-api-devnet.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
   {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -44448,7 +44451,7 @@ key answers the same attempt and never charges twice.
 <StepPanel>
 
 ```bash
-curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect" \
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscriptions/psub_example/collect" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)"
 ```
@@ -44478,9 +44481,10 @@ little balance, then resume collections with `POST /v1/payments/subscriptions/{s
   /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` and submit it the same way. After
   the period ends, the program refuses a resume, and the customer cannot subscribe to the same plan
   again.
-- **You stop it.** `POST /v1/payments/subscriptions/{subscriptionId}/cancel` stops collections at
-  once. It needs no signature: your collector wallet is the plan's only puller, so once SDP stops,
-  nothing else can pull.
+- **You stop it.** `POST /v1/payments/subscriptions/{subscriptionId}/cancel` stops SDP's
+  collections at once and needs no signature. The delegation stays live on chain, though, and the
+  program still lets the plan's owner pull from it. To end that authority, your customer cancels it
+  on chain as above.
 
 Your customer can also cancel from their own wallet without your app. SDP reads every subscription's
 state from chain every few minutes, so the subscription shows `canceling` and then `canceled` on its

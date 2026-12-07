@@ -6,7 +6,6 @@ import { fetchPaymentsWallets } from "@/app/(session)/dashboard/[projectId]/paym
 import { getTranslations } from "@/i18n/server";
 import { withDashboardPageTrace } from "@/lib/dashboard-page-trace";
 import {
-  directSubscriptionRows,
   fetchSubscriptionPlans,
   fetchSubscriptions,
   parseSubscriptionsListParams,
@@ -46,10 +45,11 @@ export default async function SubscriptionsPage({ searchParams }: SubscriptionsP
         ),
       ]);
 
-    const rows = directSubscriptionRows(
-      plansResult.ok ? plansResult.data.subscriptionPlans : [],
-      subscriptionsResult.ok ? subscriptionsResult.data.subscriptions : []
-    );
+    // The API already leaves out a recurring payment's plans and subscriptions.
+    const rows = {
+      plans: plansResult.ok ? plansResult.data.subscriptionPlans : [],
+      subscriptions: subscriptionsResult.ok ? subscriptionsResult.data.subscriptions : [],
+    };
     const issuedTokens = issuedTokensResult.data ?? [];
 
     trace.log({

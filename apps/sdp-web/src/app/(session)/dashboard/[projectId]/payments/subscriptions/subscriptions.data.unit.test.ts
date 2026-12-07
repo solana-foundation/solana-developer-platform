@@ -7,7 +7,6 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
   buildCreateSubscriptionPlanBody,
-  directSubscriptionRows,
   fetchSubscriptionPlans,
   latestCollectionAttempt,
   parseSubscriptionsListParams,
@@ -178,29 +177,6 @@ describe("subscriptionPlanActions", () => {
       activate: false,
       archive: false,
     });
-  });
-});
-
-describe("directSubscriptionRows", () => {
-  it("leaves out a recurring payment's plan and its subscriptions", () => {
-    const direct = plan({
-      id: "psp_direct",
-      destination: { type: "wallet", walletId: "w_1" },
-      destinationAddress: "Dest",
-    });
-    const draft = plan({ id: "psp_draft" });
-    const recurring = plan({ id: "psp_recurring", destinationAddress: "Dest", status: "active" });
-    const rows = directSubscriptionRows(
-      [direct, draft, recurring],
-      [
-        subscription({ id: "a", planId: "psp_direct" }),
-        subscription({ id: "b", planId: "psp_recurring" }),
-        subscription({ id: "c", planId: "psp_unlisted" }),
-      ]
-    );
-
-    expect(rows.plans.map((entry) => entry.id)).toEqual(["psp_direct", "psp_draft"]);
-    expect(rows.subscriptions.map((entry) => entry.id)).toEqual(["a", "c"]);
   });
 });
 
