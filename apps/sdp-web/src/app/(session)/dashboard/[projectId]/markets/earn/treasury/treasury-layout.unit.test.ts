@@ -1,15 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { tableColumnShares, tableColumnTotals } from "@/test/table-columns";
-import {
-  TREASURY_POSITION_COLUMNS,
-  TREASURY_PROGRAM_COLUMNS,
-  TREASURY_STRATEGY_COLUMNS,
-} from "./treasury-layout";
+import { TREASURY_POSITION_COLUMNS, TREASURY_STRATEGY_COLUMNS } from "./treasury-layout";
 
 const TABLES = [
   ["positions", TREASURY_POSITION_COLUMNS],
   ["strategies", TREASURY_STRATEGY_COLUMNS],
-  ["programs", TREASURY_PROGRAM_COLUMNS],
 ] as const;
 
 describe("Treasury table columns", () => {

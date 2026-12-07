@@ -37,7 +37,6 @@ import { createIdempotencyKeyStore } from "@/lib/idempotency-key-store";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { useStepFade } from "@/lib/use-step-fade";
 import { useZodForm } from "@/lib/use-zod-form";
-import { useEarnFundingWallets, walletDisplayName } from "./deposit/earn-funding-wallets";
 import { isPositiveDecimal } from "./earn-decimal";
 import {
   EARN_OPERATION_STATUS_TONE,
@@ -48,6 +47,7 @@ import {
   formatTokenValue,
   tokenSymbol,
 } from "./earn-format";
+import { useEarnFundingWallets, walletDisplayName } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME, STRATEGY_DETAILS_MODAL_FRAME } from "./earn-modal";
 import { EarnStrategyDetails } from "./earn-strategy-details";
 import { routesStillOpen } from "./earn-withdrawal-route-refusal";

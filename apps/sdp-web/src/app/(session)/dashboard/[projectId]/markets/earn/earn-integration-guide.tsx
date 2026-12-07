@@ -28,13 +28,12 @@ import {
   earnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
-import { earnProviderLabel, earnStrategyLiquidityLabel } from "./earn-format";
+import { earnProviderLabel, earnStrategyLiquidityLabel, formatProviderApy } from "./earn-format";
 import {
   buildEarnIntegrationSections,
   buildEarnServerIntegration,
   type EarnIntegrationSections,
 } from "./earn-integration-snippets";
-import { formatProviderApy } from "./earn-market-presentation";
 import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsModal } from "./strategy-details-modal";

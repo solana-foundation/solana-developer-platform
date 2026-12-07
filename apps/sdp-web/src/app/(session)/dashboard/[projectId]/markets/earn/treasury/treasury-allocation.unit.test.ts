@@ -227,7 +227,6 @@ describe("summarizeTreasuryAllocation figures", () => {
     expect(summary.deployedValue).toBeUndefined();
     expect(summary.deployedAbsence).toBe("unreconciled");
     expect(summary.unrecordedShareMints).toEqual(new Set([SHARE_MINT]));
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "unavailable" });
   });
 
   it("names an unusable position value as unreadable, not as a reconciliation gap", () => {
@@ -284,21 +283,7 @@ describe("summarizeTreasuryAllocation figures", () => {
   });
 });
 
-describe("Treasury presentation figures", () => {
-  it("uses the portfolio cash classification for a single wallet", () => {
-    const summary = summarize({
-      wallets: [
-        wallet([
-          { mint: USDC_MINT, uiAmount: "25.5" },
-          { mint: SOL_MINT, uiAmount: "100" },
-        ]),
-      ],
-      positions: [],
-    });
-
-    expect(summary.cashByWalletId.get("wallet-a")).toBe("25.5");
-  });
-
+describe("estimatedTreasuryApy", () => {
   it("weights estimated APY by each open position value", () => {
     const position = (providerReference: string, tokenValue: string) => ({
       ...openPosition({ tokenValue }),
@@ -358,7 +343,6 @@ describe("a par intermediate left by a cancelled request", () => {
 
     expect(summary.deployedValue).toBe("2100");
     expect(summary.availableCash).toBe("50");
-    expect(summary.cashByWalletId.get("wallet-a")).toBe("50");
   });
 
   it("nets it out of the owning wallet only, never another wallet's same mint", () => {
@@ -375,8 +359,6 @@ describe("a par intermediate left by a cancelled request", () => {
 
     expect(summary.deployedValue).toBe("2000");
     expect(summary.availableCash).toBe("550");
-    expect(summary.cashByWalletId.get("wallet-a")).toBe("50");
-    expect(summary.cashByWalletId.get("wallet-b")).toBe("500");
   });
 
   it("nets only the recorded amount, and never below zero", () => {
@@ -388,8 +370,6 @@ describe("a par intermediate left by a cancelled request", () => {
       positions: [residual, { ...residual, custodyWalletId: "wallet-b" }],
     });
 
-    expect(summary.cashByWalletId.get("wallet-a")).toBe("500.5");
-    expect(summary.cashByWalletId.get("wallet-b")).toBe("0");
     expect(summary.availableCash).toBe("500.5");
   });
 
@@ -407,32 +387,9 @@ describe("a par intermediate left by a cancelled request", () => {
     });
 
     expect(summary.availableCash).toBe("50");
-    expect(summary.cashByWalletId.get("wallet-org")).toBe("50");
-    expect(summary.cashByWalletId.get("wallet-project")).toBe("50");
   });
 
-  it("gives each custody row the cash its own balance read supports", () => {
-    const summary = summarize({
-      wallets: [
-        wallet(undefined, "wallet-org", "pk-shared"),
-        wallet(
-          [
-            { mint: USDC_MINT, uiAmount: "50" },
-            { mint: WYLDS_MINT, uiAmount: "2000", usdPrice: 1 },
-          ],
-          "wallet-project",
-          "pk-shared"
-        ),
-      ],
-      positions: [{ ...residual, custodyWalletId: "wallet-org" }],
-    });
-
-    expect(summary.cashByWalletId.get("wallet-org")).toBeUndefined();
-    expect(summary.cashByWalletId.get("wallet-project")).toBe("50");
-    expect(summary.availableCash).toBeUndefined();
-  });
-
-  it("makes the owning wallet's cash unavailable when the recorded amount is malformed", () => {
+  it("makes cash unavailable when the recorded amount is malformed", () => {
     const summary = summarize({
       wallets: [
         wallet([{ mint: WYLDS_MINT, uiAmount: "2000", usdPrice: 1 }]),
@@ -447,8 +404,6 @@ describe("a par intermediate left by a cancelled request", () => {
       ],
     });
 
-    expect(summary.cashByWalletId.get("wallet-a")).toBeUndefined();
-    expect(summary.cashByWalletId.get("wallet-b")).toBe("10");
     expect(summary.availableCash).toBeUndefined();
   });
 
@@ -479,7 +434,6 @@ describe("zero-balance share accounts", () => {
 
     expect(summary.availableCash).toBe("500");
     expect(summary.deployedValue).toBe("0");
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "none" });
   });
 
   it("treats a trailing-zero form as zero and a dust amount as held", () => {
@@ -539,189 +493,4 @@ describe("an incomplete share-mint vocabulary", () => {
 
     expect(summary.deployedValue).toBeUndefined();
   });
-
-  it("makes a wallet line with open positions unavailable, not a confident value", () => {
-    const summary = summarize({
-      wallets: [wallet([{ mint: SHARE_MINT, uiAmount: "60" }])],
-      positions: [openPosition({ tokenValue: "100" })],
-      shareMints: incomplete,
-    });
-
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "unavailable" });
-  });
-
-  it("stays silent for a wallet with nothing deployed", () => {
-    const summary = summarize({
-      wallets: [wallet([{ mint: USDC_MINT, uiAmount: "500" }])],
-      positions: [],
-      shareMints: incomplete,
-    });
-
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "none" });
-  });
-});
-
-describe("per-wallet deployment lines", () => {
-  it("reads unavailable when the balances could not be read, never as idle", () => {
-    const withPosition = summarize({
-      wallets: [wallet(undefined)],
-      positions: [openPosition({ tokenValue: "100" })],
-    });
-    expect(withPosition.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "unavailable" });
-
-    // Even with no recorded position: unreadable balances cannot rule one out.
-    const withoutPosition = summarize({ wallets: [wallet(undefined)], positions: [] });
-    expect(withoutPosition.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "unavailable" });
-  });
-
-  it("reads unavailable when the positions read failed but shares are held", () => {
-    const summary = summarize({
-      wallets: [wallet([{ mint: SHARE_MINT, uiAmount: "60" }])],
-      positions: undefined,
-    });
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "unavailable" });
-  });
-
-  it("stays silent when the positions read failed and no shares are held", () => {
-    const summary = summarize({
-      wallets: [wallet([{ mint: USDC_MINT, uiAmount: "10" }])],
-      positions: undefined,
-    });
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "none" });
-  });
-
-  it("counts only this wallet's positions, never another wallet's", () => {
-    // wallet-b's position is larger and shares the mint, so an unscoped sum
-    // would report the whole portfolio on wallet-a's line.
-    const summary = summarize({
-      wallets: [
-        wallet([{ mint: SHARE_MINT, uiAmount: "60" }]),
-        wallet([{ mint: SHARE_MINT, uiAmount: "60" }], "wallet-b"),
-      ],
-      positions: [
-        openPosition({ custodyWalletId: "wallet-a", tokenValue: "100" }),
-        openPosition({ custodyWalletId: "wallet-b", tokenValue: "500" }),
-      ],
-    });
-
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "value", value: "100" });
-    expect(summary.deploymentByWalletId.get("wallet-b")).toEqual({ kind: "value", value: "500" });
-  });
-
-  it("reads unavailable when a recorded position cannot be valued", () => {
-    const summary = summarize({
-      wallets: [wallet([{ mint: SHARE_MINT, uiAmount: "60" }])],
-      positions: [openPosition({ tokenValue: undefined })],
-    });
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "unavailable" });
-  });
-
-  it("reads none for a wallet with neither shares nor open positions", () => {
-    const summary = summarize({
-      wallets: [wallet([{ mint: USDC_MINT, uiAmount: "10" }])],
-      positions: [openPosition({ shares: "0", tokenValue: "9" })],
-    });
-    expect(summary.deploymentByWalletId.get("wallet-a")).toEqual({ kind: "none" });
-  });
-});
-
-describe("no two surfaces disagree", () => {
-  // Most bugs found in review here were the summary claiming a figure a wallet
-  // line had already given up on. Every surface now reads one result, and this
-  // pins the implication across the state matrix.
-  const shareMints = vocabulary(SHARE_MINT, UNRECORDED_SHARE_MINT);
-  const cash = { mint: USDC_MINT, uiAmount: "500" };
-  const heldShare = { mint: SHARE_MINT, uiAmount: "60" };
-  const heldUnrecorded = { mint: UNRECORDED_SHARE_MINT, uiAmount: "60" };
-
-  const scenarios: Array<{
-    name: string;
-    wallets: TreasuryAllocationWallet[] | undefined;
-    positions: TreasuryAllocationPosition[] | undefined;
-    shareMints?: VaultShareMintVocabulary;
-  }> = [
-    { name: "cash only", wallets: [wallet([cash])], positions: [] },
-    {
-      name: "recorded holding",
-      wallets: [wallet([cash, heldShare])],
-      positions: [openPosition({ tokenValue: "100" })],
-    },
-    {
-      name: "unrecorded holding",
-      wallets: [wallet([cash, heldUnrecorded])],
-      positions: [openPosition({ tokenValue: "100" })],
-    },
-    {
-      name: "cross-wallet holding of a recorded mint",
-      wallets: [wallet([cash, heldShare]), wallet([heldShare], "wallet-b")],
-      positions: [openPosition({ tokenValue: "100" })],
-    },
-    {
-      name: "unhydratable position",
-      wallets: [wallet([cash, heldShare])],
-      positions: [openPosition({ tokenValue: undefined })],
-    },
-    {
-      name: "non-stable position token",
-      wallets: [wallet([cash, heldShare])],
-      positions: [openPosition({ tokenMint: SOL_MINT, tokenValue: "10" })],
-    },
-    { name: "positions unavailable", wallets: [wallet([cash, heldShare])], positions: undefined },
-    {
-      name: "one wallet's balances unreadable",
-      wallets: [wallet([cash, heldShare]), wallet(undefined, "wallet-b")],
-      positions: [openPosition({ tokenValue: "100" })],
-    },
-    {
-      name: "incomplete vocabulary",
-      wallets: [wallet([cash, heldShare])],
-      positions: [openPosition({ tokenValue: "100" })],
-      shareMints: { known: new Set([SHARE_MINT]), complete: false },
-    },
-    {
-      name: "zero share account",
-      wallets: [wallet([cash, { mint: SHARE_MINT, uiAmount: "0" }])],
-      positions: [],
-    },
-    { name: "duplicate custody rows", wallets: undefined, positions: [] },
-  ];
-
-  for (const scenario of scenarios) {
-    it(`holds for: ${scenario.name}`, () => {
-      const summary = summarizeTreasuryAllocation({
-        positions: scenario.positions,
-        shareMints: scenario.shareMints ?? shareMints,
-        wallets: scenario.wallets,
-      });
-
-      const anyWalletUnavailable = [...summary.deploymentByWalletId.values()].some(
-        (line) => line.kind === "unavailable"
-      );
-
-      // Each implication is asserted in BOTH directions so a scenario with no
-      // failure state to trip (the fully-readable ones) still pins agreement
-      // instead of passing vacuously:
-      if (anyWalletUnavailable) {
-        expect(summary.deployedValue).toBeUndefined();
-      }
-      if (summary.deployedValue !== undefined) {
-        expect(anyWalletUnavailable).toBe(false);
-        expect(summary.unrecordedShareMints).toEqual(new Set());
-      }
-      if ((summary.unrecordedShareMints?.size ?? 0) > 0) {
-        expect(anyWalletUnavailable).toBe(true);
-      }
-
-      // Note the implication runs ONE way only. The converse does not hold and
-      // must not be asserted: when a DIFFERENT wallet is the uncertain one, a
-      // readable wallet's own figure is still true, and blanking it would hide
-      // real information rather than protect anyone.
-
-      // A strategy row can only claim "no active position" when the witness
-      // exists, and the deployed total is certified exactly when it is empty.
-      if (summary.unrecordedShareMints === undefined) {
-        expect(summary.deployedValue).toBeUndefined();
-      }
-    });
-  }
 });

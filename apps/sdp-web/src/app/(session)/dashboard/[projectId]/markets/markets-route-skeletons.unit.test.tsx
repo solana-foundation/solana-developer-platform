@@ -10,7 +10,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-
+import { TREASURY_POSITIONS_BODY, TREASURY_STRATEGIES_BODY } from "./earn/treasury/treasury-layout";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
@@ -21,10 +21,6 @@ import {
   EmbeddedYieldPortfolioSkeleton,
   MarketsLandingSkeleton,
 } from "./markets-route-skeletons";
-import {
-  TREASURY_POSITIONS_BODY,
-  TREASURY_STRATEGIES_BODY,
-} from "./treasury-solutions/treasury-layout";
 
 /**
  * The text a reader would actually hear, i.e. everything outside a tag.

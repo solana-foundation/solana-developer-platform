@@ -4,7 +4,7 @@ Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
 them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
-Movements are views of one holdings workspace (`TreasurySolutionsWorkspace`),
+Movements are views of one holdings workspace (`TreasuryWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
 Customers is Embedded Yield and Integration is the guide. No Earn tab lists
 custody wallets; the Strategies summary carries their stablecoin total. The

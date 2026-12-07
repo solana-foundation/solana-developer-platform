@@ -281,6 +281,18 @@ export function formatIntentAmount(
   }
 }
 
+/** APY is a decimal rate (`0.062` = 6.2%); absent and malformed values stay unavailable. */
+export function formatProviderApy(value: string | undefined, locale: string): string {
+  if (value === undefined || !isDecimalString(value)) return "—";
+  const rate = Number(value);
+  if (!Number.isFinite(rate)) return "—";
+  return new Intl.NumberFormat(locale, {
+    style: "percent",
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  }).format(rate);
+}
+
 /** A rate in basis points as a percentage: 25 is "0.25%". */
 export function formatBasisPoints(bps: number, locale: string): string {
   return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(
@@ -323,44 +335,6 @@ export function formatEpochSeconds(
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
-}
-
-/** The formatted epoch timestamp, or the caller's placeholder when unrenderable. */
-export function formatEpochSecondsOr(
-  value: string | null | undefined,
-  locale: string,
-  unavailable: string
-): string {
-  return formatEpochSeconds(value, locale) ?? unavailable;
-}
-
-/**
- * Compact human range from two ISO-8601 durations (providers report processing
- * estimates as e.g. "PT21M" / "P2D"). Unparseable inputs render verbatim so a
- * provider format change degrades to raw text instead of hiding the estimate.
- */
-export function formatDurationRange(minimum: string, maximum: string): string {
-  const min = formatIsoDuration(minimum);
-  const max = formatIsoDuration(maximum);
-  return min === max ? min : `${min}–${max}`;
-}
-
-/** Whole-day count from an ISO-8601 duration ("P2D" → 2), else undefined. */
-export function isoDurationDays(duration: string): number | undefined {
-  const match = /^P(\d+)D$/.exec(duration.trim());
-  return match ? Number(match[1]) : undefined;
-}
-
-function formatIsoDuration(duration: string): string {
-  const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(duration.trim());
-  if (!match) return duration;
-  const [, days, hours, minutes, seconds] = match.map((part) => (part ? Number(part) : 0));
-  const totalSeconds = days * 86_400 + hours * 3_600 + minutes * 60 + seconds;
-  if (totalSeconds === 0) return duration;
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  if (totalSeconds < 3_600) return `${Math.round(totalSeconds / 60)}m`;
-  if (totalSeconds < 86_400) return `${Math.round(totalSeconds / 3_600)}h`;
-  return `${Math.round(totalSeconds / 86_400)}d`;
 }
 
 /**
