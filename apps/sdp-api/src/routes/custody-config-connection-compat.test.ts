@@ -1,10 +1,10 @@
 import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -219,22 +219,16 @@ async function seedScope(): Promise<void> {
         ALL_API_KEY_GRANTS,
       ]
     );
-    await insertTestCustodyConfigRow(tx, {
-      id: CONFIG_ID,
+    await seedManagedCustodyWallet(asTransactionalClient(tx), {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "para",
-      configEncrypted: "test-config",
-      status: "active",
-    });
-    await insertTestCustodyWalletRow(tx, {
+      custodyConfigId: CONFIG_ID,
       id: "cwlt_config_connection_compat_config",
-      owner: { kind: "config", custodyConfigId: CONFIG_ID },
       walletId: CONFIG_WALLET_ID,
       publicKey: CONFIG_PUBLIC_KEY,
       label: "Config wallet",
       purpose: "root",
-      status: "active",
     });
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,

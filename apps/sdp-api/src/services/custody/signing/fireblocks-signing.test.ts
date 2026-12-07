@@ -38,7 +38,7 @@ import { createSignerFromEncryptedConfig } from "@/services/custody/signing/prov
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
@@ -692,29 +692,14 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
   };
 
   beforeEach(async () => {
-    const configId = "cust_fireblocks_signing";
-    await seedTestCustodyRows(testEnv, {
-      configs: [
-        {
-          id: configId,
-          organizationId: ORGANIZATION_ID,
-          projectId: PROJECT_ID,
-          provider: "fireblocks",
-          configEncrypted: JSON.stringify({ provider: "fireblocks" }),
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: MANAGED_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: configId },
-          walletId: "fb_42",
-          publicKey: WALLET,
-          label: null,
-          purpose: "transfer",
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(getDb(testEnv), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "fireblocks",
+      id: MANAGED_WALLET_ID,
+      walletId: "fb_42",
+      publicKey: WALLET,
+      purpose: "transfer",
     });
   });
 

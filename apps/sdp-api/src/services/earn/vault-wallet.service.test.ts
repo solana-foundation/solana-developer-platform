@@ -23,6 +23,7 @@ import { getDb } from "@/db/client";
 import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   expectProjectScoped,
@@ -421,18 +422,13 @@ describe("shared asynchronous strategy ledger writer", () => {
   });
 
   it("uses the custody ledger identity for a custody-funded prepared strategy", async () => {
-    await getDb(env).execute(
-      `INSERT INTO custody_configs
-      (id, organization_id, project_id, provider, config_encrypted, status)
-      VALUES ('cfg_strategy_operation', ?, ?, 'privy', 'test-encrypted', 'active')`,
-      [ORG, PROJECT]
-    );
-    await getDb(env).execute(
-      `INSERT INTO custody_wallets
-      (id, custody_config_id, wallet_id, public_key, status)
-      VALUES ('wallet_strategy_operation', 'cfg_strategy_operation', 'provider_wallet', ?, 'active')`,
-      [ownerAddress]
-    );
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORG,
+      projectId: PROJECT,
+      provider: "privy",
+      id: "wallet_strategy_operation",
+      publicKey: ownerAddress,
+    });
     const built = await buildDepositRow(
       depositInput({ custodyWalletId: "wallet_strategy_operation" })
     );
