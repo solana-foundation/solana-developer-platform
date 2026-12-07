@@ -303,6 +303,18 @@ as position detail does, and keeps its cost basis. An imported holding stays
 visible and active without a successful movement, so a failed first exit never
 hides it.
 
+`costBasis` (finalized deposits minus observed payouts) and `earned` (holding
+value, `parIntermediate` included, minus `costBasis`) come from one
+`aggregatePositionLedgers` read per request, after every live read. Movements
+are recorded before broadcast, so anything the live value reflects has a row.
+Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
+movement or an open queued request. A ledger change within
+`LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
+withholds `earned` only: the balance may predate it. Only financial transitions
+move `updated_at`, so polling never flaps it. A position uses only its own
+ledger. The summary combines every claim it collapses into one physical
+holding, and its totals are null while `costBasisCoverage` is `unknown`.
+
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts
 without caching failures, and do not fetch an account twice. Fresh reads after

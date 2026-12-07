@@ -4096,6 +4096,53 @@ describe("Payments routes — recurring", () => {
     expect(reads.map((res) => res.status)).toEqual([404, 404, 404]);
   });
 
+  it("keeps a recurring payment's replacement plan out of the direct plan routes", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    // A replacement's new plan is linked only through its update attempt until it is current.
+    await getDb(env)
+      .prepare(
+        `INSERT INTO payment_subscription_plans (
+           id, organization_id, project_id, owner_wallet_id, owner_address, token, amount,
+           period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
+           puller_address, metadata_uri, status, created_by, created_at, updated_at
+         )
+         SELECT 'psp_replacement', organization_id, project_id, owner_wallet_id, owner_address,
+                token, amount, period_hours, program_plan_id || '1', NULL, destination_address,
+                puller_wallet_id, puller_address, metadata_uri, 'draft', created_by, created_at,
+                updated_at
+           FROM payment_subscription_plans WHERE id = ?`
+      )
+      .bind(activated.planId)
+      .run();
+    await getDb(env)
+      .prepare(
+        `INSERT INTO payment_recurring_payment_update_attempts (
+           id, organization_id, project_id, recurring_payment_id, mode, status, stage, new_plan_id
+         ) VALUES ('prpu_replacement_plan', ?, ?, ?, 'replacement', 'processing', 'claim', ?)`
+      )
+      .bind(TEST_ORG.id, TEST_PROJECT.id, activated.id, "psp_replacement")
+      .run();
+
+    const detail = await app.request(
+      "/v1/payments/subscription-plans/psp_replacement",
+      { method: "GET", headers: RECURRING_HEADERS },
+      env
+    );
+    const list = await app.request(
+      "/v1/payments/subscription-plans",
+      { method: "GET", headers: RECURRING_HEADERS },
+      env
+    );
+
+    expect(detail.status).toBe(404);
+    expect(
+      z
+        .object({ data: z.object({ subscriptionPlans: z.array(z.object({ id: z.string() })) }) })
+        .parse(await list.json())
+        .data.subscriptionPlans.map((plan) => plan.id)
+    ).not.toContain("psp_replacement");
+  });
+
   it("keeps a recurring payment's plan out of the direct plan routes, so none can archive it", async () => {
     const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
     const call = (method: string, path: string, body?: unknown) =>

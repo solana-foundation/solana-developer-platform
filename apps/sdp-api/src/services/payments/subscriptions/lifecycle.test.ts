@@ -87,6 +87,9 @@ const plan = {
   status: "active",
 } as unknown as PaymentSubscriptionPlanRow;
 
+const AUTHORIZATION_SIGNATURE =
+  "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV";
+
 function subscription(status: PaymentSubscriptionRow["status"]): PaymentSubscriptionRow {
   return {
     id: "psub_test",
@@ -96,6 +99,7 @@ function subscription(status: PaymentSubscriptionRow["status"]): PaymentSubscrip
     subscriber_address: SUBSCRIBER,
     status,
     cancel_at: null,
+    authorization_signature: AUTHORIZATION_SIGNATURE,
   } as unknown as PaymentSubscriptionRow;
 }
 
@@ -113,6 +117,7 @@ const repo = {
     expired.push(id);
     return null;
   },
+  getConfirmedPreparedTransactionSignature: async () => null,
   cancelSubscriptionForMerchant: async (input: Record<string, unknown>) => {
     updates.push(input);
     return { ...subscription("canceled") } as PaymentSubscriptionRow;
@@ -122,7 +127,7 @@ const repo = {
 beforeEach(() => {
   chain.delegation = { expiresAtTs: 0n };
   chain.built = [];
-  chain.authorizationSlot = null;
+  chain.authorizationSlot = 4_200n;
   updates = [];
   expired = [];
   liveBuilds = {};
@@ -189,34 +194,27 @@ describe("reconcileDirectSubscription", () => {
     expect(updates[0]).toMatchObject({ status: "canceled", nextCollectionDueAt: null });
   });
 
-  it("leaves a running subscription as it is when no node proves its delegation is gone", async () => {
+  it("stamps the read and keeps the status when no node proves a change is recent", async () => {
     chain.delegation = null;
-    const authorized = {
-      ...subscription("active"),
-      authorization_signature:
-        "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV",
-    };
-    const result = await reconcileDirectSubscription({
-      repo,
-      rpc: {} as never,
-      subscription: authorized,
-      plan,
-    });
-    expect(updates).toEqual([]);
-    expect(result).toBe(authorized);
-  });
-
-  it("cancels once a node past the authorization's slot still has no delegation", async () => {
-    chain.delegation = null;
-    chain.authorizationSlot = 4_200n;
+    chain.authorizationSlot = null;
     await reconcileDirectSubscription({
       repo,
       rpc: {} as never,
-      subscription: {
-        ...subscription("active"),
-        authorization_signature:
-          "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV",
-      },
+      subscription: subscription("active"),
+      plan,
+    });
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ expectedStatus: "active" });
+    expect(updates[0]).not.toHaveProperty("status");
+    expect(updates[0]?.lastReconciledAt).toEqual(expect.any(String));
+  });
+
+  it("cancels once a node past the lifecycle transactions still has no delegation", async () => {
+    chain.delegation = null;
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: subscription("active"),
       plan,
     });
     expect(updates[0]).toMatchObject({ status: "canceled", nextCollectionDueAt: null });

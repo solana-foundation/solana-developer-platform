@@ -353,12 +353,19 @@ function recurringOwnsSubscription(ref: string): string {
                          AND linked.project_id = ${ref}.project_id))`;
 }
 
-/** Whether a recurring payment uses the plan `ref` names; see {@link recurringOwnsSubscription}. */
+/**
+ * Whether a recurring payment uses the plan `ref` names: as its current plan, or as the old or new
+ * plan of an update attempt that replaced it; see {@link recurringOwnsSubscription}.
+ */
 function recurringUsesPlan(ref: string): string {
-  return `EXISTS (SELECT 1 FROM payment_recurring_payments owner
-                   WHERE owner.plan_id = ${ref}.id
-                     AND owner.organization_id = ${ref}.organization_id
-                     AND owner.project_id = ${ref}.project_id)`;
+  return `(EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                    WHERE owner.plan_id = ${ref}.id
+                      AND owner.organization_id = ${ref}.organization_id
+                      AND owner.project_id = ${ref}.project_id)
+           OR EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                       WHERE (linked.new_plan_id = ${ref}.id OR linked.old_plan_id = ${ref}.id)
+                         AND linked.organization_id = ${ref}.organization_id
+                         AND linked.project_id = ${ref}.project_id))`;
 }
 
 export function createPostgresPaymentSubscriptionsRepository(
@@ -1268,7 +1275,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       projectId,
       idempotencyKey,
     }) {
-      // Every status answers: migration 0262 keeps one direct attempt per key.
+      // Every status answers: migration 0263 keeps one direct attempt per key.
       const row = await db
         .prepare(
           `SELECT ${ATTEMPT_COLUMNS}
@@ -1309,7 +1316,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async updateCollectionAttempt(input: UpdatePaymentSubscriptionCollectionAttemptInput) {
       const row = await db
         .prepare(
-          `UPDATE payment_subscription_collection_attempts
+          `UPDATE payment_subscription_collection_attempts attempt
               SET transfer_id = CASE WHEN ?::boolean THEN ? ELSE transfer_id END,
                   attempted_at = CASE WHEN ?::boolean THEN ? ELSE attempted_at END,
                   status = COALESCE(?, status),
@@ -1318,11 +1325,25 @@ export function createPostgresPaymentSubscriptionsRepository(
                     CASE WHEN ?::boolean THEN ?::numeric ELSE last_valid_block_height END,
                   error = CASE WHEN ?::boolean THEN ? ELSE error END,
                   metadata = CASE WHEN ?::boolean THEN ?::jsonb ELSE metadata END,
+                  due_at = COALESCE(?::text, due_at),
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
               AND (?::text IS NULL OR status = ANY(?::text[]))
+              AND (
+                    ?::text IS NULL
+                    OR ?::text = attempt.due_at
+                    OR NOT EXISTS (
+                         SELECT 1 FROM payment_subscription_collection_attempts held
+                          WHERE held.organization_id = attempt.organization_id
+                            AND held.project_id = attempt.project_id
+                            AND held.subscription_id = attempt.subscription_id
+                            AND held.due_at = ?::text
+                            AND held.id <> attempt.id
+                            AND held.status = ANY(?::text[])
+                       )
+                  )
           RETURNING ${ATTEMPT_COLUMNS}`
         )
         .bind(
@@ -1339,12 +1360,17 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.error ?? null,
           input.metadata !== undefined,
           JSON.stringify(input.metadata ?? {}),
+          input.dueAt ?? null,
           input.updatedAt,
           input.attemptId,
           input.organizationId,
           input.projectId,
           input.status ?? null,
-          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]]
+          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]],
+          input.dueAt ?? null,
+          input.dueAt ?? null,
+          input.dueAt ?? null,
+          [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE]
         )
         .first<AttemptQueryRow>();
 
