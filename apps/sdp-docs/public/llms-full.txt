@@ -35573,18 +35573,17 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "requiresKyb": null,
         "geographicallyRestricted": true,
         "termsUrl": "https://kamino.com/terms",
-        "id": "earn_strategy_8d1f0c52-6a3e-4b7e-9f21-3c5d7a9e4b10",
+        "id": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "provider": "kamino",
-        "providerReference": "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2",
-        "name": "Steakhouse High Yield USDC",
+        "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+        "name": "Steakhouse USDC",
         "sourceKind": "defi",
         "underlyingSource": "klend",
         "depositMints": [
-          "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
         ],
-        "shareMint": "FU2tGk7tFHEhZiZ516TKgpPqPwXYXHTeRHqvuDwa56UV",
+        "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
         "apyType": "variable",
-        "currentApy": "0.045113",
         "liquidityTerm": "instant",
         "riskMetadata": {
           "managementFeeBps": 0,
@@ -35596,19 +35595,19 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
           "defaultToleranceBps": 10
         },
         "withdrawalSlippage": null,
-        "hostCluster": "mainnet-beta",
+        "hostCluster": "devnet",
         "fundable": true,
         "feeSponsored": false,
         "createdAt": "2026-11-04T00:17:15.491Z",
         "updatedAt": "2026-11-06T17:52:10.042Z",
         "rate": {
-          "value": "0.045113",
+          "value": null,
           "measure": "apy",
           "basis": "provider_reported",
-          "observedAt": "2026-11-06T17:52:10.042Z",
+          "observedAt": null,
           "source": {
             "provider": "kamino",
-            "providerReference": "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2"
+            "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J"
           }
         },
         "capabilities": {
