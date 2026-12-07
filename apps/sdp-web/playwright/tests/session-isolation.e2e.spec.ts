@@ -5,6 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { projectHref } from "@/lib/dashboard-project-path";
 import { getE2EEnv } from "@/playwright/env";
+import { authStatePath } from "@/playwright/support/auth-state";
 import { activateClerkOrganization } from "@/playwright/support/clerk-activation";
 import { resolveClerkTestIdentity } from "@/playwright/support/clerk-admin";
 import { recordClerkSession } from "@/playwright/support/clerk-sessions";
@@ -47,8 +48,36 @@ async function expectContacts(page: Page, projectId: string, own: string, other:
 async function switchOrganization(page: Page, from: string, to: string, projectId: string) {
   await page.getByRole("button", { name: from, exact: true }).click();
   await page.getByRole("menuitem", { name: new RegExp(to) }).click();
-  await expect(page).toHaveURL(new RegExp(`/dashboard/${projectId}(?:[/?]|$)`));
-  await expect(page.getByRole("button", { name: to, exact: true })).toBeVisible();
+  try {
+    await expect(page).toHaveURL(new RegExp(`/dashboard/${projectId}(?:[/?]|$)`));
+    await expect(page.getByRole("button", { name: to, exact: true })).toBeVisible();
+  } catch (error) {
+    throw new Error(`Switch to ${to} did not land: ${await describeOrganizations(page)}`, {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * Where each side stands after a switch that did not land: the organization Clerk's client
+ * holds, and the one in the session cookie the server reads.
+ */
+async function describeOrganizations(page: Page): Promise<string> {
+  const clientOrg = await page.evaluate(() => window.Clerk?.organization?.id).catch(() => null);
+  const cookie = (await page.context().cookies()).find(({ name }) => name === "__session");
+  const payload = cookie?.value.split(".")[1];
+  const cookieOrg = payload
+    ? readTokenOrganization(JSON.parse(Buffer.from(payload, "base64url").toString()))
+    : undefined;
+  return `url=${page.url()} clerk=${clientOrg ?? "none"} cookie=${cookieOrg ?? "none"} primary=${primaryOrgId} second=${secondOrgId}`;
+}
+
+/** The organization a Clerk session token names: `o.id` in v2 tokens, `org_id` in v1. */
+function readTokenOrganization(claims: {
+  o?: { id?: string };
+  org_id?: string;
+}): string | undefined {
+  return claims.o?.id ?? claims.org_id;
 }
 
 /**
@@ -154,8 +183,20 @@ test.describe
       await clerkSetup({ publishableKey: env.clerkPublishableKey, secretKey: env.clerkSecretKey });
     });
 
-    test.afterAll(async () => {
+    test.afterAll(async ({ browser }) => {
       try {
+        // A test that failed mid-switch leaves the shared saved session in the second
+        // organization; deleting that organization would leave every later spec's tokens
+        // without one ("Clerk token missing organization"), so the primary is active first.
+        if (primaryOrgId) {
+          const page = await browser.newPage({ baseURL: env.baseURL, storageState: authStatePath });
+          try {
+            await page.goto(projectHref(primaryProject, "/dashboard"));
+            await activateClerkOrganization(page, primaryOrgId);
+          } finally {
+            await page.close();
+          }
+        }
         if (secondLocalOrg) {
           const db = new Client({ connectionString: process.env.DATABASE_URL });
           await db.connect();
