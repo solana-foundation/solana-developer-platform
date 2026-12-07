@@ -13,6 +13,9 @@ const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 const DESTINATION = address("9wVmMF2GpxZMsJLxCv2xXWjDWVv8HtqTmKqnZxNKkYTz");
 const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const PLAN_PDA = address("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+/** A saved send's signature, which the absence proof reads. */
+const LOST_SIGNATURE =
+  "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV";
 const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 
 const chain = vi.hoisted(() => ({
@@ -26,9 +29,6 @@ const chain = vi.hoisted(() => ({
 }));
 
 vi.mock("@sdp/rpc/factory", () => ({ createClusterRpc: () => ({}) }));
-vi.mock("@sdp/rpc/solana", () => ({
-  getChainHeight: async () => ({ blockHeight: chain.blockHeight, absoluteSlot: 0n }),
-}));
 vi.mock("@/services/solana/signer", () => ({
   createOrgSignerForCustodyWallet: async () => ({ address: OWNER }),
 }));
@@ -50,6 +50,9 @@ vi.mock("@/services/payments/recurring-payments/shared", () => ({
   }),
   subscriptionProgramMetadataUri: (uri: string | null) => uri ?? "",
   confirmSubscriptionSignature: async () => {},
+  // The absence proof: pending while the blockhash is live, expired after it.
+  readSavedSend: async (_rpc: unknown, send: { lastValidBlockHeight: bigint }) =>
+    chain.blockHeight <= send.lastValidBlockHeight ? "pending" : "expired",
   sendCustodySignedSubscriptionInstructions: async (input: {
     submissionStore: {
       persistSigned(send: {
@@ -272,7 +275,7 @@ describe("activateSubscriptionPlan", () => {
   it("adopts a plan a lost reply already landed, without sending again", async () => {
     chain.plan = onChainPlan();
     const { repo, current } = repoFor(
-      draftPlan({ activation_signature: "sig_lost", activation_last_valid_block_height: "150" })
+      draftPlan({ activation_signature: LOST_SIGNATURE, activation_last_valid_block_height: "150" })
     );
     const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
     expect(chain.sends).toEqual([]);
@@ -281,7 +284,7 @@ describe("activateSubscriptionPlan", () => {
 
   it("waits while a saved send's blockhash is live, then clears it and sends again once it expired", async () => {
     const { repo, current } = repoFor(
-      draftPlan({ activation_signature: "sig_lost", activation_last_valid_block_height: "150" })
+      draftPlan({ activation_signature: LOST_SIGNATURE, activation_last_valid_block_height: "150" })
     );
     await expect(
       activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
