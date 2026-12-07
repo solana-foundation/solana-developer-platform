@@ -10,7 +10,7 @@ import { meteredQuota } from "@/middleware/metered-quota";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
-import { requestWalletFaucet } from "@/routes/custody/handlers/faucet";
+import { getWalletFaucetAssets, requestWalletFaucet } from "@/routes/custody/handlers/faucet";
 import type { Env } from "@/types/env";
 import { authorizeWalletFaucet } from "./access";
 import { walletFaucetSchema, walletIdParamsSchema } from "./schemas";
@@ -21,6 +21,9 @@ internalWallets.use("*", unifiedAuthMiddleware());
 internalWallets.use("*", requireHumanSession());
 internalWallets.use("*", projectContextMiddleware());
 
+// Which tokens SDP requests itself here; the dashboard links the rest to their own faucets.
+internalWallets.get("/faucet", requireAction("wallets.read"), getWalletFaucetAssets);
+
 internalWallets.post(
   "/:walletId/faucet",
   requireAction("wallets.execute"),
@@ -28,7 +31,8 @@ internalWallets.post(
   validateBody(walletFaucetSchema),
   authorize(authorizeWalletFaucet),
   // One press can walk the devnet pool and poll its status: the org ceiling
-  // keeps one tenant from draining the shared faucet providers.
+  // keeps one tenant from draining the shared faucet providers. The handler
+  // also meters issuer drips per wallet and asset.
   meteredQuota({ name: "wallet-faucet", actorMax: 5, orgMax: 20 }),
   requestWalletFaucet
 );

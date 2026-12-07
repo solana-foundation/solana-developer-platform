@@ -111,6 +111,48 @@ const attemptRowSchema = z.object({
   updated_at: z.string(),
 });
 
+// Explicit projections: a `*` statement cached on a connection fails with
+// "cached plan must not change result type" once a migration adds a column.
+const PLAN_COLUMNS = `id, organization_id, project_id, owner_wallet_id, owner_address, token,
+       amount, period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
+       puller_address, metadata_uri, status, destination_counterparty_account_id,
+       destination_wallet_id, program_plan_created_at, activation_signature,
+       activation_last_valid_block_height, activation_claimed_at, activated_at,
+       puller_custody_wallet_id, created_by, created_at, updated_at`;
+const SUBSCRIPTION_COLUMNS = `id, organization_id, project_id, plan_id, counterparty_id,
+       subscriber_address, subscriber_token_account, subscription_pda,
+       subscription_authority_address, authorization_signature, status, current_period_start_at,
+       next_collection_due_at, cancel_at, canceled_at, paused_reason, failed_collection_attempts,
+       last_reconciled_at, created_by, created_at, updated_at`;
+/** A column list qualified by a table alias, for a query that joins. */
+function qualified(columns: string, alias: string): string {
+  return columns
+    .split(",")
+    .map((column) => `${alias}.${column.trim()}`)
+    .join(", ");
+}
+const ATTEMPT_COLUMN_NAMES = [
+  "id",
+  "organization_id",
+  "project_id",
+  "subscription_id",
+  "transfer_id",
+  "token",
+  "amount",
+  "due_at",
+  "attempted_at",
+  "status",
+  "signature",
+  "error",
+  "metadata",
+  "created_at",
+  "updated_at",
+  "idempotency_key",
+  "last_valid_block_height",
+] as const;
+const ATTEMPT_COLUMNS = ATTEMPT_COLUMN_NAMES.join(", ");
+const ATTEMPT_ALIAS_COLUMNS = ATTEMPT_COLUMN_NAMES.map((column) => `attempt.${column}`).join(", ");
+
 type AttemptQueryRow = z.input<typeof attemptRowSchema>;
 
 function mapPlanRow(row: Record<string, unknown>): PaymentSubscriptionPlanRow {
@@ -177,7 +219,7 @@ async function updateDirectPlan(
                WHERE owner.plan_id = plan.id
                  AND owner.organization_id = plan.organization_id
                  AND owner.project_id = plan.project_id)
-      RETURNING plan.*`,
+      RETURNING ${qualified(PLAN_COLUMNS, "plan")}`,
     [...setValues, key.planId, key.organizationId, key.projectId, ...guardValues]
   );
   return row === null ? null : mapPlanRow(row);
@@ -238,7 +280,7 @@ async function getPlanByIdInternal(
 ): Promise<PaymentSubscriptionPlanRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${PLAN_COLUMNS}
          FROM payment_subscription_plans
         WHERE id = ?
           AND organization_id = ?
@@ -256,7 +298,7 @@ async function getSubscriptionByIdInternal(
 ): Promise<PaymentSubscriptionRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${SUBSCRIPTION_COLUMNS}
          FROM payment_subscriptions
         WHERE id = ?
           AND organization_id = ?
@@ -286,7 +328,7 @@ async function getAttemptByIdInternal(
 
   const row = await db
     .prepare(
-      `SELECT * FROM payment_subscription_collection_attempts WHERE ${clauses.join(" AND ")}`
+      `SELECT ${ATTEMPT_COLUMNS} FROM payment_subscription_collection_attempts WHERE ${clauses.join(" AND ")}`
     )
     .bind(...values)
     .first<AttemptQueryRow>();
@@ -534,7 +576,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               SET status = 'canceled', canceled_at = ?, next_collection_due_at = NULL,
                   updated_at = ?
             WHERE id = ? AND organization_id = ? AND project_id = ? AND status = ?
-            RETURNING *
+            RETURNING ${SUBSCRIPTION_COLUMNS}
          ), expired AS (
            UPDATE payment_subscription_prepared_transactions tx
               SET status = 'expired', updated_at = ?
@@ -544,7 +586,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND tx.project_id = canceled.project_id
               AND tx.status = 'built'
          )
-         SELECT * FROM canceled`,
+         SELECT ${SUBSCRIPTION_COLUMNS} FROM canceled`,
         [
           params.canceledAt,
           params.canceledAt,
@@ -583,7 +625,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listDueDirectSubscriptions({ environment, dueBefore, retryBefore, limit }) {
       const result = await db
         .prepare(
-          `SELECT s.* FROM payment_subscriptions s
+          `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
              JOIN payment_subscription_plans plan
                ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
@@ -642,7 +684,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listRecoverableDirectCollections({ environment, staleBefore, limit }) {
       const result = await db
         .prepare(
-          `SELECT s.* FROM payment_subscriptions s
+          `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
              JOIN payment_subscription_plans plan
                ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
@@ -671,7 +713,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listOrphanedDirectCollectionSends({ environment, staleBefore, limit }) {
       const result = await db
         .prepare(
-          `SELECT held.* FROM payment_subscription_collection_attempts held
+          `SELECT ${qualified(ATTEMPT_COLUMNS, "held")} FROM payment_subscription_collection_attempts held
              JOIN projects p ON p.id = held.project_id
              JOIN payment_subscriptions s
                ON s.id = held.subscription_id AND s.organization_id = held.organization_id
@@ -712,7 +754,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listReconcilableDirectSubscriptions({ environment, limit }) {
       const result = await db
         .prepare(
-          `SELECT s.* FROM payment_subscriptions s
+          `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
             WHERE p.environment = ?
               AND (s.status = ANY(?::text[])
@@ -872,7 +914,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       const [rows, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${PLAN_COLUMNS}
                FROM payment_subscription_plans
               WHERE ${whereClause}
               ORDER BY created_at DESC
@@ -980,7 +1022,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND project_id = ?
               AND (?::boolean = false OR next_collection_due_at IS NOT DISTINCT FROM ?)
               AND (?::boolean = false OR status = ?::text)
-          RETURNING *`
+          RETURNING ${SUBSCRIPTION_COLUMNS}`
         )
         .bind(
           input.subscriberTokenAccount !== undefined,
@@ -1072,7 +1114,7 @@ export function createPostgresPaymentSubscriptionsRepository(
 
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${ATTEMPT_COLUMNS}
              FROM payment_subscription_collection_attempts
             WHERE ${clauses.join(" AND ")}
             ORDER BY updated_at DESC
@@ -1117,7 +1159,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       const [rows, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${SUBSCRIPTION_COLUMNS}
                FROM payment_subscriptions
               WHERE ${whereClause}
               ORDER BY created_at DESC
@@ -1194,7 +1236,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async findCollectionAttemptByIdempotencyKey({ organizationId, projectId, idempotencyKey }) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${ATTEMPT_COLUMNS}
              FROM payment_subscription_collection_attempts
             WHERE organization_id = ?
               AND project_id = ?
@@ -1219,7 +1261,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       // Every status answers: migration 0262 keeps one direct attempt per key.
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${ATTEMPT_COLUMNS}
              FROM payment_subscription_collection_attempts
             WHERE organization_id = ?
               AND project_id = ?
@@ -1271,7 +1313,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND (?::text IS NULL OR status = ANY(?::text[]))
-          RETURNING *`
+          RETURNING ${ATTEMPT_COLUMNS}`
         )
         .bind(
           input.transferId !== undefined,
@@ -1331,7 +1373,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND s.status = ANY(?::text[])
                        AND plan.status = 'active'
                        AND ${DIRECT_PLAN_DESTINATION_LIVE})
-          RETURNING attempt.*`
+          RETURNING ${ATTEMPT_ALIAS_COLUMNS}`
         )
         .bind(
           params.signature,
@@ -1360,7 +1402,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       const [rows, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${ATTEMPT_COLUMNS}
                FROM payment_subscription_collection_attempts
               WHERE ${whereClause}
               ORDER BY created_at DESC
@@ -1430,7 +1472,7 @@ export function createPostgresPaymentSubscriptionsRepository(
         db
           .prepare(
             `${subscriptionIds}
-           SELECT attempt.* ${attempts}
+           SELECT ${ATTEMPT_ALIAS_COLUMNS} ${attempts}
             ORDER BY attempt.created_at DESC, attempt.id DESC
             LIMIT ? OFFSET ?`
           )
