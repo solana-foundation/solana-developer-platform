@@ -9,6 +9,7 @@ import {
   type PaymentSubscriptionResponse,
 } from "@sdp/types/payments";
 import { z } from "zod";
+import { getDb } from "@/db/client";
 import type {
   PaymentSubscriptionCollectionAttemptRow,
   PaymentSubscriptionPlanRow,
@@ -23,6 +24,7 @@ import {
   badRequestParams,
   badRequestQuery,
   conflict,
+  internalError,
   notFound,
 } from "@/lib/errors";
 import { assertMoneyStartAdmitted } from "@/lib/money-admission";
@@ -54,6 +56,7 @@ import {
 import {
   collectDirectSubscription,
   type DirectCollectionOutcome,
+  directCollectionTransaction,
 } from "@/services/payments/subscriptions/collection";
 import {
   buildSubscriptionCancel,
@@ -474,6 +477,7 @@ export const collectSubscriptionRoute = async (
   const result = await collectDirectSubscription({
     env: c.env,
     repo: getPaymentSubscriptionsRepository(c),
+    inTransaction: directCollectionTransaction(getDb(c.env)),
     subscription,
     plan,
     pullerWallet,
@@ -515,16 +519,36 @@ export async function findSubscriptionCollectReplay(
     markIdempotencyRecordMismatch(c);
     throw new AppError("IDEMPOTENCY_KEY_REUSED");
   }
-  const outcome: DirectCollectionOutcome =
-    attempt.status === "confirmed"
-      ? "collected"
-      : attempt.status === "skipped"
-        ? "skipped"
-        : "failed";
+  const outcome = replayedCollectionOutcome(attempt.status);
+  if (outcome === null) return null;
   return {
     fingerprint: null,
     respond: () => success(c, collectionResponse(subscription, attempt, outcome)),
   };
+}
+
+/**
+ * What a keyed collect's attempt answers, or null while it is unsettled: the request runs again
+ * and resolves that attempt from the chain, or refuses while it is in flight.
+ */
+function replayedCollectionOutcome(
+  status: PaymentSubscriptionCollectionAttemptRow["status"]
+): DirectCollectionOutcome | null {
+  switch (status) {
+    case "confirmed":
+      return "collected";
+    case "skipped":
+      return "skipped";
+    case "failed":
+      return "failed";
+    case "pending":
+    case "processing":
+      return null;
+    default: {
+      const exhaustive: never = status;
+      throw internalError(`Unknown collection attempt status: ${exhaustive}`);
+    }
+  }
 }
 
 /**

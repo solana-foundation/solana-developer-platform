@@ -122,6 +122,8 @@ export interface PaymentSubscriptionCollectionAttemptRow {
   attempted_at: string | null;
   status: PaymentSubscriptionCollectionAttemptStatus;
   signature: string | null;
+  /** Direct subscriptions: the expiry of the blockhash `signature` was signed with. */
+  last_valid_block_height: string | null;
   error: string | null;
   metadata: PaymentSubscriptionCollectionAttemptMetadata;
   created_at: string;
@@ -279,6 +281,8 @@ export interface UpdatePaymentSubscriptionCollectionAttemptInput {
   attemptedAt?: string | null;
   status?: PaymentSubscriptionCollectionAttemptStatus;
   signature?: string | null;
+  /** Saved and cleared with a direct collection's `signature`. */
+  lastValidBlockHeight?: string | null;
   error?: string | null;
   metadata?: PaymentSubscriptionCollectionAttemptMetadata;
   updatedAt: string;
@@ -387,6 +391,16 @@ export interface PaymentSubscriptionsRepository {
     environment: string;
     dueBefore: string;
     retryBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionRow[]>;
+  /**
+   * Direct subscriptions in an environment whose due period an attempt still holds: one
+   * `processing` since before `staleBefore` (its run may have died), or a `confirmed` one whose
+   * due time never moved on. The due list leaves both out, so only recovery reaches them.
+   */
+  listRecoverableDirectCollections(params: {
+    environment: string;
+    staleBefore: string;
     limit: number;
   }): Promise<PaymentSubscriptionRow[]>;
   /** Submitted builds in an environment, oldest first, for the reconciler. */

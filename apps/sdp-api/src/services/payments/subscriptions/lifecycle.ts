@@ -194,7 +194,8 @@ export async function cancelSubscriptionForMerchant(input: {
 /**
  * What the chain says a direct subscription's status is: no delegation, or one past its
  * `expiresAtTs`, is `canceled`; one with a future `expiresAtTs` is `canceling`; one with none is
- * running, which keeps SDP's own `paused`.
+ * running. SDP's own `paused` holds until the merchant unpauses it or the subscription ends: a
+ * subscriber's cancel only records its end (`endsAt`) until it takes effect.
  */
 export function statusFromDelegation(
   delegation: MaybeAccount<SubscriptionDelegation>,
@@ -203,10 +204,12 @@ export function statusFromDelegation(
 ): { status: PaymentSubscriptionRow["status"]; endsAt: bigint | null } {
   if (!delegation.exists) return { status: "canceled", endsAt: null };
   const { expiresAtTs } = delegation.data;
-  if (expiresAtTs === 0n) {
-    return { status: current === "paused" ? "paused" : "active", endsAt: null };
+  if (expiresAtTs !== 0n && expiresAtTs <= nowSeconds) {
+    return { status: "canceled", endsAt: expiresAtTs };
   }
-  return { status: expiresAtTs > nowSeconds ? "canceling" : "canceled", endsAt: expiresAtTs };
+  const endsAt = expiresAtTs === 0n ? null : expiresAtTs;
+  if (current === "paused") return { status: "paused", endsAt };
+  return { status: endsAt === null ? "active" : "canceling", endsAt };
 }
 
 /**
@@ -253,8 +256,7 @@ export async function reconcileDirectSubscription(input: {
     subscriptionId: subscription.id,
     ...tenantOf(subscription),
     status,
-    cancelAt:
-      status === "canceling" ? endsAtIso : status === "canceled" ? subscription.cancel_at : null,
+    cancelAt: status === "canceled" ? subscription.cancel_at : endsAtIso,
     canceledAt: status === "canceled" ? (endsAtIso ?? now.toISOString()) : null,
     nextCollectionDueAt: status === "canceled" ? null : undefined,
     lastReconciledAt: now.toISOString(),

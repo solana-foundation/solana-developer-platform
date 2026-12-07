@@ -1080,6 +1080,32 @@ export const COLLECTION_ATTEMPT_STATUSES_SETTLING_TO = {
   confirmed: ["pending", "processing", "confirmed"],
   failed: ["pending", "processing", "failed"],
 } as const satisfies Record<string, readonly PaymentSubscriptionCollectionAttemptStatus[]>;
+/**
+ * The statuses each collection-attempt status may be written from: the compare-and-swap
+ * `updateCollectionAttempt` applies. Every status rewrites itself; nothing leaves `confirmed`,
+ * `failed` or `skipped` for another status. A direct subscription's collect records a period money
+ * admission refused as `skipped` from its `processing` attempt (PRO-2493).
+ */
+export const COLLECTION_ATTEMPT_STATUS_SOURCES = {
+  pending: ["pending"],
+  processing: ["pending", "processing"],
+  confirmed: ["pending", "processing", "confirmed"],
+  failed: ["pending", "processing", "failed"],
+  skipped: ["pending", "processing", "skipped"],
+} as const satisfies Record<
+  PaymentSubscriptionCollectionAttemptStatus,
+  readonly PaymentSubscriptionCollectionAttemptStatus[]
+>;
+/** A direct subscription SDP collects from: running, or canceled by its subscriber but not ended. */
+export const DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES = [
+  "active",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/** Whether SDP collects from a direct subscription in `status`. */
+export function isDirectSubscriptionCollectible(status: PaymentSubscriptionStatus): boolean {
+  return DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES.some((candidate) => candidate === status);
+}
 export const COLLECTION_ATTEMPT_INITIAL_STATUSES = [
   "processing",
   "failed",

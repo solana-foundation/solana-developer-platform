@@ -1,5 +1,8 @@
 import {
+  COLLECTION_ATTEMPT_STATUS_SOURCES,
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
+  COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
@@ -96,6 +99,8 @@ const attemptRowSchema = z.object({
   attempted_at: z.string().nullable(),
   status: z.enum(PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES),
   signature: z.string().nullable(),
+  // NUMERIC comes back from pg as a string.
+  last_valid_block_height: z.string().nullable(),
   error: z.string().nullable(),
   metadata: paymentSubscriptionCollectionAttemptMetadataSchema,
   created_at: z.string(),
@@ -477,7 +482,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
               AND plan.project_id = s.project_id
             WHERE p.environment = ?
-              AND s.status IN ('active', 'canceling')
+              AND s.status = ANY(?::text[])
               AND s.next_collection_due_at IS NOT NULL AND s.next_collection_due_at <= ?
               AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
               AND NOT EXISTS (
@@ -491,7 +496,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND active_attempt.project_id = s.project_id
                        AND active_attempt.subscription_id = s.id
                        AND active_attempt.due_at = s.next_collection_due_at
-                       AND active_attempt.status IN ('pending', 'processing', 'confirmed'))
+                       AND active_attempt.status = ANY(?::text[]))
               AND NOT EXISTS (
                     SELECT 1 FROM payment_subscription_collection_attempts failed_attempt
                      WHERE failed_attempt.organization_id = s.organization_id
@@ -503,7 +508,43 @@ export function createPostgresPaymentSubscriptionsRepository(
             ORDER BY s.next_collection_due_at ASC, s.id ASC
             LIMIT ?`
         )
-        .bind(environment, dueBefore, retryBefore, limit)
+        .bind(
+          environment,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          dueBefore,
+          [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE],
+          retryBefore,
+          limit
+        )
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapSubscriptionRow);
+    },
+
+    async listRecoverableDirectCollections({ environment, staleBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT s.* FROM payment_subscriptions s
+             JOIN projects p ON p.id = s.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+             JOIN payment_subscription_collection_attempts held
+               ON held.organization_id = s.organization_id AND held.project_id = s.project_id
+              AND held.subscription_id = s.id AND held.due_at = s.next_collection_due_at
+            WHERE p.environment = ?
+              AND s.status = ANY(?::text[])
+              AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payments owner
+                     WHERE owner.subscription_id = s.id
+                       AND owner.organization_id = s.organization_id
+                       AND owner.project_id = s.project_id)
+              AND ((held.status = 'processing' AND held.updated_at <= ?)
+                   OR held.status = 'confirmed')
+            ORDER BY held.updated_at ASC, s.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES], staleBefore, limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
     },
@@ -1025,19 +1066,15 @@ export function createPostgresPaymentSubscriptionsRepository(
                   attempted_at = CASE WHEN ?::boolean THEN ? ELSE attempted_at END,
                   status = COALESCE(?, status),
                   signature = CASE WHEN ?::boolean THEN ? ELSE signature END,
+                  last_valid_block_height =
+                    CASE WHEN ?::boolean THEN ?::numeric ELSE last_valid_block_height END,
                   error = CASE WHEN ?::boolean THEN ? ELSE error END,
                   metadata = CASE WHEN ?::boolean THEN ?::jsonb ELSE metadata END,
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
-              AND (
-                ?::text IS NULL
-                OR ?::text = status
-                OR (?::text = 'processing' AND status = 'pending')
-                OR (?::text = 'confirmed' AND status IN ('pending', 'processing'))
-                OR (?::text = 'failed' AND status IN ('pending', 'processing'))
-              )
+              AND (?::text IS NULL OR status = ANY(?::text[]))
           RETURNING *`
         )
         .bind(
@@ -1048,6 +1085,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status ?? null,
           input.signature !== undefined,
           input.signature ?? null,
+          input.lastValidBlockHeight !== undefined,
+          input.lastValidBlockHeight ?? null,
           input.error !== undefined,
           input.error ?? null,
           input.metadata !== undefined,
@@ -1057,10 +1096,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.organizationId,
           input.projectId,
           input.status ?? null,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null
+          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]]
         )
         .first<AttemptQueryRow>();
 
