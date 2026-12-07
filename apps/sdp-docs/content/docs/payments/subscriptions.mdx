@@ -62,18 +62,19 @@ amount, period and destination are fixed: to change them, archive the plan and c
 <StepPanel>
 
 ```bash
-curl -X POST "https://api.solana.com/v1/payments/subscription-plans" \
+curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "ownerWalletId": "wal_merchant",
+    "pullerWalletId": "wal_collector",
     "token": "USDC",
     "amount": "25.00",
     "periodHours": 720,
     "destination": { "walletId": "wal_merchant" }
   }'
 
-curl -X POST "https://api.solana.com/v1/payments/subscription-plans/psp_example/activate" \
+curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example/activate" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)"
 ```
@@ -92,7 +93,7 @@ lands, the subscription is `active` and its first collection is due at once.
 <StepPanel>
 
 ```bash
-curl -X POST "https://api.solana.com/v1/payments/subscriptions" \
+curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -101,7 +102,7 @@ curl -X POST "https://api.solana.com/v1/payments/subscriptions" \
     "subscriberAddress": "CustomerWa11et1111111111111111111111111111"
   }'
 
-curl -X POST "https://api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction" \
+curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -120,7 +121,7 @@ const unsigned = getTransactionDecoder().decode(
 const signed = await partiallySignTransaction([customer.keyPair], unsigned);
 
 await fetch(
-  `https://api.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
+  `https://sdp-api.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
   {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -145,7 +146,7 @@ key answers the same attempt and never charges twice.
 <StepPanel>
 
 ```bash
-curl -X POST "https://api.solana.com/v1/payments/subscriptions/psub_example/collect" \
+curl -X POST "https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)"
 ```
