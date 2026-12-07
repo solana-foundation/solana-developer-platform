@@ -1,7 +1,10 @@
 import type {
   PaymentSubscriptionCollectionAttemptMetadata,
   PaymentSubscriptionCollectionAttemptStatus,
+  PaymentSubscriptionPauseReason,
   PaymentSubscriptionPlanStatus,
+  PaymentSubscriptionPreparedTransactionOperation,
+  PaymentSubscriptionPreparedTransactionStatus,
   PaymentSubscriptionStatus,
 } from "@sdp/types/payments";
 
@@ -59,28 +62,18 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** Mirrors `payment_subscriptions_paused_reason_check` (migration 0253). */
-export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
-  "failed_attempts",
-  "custody_policy_refused",
-  "custody_approval_required",
-  "destination_unavailable",
-] as const;
-
-export type PaymentSubscriptionPauseReason = (typeof PAYMENT_SUBSCRIPTION_PAUSE_REASONS)[number];
-
 /** One row of `payment_subscription_prepared_transactions` (migration 0254). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
   project_id: string;
   subscription_id: string;
-  operation: "authorize" | "cancel" | "resume";
+  operation: PaymentSubscriptionPreparedTransactionOperation;
   subscriber_address: string;
   fee_payer: string;
   unsigned_transaction: string;
   last_valid_block_height: string;
-  status: "built" | "submitted" | "confirmed" | "failed" | "expired";
+  status: PaymentSubscriptionPreparedTransactionStatus;
   signed_transaction: string | null;
   signature: string | null;
   request_id: string | null;

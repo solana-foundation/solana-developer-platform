@@ -814,6 +814,35 @@ export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES = [
 export type PaymentSubscriptionCollectionAttemptStatus =
   (typeof PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES)[number];
 
+/** Why SDP paused a direct subscription; mirrors `payment_subscriptions_paused_reason_check`. */
+export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
+  "failed_attempts",
+  "custody_policy_refused",
+  "custody_approval_required",
+  "destination_unavailable",
+] as const;
+export type PaymentSubscriptionPauseReason = (typeof PAYMENT_SUBSCRIPTION_PAUSE_REASONS)[number];
+
+/** What a transaction SDP builds for a direct subscription's subscriber does. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS = [
+  "authorize",
+  "cancel",
+  "resume",
+] as const;
+export type PaymentSubscriptionPreparedTransactionOperation =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS)[number];
+
+/** Where a subscriber's prepared transaction stands; mirrors its table's status check. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
+  "built",
+  "submitted",
+  "confirmed",
+  "failed",
+  "expired",
+] as const;
+export type PaymentSubscriptionPreparedTransactionStatus =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
+
 const collectionAttemptMetadataBaseSchema = z.object({
   recurringPaymentId: z.string(),
   initiatedByKeyId: z.string().nullable(),
