@@ -111,12 +111,20 @@ const PLAN_COLUMNS = `id, organization_id, project_id, owner_wallet_id, owner_ad
        amount, period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
        puller_address, metadata_uri, status, destination_counterparty_account_id,
        destination_wallet_id, program_plan_created_at, activation_signature,
-       activation_last_valid_block_height, activated_at, created_by, created_at, updated_at`;
+       activation_last_valid_block_height, activation_claimed_at, activated_at, created_by,
+       created_at, updated_at`;
 const SUBSCRIPTION_COLUMNS = `id, organization_id, project_id, plan_id, counterparty_id,
        subscriber_address, subscriber_token_account, subscription_pda,
        subscription_authority_address, authorization_signature, status, current_period_start_at,
        next_collection_due_at, cancel_at, canceled_at, paused_reason, failed_collection_attempts,
        last_reconciled_at, created_by, created_at, updated_at`;
+/** A column list qualified by a table alias, for a query that joins. */
+function qualified(columns: string, alias: string): string {
+  return columns
+    .split(",")
+    .map((column) => `${alias}.${column.trim()}`)
+    .join(", ");
+}
 const ATTEMPT_COLUMN_NAMES = [
   "id",
   "organization_id",
@@ -178,7 +186,7 @@ async function updateDirectPlan(
                WHERE owner.plan_id = plan.id
                  AND owner.organization_id = plan.organization_id
                  AND owner.project_id = plan.project_id)
-      RETURNING plan.*`,
+      RETURNING ${qualified(PLAN_COLUMNS, "plan")}`,
     [...setValues, key.planId, key.organizationId, key.projectId, ...guardValues]
   );
   return row === null ? null : mapPlanRow(row);
@@ -535,7 +543,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               SET status = 'canceled', canceled_at = ?, next_collection_due_at = NULL,
                   updated_at = ?
             WHERE id = ? AND organization_id = ? AND project_id = ? AND status = ?
-            RETURNING *
+            RETURNING ${SUBSCRIPTION_COLUMNS}
          ), expired AS (
            UPDATE payment_subscription_prepared_transactions tx
               SET status = 'expired', updated_at = ?
@@ -545,7 +553,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND tx.project_id = canceled.project_id
               AND tx.status = 'built'
          )
-         SELECT * FROM canceled`,
+         SELECT ${SUBSCRIPTION_COLUMNS} FROM canceled`,
         [
           params.canceledAt,
           params.canceledAt,
@@ -598,7 +606,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listReconcilableDirectSubscriptions({ environment, limit }) {
       const result = await db
         .prepare(
-          `SELECT s.* FROM payment_subscriptions s
+          `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
             WHERE p.environment = ?
               AND (s.status = ANY(?::text[])
