@@ -16,7 +16,11 @@ import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/e
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
-import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
+import {
+  type DashboardHeaderTabCount,
+  DashboardHeaderTabsCountContext,
+  DashboardHeaderTabsTrailingContext,
+} from "@/components/dashboard-header-tabs-trailing-context";
 import {
   earnCoreClient,
   isEarnOperationTerminal,
@@ -534,6 +538,12 @@ let swrCache = new Map();
 /** The header tab row's trailing slot, where the read stamp renders. */
 let tabRow: HTMLDivElement;
 
+/** The counts the workspace last set beside header tabs, by tab id (null: cleared). */
+let tabCounts = new Map<string, DashboardHeaderTabCount | null>();
+const setTabCount = (tabId: string, count: DashboardHeaderTabCount | null) => {
+  tabCounts.set(tabId, count);
+};
+
 /** The test cache's `mutate`, as the feed's own pollers revalidate with it. */
 let mutateCache: ReturnType<typeof useSWRConfig>["mutate"] | undefined;
 
@@ -635,12 +645,14 @@ const workspaceElement = (view: TreasuryView = "strategies", beside?: ReactNode)
     <CaptureMutate />
     <EnglishTestI18n>
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
-        <TreasurySolutionsWorkspace
-          providerAccess={{
-            kamino: { entitled: true, configured: true, enabled: true },
-          }}
-          view={view}
-        />
+        <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
+          <TreasurySolutionsWorkspace
+            providerAccess={{
+              kamino: { entitled: true, configured: true, enabled: true },
+            }}
+            view={view}
+          />
+        </DashboardHeaderTabsCountContext.Provider>
       </DashboardHeaderTabsTrailingContext.Provider>
     </EnglishTestI18n>
     {beside}
@@ -712,6 +724,7 @@ beforeEach(() => {
   swrCache = new Map();
   tabRow = document.createElement("div");
   document.body.append(tabRow);
+  tabCounts = new Map();
   mutateCache = undefined;
   coreFeed = undefined;
   feed.active = [];
@@ -1625,6 +1638,36 @@ describe("TreasurySolutionsWorkspace", () => {
     renderWorkspace();
     await publishFeed([failedDeposit()]);
     expect(screen.queryByRole("heading", { name: /^Needs you/ })).toBeNull();
+    expect(tabCounts.get("strategies")).toBeNull();
+  });
+
+  it("counts Needs you beside the Strategies tab on Strategies and Movements alike", async () => {
+    const view = renderWorkspace();
+    expect(tabCounts.get("strategies")).toBeNull();
+
+    await publishFeed([failedDeposit()]);
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs you" });
+    // Movements is the same workspace, so the count stays while it is open.
+    view.rerender(workspaceElement("movements"));
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs you" });
+
+    // The retry resolves the only item, so the count goes with it.
+    await publishFeed([
+      failedDeposit({
+        id: "retried-deposit",
+        status: "completed",
+        error: null,
+        createdAt: "2026-11-19T00:00:00Z",
+      }),
+      failedDeposit(),
+    ]);
+    expect(tabCounts.get("strategies")).toBeNull();
+
+    // Customers and Integration never mount the workspace, so leaving clears the count.
+    await publishFeed([failedDeposit()]);
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs you" });
+    view.unmount();
+    expect(tabCounts.get("strategies")).toBeNull();
   });
 
   it("gives the escrowed exit's link up to a recovery Needs you already lists", async () => {
@@ -1671,6 +1714,8 @@ describe("TreasurySolutionsWorkspace", () => {
     await publishFeed([recovery, ...failures, escrowedExit()]);
     const block = screen.getByRole("heading", { name: "Needs you 6 waiting" }).closest("section");
     if (!block) throw new Error("Expected the Needs you block");
+    // The tab counts every item, as the block's title does, not only the rows it shows.
+    expect(tabCounts.get("strategies")).toEqual({ count: 6, label: "need you" });
     expect(
       within(block)
         .getAllByRole("link")

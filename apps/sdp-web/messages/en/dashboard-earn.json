@@ -1166,6 +1166,8 @@
       "depositFailed": "This deposit failed. Send it again.",
       "chooseRoute": "This withdrawal needs a route. Choose one to continue.",
       "showAll": "Show all movements",
+      "tabCount": "need you",
+      "tabCountOne": "needs you",
       "waitedMinutes": "{count}m",
       "waitedHours": "{count}h",
       "waitedDays": "{count}d"

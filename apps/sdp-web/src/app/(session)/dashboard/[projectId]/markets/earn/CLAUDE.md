@@ -119,6 +119,9 @@ count), or the latest withdrawal from a position waits on a recovery route
 (`select_option`). An item leaves on the read that resolves it or brings a
 newer attempt. A preparation closed unsigned is not listed: closing the dialog
 leaves it `prepared`, and nothing moved. Each row opens its Movements row. The
+Strategies tab label counts the items (`useHeaderTabCount`) while the holdings
+workspace is mounted, so on Strategies and Movements; Customers and Integration
+never read the feed and show none. The
 feed holds the newest page of history and any older page a reader loaded, so
 an older failure appears only once Movements loads its page. A queued request
 past its payment date is not listed:

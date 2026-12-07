@@ -31,6 +31,7 @@ import {
   earnWithdrawalPositionIds,
   firstRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
+import { useHeaderTabCount } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { ReadStamp } from "@/components/read-stamp";
@@ -406,6 +407,17 @@ export function TreasurySolutionsWorkspace({
   const needsYou = useMemo(
     () => (operations === undefined || !canWrite ? [] : earnNeedsYouItems(operations)),
     [canWrite, operations]
+  );
+  // The Strategies tab counts what Needs you lists, on Strategies and Movements alike: the
+  // other tabs never read the feed, so they show no count.
+  useHeaderTabCount(
+    "strategies" satisfies EarnTabId,
+    needsYou.length,
+    t(
+      needsYou.length === 1
+        ? "DashboardEarn.needsYou.tabCountOne"
+        : "DashboardEarn.needsYou.tabCount"
+    )
   );
   // Strategies no longer lists an escrowed position, so it links to the Movements row that
   // offers its recovery, skipping a position whose recovery Needs you shows a row for.

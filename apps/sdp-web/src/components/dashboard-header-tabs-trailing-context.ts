@@ -15,3 +15,19 @@ export const DashboardHeaderTabsTrailingContext = createContext<HTMLElement | nu
 export const DashboardHeaderTabsHideContext = createContext<
   ((tabIds: readonly string[] | null) => void) | null
 >(null);
+
+/** A count a page shows beside one header tab's label. */
+export interface DashboardHeaderTabCount {
+  /** How many, above zero: with nothing to count the page clears the tab's count instead. */
+  count: number;
+  /** What the number counts, read after it ("need you"); screen readers only. */
+  label: string;
+}
+
+/**
+ * Sets or clears (null) one header tab's count; null outside the shell. `useHeaderTabCount`
+ * sets it and clears it on unmount.
+ */
+export const DashboardHeaderTabsCountContext = createContext<
+  ((tabId: string, count: DashboardHeaderTabCount | null) => void) | null
+>(null);

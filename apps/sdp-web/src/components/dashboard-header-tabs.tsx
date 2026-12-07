@@ -4,6 +4,8 @@ import { Tab, TabList, Tabs } from "@solana/design-system/tabs";
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  type DashboardHeaderTabCount,
+  DashboardHeaderTabsCountContext,
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-trailing-context";
@@ -17,9 +19,14 @@ import {
 export interface DashboardHeaderTabsConfig {
   /**
    * Tab options in display order; the first tab is the default (no `?tab=` param). A tab naming
-   * a capability or a flag is left out where it does not apply (`visibleDashboardTabs`).
+   * a capability or a flag is left out where it does not apply (`visibleDashboardTabs`). The
+   * shell adds the count a page set for a tab (`useHeaderTabCount`).
    */
-  tabs: readonly ({ id: string; label: string } & DashboardTabVisibility)[];
+  tabs: readonly ({
+    id: string;
+    label: string;
+    count?: DashboardHeaderTabCount;
+  } & DashboardTabVisibility)[];
   /**
    * Hide the tab list on mobile viewports and snap back to the default tab.
    * Used by the Overview / API Playground pair, where the playground is
@@ -98,12 +105,36 @@ export function DashboardHeaderTabs({ tabs, hideOnMobile }: DashboardHeaderTabsC
         <TabList className="[&>span]:![translate:var(--active-tab-left)_0] [&>span]:!w-[var(--active-tab-width)] gap-6.5 [&>*]:whitespace-nowrap max-md:[&_[role=tab]]:!pt-2 md:[&_[role=tab]]:!pb-3.5">
           {tabs.map((tab) => (
             <Tab key={tab.id} value={tab.id}>
-              {tab.label}
+              <DashboardHeaderTabLabel count={tab.count} label={tab.label} />
             </Tab>
           ))}
         </TabList>
       </Tabs>
     </div>
+  );
+}
+
+/**
+ * A tab's label, and the count a page set for it as a pill after it. The pill is 18px on the
+ * label's 14px line, and its negative margins hold that line at 14px, so a count arriving with
+ * the page's data never changes the header's height. Its spaces are for the tab's name, read
+ * "Strategies 2 need you": a flex row draws none.
+ */
+function DashboardHeaderTabLabel({
+  label,
+  count,
+}: {
+  label: string;
+  count: DashboardHeaderTabCount | undefined;
+}) {
+  if (count === undefined) return label;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {label}{" "}
+      <span className="-my-0.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-fill px-1.5 text-[11px] font-medium text-primary tabular-nums">
+        {count.count} <span className="sr-only">{count.label}</span>
+      </span>
+    </span>
   );
 }
 
@@ -126,4 +157,21 @@ export function useHiddenHeaderTabs(tabIds: readonly string[]) {
     setHiddenTabIds(hiddenKey === "" ? [] : hiddenKey.split(" "));
     return () => setHiddenTabIds(null);
   }, [setHiddenTabIds, hiddenKey]);
+}
+
+/**
+ * Shows `count` beside the named header tab's label while the calling page is mounted, read
+ * aloud as the number then `label`; zero shows none.
+ *
+ * @param tabId - The tab the count belongs to.
+ * @param count - How many; zero clears the tab's count.
+ * @param label - What the number counts ("need you"), for screen readers.
+ */
+export function useHeaderTabCount(tabId: string, count: number, label: string) {
+  const setTabCount = useContext(DashboardHeaderTabsCountContext);
+  useEffect(() => {
+    if (setTabCount === null) return;
+    setTabCount(tabId, count > 0 ? { count, label } : null);
+    return () => setTabCount(tabId, null);
+  }, [setTabCount, tabId, count, label]);
 }
