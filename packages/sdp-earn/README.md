@@ -121,7 +121,8 @@ module visibility, not the provider on/off lever — see the ADR 0002 addendum.
 | Movement ledger and holdings              | `earn_movements`, `earn_positions`                               |
 | Operation coordination                    | `operations`, `operation_attempts`                               |
 | Provider withdrawal obligations           | `earn_vault_withdrawal_requests` and its actions                 |
-| Dashboard client and polling              | `apps/sdp-web/src/lib/earn-client.ts`, `earn-core-data.ts`       |
+| Dashboard client                          | `apps/sdp-web/src/lib/earn-{client,dashboard-client}.ts`         |
+| Dashboard operation polling               | `apps/sdp-web/src/lib/earn-operations.ts`                        |
 
 `CLAUDE.md` describes provider capabilities and the execution invariants.
 

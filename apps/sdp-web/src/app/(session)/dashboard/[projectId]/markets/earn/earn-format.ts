@@ -214,8 +214,8 @@ export function formatTokenQuantity(
  * guard is what keeps that honest: any other mint renders as a token quantity
  * with its symbol rather than a wrong `$`, and an unresolved mint renders the
  * bare amount rather than guessing a unit. Par, not a price feed: a depeg is
- * not reflected, the same approximation the treasury deployed total and the
- * API's exposure caps make.
+ * not reflected, the same approximation the Strategies summary's deployed
+ * total and the API's exposure caps make.
  */
 export function formatTokenValue(
   value: string | undefined,

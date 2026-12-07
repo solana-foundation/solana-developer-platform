@@ -11,10 +11,10 @@ import { useEffect, useRef, useState } from "react";
 import { EarnMovementsSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
-import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-core-data";
+import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
-import { EarnOperationReview } from "./earn-core-action-modal";
 import { EARN_OPERATION_STATUS_TONE, formatIntentAmount, formatTokenValue } from "./earn-format";
+import { EarnOperationReview } from "./earn-transaction-modal";
 
 /** How a settled amount reads: a recovery releases assets and a cancellation returns them. */
 const SETTLED_MESSAGE = {
@@ -143,7 +143,7 @@ function isLinkedMovement(operation: Operation, movementId: string | null): bool
  * paging back through older history until it is, and the URL then lets the link go: this list
  * keeps the row marked, a later visit opens unmarked.
  */
-export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
+export function EarnMovements<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
   onUpdated,
   strategies,
   positions,
@@ -232,7 +232,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
         // may offer it keeps the action's height from its first render.
         const recoverySlot = withdrawalRecovery !== undefined && awaitsProviderRequest(operation);
         return (
-          <EarnCoreOperationRow
+          <EarnMovementRow
             key={operation.id}
             operation={operation}
             strategyName={strategyName}
@@ -253,7 +253,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   );
 }
 
-function EarnCoreOperationRow({
+function EarnMovementRow({
   operation,
   strategyName,
   shareMint,

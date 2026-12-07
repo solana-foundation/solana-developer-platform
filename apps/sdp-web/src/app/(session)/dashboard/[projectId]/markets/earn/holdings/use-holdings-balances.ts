@@ -10,21 +10,21 @@ import {
   isCommittedVaultMovement,
   pendingVaultBalanceReads,
   type VaultActivity,
-} from "./treasury-vault-balance";
+} from "./holdings-vault-balance";
 
 type SubmissionTarget = Pick<
   EarnVaultPosition,
   "provider" | "providerReference" | "custodyWalletId"
 >;
-export type TreasuryPositionBalance = ReturnType<typeof displayedVaultBalance>;
+export type HoldingsPositionBalance = ReturnType<typeof displayedVaultBalance>;
 
 /** Delay before retrying after the given number of consecutive failed refreshes. */
-export function treasuryRefreshRetryDelay(failures: number): number {
+export function holdingsRefreshRetryDelay(failures: number): number {
   return Math.min(5_000 * 2 ** Math.max(failures - 1, 0), 60_000);
 }
 
 /** One coordinator for submission, confirmation, and both sides of a balance refresh. */
-export function useTreasuryBalances(activities: readonly VaultActivity[]) {
+export function useHoldingsBalances(activities: readonly VaultActivity[]) {
   const funding = useEarnFundingWallets();
   const vaults = useEarnVaultPositions();
   const [submissions, setSubmissions] = useState<readonly SubmissionTarget[]>([]);
@@ -152,7 +152,7 @@ export function useTreasuryBalances(activities: readonly VaultActivity[]) {
           const failed = results.some((result) => result.status === "rejected");
           failures.current = failed ? failures.current + 1 : 0;
           setRefreshError(
-            failed ? new Error("Treasury balances could not be refreshed") : undefined
+            failed ? new Error("Holdings balances could not be refreshed") : undefined
           );
           if (!failed) {
             for (const id of request.movementIds) {
@@ -206,7 +206,7 @@ export function useTreasuryBalances(activities: readonly VaultActivity[]) {
     const timer = setTimeout(() => {
       due = true;
       run();
-    }, treasuryRefreshRetryDelay(failures.current));
+    }, holdingsRefreshRetryDelay(failures.current));
     document.addEventListener("visibilitychange", run);
     return () => {
       clearTimeout(timer);
@@ -215,7 +215,7 @@ export function useTreasuryBalances(activities: readonly VaultActivity[]) {
   }, [refreshError]);
 
   const balanceOf = useCallback(
-    (position: EarnVaultPosition): TreasuryPositionBalance => {
+    (position: EarnVaultPosition): HoldingsPositionBalance => {
       const awaitingPair =
         unpairedPositionIds.has(position.id) ||
         activities.some(

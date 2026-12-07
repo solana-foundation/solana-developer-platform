@@ -1,15 +1,15 @@
 import { SOL_MINT, type WellKnownTokenSymbol, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
-  estimatedTreasuryApy,
+  estimatedHoldingsApy,
+  type HoldingsAllocationBalance,
+  type HoldingsAllocationPosition,
+  type HoldingsAllocationWallet,
   heldVaultShareMints,
   isOpenVaultPosition,
-  summarizeTreasuryAllocation,
-  type TreasuryAllocationBalance,
-  type TreasuryAllocationPosition,
-  type TreasuryAllocationWallet,
+  summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
-} from "./treasury-allocation";
+} from "./holdings-allocation";
 
 function requiredMint(symbol: WellKnownTokenSymbol): string {
   const mint = wellKnownMint(symbol, "mainnet-beta");
@@ -25,14 +25,14 @@ const SHARE_MINT = "Share1111111111111111111111111111111111111";
 const UNRECORDED_SHARE_MINT = "ShareUnrecorded11111111111111111111111111111";
 
 function wallet(
-  balances: TreasuryAllocationBalance[] | undefined,
+  balances: HoldingsAllocationBalance[] | undefined,
   id = "wallet-a",
   publicKey = `pk-${id}`
-): TreasuryAllocationWallet {
+): HoldingsAllocationWallet {
   return { id, publicKey, balances };
 }
 
-function openPosition(overrides: Partial<TreasuryAllocationPosition>): TreasuryAllocationPosition {
+function openPosition(overrides: Partial<HoldingsAllocationPosition>): HoldingsAllocationPosition {
   return {
     closedAt: null,
     custodyWalletId: "wallet-a",
@@ -54,14 +54,14 @@ function summarize({
   shareMints = vocabulary(SHARE_MINT),
   wallets,
 }: {
-  positions: TreasuryAllocationPosition[] | undefined;
+  positions: HoldingsAllocationPosition[] | undefined;
   shareMints?: VaultShareMintVocabulary;
-  wallets: TreasuryAllocationWallet[] | undefined;
+  wallets: HoldingsAllocationWallet[] | undefined;
 }) {
-  return summarizeTreasuryAllocation({ positions, shareMints, wallets });
+  return summarizeHoldingsAllocation({ positions, shareMints, wallets });
 }
 
-describe("summarizeTreasuryAllocation figures", () => {
+describe("summarizeHoldingsAllocation figures", () => {
   it("totals multi-wallet cash and multi-position value", () => {
     const summary = summarize({
       wallets: [
@@ -114,7 +114,7 @@ describe("summarizeTreasuryAllocation figures", () => {
   it("does not count one on-chain wallet twice when it has several custody rows", () => {
     // Org-level and project-level configs both describe one address, and the
     // balance read keys off the address, so both rows carry the same balances.
-    const balances: TreasuryAllocationBalance[] = [
+    const balances: HoldingsAllocationBalance[] = [
       { mint: USDC_MINT, uiAmount: "500" },
       { mint: SHARE_MINT, uiAmount: "60" },
     ];
@@ -283,7 +283,7 @@ describe("summarizeTreasuryAllocation figures", () => {
   });
 });
 
-describe("estimatedTreasuryApy", () => {
+describe("estimatedHoldingsApy", () => {
   it("weights estimated APY by each open position value", () => {
     const position = (providerReference: string, tokenValue: string) => ({
       ...openPosition({ tokenValue }),
@@ -291,7 +291,7 @@ describe("estimatedTreasuryApy", () => {
       providerReference,
     });
     expect(
-      estimatedTreasuryApy({
+      estimatedHoldingsApy({
         positions: [position("vault-a", "100"), position("vault-b", "300")],
         strategies: [
           { provider: "kamino", providerReference: "vault-a", currentApy: "0.04" },
@@ -303,7 +303,7 @@ describe("estimatedTreasuryApy", () => {
 
   it("keeps estimated APY unavailable when any live input is incomplete", () => {
     expect(
-      estimatedTreasuryApy({
+      estimatedHoldingsApy({
         positions: [
           {
             ...openPosition({ tokenValue: "100" }),
@@ -374,7 +374,7 @@ describe("a par intermediate left by a cancelled request", () => {
   });
 
   it("nets once per address when several custody rows describe the wallet", () => {
-    const balances: TreasuryAllocationBalance[] = [
+    const balances: HoldingsAllocationBalance[] = [
       { mint: USDC_MINT, uiAmount: "50" },
       { mint: WYLDS_MINT, uiAmount: "2000", usdPrice: 1 },
     ];
@@ -409,7 +409,7 @@ describe("a par intermediate left by a cancelled request", () => {
 
   it("makes estimated APY unavailable rather than stating a rate for it", () => {
     expect(
-      estimatedTreasuryApy({
+      estimatedHoldingsApy({
         positions: [{ ...residual, provider: "hastra", providerReference: "prime" }],
         strategies: [{ provider: "hastra", providerReference: "prime", currentApy: "0.07" }],
       })

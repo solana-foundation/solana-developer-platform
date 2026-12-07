@@ -6,7 +6,7 @@ import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
-import { type EarnOperationsFeed, useEarnOperation, useEarnOperations } from "./earn-core-data";
+import { type EarnOperationsFeed, useEarnOperation, useEarnOperations } from "./earn-operations";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("./dashboard-fetch", () => ({ dashboardRequest: transport }));
