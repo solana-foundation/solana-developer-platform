@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
+import { meteredQuota } from "@/middleware/metered-quota";
 import { replayFromRecord } from "@/middleware/movement-steps";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
@@ -34,6 +35,17 @@ import {
   subscriptionIdParamsSchema,
 } from "./schemas";
 
+/** A subscriber build reads the chain; a submit spends a sponsor signature. */
+const SUBSCRIBER_BUILD_QUOTA = { name: "subscription-subscriber-build", actorMax: 60, orgMax: 200 };
+const SUBSCRIBER_SUBMIT_QUOTA = {
+  name: "subscription-subscriber-submit",
+  actorMax: 60,
+  orgMax: 200,
+};
+
+/** A collection asks the plan's collector custody and the sponsor to sign. */
+const SUBSCRIPTION_COLLECT_QUOTA = { name: "subscription-collect", actorMax: 30, orgMax: 100 };
+
 export const subscriptions = new Hono<{ Bindings: Env }>();
 
 subscriptions.post(
@@ -53,6 +65,7 @@ subscriptions.post(
   authorize(authorizeExistingSubscription),
   // A live build is answered again, so a 5xx re-runs safely.
   idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_BUILD_QUOTA),
   buildSubscriptionAuthorizationTransaction
 );
 subscriptions.post(
@@ -63,6 +76,7 @@ subscriptions.post(
   authorize(authorizeExistingSubscription),
   // A submitted build answers as it stands for the same signed bytes, so a 5xx re-runs safely.
   idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
   submitSubscriptionTransaction
 );
 subscriptions.post(
@@ -72,6 +86,7 @@ subscriptions.post(
   validateBody(buildSubscriptionTransactionSchema),
   authorize(authorizeExistingSubscription),
   idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_BUILD_QUOTA),
   buildSubscriptionCancelTransaction
 );
 subscriptions.post(
@@ -81,6 +96,7 @@ subscriptions.post(
   validateBody(buildSubscriptionTransactionSchema),
   authorize(authorizeExistingSubscription),
   idempotent({ key: "accepted", serverErrors: "rerun" }),
+  meteredQuota(SUBSCRIBER_BUILD_QUOTA),
   buildSubscriptionResumeTransaction
 );
 subscriptions.post(
@@ -102,6 +118,8 @@ subscriptions.post(
   // The attempt carries the key, so a 5xx re-runs and the attempt answers.
   idempotent({ key: "required", serverErrors: "rerun", recovery: "record" }),
   replayFromRecord(findSubscriptionCollectReplay),
+  // Meters only new collections: a replay or the attempt's answer has exited by now.
+  meteredQuota(SUBSCRIPTION_COLLECT_QUOTA),
   collectSubscriptionRoute
 );
 subscriptions.post(

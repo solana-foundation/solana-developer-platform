@@ -26789,12 +26789,10 @@ curl -X PATCH 'https://sdp-api.solana.com/v1/payments/subscription-plans/psp_exa
   -H "Content-Type: application/json" \
   -d '{
     "destination": {
-      "type": "counterparty_account",
-      "counterpartyId": "cp_example",
-      "counterpartyAccountId": "cpa_example"
+      "type": "wallet",
+      "walletId": "wal_merchant"
     },
-    "pullerWalletId": "wal_collector",
-    "status": "archived"
+    "pullerWalletId": "wal_collector"
   }'
 ```
 
@@ -26810,12 +26808,10 @@ const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-pla
   },
   body: JSON.stringify({
     "destination": {
-      "type": "counterparty_account",
-      "counterpartyId": "cp_example",
-      "counterpartyAccountId": "cpa_example"
+      "type": "wallet",
+      "walletId": "wal_merchant"
     },
-    "pullerWalletId": "wal_collector",
-    "status": "archived"
+    "pullerWalletId": "wal_collector"
   })
 });
 ```
@@ -26829,12 +26825,10 @@ r = requests.patch("https://sdp-api.solana.com/v1/payments/subscription-plans/ps
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "destination": {
-      "type": "counterparty_account",
-      "counterpartyId": "cp_example",
-      "counterpartyAccountId": "cpa_example"
+      "type": "wallet",
+      "walletId": "wal_merchant"
     },
-    "pullerWalletId": "wal_collector",
-    "status": "archived"
+    "pullerWalletId": "wal_collector"
   })
 ```
 

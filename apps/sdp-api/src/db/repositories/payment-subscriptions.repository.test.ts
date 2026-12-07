@@ -610,6 +610,24 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     });
     expect(due.map((row) => row.id)).toEqual([failed]);
   });
+
+  it("leaves a subscription out of the due list while its collector wallet is unusable", async () => {
+    const subscriptionId = await seedDirect();
+    const listDue = async () =>
+      (
+        await repo.listDueDirectSubscriptions({
+          environment,
+          dueBefore: "2026-12-01T02:00:00.000Z",
+          retryBefore: "2026-12-01T01:00:00.000Z",
+          limit: 10,
+        })
+      ).map((row) => row.id);
+    expect(await listDue()).toEqual([subscriptionId]);
+    await getDb(env).execute("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?", [
+      tenant.custodyWalletId,
+    ]);
+    expect(await listDue()).toEqual([]);
+  });
 });
 
 describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () => {
