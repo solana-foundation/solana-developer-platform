@@ -237,7 +237,11 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
         created_at: input.createdAt,
         updated_at: input.updatedAt,
       };
-      state().attempts.push(row);
+      const current = state();
+      current.attempts.push(row);
+      if (input.idempotencyKey) {
+        current.keys = { ...current.keys, [row.id]: input.idempotencyKey };
+      }
       return { ...row };
     },
     async updateCollectionAttempt(input) {
@@ -425,6 +429,21 @@ describe("collectDirectSubscription", () => {
     expect(result.outcome).toBe("already_collected");
     expect(chain.sends).toBe(0);
     expect(store.attempts).toEqual([]);
+    expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
+  });
+
+  it("records a keyed collect's already-pulled period with its key, so a retry answers the same", async () => {
+    chain.delegation = delegation({ amountPulledInPeriod: 1_000_000n });
+    const result = await collect(store.subscription, async () => {}, "collect-key");
+    expect(result.outcome).toBe("already_collected");
+    expect(chain.sends).toBe(0);
+    expect(store.attempts).toEqual([
+      expect.objectContaining({
+        status: "skipped",
+        metadata: expect.objectContaining({ alreadyCollected: true }),
+      }),
+    ]);
+    expect(Object.values(store.keys ?? {})).toEqual(["collect-key"]);
     expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
   });
 

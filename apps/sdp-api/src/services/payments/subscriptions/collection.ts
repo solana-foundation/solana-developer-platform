@@ -188,8 +188,11 @@ export async function collectDirectSubscription(input: {
   const dueAt = iso(period.startTs);
   const advance = { currentPeriodStartAt: dueAt, nextCollectionDueAt: iso(period.endTs) };
   if (period.isAnchorPeriod && amountPulledInPeriod >= amountBaseUnits) {
-    subscription = await moveDue(repo, subscription, advance);
-    return { outcome: "already_collected", subscription, attempt: null };
+    if (input.idempotencyKey === null) {
+      subscription = await moveDue(repo, subscription, advance);
+      return { outcome: "already_collected", subscription, attempt: null };
+    }
+    return recordAlreadyCollected({ ...input, subscription, dueAt, advance });
   }
 
   if (!(await repo.isDirectPlanDestinationLive(planKeyOf(plan)))) {
@@ -607,6 +610,56 @@ function settle(
     const subscription = await tx.updateSubscription(writes.subscription);
     if (subscription === null) throw conflict("The subscription changed concurrently");
     return { attempt, subscription };
+  });
+}
+
+/**
+ * Answers a keyed collect whose period the chain shows already pulled with a durable record: a
+ * `skipped` attempt carrying the key, marked `alreadyCollected`, written with the due time's move
+ * in one transaction. A retry of the request then finds that attempt and answers as this did,
+ * instead of collecting the next period once the due time has moved on.
+ */
+async function recordAlreadyCollected(input: {
+  inTransaction: DirectCollectionTransaction;
+  subscription: PaymentSubscriptionRow;
+  plan: PaymentSubscriptionPlanRow;
+  dueAt: string;
+  advance: { currentPeriodStartAt: string; nextCollectionDueAt: string };
+  trigger: "manual" | "automated";
+  initiatedByKeyId: string | null;
+  idempotencyKey: string | null;
+}): Promise<DirectCollectionResult> {
+  const { subscription, plan } = input;
+  const now = new Date().toISOString();
+  return input.inTransaction(async (tx) => {
+    const attempt = await tx.createCollectionAttempt({
+      id: `psca_${crypto.randomUUID()}`,
+      ...tenantOf(subscription),
+      subscriptionId: subscription.id,
+      transferId: null,
+      token: plan.token,
+      amount: plan.amount,
+      dueAt: input.dueAt,
+      attemptedAt: now,
+      status: "skipped",
+      signature: null,
+      error: "The chain shows this period was already collected",
+      metadata: {
+        source: input.trigger,
+        direct: true,
+        initiatedByKeyId: input.initiatedByKeyId,
+        alreadyCollected: true,
+      },
+      createdAt: now,
+      updatedAt: now,
+      idempotencyKey: input.idempotencyKey,
+    });
+    if (attempt === null) {
+      throw conflict("A collection for this period is already in flight");
+    }
+    const advanced = await tx.updateSubscription(advanceInput(subscription, input.advance));
+    if (advanced === null) throw conflict("The subscription changed concurrently");
+    return { outcome: "already_collected", subscription: advanced, attempt };
   });
 }
 

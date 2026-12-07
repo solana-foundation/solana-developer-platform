@@ -938,6 +938,11 @@ export const directCollectionAttemptMetadataSchema = z.object({
   source: z.enum(["manual", "automated"]),
   direct: z.literal(true),
   initiatedByKeyId: z.string().nullable(),
+  /**
+   * Set on the `skipped` attempt a keyed collect records when the chain shows its period already
+   * pulled, so a retry of that request answers `already_collected` again.
+   */
+  alreadyCollected: z.literal(true).optional(),
 });
 
 /** Any row of `payment_subscription_collection_attempts`. */
@@ -1848,7 +1853,10 @@ export type PaymentSubscriptionCollectOutcome =
 /** A direct subscription's collect (PRO-2493): what happened, and the attempt it wrote. */
 export interface PaymentSubscriptionCollectionResponse {
   subscription: PaymentSubscription;
-  /** Null when nothing was attempted: the period was already collected, or the subscription ended. */
+  /**
+   * Null when nothing was attempted: the subscription ended, or an unkeyed collect found the period
+   * already collected. A keyed collect that finds it already collected records a `skipped` attempt.
+   */
   collectionAttempt: PaymentSubscriptionCollectionAttempt | null;
   outcome: PaymentSubscriptionCollectOutcome;
 }
