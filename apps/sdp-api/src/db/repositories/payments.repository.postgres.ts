@@ -209,22 +209,29 @@ type PaymentTransferProjectionRow = Record<string, unknown> & {
  */
 const TRANSFER_ROW_SQL = {
   columns: `pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind,
+    cp.provider AS proposal_provider,
     cp.provider_phase AS proposal_provider_phase,
     cp.provider_status AS proposal_provider_status,
     cp.provider_sub_status AS proposal_provider_sub_status`,
   proposalJoin: "LEFT JOIN custody_proposals cp ON cp.payment_transfer_id = pt.id",
 };
 
-const transferProposalColumnsSchema = z.object({
-  proposal_provider_phase: z.enum(CUSTODY_PROPOSAL_PROVIDER_PHASES).nullable(),
-  proposal_provider_status: z.string().nullable(),
-  proposal_provider_sub_status: z.string().nullable(),
-});
+// Both NOT NULL in custody_proposals, so the LEFT JOIN yields both or neither.
+const transferProposalColumnsSchema = z.union([
+  z.object({
+    proposal_provider: z.enum(CUSTODY_PROVIDERS),
+    proposal_provider_phase: z.enum(CUSTODY_PROPOSAL_PROVIDER_PHASES),
+    proposal_provider_status: z.string().nullable(),
+    proposal_provider_sub_status: z.string().nullable(),
+  }),
+  z.object({ proposal_provider: z.null(), proposal_provider_phase: z.null() }),
+]);
 
 function mapTransferProposal(row: PaymentTransferProjectionRow): PaymentTransferRow["proposal"] {
   const columns = transferProposalColumnsSchema.parse(row);
-  if (columns.proposal_provider_phase === null) return null;
+  if (columns.proposal_provider === null) return null;
   return {
+    provider: columns.proposal_provider,
     phase: columns.proposal_provider_phase,
     providerStatus: columns.proposal_provider_status,
     providerSubStatus: columns.proposal_provider_sub_status,
@@ -1387,9 +1394,7 @@ export function createPostgresPaymentsRepository(
 
       if (fireblocks !== undefined) {
         clauses.push(
-          fireblocks
-            ? "pt.provider_data->'fireblocksTransfer' IS NOT NULL"
-            : "pt.provider_data->'fireblocksTransfer' IS NULL"
+          fireblocks ? "cp.provider = 'fireblocks'" : "cp.provider IS DISTINCT FROM 'fireblocks'"
         );
       }
 
@@ -1439,7 +1444,7 @@ export function createPostgresPaymentsRepository(
            WHERE p.environment = ?
              AND pt.status = ?
              AND pt.type = ANY(?)
-             AND pt.provider_data->'fireblocksTransfer' IS NULL
+             AND cp.provider IS DISTINCT FROM 'fireblocks'
              AND pt.signature IS NOT NULL
              AND pt.signed_transaction IS NOT NULL
              AND pt.last_valid_block_height IS NOT NULL

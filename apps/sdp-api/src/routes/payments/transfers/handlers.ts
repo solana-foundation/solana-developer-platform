@@ -1351,7 +1351,6 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
         status: "processing",
         initiatedByKeyId: scope.auth.id,
         idempotency,
-        providerData: fireblocks ? { fireblocksTransfer: fireblocks.intent } : undefined,
         custodyProposal: fireblocksTransferProposal(fireblocks),
         fee: walletFeeAtCreation(fireblocks !== null),
       });

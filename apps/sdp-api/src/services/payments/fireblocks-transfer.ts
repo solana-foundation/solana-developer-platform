@@ -13,7 +13,11 @@ import {
 } from "@sdp/types/custody-proposals";
 import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
-import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
+import type {
+  FireblocksPaymentTransferRow,
+  PaymentsRepository,
+  PaymentTransferRow,
+} from "@/db/repositories/payments.repository";
 import {
   AppError,
   badRequest,
@@ -53,8 +57,8 @@ export async function transferProposal(
   return proposal;
 }
 
-export function isFireblocksTransfer(row: PaymentTransferRow): boolean {
-  return row.provider_data.fireblocksTransfer !== undefined;
+export function isFireblocksTransfer(row: PaymentTransferRow): row is FireblocksPaymentTransferRow {
+  return row.proposal?.provider === "fireblocks";
 }
 
 function providerFailure(transfer: Transfer): string {

@@ -67,6 +67,7 @@ export interface PaymentTransferRow {
   updated_at: string;
   /** The transfer's custody proposal, read in the same statement; null when it proposes none. */
   proposal: {
+    provider: CustodyProvider;
     phase: CustodyProposalProviderPhase;
     providerStatus: string | null;
     providerSubStatus: string | null;
@@ -75,6 +76,10 @@ export interface PaymentTransferRow {
 
 /** A transfer row the repository has proven is a ramp transfer. */
 export type RampPaymentTransferRow = PaymentTransferRow & { type: RampTransferType };
+
+export type FireblocksPaymentTransferRow = PaymentTransferRow & {
+  proposal: NonNullable<PaymentTransferRow["proposal"]> & { provider: "fireblocks" };
+};
 
 /** A transfer row the repository has proven carries the signed submission saved before its send. */
 export type SignedSubmissionTransferRow = PaymentTransferRow & {

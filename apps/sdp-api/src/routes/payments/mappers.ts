@@ -13,11 +13,15 @@ import type {
   ListPaymentSubscriptionCollectionAttemptsResult,
   PaymentSubscriptionCollectionAttemptRow,
 } from "@/db/repositories/payment-subscriptions.repository";
-import type { PaymentTransferRow as TransferRow } from "@/db/repositories/payments.repository";
-import { AppError, badRequestQuery, internalError } from "@/lib/errors";
+import type {
+  FireblocksPaymentTransferRow,
+  PaymentTransferRow as TransferRow,
+} from "@/db/repositories/payments.repository";
+import { badRequestQuery, internalError } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/payments/context";
 import { listSubscriptionCollectionAttemptsQuerySchema } from "@/routes/payments/schemas";
+import { isFireblocksTransfer } from "@/services/payments/fireblocks-transfer";
 import {
   currentProviderSettlement,
   readDeliveryMismatch,
@@ -26,7 +30,7 @@ import {
 /** The stored provider reference for a ramp transfer, including retired providers. */
 function rampProviderReference(row: TransferRow): string | undefined {
   if (row.provider === null) {
-    throw new AppError("INTERNAL_ERROR", "Ramp transfer is missing provider.");
+    throw internalError("Ramp transfer is missing provider.");
   }
   return row.provider_reference ?? undefined;
 }
@@ -71,9 +75,7 @@ function rampFiatPayout(row: TransferRow): RampFiatPayout | undefined {
   return payout;
 }
 
-function fireblocksTransferStatus(row: TransferRow) {
-  // A Fireblocks transfer's proposal is written in the same statement as the transfer.
-  if (row.proposal === null) throw internalError("A Fireblocks transfer has no custody proposal");
+function fireblocksTransferStatus(row: FireblocksPaymentTransferRow) {
   return {
     transactionId: row.provider_reference,
     // The provider has reported no status yet.
@@ -101,7 +103,7 @@ export function mapTransferRow(row: TransferRow) {
     confirmedAt: row.confirmed_at ?? undefined,
     fee: row.fee,
     error: row.error,
-    fireblocks: row.provider_data.fireblocksTransfer ? fireblocksTransferStatus(row) : undefined,
+    fireblocks: isFireblocksTransfer(row) ? fireblocksTransferStatus(row) : undefined,
     ...(row.initiated_by_key_id
       ? {
           initiatedBy: {
@@ -129,7 +131,7 @@ export function mapTransferRow(row: TransferRow) {
   }
 
   if (!row.provider) {
-    throw new AppError("INTERNAL_ERROR", "Ramp transfer is missing provider.");
+    throw internalError("Ramp transfer is missing provider.");
   }
 
   const settlement = rampTransferSettlement(row.provider, row.provider_data);
