@@ -13,6 +13,7 @@ import {
   type DirectCollectionOutcome,
   directCollectionTransaction,
   settleOrphanedDirectCollectionSend,
+  touchOrphanedDirectCollectionSend,
 } from "@/services/payments/subscriptions/collection";
 import type { Env } from "@/types/env";
 
@@ -118,6 +119,14 @@ async function settleOrphanedSends(
         subscription_id: attempt.subscription_id,
         attempt_id: attempt.id,
         reason: error instanceof Error ? error.name : "unknown",
+      });
+      // A failed read still takes its turn, so it never holds the queue's head.
+      await touchOrphanedDirectCollectionSend(repo, attempt).catch((touchError: unknown) => {
+        logEvent("warn", {
+          event: "sdp_api_direct_subscription_orphaned_send_touch_failed",
+          attempt_id: attempt.id,
+          reason: touchError instanceof Error ? touchError.name : "unknown",
+        });
       });
     }
   }

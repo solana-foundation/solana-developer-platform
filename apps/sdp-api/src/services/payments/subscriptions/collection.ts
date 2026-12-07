@@ -512,12 +512,32 @@ export async function settleOrphanedDirectCollectionSend(input: {
     case "expired":
       return write("failed", "The collection expired without landing on chain");
     case "pending":
-      return attempt;
+      // Its turn is taken: stamping it sends it to the back of the orphan queue.
+      return touchOrphanedDirectCollectionSend(repo, attempt);
     default: {
       const exhaustive: never = outcome;
       throw internalError(`Unknown collection outcome: ${exhaustive}`);
     }
   }
+}
+
+/**
+ * Stamps an orphaned send that was read without a verdict, or whose read failed, so the queue
+ * (oldest `updated_at` first, stale ones only) rotates past it and later rows get their turn.
+ *
+ * @returns The attempt as stamped, or as it was when it changed underneath.
+ */
+export async function touchOrphanedDirectCollectionSend(
+  repo: Pick<PaymentSubscriptionsRepository, "updateCollectionAttempt">,
+  attempt: PaymentSubscriptionCollectionAttemptRow
+): Promise<PaymentSubscriptionCollectionAttemptRow> {
+  const touched = await repo.updateCollectionAttempt({
+    attemptId: attempt.id,
+    organizationId: attempt.organization_id,
+    projectId: attempt.project_id,
+    updatedAt: new Date().toISOString(),
+  });
+  return touched ?? attempt;
 }
 
 /**
