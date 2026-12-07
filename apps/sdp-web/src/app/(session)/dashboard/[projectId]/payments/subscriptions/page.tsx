@@ -54,6 +54,7 @@ export default async function SubscriptionsPage({ searchParams }: SubscriptionsP
 
     trace.log({
       plansOk: plansResult.ok,
+      planTotal: plansResult.ok ? plansResult.data.total : null,
       planCount: rows.plans.length,
       subscriptionsOk: subscriptionsResult.ok,
       subscriptionCount: rows.subscriptions.length,

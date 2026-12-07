@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCreateSubscriptionPlanBody,
   directSubscriptionRows,
+  fetchSubscriptionPlans,
   latestCollectionAttempt,
   parseSubscriptionsListParams,
   type SubscriptionCounterpartyAccountView,
@@ -98,18 +99,34 @@ describe("parseSubscriptionsListParams", () => {
 });
 
 describe("subscriptionMerchantActions", () => {
+  const ACTIVE_PLAN = { status: "active" } as const;
+
+  it("offers only cancel once the plan is not active", () => {
+    for (const status of ["draft", "archived"] as const) {
+      for (const subscriptionStatus of ["active", "canceling", "paused"] as const) {
+        expect(
+          subscriptionMerchantActions(
+            subscription({ status: subscriptionStatus, nextCollectionDueAt: PAST }),
+            { status },
+            NOW
+          )
+        ).toEqual(["cancel"]);
+      }
+    }
+  });
+
   it("offers collect only once a period is due", () => {
-    expect(subscriptionMerchantActions(subscription(), NOW)).toEqual(["cancel"]);
-    expect(subscriptionMerchantActions(subscription({ nextCollectionDueAt: PAST }), NOW)).toEqual([
-      "collect",
-      "cancel",
-    ]);
+    expect(subscriptionMerchantActions(subscription(), ACTIVE_PLAN, NOW)).toEqual(["cancel"]);
+    expect(
+      subscriptionMerchantActions(subscription({ nextCollectionDueAt: PAST }), ACTIVE_PLAN, NOW)
+    ).toEqual(["collect", "cancel"]);
   });
 
   it("still collects the last period of a subscription the customer is ending", () => {
     expect(
       subscriptionMerchantActions(
         subscription({ status: "canceling", nextCollectionDueAt: PAST }),
+        ACTIVE_PLAN,
         NOW
       )
     ).toEqual(["collect", "cancel"]);
@@ -119,6 +136,7 @@ describe("subscriptionMerchantActions", () => {
     expect(
       subscriptionMerchantActions(
         subscription({ status: "paused", nextCollectionDueAt: PAST }),
+        ACTIVE_PLAN,
         NOW
       )
     ).toEqual(["unpause", "cancel"]);
@@ -127,7 +145,11 @@ describe("subscriptionMerchantActions", () => {
   it("offers nothing once a subscription is over", () => {
     for (const status of ["canceled", "expired"] as const) {
       expect(
-        subscriptionMerchantActions(subscription({ status, nextCollectionDueAt: PAST }), NOW)
+        subscriptionMerchantActions(
+          subscription({ status, nextCollectionDueAt: PAST }),
+          ACTIVE_PLAN,
+          NOW
+        )
       ).toEqual([]);
     }
   });
@@ -136,6 +158,7 @@ describe("subscriptionMerchantActions", () => {
     expect(
       subscriptionMerchantActions(
         subscription({ status: "pending_authorization", nextCollectionDueAt: null }),
+        ACTIVE_PLAN,
         NOW
       )
     ).toEqual(["cancel"]);
@@ -324,5 +347,50 @@ describe("latestCollectionAttempt", () => {
       ])?.id
     ).toBe("retry");
     expect(latestCollectionAttempt([])).toBeNull();
+  });
+});
+
+describe("fetchSubscriptionPlans", () => {
+  const t = (key: string) => key;
+  const planPage = (ids: string[], total: number) =>
+    Response.json({
+      data: {
+        subscriptionPlans: ids.map((id) => plan({ id })),
+        total,
+        page: 1,
+        pageSize: 100,
+      },
+    });
+
+  it("reads every page and keeps the API's total", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => `psp_${index}`);
+    const paths: string[] = [];
+    const request = async (path: string) => {
+      paths.push(path);
+      if (path.includes("page=1&")) return planPage(firstPage, 102);
+      // The second read repeats the last plan of the first, as an offset page can.
+      return planPage(["psp_99", "psp_100", "psp_101"], 102);
+    };
+    const result = await fetchSubscriptionPlans(request, t);
+    expect(paths).toEqual([
+      "/v1/payments/subscription-plans?page=1&pageSize=100",
+      "/v1/payments/subscription-plans?page=2&pageSize=100",
+    ]);
+    expect(result.ok && result.data.total).toBe(102);
+    expect(result.ok && result.data.subscriptionPlans.map((entry) => entry.id)).toEqual([
+      ...firstPage,
+      "psp_100",
+      "psp_101",
+    ]);
+  });
+
+  it("fails the read when a later page fails", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => `psp_${index}`);
+    const request = async (path: string) =>
+      path.includes("page=1&")
+        ? planPage(firstPage, 150)
+        : new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+    const result = await fetchSubscriptionPlans(request, t);
+    expect(result).toMatchObject({ ok: false, status: 500 });
   });
 });

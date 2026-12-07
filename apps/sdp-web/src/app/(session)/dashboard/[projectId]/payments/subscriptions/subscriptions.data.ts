@@ -26,7 +26,7 @@ import type { SubscriptionMerchantAction } from "./subscription-merchant-actions
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
 
-/** The most plans the page reads: plans are few, and the page lists them all on one page. */
+/** Plans are read in pages this size until every plan is read: the page lists them all at once. */
 const PLANS_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 100;
 export const SUBSCRIPTIONS_LIST_DEFAULT_PAGE_SIZE = 25;
@@ -239,20 +239,27 @@ export function subscriptionPlanActions(plan: Pick<PaymentSubscriptionPlan, "sta
 /**
  * The merchant actions a subscription's state allows, as the API decides them: collect once a
  * period is due on a live subscription (an ending one still owes its last period), unpause a
- * paused one, and stop anything not already over.
+ * paused one, and stop anything not already over. Collect and unpause need the plan active: the
+ * API refuses to collect on any other plan, so unpausing onto one would collect nothing.
  */
 export function subscriptionMerchantActions(
   subscription: Pick<PaymentSubscription, "status" | "nextCollectionDueAt">,
+  plan: Pick<PaymentSubscriptionPlan, "status">,
   now: number
 ): SubscriptionMerchantAction[] {
   const actions: SubscriptionMerchantAction[] = [];
+  const planActive = plan.status === "active";
   const due =
     subscription.nextCollectionDueAt !== null &&
     Date.parse(subscription.nextCollectionDueAt) <= now;
-  if ((subscription.status === "active" || subscription.status === "canceling") && due) {
+  if (
+    planActive &&
+    (subscription.status === "active" || subscription.status === "canceling") &&
+    due
+  ) {
     actions.push("collect");
   }
-  if (subscription.status === "paused") actions.push("unpause");
+  if (planActive && subscription.status === "paused") actions.push("unpause");
   if (subscription.status !== "canceled" && subscription.status !== "expired") {
     actions.push("cancel");
   }
@@ -460,13 +467,52 @@ async function readServer<T>(
   }
 }
 
-export function fetchSubscriptionPlans(request: SdpApiClient["request"], t: Translate) {
+function fetchSubscriptionPlansPage(request: SdpApiClient["request"], page: number, t: Translate) {
   return readServer(
     request,
-    `/v1/payments/subscription-plans?page=1&pageSize=${PLANS_PAGE_SIZE}`,
+    `/v1/payments/subscription-plans?page=${page}&pageSize=${PLANS_PAGE_SIZE}`,
     envelope(planListSchema),
     t("DashboardPayments.subscriptions.unableToLoadPlans")
   );
+}
+
+/**
+ * Every plan in the project, read in pages of 100 and listed together, with the API's total.
+ * A page that fails fails the whole read, so the page never shows part of the list as all of it.
+ */
+export async function fetchSubscriptionPlans(
+  request: SdpApiClient["request"],
+  t: Translate
+): Promise<
+  SubscriptionsFetchResult<{ subscriptionPlans: PaymentSubscriptionPlan[]; total: number }>
+> {
+  const first = await fetchSubscriptionPlansPage(request, 1, t);
+  if (!first.ok) return first;
+  const pageCount = Math.ceil(first.data.total / PLANS_PAGE_SIZE);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) =>
+      fetchSubscriptionPlansPage(request, index + 2, t)
+    )
+  );
+  const subscriptionPlans: PaymentSubscriptionPlan[] = [...first.data.subscriptionPlans];
+  for (const result of rest) {
+    if (!result.ok) return result;
+    subscriptionPlans.push(...result.data.subscriptionPlans);
+  }
+  // Pages are offsets into a list ordered by creation time, so a plan created between two reads
+  // can appear on both; keep its first copy.
+  const seen = new Set<string>();
+  return {
+    ok: true,
+    data: {
+      subscriptionPlans: subscriptionPlans.filter((plan) => {
+        if (seen.has(plan.id)) return false;
+        seen.add(plan.id);
+        return true;
+      }),
+      total: first.data.total,
+    },
+  };
 }
 
 export function fetchSubscriptionPlanById(

@@ -43,15 +43,16 @@ import {
   runSubscriptionAction,
   type SubscriptionCollectOutcome,
   type SubscriptionCounterpartyAccountView,
+  type SubscriptionPlanDestinationView,
   subscriptionMerchantActions,
   subscriptionPlanDestinationView,
 } from "./subscriptions.data";
+import { ConfirmPanel } from "./subscriptions-shared";
 import {
-  ConfirmPanel,
   SUBSCRIPTION_STATUS_KEYS,
   subscriptionPlanTerms,
   subscriptionTokenLabel,
-} from "./subscriptions-shared";
+} from "./subscriptions-shared.utils";
 
 const COLLECT_OUTCOME_KEYS = {
   collected: "DashboardPayments.subscriptions.outcome.collected",
@@ -173,6 +174,270 @@ function ExplorerLink({ href, label }: { href: string; label: string }) {
   );
 }
 
+/** Runs one merchant action, says how it went, and reloads the record. */
+function useSubscriptionAction(subscriptionId: string) {
+  const t = useTranslations();
+  const router = useRouter();
+  const [pendingAction, setPendingAction] = useState<SubscriptionMerchantAction | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+
+  const submit = async (action: SubscriptionMerchantAction) => {
+    setPendingAction(action);
+    try {
+      const result = await runSubscriptionAction(subscriptionId, action, t);
+      const message =
+        result.outcome === null
+          ? t(ACTION_DONE_KEYS[action])
+          : t(COLLECT_OUTCOME_KEYS[result.outcome]);
+      if (result.outcome === "failed") {
+        toast.error(message, { position: "bottom-right" });
+      } else {
+        toast.success(message, { position: "bottom-right" });
+      }
+      router.refresh();
+    } catch (cause) {
+      refreshIfOutcomeUnknown(cause, () => router.refresh());
+      toast.error(t("DashboardPayments.subscriptions.actionFailed"), {
+        description: cause instanceof Error ? cause.message : undefined,
+        position: "bottom-right",
+      });
+    } finally {
+      setPendingAction(null);
+      setConfirmingCancel(false);
+    }
+  };
+
+  return { pendingAction, confirmingCancel, setConfirmingCancel, submit };
+}
+
+/** The merchant's actions, with Cancel set apart and asking first. */
+function SubscriptionActions({
+  subscriptionId,
+  actions,
+}: {
+  subscriptionId: string;
+  actions: SubscriptionMerchantAction[];
+}) {
+  const t = useTranslations();
+  const { pendingAction, confirmingCancel, setConfirmingCancel, submit } =
+    useSubscriptionAction(subscriptionId);
+  return (
+    <div className="flex flex-col gap-4 border-t border-border-default pt-4">
+      <div className="flex flex-wrap items-center gap-3">
+        {actions.map((action, index) => {
+          const isCancel = action === "cancel";
+          return (
+            <Fragment key={action}>
+              {isCancel && index > 0 ? <span className="flex-1" /> : null}
+              <Button
+                type="button"
+                variant={isCancel ? "outline" : "default"}
+                size="sm"
+                disabled={pendingAction !== null && pendingAction !== action}
+                loading={!isCancel && pendingAction === action}
+                aria-expanded={isCancel ? confirmingCancel : undefined}
+                onClick={() =>
+                  isCancel ? setConfirmingCancel((open) => !open) : void submit(action)
+                }
+              >
+                {t(ACTION_LABEL_KEYS[action])}
+              </Button>
+            </Fragment>
+          );
+        })}
+      </div>
+      {confirmingCancel ? (
+        <ConfirmPanel
+          head={t("DashboardPayments.subscriptions.cancelConfirmHead")}
+          body={t("DashboardPayments.subscriptions.cancelConfirmBody")}
+          confirmLabel={t("DashboardPayments.subscriptions.cancelSubscription")}
+          busy={pendingAction === "cancel"}
+          onKeep={() => setConfirmingCancel(false)}
+          onConfirm={() => void submit("cancel")}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function DestinationValue({
+  destination,
+}: {
+  destination: SubscriptionPlanDestinationView | null;
+}) {
+  const t = useTranslations();
+  if (destination === null || destination.kind === "none") {
+    return (
+      <span className="text-tertiary">{t("DashboardPayments.subscriptions.noDestination")}</span>
+    );
+  }
+  return (
+    <>
+      <span className="min-w-0 truncate">{destination.label}</span>
+      {destination.address ? (
+        <CopyableId
+          value={destination.address}
+          label={t("DashboardPayments.subscriptions.paysInto")}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** What the subscription collects, from whom, into where, and when next. */
+function WhatItCollectsBlock({
+  subscription,
+  terms,
+  destination,
+  counterpartyLabel,
+}: {
+  subscription: PaymentSubscription;
+  terms: string;
+  destination: SubscriptionPlanDestinationView | null;
+  counterpartyLabel: string;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
+  const projectHref = useProjectHref();
+  return (
+    <RecordBlock title={t("DashboardPayments.subscriptions.whatItCollects")}>
+      <dl>
+        <RecordLine label={t("DashboardPayments.subscriptions.plan")}>{terms}</RecordLine>
+        <RecordLine label={t("DashboardPayments.subscriptions.subscriber")}>
+          <CopyableId
+            value={subscription.subscriberAddress}
+            label={t("DashboardPayments.subscriptions.subscriber")}
+          />
+        </RecordLine>
+        <RecordLine label={t("DashboardPayments.subscriptions.contact")}>
+          <Link
+            href={projectHref(
+              `/dashboard/payments/counterparty/${encodeURIComponent(subscription.counterpartyId)}`
+            )}
+            className="min-w-0 truncate hover:underline focus-visible:underline focus-visible:outline-none"
+          >
+            {counterpartyLabel}
+          </Link>
+        </RecordLine>
+        <RecordLine label={t("DashboardPayments.subscriptions.paysInto")}>
+          <DestinationValue destination={destination} />
+        </RecordLine>
+        <RecordLine label={t("DashboardPayments.subscriptions.nextCollection")}>
+          {subscription.nextCollectionDueAt ? (
+            formatDateTime(subscription.nextCollectionDueAt, locale, timeZone)
+          ) : (
+            <span className="text-tertiary">{t("DashboardPayments.subscriptions.nothingDue")}</span>
+          )}
+        </RecordLine>
+        {subscription.cancelAt || subscription.canceledAt ? (
+          <RecordLine label={t("DashboardPayments.subscriptions.ends")}>
+            {formatDateTime(subscription.canceledAt ?? subscription.cancelAt, locale, timeZone)}
+          </RecordLine>
+        ) : null}
+      </dl>
+    </RecordBlock>
+  );
+}
+
+/** The collections the subscription has made, newest first, with how many there are. */
+function CollectionsBlock({
+  subscription,
+  collectionAttempts,
+  collectionAttemptsTotal,
+  collectionAttemptsError,
+  tokenLabelForMint,
+}: {
+  subscription: PaymentSubscription;
+  collectionAttempts: PaymentSubscriptionCollectionAttempt[];
+  collectionAttemptsTotal: number;
+  collectionAttemptsError?: string;
+  tokenLabelForMint: (mint: string) => string;
+}) {
+  const t = useTranslations();
+  return (
+    <RecordBlock
+      title={t("DashboardPayments.subscriptions.collections")}
+      aside={
+        collectionAttempts.length > 0 && !collectionAttemptsError ? (
+          <span className="text-body text-secondary tabular-nums">
+            {t("DashboardPayments.subscriptions.showingAttempts", {
+              shown: collectionAttempts.length,
+              total: collectionAttemptsTotal,
+            })}
+          </span>
+        ) : null
+      }
+    >
+      <RecurringPaymentRunHistory
+        attempts={collectionAttempts}
+        error={collectionAttemptsError}
+        tokenLabelForMint={tokenLabelForMint}
+        pendingActivation={subscription.status === "pending_authorization"}
+      />
+    </RecordBlock>
+  );
+}
+
+/** The subscription's ids, on-chain account, authorization and timestamps. */
+function SubscriptionRecordDetails({ subscription }: { subscription: PaymentSubscription }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
+  const cluster = useSolanaCluster();
+  const notSet = (
+    <span className="text-tertiary">{t("DashboardPayments.subscriptions.notSet")}</span>
+  );
+  return (
+    <RecordBlock title={t("DashboardPayments.subscriptions.details")}>
+      <RecordColumns>
+        <dl>
+          <RecordLine label={t("DashboardPayments.subscriptions.subscriptionId")}>
+            <CopyableId
+              value={subscription.id}
+              label={t("DashboardPayments.subscriptions.subscriptionId")}
+            />
+          </RecordLine>
+          <RecordLine label={t("DashboardPayments.subscriptions.onChainAccount")}>
+            {subscription.subscriptionPda ? (
+              <>
+                <CopyableId
+                  value={subscription.subscriptionPda}
+                  label={t("DashboardPayments.subscriptions.onChainAccount")}
+                />
+                <ExplorerLink
+                  href={explorerAddressUrl(subscription.subscriptionPda, cluster)}
+                  label={t("DashboardPayments.subscriptions.open")}
+                />
+              </>
+            ) : (
+              notSet
+            )}
+          </RecordLine>
+          <RecordLine label={t("DashboardPayments.subscriptions.authorization")}>
+            {subscription.authorizationSignature ? (
+              <ExplorerLink
+                href={explorerTxUrl(subscription.authorizationSignature, cluster)}
+                label={t("DashboardPayments.subscriptions.open")}
+              />
+            ) : (
+              notSet
+            )}
+          </RecordLine>
+        </dl>
+        <dl>
+          <RecordLine label={t("DashboardPayments.subscriptions.created")}>
+            {formatDateTime(subscription.createdAt, locale, timeZone)}
+          </RecordLine>
+          <RecordLine label={t("DashboardPayments.subscriptions.updated")}>
+            {formatDateTime(subscription.updatedAt, locale, timeZone)}
+          </RecordLine>
+        </dl>
+      </RecordColumns>
+    </RecordBlock>
+  );
+}
+
 export interface SubscriptionDetailWorkspaceProps {
   subscription: PaymentSubscription;
   plan: PaymentSubscriptionPlan | null;
@@ -207,12 +472,7 @@ export function SubscriptionDetailWorkspace({
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
-  const cluster = useSolanaCluster();
-  const router = useRouter();
-  const projectHref = useProjectHref();
   const canWrite = useCanWrite();
-  const [pendingAction, setPendingAction] = useState<SubscriptionMerchantAction | null>(null);
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const tokenLabelForMint = (mint: string) =>
     subscriptionTokenLabel(mint, issuedTokensByMint, wallets);
@@ -226,34 +486,8 @@ export function SubscriptionDetailWorkspace({
   // A recurring payment's subscription is managed on its schedule; the API refuses these here.
   const actions =
     canWrite && plan !== null && isDirectSubscriptionPlan(plan)
-      ? subscriptionMerchantActions(subscription, renderedAt)
+      ? subscriptionMerchantActions(subscription, plan, renderedAt)
       : [];
-
-  const submit = async (action: SubscriptionMerchantAction) => {
-    setPendingAction(action);
-    try {
-      const result = await runSubscriptionAction(subscription.id, action, t);
-      const message =
-        result.outcome === null
-          ? t(ACTION_DONE_KEYS[action])
-          : t(COLLECT_OUTCOME_KEYS[result.outcome]);
-      if (result.outcome === "failed") {
-        toast.error(message, { position: "bottom-right" });
-      } else {
-        toast.success(message, { position: "bottom-right" });
-      }
-      router.refresh();
-    } catch (cause) {
-      refreshIfOutcomeUnknown(cause, () => router.refresh());
-      toast.error(t("DashboardPayments.subscriptions.actionFailed"), {
-        description: cause instanceof Error ? cause.message : undefined,
-        position: "bottom-right",
-      });
-    } finally {
-      setPendingAction(null);
-      setConfirmingCancel(false);
-    }
-  };
 
   return (
     <DashboardWorkspaceOverviewPanel>
@@ -271,172 +505,24 @@ export function SubscriptionDetailWorkspace({
         </StateBand>
 
         <RecordStack>
-          <RecordBlock title={t("DashboardPayments.subscriptions.whatItCollects")}>
-            <dl>
-              <RecordLine label={t("DashboardPayments.subscriptions.plan")}>{terms}</RecordLine>
-              <RecordLine label={t("DashboardPayments.subscriptions.subscriber")}>
-                <CopyableId
-                  value={subscription.subscriberAddress}
-                  label={t("DashboardPayments.subscriptions.subscriber")}
-                />
-              </RecordLine>
-              <RecordLine label={t("DashboardPayments.subscriptions.contact")}>
-                <Link
-                  href={projectHref(
-                    `/dashboard/payments/counterparty/${encodeURIComponent(subscription.counterpartyId)}`
-                  )}
-                  className="min-w-0 truncate hover:underline focus-visible:underline focus-visible:outline-none"
-                >
-                  {counterpartyLabel}
-                </Link>
-              </RecordLine>
-              <RecordLine label={t("DashboardPayments.subscriptions.paysInto")}>
-                {destination === null || destination.kind === "none" ? (
-                  <span className="text-tertiary">
-                    {t("DashboardPayments.subscriptions.noDestination")}
-                  </span>
-                ) : (
-                  <>
-                    <span className="min-w-0 truncate">{destination.label}</span>
-                    {destination.address ? (
-                      <CopyableId
-                        value={destination.address}
-                        label={t("DashboardPayments.subscriptions.paysInto")}
-                      />
-                    ) : null}
-                  </>
-                )}
-              </RecordLine>
-              <RecordLine label={t("DashboardPayments.subscriptions.nextCollection")}>
-                {subscription.nextCollectionDueAt ? (
-                  formatDateTime(subscription.nextCollectionDueAt, locale, timeZone)
-                ) : (
-                  <span className="text-tertiary">
-                    {t("DashboardPayments.subscriptions.nothingDue")}
-                  </span>
-                )}
-              </RecordLine>
-              {subscription.cancelAt || subscription.canceledAt ? (
-                <RecordLine label={t("DashboardPayments.subscriptions.ends")}>
-                  {formatDateTime(
-                    subscription.canceledAt ?? subscription.cancelAt,
-                    locale,
-                    timeZone
-                  )}
-                </RecordLine>
-              ) : null}
-            </dl>
-          </RecordBlock>
-
-          <RecordBlock
-            title={t("DashboardPayments.subscriptions.collections")}
-            aside={
-              collectionAttempts.length > 0 && !collectionAttemptsError ? (
-                <span className="text-body text-secondary tabular-nums">
-                  {t("DashboardPayments.subscriptions.showingAttempts", {
-                    shown: collectionAttempts.length,
-                    total: collectionAttemptsTotal,
-                  })}
-                </span>
-              ) : null
-            }
-          >
-            <RecurringPaymentRunHistory
-              attempts={collectionAttempts}
-              error={collectionAttemptsError}
-              tokenLabelForMint={tokenLabelForMint}
-              pendingActivation={subscription.status === "pending_authorization"}
-            />
-          </RecordBlock>
-
-          <RecordBlock title={t("DashboardPayments.subscriptions.details")}>
-            <RecordColumns>
-              <dl>
-                <RecordLine label={t("DashboardPayments.subscriptions.subscriptionId")}>
-                  <CopyableId
-                    value={subscription.id}
-                    label={t("DashboardPayments.subscriptions.subscriptionId")}
-                  />
-                </RecordLine>
-                <RecordLine label={t("DashboardPayments.subscriptions.onChainAccount")}>
-                  {subscription.subscriptionPda ? (
-                    <>
-                      <CopyableId
-                        value={subscription.subscriptionPda}
-                        label={t("DashboardPayments.subscriptions.onChainAccount")}
-                      />
-                      <ExplorerLink
-                        href={explorerAddressUrl(subscription.subscriptionPda, cluster)}
-                        label={t("DashboardPayments.subscriptions.open")}
-                      />
-                    </>
-                  ) : (
-                    <span className="text-tertiary">
-                      {t("DashboardPayments.subscriptions.notSet")}
-                    </span>
-                  )}
-                </RecordLine>
-                <RecordLine label={t("DashboardPayments.subscriptions.authorization")}>
-                  {subscription.authorizationSignature ? (
-                    <ExplorerLink
-                      href={explorerTxUrl(subscription.authorizationSignature, cluster)}
-                      label={t("DashboardPayments.subscriptions.open")}
-                    />
-                  ) : (
-                    <span className="text-tertiary">
-                      {t("DashboardPayments.subscriptions.notSet")}
-                    </span>
-                  )}
-                </RecordLine>
-              </dl>
-              <dl>
-                <RecordLine label={t("DashboardPayments.subscriptions.created")}>
-                  {formatDateTime(subscription.createdAt, locale, timeZone)}
-                </RecordLine>
-                <RecordLine label={t("DashboardPayments.subscriptions.updated")}>
-                  {formatDateTime(subscription.updatedAt, locale, timeZone)}
-                </RecordLine>
-              </dl>
-            </RecordColumns>
-          </RecordBlock>
+          <WhatItCollectsBlock
+            subscription={subscription}
+            terms={terms}
+            destination={destination}
+            counterpartyLabel={counterpartyLabel}
+          />
+          <CollectionsBlock
+            subscription={subscription}
+            collectionAttempts={collectionAttempts}
+            collectionAttemptsTotal={collectionAttemptsTotal}
+            collectionAttemptsError={collectionAttemptsError}
+            tokenLabelForMint={tokenLabelForMint}
+          />
+          <SubscriptionRecordDetails subscription={subscription} />
         </RecordStack>
 
         {actions.length > 0 ? (
-          <div className="flex flex-col gap-4 border-t border-border-default pt-4">
-            <div className="flex flex-wrap items-center gap-3">
-              {actions.map((action, index) => {
-                const isCancel = action === "cancel";
-                return (
-                  <Fragment key={action}>
-                    {isCancel && index > 0 ? <span className="flex-1" /> : null}
-                    <Button
-                      type="button"
-                      variant={isCancel ? "outline" : "default"}
-                      size="sm"
-                      disabled={pendingAction !== null && pendingAction !== action}
-                      loading={!isCancel && pendingAction === action}
-                      aria-expanded={isCancel ? confirmingCancel : undefined}
-                      onClick={() =>
-                        isCancel ? setConfirmingCancel((open) => !open) : void submit(action)
-                      }
-                    >
-                      {t(ACTION_LABEL_KEYS[action])}
-                    </Button>
-                  </Fragment>
-                );
-              })}
-            </div>
-            {confirmingCancel ? (
-              <ConfirmPanel
-                head={t("DashboardPayments.subscriptions.cancelConfirmHead")}
-                body={t("DashboardPayments.subscriptions.cancelConfirmBody")}
-                confirmLabel={t("DashboardPayments.subscriptions.cancelSubscription")}
-                busy={pendingAction === "cancel"}
-                onKeep={() => setConfirmingCancel(false)}
-                onConfirm={() => void submit("cancel")}
-              />
-            ) : null}
-          </div>
+          <SubscriptionActions subscriptionId={subscription.id} actions={actions} />
         ) : null}
       </div>
     </DashboardWorkspaceOverviewPanel>

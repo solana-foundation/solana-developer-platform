@@ -44,8 +44,8 @@ import {
   subscriptionPlanActions,
   subscriptionPlanDestinationView,
 } from "./subscriptions.data";
+import { ConfirmPanel } from "./subscriptions-shared";
 import {
-  ConfirmPanel,
   PLAN_STATUS_KEYS,
   PLAN_STATUS_TONES,
   SUBSCRIPTION_STATUS_KEYS,
@@ -54,7 +54,7 @@ import {
   subscriptionHref,
   subscriptionPlanTerms,
   subscriptionTokenLabel,
-} from "./subscriptions-shared";
+} from "./subscriptions-shared.utils";
 
 type PlanAction = "activate" | "archive";
 
@@ -421,6 +421,112 @@ function SubscriptionsToolbar({
   );
 }
 
+/** The plans block: New plan opens the create form above the plans, their error, or none yet. */
+function PlansBlock({
+  plans,
+  plansError,
+  wallets,
+  accounts,
+  issuedTokensByMint,
+  issuedTokenSymbolsByMint,
+}: Pick<
+  SubscriptionsWorkspaceProps,
+  | "plans"
+  | "plansError"
+  | "wallets"
+  | "accounts"
+  | "issuedTokensByMint"
+  | "issuedTokenSymbolsByMint"
+>) {
+  const t = useTranslations();
+  const canWrite = useCanWrite();
+  const [creating, setCreating] = useState(false);
+  return (
+    <RecordBlock
+      title={t("DashboardPayments.subscriptions.plans")}
+      aside={
+        canWrite && !creating ? (
+          <Button type="button" size="sm" onClick={() => setCreating(true)}>
+            {t("DashboardPayments.subscriptions.newPlan")}
+          </Button>
+        ) : null
+      }
+    >
+      {creating ? (
+        <SubscriptionPlanCreateForm
+          wallets={wallets}
+          accounts={accounts}
+          issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
+      {plansError ? (
+        <LoadError
+          title={t("DashboardPayments.subscriptions.unableToLoadPlans")}
+          error={plansError}
+        />
+      ) : plans.length === 0 ? (
+        <ListEmptyState
+          message={t("DashboardPayments.subscriptions.noPlansTitle")}
+          description={t("DashboardPayments.subscriptions.noPlansBody")}
+        />
+      ) : (
+        <PlansTable
+          plans={plans}
+          wallets={wallets}
+          accounts={accounts}
+          issuedTokensByMint={issuedTokensByMint}
+        />
+      )}
+    </RecordBlock>
+  );
+}
+
+/** One page of subscriptions under the status filter, with pages when there is more than one. */
+function SubscriptionsList({
+  subscriptions,
+  subscriptionsTotal,
+  listState,
+  planById,
+  wallets,
+  issuedTokensByMint,
+}: Pick<
+  SubscriptionsWorkspaceProps,
+  "subscriptions" | "subscriptionsTotal" | "listState" | "wallets" | "issuedTokensByMint"
+> & { planById: Map<string, PaymentSubscriptionPlan> }) {
+  const t = useTranslations();
+  const { apply, isPending } = useSubscriptionsListParams();
+  const pageCount = Math.max(1, Math.ceil(subscriptionsTotal / listState.pageSize));
+  return (
+    <div className="flex flex-col gap-5">
+      <SubscriptionsToolbar
+        status={listState.status}
+        onStatusChange={(status) => apply({ status })}
+      />
+      {subscriptions.length === 0 ? (
+        <p className="py-12 text-center text-body text-tertiary">
+          {t("DashboardPayments.subscriptions.noMatches")}
+        </p>
+      ) : (
+        <SubscriptionsTable
+          subscriptions={subscriptions}
+          planById={planById}
+          wallets={wallets}
+          issuedTokensByMint={issuedTokensByMint}
+        />
+      )}
+      {listState.page === 1 && pageCount === 1 ? null : (
+        <ArrowPagination
+          page={listState.page}
+          pageCount={pageCount}
+          onPageChange={(next) => apply({ page: Math.min(next, pageCount) })}
+          disabled={isPending}
+        />
+      )}
+    </div>
+  );
+}
+
 /**
  * Payments > Subscriptions (beta): the project's plans, created and activated here, and the
  * subscriptions customers authorized from their own wallets. Subscribers sign in their wallets,
@@ -440,53 +546,20 @@ export function SubscriptionsWorkspace({
   lookupError,
 }: SubscriptionsWorkspaceProps) {
   const t = useTranslations();
-  const canWrite = useCanWrite();
-  const [creating, setCreating] = useState(false);
-  const { apply, isPending } = useSubscriptionsListParams();
   const planById = new Map(plans.map((plan) => [plan.id, plan]));
-  const pageCount = Math.max(1, Math.ceil(subscriptionsTotal / listState.pageSize));
 
   return (
     <DashboardWorkspaceOverviewPanel>
       <RecordStack>
         {lookupError ? <p className="text-meta text-warning">{lookupError}</p> : null}
-        <RecordBlock
-          title={t("DashboardPayments.subscriptions.plans")}
-          aside={
-            canWrite && !creating ? (
-              <Button type="button" size="sm" onClick={() => setCreating(true)}>
-                {t("DashboardPayments.subscriptions.newPlan")}
-              </Button>
-            ) : null
-          }
-        >
-          {creating ? (
-            <SubscriptionPlanCreateForm
-              wallets={wallets}
-              accounts={accounts}
-              issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
-              onClose={() => setCreating(false)}
-            />
-          ) : null}
-          {plansError ? (
-            <LoadError
-              title={t("DashboardPayments.subscriptions.unableToLoadPlans")}
-              error={plansError}
-            />
-          ) : plans.length === 0 ? (
-            <ListEmptyState
-              message={t("DashboardPayments.subscriptions.noPlansTitle")}
-              description={t("DashboardPayments.subscriptions.noPlansBody")}
-            />
-          ) : (
-            <PlansTable
-              plans={plans}
-              wallets={wallets}
-              accounts={accounts}
-              issuedTokensByMint={issuedTokensByMint}
-            />
-          )}
-        </RecordBlock>
+        <PlansBlock
+          plans={plans}
+          plansError={plansError}
+          wallets={wallets}
+          accounts={accounts}
+          issuedTokensByMint={issuedTokensByMint}
+          issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
+        />
 
         <RecordBlock title={t("DashboardPayments.subscriptions.subscriptions")}>
           {subscriptionsError ? (
@@ -500,32 +573,14 @@ export function SubscriptionsWorkspace({
               description={t("DashboardPayments.subscriptions.noSubscriptionsBody")}
             />
           ) : (
-            <div className="flex flex-col gap-5">
-              <SubscriptionsToolbar
-                status={listState.status}
-                onStatusChange={(status) => apply({ status })}
-              />
-              {subscriptions.length === 0 ? (
-                <p className="py-12 text-center text-body text-tertiary">
-                  {t("DashboardPayments.subscriptions.noMatches")}
-                </p>
-              ) : (
-                <SubscriptionsTable
-                  subscriptions={subscriptions}
-                  planById={planById}
-                  wallets={wallets}
-                  issuedTokensByMint={issuedTokensByMint}
-                />
-              )}
-              {listState.page === 1 && pageCount === 1 ? null : (
-                <ArrowPagination
-                  page={listState.page}
-                  pageCount={pageCount}
-                  onPageChange={(next) => apply({ page: Math.min(next, pageCount) })}
-                  disabled={isPending}
-                />
-              )}
-            </div>
+            <SubscriptionsList
+              subscriptions={subscriptions}
+              subscriptionsTotal={subscriptionsTotal}
+              listState={listState}
+              planById={planById}
+              wallets={wallets}
+              issuedTokensByMint={issuedTokensByMint}
+            />
           )}
         </RecordBlock>
       </RecordStack>

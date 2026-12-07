@@ -57,6 +57,8 @@ export default async function SubscriptionDetailPage({
         throw new Error(subscriptionResult.error);
       }
       const { subscription } = subscriptionResult.data;
+      // Read once here, so the server render and hydration offer the same actions.
+      const renderedAt = Date.now();
       const [planResult, counterparty] = await Promise.all([
         trace.step("fetch_subscription_plan", () =>
           fetchSubscriptionPlanById(apiClient.request, subscription.planId, t)
@@ -93,7 +95,7 @@ export default async function SubscriptionDetailPage({
           collectionAttempts={attemptsResult.ok ? attemptsResult.data.collectionAttempts : []}
           collectionAttemptsTotal={attemptsResult.ok ? attemptsResult.data.total : 0}
           collectionAttemptsError={attemptsResult.ok ? undefined : attemptsResult.error}
-          renderedAt={Date.now()}
+          renderedAt={renderedAt}
         />
       );
     }
