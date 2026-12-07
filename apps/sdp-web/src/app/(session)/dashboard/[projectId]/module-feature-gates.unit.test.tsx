@@ -9,27 +9,10 @@ const flagMocks = vi.hoisted(() => ({
 const channelMocks = vi.hoisted(() => ({
   isModuleInDeploymentReleaseChannel: vi.fn<(module: SdpModule) => boolean>(),
 }));
-// Subscriptions asks the signed-in organization's private preview allowlist on stable.
-const previewMocks = vi.hoisted(() => ({
-  previewModules: [] as string[],
-  reads: 0,
-}));
-
 vi.mock("@/flags", () => flagMocks);
 vi.mock("@/flags/release-channel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/flags/release-channel")>()),
   ...channelMocks,
-}));
-// The request-scoped cache needs Next's request context; a test calls straight through.
-vi.mock("flags/next", () => ({ dedupe: <T,>(fn: T) => fn }));
-vi.mock("@/lib/sdp-auth", () => ({
-  getSdpAuth: async () => ({ userId: "user_test", orgId: "org_test" }),
-}));
-vi.mock("@/lib/sdp-api", () => ({
-  requestOnboardingStatus: async () => {
-    previewMocks.reads += 1;
-    return { organization: { settings: { previewModules: previewMocks.previewModules } } };
-  },
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
@@ -60,37 +43,11 @@ describe("dashboard module feature gates", () => {
     await expect(TokensLayout({ children: <div>Tokens</div> })).rejects.toThrow("NEXT_NOT_FOUND");
   });
 
-  it("404s every Subscriptions route on stable for an organization with no preview", async () => {
-    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
-    previewMocks.previewModules = [];
-
-    await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).rejects.toThrow(
-      "NEXT_NOT_FOUND"
-    );
-  });
-
-  it("renders Subscriptions where the release channel runs it, without reading the allowlist", async () => {
+  // The private preview's allowlist cases are in flags/organization-preview.unit.test.ts.
+  it("renders Subscriptions where the release channel runs it", async () => {
     vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
-    previewMocks.reads = 0;
 
     await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).resolves.toBeTruthy();
-    expect(previewMocks.reads).toBe(0);
-  });
-
-  it("renders Subscriptions on stable for an organization whose preview names it", async () => {
-    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
-    previewMocks.previewModules = ["subscriptions"];
-
-    await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).resolves.toBeTruthy();
-  });
-
-  it("404s Subscriptions on stable for an organization whose preview does not name it", async () => {
-    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
-    previewMocks.previewModules = ["earn"];
-
-    await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).rejects.toThrow(
-      "NEXT_NOT_FOUND"
-    );
   });
 
   it("404s every Issuance route when Issuance is disabled", async () => {

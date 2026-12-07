@@ -69,7 +69,20 @@ export async function organizationModulePredicate(): Promise<(module: SdpModule)
 /**
  * Whether the signed-in organization may use `module` on this deployment: in channel for
  * everyone, or a private preview its allowlist names. For a module with no flag of its own.
+ *
+ * @param module - The module.
+ * @param readAllowlist - Reads the organization's allowlist; asked only when the module is a
+ *   private preview on this deployment.
  */
-export async function isModuleOpenToSignedInOrganization(module: SdpModule): Promise<boolean> {
-  return (await organizationModulePredicate())(module);
+export async function isModuleOpenToSignedInOrganization(
+  module: SdpModule,
+  readAllowlist: () => Promise<readonly SdpPreviewableModule[]> = organizationPreviewModules
+): Promise<boolean> {
+  const channel = deploymentReleaseChannel();
+  return isModuleOpenToOrganization(
+    channel,
+    module,
+    await previewAllowlistIfNeeded(channel, [module], readAllowlist),
+    SDP_RAMP_PROVIDER_MATURITY
+  );
 }
