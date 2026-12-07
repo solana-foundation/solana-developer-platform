@@ -377,7 +377,9 @@ export interface CreateSubscriptionPlanBody {
   token: string;
   amount: string;
   periodHours: number;
-  destination: { walletId: string } | { counterpartyId: string; counterpartyAccountId: string };
+  destination:
+    | { type: "wallet"; walletId: string }
+    | { type: "counterparty_account"; counterpartyId: string; counterpartyAccountId: string };
   pullerWalletId: string;
 }
 
@@ -418,13 +420,14 @@ export function buildCreateSubscriptionPlanBody(
   let destination: CreateSubscriptionPlanBody["destination"];
   if (fields.destinationKind === "wallet") {
     if (!fields.destinationWalletId) return { ok: false, error: "destination" };
-    destination = { walletId: fields.destinationWalletId };
+    destination = { type: "wallet", walletId: fields.destinationWalletId };
   } else {
     const account = accounts.find(
       (entry) => entry.counterpartyAccountId === fields.destinationCounterpartyAccountId
     );
     if (!account) return { ok: false, error: "destination" };
     destination = {
+      type: "counterparty_account",
       counterpartyId: account.counterpartyId,
       counterpartyAccountId: account.counterpartyAccountId,
     };

@@ -71,7 +71,7 @@ curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans" \
     "token": "USDC",
     "amount": "25.00",
     "periodHours": 720,
-    "destination": { "walletId": "wal_merchant" }
+    "destination": { "type": "wallet", "walletId": "wal_merchant" }
   }'
 
 curl -X POST "https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example/activate" \

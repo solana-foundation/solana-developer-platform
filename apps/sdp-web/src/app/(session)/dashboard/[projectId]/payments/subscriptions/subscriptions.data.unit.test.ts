@@ -270,7 +270,7 @@ describe("buildCreateSubscriptionPlanBody", () => {
         token: fields.token,
         amount: "25.5",
         periodHours: 720,
-        destination: { walletId: "w_dest" },
+        destination: { type: "wallet", walletId: "w_dest" },
         pullerWalletId: "w_collector",
       },
     });
@@ -289,7 +289,11 @@ describe("buildCreateSubscriptionPlanBody", () => {
     expect(result).toMatchObject({
       ok: true,
       body: {
-        destination: { counterpartyId: "cp_9", counterpartyAccountId: "cpa_9" },
+        destination: {
+          type: "counterparty_account",
+          counterpartyId: "cp_9",
+          counterpartyAccountId: "cpa_9",
+        },
         pullerWalletId: "w_collector",
       },
     });
