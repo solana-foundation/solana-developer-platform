@@ -1,9 +1,15 @@
+import * as solanaRpc from "@sdp/rpc/solana";
 import {
   COLLECTION_ATTEMPT_STATUS_SOURCES,
   isDirectSubscriptionCollectible,
 } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
+import { address, getBase58Decoder } from "@solana/kit";
+import {
+  findEventAuthorityPda,
+  findSubscriptionDelegationPda,
+  SUBSCRIPTIONS_PROGRAM_ADDRESS,
+} from "@solana/subscriptions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PaymentSubscriptionCollectionAttemptRow,
@@ -13,9 +19,13 @@ import type {
 import { AppError } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import { SigningDeadlineError } from "@/services/custody/signing/signing-timeout";
-import type { SavedSendOutcome } from "@/services/payments/recurring-payments/shared";
+import {
+  derivePlanAddresses,
+  type SavedSendOutcome,
+} from "@/services/payments/recurring-payments/shared";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import { env } from "@/test/helpers/env";
+import { getSubscriptionTransferEventEncoder } from "./charged-period";
 import type { DirectCollectionRepository, DirectCollectionTransaction } from "./collection";
 
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
@@ -39,6 +49,10 @@ const chain = vi.hoisted(() => ({
   refusal: null as null | Error,
   confirmError: null as null | Error,
   savedSend: "succeeded" as SavedSendOutcome,
+  /** When the pull executed on chain, in seconds; null lands it at the current time. */
+  landedAt: null as null | bigint,
+  /** What a read of the confirmed transaction answers: its transfer event, or less. */
+  transaction: "event" as "event" | "unreadable" | "no_event",
 }));
 
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
@@ -253,6 +267,15 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       ) {
         return null;
       }
+      const periodHeld = state().attempts.some(
+        (other) =>
+          other.id !== row.id &&
+          other.subscription_id === row.subscription_id &&
+          other.due_at === input.dueAt &&
+          ["pending", "processing", "confirmed"].includes(other.status)
+      );
+      if (input.dueAt !== undefined && input.dueAt !== row.due_at && periodHeld) return null;
+      if (input.dueAt !== undefined) row.due_at = input.dueAt;
       if (input.status !== undefined) row.status = input.status;
       if (input.signature !== undefined) row.signature = input.signature;
       if (input.lastValidBlockHeight !== undefined) {
@@ -336,6 +359,65 @@ const inTransaction: DirectCollectionTransaction = async (work) => {
   return result;
 };
 
+const [EVENT_AUTHORITY] = await findEventAuthorityPda();
+const [SUBSCRIPTION_PDA] = await findSubscriptionDelegationPda({
+  planPda: (await derivePlanAddresses(plan)).planPda,
+  subscriber: SUBSCRIBER,
+});
+
+/**
+ * The confirmed pull's transaction as the RPC serves it: the program charges the period it
+ * executes in, which `chain.landedAt` moves past the one the pull was built for.
+ */
+const getTransaction = vi.spyOn(solanaRpc, "getTransaction").mockImplementation(async () => {
+  if (chain.transaction === "unreadable") return null;
+  const landed = chain.landedAt ?? BigInt(Math.floor(Date.now() / 1000));
+  const period = currentChainPeriod({
+    periodStartTs: ANCHOR,
+    periodHours: plan.period_hours,
+    nowSeconds: landed,
+  });
+  const event = getSubscriptionTransferEventEncoder().encode({
+    subscription: SUBSCRIPTION_PDA,
+    plan: (await derivePlanAddresses(plan)).planPda,
+    delegator: SUBSCRIBER,
+    mint: MINT,
+    amount: 1_000_000n,
+    periodStartTs: period.startTs,
+    periodEndTs: period.endTs,
+    amountPulledInPeriod: 1_000_000n,
+    receiver: DESTINATION,
+    receiverTokenAccount: DESTINATION,
+    puller: OWNER,
+  });
+  const instructions =
+    chain.transaction === "no_event"
+      ? []
+      : [
+          {
+            programId: SUBSCRIPTIONS_PROGRAM_ADDRESS,
+            accounts: [EVENT_AUTHORITY],
+            data: getBase58Decoder().decode(event),
+            parsedType: null,
+            info: null,
+          },
+        ];
+  return {
+    slot: 1n,
+    blockTime: null,
+    accountKeys: [],
+    executionResultKnown: true,
+    err: null,
+    fee: 5000n,
+    preBalances: [],
+    postBalances: [],
+    tokenBalancesKnown: false,
+    preTokenBalances: [],
+    postTokenBalances: [],
+    instructions,
+  } as unknown as Awaited<ReturnType<typeof solanaRpc.getTransaction>>;
+});
+
 /** Collects `sub` as this run read it; the store holds what the database does. */
 function collect(
   sub = subscription(),
@@ -378,6 +460,8 @@ beforeEach(() => {
   chain.refusal = null;
   chain.confirmError = null;
   chain.savedSend = "succeeded";
+  chain.landedAt = null;
+  chain.transaction = "event";
   store = { subscription: subscription(), attempts: [] };
   at(ANCHOR + 60n);
 });
@@ -415,6 +499,37 @@ describe("collectDirectSubscription", () => {
       failed_collection_attempts: 0,
     });
   });
+
+  it("settles a pull built for one period that landed in the next on the period the chain charged", async () => {
+    at(ANCHOR + HOUR - 1n);
+    chain.landedAt = ANCHOR + HOUR + 2n;
+    const result = await collectSeeded();
+    expect(result.outcome).toBe("collected");
+    expect(result.attempt).toMatchObject({ status: "confirmed", due_at: iso(ANCHOR + HOUR) });
+    expect(store.attempts).toEqual([
+      expect.objectContaining({ status: "confirmed", due_at: iso(ANCHOR + HOUR) }),
+    ]);
+    expect(store.subscription).toMatchObject({
+      current_period_start_at: iso(ANCHOR + HOUR),
+      next_collection_due_at: iso(ANCHOR + 2n * HOUR),
+    });
+    expect(getTransaction).toHaveBeenCalledWith(expect.anything(), "sig_1", "confirmed");
+  });
+
+  it.each(["unreadable", "no_event"] as const)(
+    "leaves a confirmed pull whose transaction is %s open, guessing no period",
+    async (transaction) => {
+      chain.transaction = transaction;
+      await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([
+        expect.objectContaining({ status: "processing", signature: "sig_1", due_at: iso(ANCHOR) }),
+      ]);
+      expect(store.subscription).toMatchObject({
+        next_collection_due_at: iso(ANCHOR),
+        failed_collection_attempts: 0,
+      });
+    }
+  );
 
   it("collects only the current period after skipped ones, never catching up", async () => {
     at(ANCHOR + 3n * HOUR + 30n);
@@ -655,6 +770,54 @@ describe("collectDirectSubscription", () => {
       });
     });
 
+    it("confirms a stale send that landed in the next period on that period", async () => {
+      at(ANCHOR + HOUR + 60n);
+      chain.landedAt = ANCHOR + HOUR + 1n;
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      const result = await collect(store.subscription);
+      expect(result.outcome).toBe("collected");
+      expect(chain.sends).toBe(0);
+      expect(result.attempt).toMatchObject({ status: "confirmed", due_at: iso(ANCHOR + HOUR) });
+      expect(store.subscription).toMatchObject({
+        current_period_start_at: iso(ANCHOR + HOUR),
+        next_collection_due_at: iso(ANCHOR + 2n * HOUR),
+      });
+    });
+
+    it("keeps a stale send that landed open while its charged period is unreadable", async () => {
+      chain.transaction = "no_event";
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([
+        expect.objectContaining({ status: "processing", due_at: iso(ANCHOR) }),
+      ]);
+      expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR));
+      // Stamped, so the recovery queue rotates past it.
+      expect(store.attempts[0]?.updated_at).not.toBe(stale);
+    });
+
+    it("refuses to settle a send on a period another attempt holds, leaving both as they were", async () => {
+      at(ANCHOR + HOUR + 60n);
+      chain.landedAt = ANCHOR + HOUR + 1n;
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({ id: "psca_next", status: "confirmed", due_at: iso(ANCHOR + HOUR) }),
+      ];
+      await expect(collect()).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: "The collection landed in a period another collection attempt holds",
+      });
+      expect(store.attempts).toEqual([
+        expect.objectContaining({ id: "psca_held", status: "processing", due_at: iso(ANCHOR) }),
+        expect.objectContaining({ id: "psca_next", status: "confirmed" }),
+      ]);
+      expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR));
+    });
+
     it.each([
       ["failed", "The collection failed on chain"],
       ["expired", "The collection expired without landing on chain"],
@@ -728,7 +891,7 @@ describe("settleOrphanedDirectCollectionSend", () => {
     store.attempts = [attempt];
     const before = { ...store.subscription };
     const settled = await settleOrphanedDirectCollectionSend({
-      repo: fakeRepo(() => store),
+      repo: orphanRepo(),
       rpc: {} as never,
       attempt,
     });
@@ -737,4 +900,45 @@ describe("settleOrphanedDirectCollectionSend", () => {
     // A read without a verdict takes its turn: the attempt is stamped, nothing else changes.
     if (outcome === "pending") expect(settled.updated_at).not.toBe("2026-01-01T00:00:00.000Z");
   });
+
+  it("records a landed send on the period the chain charged", async () => {
+    at(ANCHOR + 2n * HOUR);
+    chain.landedAt = ANCHOR + HOUR + 1n;
+    store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
+    const attempt = heldAttempt({ signature: SIGNATURE, last_valid_block_height: "150" });
+    store.attempts = [attempt];
+    const settled = await settleOrphanedDirectCollectionSend({
+      repo: orphanRepo(),
+      rpc: {} as never,
+      attempt,
+    });
+    expect(settled).toMatchObject({ status: "confirmed", due_at: iso(ANCHOR + HOUR) });
+  });
+
+  it("leaves a landed send whose event is unreadable open, and stamps it", async () => {
+    chain.transaction = "unreadable";
+    store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
+    const attempt = heldAttempt({
+      signature: SIGNATURE,
+      last_valid_block_height: "150",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    });
+    store.attempts = [attempt];
+    const settled = await settleOrphanedDirectCollectionSend({
+      repo: orphanRepo(),
+      rpc: {} as never,
+      attempt,
+    });
+    expect(settled).toMatchObject({ status: "processing", due_at: iso(ANCHOR) });
+    expect(settled.updated_at).not.toBe("2026-01-01T00:00:00.000Z");
+  });
 });
+
+/** The orphan settlement's repository: the fake, plus the subscription and plan reads. */
+function orphanRepo() {
+  return {
+    ...fakeRepo(() => store),
+    getSubscriptionById: async () => ({ ...store.subscription }),
+    getPlanById: async () => plan,
+  };
+}

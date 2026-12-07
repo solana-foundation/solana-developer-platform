@@ -554,6 +554,7 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     subscriptionId: string;
     status: PaymentSubscriptionCollectionAttemptStatus;
     updatedAt: string;
+    dueAt?: string;
   }) {
     return required(
       await repo.createCollectionAttempt({
@@ -564,7 +565,7 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
         transferId: null,
         token: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
         amount: "1",
-        dueAt: DUE,
+        dueAt: input.dueAt ?? DUE,
         attemptedAt: input.updatedAt,
         status: input.status,
         signature: null,
@@ -604,6 +605,70 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
         await repo.updateCollectionAttempt({ ...attemptKey("psca_direct_skip"), status, updatedAt })
       ).toBeNull();
     }
+  });
+
+  it("moves an attempt to the period the chain charged, unless another live attempt holds it", async () => {
+    const NEXT = "2026-12-01T01:00:00.000Z";
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_move",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    const updatedAt = new Date().toISOString();
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_move"),
+        status: "confirmed",
+        dueAt: NEXT,
+        updatedAt,
+      })
+    ).toMatchObject({ status: "confirmed", due_at: NEXT });
+
+    const held = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_held_due",
+      subscriptionId: held,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    await seedDirectAttempt({
+      id: "psca_direct_held_next",
+      subscriptionId: held,
+      status: "confirmed",
+      updatedAt: DUE,
+      dueAt: NEXT,
+    });
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_held_due"),
+        status: "confirmed",
+        dueAt: NEXT,
+        updatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.getCollectionAttemptByDue({
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId: held,
+        dueAt: DUE,
+      })
+    ).toMatchObject({ id: "psca_direct_held_due", status: "processing" });
+    // A failed attempt in that period holds nothing.
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET status = 'failed' WHERE id = ?",
+      ["psca_direct_held_next"]
+    );
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_held_due"),
+        status: "confirmed",
+        dueAt: NEXT,
+        updatedAt,
+      })
+    ).toMatchObject({ status: "confirmed", due_at: NEXT });
   });
 
   it("saves a send's blockhash expiry with its signature, and clears both", async () => {

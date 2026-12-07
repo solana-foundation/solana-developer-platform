@@ -291,6 +291,12 @@ export interface UpdatePaymentSubscriptionCollectionAttemptInput {
   lastValidBlockHeight?: string | null;
   error?: string | null;
   metadata?: PaymentSubscriptionCollectionAttemptMetadata;
+  /**
+   * Moves the attempt to another period: a direct pull the chain charged to the period after the
+   * one it was built for. The write matches nothing while another pending, processing or confirmed
+   * attempt of the subscription holds that period, so it never takes another attempt's period.
+   */
+  dueAt?: string;
   updatedAt: string;
 }
 

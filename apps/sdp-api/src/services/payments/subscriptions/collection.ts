@@ -6,7 +6,7 @@ import {
   type PaymentSubscriptionPauseReason,
   RECURRING_PAYMENT_COLLECTION_CONFIG,
 } from "@sdp/types/payments";
-import { assertIsSignature, createNoopSigner, type Signature } from "@solana/kit";
+import { type Address, assertIsSignature, createNoopSigner, type Signature } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
   findSubscriptionAuthorityPda,
@@ -48,6 +48,7 @@ import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 import { tenantOf } from "./authorization";
+import { readChargedSubscriptionPeriod } from "./charged-period";
 
 export type DirectCollectionOutcome =
   /** One period's amount was pulled into the plan's destination. */
@@ -343,15 +344,14 @@ export async function collectDirectSubscription(input: {
       },
     });
     await confirmSubscriptionSignature(signature, "The collection failed on chain");
-    const collected = await settle(inTransaction, {
-      attempt: {
-        ...attemptKey,
-        status: "confirmed",
-        signature,
-        updatedAt: new Date().toISOString(),
-      },
-      subscription: advanceInput(subscription, advance),
-    });
+    // The program picks the period when the pull executes: one built just before a rollover
+    // charges the next period, so the attempt and the due time follow the chain's event. With no
+    // readable event this throws, and the attempt stays open for recovery.
+    const charged = await readChargedPeriod(rpc, { signature, subscriptionPda, attempt });
+    const collected = await settle(
+      inTransaction,
+      confirmedWrites({ attemptKey, subscription, plan, signature, charged })
+    );
     return { outcome: "collected", ...collected };
   } catch (error) {
     if (saved.send !== null && !isDefiniteSubmissionError(error)) {
@@ -455,16 +455,23 @@ async function recoverHeldAttempt(input: {
     return { outcome: "failed", ...failed };
   };
   const confirm = async (signature: Signature): Promise<DirectCollectionResult> => {
-    const collected = await settle(inTransaction, {
-      attempt: {
-        ...attemptKey,
-        status: "confirmed",
+    // Settled on the period the chain charged, which may be the one after the attempt's. With no
+    // readable event, or that period held by another attempt, it stays open and takes its turn.
+    try {
+      const charged = await readChargedPeriod(input.rpc, {
         signature,
-        updatedAt: new Date().toISOString(),
-      },
-      subscription: advanceInput(subscription, advance),
-    });
-    return { outcome: "collected", ...collected };
+        subscriptionPda: await subscriptionPdaOf(subscription, plan),
+        attempt,
+      });
+      const collected = await settle(
+        inTransaction,
+        confirmedWrites({ attemptKey, subscription, plan, signature, charged })
+      );
+      return { outcome: "collected", ...collected };
+    } catch (error) {
+      await touchOrphanedDirectCollectionSend(repo, attempt);
+      throw error;
+    }
   };
 
   switch (attempt.status) {
@@ -524,13 +531,17 @@ async function recoverHeldAttempt(input: {
 /**
  * Settles, from the chain, a collection send whose attempt no longer holds its subscription's due
  * period (the subscription ended or moved on while the send was unresolved). Only the attempt is
- * written: a landed pull is recorded `confirmed`, a failed or expired one `failed`, and nothing
- * reopens or advances the subscription. A pull that may still land stays open.
+ * written: a landed pull is recorded `confirmed` on the period its transfer event charged, a failed
+ * or expired one `failed`, and nothing reopens or advances the subscription. A pull that may still
+ * land, or whose event is not readable yet, stays open.
  *
  * @returns The attempt as written, or as it was while its outcome is unknown.
  */
 export async function settleOrphanedDirectCollectionSend(input: {
-  repo: Pick<PaymentSubscriptionsRepository, "updateCollectionAttempt">;
+  repo: Pick<
+    PaymentSubscriptionsRepository,
+    "updateCollectionAttempt" | "getCollectionAttemptByDue" | "getSubscriptionById" | "getPlanById"
+  >;
   rpc: ReturnType<typeof createClusterRpc>;
   attempt: PaymentSubscriptionCollectionAttemptRow;
 }): Promise<PaymentSubscriptionCollectionAttemptRow> {
@@ -539,14 +550,16 @@ export async function settleOrphanedDirectCollectionSend(input: {
     throw internalError(`Collection attempt ${attempt.id} saved no send`);
   }
   assertIsSignature(attempt.signature);
+  const signature = attempt.signature;
   const outcome = await readSavedSend(input.rpc, {
-    signature: attempt.signature,
+    signature,
     lastValidBlockHeight:
       attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
   });
   const write = async (
     status: "confirmed" | "failed",
-    error: string | null
+    error: string | null,
+    dueAt?: string
   ): Promise<PaymentSubscriptionCollectionAttemptRow> => {
     const written = await repo.updateCollectionAttempt({
       attemptId: attempt.id,
@@ -554,14 +567,22 @@ export async function settleOrphanedDirectCollectionSend(input: {
       projectId: attempt.project_id,
       status,
       error,
+      ...(dueAt === undefined ? {} : { dueAt }),
       updatedAt: new Date().toISOString(),
     });
-    if (!written) throw conflict("The collection attempt changed concurrently");
+    if (!written) {
+      if (dueAt !== undefined) await refuseIfPeriodHeld(repo, attempt, dueAt);
+      throw conflict("The collection attempt changed concurrently");
+    }
     return written;
   };
   switch (outcome) {
-    case "succeeded":
-      return write("confirmed", null);
+    case "succeeded": {
+      const charged = await readOrphanChargedPeriod(input.rpc, repo, attempt, signature);
+      // No readable event yet: its turn is taken, as for a send with no verdict.
+      if (charged === null) return touchOrphanedDirectCollectionSend(repo, attempt);
+      return write("confirmed", null, iso(charged.startTs));
+    }
     case "failed":
       return write("failed", "The collection failed on chain");
     case "expired":
@@ -614,7 +635,21 @@ function settle(
 }> {
   return inTransaction(async (tx) => {
     const attempt = await tx.updateCollectionAttempt(writes.attempt);
-    if (attempt === null) throw conflict("The collection attempt changed concurrently");
+    if (attempt === null) {
+      if (writes.attempt.dueAt !== undefined) {
+        await refuseIfPeriodHeld(
+          tx,
+          {
+            id: writes.attempt.attemptId,
+            organization_id: writes.attempt.organizationId,
+            project_id: writes.attempt.projectId,
+            subscription_id: writes.subscription.subscriptionId,
+          },
+          writes.attempt.dueAt
+        );
+      }
+      throw conflict("The collection attempt changed concurrently");
+    }
     const subscription = await tx.updateSubscription(writes.subscription);
     if (subscription === null) throw conflict("The subscription changed concurrently");
     return { attempt, subscription };
@@ -669,6 +704,136 @@ async function recordAlreadyCollected(input: {
     if (advanced === null) throw conflict("The subscription changed concurrently");
     return { outcome: "already_collected", subscription: advanced, attempt };
   });
+}
+
+/** The period a confirmed pull charged, in seconds, as the chain's transfer event reports it. */
+type ChargedPeriod = { startTs: bigint };
+
+/**
+ * Reads the period a confirmed pull charged from its transfer event.
+ *
+ * @throws AppError `CONFLICT` when the transaction is not readable yet or carries no transfer
+ *   event for the subscription: nothing is guessed, and the attempt is left for the next run.
+ */
+async function readChargedPeriod(
+  rpc: ReturnType<typeof createClusterRpc>,
+  input: {
+    signature: Signature;
+    subscriptionPda: Address;
+    attempt: PaymentSubscriptionCollectionAttemptRow;
+  }
+): Promise<ChargedPeriod> {
+  const charged = await readChargedSubscriptionPeriod(rpc, input);
+  if (charged === null) {
+    logEvent("warn", {
+      event: "sdp_api_direct_subscription_collection_event_unread",
+      organization_id: input.attempt.organization_id,
+      project_id: input.attempt.project_id,
+      subscription_id: input.attempt.subscription_id,
+      attempt_id: input.attempt.id,
+      signature: input.signature,
+    });
+    throw conflict("The collection landed but its charged period is not readable yet");
+  }
+  return charged;
+}
+
+/** An orphaned send's charged period, or null while its event is not readable. */
+async function readOrphanChargedPeriod(
+  rpc: ReturnType<typeof createClusterRpc>,
+  repo: Pick<PaymentSubscriptionsRepository, "getSubscriptionById" | "getPlanById">,
+  attempt: PaymentSubscriptionCollectionAttemptRow,
+  signature: Signature
+): Promise<ChargedPeriod | null> {
+  const key = { organizationId: attempt.organization_id, projectId: attempt.project_id };
+  const subscription = await repo.getSubscriptionById({
+    ...key,
+    subscriptionId: attempt.subscription_id,
+  });
+  const plan =
+    subscription === null ? null : await repo.getPlanById({ ...key, planId: subscription.plan_id });
+  if (subscription === null || plan === null) {
+    throw internalError(`Collection attempt ${attempt.id} has no subscription or plan`);
+  }
+  return readChargedSubscriptionPeriod(rpc, {
+    signature,
+    subscriptionPda: await subscriptionPdaOf(subscription, plan),
+  });
+}
+
+/** The subscription's delegation account on chain, which a transfer event names. */
+async function subscriptionPdaOf(
+  subscription: PaymentSubscriptionRow,
+  plan: PaymentSubscriptionPlanRow
+): Promise<Address> {
+  const { planPda } = await derivePlanAddresses(plan);
+  const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
+  const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
+  return subscriptionPda;
+}
+
+/**
+ * The writes that settle a confirmed pull on the period the chain charged: the attempt moves to
+ * that period, and the subscription's due time moves past it, compare-and-swap on the due time it
+ * read. The next period starts one period length after the charged one (the event's end is capped
+ * at the plan's end, which is not when the next period starts).
+ */
+function confirmedWrites(input: {
+  attemptKey: { attemptId: string; organizationId: string; projectId: string };
+  subscription: PaymentSubscriptionRow;
+  plan: PaymentSubscriptionPlanRow;
+  signature: Signature;
+  charged: ChargedPeriod;
+}) {
+  const { startTs } = input.charged;
+  const dueAt = iso(startTs);
+  return {
+    attempt: {
+      ...input.attemptKey,
+      status: "confirmed" as const,
+      signature: input.signature,
+      dueAt,
+      updatedAt: new Date().toISOString(),
+    },
+    subscription: advanceInput(input.subscription, {
+      currentPeriodStartAt: dueAt,
+      nextCollectionDueAt: iso(startTs + BigInt(input.plan.period_hours) * PERIOD_UNITS),
+    }),
+  };
+}
+
+/**
+ * Refuses to settle a pull on a period another live attempt of the subscription holds: the write
+ * matched nothing because of it, so it is logged and left for review instead of overwritten.
+ *
+ * @throws AppError `CONFLICT` when another attempt holds the period; returns otherwise.
+ */
+async function refuseIfPeriodHeld(
+  repo: Pick<PaymentSubscriptionsRepository, "getCollectionAttemptByDue">,
+  attempt: Pick<
+    PaymentSubscriptionCollectionAttemptRow,
+    "id" | "organization_id" | "project_id" | "subscription_id"
+  >,
+  dueAt: string
+): Promise<void> {
+  const holder = await repo.getCollectionAttemptByDue({
+    organizationId: attempt.organization_id,
+    projectId: attempt.project_id,
+    subscriptionId: attempt.subscription_id,
+    dueAt,
+    statuses: COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  });
+  if (holder === null || holder.id === attempt.id) return;
+  logEvent("error", {
+    event: "sdp_api_direct_subscription_collection_period_held",
+    organization_id: attempt.organization_id,
+    project_id: attempt.project_id,
+    subscription_id: attempt.subscription_id,
+    attempt_id: attempt.id,
+    holding_attempt_id: holder.id,
+    due_at: dueAt,
+  });
+  throw conflict("The collection landed in a period another collection attempt holds");
 }
 
 /** The write that moves a subscription's due time on, compare-and-swap on the one it read. */

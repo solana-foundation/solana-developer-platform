@@ -1309,7 +1309,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async updateCollectionAttempt(input: UpdatePaymentSubscriptionCollectionAttemptInput) {
       const row = await db
         .prepare(
-          `UPDATE payment_subscription_collection_attempts
+          `UPDATE payment_subscription_collection_attempts attempt
               SET transfer_id = CASE WHEN ?::boolean THEN ? ELSE transfer_id END,
                   attempted_at = CASE WHEN ?::boolean THEN ? ELSE attempted_at END,
                   status = COALESCE(?, status),
@@ -1318,11 +1318,25 @@ export function createPostgresPaymentSubscriptionsRepository(
                     CASE WHEN ?::boolean THEN ?::numeric ELSE last_valid_block_height END,
                   error = CASE WHEN ?::boolean THEN ? ELSE error END,
                   metadata = CASE WHEN ?::boolean THEN ?::jsonb ELSE metadata END,
+                  due_at = COALESCE(?::text, due_at),
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
               AND (?::text IS NULL OR status = ANY(?::text[]))
+              AND (
+                    ?::text IS NULL
+                    OR ?::text = attempt.due_at
+                    OR NOT EXISTS (
+                         SELECT 1 FROM payment_subscription_collection_attempts held
+                          WHERE held.organization_id = attempt.organization_id
+                            AND held.project_id = attempt.project_id
+                            AND held.subscription_id = attempt.subscription_id
+                            AND held.due_at = ?::text
+                            AND held.id <> attempt.id
+                            AND held.status = ANY(?::text[])
+                       )
+                  )
           RETURNING ${ATTEMPT_COLUMNS}`
         )
         .bind(
@@ -1339,12 +1353,17 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.error ?? null,
           input.metadata !== undefined,
           JSON.stringify(input.metadata ?? {}),
+          input.dueAt ?? null,
           input.updatedAt,
           input.attemptId,
           input.organizationId,
           input.projectId,
           input.status ?? null,
-          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]]
+          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]],
+          input.dueAt ?? null,
+          input.dueAt ?? null,
+          input.dueAt ?? null,
+          [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE]
         )
         .first<AttemptQueryRow>();
 
