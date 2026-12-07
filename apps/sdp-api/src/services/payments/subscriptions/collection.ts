@@ -73,6 +73,7 @@ export type DirectCollectionRepository = Pick<
   | "getCollectionAttemptByDue"
   | "createCollectionAttempt"
   | "updateCollectionAttempt"
+  | "recordDirectCollectionSend"
   | "updateSubscription"
 >;
 
@@ -302,13 +303,19 @@ export async function collectDirectSubscription(input: {
       ],
       submissionStore: {
         persistSigned: async ({ signature: sent, lastValidBlockHeight }) => {
-          const written = await repo.updateCollectionAttempt({
+          // The last check before the pull leaves: a cancel or archive that landed while the
+          // custody provider signed stops it here, since the delegation on chain still allows it.
+          const written = await repo.recordDirectCollectionSend({
             ...attemptKey,
             signature: sent,
             lastValidBlockHeight,
             updatedAt: new Date().toISOString(),
           });
-          if (!written) throw conflict("The collection attempt changed concurrently");
+          if (!written) {
+            throw conflict(
+              "The subscription or its plan changed while the collection was signed; nothing was sent"
+            );
+          }
           saved.send = sent;
         },
         markStarted: async () => {},
