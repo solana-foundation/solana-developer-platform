@@ -9,6 +9,10 @@
  *   recurring collections write no audit entry, and a digest keeps a busy project to one email
  *   per window. A movement row is dated by its transaction's start, so a window closes
  *   `MONEY_WINDOW_GRACE_MS` after it ends, for transactions still open at its end.
+ * - Custody policy refusals in the same window, from the rows that record them: a transfer failed
+ *   with `CUSTODY_POLICY_REFUSED` (a direct payment, or a recurring collection that paused its
+ *   schedule), or an operation failed with it. One alert per wallet, flow and UTC day, so a
+ *   flow that keeps failing emails once.
  *
  * Each alert is written once per source (`source_key` is unique) with a delivery row per
  * recipient, in the transaction that moves its cursor; `deliver.ts` sends them after that commits.
@@ -16,6 +20,7 @@
 
 import type { AdminAlertAudience } from "@sdp/types/admin-alerts";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import { ORGANIZATION_ROLES, type OrganizationRole } from "@sdp/types/roles";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
@@ -28,6 +33,7 @@ import {
   ALERT_KINDS_SENT_WHEN_OFF,
   alertProjectSchema,
   type ConfigAlertKind,
+  type CustodyPolicyFlow,
   type MoneyMovementCounts,
 } from "./content";
 
@@ -574,13 +580,148 @@ async function moneyCounts(
   );
 }
 
+interface PolicyRefusalRow {
+  organization_id: string;
+  project_id: string;
+  custody_wallet_id: string;
+  flow: CustodyPolicyFlow;
+  day: string;
+  refused_at: string;
+}
+
 /**
- * Writes the money digests of every window closed since the cursor, as one window: after a
- * Worker outage the gap is summarized in one email per project rather than lost. The window
- * reaches back at most `ADMIN_ALERT_MAX_AGE_MS`, so a deployment that turns email on long after
- * this migration does not summarize months of history.
+ * The window's custody policy refusals, one row per wallet, flow and UTC day, dated by the first.
+ * A row is dated by its last update, which the refusal wrote. A recurring payment's refusal is
+ * read from its collection's failed transfer, which names the wallet that signed: never from the
+ * pause, which a resume clears, or the schedule's wallet, which an edit changes.
+ */
+async function policyRefusals(
+  db: DatabaseExecutor,
+  windowStart: string,
+  windowEnd: string
+): Promise<PolicyRefusalRow[]> {
+  return db.queryMany<PolicyRefusalRow>(
+    `SELECT organization_id, project_id, custody_wallet_id, flow, substr(refused_at, 1, 10) AS day,
+            min(refused_at) AS refused_at
+       FROM (
+         SELECT pt.organization_id, pt.project_id, pt.custody_wallet_id,
+                CASE WHEN EXISTS (SELECT 1 FROM payment_subscription_collection_attempts psca
+                                   WHERE psca.transfer_id = pt.id)
+                     THEN 'recurring_payment' ELSE 'transfer' END AS flow,
+                pt.updated_at AS refused_at
+           FROM payment_transfers pt
+          WHERE pt.status = 'failed'
+            AND (pt.provider_data -> 'executionFailure' ->> 'code') = 'CUSTODY_POLICY_REFUSED'
+            AND pt.updated_at >= ? AND pt.updated_at < ?
+            AND pt.custody_wallet_id IS NOT NULL AND pt.project_id IS NOT NULL
+         UNION ALL
+         SELECT o.organization_id, o.project_id, o.source ->> 'walletId', 'earn', o.updated_at
+           FROM operations o
+          WHERE o.status = 'failed' AND (o.error ->> 'code') = 'CUSTODY_POLICY_REFUSED'
+            AND o.updated_at >= ? AND o.updated_at < ?
+            AND o.source ->> 'walletId' IS NOT NULL
+       ) refusals
+      GROUP BY organization_id, project_id, custody_wallet_id, flow, substr(refused_at, 1, 10)`,
+    [windowStart, windowEnd, windowStart, windowEnd]
+  );
+}
+
+const policyWalletSchema = z.object({
+  wallet_id: z.string(),
+  label: z.string().nullable(),
+  provider: z.enum(CUSTODY_PROVIDERS),
+});
+
+/**
+ * The wallet as a policy alert names it, its provider wallet id (the dashboard's), label and
+ * provider, or null when the organization
+ * has no such wallet. A row that does not parse is logged as an error and raises no alert rather
+ * than throwing: the money cursor has to move past it, or one bad wallet row would stop every
+ * organization's digests and alerts (as `parseAuditMetadata` does for the audit ledger).
+ */
+async function policyWallet(db: DatabaseExecutor, refusal: PolicyRefusalRow) {
+  const wallet = await db.queryOne<Record<string, unknown>>(
+    "SELECT wallet_id, label, provider FROM custody_wallets WHERE id = ? AND organization_id = ?",
+    [refusal.custody_wallet_id, refusal.organization_id]
+  );
+  if (!wallet) {
+    getLogger().warn(
+      {
+        event: "sdp_admin_alert_policy_wallet_missing",
+        organizationId: refusal.organization_id,
+        custodyWalletId: refusal.custody_wallet_id,
+        flow: refusal.flow,
+      },
+      "a custody policy refusal names no wallet of its organization, so it raised no admin alert"
+    );
+    return null;
+  }
+  const parsed = policyWalletSchema.safeParse(wallet);
+  if (parsed.success) return parsed.data;
+  getLogger().error(
+    {
+      event: "sdp_admin_alert_policy_wallet_unreadable",
+      organizationId: refusal.organization_id,
+      custodyWalletId: refusal.custody_wallet_id,
+      flow: refusal.flow,
+      issues: parsed.error.issues,
+    },
+    "a custody policy refusal's wallet row does not parse, so it raised no admin alert"
+  );
+  return null;
+}
+
+/**
+ * Writes one alert per custody policy refusal in the window, unless its wallet, flow and day
+ * already have one.
  *
- * @returns How many digests were written.
+ * @returns How many alerts were new.
+ */
+async function writePolicyAlerts(
+  tx: DatabaseExecutor,
+  windowStart: string,
+  windowEnd: string
+): Promise<number> {
+  let alerts = 0;
+  for (const refusal of await policyRefusals(tx, windowStart, windowEnd)) {
+    const organization = await organizationAlerting(tx, refusal.organization_id);
+    if (!organization || organization.alertEmailsOff) continue;
+    const project = await projectOf(tx, refusal.organization_id, refusal.project_id);
+    if (project?.environment !== ALERTING_PROJECT_ENVIRONMENT) continue;
+    const wallet = await policyWallet(tx, refusal);
+    if (!wallet) continue;
+    const inserted = await insertAlert(
+      tx,
+      {
+        organizationId: refusal.organization_id,
+        projectId: project.id,
+        kind: "custody_policy_refused",
+        sourceKey: `custody_policy:${refusal.custody_wallet_id}:${refusal.flow}:${refusal.day}`,
+        details: {
+          organizationName: organization.name,
+          project,
+          actor: null,
+          subject: wallet.label?.trim() ? wallet.label : null,
+          walletId: wallet.wallet_id,
+          provider: wallet.provider,
+          flow: refusal.flow,
+        },
+        occurredAt: refusal.refused_at,
+      },
+      await organizationAdmins(tx, refusal.organization_id)
+    );
+    if (inserted) alerts += 1;
+  }
+  return alerts;
+}
+
+/**
+ * Writes the money digests and custody policy alerts of every window closed since the cursor, as
+ * one window: after a Worker outage the gap is summarized in one email per project rather than
+ * lost. The window reaches back at most `ADMIN_ALERT_MAX_AGE_MS`, so a deployment that turns email
+ * on long after this migration does not summarize months of history.
+ *
+ * @returns How many digests and policy alerts were written.
  */
 export async function enqueueMoneyAlerts(
   env: Env,
@@ -642,6 +783,7 @@ export async function enqueueMoneyAlerts(
       );
       if (inserted) alerts += 1;
     }
+    alerts += await writePolicyAlerts(tx, windowStart, windowEnd);
     await moveCursor(tx, "money", closedUntil);
     return { alerts };
   });

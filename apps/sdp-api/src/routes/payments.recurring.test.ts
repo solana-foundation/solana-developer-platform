@@ -5787,6 +5787,20 @@ describe("Payments routes — recurring", () => {
       expect((await parseRecurringResponse(paused)).data.recurringPayment.pausedReason).toBe(
         "custody_policy_refused"
       );
+      // The collection's transfer keeps the code, which the custody policy admin alert reads: a
+      // resume clears the pause reason, never the transfer.
+      const transfer = await getDb(env).queryOne<{ code: string | null; wallet: string | null }>(
+        `SELECT pt.provider_data -> 'executionFailure' ->> 'code' AS code,
+                pt.custody_wallet_id AS wallet
+           FROM payment_subscription_collection_attempts psca
+           JOIN payment_transfers pt ON pt.id = psca.transfer_id
+          WHERE psca.metadata ->> 'recurringPaymentId' = ? AND psca.status = 'failed'`,
+        [activated.id]
+      );
+      expect(transfer).toEqual({
+        code: "CUSTODY_POLICY_REFUSED",
+        wallet: activated.sourceCustodyWalletId,
+      });
     });
 
     // SPL Token's custom errors for the pull: a drained source has too little to move
