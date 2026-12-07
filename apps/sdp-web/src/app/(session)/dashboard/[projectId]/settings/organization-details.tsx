@@ -5,6 +5,7 @@ import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
+import { PencilIcon } from "lucide-react";
 import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import useSWR from "swr";
@@ -99,23 +100,25 @@ export function OrganizationDetails({
   switch (edit.mode) {
     case "viewing":
       return (
-        <RecordSection
-          title={title}
-          aside={
-            canRename ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => setEdit({ mode: "editing", draft: name })}
-              >
-                {t("Shared.organizationSettings.rename")}
-              </Button>
-            ) : null
-          }
-        >
+        <RecordSection title={title}>
           <RecordList>
-            <RecordRow label={t("Shared.organizationSettings.name")}>{name}</RecordRow>
+            <RecordRow
+              label={t("Shared.organizationSettings.name")}
+              action={
+                canRename ? (
+                  <button
+                    type="button"
+                    aria-label={t("Shared.organizationSettings.rename")}
+                    onClick={() => setEdit({ mode: "editing", draft: name })}
+                    className="-my-0.5 inline-grid size-6 shrink-0 place-items-center rounded-sm text-tertiary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-[var(--button-focus-ring)]"
+                  >
+                    <PencilIcon aria-hidden="true" className="size-3.5" />
+                  </button>
+                ) : null
+              }
+            >
+              {name}
+            </RecordRow>
             <RecordRow
               label={t("Shared.SharedComponents.organizationId")}
               copy={clerkOrganizationId}
