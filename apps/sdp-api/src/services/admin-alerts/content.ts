@@ -46,6 +46,22 @@ export const CUSTODY_POLICY_FLOWS = ["transfer", "recurring_payment", "earn"] as
 export type CustodyPolicyFlow = (typeof CUSTODY_POLICY_FLOWS)[number];
 
 /**
+ * The kinds every revision that can still serve renders: those of the first release. A delivery of
+ * any other kind is written `queued` rather than `pending`, and only a revision that claims
+ * `queued` renders every kind, so a revision before it (still serving during a rollout, or after a
+ * rollback) never claims one. Add a kind here only once no revision without it can serve.
+ */
+export const KINDS_EVERY_REVISION_RENDERS: ReadonlySet<AdminAlertKind> = new Set([
+  ...CONFIG_ALERT_KINDS,
+  "money_movement",
+]);
+
+/** The status a new delivery of this kind starts in; see `KINDS_EVERY_REVISION_RENDERS`. */
+export function initialDeliveryStatus(kind: AdminAlertKind): "pending" | "queued" {
+  return KINDS_EVERY_REVISION_RENDERS.has(kind) ? "pending" : "queued";
+}
+
+/**
  * Alerts an organization's admins get even with alert emails turned off: turning them off, so it
  * never happens unnoticed, and mainnet turning on or off, which answers the organization's own
  * request (the request page promises the email).

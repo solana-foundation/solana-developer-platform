@@ -79,7 +79,7 @@ async function claimNext(db: DatabaseExecutor, now: Date, claimId: string) {
     `WITH due AS (
        SELECT alert_id, user_id
          FROM admin_alert_deliveries
-        WHERE status = 'pending' AND (claimed_until IS NULL OR claimed_until < ?)
+        WHERE status IN ('pending', 'queued') AND (claimed_until IS NULL OR claimed_until < ?)
         ORDER BY created_at
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -134,7 +134,7 @@ async function settle(
   const changed = await db.execute(
     `UPDATE admin_alert_deliveries
         SET ${update.set}, claim_id = NULL, updated_at = ?
-      WHERE alert_id = ? AND user_id = ? AND claim_id = ? AND status = 'pending'`,
+      WHERE alert_id = ? AND user_id = ? AND claim_id = ? AND status IN ('pending', 'queued')`,
     [...update.values, new Date().toISOString(), delivery.alert_id, delivery.user_id, claimId]
   );
   return changed > 0;
@@ -162,7 +162,7 @@ async function deliverOne(
     // the delivery without counting the claim, so a revision that can still sends it; the age
     // limit abandons it if none does within a day.
     await settle(db, delivery, claimId, {
-      set: "status = 'pending', claimed_until = ?, attempts = attempts - 1",
+      set: "claimed_until = ?, attempts = attempts - 1",
       values: [new Date(context.clock().getTime() + UNKNOWN_KIND_HOLD_MS).toISOString()],
     });
     getLogger().warn(
@@ -202,7 +202,7 @@ async function deliverOne(
   } catch (error) {
     const retryInMs = Math.min(RETRY_BASE_MS * 2 ** (delivery.attempts - 1), RETRY_MAX_MS);
     await settle(db, delivery, claimId, {
-      set: "status = 'pending', claimed_until = ?, last_error = ?",
+      set: "claimed_until = ?, last_error = ?",
       values: [
         new Date(context.clock().getTime() + retryInMs).toISOString(),
         (error instanceof Error ? error.message : String(error)).slice(0, 500),
@@ -260,7 +260,7 @@ export async function deliverAdminAlerts(
   const abandoned = await db.execute(
     `UPDATE admin_alert_deliveries
         SET status = 'abandoned', claim_id = NULL, claimed_until = NULL, updated_at = ?
-      WHERE status = 'pending'
+      WHERE status IN ('pending', 'queued')
         AND (claimed_until IS NULL OR claimed_until < ?)
         AND (attempts >= ? OR created_at < ?)`,
     [

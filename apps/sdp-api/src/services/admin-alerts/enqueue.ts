@@ -9,7 +9,8 @@
  *   recurring collections write no audit entry, and a digest keeps a busy project to one email
  *   per window. A movement row is dated by its transaction's start, so a window closes
  *   `MONEY_WINDOW_GRACE_MS` after it ends, for transactions still open at its end.
- * - Custody policy refusals in the same window, from the rows that record them: a transfer failed
+ * - Custody policy refusals in the same windows, after a cursor of their own (so windows a
+ *   revision before them closed are still read), from the rows that record them: a transfer failed
  *   with `CUSTODY_POLICY_REFUSED` (a direct payment, or a recurring collection that paused its
  *   schedule), or an operation failed with it. One alert per wallet, flow and UTC day, so a
  *   flow that keeps failing emails once.
@@ -34,6 +35,7 @@ import {
   alertProjectSchema,
   type ConfigAlertKind,
   type CustodyPolicyFlow,
+  initialDeliveryStatus,
   type MoneyMovementCounts,
 } from "./content";
 
@@ -383,15 +385,24 @@ async function insertAlert(
   if (!inserted) return false;
   for (const recipient of recipients) {
     await db.execute(
-      `INSERT INTO admin_alert_deliveries (alert_id, organization_id, user_id, email, audience)
-       VALUES (?, ?, ?, ?, ?)`,
-      [inserted.id, alert.organizationId, recipient.user_id, recipient.email, recipient.audience]
+      `INSERT INTO admin_alert_deliveries (alert_id, organization_id, user_id, email, audience, status)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        inserted.id,
+        alert.organizationId,
+        recipient.user_id,
+        recipient.email,
+        recipient.audience,
+        initialDeliveryStatus(alert.kind),
+      ]
     );
   }
   return true;
 }
 
-async function lockCursor(db: DatabaseExecutor, source: "audit_ledger" | "money"): Promise<number> {
+type AlertCursor = "audit_ledger" | "money" | "custody_policy";
+
+async function lockCursor(db: DatabaseExecutor, source: AlertCursor): Promise<number> {
   const cursor = await db.queryOne<{ position: string | number }>(
     "SELECT position FROM admin_alert_cursors WHERE source = ? FOR UPDATE",
     [source]
@@ -400,11 +411,7 @@ async function lockCursor(db: DatabaseExecutor, source: "audit_ledger" | "money"
   return Number(cursor.position);
 }
 
-async function moveCursor(
-  db: DatabaseExecutor,
-  source: "audit_ledger" | "money",
-  position: number
-) {
+async function moveCursor(db: DatabaseExecutor, source: AlertCursor, position: number) {
   await db.execute(
     "UPDATE admin_alert_cursors SET position = ?, updated_at = sdp_iso_now() WHERE source = ?",
     [position, source]
@@ -636,7 +643,7 @@ const policyWalletSchema = z.object({
  * The wallet as a policy alert names it, its provider wallet id (the dashboard's), label and
  * provider, or null when the organization
  * has no such wallet. A row that does not parse is logged as an error and raises no alert rather
- * than throwing: the money cursor has to move past it, or one bad wallet row would stop every
+ * than throwing: the policy cursor has to move past it, or one bad wallet row would stop every
  * organization's digests and alerts (as `parseAuditMetadata` does for the audit ledger).
  */
 async function policyWallet(db: DatabaseExecutor, refusal: PolicyRefusalRow) {
@@ -716,10 +723,31 @@ async function writePolicyAlerts(
 }
 
 /**
- * Writes the money digests and custody policy alerts of every window closed since the cursor, as
- * one window: after a Worker outage the gap is summarized in one email per project rather than
- * lost. The window reaches back at most `ADMIN_ALERT_MAX_AGE_MS`, so a deployment that turns email
- * on long after this migration does not summarize months of history.
+ * Writes the custody policy alerts of the windows closed since their own cursor. Not the money
+ * cursor: a revision before these alerts moves that one without reading refusals, so refusals in
+ * the windows it closed (during a rollout, or after a rollback) are read here once a revision that
+ * knows them runs. The same age limit bounds how far back that reaches.
+ *
+ * @returns How many policy alerts were written.
+ */
+async function enqueuePolicyAlerts(tx: DatabaseExecutor, closedUntil: number): Promise<number> {
+  const cursor = await lockCursor(tx, "custody_policy");
+  if (closedUntil <= cursor) return 0;
+  const alerts = await writePolicyAlerts(
+    tx,
+    new Date(Math.max(cursor, closedUntil - ADMIN_ALERT_MAX_AGE_MS)).toISOString(),
+    new Date(closedUntil).toISOString()
+  );
+  await moveCursor(tx, "custody_policy", closedUntil);
+  return alerts;
+}
+
+/**
+ * Writes the money digests of every window closed since the cursor, as one window: after a Worker
+ * outage the gap is summarized in one email per project rather than lost. The window reaches back
+ * at most `ADMIN_ALERT_MAX_AGE_MS`, so a deployment that turns email on long after this migration
+ * does not summarize months of history. Custody policy alerts are written in the same transaction,
+ * after their own cursor (`enqueuePolicyAlerts`).
  *
  * @returns How many digests and policy alerts were written.
  */
@@ -731,7 +759,8 @@ export async function enqueueMoneyAlerts(
     const cursor = await lockCursor(tx, "money");
     const closedUntil =
       Math.floor((now.getTime() - MONEY_WINDOW_GRACE_MS) / MONEY_WINDOW_MS) * MONEY_WINDOW_MS;
-    if (closedUntil <= cursor) return { alerts: 0 };
+    const policyAlerts = await enqueuePolicyAlerts(tx, closedUntil);
+    if (closedUntil <= cursor) return { alerts: policyAlerts };
     const windowStart = new Date(
       Math.max(cursor, closedUntil - ADMIN_ALERT_MAX_AGE_MS)
     ).toISOString();
@@ -755,7 +784,7 @@ export async function enqueueMoneyAlerts(
       byProject.set(row.project_id, entry);
     }
 
-    let alerts = 0;
+    let alerts = policyAlerts;
     for (const [projectId, { organizationId, counts }] of byProject) {
       const organization = await organizationAlerting(tx, organizationId);
       if (!organization || organization.alertEmailsOff) continue;
@@ -783,7 +812,6 @@ export async function enqueueMoneyAlerts(
       );
       if (inserted) alerts += 1;
     }
-    alerts += await writePolicyAlerts(tx, windowStart, windowEnd);
     await moveCursor(tx, "money", closedUntil);
     return { alerts };
   });

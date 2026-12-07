@@ -108,14 +108,15 @@ async function seedOrganization(): Promise<void> {
   adminToken = await signSeededClerkMember(env, db, TEST_USER.id, ORGANIZATION_ID);
 }
 
-/** Puts both cursors where this test's history starts. */
+/** Puts every cursor where this test's history starts; the policy cursor starts with money's. */
 async function resetCursors(moneyFrom: number): Promise<void> {
   await asWorker(async () => {
     const db = getDb(env);
     await db.execute("UPDATE admin_alert_cursors SET position = 0 WHERE source = 'audit_ledger'");
-    await db.execute("UPDATE admin_alert_cursors SET position = ? WHERE source = 'money'", [
-      moneyFrom,
-    ]);
+    await db.execute(
+      "UPDATE admin_alert_cursors SET position = ? WHERE source IN ('money', 'custody_policy')",
+      [moneyFrom]
+    );
   });
 }
 
@@ -1028,6 +1029,43 @@ describe("admin alert emails (HOO-2299)", () => {
         )
       );
     }
+
+    it("queues its deliveries, which a revision before this kind never claims", async () => {
+      await seedPolicyWallet();
+      await refuseTransfer("ptx_refused", inWindow);
+      await asWorker(() => enqueueMoneyAlerts(env, afterWindow));
+      const statuses = await asWorker(() =>
+        getDb(env).queryMany<{ status: string }>(
+          `SELECT d.status FROM admin_alert_deliveries d
+             JOIN admin_alerts a ON a.id = d.alert_id
+            WHERE a.kind = 'custody_policy_refused'`
+        )
+      );
+      expect(statuses.map((row) => row.status)).toEqual(["queued", "queued"]);
+      // The claim of the release before this kind, which reads only `pending`.
+      const claimable = await asWorker(() =>
+        getDb(env).queryMany<{ alert_id: string }>(
+          "SELECT alert_id FROM admin_alert_deliveries WHERE status = 'pending'"
+        )
+      );
+      expect(claimable).toEqual([]);
+      expect(await asWorker(() => deliverAdminAlerts(env, () => afterWindow))).toMatchObject({
+        sent: 2,
+      });
+    });
+
+    it("reads refusals in windows a revision before this kind closed", async () => {
+      await seedPolicyWallet();
+      await refuseTransfer("ptx_refused", inWindow);
+      // That revision moved the money cursor past the window without reading refusals.
+      await asWorker(() =>
+        getDb(env).execute("UPDATE admin_alert_cursors SET position = ? WHERE source = 'money'", [
+          windowStart + MONEY_WINDOW_MS,
+        ])
+      );
+      expect(await runWorker(afterWindow)).toMatchObject({ sent: 2 });
+      expect(sentEmails()[0]?.subject).toBe("Fireblocks policy blocked a payment in Acme Pay");
+    });
 
     it("names the wallet, the flow and the Transfer rule for a refused direct payment", async () => {
       await seedPolicyWallet();

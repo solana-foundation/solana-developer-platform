@@ -99,7 +99,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
       const deliveries = await tx.execute(
         `UPDATE admin_alert_deliveries SET
            email = encode(sha256(convert_to(user_id, 'UTF8')), 'hex') || '@deleted.invalid',
-           status = CASE WHEN status = 'pending' THEN 'suppressed' ELSE status END,
+           status = CASE WHEN status IN ('pending', 'queued') THEN 'suppressed' ELSE status END,
            claim_id = NULL, claimed_until = NULL, last_error = NULL, updated_at = sdp_iso_now()
          WHERE (alert_id, user_id) IN (
            SELECT alert_id, user_id FROM admin_alert_deliveries
