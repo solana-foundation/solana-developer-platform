@@ -3,8 +3,7 @@ import { env } from "@/test/helpers/env";
 
 const state = vi.hoisted(() => ({
   submitted: [] as Record<string, unknown>[],
-  statuses: [] as unknown[],
-  height: 100n,
+  outcomes: {} as Record<string, "succeeded" | "failed" | "pending" | "expired">,
   finished: [] as Record<string, unknown>[],
   rebroadcast: [] as string[],
   reconciled: [] as string[],
@@ -24,10 +23,11 @@ vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
     }),
   }),
 }));
-vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
-  getSignatureStatuses: async () => state.statuses,
-  getChainHeight: async () => ({ blockHeight: state.height, absoluteSlot: 0n }),
+// The shared absence proof has its own tests; this reads its verdict per send.
+vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/payments/recurring-payments/shared")>()),
+  readSavedSend: async (_rpc: unknown, send: { signature: string }) =>
+    state.outcomes[send.signature],
 }));
 vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
   createPostgresPaymentSubscriptionsRepository: () => ({
@@ -63,26 +63,25 @@ function submitted(id: string, lastValidBlockHeight: string) {
 describe("reconcileSubscriptions", () => {
   beforeEach(() => {
     state.submitted = [];
-    state.statuses = [];
-    state.height = 100n;
+    state.outcomes = {};
     state.finished = [];
     state.rebroadcast = [];
     state.reconciled = [];
   });
 
-  it("records confirmed and failed sends, fails expired ones, and rebroadcasts the rest", async () => {
+  it("records landed sends, fails only proven-failed or proven-expired ones, and rebroadcasts the rest", async () => {
     state.submitted = [
       submitted("confirmed", "150"),
       submitted("failed", "150"),
       submitted("expired", "90"),
       submitted("landing", "150"),
     ];
-    state.statuses = [
-      { confirmationStatus: "confirmed", err: null },
-      { confirmationStatus: "confirmed", err: { InstructionError: [0, { Custom: 508 }] } },
-      null,
-      null,
-    ];
+    state.outcomes = {
+      sig_confirmed: "succeeded",
+      sig_failed: "failed",
+      sig_expired: "expired",
+      sig_landing: "pending",
+    };
     const result = await reconcileSubscriptions(env);
     expect(state.finished.map((row) => [row.id, row.status])).toEqual([
       ["confirmed", "confirmed"],
