@@ -443,7 +443,6 @@ describe("Earn queued withdrawal repository", () => {
       "custody_wallets",
       "custody_connections",
       "provider_credentials",
-      "custody_configs",
       "projects",
       "organizations",
       "users",

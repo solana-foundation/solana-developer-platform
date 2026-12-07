@@ -14,9 +14,13 @@ import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Modal } from "@sdp/ui/modal";
 import { Loader2Icon } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
-import { EarnCoreOperations } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
+import {
+  EarnCoreOperations,
+  useEarnOperationStatusChanges,
+  useRecoverableWithdrawal,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
@@ -26,6 +30,7 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-core-data";
+import type { EarnTabId } from "@/lib/earn-routes";
 import {
   estimatedTreasuryApy,
   isOpenVaultPosition,
@@ -38,6 +43,9 @@ import { TreasuryWorkspaceContent } from "./treasury-workspace-content";
 import { useTreasuryBalances } from "./use-treasury-balances";
 
 const EMPTY_TREASURY_ACTIVITIES = [] as const;
+
+/** The Earn tabs this workspace draws: everything funded from the project's custody wallets. */
+export type TreasuryView = Extract<EarnTabId, "strategies" | "movements">;
 
 export function EarnTransactionModalLoading() {
   const t = useTranslations();
@@ -162,9 +170,9 @@ function mergeStrategyCatalogues(
 }
 
 /**
- * The strategy list the treasury page renders. Production shows its own
+ * The strategy list Earn's Strategies tab renders. Production shows its own
  * (mainnet) shelf. Sandbox shows the mainnet shelf as a preview above its own
- * devnet shelf, both exactly as the API curates them. This page is the only
+ * devnet shelf, both exactly as the API curates them. This tab is the only
  * place one project sees two clusters' shelves. Each Sandbox shelf drops its
  * rows behind its own failed read, so a stale list never outlives the error
  * that should have replaced it, and neither shelf's failure or slow load takes
@@ -255,10 +263,23 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
   };
 }
 
-export function TreasurySolutionsWorkspace({
+/**
+ * Earn's custody-wallet tabs over one set of reads. Switching between Strategies and Movements
+ * keeps this workspace mounted, so its reads, an open dialog and the completion watch carry
+ * across the switch; only the blocks drawn change.
+ *
+ * @param props - The workspace props.
+ * @param props.providerAccess - Which providers this deployment can deposit into, or null when
+ *   it could not be read.
+ * @param props.view - The tab to draw.
+ * @returns The tab's blocks and any open deposit or withdrawal dialog.
+ */
+export function TreasuryWorkspace({
   providerAccess,
+  view,
 }: {
   providerAccess: EarnProviderAccess | null;
+  view: TreasuryView;
 }) {
   const { sdpEnvironment } = useDashboardWorkspace();
   const {
@@ -347,6 +368,8 @@ export function TreasurySolutionsWorkspace({
     },
     [mutateCore, refreshOperation, refreshTreasuryBalances]
   );
+  // Strategies refreshes holdings when work finishes too, not only Movements, which lists it.
+  useEarnOperationStatusChanges(onCoreUpdated);
 
   // A queued exit can escrow every share, which drops its position from the holdings table
   // while the provider request is open, including after it expires unfilled. Its activity row
@@ -364,17 +387,19 @@ export function TreasurySolutionsWorkspace({
         : undefined,
     [canWrite, openWithdrawalRecovery, positions]
   );
+  // Strategies no longer lists an escrowed position, so it links to the Movements row that
+  // offers its recovery.
+  const recoverableWithdrawal = useRecoverableWithdrawal(withdrawalRecovery);
 
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
   // Every share mint the page knows about, from positions AND the catalogue:
   // a wallet can hold receipt tokens for a strategy it has no recorded
-  // position in (deposited outside SDP), and those tiles are still not cash.
+  // position in (deposited outside SDP), and those are still vault shares.
   // A USD-stable mint can never be a share mint; a corrupt catalogue row
-  // claiming one must not hide real cash tiles the summary still counts.
+  // claiming one must not make held cash read as unrecorded shares.
   //
-  // The known set stays best-effort in every state, because hiding a receipt
-  // tile only needs the mint to be known. `complete` is the stricter claim,
-  // and it needs three things:
+  // The known set is best-effort. `complete` is the stricter claim a certified
+  // deployed total needs, and it needs three things:
   //   - the catalogue landed at all (it is the only witness for a holding with
   //     no position row),
   //   - the read is not stale behind a failed revalidation, which would be
@@ -414,42 +439,56 @@ export function TreasurySolutionsWorkspace({
     refreshStrategies();
     if (catalogueCluster !== undefined) refreshCatalogue();
   };
+  let panel: ReactNode;
+  switch (view) {
+    case "strategies":
+      panel = (
+        <TreasuryWorkspaceContent
+          allocation={allocation}
+          catalogueFailed={Boolean(catalogueError)}
+          catalogueLoading={catalogueLoading && catalogueStrategies === undefined}
+          catalogueStrategies={catalogueStrategies}
+          devnetCatalogueFailed={Boolean(devnetCatalogueError)}
+          devnetCatalogueLoading={devnetCatalogueLoading}
+          environment={sdpEnvironment}
+          mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
+          mainnetCatalogueLoading={mainnetCatalogueLoading}
+          onDeposit={setDepositStrategy}
+          onRefresh={refreshTreasury}
+          onWithdrawPosition={openVaultExit}
+          portfolioApy={portfolioApy}
+          positions={positions}
+          positionsFailed={Boolean(positionsError)}
+          positionsLoading={positionsLoading}
+          balanceOf={balanceOf}
+          providerAccess={providerAccess}
+          recoverableWithdrawalId={recoverableWithdrawal?.id}
+          summaryLoading={summaryLoading}
+          balancesRefreshing={balancesRefreshing}
+          vaultDeposits={[]}
+          vaultWithdrawals={[]}
+          wallets={activeWallets}
+        />
+      );
+      break;
+    case "movements":
+      panel = (
+        <EarnCoreOperations
+          onUpdated={onCoreUpdated}
+          strategies={catalogueStrategies}
+          positions={positions}
+          withdrawalRecovery={withdrawalRecovery}
+        />
+      );
+      break;
+    default: {
+      const exhaustive: never = view;
+      throw new Error(`Unhandled Earn holdings view: ${JSON.stringify(exhaustive)}`);
+    }
+  }
   return (
     <DashboardWorkspaceOverviewPanel>
-      <TreasuryWorkspaceContent
-        activeWallets={activeWallets}
-        allocation={allocation}
-        catalogueFailed={Boolean(catalogueError)}
-        catalogueLoading={catalogueLoading && catalogueStrategies === undefined}
-        catalogueStrategies={catalogueStrategies}
-        devnetCatalogueFailed={Boolean(devnetCatalogueError)}
-        devnetCatalogueLoading={devnetCatalogueLoading}
-        environment={sdpEnvironment}
-        mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
-        mainnetCatalogueLoading={mainnetCatalogueLoading}
-        onDeposit={setDepositStrategy}
-        onRefresh={refreshTreasury}
-        onWithdrawPosition={openVaultExit}
-        portfolioApy={portfolioApy}
-        positions={positions}
-        positionsFailed={Boolean(positionsError)}
-        positionsLoading={positionsLoading}
-        balanceOf={balanceOf}
-        providerAccess={providerAccess}
-        summaryLoading={summaryLoading}
-        balancesRefreshing={balancesRefreshing}
-        vaultDeposits={[]}
-        vaultWithdrawals={[]}
-        walletsFailed={Boolean(walletsError)}
-        walletsLoading={walletsLoading}
-      />
-
-      <EarnCoreOperations
-        onUpdated={onCoreUpdated}
-        strategies={catalogueStrategies}
-        positions={positions}
-        withdrawalRecovery={withdrawalRecovery}
-      />
+      {panel}
 
       {depositStrategy ? (
         <EarnCoreActionModal

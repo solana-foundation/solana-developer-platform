@@ -410,7 +410,7 @@ describe("exact Custody Connection installation routes", () => {
     });
     expect(
       await getDb(env).queryMany(
-        `SELECT id, wallet_id, public_key, label, custody_config_id, custody_connection_id, status
+        `SELECT id, wallet_id, public_key, label, custody_connection_id, status
          FROM custody_wallets
          ORDER BY custody_connection_id NULLS FIRST, id`
       )
@@ -420,7 +420,6 @@ describe("exact Custody Connection installation routes", () => {
         wallet_id: "managed-wallet",
         public_key: "managed-wallet-address",
         label: null,
-        custody_config_id: null,
         custody_connection_id: null,
         status: "active",
       },
@@ -429,7 +428,6 @@ describe("exact Custody Connection installation routes", () => {
         wallet_id: `privy_${PRIVY_WALLET_ID}`,
         public_key: PRIVY_WALLET_ADDRESS,
         label: WALLET_LABEL,
-        custody_config_id: null,
         custody_connection_id: CONNECTION_ID,
         status: "active",
       },

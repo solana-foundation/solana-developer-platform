@@ -24,6 +24,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 describe("workspace preparation", () => {
   it("shows a skeleton, then stops polling and offers an explicit retry", async () => {
@@ -45,6 +46,22 @@ describe("workspace preparation", () => {
     fireEvent.click(view.getByRole("button", { name: "Try again" }));
     expect(fetchMock).toHaveBeenCalledTimes(count + 1);
     expect(view.getByRole("status").textContent).toContain("Preparing your SDP workspace");
+  });
+  it("paints the tab its return path opens, not this page's URL", () => {
+    fetchMock.mockReturnValue(new Promise(() => {}));
+    const returnTo = `/dashboard/${SANDBOX_PROJECT.id}/markets/earn?tab=movements`;
+    window.history.replaceState(
+      null,
+      "",
+      `/workspace-loading?return_to=${encodeURIComponent(returnTo)}`
+    );
+    const view = render(
+      <I18nProvider locale="en" messages={getMessages("en")}>
+        <WorkspaceLoadingRefresh returnTo={returnTo} />
+      </I18nProvider>
+    );
+    expect(view.container.querySelector('[data-loading-layout="earn-movements"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-loading-layout="earn-strategies"]')).toBeNull();
   });
   it("navigates without a document reload when the workspace is ready", async () => {
     fetchMock.mockResolvedValue({

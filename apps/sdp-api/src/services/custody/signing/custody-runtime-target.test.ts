@@ -745,7 +745,6 @@ describe("CustodyRuntimeTargets", () => {
     );
     expect(await getCustodyWalletRow(wallet.id)).toMatchObject({
       custody_connection_id: connection.id,
-      custody_config_id: null,
       wallet_id: "privy_runtime_targets_created",
       status: "active",
     });

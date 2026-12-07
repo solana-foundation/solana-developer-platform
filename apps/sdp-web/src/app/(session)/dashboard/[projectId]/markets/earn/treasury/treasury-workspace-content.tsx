@@ -19,13 +19,12 @@ import { TableCell } from "@sdp/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, RefreshCwIcon } from "lucide-react";
-import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
-import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets";
 import {
   compareUnsignedDecimals,
   isPositiveDecimal,
   sortByOptionalDecimal,
+  sumDecimalStrings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
   type EarnProviderAccess,
@@ -38,22 +37,22 @@ import {
   earnProviderLabel,
   formatCompactUsd,
   formatProviderAmount,
+  formatProviderApy,
   formatTokenValue,
   formatUsd,
   positionDisplayName,
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import {
-  earnMintAsset,
-  earnStrategyAsset,
-  earnStrategyReferenceKey,
-  formatProviderApy,
-  sumDecimalStrings,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-market-presentation";
+import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import {
+  earnMintAsset,
+  earnStrategyAsset,
+  earnStrategyReferenceKey,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -70,40 +69,28 @@ import { StrategyDetailsRow } from "@/app/(session)/dashboard/[projectId]/market
 import {
   EarnSummarySkeleton,
   EarnTableSkeleton,
-  TreasuryWalletTilesSkeleton,
 } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
-import {
-  formatCustodyProviderName,
-  isKnownCustodyProvider,
-} from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import { formatWalletPurposeLabel } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
-import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
-import { useCanWrite, useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
+import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import {
-  isOpenVaultPosition,
-  type TreasuryAllocation,
-  type WalletDeploymentDisplay,
-} from "./treasury-allocation";
+import { isOpenVaultPosition, type TreasuryAllocation } from "./treasury-allocation";
 import {
   TREASURY_POSITION_COLUMNS,
   TREASURY_POSITIONS_BODY,
   TREASURY_STRATEGIES_BODY,
   TREASURY_STRATEGY_COLUMNS,
-  TREASURY_WALLET_GRID,
-  TREASURY_WALLETS_BODY,
 } from "./treasury-layout";
-import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./treasury-solutions-workspace";
 import { vaultActivities } from "./treasury-vault-balance";
+import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./treasury-workspace";
 import type { TreasuryPositionBalance } from "./use-treasury-balances";
 
 type TrackedVaultActivity = ReturnType<
@@ -403,211 +390,6 @@ function TreasurySummary({
   );
 }
 
-/** What a wallet has deployed: its open positions' value, zero when it holds none. */
-function WalletDeployedFigure({
-  deployment,
-  refreshing,
-}: {
-  deployment: WalletDeploymentDisplay;
-  refreshing: boolean;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  if (refreshing) return <BalanceRefreshing className="h-3.5 w-14" />;
-  switch (deployment.kind) {
-    case "value":
-      return formatUsd(deployment.value, locale);
-    case "none":
-      return formatUsd("0", locale);
-    case "unavailable":
-      return (
-        <span className="truncate text-tertiary">
-          {t("DashboardMarkets.treasury.positionValueUnavailable")}
-        </span>
-      );
-    default: {
-      const unhandled: never = deployment;
-      return unhandled;
-    }
-  }
-}
-
-/** A tile's figure: a 13px caption over its 14px value. */
-function TreasuryTileFigure({ children, label }: { children: ReactNode; label: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="flex h-4 items-center gap-1.5 text-meta text-tertiary">{label}</dt>
-      <dd className="flex h-5 items-center text-body text-primary tabular-nums">{children}</dd>
-    </div>
-  );
-}
-
-/**
- * One custody wallet as the Wallets page tiles it: its provider mark, name and kind, and what it
- * holds for Earn: the cash still in it and what it has deployed. The whole tile opens the
- * wallet.
- */
-function TreasuryWalletTile({
-  allocation,
-  refreshing,
-  wallet,
-}: {
-  allocation: TreasuryAllocation;
-  refreshing: boolean;
-  wallet: EarnFundingWallet;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const href = useProjectHref();
-  const provider =
-    wallet.provider && isKnownCustodyProvider(wallet.provider) ? wallet.provider : null;
-  const name = wallet.label?.trim() || t("DashboardMarkets.treasury.unnamedWallet");
-  const kind = [
-    formatWalletPurposeLabel(wallet.purpose, t),
-    provider
-      ? formatCustodyProviderName(provider)
-      : (wallet.provider ?? t("DashboardMarkets.treasury.walletProviderUnknown")),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  // Straight from the same result the summary rendered, so the two cannot disagree about
-  // this wallet.
-  const deployment = allocation.deploymentByWalletId.get(wallet.id) ?? {
-    kind: "none" as const,
-  };
-  return (
-    <article
-      className="relative flex min-w-0 flex-col rounded-card bg-surface-tile"
-      data-treasury-wallet={wallet.id}
-    >
-      <Link
-        className="absolute inset-0 rounded-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        href={href(`${DASHBOARD_SIDE_NAV_HREFS.wallets}/${encodeURIComponent(wallet.walletId)}`)}
-      >
-        <span className="sr-only">{t("DashboardCustody.openWalletNamed", { wallet: name })}</span>
-      </Link>
-      <div className="flex items-center gap-3 px-4 pt-4">
-        {provider ? (
-          <WalletProviderMark provider={provider} size="row" />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border-subtle text-body font-medium text-tertiary"
-          >
-            {name.slice(0, 1).toUpperCase()}
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-nav font-medium text-primary">{name}</p>
-          <p className="truncate text-body text-secondary" title={wallet.publicKey}>
-            {kind || shortenMarketAddress(wallet.publicKey)}
-          </p>
-        </div>
-      </div>
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 border-t border-border-subtle px-4 pt-3 pb-3">
-        <TreasuryTileFigure
-          label={
-            <>
-              {t("DashboardMarkets.treasury.summaryCash")}
-              {/* Above the tile's link, so its hint can be hovered. */}
-              <span className="relative z-10 inline-flex">
-                <InfoHint text={t("DashboardMarkets.treasury.summaryCashCaption")} />
-              </span>
-            </>
-          }
-        >
-          {refreshing ? (
-            <BalanceRefreshing className="h-3.5 w-14" />
-          ) : (
-            formatUsd(allocation.cashByWalletId.get(wallet.id), locale)
-          )}
-        </TreasuryTileFigure>
-        <TreasuryTileFigure label={t("DashboardMarkets.treasury.walletDeployed")}>
-          <WalletDeployedFigure deployment={deployment} refreshing={refreshing} />
-        </TreasuryTileFigure>
-      </dl>
-    </article>
-  );
-}
-
-function TreasuryWallets({
-  allocation,
-  failed,
-  isLoading,
-  refreshing,
-  wallets,
-}: {
-  allocation: TreasuryAllocation;
-  failed: boolean;
-  isLoading: boolean;
-  refreshing: boolean;
-  wallets: readonly EarnFundingWallet[];
-}) {
-  const t = useTranslations();
-  const href = useProjectHref();
-  const workspace = useOptionalDashboardWorkspace();
-  const custodyEnabled = workspace?.flags.custody ?? true;
-  const canManageCustody = workspace?.dashboardAccess.capabilities.canManageCustody ?? true;
-  if (!custodyEnabled) return null;
-
-  let body: ReactNode;
-  if (isLoading) {
-    body = <TreasuryWalletTilesSkeleton />;
-  } else if (failed) {
-    body = (
-      <p className="text-body text-secondary">{t("DashboardMarkets.treasury.walletsError")}</p>
-    );
-  } else if (wallets.length === 0) {
-    body = (
-      <ListEmptyState
-        action={
-          canManageCustody ? (
-            <Button asChild variant="outline">
-              <Link href={href(`${DASHBOARD_SIDE_NAV_HREFS.wallets}/setup`)}>
-                {t("DashboardCustody.createWallet")}
-              </Link>
-            </Button>
-          ) : undefined
-        }
-        description={t("DashboardMarkets.treasury.walletsEmptyDescription")}
-        message={t("DashboardMarkets.treasury.walletsEmptyTitle")}
-      />
-    );
-  } else {
-    body = (
-      <div className={TREASURY_WALLET_GRID}>
-        {wallets.map((wallet) => (
-          <TreasuryWalletTile
-            allocation={allocation}
-            key={wallet.id}
-            refreshing={refreshing}
-            wallet={wallet}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  // A failed or empty read sits in the middle of the tile row it replaces.
-  const centered = !isLoading && (failed || wallets.length === 0);
-  return (
-    <RecordBlock
-      aside={
-        wallets.length > 0 ? (
-          <Button asChild size="sm" variant="outline">
-            <Link href={href(DASHBOARD_SIDE_NAV_HREFS.wallets)}>
-              {t("DashboardMarkets.treasury.viewAll")}
-            </Link>
-          </Button>
-        ) : undefined
-      }
-      title={t("DashboardMarkets.treasury.connectedWallets")}
-    >
-      <div className={cn(TREASURY_WALLETS_BODY, centered && "justify-center")}>{body}</div>
-    </RecordBlock>
-  );
-}
-
 const POSITION_STATUS_TONE = {
   active: "positive",
   pending: "progress",
@@ -807,6 +589,7 @@ function TreasuryPositions({
   isLoading,
   onWithdraw,
   positions,
+  recoverableWithdrawalId,
   unrecordedShareMints,
   wallets,
   withdrawals,
@@ -817,12 +600,15 @@ function TreasuryPositions({
   isLoading: boolean;
   onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
   positions: readonly EarnVaultPosition[] | undefined;
+  /** A withdrawal whose provider request holds a position's shares, so the list drops it. */
+  recoverableWithdrawalId?: string;
   unrecordedShareMints: ReadonlySet<string> | undefined;
   wallets: readonly EarnFundingWallet[];
   withdrawals: readonly TrackedVaultWithdrawal[];
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const href = useProjectHref();
   // Newest first until the reader sorts: a balance that changes under an action must not move
   // its row.
   const [balanceSort, setBalanceSort] = useState<NumericSortState>("none");
@@ -957,7 +743,23 @@ function TreasuryPositions({
   }
 
   return (
-    <RecordBlock title={t("DashboardMarkets.treasury.vaultPositionsTitle")}>
+    <RecordBlock
+      // The escrowed position is off this list; its Movements row holds the way back.
+      aside={
+        recoverableWithdrawalId === undefined ? undefined : (
+          <Button asChild size="sm" variant="outline">
+            <DashboardTabLink
+              href={href(
+                earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: recoverableWithdrawalId })
+              )}
+            >
+              {t("DashboardEarn.core.recoveryOptions")}
+            </DashboardTabLink>
+          </Button>
+        )
+      }
+      title={t("DashboardMarkets.treasury.vaultPositionsTitle")}
+    >
       <div className={cn(TREASURY_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
     </RecordBlock>
   );
@@ -1382,7 +1184,6 @@ function TreasuryStrategies({
 }
 
 interface TreasuryWorkspaceContentProps {
-  activeWallets: readonly EarnFundingWallet[];
   allocation: TreasuryAllocation;
   catalogueFailed: boolean;
   catalogueLoading: boolean;
@@ -1404,20 +1205,21 @@ interface TreasuryWorkspaceContentProps {
   positionsLoading: boolean;
   balanceOf: (position: EarnVaultPosition) => TreasuryPositionBalance;
   providerAccess: EarnProviderAccess | null;
+  /** A withdrawal waiting on its provider request for a position this tab no longer lists. */
+  recoverableWithdrawalId?: string;
   summaryLoading: boolean;
   balancesRefreshing: boolean;
   vaultDeposits: readonly TrackedVaultDeposit[];
   vaultWithdrawals: readonly TrackedVaultWithdrawal[];
-  walletsFailed: boolean;
-  walletsLoading: boolean;
+  /** The custody wallets, to name each position's wallet. */
+  wallets: readonly EarnFundingWallet[];
 }
 
 /**
- * Treasury's page, in the page column the shell titles: the summary, the custody wallets that
- * fund it, open positions and the strategies available to deposit into.
+ * Earn's Strategies tab, in the page column the shell titles: the summary, open positions and
+ * the strategies available to deposit into.
  */
 export function TreasuryWorkspaceContent({
-  activeWallets,
   allocation,
   catalogueFailed,
   catalogueLoading,
@@ -1436,12 +1238,12 @@ export function TreasuryWorkspaceContent({
   positionsLoading,
   balanceOf,
   providerAccess,
+  recoverableWithdrawalId,
   summaryLoading,
   balancesRefreshing,
   vaultDeposits,
   vaultWithdrawals,
-  walletsFailed,
-  walletsLoading,
+  wallets,
 }: TreasuryWorkspaceContentProps) {
   return (
     <RecordStack>
@@ -1451,13 +1253,6 @@ export function TreasuryWorkspaceContent({
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
       />
-      <TreasuryWallets
-        allocation={allocation}
-        failed={walletsFailed}
-        isLoading={walletsLoading}
-        refreshing={balancesRefreshing}
-        wallets={activeWallets}
-      />
       <TreasuryPositions
         balanceOf={balanceOf}
         deposits={vaultDeposits}
@@ -1465,8 +1260,9 @@ export function TreasuryWorkspaceContent({
         isLoading={positionsLoading}
         onWithdraw={onWithdrawPosition}
         positions={positions}
+        recoverableWithdrawalId={recoverableWithdrawalId}
         unrecordedShareMints={allocation.unrecordedShareMints}
-        wallets={activeWallets}
+        wallets={wallets}
         withdrawals={vaultWithdrawals}
       />
       <TreasuryStrategies

@@ -95,4 +95,29 @@ describe("dashboard workspace tab URL state", () => {
       ).toBe(true);
     }
   });
+
+  // The Markets landing and a transaction's View in Earn open Earn on one of its tabs.
+  it.each(["strategies", "movements", "customers", "integration"])(
+    "keeps Earn's %s tab when a link from another page opens it",
+    (tab) => {
+      expect(
+        shouldClearDashboardTabAfterPathnameChange({
+          previousPathname: "/dashboard/payments/transactions",
+          pathname: "/dashboard/markets/earn",
+          tab,
+        })
+      ).toBe(false);
+    }
+  );
+
+  // Cash was cut from Earn, so an old `?tab=cash` link opens Strategies.
+  it.each(["playground", "cash"])("clears a tab Earn does not own (%s)", (tab) => {
+    expect(
+      shouldClearDashboardTabAfterPathnameChange({
+        previousPathname: "/dashboard/payments",
+        pathname: "/dashboard/markets/earn",
+        tab,
+      })
+    ).toBe(true);
+  });
 });

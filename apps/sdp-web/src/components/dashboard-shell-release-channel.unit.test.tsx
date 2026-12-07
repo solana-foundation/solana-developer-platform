@@ -11,6 +11,7 @@ import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ProjectNotFound from "@/app/(session)/dashboard/[projectId]/not-found";
 import { useHiddenHeaderTabs } from "@/components/dashboard-header-tabs";
 import * as quickStart from "@/components/dashboard-quick-start";
 import { DashboardShell } from "@/components/dashboard-shell";
@@ -123,7 +124,7 @@ const MODULE_LINKS: readonly (readonly [SdpModule, string])[] = [
   ["payments", `${PROJECT}/payments`],
   ["issuance", `${PROJECT}/issuance`],
   ["markets", `${PROJECT}/markets`],
-  ["earn", `${PROJECT}/markets/embedded-yield`],
+  ["earn", `${PROJECT}/markets/earn`],
   ["dvp", `${PROJECT}/markets/dvp`],
   ["helius_rings", `${PROJECT}/helius-rings`],
 ];
@@ -135,7 +136,7 @@ const INTEGRATION_FAMILY_TABS: readonly (readonly [SdpModule, string])[] = [
 ];
 
 // Each opens its own subnav, so the sidebar lists that section's children.
-const PATHS = [`${PROJECT}/markets/treasury-solutions`];
+const PATHS = [`${PROJECT}/markets`];
 
 function sidebarLinks(flags: DashboardFlags): Set<string> {
   const links = new Set<string>();
@@ -189,4 +190,47 @@ describe("dashboard navigation on each release channel", () => {
     expect(container.querySelector('[data-header-tabs-placeholder="true"]')).not.toBeNull();
     expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
   });
+});
+
+describe("Earn in the shell", () => {
+  function renderEarn(flags: DashboardFlags): HTMLElement {
+    setDashboardUrl(`${PROJECT}/markets/earn`, {});
+    return render(shell(flags, <div />)).container;
+  }
+
+  it("names Earn as Beta in the rail and beside its title", () => {
+    const container = renderEarn(dashboardFlagsAt("beta"));
+
+    const railLink = required(
+      container.querySelector(`aside a[href="${PROJECT}/markets/earn"]`),
+      "Earn rail link"
+    );
+    expect(railLink.textContent).toBe("EarnBeta");
+    const title = required(container.querySelector("h1"), "page title");
+    expect(title.textContent).toBe("Earn");
+    expect(title.parentElement?.textContent).toBe("EarnBeta");
+  });
+
+  // Earn off, DvP on: Markets still runs, so `markets/earn` is the in-shell 404 (no rail link).
+  it("titles the 404 Earn's layout serves where Earn is off without Earn's Beta badge", () => {
+    setDashboardUrl(`${PROJECT}/markets/earn`, {});
+    const container = render(
+      shell({ ...dashboardFlagsAt("experimental"), earn: false }, <ProjectNotFound />)
+    ).container;
+
+    expect(container.querySelector(`aside a[href="${PROJECT}/markets/earn"]`)).toBeNull();
+    const title = required(container.querySelector("h1"), "page title");
+    expect(title.textContent).toBe("Page not found");
+    expect(title.parentElement?.textContent).not.toContain("Beta");
+  });
+
+  it.each([true, false])(
+    "draws Earn's four view tabs whether custody runs or not (%s)",
+    (custody) => {
+      const container = renderEarn({ ...dashboardFlagsAt("beta"), custody });
+
+      const tabs = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
+      expect(tabs).toEqual(["Strategies", "Movements", "Customers", "Integration"]);
+    }
+  );
 });
