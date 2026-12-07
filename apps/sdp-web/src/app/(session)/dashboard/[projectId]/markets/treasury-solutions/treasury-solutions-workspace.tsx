@@ -34,7 +34,6 @@ import {
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { ReadStamp } from "@/components/read-stamp";
-import { RecordStack } from "@/components/refresh-record";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import {
@@ -51,13 +50,13 @@ import {
   type VaultShareMintVocabulary,
 } from "./treasury-allocation";
 import type { VaultMovementBalanceState } from "./treasury-vault-balance";
-import { TreasuryWallets, TreasuryWorkspaceContent } from "./treasury-workspace-content";
+import { TreasuryWorkspaceContent } from "./treasury-workspace-content";
 import { useTreasuryBalances } from "./use-treasury-balances";
 
 const EMPTY_TREASURY_ACTIVITIES = [] as const;
 
 /** The Earn tabs this workspace draws: everything funded from the project's custody wallets. */
-export type TreasuryView = Extract<EarnTabId, "strategies" | "cash" | "movements">;
+export type TreasuryView = Extract<EarnTabId, "strategies" | "movements">;
 
 export function EarnTransactionModalLoading() {
   const t = useTranslations();
@@ -276,9 +275,9 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
 }
 
 /**
- * Earn's custody-wallet tabs over one set of reads. Switching between Strategies, Cash and
- * Movements keeps this workspace mounted, so its reads, an open dialog and the completion watch
- * carry across the switch; only the blocks drawn change.
+ * Earn's custody-wallet tabs over one set of reads. Switching between Strategies and Movements
+ * keeps this workspace mounted, so its reads, an open dialog and the completion watch carry
+ * across the switch; only the blocks drawn change.
  *
  * @param props - The workspace props.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
@@ -382,8 +381,7 @@ export function TreasurySolutionsWorkspace({
     },
     [mutateCore, refreshOperation, refreshTreasuryBalances]
   );
-  // Strategies, Cash and Movements all refresh holdings when work finishes, not only Movements,
-  // which lists it.
+  // Strategies refreshes holdings when work finishes too, not only Movements, which lists it.
   useEarnOperationStatusChanges(onCoreUpdated);
 
   // A queued exit can escrow every share, which drops its position from the holdings table
@@ -426,13 +424,12 @@ export function TreasurySolutionsWorkspace({
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
   // Every share mint the page knows about, from positions AND the catalogue:
   // a wallet can hold receipt tokens for a strategy it has no recorded
-  // position in (deposited outside SDP), and those tiles are still not cash.
+  // position in (deposited outside SDP), and those are still vault shares.
   // A USD-stable mint can never be a share mint; a corrupt catalogue row
-  // claiming one must not hide real cash tiles the summary still counts.
+  // claiming one must not make held cash read as unrecorded shares.
   //
-  // The known set stays best-effort in every state, because hiding a receipt
-  // tile only needs the mint to be known. `complete` is the stricter claim,
-  // and it needs three things:
+  // The known set is best-effort. `complete` is the stricter claim a certified
+  // deployed total needs, and it needs three things:
   //   - the catalogue landed at all (it is the only witness for a holding with
   //     no position row),
   //   - the read is not stale behind a failed revalidation, which would be
@@ -467,9 +464,9 @@ export function TreasurySolutionsWorkspace({
     walletsError,
     walletsLoading,
   });
-  // The read stamp is the custody tabs' one refresh: positions and wallets once each, the
-  // shelves, whose failures also say to refresh, and the activity feed, back to its newest page.
-  // The stamp spins until every read has settled.
+  // The read stamp is the one refresh on Strategies and Movements: positions and wallets once
+  // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
+  // newest page. The stamp spins until every read has settled.
   const refreshTreasury = async () => {
     await Promise.allSettled([
       refreshTreasuryBalances(),
@@ -510,19 +507,6 @@ export function TreasurySolutionsWorkspace({
           vaultWithdrawals={[]}
           wallets={activeWallets}
         />
-      );
-      break;
-    case "cash":
-      panel = (
-        <RecordStack>
-          <TreasuryWallets
-            allocation={allocation}
-            failed={Boolean(walletsError)}
-            isLoading={walletsLoading}
-            refreshing={balancesRefreshing}
-            wallets={activeWallets}
-          />
-        </RecordStack>
       );
       break;
     case "movements":

@@ -806,8 +806,8 @@ function getMarketsRoutePageConfig(
       contentWidthClass: "max-w-none",
     };
   }
-  // One page for every Earn surface: its view tabs switch Strategies, Cash, Movements,
-  // Customers and Integration in place (`?tab=`).
+  // One page for every Earn surface: its view tabs switch Strategies, Movements, Customers and
+  // Integration in place (`?tab=`).
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) {
     return {
       title: t("Shared.dashboardShell.earn"),
@@ -815,11 +815,7 @@ function getMarketsRoutePageConfig(
       maturityBadge: "earn",
       contentWidthClass: PAGE_WIDTH,
       headerTabs: {
-        tabs: EARN_TABS.map((tab) => ({
-          id: tab.id,
-          label: t(tab.labelKey),
-          flag: "flag" in tab ? tab.flag : undefined,
-        })),
+        tabs: EARN_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
         hideOnMobile: false,
       },
     };

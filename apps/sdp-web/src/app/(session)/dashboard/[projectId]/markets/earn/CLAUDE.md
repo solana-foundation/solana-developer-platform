@@ -2,14 +2,16 @@
 
 Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
-them and `earnTabHref` links to one; no other route serves a tab. Strategies,
-Cash and Movements are views of one holdings workspace
-(`TreasurySolutionsWorkspace`), kept mounted across them so an open dialog and
-its reads survive a switch. Customers is Embedded Yield and Integration is the
-guide. The server renders the requested tab, so a page opened on Customers
-or Integration never mounts the holdings workspace or starts its RPC-backed
-reads. A link to a sibling tab is a `DashboardTabLink`, which switches in place
-like the header strip. Every tab shares the core Earn API. New money uses
+them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
+naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
+Movements are views of one holdings workspace (`TreasurySolutionsWorkspace`),
+kept mounted across them so an open dialog and its reads survive a switch.
+Customers is Embedded Yield and Integration is the guide. No Earn tab lists
+custody wallets; the Strategies summary carries their stablecoin total. The
+server renders the requested tab, so a page opened on Customers or Integration
+never mounts the holdings workspace or starts its RPC-backed reads. A link to
+a sibling tab is a `DashboardTabLink`, which switches in place like the header
+strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
@@ -57,9 +59,9 @@ cache key every reader shares (the stamp refreshes the workspace's reader, not
 the list's), so a refresh clears a failed page, drops one still loading, and
 holds Load more until the newest page is read. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
-either feed or detail must refresh holdings on Strategies, Cash and Movements
-alike: the holdings workspace watches the feed
-(`useEarnOperationStatusChanges`) whichever of the three is open.
+either feed or detail must refresh holdings on Strategies and Movements alike:
+the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
+whichever of the two is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
 the loaded row whose operation id or `earn.movement` reference matches. No read
@@ -123,9 +125,9 @@ past its payment date is not listed:
 every open request reads `settling` (PRO-2695).
 
 The read stamp in the tab row (`ReadStamp`, the Wallets row's `RefreshStamp`)
-shows when positions last read and is the custody tabs' one refresh: positions
-and wallets once each, both shelves, whose errors say to refresh, and the
-activity feed.
+shows when positions last read and is the one refresh on Strategies and
+Movements: positions and wallets once each, both shelves, whose errors say to
+refresh, and the activity feed.
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,

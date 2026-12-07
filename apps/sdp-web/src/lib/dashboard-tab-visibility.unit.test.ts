@@ -3,7 +3,6 @@ import type { DashboardFlags } from "@/flags/dashboard";
 import { type DashboardCapabilities, resolveDashboardAccess } from "@/lib/dashboard-access";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
 import { visibleDashboardTabs } from "./dashboard-tab-visibility";
-import { EARN_TABS } from "./earn-routes";
 
 const TABS = [
   { id: "all" },
@@ -42,14 +41,5 @@ describe("visibleDashboardTabs", () => {
       "all",
       "wallets",
     ]);
-  });
-
-  it.each([
-    [true, ["strategies", "cash", "movements", "customers", "integration"]],
-    [false, ["strategies", "movements", "customers", "integration"]],
-  ])("offers Earn's Cash only while custody runs (custody %s)", (custody, ids) => {
-    const flags = { ...dashboardFlagsAt("beta"), custody };
-
-    expect(visibleDashboardTabs(EARN_TABS, null, flags).map((tab) => tab.id)).toEqual(ids);
   });
 });

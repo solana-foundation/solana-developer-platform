@@ -6,7 +6,7 @@ describe("earnTabHref", () => {
     expect(earnTabHref("strategies")).toBe("/dashboard/markets/earn");
   });
 
-  it.each(["cash", "movements", "customers", "integration"] as const)(
+  it.each(["movements", "customers", "integration"] as const)(
     "names the %s tab in ?tab=",
     (tab) => {
       expect(earnTabHref(tab)).toBe(`/dashboard/markets/earn?tab=${tab}`);

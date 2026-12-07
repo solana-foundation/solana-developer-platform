@@ -1,7 +1,6 @@
 "use client";
 
 import { TreasurySolutionsWorkspace } from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace";
-import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnTabHref } from "@/lib/earn-routes";
 import type { EarnProviderAccess } from "./earn-deposit-availability";
 import { EarnIntegrationGuide } from "./earn-integration-guide";
@@ -10,8 +9,8 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
 
 /**
  * Earn's tabs switch in the browser (`?tab=` is shallow), so the server resolves what any tab
- * needs once and this picks the panel. A tab the deployment does not run falls back to
- * Strategies, as the header strip leaves it out. The server renders the tab the request names
+ * needs once and this picks the panel. A tab Earn does not have (a stale `?tab=cash`) falls
+ * back to Strategies, as the header strip does. The server renders the tab the request names
  * (`DashboardUrlStateProvider`), so hydration mounts only that panel and starts only its reads.
  *
  * @param props - The workspace props.
@@ -30,11 +29,9 @@ export function EarnWorkspace({
   providerAccess: EarnProviderAccess | null;
   strategyId: string | undefined;
 }) {
-  const { dashboardAccess, flags } = useDashboardWorkspace();
-  const activeTab = useActiveEarnTab(dashboardAccess.capabilities, flags);
+  const activeTab = useActiveEarnTab();
   switch (activeTab.id) {
     case "strategies":
-    case "cash":
     case "movements":
       return <TreasurySolutionsWorkspace providerAccess={providerAccess} view={activeTab.id} />;
     case "customers":

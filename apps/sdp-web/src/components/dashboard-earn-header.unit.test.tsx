@@ -19,7 +19,7 @@ describe("Markets dashboard headers", () => {
     expect(config.headerAction).toBeUndefined();
   });
 
-  it("titles Earn left with its Beta badge over its five view tabs, Strategies first", () => {
+  it("titles Earn left with its Beta badge over its four view tabs, Strategies first", () => {
     const config = getDashboardPageConfig("/dashboard/markets/earn", t, []);
 
     expect(config).toMatchObject({
@@ -30,11 +30,10 @@ describe("Markets dashboard headers", () => {
     });
     expect(config.headerTabs).toEqual({
       tabs: [
-        { id: "strategies", label: "DashboardMarkets.earn.tabs.strategies", flag: undefined },
-        { id: "cash", label: "DashboardMarkets.earn.tabs.cash", flag: "custody" },
-        { id: "movements", label: "DashboardMarkets.earn.tabs.movements", flag: undefined },
-        { id: "customers", label: "DashboardMarkets.earn.tabs.customers", flag: undefined },
-        { id: "integration", label: "DashboardMarkets.earn.tabs.integration", flag: undefined },
+        { id: "strategies", label: "DashboardMarkets.earn.tabs.strategies" },
+        { id: "movements", label: "DashboardMarkets.earn.tabs.movements" },
+        { id: "customers", label: "DashboardMarkets.earn.tabs.customers" },
+        { id: "integration", label: "DashboardMarkets.earn.tabs.integration" },
       ],
       hideOnMobile: false,
     });

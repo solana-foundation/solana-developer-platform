@@ -21,11 +21,8 @@ import {
   TREASURY_POSITIONS_BODY,
   TREASURY_STRATEGIES_BODY,
   TREASURY_STRATEGY_COLUMNS,
-  TREASURY_WALLET_GRID,
-  TREASURY_WALLETS_BODY,
 } from "./treasury-solutions/treasury-layout";
 
-const TREASURY_TILE_FIGURE_SKELETON_IDS = ["cash", "deployed"];
 const TREASURY_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
 const EARN_PATH_SKELETON_IDS = ["treasury", "program"];
@@ -100,50 +97,6 @@ export function EarnSummarySkeleton() {
         </div>
       </div>
     </section>
-  );
-}
-
-/** One custody wallet tile: the mark beside two 20px lines, then the two 36px figures. */
-function TreasuryWalletTileSkeleton({ className }: { className?: string }) {
-  return (
-    <div className={cn("flex min-w-0 flex-col rounded-card bg-surface-tile", className)}>
-      <div className="flex items-center gap-3 px-4 pt-4">
-        <SkeletonBlock className="size-8 shrink-0 rounded-full" />
-        <div className="min-w-0 flex-1">
-          <div className="flex h-5 items-center">
-            <SkeletonBlock className="h-3.5 w-28" />
-          </div>
-          <div className="flex h-5 items-center">
-            <SkeletonBlock className="h-3 w-16" />
-          </div>
-        </div>
-      </div>
-      <div className="mt-5 grid grid-cols-2 gap-x-6 border-t border-border-subtle px-4 pt-3 pb-3">
-        {TREASURY_TILE_FIGURE_SKELETON_IDS.map((id) => (
-          <div key={id}>
-            <div className="flex h-4 items-center">
-              <SkeletonBlock className="h-3 w-20" />
-            </div>
-            <div className="flex h-5 items-center">
-              <SkeletonBlock className="h-3.5 w-14" />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * The tiles' first row: one tile where they stack, two where they pair, so a treasury with one
- * or two wallets loads into the footprint it ends with.
- */
-export function TreasuryWalletTilesSkeleton() {
-  return (
-    <div className={TREASURY_WALLET_GRID} data-treasury-loading="wallets">
-      <TreasuryWalletTileSkeleton />
-      <TreasuryWalletTileSkeleton className="hidden @xl:flex" />
-    </div>
   );
 }
 
@@ -223,25 +176,6 @@ export function EarnStrategiesSkeleton() {
         <EarnSectionSkeleton>
           <div className={TREASURY_STRATEGIES_BODY}>
             <EarnTableSkeleton columns={TREASURY_STRATEGY_COLUMNS} rows={4} />
-          </div>
-        </EarnSectionSkeleton>
-      </RecordStack>
-    </DashboardWorkspaceOverviewPanel>
-  );
-}
-
-/**
- * Earn's Cash tab while it loads: the read stamp's hold in the tab row, then the custody wallets
- * heading over the first row of tiles.
- */
-export function EarnCashSkeleton() {
-  return (
-    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-cash">
-      <ReadStampHold />
-      <RecordStack>
-        <EarnSectionSkeleton>
-          <div className={TREASURY_WALLETS_BODY}>
-            <TreasuryWalletTilesSkeleton />
           </div>
         </EarnSectionSkeleton>
       </RecordStack>
