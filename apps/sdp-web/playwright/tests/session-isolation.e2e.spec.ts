@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createClerkClient } from "@clerk/backend";
 import { clerk, clerkSetup } from "@clerk/testing/playwright";
-import { expect, type Page } from "@playwright/test";
+import { type Browser, expect, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { z } from "zod";
 import { projectHref } from "@/lib/dashboard-project-path";
 import { getE2EEnv } from "@/playwright/env";
-import { authStatePath } from "@/playwright/support/auth-state";
 import { activateClerkOrganization } from "@/playwright/support/clerk-activation";
 import { resolveClerkTestIdentity } from "@/playwright/support/clerk-admin";
 import { recordClerkSession } from "@/playwright/support/clerk-sessions";
@@ -119,6 +118,31 @@ async function deleteSecondLocalOrganization(organizationId: string) {
   }
 }
 
+/**
+ * Signs the test user in from an empty browser and makes the primary organization active.
+ *
+ * On a dev instance, every context restored from the saved auth state shares one Clerk
+ * client, so a session that a test leaves in another organization leaks into later specs.
+ * A fresh sign-in has its own client and session.
+ */
+async function signInFreshPage(browser: Browser): Promise<Page> {
+  const context = await browser.newContext({
+    baseURL: env.baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/sign-in");
+    await clerk.signIn({ page, emailAddress: env.clerkTestEmail });
+    await recordClerkSession(page);
+    await activateClerkOrganization(page, primaryOrgId);
+    return page;
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
+
 async function signOut(page: Page) {
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
@@ -208,43 +232,20 @@ test.describe
       await clerkSetup({ publishableKey: env.clerkPublishableKey, secretKey: env.clerkSecretKey });
     });
 
-    test.afterAll(async ({ browser }) => {
+    test.afterAll(async () => {
       try {
-        // A test that failed mid-switch leaves the shared saved session in the second
-        // organization; deleting that organization would leave every later spec's tokens
-        // without one ("Clerk token missing organization"), so the primary is active first.
-        if (primaryOrgId) {
-          const page = await browser.newPage({ baseURL: env.baseURL, storageState: authStatePath });
-          try {
-            await page.goto(projectHref(primaryProject, "/dashboard"));
-            await activateClerkOrganization(page, primaryOrgId);
-          } finally {
-            await page.close();
-          }
-        }
+        if (secondLocalOrg) await deleteSecondLocalOrganization(secondLocalOrg);
       } finally {
-        try {
-          if (secondLocalOrg) await deleteSecondLocalOrganization(secondLocalOrg);
-        } finally {
-          if (secondOrgId) await clerkAdmin.organizations.deleteOrganization(secondOrgId);
-        }
+        if (secondOrgId) await clerkAdmin.organizations.deleteOrganization(secondOrgId);
       }
     });
 
     test("fresh browser sign-in opens the right organization and project", async ({
       browser,
     }, testInfo) => {
-      const context = await browser.newContext({
-        baseURL: env.baseURL,
-        storageState: { cookies: [], origins: [] },
-      });
+      const page = await signInFreshPage(browser);
       try {
-        const page = await context.newPage();
-        await page.goto(`${env.baseURL}/sign-in`);
-        await clerk.signIn({ page, emailAddress: env.clerkTestEmail });
-        await recordClerkSession(page);
-        await activateClerkOrganization(page, primaryOrgId);
-        await page.goto(`${env.baseURL}/dashboard`);
+        await page.goto("/dashboard");
         await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
         await expectContacts(page, primaryProject, contactA, contactB);
         await testInfo.attach("signed-in-dashboard", {
@@ -252,71 +253,78 @@ test.describe
           contentType: "image/png",
         });
       } finally {
-        await context.close();
+        await page.context().close();
       }
     });
 
     test("organization switch in both directions isolates rows and discards unsaved forms", async ({
-      page,
+      browser,
     }, testInfo) => {
-      await expectContacts(page, primaryProject, contactA, contactB);
-      const staleFrames: string[] = [];
-      page.on("console", (message) => {
-        if (message.text().startsWith("stale-session-frame:")) staleFrames.push(message.text());
-      });
-      const observeFrames = ({
-        firstOrg,
-        secondOrg,
-        firstContact,
-        secondContact,
-      }: {
-        firstOrg: string;
-        secondOrg: string;
-        firstContact: string;
-        secondContact: string;
-      }) => {
-        const check = () => {
-          const client = window.Clerk;
-          const content = document.querySelector("[data-sdp-dashboard-shell]")?.textContent;
-          if (content && client) {
-            if (
-              (client.organization?.id === firstOrg && content.includes(secondContact)) ||
-              (client.organization?.id === secondOrg && content.includes(firstContact))
-            ) {
-              console.error("stale-session-frame:wrong-organization");
+      // Its own session, so a switch that fails midway never leaves the saved one in the
+      // fixture organization that `afterAll` deletes.
+      const page = await signInFreshPage(browser);
+      try {
+        await expectContacts(page, primaryProject, contactA, contactB);
+        const staleFrames: string[] = [];
+        page.on("console", (message) => {
+          if (message.text().startsWith("stale-session-frame:")) staleFrames.push(message.text());
+        });
+        const observeFrames = ({
+          firstOrg,
+          secondOrg,
+          firstContact,
+          secondContact,
+        }: {
+          firstOrg: string;
+          secondOrg: string;
+          firstContact: string;
+          secondContact: string;
+        }) => {
+          const check = () => {
+            const client = window.Clerk;
+            const content = document.querySelector("[data-sdp-dashboard-shell]")?.textContent;
+            if (content && client) {
+              if (
+                (client.organization?.id === firstOrg && content.includes(secondContact)) ||
+                (client.organization?.id === secondOrg && content.includes(firstContact))
+              ) {
+                console.error("stale-session-frame:wrong-organization");
+              }
             }
-          }
+            requestAnimationFrame(check);
+          };
           requestAnimationFrame(check);
         };
-        requestAnimationFrame(check);
-      };
-      const frameScope = {
-        firstOrg: primaryOrgId,
-        secondOrg: secondOrgId,
-        firstContact: contactA,
-        secondContact: contactB,
-      };
-      await page.addInitScript(observeFrames, frameScope);
-      await page.evaluate(observeFrames, frameScope);
-      await switchOrganization(page, primaryName, secondName, secondProject);
-      await expectContacts(page, secondProject, contactB, contactA);
-      await switchOrganization(page, secondName, primaryName, primaryProject);
-      await expectContacts(page, primaryProject, contactA, contactB);
+        const frameScope = {
+          firstOrg: primaryOrgId,
+          secondOrg: secondOrgId,
+          firstContact: contactA,
+          secondContact: contactB,
+        };
+        await page.addInitScript(observeFrames, frameScope);
+        await page.evaluate(observeFrames, frameScope);
+        await switchOrganization(page, primaryName, secondName, secondProject);
+        await expectContacts(page, secondProject, contactB, contactA);
+        await switchOrganization(page, secondName, primaryName, primaryProject);
+        await expectContacts(page, primaryProject, contactA, contactB);
 
-      await page.goto(projectHref(primaryProject, "/dashboard/api-keys/new"));
-      await page.getByLabel("Name", { exact: true }).fill("Unsaved organization A secret form");
-      await switchOrganization(page, primaryName, secondName, secondProject);
-      await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
-      await switchOrganization(page, secondName, primaryName, primaryProject);
-      await page.goto(projectHref(primaryProject, "/dashboard/api-keys/new"));
-      await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
-      await expect(page.getByRole("button", { name: primaryName, exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
-      expect(staleFrames).toEqual([]);
-      await testInfo.attach("switched-back-clean-form", {
-        body: await page.screenshot({ path: testInfo.outputPath("browser.png") }),
-        contentType: "image/png",
-      });
+        await page.goto(projectHref(primaryProject, "/dashboard/api-keys/new"));
+        await page.getByLabel("Name", { exact: true }).fill("Unsaved organization A secret form");
+        await switchOrganization(page, primaryName, secondName, secondProject);
+        await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
+        await switchOrganization(page, secondName, primaryName, primaryProject);
+        await page.goto(projectHref(primaryProject, "/dashboard/api-keys/new"));
+        await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+        await expect(page.getByRole("button", { name: primaryName, exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+        expect(staleFrames).toEqual([]);
+        await testInfo.attach("switched-back-clean-form", {
+          body: await page.screenshot({ path: testInfo.outputPath("browser.png") }),
+          contentType: "image/png",
+        });
+      } finally {
+        await page.context().close();
+      }
     });
 
     test("project switching keeps Sandbox contacts out of Production", async ({ page }) => {
