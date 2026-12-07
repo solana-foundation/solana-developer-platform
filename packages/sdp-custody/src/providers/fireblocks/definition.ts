@@ -1,14 +1,13 @@
-import { type FireblocksAddressStatus, fireblocksSigningPhase } from "@sdp/types/fireblocks";
+import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
+import { type ProposalAnswer, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
 import type {
   CustodyProviderDefinition,
   CustodyVault,
   DestinationState,
   ProposalRef,
-  ProposalStatus,
   Send,
   TransferAsset,
   WalletRef,
@@ -16,6 +15,7 @@ import type {
 import { SigningError } from "#/signing";
 import {
   FIREBLOCKS_ADDRESS_BOOK_PATHS,
+  FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
   FIREBLOCKS_SIGN_ONLY_OPERATION,
   FIREBLOCKS_SUPPORTED_ASSETS_PATH,
   FIREBLOCKS_TRANSACTIONS_PATH,
@@ -83,7 +83,7 @@ export const fireblocksProvider = {
     return { address: answer.addresses[0].address };
   },
   proposal: {
-    async create(send, { wallet, transaction, externalId }): Promise<Proposal> {
+    async create(send, { wallet, transaction, externalId }): Promise<ProposalAnswer> {
       return fireblocksProposal(
         parseAnswer(
           fireblocksTransactionSchema,
@@ -101,19 +101,9 @@ export const fireblocksProvider = {
         )
       );
     },
-    async read(send, ref, wallet): Promise<Proposal | null> {
+    async read(send, ref, wallet): Promise<ProposalAnswer | null> {
       const transaction = await signingRequest(send, ref, wallet);
       return transaction && fireblocksProposal(transaction);
-    },
-    async status(send, ref, wallet): Promise<ProposalStatus | null> {
-      const transaction = await signingRequest(send, ref, wallet);
-      return (
-        transaction && {
-          providerId: transaction.id,
-          phase: fireblocksSigningPhase(transaction.status),
-          providerStatus: transaction.status,
-        }
-      );
     },
     cancel: cancelTransaction,
   },
@@ -156,14 +146,25 @@ export const fireblocksProvider = {
       if (mint === null) return { assetId: nativeAsset, decimals: 9 };
       const assets = parseAnswer(
         fireblocksSupportedAssetsSchema,
-        await send({ method: "GET", path: FIREBLOCKS_SUPPORTED_ASSETS_PATH })
+        await send({
+          method: "GET",
+          path: FIREBLOCKS_SUPPORTED_ASSETS_PATH,
+          maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+        })
       );
       return uniqueMintAsset(assets, nativeAsset, mint);
     },
     async destination(send, { assetId, address }): Promise<DestinationState> {
       const books = await Promise.all(
         FIREBLOCKS_ADDRESS_BOOK_PATHS.map(async (path) =>
-          parseAnswer(fireblocksAddressBookSchema, await send({ method: "GET", path }))
+          parseAnswer(
+            fireblocksAddressBookSchema,
+            await send({
+              method: "GET",
+              path,
+              maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+            })
+          )
         )
       );
       const entries = books

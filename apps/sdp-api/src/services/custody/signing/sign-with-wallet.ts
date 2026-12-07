@@ -50,7 +50,7 @@ export interface ProposalTracking {
    * is sent. Null when no attempt can be claimed: reconciliation already owns it, or the proposal
    * can no longer be cancelled. Then nothing is sent.
    */
-  claimWithdrawal(externalId: string, providerId: string | undefined): Promise<number | null>;
+  claimWithdrawal(externalId: string, seen: SeenProposal | undefined): Promise<number | null>;
   /** Records what the provider answered to the claimed attempt's cancellation. */
   recordWithdrawal(
     externalId: string,
@@ -96,7 +96,13 @@ export async function signWithWallet(
 }
 
 type Proposals = NonNullable<CustodyClient["proposal"]>;
-type Decided = Exclude<Proposal, { phase: "pending" }>;
+type Decided = Exclude<Proposal, { phase: "pending" | "executing" }>;
+
+/** The provider's id and status for a proposal SDP gave up on, as last seen. */
+export interface SeenProposal {
+  providerId: string;
+  providerStatus: string;
+}
 
 /** The verdict that ends a wait, or the notice that SDP stopped the request while it waited. */
 type WaitResult = Decided | { phase: "withheld" };
@@ -116,8 +122,8 @@ async function signedByProposal(
     Math.max(0, startedAt + timeoutMs - PROPOSAL_WITHDRAWAL_ALLOWANCE_MS - Date.now())
   );
   const waitSignal = AbortSignal.any([signal, wait.signal]);
-  // What the provider last named the proposal, so a failed wait knows what to withdraw.
-  let providerId: string | undefined;
+  // What the provider last answered, so a failed wait knows what to withdraw.
+  let seen: Proposal | undefined;
   let result: WaitResult;
   try {
     result = await waitForVerdict(
@@ -125,8 +131,8 @@ async function signedByProposal(
       request,
       { externalId, tracking, requestSignal: signal },
       waitSignal,
-      (id) => {
-        providerId = id;
+      (proposal) => {
+        seen = proposal;
       }
     );
   } catch (error) {
@@ -134,13 +140,11 @@ async function signedByProposal(
     const failure: unknown = waitSignal.aborted ? waitSignal.reason : error;
     clearTimeout(timer);
     await withdraw(proposals, request, externalId, tracking, {
-      providerId,
+      seen,
       // A conflicting answer leaves the last provider id unconfirmed as this request's.
       providerIdConfirmed: !(error instanceof ProviderCallError && error.kind === "conflict"),
       createRefused:
-        providerId === undefined &&
-        error instanceof ProviderCallError &&
-        error.outcome === "refused",
+        seen === undefined && error instanceof ProviderCallError && error.outcome === "refused",
     });
     throw failure;
   } finally {
@@ -170,14 +174,14 @@ async function waitForVerdict(
     requestSignal,
   }: { externalId: string; tracking: ProposalTracking | null; requestSignal: AbortSignal },
   signal: AbortSignal,
-  onProviderId: (providerId: string) => void
+  onAnswer: (proposal: Proposal) => void
 ): Promise<WaitResult> {
   // The create is sent once. Whether it was accepted is settled by the withdrawal, never a resend.
   let proposal = await proposals.create({ ...request, externalId }, signal);
   let recordedStatus: string | undefined;
   let authorized = true;
   for (;;) {
-    onProviderId(proposal.providerId);
+    onAnswer(proposal);
     if (proposal.providerStatus !== recordedStatus) {
       // A request that already ended records its signature as withheld, never as handed out.
       if (tracking && proposal.phase === "signed" && requestSignal.aborted)
@@ -199,6 +203,7 @@ async function waitForVerdict(
       case "cancelled":
         return proposal;
       case "pending":
+      case "executing":
         break;
       default: {
         const unhandled: never = proposal;
@@ -221,7 +226,10 @@ async function waitForVerdict(
 
 /** Where a proposal the request gave up on stands at the provider. */
 type Standing =
-  | { at: "pending"; providerId: string }
+  /** Open, and a cancellation request may still stop it. */
+  | { at: "pending"; providerId: string; providerStatus: string }
+  /** Open, past the point a cancellation request is known to stop it: reconciliation follows it. */
+  | { at: "executing"; proposal: Extract<Proposal, { phase: "executing" }> }
   | { at: "decided"; proposal: Decided }
   /** The provider answered that it holds none. */
   | { at: "absent" }
@@ -232,12 +240,12 @@ async function standingOf(
   proposals: Proposals,
   request: SignRequest,
   externalId: string,
-  wait: { providerId: string | undefined; providerIdConfirmed: boolean },
+  wait: { seen: Proposal | undefined; providerIdConfirmed: boolean },
   signal: AbortSignal
 ): Promise<Standing> {
-  const { providerId } = wait;
-  // The wait last saw it pending under this id.
-  if (providerId !== undefined && wait.providerIdConfirmed) return { at: "pending", providerId };
+  const { seen } = wait;
+  // The wait's last answer was about this request: it says where the proposal stands.
+  if (seen !== undefined && wait.providerIdConfirmed) return standingFrom(seen);
   let found: Proposal | null;
   try {
     found = await proposals.read({ by: "external_id", id: externalId }, request, signal);
@@ -246,10 +254,29 @@ async function standingOf(
   }
   if (found === null) return { at: "absent" };
   // Reverified by external id: only the id the wait saw is cancelled, nothing in doubt.
-  if (providerId !== undefined && found.providerId !== providerId) return { at: "unknown" };
-  return found.phase === "pending"
-    ? { at: "pending", providerId: found.providerId }
-    : { at: "decided", proposal: found };
+  if (seen !== undefined && found.providerId !== seen.providerId) return { at: "unknown" };
+  return standingFrom(found);
+}
+
+function standingFrom(proposal: Proposal): Standing {
+  switch (proposal.phase) {
+    case "pending":
+      return {
+        at: "pending",
+        providerId: proposal.providerId,
+        providerStatus: proposal.providerStatus,
+      };
+    case "executing":
+      return { at: "executing", proposal };
+    case "signed":
+    case "failed":
+    case "cancelled":
+      return { at: "decided", proposal };
+    default: {
+      const unhandled: never = proposal;
+      throw new Error(`Unhandled proposal phase: ${JSON.stringify(unhandled)}`);
+    }
+  }
 }
 
 /**
@@ -264,7 +291,7 @@ async function withdraw(
   request: SignRequest,
   externalId: string,
   tracking: ProposalTracking | null,
-  wait: { providerId: string | undefined; providerIdConfirmed: boolean; createRefused: boolean }
+  wait: { seen: Proposal | undefined; providerIdConfirmed: boolean; createRefused: boolean }
 ): Promise<void> {
   const signal = AbortSignal.timeout(WITHDRAWAL_PROVIDER_TIMEOUT_MS);
   const standing = await standingOf(proposals, request, externalId, wait, signal);
@@ -278,7 +305,10 @@ async function withdraw(
         }
         // Claimed before the cancel is sent, so one cancellation goes out per attempt. The claim
         // also stops the request: a signature recorded while the cancel is in flight is withheld.
-        const attempt = await tracking.claimWithdrawal(externalId, standing.providerId);
+        const attempt = await tracking.claimWithdrawal(externalId, {
+          providerId: standing.providerId,
+          providerStatus: standing.providerStatus,
+        });
         if (attempt === null) {
           outcome = "not_claimed";
           break;
@@ -288,6 +318,13 @@ async function withdraw(
         await tracking.recordWithdrawal(externalId, attempt, cancellation);
         break;
       }
+      case "executing":
+        // Never cancelled from here. Recorded as read, so reconciliation follows it from there and
+        // a signature it later reports is withheld.
+        outcome = "executing";
+        await tracking?.stop(externalId);
+        await tracking?.observe(externalId, standing.proposal);
+        break;
       case "decided":
         outcome = "decided";
         // Stopped first, so a signature the provider already holds is recorded as withheld.

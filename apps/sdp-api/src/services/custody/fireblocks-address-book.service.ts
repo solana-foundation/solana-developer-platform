@@ -1,3 +1,4 @@
+import type { DestinationState } from "@sdp/custody/provider";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { getDb } from "@/db/client";
@@ -12,7 +13,6 @@ import type { AppContext } from "@/routes/payments/context";
 import type {
   CustodyTransferHandle,
   CustodyTransferProposer,
-  DestinationState,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 

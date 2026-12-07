@@ -15,7 +15,7 @@ import {
   signBytes,
 } from "@solana/kit";
 import { aroundEach, assert, describe, expect, it } from "vitest";
-import { createCustodyClient } from "#/client";
+import { createCustodyClient, custodyAccountOf } from "#/client";
 import { ProviderCallError } from "#/outcome";
 import type {
   CreateTransferRequest,
@@ -27,6 +27,7 @@ import type {
   SignRequest,
   TransferExpectation,
 } from "#/provider";
+import { FIREBLOCKS_LIST_MAX_RESPONSE_BYTES } from "#/providers/fireblocks/api";
 import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
@@ -237,45 +238,12 @@ describe("fireblocksProvider", () => {
     expect(sent).toEqual([{ method: "POST", path: "/v1/transactions/tx-1/cancel" }]);
   });
 
-  it.each([
-    ["SUBMITTED", "pending"],
-    ["SOME_FUTURE_STATUS", "executing"],
-    ["BROADCASTING", "signed"],
-    ["FAILED", "failed"],
-    ["CANCELLED", "cancelled"],
-  ] as const)(
-    "reads a sign-only request at %s as %s without reading a signature",
-    async (status, phase) => {
-      const { sent, proposal } = fireblocksAnswering({
-        status: 200,
-        body: { ...SIGNED_READ, status, txHash: "not-a-signature" },
-      });
-
-      await expect(
-        proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet)
-      ).resolves.toEqual({ providerId: "tx-1", phase, providerStatus: status });
-      expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
-    }
-  );
-
   it("reads the status of a proposal Fireblocks does not hold as none", async () => {
     const { proposal } = fireblocksAnswering({ status: 404, body: { code: 1404 } });
 
     await expect(
       proposal.status({ by: "external_id", id: "sdp-proposal-1" }, SIGNED.wallet)
     ).resolves.toBe(null);
-  });
-
-  it("refuses a status answer about another request as a conflict", async () => {
-    const { proposal } = fireblocksAnswering({
-      status: 200,
-      body: { ...SIGNED_READ, operation: "TRANSFER" },
-    });
-
-    const reading = proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet);
-
-    await expect(reading).rejects.toBeInstanceOf(ProviderCallError);
-    await expect(reading).rejects.toMatchObject({ kind: "conflict" });
   });
 
   it("creates a transfer from the vault to a one-time address under SDP's id", async () => {
@@ -399,6 +367,7 @@ describe("fireblocksProvider", () => {
       body: [
         { ...USDC_ASSET, id: "USDC_SOL", nativeAsset: "SOL" },
         { ...USDC_ASSET, id: "USDC_ERC20", type: "ERC20" },
+        { id: "BTC", type: "BASE_ASSET" },
         {
           ...USDC_ASSET,
           id: "USDG_SOL_TEST",
@@ -412,7 +381,13 @@ describe("fireblocksProvider", () => {
       assetId: "USDC_SOL_TEST",
       decimals: 6,
     });
-    expect(sent).toEqual([{ method: "GET", path: "/v1/supported_assets" }]);
+    expect(sent).toEqual([
+      {
+        method: "GET",
+        path: "/v1/supported_assets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+    ]);
   });
 
   it.each<[string, Record<string, unknown>[]]>([
@@ -464,15 +439,23 @@ describe("fireblocksProvider", () => {
     ).resolves.toBe(state);
   });
 
-  it("reads both address books for a destination", async () => {
+  it("reads both address books for a destination under the list response cap", async () => {
     const { sent, transfer } = addressBooks([], [{ ...PAYEE, status: "APPROVED" }]);
 
     await expect(
       transfer.destination({ assetId: "USDC_SOL_TEST", address: recipient })
     ).resolves.toBe("approved");
     expect(sent).toEqual([
-      { method: "GET", path: "/v1/external_wallets" },
-      { method: "GET", path: "/v1/internal_wallets" },
+      {
+        method: "GET",
+        path: "/v1/external_wallets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+      {
+        method: "GET",
+        path: "/v1/internal_wallets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
     ]);
   });
 
@@ -533,7 +516,7 @@ describe("fireblocksProvider", () => {
 
 describe("fireblocksProvider account", () => {
   function fireblocksAccount() {
-    const { account } = fireblocksAnswering({ status: 500, body: null }).client;
+    const account = custodyAccountOf("fireblocks");
     assert.isDefined(account);
     return account;
   }

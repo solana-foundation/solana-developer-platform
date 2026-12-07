@@ -1,7 +1,7 @@
 import { ProviderCallError } from "#/outcome";
 import type { ProviderResponse, Sender } from "#/provider";
 
-const MAX_RESPONSE_BYTES = 256 * 1024;
+const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024;
 
 export interface HttpSenderTarget {
   origin: () => string;
@@ -23,11 +23,17 @@ export function createHttpSender(target: HttpSenderTarget): Sender {
       redirect: "error",
       signal,
     });
-    return { status: response.status, body: await readJsonBody(response) };
+    return {
+      status: response.status,
+      body: await readJsonBody(response, request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES),
+    };
   };
 }
 
-async function readJsonBody(response: Response): Promise<ProviderResponse["body"]> {
+async function readJsonBody(
+  response: Response,
+  maxBytes: number
+): Promise<ProviderResponse["body"]> {
   if (!response.body) return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -36,7 +42,7 @@ async function readJsonBody(response: Response): Promise<ProviderResponse["body"
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new ProviderCallError("unreadable_answer", response.status);
     }

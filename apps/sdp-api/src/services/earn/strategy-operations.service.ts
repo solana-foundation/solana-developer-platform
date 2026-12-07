@@ -853,23 +853,33 @@ export async function advanceEarnOperation(
       });
     const expired =
       (await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height);
-    if (observation.phase === "pending")
-      return pendingCustodyProposal(proposer, binding, observation, expired);
-    if (observation.phase === "failed" || observation.phase === "cancelled") {
-      const cancelled = stopping && observation.phase === "cancelled";
-      return update({
-        status: cancelled ? "cancelled" : "failed",
-        resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
-        error: cancelled
-          ? null
-          : {
-              code: expired ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED",
-              message: expired ? "The signing request expired" : "The signing request ended",
-            },
-        nextAction: null,
-      });
+    switch (observation.phase) {
+      case "pending":
+      // Still open at the provider; its cancel refuses anything but pending.
+      case "executing":
+        return pendingCustodyProposal(proposer, binding, observation, expired);
+      case "failed":
+      case "cancelled": {
+        const cancelled = stopping && observation.phase === "cancelled";
+        return update({
+          status: cancelled ? "cancelled" : "failed",
+          resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
+          error: cancelled
+            ? null
+            : {
+                code: expired ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED",
+                message: expired ? "The signing request expired" : "The signing request ended",
+              },
+          nextAction: null,
+        });
+      }
+      case "signed":
+        return acceptSignedCustodyProposal(proposer, binding, observation, expired);
+      default: {
+        const unhandled: never = observation.phase;
+        throw new Error(`Unhandled custody proposal phase: ${String(unhandled)}`);
+      }
     }
-    return acceptSignedCustodyProposal(proposer, binding, observation, expired);
   }
   async function prepareCustodySignature(): Promise<Operation | undefined> {
     const movement = built.movement;

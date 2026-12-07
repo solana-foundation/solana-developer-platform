@@ -1,7 +1,5 @@
-import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
 import { type Proposal, ProviderCallError } from "@sdp/custody/outcome";
 import { runInClusterScope } from "@sdp/rpc/scope";
-import { FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES } from "@sdp/types/fireblocks";
 import type { OperationProposalBinding } from "@sdp/types/operations";
 import {
   AccountRole,
@@ -19,6 +17,7 @@ import {
 } from "@solana/kit";
 import { describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
+import { fireblocksProposalAccess } from "@/test/helpers/fireblocks-transfers";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
 import type { CustodyProposals } from "./admitted-signer";
@@ -30,22 +29,22 @@ import { type ProposalAccess, ProposalNotSentError } from "./admitted-transfer-p
 
 const owner = syntheticAddress(1);
 const feePayer = syntheticAddress(2);
-const access: ProposalAccess = {
-  apiKey: "live_key",
-  apiSecretPem: "not-read-by-fake-proposals",
-  vaultAccountId: "42",
+const access = fireblocksProposalAccess({
   publicKey: owner,
-  connectionId: "connection_1",
-  accountFingerprint: "fingerprint",
-  assetId: CUSTODY_CLUSTER_CONFIG.devnet.fireblocks.nativeAsset,
-};
-const recoveryAccess: ProposalAccess = { ...access, apiKey: "recovery_key" };
+  vaultAccountId: "42",
+  apiKey: "live_key",
+});
+const recoveryAccess = fireblocksProposalAccess({
+  publicKey: owner,
+  vaultAccountId: "42",
+  apiKey: "recovery_key",
+});
 const binding: OperationProposalBinding = {
   provider: "fireblocks",
   externalId: "attempt_1",
   connectionId: access.connectionId,
   accountFingerprint: access.accountFingerprint,
-  vaultAccountId: access.vaultAccountId,
+  vaultAccountId: "42",
   assetId: access.assetId,
   sourceAddress: owner,
 };
@@ -96,7 +95,6 @@ const pending = {
   providerStatus: "PENDING_AUTHORIZATION",
 } satisfies Proposal;
 const signature = signatureBytes(new Uint8Array(64).fill(7));
-const cancellable = FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES[0];
 
 function fakeClient(answer: Proposal | null) {
   const proposals = {
@@ -117,7 +115,7 @@ function create(
     {
       prepare: async () => current,
       live: async () => current,
-      recovery: async () => ({ ...current, apiKey: recoveryAccess.apiKey }),
+      recovery: async () => ({ ...current, credential: recoveryAccess.credential }),
     },
     async () => decision,
     context,
@@ -186,7 +184,8 @@ describe("Earn sign-only transaction proposer", () => {
     "%s refuses a recovery account that no longer matches the binding",
     async (method) => {
       const fake = fakeClient(pending);
-      const proposer = create(fake, refused, { ...access, vaultAccountId: "43" });
+      const moved = fireblocksProposalAccess({ publicKey: owner, vaultAccountId: "43" });
+      const proposer = create(fake, refused, moved);
       await expect(inScope(async () => proposer[method](request))).rejects.toMatchObject({
         statusCode: 409,
       });
@@ -196,8 +195,12 @@ describe("Earn sign-only transaction proposer", () => {
 
   it.each([
     ["no proposal", null, false],
-    ["a non-cancellable status", { ...pending, providerStatus: "CANCELLING" }, false],
-    ["a cancellable status", { ...pending, providerStatus: cancellable }, true],
+    [
+      "an executing proposal",
+      { ...pending, phase: "executing", providerStatus: "CANCELLING" },
+      false,
+    ],
+    ["a pending proposal", pending, true],
   ] as const)("cancel with %s at the provider returns %s", async (_held, answer, cancelled) => {
     const fake = fakeClient(answer);
     expect(await inScope(() => create(fake, refused, access).cancel(request))).toBe(cancelled);

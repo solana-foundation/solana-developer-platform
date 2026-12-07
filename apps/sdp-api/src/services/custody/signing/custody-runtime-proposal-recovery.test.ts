@@ -500,6 +500,21 @@ describe("retained Fireblocks wallet resolution", () => {
     },
   ];
 
+  it("refuses a recorded binding that names another vault account, reading no credential", async () => {
+    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const reader = await targets().proposalReader(
+      { organizationId, projectId, custodyWalletId },
+      { ...binding, vaultAccountId: "7" }
+    );
+    await expect(reader.read("xfr_original")).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: transferMismatch,
+    });
+    expect(secretRead).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each(retained)(
     "$name answers 404 for a missing wallet and its own 409 for a wallet outside a Fireblocks Connection",
     async ({ open, mismatch }) => {
