@@ -25,6 +25,9 @@ const organizationNameLoadSchema = z.discriminatedUnion("ok", [
   loadFailureSchema,
 ]);
 
+/** SDP's name for an admin to rename, or why it could not be read. */
+export type OrganizationNameLoad = z.infer<typeof organizationNameLoadSchema>;
+
 async function readOrganization<T>(
   settingSchema: z.ZodType<T>
 ): Promise<{ organizationId: string; setting: T }> {
@@ -61,7 +64,7 @@ export async function loadOrganizationAlertEmails(): Promise<
 }
 
 /** The organization's SDP id and name, for renaming it. */
-export async function loadOrganizationName(): Promise<z.infer<typeof organizationNameLoadSchema>> {
+export async function loadOrganizationName(): Promise<OrganizationNameLoad> {
   try {
     const { organizationId, setting } = await readOrganization(organizationNameSchema);
     return { ok: true, organizationId, name: setting };

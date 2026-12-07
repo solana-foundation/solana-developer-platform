@@ -15,13 +15,9 @@ import {
 import { useTranslations } from "@/i18n/provider";
 import { refreshKeepingDashboardUrl } from "@/lib/dashboard-url-state";
 import { saveOrganizationName } from "./organization-settings";
+import type { OrganizationNameLoad } from "./organization-settings-load";
 
 const MAX_NAME_LENGTH = 100;
-
-/** The admin's view of the name: SDP's, to rename, or why it could not be read. */
-export type OrganizationRename =
-  | { ok: true; organizationId: string; name: string }
-  | { ok: false; error: string };
 
 /**
  * The organization's name and ID; with `rename`, the name row carries a pencil that edits it.
@@ -29,7 +25,7 @@ export type OrganizationRename =
  * @param props - The component props.
  * @param props.rename - SDP's name for an admin, or its load error; null for everyone else.
  */
-export function OrganizationDetails({ rename }: { rename: OrganizationRename | null }) {
+export function OrganizationDetails({ rename }: { rename: OrganizationNameLoad | null }) {
   const t = useTranslations();
   const { organization } = useOrganization();
   // A save shows at once; it gives way as soon as the server's name differs from the one it
@@ -43,25 +39,37 @@ export function OrganizationDetails({ rename }: { rename: OrganizationRename | n
   return (
     <RecordSection title={t("Shared.organizationSettings.detailsTitle")}>
       <RecordList>
-        {rename === null ? (
-          <RecordRow label={label}>{organization.name}</RecordRow>
-        ) : rename.ok ? (
-          <OrganizationNameRow
-            organizationId={rename.organizationId}
-            name={saved?.from === rename.name ? saved.name : rename.name}
-            onSaved={(name) => {
-              setSaved({ from: rename.name, name });
-              // The switcher reads Clerk's copy, which the API renamed after its commit.
-              void organization.reload();
-            }}
-          />
-        ) : (
-          <RecordRow label={label}>
-            <span className="text-error" role="alert">
-              {t("Shared.organizationSettings.nameLoadFailed", { error: rename.error })}
-            </span>
-          </RecordRow>
-        )}
+        {(() => {
+          // A member reads Clerk's copy; an admin, SDP's name or why it could not be read.
+          switch (rename?.ok) {
+            case undefined:
+              return <RecordRow label={label}>{organization.name}</RecordRow>;
+            case true:
+              return (
+                <OrganizationNameRow
+                  organizationId={rename.organizationId}
+                  name={saved?.from === rename.name ? saved.name : rename.name}
+                  onSaved={(name) => {
+                    setSaved({ from: rename.name, name });
+                    // The switcher reads Clerk's copy, which the API renamed after its commit.
+                    void organization.reload();
+                  }}
+                />
+              );
+            case false:
+              return (
+                <RecordRow label={label}>
+                  <span className="text-error" role="alert">
+                    {t("Shared.organizationSettings.nameLoadFailed", { error: rename.error })}
+                  </span>
+                </RecordRow>
+              );
+            default: {
+              const unreachable: never = rename;
+              return unreachable;
+            }
+          }
+        })()}
         <RecordRow label={t("Shared.SharedComponents.organizationId")} copy={organization.id}>
           <span className="tabular-nums">{organization.id}</span>
         </RecordRow>

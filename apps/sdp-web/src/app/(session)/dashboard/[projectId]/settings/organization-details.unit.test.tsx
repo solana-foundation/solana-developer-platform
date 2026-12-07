@@ -9,8 +9,9 @@ import { I18nProvider } from "@/i18n/provider";
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { restoreWindowLocation } from "@/test/window-location";
-import { OrganizationDetails, type OrganizationRename } from "./organization-details";
+import { OrganizationDetails } from "./organization-details";
 import * as organizationSettings from "./organization-settings";
+import type { OrganizationNameLoad } from "./organization-settings-load";
 
 const organization = { id: "org_clerk", name: "Acme Labs", reload: vi.fn() };
 
@@ -24,7 +25,7 @@ const mocks = {
   toast: { success: vi.spyOn(toast, "success"), error: vi.spyOn(toast, "error") },
 };
 
-function details(rename: OrganizationRename | null) {
+function details(rename: OrganizationNameLoad | null) {
   return (
     <I18nProvider locale="en" messages={getMessages("en")}>
       <OrganizationDetails rename={rename} />
@@ -32,7 +33,7 @@ function details(rename: OrganizationRename | null) {
   );
 }
 
-function renderDetails(rename: OrganizationRename | null) {
+function renderDetails(rename: OrganizationNameLoad | null) {
   return render(details(rename));
 }
 
