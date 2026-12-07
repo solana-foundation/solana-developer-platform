@@ -7,7 +7,7 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type {
   EarnMovementsRepository,
   EarnPositionRow,
-  WalletMovementTotals,
+  PositionLedgerTotals,
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
 
@@ -46,7 +46,7 @@ export interface EarnEarnedFigures {
  * unknown too: a missed deposit must never read as yield.
  */
 export function settledPrincipal(
-  totals: WalletMovementTotals | undefined
+  totals: PositionLedgerTotals | undefined
 ): EarnSettledPrincipal | null {
   if (
     totals === undefined ||
@@ -112,13 +112,13 @@ export function earnedFigures(
  * null, so every position surface reads them as unknown from this decision.
  */
 export async function readSettledPrincipals(
-  repository: Pick<EarnMovementsRepository, "aggregateWalletMovements">,
+  repository: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
   scope: { organizationId: string; environment: SdpEnvironment },
   rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known">[],
   liveReadStartedAt: number
 ): Promise<ReadonlyMap<string, EarnSettledPrincipal | null>> {
   const tracked = rows.filter((row) => row.cost_basis_known !== false);
-  const totals = await repository.aggregateWalletMovements({
+  const totals = await repository.aggregatePositionLedgers({
     ...scope,
     positionIds: [...new Set(tracked.map((row) => row.id))],
     changedSince: new Date(liveReadStartedAt - LIVE_READ_LEDGER_MARGIN_MS).toISOString(),

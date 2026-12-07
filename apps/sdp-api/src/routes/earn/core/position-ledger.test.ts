@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { WalletMovementTotals } from "@/db/repositories/earn-movements.repository";
+import type { PositionLedgerTotals } from "@/db/repositories/earn-movements.repository";
 import {
   combineSettledPrincipals,
   earnedFigures,
@@ -8,7 +8,7 @@ import {
   settledPrincipalOf,
 } from "./position-ledger";
 
-const settled: WalletMovementTotals = {
+const settled: PositionLedgerTotals = {
   finalizedDeposits: "4",
   unvaluedDepositCount: 0,
   finalizedWithdrawals: "1.5",
@@ -68,11 +68,11 @@ describe("Earn position ledger", () => {
   });
 
   it("reads the ledger once, only for holdings with known history", async () => {
-    const aggregateWalletMovements = vi.fn(async () => new Map([["tracked", settled]]));
+    const aggregatePositionLedgers = vi.fn(async () => new Map([["tracked", settled]]));
     const startedAt = Date.parse("2026-12-04T12:00:00.000Z");
     // Imported and discovered holdings both carry cost_basis_known: false.
     const principals = await readSettledPrincipals(
-      { aggregateWalletMovements },
+      { aggregatePositionLedgers },
       { organizationId: "org", environment: "sandbox" },
       [
         { id: "tracked", cost_basis_known: true },
@@ -82,8 +82,8 @@ describe("Earn position ledger", () => {
       ],
       startedAt
     );
-    expect(aggregateWalletMovements).toHaveBeenCalledTimes(1);
-    expect(aggregateWalletMovements).toHaveBeenCalledWith({
+    expect(aggregatePositionLedgers).toHaveBeenCalledTimes(1);
+    expect(aggregatePositionLedgers).toHaveBeenCalledWith({
       organizationId: "org",
       environment: "sandbox",
       positionIds: ["tracked", "unread"],

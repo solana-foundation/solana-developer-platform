@@ -2226,7 +2226,7 @@ describe("Earn queued withdrawal repository", () => {
     // The fulfilled request now exists BOTH as a persisted movement and as a
     // queue row; each position's earned totals must count its payout once,
     // custody and owner-address alike.
-    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
+    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers(
       {
         organizationId: ORG,
         environment: "sandbox",
@@ -2251,7 +2251,7 @@ describe("Earn queued withdrawal repository", () => {
 
   it("counts an open custody request against its position's earnings", async () => {
     await createRequest();
-    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
+    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers(
       {
         organizationId: ORG,
         environment: "sandbox",
@@ -2283,7 +2283,7 @@ describe("Earn queued withdrawal repository", () => {
       fulfilledAt: "2026-09-18T01:00:00.000Z",
     });
     const aggregate = (offsetMs: number) =>
-      createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements({
+      createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers({
         organizationId: ORG,
         environment: "sandbox",
         positionIds: [POSITION, OWNER_POSITION],
@@ -2324,7 +2324,7 @@ describe("Earn queued withdrawal repository", () => {
     await fulfill(second.request.id, "9.8");
     expect(await fulfill(first.request.id, "9.9")).toBeNull();
     expect(await fulfill(second.request.id, "9.8")).toBeNull();
-    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
+    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers(
       {
         organizationId: ORG,
         environment: "sandbox",

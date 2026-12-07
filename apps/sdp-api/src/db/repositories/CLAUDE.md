@@ -122,7 +122,7 @@ Things that will bite:
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.
 - **Earnings read the ledger by position, never by project or owner.**
-  `aggregateWalletMovements` keys on position IDs the route already
+  `aggregatePositionLedgers` keys on position IDs the route already
   authorized. Custody rows carry no owner address and can carry a null or
   sibling project stamp, so either filter drops deposits, and a dropped
   deposit reads as yield.

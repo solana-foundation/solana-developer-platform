@@ -301,7 +301,7 @@ have unknown acquisition time and cost basis. A live balance is not earned yield
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregateWalletMovements` read per request, after every live read. Movements
+`aggregatePositionLedgers` read per request, after every live read. Movements
 are recorded before broadcast, so anything the live value reflects has a row.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
 movement or an open queued request. A ledger change within

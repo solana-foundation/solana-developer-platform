@@ -362,13 +362,13 @@ export interface EarnMovementsRepository {
    * filter: custody rows can carry a null or sibling project stamp, and a
    * missed deposit would read as yield.
    */
-  aggregateWalletMovements(params: {
+  aggregatePositionLedgers(params: {
     organizationId: string;
     environment: SdpEnvironment;
     positionIds: readonly string[];
     /** ISO time, compared with each row's `updated_at` (the `sdp_iso_now()` shape). */
     changedSince: string;
-  }): Promise<Map<string, WalletMovementTotals>>;
+  }): Promise<Map<string, PositionLedgerTotals>>;
   /**
    * SDP-wide money INTO one vault, summed across every organization on the
    * environment (ADR 0004 layer 1, PRO-1934): non-failed vault deposits
@@ -639,7 +639,7 @@ interface ShareAccountRentAttribution {
 }
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
-export interface WalletMovementTotals {
+export interface PositionLedgerTotals {
   /** Σ finalized deposits, deposit-token units. */
   finalizedDeposits: string;
   /** Finalized deposits whose actual amount has not been observed. */
@@ -1342,7 +1342,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       return Boolean(row);
     },
 
-    async aggregateWalletMovements(params) {
+    async aggregatePositionLedgers(params) {
       if (params.positionIds.length === 0) return new Map();
       const positionIds = [...params.positionIds];
       // Postgres numeric is exact, and every summed row shares its position's
@@ -1445,7 +1445,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           open_withdrawal_request_count: number;
           recent_change_count: number;
         }>();
-      const totals = new Map<string, WalletMovementTotals>();
+      const totals = new Map<string, PositionLedgerTotals>();
       for (const row of result.results ?? []) {
         totals.set(row.position_id, {
           finalizedDeposits: row.finalized_deposits,
