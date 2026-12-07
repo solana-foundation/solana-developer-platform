@@ -2,13 +2,12 @@
 
 import type { CustodyWalletSummary } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
-import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SearchInput } from "@sdp/ui/search-input";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { LayoutGridIcon, RotateCwIcon, Rows3Icon, SearchIcon } from "lucide-react";
+import { LayoutGridIcon, Rows3Icon, SearchIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +29,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { WalletsToolbarRowHold } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
+import { ReadStamp } from "@/components/read-stamp";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
@@ -367,23 +367,16 @@ function WalletsToolbar({
 
   return (
     <>
-      <span className="flex items-center gap-2 text-body text-tertiary">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={refresh}
-          aria-label={t("DashboardCustody.refreshWallets")}
-          className="-mr-1"
-        >
-          <RotateCwIcon
-            className={cn("size-4", isValidating && "animate-spin motion-reduce:animate-none")}
-          />
-        </Button>
-        {refreshedAt ? (
-          <time dateTime={refreshedAt.toISOString()}>{refreshedAtFormat.format(refreshedAt)}</time>
-        ) : null}
-      </span>
+      <ReadStamp
+        label={t("DashboardCustody.refreshWallets")}
+        onRefresh={refresh}
+        readAt={
+          refreshedAt
+            ? { text: refreshedAtFormat.format(refreshedAt), dateTime: refreshedAt.toISOString() }
+            : undefined
+        }
+        refreshing={isValidating}
+      />
       <SegmentedControl
         ariaLabel={t("DashboardCustody.walletView")}
         value={view}

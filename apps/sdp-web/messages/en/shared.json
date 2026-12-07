@@ -796,5 +796,10 @@
       "passwordWeak": "That password is too easy to guess. Make it longer.",
       "passwordTooLong": "That password is too long."
     }
+  },
+  "readStamp": {
+    "justNow": "Just now",
+    "minutesAgo": "{count} min ago",
+    "hoursAgo": "{count} h ago"
   }
 }
