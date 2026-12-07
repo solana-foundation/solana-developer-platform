@@ -87,6 +87,8 @@
       "liveBalances": "Live balances",
       "balanceUnavailable": "Balance unavailable",
       "noTokenBalances": "No cash balances",
+      "walletsEmptyTitle": "No custody wallets yet",
+      "walletsEmptyDescription": "Create a wallet to deposit into a strategy.",
       "unnamedWallet": "Unnamed wallet",
       "vaultPositionsTitle": "Active positions",
       "vaultPositionsDescription": "Every open vault position recorded for the selected project, hydrated from chain when the provider is available.",

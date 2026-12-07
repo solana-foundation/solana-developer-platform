@@ -32,9 +32,15 @@ vi.mock("@/i18n/provider", () => ({
 }));
 // Other routes slide open through HeightReveal, which measures itself with a ResizeObserver.
 stubResizeObserver();
-vi.mock("@/contexts/dashboard-workspace-context", () => ({
-  useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
+const workspace = vi.hoisted(() => ({
+  selectedProjectId: "project",
+  flags: { custody: true },
+  dashboardAccess: { capabilities: { canManageCustody: true } },
 }));
+vi.mock("@/contexts/dashboard-workspace-context", () => ({
+  useOptionalDashboardWorkspace: () => workspace,
+}));
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
 vi.mock("@/lib/earn-core-data", () => ({
   earnCoreClient: mocks,
@@ -169,6 +175,7 @@ const escrowedPosition: EarnVaultPosition = {
 beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
+  workspace.dashboardAccess.capabilities.canManageCustody = true;
   resetIdempotencyKeyStoresForTests();
   // Wallet inventory enters through the hook's real interface, spied on the
   // module instance (Tests — Module mocking reserves `vi.mock` for
@@ -462,6 +469,30 @@ describe("Earn operation review", () => {
     expect(screen.getByText("positiveAmount")).toBeDefined();
     expect(screen.queryByText("invalidSlippage")).toBeNull();
     expect(mocks.deposit).not.toHaveBeenCalled();
+  });
+
+  it("says a project with no custody wallet has none, and where a manager makes one", () => {
+    vi.spyOn(fundingWallets, "useEarnFundingWallets").mockReturnValue({
+      wallets: [],
+      error: undefined,
+      isLoading: false,
+      refresh: () => undefined,
+      refreshBalances: async () => undefined,
+    });
+    const view = render(
+      <EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />
+    );
+    expect(screen.getByText("walletsEmptyTitle")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "createWallet" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/wallets/setup"
+    );
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+
+    view.unmount();
+    workspace.dashboardAccess.capabilities.canManageCustody = false;
+    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    expect(screen.getByText("walletsEmptyDescription")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "createWallet" })).toBeNull();
   });
 
   it("prepares a deposit from the first eligible wallet and the strategy's mint", async () => {
