@@ -209,7 +209,7 @@ describe("activateSubscriptionPlan", () => {
     const claimedAt = new Date().toISOString();
     const { repo, current } = repoFor(draftPlan({ activation_claimed_at: claimedAt }));
     await expect(
-      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(chain.sends).toEqual([]);
     expect(current().activation_claimed_at).toBe(claimedAt);
@@ -219,7 +219,7 @@ describe("activateSubscriptionPlan", () => {
     const { repo, current } = repoFor(
       draftPlan({ activation_claimed_at: "2026-11-17T00:00:00.000Z" })
     );
-    await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet });
     expect(chain.sends).toEqual(["sig_1"]);
     expect(current()).toMatchObject({ status: "active", activation_claimed_at: null });
   });
@@ -228,7 +228,7 @@ describe("activateSubscriptionPlan", () => {
     chain.refuse = true;
     const { repo, current } = repoFor(draftPlan());
     await expect(
-      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toThrow("custody refused");
     expect(current().activation_claimed_at).toBeNull();
   });
