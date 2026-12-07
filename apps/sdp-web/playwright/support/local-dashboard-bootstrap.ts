@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Browser, Page, Response } from "@playwright/test";
 import type { CounterpartyAccountResponse, CounterpartyResponse } from "@sdp/types/counterparties";
-import type { WalletFaucetResponse } from "@sdp/types/custody";
+import type { WalletSolFaucetResponse } from "@sdp/types/custody";
 import type { OrganizationSettings, OrganizationTier } from "@sdp/types/organizations";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import type { ListProjectsResponse } from "@sdp/types/projects";
@@ -435,7 +435,7 @@ async function requestWalletAirdropLamports(
     }
   }
 
-  const airdrop = await api.post<WalletFaucetResponse>(
+  const airdrop = await api.post<WalletSolFaucetResponse>(
     `/internal/dashboard/wallets/${encodeURIComponent(wallet.walletId)}/faucet`
   );
   if (airdrop.status === "failed") {

@@ -297,7 +297,7 @@ describe("Overview", () => {
     await renderView({ ...wallet, isRuntimeExecutionAllowed: false }, "overview", null);
 
     expect(await screen.findByText("Restricted")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Request devnet SOL" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Get test funds" })).toBeNull();
   });
 });
 

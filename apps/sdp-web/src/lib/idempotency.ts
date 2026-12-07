@@ -95,6 +95,9 @@ export function movementStatusOf(json: unknown): MoneyMovementStatus | null {
 
 /** sdp-api's error envelope, as far as the code goes. */
 const apiErrorCodeSchema = z.object({ error: z.object({ code: z.string() }) });
+const apiErrorReasonSchema = z.object({
+  error: z.object({ details: z.object({ reason: z.string() }) }),
+});
 
 /**
  * The error code an sdp-api error body names, or `null` for a body that names
@@ -111,6 +114,22 @@ export function apiErrorCode(text: string): string | null {
   }
   const parsed = apiErrorCodeSchema.safeParse(json);
   return parsed.success ? parsed.data.error.code : null;
+}
+
+/**
+ * The `error.details.reason` an sdp-api error body names, or `null` for a body that names none.
+ *
+ * @param text - The response body as received.
+ */
+export function apiErrorReason(text: string): string | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = apiErrorReasonSchema.safeParse(json);
+  return parsed.success ? parsed.data.error.details.reason : null;
 }
 
 /**

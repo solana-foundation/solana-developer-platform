@@ -56,6 +56,7 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "custody GET /internal/dashboard/custody/fireblocks/proposals",
   "custody GET /internal/dashboard/custody/providers",
   "custody GET /internal/dashboard/fireblocks/destination-eligibility",
+  "custody GET /internal/dashboard/wallets/faucet",
   "custody GET /v1/wallets",
   "custody GET /v1/wallets/:walletId",
   "custody GET /v1/wallets/balances/aggregate",

@@ -25,6 +25,8 @@ export interface ProviderJsonRequest {
   timeoutMs: number;
   /** The most the answer may hold; a larger one is refused before it fills memory. */
   maxBytes: number;
+  /** A 2xx with an empty body is an answer (parsed as `undefined`), for an endpoint that sends 204. */
+  acceptEmptyBody?: boolean;
 }
 
 /**
@@ -41,7 +43,7 @@ export async function fetchProviderJson<Schema extends z.ZodType>(
   provider: string,
   url: URL | string,
   schema: Schema,
-  { method, headers, body, timeoutMs, maxBytes }: ProviderJsonRequest
+  { method, headers, body, timeoutMs, maxBytes, acceptEmptyBody = false }: ProviderJsonRequest
 ): Promise<z.output<Schema>> {
   const response = await fetch(url, {
     method,
@@ -88,7 +90,7 @@ export async function fetchProviderJson<Schema extends z.ZodType>(
 
   let answer: unknown;
   try {
-    answer = JSON.parse(raw);
+    answer = acceptEmptyBody && raw.trim() === "" ? undefined : JSON.parse(raw);
   } catch {
     throw providerUnavailable(`${provider} answered with a body that is not JSON`, {
       provider,
