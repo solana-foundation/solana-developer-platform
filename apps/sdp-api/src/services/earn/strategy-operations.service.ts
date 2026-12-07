@@ -855,9 +855,18 @@ export async function advanceEarnOperation(
       (await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height);
     switch (observation.phase) {
       case "pending":
-      // Still open at the provider; its cancel refuses anything but pending.
-      case "executing":
         return pendingCustodyProposal(proposer, binding, observation, expired);
+      // Past signing at the provider, which refuses to cancel it: wait for it to end.
+      case "executing":
+        return update({
+          status: "awaiting_signature",
+          resourceRef: null,
+          error: null,
+          nextAction: {
+            type: "wait",
+            reason: "Waiting for the provider to finish the signing request",
+          },
+        });
       case "failed":
       case "cancelled": {
         const cancelled = stopping && observation.phase === "cancelled";
