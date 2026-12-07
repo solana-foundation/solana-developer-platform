@@ -33,27 +33,8 @@ export const CUSTODY_PROVIDERS = [
 export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
 export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
-/**
- * Managed providers with no setup step: the project's first wallet create for
- * one makes its Managed config, and the setup endpoint does not accept it.
- */
-export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
-  "fireblocks",
-  "privy",
-  "coinbase_cdp",
-  "para",
-  "turnkey",
-  "dfns",
-  "ibm_haven",
-  "utila",
-] as const satisfies readonly ManagedCustodyProvider[];
-export type ManagedCustodyProviderWithoutSetup =
-  (typeof MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP)[number];
-
-export function isManagedCustodyProviderWithoutSetup(
-  provider: CustodyProvider
-): provider is ManagedCustodyProviderWithoutSetup {
-  return MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP.some((withoutSetup) => withoutSetup === provider);
+export function isCustodyProvider(value: string): value is CustodyProvider {
+  return CUSTODY_PROVIDERS.some((provider) => provider === value);
 }
 
 /** Whose provider account an integration runs under: the deployment's own (`managed`) or one the project supplied (`byok`). */
@@ -182,14 +163,6 @@ export function isStagedProviderRefusalReason(
 ): reason is StagedProviderRefusalReason {
   return STAGED_PROVIDER_REFUSAL_REASONS.some((stagedReason) => stagedReason === reason);
 }
-
-/**
- * A custody provider's status on a dashboard that lists only the providers the
- * project can use: `active` once it is set up, `available` until then. A
- * provider the project cannot use is hidden, never shown with a status.
- */
-export const CUSTODY_PROVIDER_DISPLAY_STATUSES = ["available", "active"] as const;
-export type CustodyProviderDisplayStatus = (typeof CUSTODY_PROVIDER_DISPLAY_STATUSES)[number];
 
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
@@ -546,17 +519,9 @@ export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigSta
   );
 export type CustodyWalletStatus = "active" | "inactive";
 
-export interface InitializeLocalSigningRequest {
-  provider: "local";
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export type InitializeSigningRequest = InitializeLocalSigningRequest;
-
 /**
- * The provider account a new custody wallet lives under: the project's Managed
- * config for a provider, or a BYOK connection. Exactly one is named.
+ * The provider account a new custody wallet lives under: SDP's Managed account
+ * for a provider, or a BYOK connection. Exactly one is named.
  */
 export type CustodyWalletOwnerTarget =
   | { provider: CustodyProvider; connectionId?: never }
@@ -578,20 +543,9 @@ export interface SignerCheckRequest {
   walletId?: string;
 }
 
-export interface CustodyConfigSummary {
-  id: string;
-  organizationId: string;
-  projectId: string | null;
-  provider: CustodyProvider;
-  status: CustodyConfigStatus;
-  createdAt: string;
-}
-
-export type CustodyWalletOwner =
-  | { custodyConfigId: string; custodyConnectionId?: never }
-  | { custodyConfigId?: never; custodyConnectionId: string };
-
-export type CustodyWalletSummary = CustodyWalletOwner & {
+export interface CustodyWalletSummary {
+  /** Present for a BYOK wallet; absent for a Managed one. */
+  custodyConnectionId?: string;
   id: string;
   provider?: CustodyProvider;
   isRuntimeExecutionAllowed: boolean;
@@ -602,7 +556,7 @@ export type CustodyWalletSummary = CustodyWalletOwner & {
   status: CustodyWalletStatus;
   createdAt: string;
   balances?: CustodyWalletTokenBalance[];
-};
+}
 
 export interface CustodyWalletBalance {
   token: "SOL";
@@ -659,19 +613,9 @@ export interface CustodyWalletMetadataResponse {
   wallet: CustodyWalletMetadata;
 }
 
-export interface CustodyConfigsResponse {
-  configs: CustodyConfigSummary[];
-}
-
 export interface DeleteWalletResponse {
   walletId: string;
   deleted: true;
-}
-
-export interface InitializeSigningResponse {
-  configId: string;
-  publicKey: string;
-  walletId: string;
 }
 
 export interface SignerCheckResponse {
@@ -773,21 +717,10 @@ export function isProviderCredentialCreationInProgress(status: ProviderCredentia
   return status === "creating";
 }
 
-/**
- * Which record actually backs signing for a provider in the current scope.
- *
- * `none` covers the case that matters most for setup: a provider the deployment
- * has environment credentials for is *available to install*, not installed. Only
- * an explicit initialize produces a Config, and only a checked credential
- * produces a Connection.
- */
-export type CustodyEffectiveTargetType = "none" | "config" | "connection";
-
 export interface CustodyProviderSetupStatus {
   provider: CustodyProvider;
-  /** An active `custody_configs` row exists in this scope — the legacy path. */
-  hasLegacyConfig: boolean;
-  effectiveTargetType: CustodyEffectiveTargetType;
+  /** SDP supplies the provider to this project as Managed custody (Integration State Provided). */
+  managedProvided: boolean;
   /** Bounded per provider: counts only, never a nested Connection inventory. */
   connectionCounts: Record<CustodyConnectionLifecycle, number>;
 }

@@ -4,7 +4,7 @@ import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedManagedCustodyConfig, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   expectProjectScoped,
@@ -34,7 +34,6 @@ describe("custodyWalletForParty", () => {
     await seedTestDatabase(env as Parameters<typeof seedTestDatabase>[0]);
     const db = getDb(env);
     await db.prepare("DELETE FROM custody_wallets").run();
-    await db.prepare("DELETE FROM custody_configs").run();
     await db.prepare("DELETE FROM projects").run();
 
     await db
@@ -72,11 +71,6 @@ describe("custodyWalletForParty", () => {
       id: "cwlt_party",
       walletId: "w1",
       publicKey: PARTY_ADDRESS,
-    });
-    await seedManagedCustodyConfig(db, {
-      organizationId: OTHER_ORG_ID,
-      projectId: OTHER_ORG_PROJECT_ID,
-      provider: "local",
     });
   });
 

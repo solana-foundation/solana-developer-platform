@@ -1,5 +1,5 @@
 import { configuredManagedRpcProviders } from "@sdp/rpc/factory";
-import type { CustodyProvider, ProviderMode } from "@sdp/types/custody";
+import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
 import type { CustodySetup, Integration, Integrations } from "@sdp/types/integrations";
 import { assertNever } from "@sdp/types/payments";
 import type { ProjectProviderAvailabilityEntry } from "@sdp/types/provider-access";
@@ -11,14 +11,9 @@ import {
 } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 
-interface ActiveCustodyRecordRow {
-  provider: CustodyProvider;
-  mode: ProviderMode;
-}
-
 /**
  * The project's provider availability with each custody provider's setup,
- * read from one snapshot so a setup that changes records mid-read is never
+ * read from one snapshot so a Connection that changes mid-read is never
  * reported as neither. Availability follows the rule that admits the
  * provider's use, so an available entry is never refused for availability at
  * its entry point.
@@ -31,11 +26,11 @@ export async function getProjectIntegrations(
   scope: ProjectProviderScope,
   isProviderInChannel: (entry: ProjectProviderAvailabilityEntry) => boolean
 ): Promise<Integrations> {
-  const { availability, activeCustodyModes } = await db.transaction(async (tx) => {
+  const { availability, connectedProviders } = await db.transaction(async (tx) => {
     await tx.queryMany("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
     return {
       availability: await getProjectProviderAvailability(env, tx, scope),
-      activeCustodyModes: await loadActiveCustodyModes(tx, scope),
+      connectedProviders: await loadActiveConnectionProviders(tx, scope),
     };
   });
 
@@ -44,7 +39,7 @@ export async function getProjectIntegrations(
       case "custody":
         return {
           ...entry,
-          setup: custodySetup(entry.modes, activeCustodyModes.get(entry.provider)),
+          setup: custodySetup(entry.modes, connectedProviders.has(entry.provider)),
         };
       case "compliance":
       case "ramps":
@@ -62,46 +57,36 @@ export async function getProjectIntegrations(
   return { environment: availability.environment, providers: [...providers, ...rpc] };
 }
 
-async function loadActiveCustodyModes(
+async function loadActiveConnectionProviders(
   db: DatabaseExecutor,
   scope: ProjectProviderScope
-): Promise<Map<CustodyProvider, Set<ProviderMode>>> {
-  const rows = await db.queryMany<ActiveCustodyRecordRow>(
-    `SELECT provider, 'managed' AS mode
-       FROM custody_configs
-      WHERE organization_id = ?
-        AND project_id = ?
-        AND status = 'active'
-     UNION
-     SELECT provider, 'byok' AS mode
+): Promise<Set<CustodyProvider>> {
+  const rows = await db.queryMany<{ provider: CustodyProvider }>(
+    `SELECT DISTINCT provider
        FROM custody_connections
       WHERE organization_id = ?
         AND project_id = ?
         AND status = 'active'`,
-    [scope.organizationId, scope.projectId, scope.organizationId, scope.projectId]
+    [scope.organizationId, scope.projectId]
   );
-  const modesByProvider = new Map<CustodyProvider, Set<ProviderMode>>();
-  for (const row of rows) {
-    const modes = modesByProvider.get(row.provider) ?? new Set<ProviderMode>();
-    modes.add(row.mode);
-    modesByProvider.set(row.provider, modes);
-  }
-  return modesByProvider;
+  return new Set(rows.map((row) => row.provider));
 }
 
 /**
- * Connected only while the project may still use the mode its record runs in;
- * a project's own account is the stronger statement of setup, so BYOK wins when
- * the project holds both records.
+ * A project's own account is the stronger statement of setup, so an active
+ * Connection wins while the project may still use BYOK. Otherwise a provider
+ * the project may use as Managed custody is provided: SDP supplies it and
+ * there is nothing to set up.
  */
 function custodySetup(
-  admittedModes: readonly ProviderMode[],
-  activeModes: ReadonlySet<ProviderMode> | undefined
+  admittedModes: readonly CustodyMode[],
+  hasActiveConnection: boolean
 ): CustodySetup {
-  const connectedMode = (["byok", "managed"] as const).find(
-    (mode) => activeModes?.has(mode) && admittedModes.includes(mode)
-  );
-  return connectedMode === undefined
-    ? { status: "not_connected" }
-    : { status: "connected", mode: connectedMode };
+  if (hasActiveConnection && admittedModes.includes("byok")) {
+    return { status: "connected", mode: "byok" };
+  }
+  if (admittedModes.includes("managed")) {
+    return { status: "provided" };
+  }
+  return { status: "not_connected" };
 }

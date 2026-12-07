@@ -16,7 +16,8 @@ export interface WalletsPlaygroundWalletView {
 }
 
 interface BuildWalletsPlaygroundConfigOptions {
-  connectedProviders: KnownCustodyProvider[];
+  /** The custody providers SDP provides to the project as Managed custody. */
+  managedProviders: KnownCustodyProvider[];
   wallets: WalletsPlaygroundWalletView[];
   t: ReturnType<typeof useTranslations>;
 }
@@ -67,12 +68,12 @@ function buildSelectOrTextField(
 }
 
 export function buildWalletsPlaygroundEndpointConfigs({
-  connectedProviders,
+  managedProviders,
   wallets,
   t,
 }: BuildWalletsPlaygroundConfigOptions): ApiPlaygroundEndpointConfig[] {
   const walletOptions = buildWalletOptions(wallets);
-  const providerOptions = buildProviderOptions(connectedProviders);
+  const providerOptions = buildProviderOptions(managedProviders);
   const firstWallet = wallets[0];
   const exampleWalletId = firstWallet?.walletId ?? "privy_wallet_123";
   const exampleWalletLabel = firstWallet?.label?.trim() || t("DashboardCustody.mainWallet");
@@ -104,25 +105,6 @@ export function buildWalletsPlaygroundEndpointConfigs({
                     publicKey: examplePublicKey,
                   },
                 ],
-        },
-      },
-    },
-    {
-      id: "list-wallet-configs",
-      title: t("DashboardCustody.playgroundListWalletConfigs"),
-      method: "GET",
-      path: "/v1/wallets/managed-signing/configurations",
-      pathFields: [],
-      bodyFields: [],
-      expectedResponse: {
-        data: {
-          configs:
-            connectedProviders.length > 0
-              ? connectedProviders.map((provider) => ({
-                  provider,
-                  status: "active",
-                }))
-              : [{ provider: "privy", status: "active" }],
         },
       },
     },
@@ -223,7 +205,7 @@ export function buildWalletsPlaygroundEndpointConfigs({
           wallet: {
             walletId: exampleWalletId,
             label: exampleWalletLabel,
-            provider: connectedProviders[0] ?? "privy",
+            provider: managedProviders[0] ?? "privy",
             publicKey: examplePublicKey,
           },
         },

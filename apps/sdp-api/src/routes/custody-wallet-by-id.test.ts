@@ -60,8 +60,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-const PARA_CONFIG_ID = "cust_cfg_wallet_by_id_para";
-
 async function seedAuthAndConfigs(): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
@@ -110,7 +108,6 @@ async function seedAuthAndConfigs(): Promise<void> {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
     provider: "para",
-    custodyConfigId: PARA_CONFIG_ID,
     id: "cwlt_wallet_by_id_para_a",
     walletId: "para_wallet_a",
     publicKey: TEST_SOLANA_ADDRESSES.wallet2,
@@ -528,7 +525,6 @@ const WALLET_NOT_FOUND = {
 function paraWalletMetadata() {
   return {
     id: "cwlt_wallet_by_id_para_a",
-    custodyConfigId: PARA_CONFIG_ID,
     provider: "para",
     isRuntimeExecutionAllowed: true,
     walletId: "para_wallet_a",

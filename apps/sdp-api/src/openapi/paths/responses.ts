@@ -28,7 +28,6 @@ import {
   listCounterpartyProviderAccountsResponseSchema,
 } from "@/openapi/schemas/counterparties";
 import {
-  custodyConfigsResponseSchema,
   custodyWalletAggregateResponseSchema,
   custodyWalletByIdResponseSchema,
   custodyWalletResponseSchema,
@@ -255,7 +254,6 @@ export const executeUpdateAuthorityResponse = successResponseSchema(
 export const executePauseResponse = successResponseSchema(executePauseResponseSchema);
 export const executeUnpauseResponse = successResponseSchema(executeUnpauseResponseSchema);
 
-export const custodyConfigsResponse = successResponseSchema(custodyConfigsResponseSchema);
 export const custodyWalletResponse = successResponseSchema(custodyWalletResponseSchema);
 export const custodyWalletsResponse = successResponseSchema(custodyWalletsResponseSchema);
 export const custodyWalletAggregateResponse = successResponseSchema(

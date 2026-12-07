@@ -53,7 +53,6 @@ export async function seedSubscriptionAuthorityTenant(
     userId: TEST_USER.id,
     userEmail: TEST_USER.email,
     projectId: tenant.projectId,
-    custodyConfigId: `cfg_${tenant.custodyWalletId}`,
     custodyWalletId: tenant.custodyWalletId,
     providerWalletId: tenant.providerWalletId,
     publicKey: tenant.walletAddress,

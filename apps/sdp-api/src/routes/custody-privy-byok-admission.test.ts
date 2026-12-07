@@ -15,7 +15,6 @@ import {
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
-import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -162,7 +161,7 @@ describe("Managed Privy beside BYOK Privy", () => {
     await clearKVStores(env);
   });
 
-  it("creates the first Managed Privy wallet and its config in a project that also holds a pending Privy Connection", async () => {
+  it("creates a Managed Privy wallet in a project that also holds a pending Privy Connection", async () => {
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "wallet_side_by_side",
       address: TEST_SOLANA_ADDRESSES.wallet2,
@@ -177,7 +176,6 @@ describe("Managed Privy beside BYOK Privy", () => {
       data: {
         wallet: {
           id: expect.any(String),
-          custodyConfigId: expect.any(String),
           isRuntimeExecutionAllowed: true,
           walletId: "privy_wallet_side_by_side",
           publicKey: TEST_SOLANA_ADDRESSES.wallet2,
@@ -189,13 +187,17 @@ describe("Managed Privy beside BYOK Privy", () => {
       },
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
-    const configId = required(custodyWalletResponse.parse(body).data.wallet.custodyConfigId);
     expect(
       await getDb(env).queryOne(
-        "SELECT project_id, provider, status FROM custody_configs WHERE id = ?",
-        [configId]
+        "SELECT project_id, provider, status, custody_connection_id FROM custody_wallets WHERE id = ?",
+        [custodyWalletResponse.parse(body).data.wallet.id]
       )
-    ).toEqual({ project_id: PROJECT_ID, provider: "privy", status: "active" });
+    ).toEqual({
+      project_id: PROJECT_ID,
+      provider: "privy",
+      status: "active",
+      custody_connection_id: null,
+    });
     expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
     expect(await connectionStatus()).toBe("pending");
   });
