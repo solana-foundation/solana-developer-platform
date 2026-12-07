@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
@@ -16,6 +16,7 @@ import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticSignature } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -130,7 +131,10 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
     expect(rpc.calls).toEqual([]);
   });
 
-  async function requestFaucetAsMember(walletId: string): Promise<Response> {
+  async function requestFaucetAsMember(
+    walletId: string,
+    body: Record<string, unknown> = {}
+  ): Promise<Response> {
     const headers = await clerkAdminHeaders(env, getDb(env), {
       userId: USER_ID,
       organizationId: ORGANIZATION_ID,
@@ -141,7 +145,7 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
       {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify(body),
       },
       env
     );
@@ -177,10 +181,154 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
 
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
-        data: { signature: AIRDROP_SIGNATURE, status: "confirmed", lamports: "1000000000" },
+        data: {
+          asset: "sol",
+          signature: AIRDROP_SIGNATURE,
+          status: "confirmed",
+          lamports: "1000000000",
+        },
         meta: { requestId: expect.any(String), timestamp: expect.any(String) },
       });
       expect(airdropRequests()).toEqual([{ cluster: "devnet", recipient }]);
     }
   );
+
+  describe("stablecoins from their issuers", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+
+    it("asks Circle to send devnet USDC to the wallet's own address, with no RPC call", async () => {
+      vi.stubEnv("CIRCLE_FAUCET_API_KEY", "circle-faucet-fixture");
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdc" });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { asset: "usdc", status: "requested" },
+        meta: { requestId: expect.any(String), timestamp: expect.any(String) },
+      });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const [url, options] = required(fetchMock.mock.calls[0]);
+      const init = required(options);
+      expect(String(url)).toBe("https://api.circle.com/v1/faucet/drips");
+      expect(JSON.parse(String(init.body))).toEqual({
+        address: TEST_SOLANA_ADDRESSES.wallet1,
+        blockchain: "SOL-DEVNET",
+        usdc: true,
+        eurc: false,
+      });
+      expect(rpc.calls).toEqual([]);
+    });
+
+    it("refuses a stablecoin when no Circle faucet key is configured, before calling Circle", async () => {
+      vi.stubEnv("CIRCLE_FAUCET_API_KEY", undefined);
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "eurc" });
+
+      expect(errorSchema.parse(await response.json()).error.code).toBe("PROVIDER_NOT_CONFIGURED");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("meters issuer drips per wallet and asset, refusing a second before calling Paxos", async () => {
+      const fetchMock = vi.fn<typeof fetch>(
+        async () => new Response(JSON.stringify({ id: "transfer" }))
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      expect((await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" })).status).toBe(200);
+      const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
+      expect((await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" })).status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives the hour back only when the issuer refused, keeping it when the outcome is unknown", async () => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response("", { status: 400 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "transfer" })))
+        .mockRejectedValueOnce(new DOMException("The operation timed out.", "TimeoutError"))
+        .mockRejectedValueOnce(new TypeError("fetch failed: connection reset"));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const refused = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await refused.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      expect((await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" })).status).toBe(200);
+
+      const timedOut = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
+      expect(errorSchema.parse(await timedOut.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
+      expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
+
+      vi.stubEnv("CIRCLE_FAUCET_API_KEY", "circle-faucet-fixture");
+      const reset = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "eurc" });
+      expect(errorSchema.parse(await reset.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      const afterReset = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "eurc" });
+      expect(errorSchema.parse(await afterReset.json()).error.code).toBe("RATE_LIMITED");
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps the hour after an issuer 5xx, which may follow a sent drip", async () => {
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response("", { status: 502 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const failed = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await failed.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it("refuses an asset the faucet does not send", async () => {
+      const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdt" });
+
+      expect(response.status).toBe(400);
+      expect(rpc.calls).toEqual([]);
+    });
+  });
+});
+
+describe("GET /internal/dashboard/wallets/faucet", () => {
+  beforeEach(async () => {
+    await seedTestDatabase(env);
+    await clearKVStores(env);
+    await seedSandboxWalletAndApiKey();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function readFaucetAssets(): Promise<unknown> {
+    const headers = await clerkAdminHeaders(env, getDb(env), {
+      userId: USER_ID,
+      organizationId: ORGANIZATION_ID,
+      projectId: SANDBOX_PROJECT_ID,
+    });
+    const response = await app.request("/internal/dashboard/wallets/faucet", { headers }, env);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { data: unknown }).data;
+  }
+
+  it("lists every asset while Circle's key is configured", async () => {
+    vi.stubEnv("CIRCLE_FAUCET_API_KEY", "circle-faucet-fixture");
+
+    await expect(readFaucetAssets()).resolves.toEqual({
+      requestable: ["sol", "usdc", "eurc", "pyusd", "usdg"],
+    });
+  });
+
+  it("leaves Circle's tokens to Circle's site without its key", async () => {
+    vi.stubEnv("CIRCLE_FAUCET_API_KEY", "  ");
+
+    await expect(readFaucetAssets()).resolves.toEqual({
+      requestable: ["sol", "pyusd", "usdg"],
+    });
+  });
 });
