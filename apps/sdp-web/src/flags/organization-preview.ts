@@ -65,3 +65,11 @@ export async function organizationModulePredicate(): Promise<(module: SdpModule)
   return (module) =>
     isModuleOpenToOrganization(channel, module, previewModules, SDP_RAMP_PROVIDER_MATURITY);
 }
+
+/**
+ * Whether the signed-in organization may use `module` on this deployment: in channel for
+ * everyone, or a private preview its allowlist names. For a module with no flag of its own.
+ */
+export async function isModuleOpenToSignedInOrganization(module: SdpModule): Promise<boolean> {
+  return (await organizationModulePredicate())(module);
+}

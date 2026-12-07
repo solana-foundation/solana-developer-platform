@@ -1,4 +1,4 @@
-import { isSubscriptionsEnabled } from "@/lib/feature-flags";
+import { isSubscriptionsServed } from "@/lib/private-preview";
 import { collectDueDirectSubscriptions } from "@/services/jobs/collect-direct-subscriptions";
 import { reconcileSubscriptions } from "@/services/jobs/reconcile-subscriptions";
 import type { Env } from "@/types/env";
@@ -29,13 +29,14 @@ async function collectNow(env: Env): Promise<void> {
 /**
  * Direct subscription collection (PRO-2493): signs new pulls, each admitted through
  * `assertMoneyStartAdmitted` as the subscription's mandate. It starts money, so it runs only where
- * the release channel offers the module.
+ * the module is served: in channel, or as a private preview, where admission refuses every
+ * organization the allowlist does not name.
  */
 export const subscriptionsCollectCron = defineCron({
   name: "collect-subscriptions",
   schedule: "*/5 * * * *",
   scope: "cluster",
   effect: "starts",
-  enabled: isSubscriptionsEnabled,
+  enabled: isSubscriptionsServed,
   run: collectNow,
 });
