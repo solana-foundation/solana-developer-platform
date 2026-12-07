@@ -5,23 +5,12 @@
  * Handles DB-backed config resolution and Kit signer access for exact custody wallets.
  */
 
-import {
-  normalizeCoinbaseCdpWalletId,
-  normalizeFireblocksWalletId,
-  normalizeIbmHavenWalletId,
-  normalizeParaWalletId,
-  normalizePrivyWalletId,
-  normalizeTurnkeyWalletId,
-  normalizeUtilaWalletId,
-} from "@sdp/custody/provider-wallet-ids";
-import {
-  createDfnsApiClient,
-  createIbmHavenApiClient,
-  normalizeDfnsWalletId,
-} from "@sdp/custody/providers/dfns/client";
-import { readFireblocksVaultAddress } from "@sdp/custody/providers/fireblocks/credential";
 import { SigningError } from "@sdp/custody/signing";
-import type { CustodyProvider } from "@sdp/types/custody";
+import {
+  type CustodyProvider,
+  isManagedCustodyProviderWithoutSetup,
+  type ManagedCustodyProviderWithoutSetup,
+} from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import { getBase58Codec } from "@solana/codecs";
 import type { Address, TransactionSigner } from "@solana/kit";
@@ -32,7 +21,6 @@ import { AppError } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
@@ -45,16 +33,9 @@ import type {
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import {
-  type CoinbaseCdpProviderConfig,
-  type DfnsProviderConfig,
-  type FireblocksProviderConfig,
-  type IbmHavenProviderConfig,
   type LocalProviderConfig,
-  type ParaProviderConfig,
-  type PrivyProviderConfig,
+  type ProviderConfigRecord,
   parseConfigRecord,
-  type TurnkeyProviderConfig,
-  type UtilaProviderConfig,
 } from "@/services/custody/signing/provider-config";
 import {
   createProviderWallet,
@@ -69,13 +50,14 @@ import {
 import {
   assertCustodyProviderAvailable,
   assertCustodyProviderEnabled,
+  assertCustodySetupAdmitted,
   assertManagedCustodyUseAllowed,
 } from "@/services/provider-availability.service";
 import {
   CustodyConfigStore,
   type CustodyConfigWallet,
-  type CustodyWallet,
   type CustodyWalletIdempotency,
+  type ProviderConfigRecorder,
   type WalletPurpose,
 } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
@@ -88,11 +70,6 @@ const base58 = getBase58Codec();
  */
 export interface SigningConfigStore {
   listActive(orgId: string, projectId: string): Promise<SigningConfigRecord[]>;
-  findByProvider(
-    orgId: string,
-    projectId: string,
-    provider: SigningConfiguration["provider"]
-  ): Promise<SigningConfigRecord | null>;
   findActiveByProvider(
     orgId: string,
     projectId: string,
@@ -114,76 +91,7 @@ export interface SigningConfiguration {
 export interface InitLocalSigningOptions {
   /** Optional label for the root wallet */
   walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Fireblocks provider.
- */
-export interface InitFireblocksSigningOptions {
-  apiKey: string;
-  apiSecretPem: string;
-  vaultAccountId: string;
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Privy provider.
- */
-export interface InitPrivySigningOptions {
-  requestDelayMs?: number;
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Coinbase CDP provider.
- */
-export interface InitCoinbaseCdpSigningOptions {
-  accountPolicy?: string;
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Para provider.
- */
-export interface InitParaSigningOptions {
-  requestDelayMs?: number;
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Turnkey provider.
- */
-export interface InitTurnkeySigningOptions {
-  requestDelayMs?: number;
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with DFNS provider.
- */
-export interface InitDfnsSigningOptions {
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with IBM Digital Asset Haven.
- *
- * IBM Digital Asset Haven is a white-label Dfns deployment; credentials are
- * platform-managed via IBM_HAVEN_* env bindings.
- */
-export interface InitIbmHavenSigningOptions {
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Utila provider.
- *
- * Utila is platform-managed: SDP creates a new Solana sub-wallet inside the
- * configured vault, like the other hosted providers.
- */
-export interface InitUtilaSigningOptions {
-  /** Optional label for the first wallet created in the vault. */
-  walletLabel?: string;
+  recordProviderConnected: ProviderConfigRecorder;
 }
 
 /**
@@ -195,26 +103,11 @@ export interface InitSigningResult {
   walletId: string;
 }
 
-type ReusableSigningProvider = "privy" | "coinbase_cdp" | "para" | "turnkey" | "utila";
-
-/** Full provider payload stored encrypted in custody_configs.config_encrypted. */
-type ProviderConfigJson =
-  | LocalProviderConfig
-  | FireblocksProviderConfig
-  | PrivyProviderConfig
-  | CoinbaseCdpProviderConfig
-  | ParaProviderConfig
-  | TurnkeyProviderConfig
-  | DfnsProviderConfig
-  | IbmHavenProviderConfig
-  | UtilaProviderConfig;
-
 /**
  * Domain service for signing operations.
  * Manages provider resolution, initialization, and async signing coordination.
  */
 export class SigningService {
-  private providerCache = new Map<string, WalletSignerFactory>();
   private custodyCipher: CustodyCipher | null = null;
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
@@ -229,7 +122,7 @@ export class SigningService {
     },
     private env: Env
   ) {
-    this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env, this.providerCache);
+    this.runtimeTargets = new CustodyRuntimeTargets(getDb(env), env);
   }
 
   /**
@@ -294,51 +187,6 @@ export class SigningService {
     return this.configStore.findActiveByProvider(orgId, projectId, provider);
   }
 
-  private async findExistingProviderWallet(
-    orgId: string,
-    projectId: string,
-    provider: ReusableSigningProvider
-  ): Promise<{ config: SigningConfigRecord; wallet: CustodyWallet } | null> {
-    const existingProviderConfig = await this.configStore.findByProvider(
-      orgId,
-      projectId,
-      provider
-    );
-    if (!existingProviderConfig) {
-      return null;
-    }
-
-    const [firstWallet] = await this.configStore.getWallets(existingProviderConfig.id);
-    if (!firstWallet) {
-      return null;
-    }
-
-    return {
-      config: existingProviderConfig,
-      wallet: firstWallet,
-    };
-  }
-
-  private async findReusableProviderWallet(
-    orgId: string,
-    projectId: string,
-    provider: ReusableSigningProvider
-  ): Promise<{ configId: string; wallet: CustodyWallet } | null> {
-    const existingProviderWallet = await this.findExistingProviderWallet(
-      orgId,
-      projectId,
-      provider
-    );
-    if (!existingProviderWallet) {
-      return null;
-    }
-
-    return {
-      configId: existingProviderWallet.config.id,
-      wallet: existingProviderWallet.wallet,
-    };
-  }
-
   /**
    * Atomically persist a freshly provisioned provider: the config row with
    * its full encrypted payload and the first wallet record land in one
@@ -348,58 +196,34 @@ export class SigningService {
   private async persistInitializedProvider(params: {
     orgId: string;
     projectId: string;
-    configJson: ProviderConfigJson;
+    configJson: LocalProviderConfig;
     walletId: string;
     publicKey: Address;
     walletLabel: string;
+    recordProviderConnected: ProviderConfigRecorder;
   }): Promise<InitSigningResult> {
     const provider = params.configJson.provider;
 
-    const { configId } = await this.configStore.saveProviderConfig({
-      orgId: params.orgId,
-      projectId: params.projectId,
-      provider,
-      configJson: params.configJson,
-      wallet: {
-        walletId: params.walletId,
-        publicKey: params.publicKey,
-        label: params.walletLabel,
-        purpose: "transfer",
+    const { configId } = await this.configStore.saveProviderConfig(
+      {
+        orgId: params.orgId,
+        projectId: params.projectId,
+        provider,
+        configJson: params.configJson,
+        wallet: {
+          walletId: params.walletId,
+          publicKey: params.publicKey,
+          label: params.walletLabel,
+          purpose: "transfer",
+        },
       },
-    });
-
-    this.providerCache.delete(configId);
+      params.recordProviderConnected
+    );
 
     return {
       configId,
       publicKey: params.publicKey,
       walletId: params.walletId,
-    };
-  }
-
-  /**
-   * Atomically re-activate an existing scope-local provider config around a
-   * wallet that was already provisioned for this exact scope.
-   */
-  private async persistReusedProvider(
-    orgId: string,
-    projectId: string,
-    configJson: ProviderConfigJson,
-    reusable: { configId: string; wallet: CustodyWallet }
-  ): Promise<InitSigningResult> {
-    await this.configStore.saveProviderConfig({
-      orgId,
-      projectId,
-      provider: configJson.provider,
-      configJson,
-    });
-
-    this.providerCache.delete(reusable.configId);
-
-    return {
-      configId: reusable.configId,
-      publicKey: reusable.wallet.publicKey as Address,
-      walletId: reusable.wallet.walletId,
     };
   }
 
@@ -417,7 +241,7 @@ export class SigningService {
   async initializeLocalSigning(
     orgId: string,
     projectId: string,
-    options?: InitLocalSigningOptions
+    options: InitLocalSigningOptions
   ): Promise<InitSigningResult> {
     assertLocalSigningAllowed(this.env);
     // Check if an active config already exists for this provider.
@@ -457,480 +281,16 @@ export class SigningService {
       configJson,
       walletId: keypair.address,
       publicKey: keypair.address,
-      walletLabel: options?.walletLabel ?? "Root Signing Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Fireblocks provider.
-   *
-   * @param orgId - Organization ID
-   * @param projectId - The project that owns the config
-   * @param options - Fireblocks configuration
-   * @returns The new config ID, public key, and wallet ID
-   */
-  async initializeFireblocksSigning(
-    orgId: string,
-    projectId: string,
-    options: InitFireblocksSigningOptions
-  ): Promise<InitSigningResult> {
-    // Check if an active config already exists for this provider.
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "fireblocks");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    // Encrypt the API secret for storage
-    const cipher = this.getCustodyCipher();
-    const encryptedSecret = await cipher.encrypt(orgId, options.apiSecretPem);
-
-    // Create config with Fireblocks credentials
-    const configJson: FireblocksProviderConfig = {
-      provider: "fireblocks",
-      apiKey: options.apiKey,
-      apiSecretEncrypted: encryptedSecret,
-      vaultAccountId: options.vaultAccountId,
-    };
-
-    const publicKey = await readFireblocksVaultAddress(
-      { apiKey: options.apiKey, apiSecretPem: options.apiSecretPem },
-      options.vaultAccountId
-    );
-    const walletId = normalizeFireblocksWalletId(options.vaultAccountId);
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Fireblocks Vault",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Privy provider.
-   *
-   * @param orgId - Organization ID
-   * @param projectId - The project that owns the config
-   * @param options - Privy configuration
-   * @returns The new config ID, public key, and wallet ID
-   */
-  async initializePrivySigning(
-    orgId: string,
-    projectId: string,
-    options: InitPrivySigningOptions
-  ): Promise<InitSigningResult> {
-    // Check if an active config already exists for this provider.
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "privy");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    const appId = this.env.PRIVY_APP_ID;
-    const appSecret = this.env.PRIVY_APP_SECRET;
-
-    // Privy is platform-managed: users never provide app credentials.
-    if (!appId || !appSecret) {
-      throw new SigningError(
-        "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const configJson: PrivyProviderConfig = {
-      provider: "privy",
-      requestDelayMs: options.requestDelayMs,
-      privyAppId: appId,
-    };
-
-    const reusable = await this.findReusableProviderWallet(orgId, projectId, "privy");
-    if (reusable) {
-      return this.persistReusedProvider(orgId, projectId, configJson, reusable);
-    }
-
-    // Provision a new Privy server wallet under the platform app.
-    const provisioned = await custodyProvisioning.provisionPrivyWallet(this.env, {});
-    const publicKey = provisioned.address as Address;
-    const walletId = normalizePrivyWalletId(provisioned.walletId);
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Default",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Coinbase CDP provider.
-   */
-  async initializeCoinbaseCdpSigning(
-    orgId: string,
-    projectId: string,
-    options: InitCoinbaseCdpSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "coinbase_cdp");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    if (
-      !this.env.COINBASE_CDP_API_KEY_ID ||
-      !this.env.COINBASE_CDP_API_KEY_SECRET ||
-      !this.env.COINBASE_CDP_WALLET_SECRET
-    ) {
-      throw new SigningError(
-        "Coinbase CDP environment variables not configured: COINBASE_CDP_API_KEY_ID, COINBASE_CDP_API_KEY_SECRET, COINBASE_CDP_WALLET_SECRET",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const reusable = await this.findReusableProviderWallet(orgId, projectId, "coinbase_cdp");
-
-    if (reusable) {
-      const configJson: CoinbaseCdpProviderConfig = {
-        provider: "coinbase_cdp",
-        accountPolicy: options.accountPolicy,
-      };
-
-      return this.persistReusedProvider(orgId, projectId, configJson, reusable);
-    }
-
-    // Root account: deterministic identity (org + project + network) so retries
-    // after a partial failure reclaim this scope's own account — never another
-    // tenant's.
-    const provisioned = await custodyProvisioning.provisionCoinbaseCdpAccount(this.env, {
-      orgId,
-      projectId,
-      accountPolicy: options.accountPolicy,
-      reuseExisting: true,
-    });
-
-    const publicKey = provisioned.address as Address;
-    const walletId = normalizeCoinbaseCdpWalletId(provisioned.address);
-
-    const configJson: CoinbaseCdpProviderConfig = {
-      provider: "coinbase_cdp",
-      accountPolicy: options.accountPolicy,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "CDP Root Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Para provider.
-   *
-   * Para credentials are platform-managed and wallets are provisioned per
-   * organization/project scope.
-   */
-  async initializeParaSigning(
-    orgId: string,
-    projectId: string,
-    options: InitParaSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "para");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    if (!this.env.PARA_API_KEY) {
-      throw new SigningError(
-        "Para environment variables not configured: PARA_API_KEY",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const reusable = await this.findReusableProviderWallet(orgId, projectId, "para");
-
-    if (reusable) {
-      const configJson: ParaProviderConfig = {
-        provider: "para",
-        requestDelayMs: options.requestDelayMs,
-      };
-
-      return this.persistReusedProvider(orgId, projectId, configJson, reusable);
-    }
-
-    const provisioned = await custodyProvisioning.provisionParaWallet(this.env, {
-      orgId,
-      projectId,
-      orgSlug: orgId,
-    });
-
-    const publicKey = provisioned.address as Address;
-    const walletId = normalizeParaWalletId(provisioned.walletId);
-
-    const configJson: ParaProviderConfig = {
-      provider: "para",
-      requestDelayMs: options.requestDelayMs,
-      walletId: provisioned.walletId,
-      userIdentifier: provisioned.userIdentifier,
-      userIdentifierType: provisioned.userIdentifierType,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Para Root Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Turnkey provider.
-   *
-   * Turnkey credentials are platform-managed and wallets are provisioned per
-   * organization/project scope.
-   */
-  async initializeTurnkeySigning(
-    orgId: string,
-    projectId: string,
-    options: InitTurnkeySigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "turnkey");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    if (
-      !this.env.TURNKEY_API_PUBLIC_KEY ||
-      !this.env.TURNKEY_API_PRIVATE_KEY ||
-      !this.env.TURNKEY_ORGANIZATION_ID
-    ) {
-      throw new SigningError(
-        "Turnkey environment variables not configured: TURNKEY_API_PUBLIC_KEY, TURNKEY_API_PRIVATE_KEY, TURNKEY_ORGANIZATION_ID",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const reusable = await this.findReusableProviderWallet(orgId, projectId, "turnkey");
-
-    if (reusable) {
-      const configJson: TurnkeyProviderConfig = {
-        provider: "turnkey",
-        organizationId: this.env.TURNKEY_ORGANIZATION_ID,
-        requestDelayMs: options.requestDelayMs,
-      };
-
-      return this.persistReusedProvider(orgId, projectId, configJson, reusable);
-    }
-
-    const provisioned = await custodyProvisioning.provisionTurnkeyPrivateKey(this.env, {
-      orgId,
-      orgSlug: orgId,
-    });
-
-    const publicKey = provisioned.address as Address;
-    const walletId = normalizeTurnkeyWalletId(provisioned.privateKeyId);
-
-    const configJson: TurnkeyProviderConfig = {
-      provider: "turnkey",
-      organizationId: this.env.TURNKEY_ORGANIZATION_ID,
-      requestDelayMs: options.requestDelayMs,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Turnkey Root Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with DFNS provider.
-   *
-   * DFNS credentials are platform-managed via env bindings.
-   */
-  async initializeDfnsSigning(
-    orgId: string,
-    projectId: string,
-    options: InitDfnsSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "dfns");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    const client = await createDfnsApiClient(this.env);
-
-    const wallet = await client.wallets.createWallet({
-      body: options.walletLabel ? { name: options.walletLabel } : {},
-    });
-
-    if (!wallet?.id || !wallet?.address) {
-      throw new SigningError(
-        "DFNS wallet provisioning failed: API returned incomplete wallet payload",
-        "NETWORK_ERROR"
-      );
-    }
-
-    const walletId = normalizeDfnsWalletId(wallet.id);
-    const publicKey = wallet.address as Address;
-
-    const configJson: DfnsProviderConfig = {
-      provider: "dfns",
-      walletId: wallet.id,
-      signingKeyId: wallet.signingKey?.id,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "DFNS Root Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with IBM Digital Asset Haven.
-   *
-   * IBM Digital Asset Haven is a white-label Dfns deployment, so this reuses the
-   * Dfns wallet API with IBM-hosted credentials (IBM_HAVEN_* env bindings).
-   */
-  async initializeIbmHavenSigning(
-    orgId: string,
-    projectId: string,
-    options: InitIbmHavenSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "ibm_haven");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    const client = await createIbmHavenApiClient(this.env);
-
-    const wallet = await client.wallets.createWallet({
-      body: options.walletLabel ? { name: options.walletLabel } : {},
-    });
-
-    if (!wallet?.id || !wallet?.address) {
-      throw new SigningError(
-        "IBM Digital Asset Haven wallet provisioning failed: API returned incomplete wallet payload",
-        "NETWORK_ERROR"
-      );
-    }
-
-    const walletId = normalizeIbmHavenWalletId(wallet.id);
-    const publicKey = wallet.address as Address;
-
-    const configJson: IbmHavenProviderConfig = {
-      provider: "ibm_haven",
-      walletId: wallet.id,
-      signingKeyId: wallet.signingKey?.id,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "IBM Digital Asset Haven Root Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Utila provider.
-   *
-   * Utila is platform-managed: SDP creates a new Solana sub-wallet inside the
-   * configured vault and stores it like the other hosted providers.
-   */
-  async initializeUtilaSigning(
-    orgId: string,
-    projectId: string,
-    options: InitUtilaSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "utila");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    if (
-      !this.env.UTILA_SERVICE_ACCOUNT_EMAIL ||
-      !this.env.UTILA_SERVICE_ACCOUNT_PRIVATE_KEY ||
-      !this.env.UTILA_VAULT_ID
-    ) {
-      throw new SigningError(
-        "Utila environment variables not configured: UTILA_SERVICE_ACCOUNT_EMAIL, UTILA_SERVICE_ACCOUNT_PRIVATE_KEY, UTILA_VAULT_ID",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const reusable = await this.findReusableProviderWallet(orgId, projectId, "utila");
-    if (reusable) {
-      const configJson: UtilaProviderConfig = {
-        provider: "utila",
-        vaultId: this.env.UTILA_VAULT_ID,
-      };
-
-      return this.persistReusedProvider(orgId, projectId, configJson, reusable);
-    }
-
-    const provisioned = await custodyProvisioning.provisionUtilaWallet(this.env, {
-      displayName: options.walletLabel,
-    });
-
-    const walletId = normalizeUtilaWalletId(provisioned.walletId);
-    const publicKey = provisioned.address as Address;
-    const configJson: UtilaProviderConfig = {
-      provider: "utila",
-      vaultId: provisioned.vaultId,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Utila Wallet",
+      walletLabel: options.walletLabel ?? "Root Signing Wallet",
+      recordProviderConnected: options.recordProviderConnected,
     });
   }
 
   /**
    * Provision a new wallet under the project's Managed config for the named provider.
    * A project holds one active config per provider, so the provider names it exactly.
+   * A provider with no setup step gets that config from its first create, under the
+   * setup gate; racing first creates converge on one config row.
    *
    * Providers that support wallet lifecycle are controlled by provider capability flags.
    *
@@ -942,6 +302,8 @@ export class SigningService {
    * @param params.purpose - What the wallet is for.
    * @param params.idempotency - A keyed request's derived request id (sent to
    *   providers that dedupe on one) and fingerprint, recorded on the row.
+   * @param params.recordProviderConnected - Runs the config write when this create makes
+   *   the config, so the config and its audit entry commit together, before the provider call.
    * @returns The persisted config wallet.
    */
   async createWallet(
@@ -952,6 +314,7 @@ export class SigningService {
       label?: string;
       purpose: WalletPurpose;
       idempotency?: CustodyWalletIdempotency | null;
+      recordProviderConnected: ProviderConfigRecorder;
     }
   ): Promise<CustodyConfigWallet> {
     await this.assertManagedModeAdmitted({
@@ -959,13 +322,12 @@ export class SigningService {
       projectId,
       provider: params.provider,
     });
-    const config = await this.configStore.findActiveByProvider(orgId, projectId, params.provider);
-    if (!config) {
-      throw new SigningError(
-        `Custody not initialized for provider: ${params.provider}`,
-        "NOT_FOUND"
-      );
-    }
+    const config = await this.resolveWalletConfig(
+      orgId,
+      projectId,
+      params.provider,
+      params.recordProviderConnected
+    );
     await this.assertManagedProviderEnabled(config);
 
     assertCustodyProviderCanCreateWallet(config.provider);
@@ -981,7 +343,6 @@ export class SigningService {
         requestId: params.idempotency?.requestId,
       },
       parsed,
-      cipher: this.getCustodyCipher(),
     });
 
     let wallet: CustodyConfigWallet;
@@ -1013,6 +374,40 @@ export class SigningService {
     }
 
     return wallet;
+  }
+
+  private async resolveWalletConfig(
+    orgId: string,
+    projectId: string,
+    provider: SigningConfiguration["provider"],
+    recordProviderConnected: ProviderConfigRecorder
+  ): Promise<SigningConfigRecord> {
+    const existing = await this.configStore.findActiveByProvider(orgId, projectId, provider);
+    if (existing) {
+      return existing;
+    }
+    if (!isManagedCustodyProviderWithoutSetup(provider)) {
+      throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
+    }
+    await assertCustodySetupAdmitted(this.env, getDb(this.env), {
+      organizationId: orgId,
+      projectId,
+      provider,
+      mode: "managed",
+    });
+    const configJson: Extract<
+      ProviderConfigRecord,
+      { provider: ManagedCustodyProviderWithoutSetup }
+    > = { provider };
+    await this.configStore.saveProviderConfig(
+      { orgId, projectId, provider, configJson },
+      recordProviderConnected
+    );
+    const config = await this.configStore.findActiveByProvider(orgId, projectId, provider);
+    if (!config) {
+      throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
+    }
+    return config;
   }
 
   /**
@@ -1092,23 +487,7 @@ export class SigningService {
     config: SigningConfigRecord
   ): Promise<WalletSignerFactory> {
     await this.assertManagedConfigUsable(config);
-
-    const cacheKey = config.id;
-
-    const cached = this.providerCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const makeSigner = await createSignerFromEncryptedConfig(
-      this.env,
-      orgId,
-      config,
-      this.getCustodyCipher()
-    );
-
-    this.providerCache.set(cacheKey, makeSigner);
-    return makeSigner;
+    return createSignerFromEncryptedConfig(this.env, orgId, config, this.getCustodyCipher());
   }
 
   /**
@@ -1301,14 +680,6 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
   const tenantMethods = new Set([
     "getConfigurationByProvider",
     "initializeLocalSigning",
-    "initializeFireblocksSigning",
-    "initializePrivySigning",
-    "initializeCoinbaseCdpSigning",
-    "initializeParaSigning",
-    "initializeTurnkeySigning",
-    "initializeDfnsSigning",
-    "initializeIbmHavenSigning",
-    "initializeUtilaSigning",
     "createWallet",
     "deleteWallet",
     "getPublicKey",

@@ -1,13 +1,8 @@
-import {
-  CUSTODY_CONFIG_STATUSES,
-  type CustodyConfigStatus,
-  isUnarchivedCustodyConfigStatus,
-} from "@sdp/types/custody";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { createSigningService } from "@/services/custody/signing.service";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -29,25 +24,13 @@ describe("CustodyConfigStore project scope", () => {
     await seedScope();
   });
 
-  it.each(CUSTODY_CONFIG_STATUSES)(
-    "finds a %s config by provider only while it is unarchived",
-    async (status) => {
-      await seedPrivyConfig({ projectId: PROJECT_ID, status });
-      const store = new CustodyConfigStore(getDb(env), env);
-
-      await expect(store.findByProvider(ORGANIZATION_ID, PROJECT_ID, "privy")).resolves.toEqual(
-        isUnarchivedCustodyConfigStatus(status) ? expectedConfigRecord(PROJECT_ID, status) : null
-      );
-    }
-  );
-
   it("never returns another project's active config", async () => {
-    await seedPrivyConfig({ projectId: PROJECT_ID, status: "active" });
+    await seedPrivyConfig();
     const rowsBefore = await readCustodyRows();
     const store = new CustodyConfigStore(getDb(env), env);
 
     await expect(store.findActiveByProvider(ORGANIZATION_ID, PROJECT_ID, "privy")).resolves.toEqual(
-      expectedConfigRecord(PROJECT_ID, "active")
+      expectedConfigRecord()
     );
     await expect(
       store.findActiveByProvider(ORGANIZATION_ID, OTHER_PROJECT_ID, "privy")
@@ -59,34 +42,19 @@ describe("CustodyConfigStore project scope", () => {
   // HOO-2099: several active records can hold one key; Rings signs with the
   // record its wallet links to, the one the route checked the caller's scope on.
   it("prefers a named record, then the Rings-linked one, among records holding a key", async () => {
-    await seedPrivyConfig({ projectId: PROJECT_ID, status: "active" });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: "cust_custody_config_store_turnkey",
-          organizationId: ORGANIZATION_ID,
-          projectId: PROJECT_ID,
-          provider: "turnkey",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: "cwlt_custody_config_store_same_key",
-          owner: { kind: "config", custodyConfigId: "cust_custody_config_store_turnkey" },
-          walletId: "turnkey_custody_config_store",
-          publicKey: PUBLIC_KEY,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
+    await seedPrivyConfig();
+    const { custodyConfigId: turnkeyConfigId } = await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "turnkey",
+      id: "cwlt_custody_config_store_same_key",
+      walletId: "turnkey_custody_config_store",
+      publicKey: PUBLIC_KEY,
     });
     // The newer config wins on recency alone.
     await getDb(env)
       .prepare("UPDATE custody_configs SET updated_at = '2999-01-01T00:00:00.000Z' WHERE id = ?")
-      .bind("cust_custody_config_store_turnkey")
+      .bind(turnkeyConfigId)
       .run();
     const store = new CustodyConfigStore(getDb(env), env);
     const picked = async (
@@ -132,7 +100,7 @@ describe("CustodyConfigStore project scope", () => {
   });
 
   it("never resolves a wallet under another project's config", async () => {
-    await seedPrivyConfig({ projectId: PROJECT_ID, status: "active" });
+    await seedPrivyConfig();
     const rowsBefore = await readCustodyRows();
     const store = new CustodyConfigStore(getDb(env), env);
     const signingService = createSigningService(env);
@@ -168,7 +136,7 @@ describe("CustodyConfigStore project scope", () => {
   });
 
   it("refuses to delete a wallet under another project's config", async () => {
-    await seedPrivyConfig({ projectId: PROJECT_ID, status: "active" });
+    await seedPrivyConfig();
     const rowsBefore = await readCustodyRows();
 
     await expect(
@@ -205,44 +173,27 @@ async function seedScope(): Promise<void> {
   });
 }
 
-async function seedPrivyConfig(params: {
-  projectId: string;
-  status: CustodyConfigStatus;
-}): Promise<void> {
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: params.projectId,
-        provider: "privy",
-        configEncrypted: "encrypted",
-        status: params.status,
-      },
-    ],
-    wallets: [
-      {
-        id: CUSTODY_WALLET_ID,
-        owner: { kind: "config", custodyConfigId: CONFIG_ID },
-        walletId: PROVIDER_WALLET_ID,
-        publicKey: PUBLIC_KEY,
-        label: null,
-        purpose: null,
-        status: "active",
-      },
-    ],
+async function seedPrivyConfig(): Promise<void> {
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    custodyConfigId: CONFIG_ID,
+    id: CUSTODY_WALLET_ID,
+    walletId: PROVIDER_WALLET_ID,
+    publicKey: PUBLIC_KEY,
   });
 }
 
-function expectedConfigRecord(projectId: string, status: CustodyConfigStatus) {
+function expectedConfigRecord() {
   return {
     id: CONFIG_ID,
     organizationId: ORGANIZATION_ID,
-    projectId,
+    projectId: PROJECT_ID,
     provider: "privy",
-    config: "encrypted",
+    config: '{"provider":"privy"}',
     encryptionVersion: "sdp-custody-encryption-v1",
-    status,
+    status: "active",
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
   };

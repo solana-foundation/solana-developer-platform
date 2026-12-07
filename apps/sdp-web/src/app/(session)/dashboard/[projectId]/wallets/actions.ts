@@ -97,22 +97,17 @@ function toApiActionErrorMessage(
 /**
  * Connects the provider the form names and provisions its first wallet.
  *
- * @param formData - The submitted setup form: `provider`, optional `walletLabel`, `accountPolicy`.
+ * @param formData - The submitted setup form: `provider`, optional `walletLabel`.
  * @returns The provisioned wallet's ID, the one its dashboard page is addressed by.
  */
 async function initializeCustodyWallet(formData: FormData): Promise<string> {
   const provider = requireCustodyProvider(formData);
   const walletLabel = getOptionalString(formData, "walletLabel");
-  const accountPolicy = getOptionalString(formData, "accountPolicy");
 
   const payload: Record<string, unknown> = {
     provider,
     walletLabel,
   };
-
-  if (provider !== "fireblocks" && accountPolicy) {
-    payload.accountPolicy = accountPolicy;
-  }
 
   const client = await createSdpApiClient();
   const { walletId } = await client.fetch<InitializeSigningResponse>(

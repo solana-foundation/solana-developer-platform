@@ -231,38 +231,6 @@ describe("buildApiReference", () => {
     ).toThrow("PATCH /v1/projects/{projectId} takes projects.manage, which no API key can hold");
   });
 
-  it("titles variants by the value they pin, and keeps a `not` as the properties it excludes", () => {
-    const operations = buildApiReference(
-      createPublicOpenApiDocument({ releaseChannel: "stable" })
-    ).families.flatMap((family) => family.operations);
-    // Initialize is session-only (wallets.configure), so only the internal
-    // document carries it, and the reference model refuses it. Its
-    // body is still the one variant set titled by a pinned value, so the body is
-    // grafted onto a test-only API-key operation that names no action.
-    const publicDocument = createPublicOpenApiDocument({ releaseChannel: "stable" });
-    const internalInitialize =
-      createOpenApiDocument().paths["/v1/wallets/managed-signing/initialize-with-wallet"]?.post;
-    if (internalInitialize === undefined) throw new Error("no internal initialize operation");
-    const initialize = buildApiReference({
-      ...publicDocument,
-      paths: {
-        ...publicDocument.paths,
-        "/v1/wallets/variant-titling-fixture": {
-          post: { ...internalInitialize, security: [{ apiKeyAuth: [] }] },
-        },
-      },
-    })
-      .families.flatMap((family) => family.operations)
-      .find((operation) => operation.path === "/v1/wallets/variant-titling-fixture");
-    expect(initialize?.requestBody?.schema.variantMode).toBe("oneOf");
-    // The internal document keeps every provider, `local` first.
-    expect(initialize?.requestBody?.schema.variants[0]?.title).toBe('provider: "local"');
-    const createWallet = operations.find((operation) => operation.operationId === "createWallet");
-    expect(createWallet?.requestBody?.schema.variants[0]?.schema.constraints).toEqual([
-      { kind: "excludes", value: ["connectionId"] },
-    ]);
-  });
-
   it("titles a response's variants, nested ones too, and keeps the fields each requires", () => {
     const operations = buildApiReference(
       createPublicOpenApiDocument({ releaseChannel: "experimental" })

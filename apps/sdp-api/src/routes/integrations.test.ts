@@ -23,7 +23,7 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
-import { insertTestCustodyConfigRow } from "@/test/helpers/custody";
+import { seedManagedCustodyConfig } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -261,12 +261,10 @@ async function seedActivePrivyConnection(environment: SdpEnvironment): Promise<v
 }
 
 async function seedSandboxPrivyConfig(status: CustodyConfigStatus): Promise<void> {
-  await insertTestCustodyConfigRow(getDb(env), {
-    id: "cust_integrations_privy",
+  await seedManagedCustodyConfig(getDb(env), {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_IDS.sandbox,
     provider: "privy",
-    configEncrypted: "not-read",
     status,
   });
 }

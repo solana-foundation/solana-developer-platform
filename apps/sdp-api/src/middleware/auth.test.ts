@@ -22,7 +22,7 @@ import {
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { TEST_PROJECT } from "@/test/fixtures/tokens";
 import { ensureTestClerkIssuer } from "@/test/helpers/clerk";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { archiveProject, seedDefaultProjects } from "@/test/helpers/projects";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -561,27 +561,15 @@ describe("Auth Middleware", () => {
         members: [],
         ids: { sandbox: TEST_PROJECT.id, production: `${TEST_PROJECT.id}_production` },
       });
-      await seedTestCustodyRows(env, {
-        configs: [
-          {
-            id: "cust_fresh_bindings",
-            organizationId: TEST_ORG.id,
-            projectId: TEST_PROJECT.id,
-            provider: "local",
-            configEncrypted: "test-config",
-            status: "active",
-          },
-        ],
-        wallets: ["a", "b"].map((suffix) => ({
+      for (const suffix of ["a", "b"]) {
+        await seedManagedCustodyWallet(getDb(env), {
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT.id,
+          provider: "local",
           id: `cwlt_fresh_${suffix}`,
-          owner: { kind: "config" as const, custodyConfigId: "cust_fresh_bindings" },
           walletId: `wallet_fresh_${suffix}`,
-          publicKey: `wallet_fresh_${suffix}_public_key`,
-          label: null,
-          purpose: null,
-          status: "active" as const,
-        })),
-      });
+        });
+      }
     });
 
     it("refuses a key narrowed from all wallets to selected ones on its next request", async () => {

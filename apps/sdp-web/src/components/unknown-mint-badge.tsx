@@ -1,0 +1,46 @@
+"use client";
+
+import { Badge } from "@sdp/ui/badge";
+import { cn } from "@sdp/ui/cn";
+import { useTranslations } from "@/i18n/provider";
+import { useEarnReceiptTokens } from "@/lib/earn-receipt-tokens";
+import { isUnknownMint } from "@/lib/unknown-mint";
+import { useSolanaCluster } from "@/lib/use-solana-cluster";
+
+/**
+ * Marks a token amount whose mint is not on the well-known list for the project's cluster, so a
+ * spoofed "USDC" never reads like the real one. Renders nothing for a well-known mint, one of
+ * SDP's Earn receipt tokens, or a token the project issued. The full address is in the badge's
+ * title so it can be checked.
+ *
+ * @param props.mint - The amount's mint address.
+ * @param props.issued - Whether the mint is a token this project issued; each surface reads it
+ * from its own issued-token data.
+ */
+export function UnknownMintBadge({
+  mint,
+  issued,
+  className,
+}: {
+  mint: string | null | undefined;
+  issued: boolean;
+  className?: string;
+}) {
+  const t = useTranslations();
+  const cluster = useSolanaCluster();
+  const receiptTokens = useEarnReceiptTokens();
+  const address = mint?.trim();
+  if (issued || !address || !isUnknownMint(address, cluster) || receiptTokens.has(address)) {
+    return null;
+  }
+  return (
+    <Badge
+      variant="warning"
+      className={cn("shrink-0 whitespace-nowrap px-1.5 py-0 text-xs", className)}
+      title={t("Shared.SharedComponents.unknownMintHint", { mint: address })}
+      data-unknown-mint={address}
+    >
+      {t("Shared.SharedComponents.unknownMint")}
+    </Badge>
+  );
+}

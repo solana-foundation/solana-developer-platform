@@ -145,11 +145,7 @@ export async function authorizeDeleteWallet(c: AppContext, input: AuthorizeInput
   // A selected key reaches only the wallets it lists (HOO-2099): the record
   // the handler would deactivate is checked here, before the key is claimed.
   const auth = getAuth(c);
-  const owned = await new CustodyRuntimeTargets(
-    getDb(c.env),
-    c.env,
-    new Map()
-  ).findOwnedWalletForMutation({
+  const owned = await new CustodyRuntimeTargets(getDb(c.env), c.env).findOwnedWalletForMutation({
     organizationId: auth.organizationId,
     projectId: requireProjectId(c),
     walletId,

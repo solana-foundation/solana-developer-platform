@@ -29,7 +29,7 @@ export async function readDvpActionWallets(
   const addresses = [...new Set(partyAddresses)].filter((key) => callerAddresses.has(key));
   if (addresses.length === 0) return result;
 
-  const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+  const targets = new CustodyRuntimeTargets(getDb(env), env);
   const wallets = await targets.listWallets({
     organizationId: request.organizationId,
     projectId: request.projectId,

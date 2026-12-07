@@ -1,7 +1,6 @@
 import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
-import type * as solanaRpc from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
   isCollectableRecurringPaymentStatus,
@@ -85,7 +84,7 @@ import {
   signatureStatusesRead,
   signatureStatusesReplyAt,
 } from "@/test/helpers/cluster-rpc";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { adminDatabaseUrl, env } from "@/test/helpers/env";
 import { withIdempotencyKeys } from "@/test/helpers/idempotency-keys";
@@ -109,7 +108,6 @@ import {
   seedProductionPrivyWallet,
   sendTransactionMock,
   TEST_API_KEY,
-  TEST_CONFIG_ID,
   TEST_CUSTODY_WALLET_ID,
   TEST_ORG,
   TEST_PRODUCTION_PROJECT_ID,
@@ -357,8 +355,9 @@ async function seedIssuedTokenMint(params: {
 }
 
 /** An active schedule on a token issued in the project, and a way to pause that token. */
-async function activateOnIssuedToken() {
+async function activateOnIssuedToken(execution: ReturnType<typeof installRecurringExecutionHooks>) {
   const issuedMint = (await generateKeyPairSigner()).address;
+  await execution.holdSource(issuedMint);
   const issuedTokenId = await seedIssuedTokenMint({
     projectId: TEST_PROJECT.id,
     mintAddress: issuedMint,
@@ -563,52 +562,37 @@ interface SeededPendingRecurringPayment {
 
 async function seedUnboundWallet(): Promise<void> {
   const unboundWallet = await generateKeyPairSigner();
-  await getDb(env)
-    .prepare(
-      `INSERT INTO custody_wallets
-         (id, custody_config_id, wallet_id, public_key, purpose, status)
-       VALUES (?, ?, ?, ?, 'transfer', 'active')`
-    )
-    .bind(UNBOUND_CUSTODY_WALLET_ID, TEST_CONFIG_ID, UNBOUND_WALLET_ID, unboundWallet.address)
-    .run();
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "local",
+    id: UNBOUND_CUSTODY_WALLET_ID,
+    walletId: UNBOUND_WALLET_ID,
+    publicKey: unboundWallet.address,
+    purpose: "transfer",
+  });
 }
 
 /**
  * Seed a wallet sharing the primary wallet's Provider ID under another provider's config in the
  * project, since a project holds one config per provider.
  * @param params - The replacement wallet's rows.
- * @param params.custodyConfigId - Id of the owning config.
  * @param params.custodyWalletId - Id of the replacement wallet record.
  * @param params.publicKey - The replacement wallet's address.
  * @returns Resolves once the config and wallet are written.
  */
 async function seedReplacementCustodyWallet(params: {
-  custodyConfigId: string;
   custodyWalletId: string;
   publicKey: string;
 }): Promise<void> {
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: params.custodyConfigId,
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "privy",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: params.custodyWalletId,
-        owner: { kind: "config", custodyConfigId: params.custodyConfigId },
-        walletId: TEST_WALLET_ID,
-        publicKey: params.publicKey,
-        label: null,
-        purpose: "transfer",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    id: params.custodyWalletId,
+    walletId: TEST_WALLET_ID,
+    publicKey: params.publicKey,
+    purpose: "transfer",
   });
 }
 
@@ -758,24 +742,14 @@ describe("Payments routes — recurring", () => {
   }
 
   it("creates recurring work for the exact wallet when Provider wallet IDs are duplicated", async () => {
-    await getDb(env).batch([
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_configs
-             (id, organization_id, project_id, provider, config_encrypted,
-              encryption_version, status)
-           VALUES ('cust_cfg_ambiguous_recurring', ?, ?, 'privy', 'test-config',
-                   'sdp-custody-encryption-v1', 'active')`
-        )
-        .bind(TEST_ORG.id, TEST_PROJECT.id),
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_wallets
-             (id, custody_config_id, wallet_id, public_key, status)
-           VALUES ('cwlt_ambiguous_recurring', 'cust_cfg_ambiguous_recurring', ?, ?, 'active')`
-        )
-        .bind(TEST_WALLET_ID, TEST_SOLANA_ADDRESSES.wallet1),
-    ]);
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      provider: "privy",
+      id: "cwlt_ambiguous_recurring",
+      walletId: TEST_WALLET_ID,
+      publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+    });
 
     await createRecurringPaymentFixture({
       ...DEFAULT_RECURRING_FIXTURE,
@@ -1237,7 +1211,7 @@ describe("Payments routes — recurring", () => {
   });
 
   it("refuses a fresh update that keeps its issued token after the token pauses, sending nothing", async () => {
-    const { activated, pauseToken } = await activateOnIssuedToken();
+    const { activated, pauseToken } = await activateOnIssuedToken(recurringExecution);
     await pauseToken();
     const sendsBefore = sendTransactionMock.mock.calls.length;
 
@@ -2040,7 +2014,6 @@ describe("Payments routes — recurring", () => {
     const sourceSigner = recurringExecution.sourceSigner();
     const replacementCustodyWalletId = "cwlt_recurring_replacement";
     await seedReplacementCustodyWallet({
-      custodyConfigId: "cust_cfg_recurring_replacement",
       custodyWalletId: replacementCustodyWalletId,
       publicKey: sourceSigner.address,
     });
@@ -2150,7 +2123,6 @@ describe("Payments routes — recurring", () => {
     const sourceSigner = recurringExecution.sourceSigner();
     const replacementCustodyWalletId = "cwlt_recurring_race_replacement";
     await seedReplacementCustodyWallet({
-      custodyConfigId: "cust_cfg_recurring_race_replacement",
       custodyWalletId: replacementCustodyWalletId,
       publicKey: sourceSigner.address,
     });
@@ -2928,14 +2900,7 @@ describe("Payments routes — recurring", () => {
       tokenProgram: address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),
       mint: address(DEVNET_USDC_MINT),
     });
-    getAccountInfoMock.mockImplementation(async (_rpc, accountAddress) =>
-      accountAddress === expectedSourceAta
-        ? null
-        : ({
-            lamports: 4200000000n,
-            owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-          } as Awaited<ReturnType<typeof solanaRpc.getAccountInfo>>)
-    );
+    await recurringExecution.dropSource(address(DEVNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
 
     const activateRes = await app.request(
       `/v1/payments/recurring-payments/${recurringPaymentId}/activate`,
@@ -3269,6 +3234,7 @@ describe("Payments routes — recurring", () => {
 
   it("cancels an active recurring payment whose issued token was paused after activation", async () => {
     const issuedMint = (await generateKeyPairSigner()).address;
+    await recurringExecution.holdSource(issuedMint);
     const issuedTokenId = await seedIssuedTokenMint({
       projectId: TEST_PROJECT.id,
       mintAddress: issuedMint,
@@ -7233,7 +7199,8 @@ describe("Payments routes — recurring", () => {
       .prepare("UPDATE payment_recurring_payments SET updated_at = ? WHERE id = ?")
       .bind(new Date(Date.now() - 16 * 60 * 1000).toISOString(), created.id)
       .run();
-    getAccountInfoMock.mockRejectedValueOnce(new Error("RPC unavailable"));
+    // The recovery's mint read fails, before it reaches the saved subscription send.
+    vi.spyOn(paymentAmounts, "loadPaymentMint").mockRejectedValueOnce(new Error("RPC unavailable"));
 
     expect(await collectDueRecurringPaymentsIn("sandbox", new Date())).toMatchObject({
       recovered: 0,
@@ -9442,7 +9409,8 @@ describe("Payments routes — recurring", () => {
       ])(
         "refuses a claimed update before sending when its issued token pauses: %j",
         async (update) => {
-          const { activated, issuedMint, pauseToken } = await activateOnIssuedToken();
+          const { activated, issuedMint, pauseToken } =
+            await activateOnIssuedToken(recurringExecution);
           const key = crypto.randomUUID();
           const request = () =>
             app.request(
@@ -9476,7 +9444,8 @@ describe("Payments routes — recurring", () => {
       );
 
       it("settles a landed replacement plan but refuses new authorization when its token pauses", async () => {
-        const { activated, issuedMint, pauseToken } = await activateOnIssuedToken();
+        const { activated, issuedMint, pauseToken } =
+          await activateOnIssuedToken(recurringExecution);
         const key = crypto.randomUUID();
         const request = () =>
           app.request(
@@ -9506,7 +9475,8 @@ describe("Payments routes — recurring", () => {
       });
 
       it("finishes a landed update naming its issued token after the token pauses, without sending it again", async () => {
-        const { activated, issuedMint, pauseToken } = await activateOnIssuedToken();
+        const { activated, issuedMint, pauseToken } =
+          await activateOnIssuedToken(recurringExecution);
         const key = crypto.randomUUID();
         const metadataUri = "https://example.com/recurring/paused-token.json";
         const request = () =>
@@ -9906,6 +9876,37 @@ describe("Payments routes — recurring", () => {
         expect(sent).toHaveBeenCalledTimes(1);
       });
 
+      it("finishes an update whose replacement subscription landed after its source account changed owners", async () => {
+        const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+        rejectPoolSendAfter(1, new Error("process died after broadcast"));
+        const key = crypto.randomUUID();
+        const request = () =>
+          app.request(
+            actionPath(activated.id),
+            { method: "PATCH", headers: keyed(key), body: JSON.stringify({ amount: "35.00" }) },
+            env
+          );
+        expect((await request()).status).toBe(500);
+        await leaveUpdateCrashedAt(activated.id, key);
+        delegationsBesideActiveOld(required(activated.subscriptionPda), delegation(0n));
+        // The wallet can no longer sign for its legacy account, but nothing left needs it to.
+        await recurringExecution.reassignSource(
+          address(DEVNET_USDC_MINT),
+          TOKEN_PROGRAM_ADDRESS,
+          address(TEST_SOLANA_ADDRESSES.wallet2)
+        );
+        const sent = sends();
+
+        const retry = await request();
+
+        expect(retry.status).toBe(200);
+        expect((await parseRecurringResponse(retry)).data.recurringPayment).toMatchObject({
+          status: "active",
+          amount: "35.00",
+        });
+        expect(sent).toHaveBeenCalledTimes(1);
+      });
+
       async function leaveReplacementAuthorizationUnanswered() {
         mockDistinctRecentBlockhashes();
         const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
@@ -9966,7 +9967,7 @@ describe("Payments routes — recurring", () => {
         ).toEqual({ status: "processing", authorization_signature: savedSignature });
       });
 
-      it("finishes a stale activation whose subscription landed without sending it again", async () => {
+      it("finishes a stale activation whose subscription landed without sending it again, even after its source account changed owners", async () => {
         const created = await createRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
         const planId = `psp_${crypto.randomUUID()}`;
         const subscriptionId = `psub_${crypto.randomUUID()}`;
@@ -10035,6 +10036,12 @@ describe("Payments routes — recurring", () => {
           env
         );
         expect(archived.status).toBe(204);
+        // The wallet can no longer sign for its legacy account, but nothing left needs it to.
+        await recurringExecution.reassignSource(
+          address(DEVNET_USDC_MINT),
+          TOKEN_PROGRAM_ADDRESS,
+          address(TEST_SOLANA_ADDRESSES.wallet2)
+        );
         const sent = sends();
 
         const retry = await app.request(
@@ -10049,6 +10056,89 @@ describe("Payments routes — recurring", () => {
           planCreationSignature: testSignature(1),
           authorizationSignature: null,
         });
+        expect(sent).not.toHaveBeenCalled();
+      });
+
+      it("refuses a stale activation that still has to authorize once its source account changed owners", async () => {
+        const created = await createRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+        const planId = `psp_${crypto.randomUUID()}`;
+        const subscriptionId = `psub_${crypto.randomUUID()}`;
+        const staleAt = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+        await seedPlanRow(planId, "active", staleAt);
+        await getDb(env)
+          .prepare(
+            `INSERT INTO payment_subscriptions (
+               id, organization_id, project_id, plan_id, counterparty_id, subscriber_address,
+               status, created_by, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, 'pending_authorization', ?, ?, ?)`
+          )
+          .bind(
+            subscriptionId,
+            TEST_ORG.id,
+            TEST_PROJECT.id,
+            planId,
+            created.counterpartyId,
+            recurringExecution.sourceSigner().address,
+            TEST_USER.id,
+            staleAt,
+            staleAt
+          )
+          .run();
+        // The earlier run sent the subscription after recording its address, and died.
+        await getDb(env)
+          .prepare(
+            `UPDATE payment_recurring_payments
+                SET status = 'activating', plan_id = ?, subscription_id = ?, plan_pda = ?,
+                    plan_created_at = '1770000000', plan_creation_signature = ?,
+                    subscription_pda = ?, updated_at = ?
+              WHERE id = ?`
+          )
+          .bind(
+            planId,
+            subscriptionId,
+            TEST_SOLANA_ADDRESSES.wallet3,
+            testSignature(1),
+            TEST_SOLANA_ADDRESSES.wallet3,
+            staleAt,
+            created.id
+          )
+          .run();
+        await getDb(env)
+          .prepare(
+            `INSERT INTO payment_recurring_payment_activation_attempts (
+               id, organization_id, project_id, recurring_payment_id, status, stage,
+               plan_creation_signature, authorization_signature, error, metadata,
+               created_at, updated_at
+             ) VALUES (?, ?, ?, ?, 'processing', 'authorize_subscription', ?, NULL, NULL,
+               '{}'::jsonb, ?, ?)`
+          )
+          .bind(
+            `prpa_${crypto.randomUUID()}`,
+            TEST_ORG.id,
+            TEST_PROJECT.id,
+            created.id,
+            testSignature(1),
+            staleAt,
+            staleAt
+          )
+          .run();
+        // The subscription never landed, so the run must still sign for the source account.
+        fetchMaybeSubscriptionDelegationMock.mockResolvedValue(noAccount);
+        await recurringExecution.reassignSource(
+          address(DEVNET_USDC_MINT),
+          TOKEN_PROGRAM_ADDRESS,
+          address(TEST_SOLANA_ADDRESSES.wallet2)
+        );
+        const sent = sends();
+
+        const retry = await app.request(
+          actionPath(created.id, "activate"),
+          { method: "POST", headers: keyed(crypto.randomUUID()), body: "{}" },
+          env
+        );
+
+        expect(retry.status).toBe(400);
+        expect(await retry.text()).toContain("belongs to another owner");
         expect(sent).not.toHaveBeenCalled();
       });
 

@@ -10,17 +10,10 @@ export interface UtilaEnv {
   UTILA_DESIGNATED_SIGNERS?: string;
 }
 
-interface BuildUtilaConfigOptions {
-  vaultId?: string;
-}
-
-export function buildKeychainUtilaConfig(
-  env: UtilaEnv,
-  options: BuildUtilaConfigOptions
-): KeychainUtilaConfig {
+export function buildKeychainUtilaConfig(env: UtilaEnv): KeychainUtilaConfig {
   const serviceAccountEmail = env.UTILA_SERVICE_ACCOUNT_EMAIL;
   const serviceAccountPrivateKeyPem = env.UTILA_SERVICE_ACCOUNT_PRIVATE_KEY;
-  const vaultId = options.vaultId ?? env.UTILA_VAULT_ID;
+  const vaultId = env.UTILA_VAULT_ID;
 
   if (!serviceAccountEmail || !serviceAccountPrivateKeyPem || !vaultId) {
     throw new SigningError(

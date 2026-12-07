@@ -11,7 +11,7 @@ import { address, getBase58Decoder, type Signature, signature } from "@solana/ki
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -111,28 +111,11 @@ async function seed(): Promise<void> {
   }
   // The party holds side A's address in a custody wallet of its own; that is
   // what makes it a party (0089).
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: `cust_${PARTY_ORG}`,
-        organizationId: PARTY_ORG,
-        projectId: `prj_${PARTY_ORG}`,
-        provider: "local",
-        configEncrypted: "x",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: `cwlt_${PARTY_ORG}`,
-        owner: { kind: "config", custodyConfigId: `cust_${PARTY_ORG}` },
-        walletId: `w_${PARTY_ORG}`,
-        publicKey: PARTY_ADDRESS,
-        label: null,
-        purpose: null,
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(db, {
+    organizationId: PARTY_ORG,
+    projectId: `prj_${PARTY_ORG}`,
+    provider: "local",
+    publicKey: PARTY_ADDRESS,
   });
   await insertTrade(TRADE_ID, "BXvugAaWDqgADmGTdwgdzVZUyJbagNM6w4hPrC4JQ1po");
   await insertTrade(OTHER_TRADE_ID, "FwQyjVB3o9UkWEEWZVLbvc3EizH3jhHp4g9HmpmuzGWU");

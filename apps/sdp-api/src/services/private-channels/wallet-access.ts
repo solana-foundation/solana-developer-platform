@@ -20,7 +20,7 @@ export function listPrivateChannelCustodyWallets(
   organizationId: string,
   projectId: string
 ) {
-  return new CustodyRuntimeTargets(getDb(env), env, new Map()).listWallets({
+  return new CustodyRuntimeTargets(getDb(env), env).listWallets({
     organizationId,
     projectId,
   });
@@ -47,11 +47,7 @@ export async function resolvePrivateChannelCustodyWallet(
   if (!wallet) throw walletNotFound();
 
   // Retained records must not silently disappear into an active replacement.
-  const owned = await new CustodyRuntimeTargets(
-    getDb(env),
-    env,
-    new Map()
-  ).findOwnedWalletForMutation({
+  const owned = await new CustodyRuntimeTargets(getDb(env), env).findOwnedWalletForMutation({
     organizationId: auth.organizationId,
     projectId,
     walletId: selector,

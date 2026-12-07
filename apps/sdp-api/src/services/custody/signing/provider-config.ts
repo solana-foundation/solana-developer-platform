@@ -1,7 +1,9 @@
+import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
+import type { CustodySenderCredential } from "./custody-sender";
 
 export interface LocalProviderConfig {
   provider: "local";
@@ -10,54 +12,34 @@ export interface LocalProviderConfig {
 
 export interface FireblocksProviderConfig {
   provider: "fireblocks";
-  apiKey: string;
-  apiSecretEncrypted: string;
-  vaultAccountId: string;
 }
 
 export interface PrivyProviderConfig {
   provider: "privy";
-  requestDelayMs?: number;
-  privyAppId?: string;
-  walletId?: string;
 }
 
 export interface CoinbaseCdpProviderConfig {
   provider: "coinbase_cdp";
-  accountPolicy?: string;
-  requestDelayMs?: number;
 }
 
 export interface ParaProviderConfig {
   provider: "para";
-  requestDelayMs?: number;
-  walletId?: string;
-  userIdentifier?: string;
-  userIdentifierType?: "CUSTOM_ID";
 }
 
 export interface TurnkeyProviderConfig {
   provider: "turnkey";
-  organizationId?: string;
-  requestDelayMs?: number;
-  privateKeyId?: string;
 }
 
 export interface DfnsProviderConfig {
   provider: "dfns";
-  walletId?: string;
-  signingKeyId?: string;
 }
 
 export interface IbmHavenProviderConfig {
   provider: "ibm_haven";
-  walletId?: string;
-  signingKeyId?: string;
 }
 
 export interface UtilaProviderConfig {
   provider: "utila";
-  vaultId?: string;
 }
 
 export type ProviderConfigRecord =
@@ -70,6 +52,20 @@ export type ProviderConfigRecord =
   | DfnsProviderConfig
   | IbmHavenProviderConfig
   | UtilaProviderConfig;
+
+export function managedFireblocksCredential(
+  env: Env
+): Extract<CustodySenderCredential, { provider: "fireblocks" }> {
+  const apiKey = env.FIREBLOCKS_API_KEY;
+  const apiSecret = env.FIREBLOCKS_API_SECRET;
+  if (!apiKey || !apiSecret) {
+    throw new SigningError(
+      "Fireblocks environment variables not configured: FIREBLOCKS_API_KEY, FIREBLOCKS_API_SECRET",
+      "PROVIDER_NOT_CONFIGURED"
+    );
+  }
+  return { provider: "fireblocks", apiKey, apiSecretPem: normalizePem(apiSecret) };
+}
 
 export async function parseConfigRecord(
   env: Env,

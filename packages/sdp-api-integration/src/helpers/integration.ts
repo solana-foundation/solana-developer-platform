@@ -42,6 +42,7 @@ const {
   TEST_PROJECT_API_KEY,
   TEST_PROJECT_CACHED_KEY,
   TEST_USER,
+  unauditedConfigRecorder,
 } = apiTestSupport;
 
 const PRIVY_CONFIGURED = !!env.PRIVY_APP_ID && !!env.PRIVY_APP_SECRET;
@@ -434,11 +435,14 @@ async function ensurePrivyCustodyWallet(): Promise<IntegrationCustodyWallet> {
         await runInClusterScope(
           { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
           () =>
-            signingService.initializePrivySigning(TEST_ORG.id, TEST_PROJECT.id, {
-              walletLabel: "Integration Root Wallet",
+            signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {
+              provider: "privy",
+              label: "Integration Root Wallet",
+              purpose: "transfer",
+              recordProviderConnected: unauditedConfigRecorder(getDb(env)),
             })
         )
-      ).configId;
+      ).custodyConfigId;
 
   const walletRows = await listActiveConfigWallets(configId);
   const [oldestWallet] = walletRows;
@@ -470,6 +474,7 @@ async function ensureLocalCustodyWallet(): Promise<IntegrationCustodyWallet> {
   if (!existing) {
     const initialized = await signingService.initializeLocalSigning(TEST_ORG.id, TEST_PROJECT.id, {
       walletLabel: "Integration Local Root Wallet",
+      recordProviderConnected: unauditedConfigRecorder(getDb(env)),
     });
     const initializedWallet = (await listActiveConfigWallets(initialized.configId)).find(
       (wallet) => wallet.wallet_id === initialized.walletId
@@ -775,6 +780,7 @@ export async function createFundedPrivyWallet(input: {
         provider: "privy",
         label: input.label,
         purpose: "transfer",
+        recordProviderConnected: unauditedConfigRecorder(getDb(env)),
       })
   );
 

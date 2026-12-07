@@ -23,8 +23,7 @@ import {
 } from "./base";
 
 export const initializeSigningRequestSchema = withOpenApi(initializeSigningSchemaBase, {
-  description:
-    "Initialize wallet signing provider for the project resolved from the request context.",
+  description: "Set up local signing for the project resolved from the request context.",
 });
 
 export const signerCheckRequestSchema = withOpenApi(signerCheckSchemaBase, {
@@ -121,8 +120,8 @@ export const initializeSigningResponseSchema = z
       description: "Public key of the provisioned root wallet.",
     }),
     walletId: walletIdParamSchema.openapi({
-      description: "Provider wallet ID of the provisioned root wallet.",
-      example: "privy_wallet_123",
+      description: "Provider wallet ID of the provisioned root wallet: for `local`, its address.",
+      example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
     }),
   })
   .openapi({ description: "Wallet signing initialization result." });
