@@ -43,6 +43,7 @@ import {
 } from "@/components/dashboard-page-title-context";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { DashboardRouteTabs } from "@/components/dashboard-route-tabs";
+import { ModuleMaturityBadge } from "@/components/module-maturity-badge";
 import { NetworkDebugPanel } from "@/components/network-debug-panel";
 import { SentryUserContext } from "@/components/sentry-user-context";
 import { SidebarUserMenu } from "@/components/sidebar-user-menu";
@@ -52,6 +53,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { useTranslations } from "@/i18n/provider";
 import { resolveDashboardLoadingRoute } from "@/lib/dashboard-navigation-loading";
+import { visibleDashboardTabs } from "@/lib/dashboard-tab-visibility";
 import {
   useDashboardUrlState,
   useSyncDashboardUrlStateWithRouter,
@@ -79,6 +81,15 @@ function SubNavItemLeading({ item }: { item: SubNavItem }) {
   return item.leading ? (
     <span aria-hidden="true" className="inline-flex shrink-0">
       {item.leading}
+    </span>
+  ) : null;
+}
+
+/** The row's maturity badge after its label, kept whole while a long label truncates. */
+function SubNavItemBadge({ item }: { item: SubNavItem }) {
+  return item.maturityBadge ? (
+    <span className="inline-flex shrink-0">
+      <ModuleMaturityBadge module={item.maturityBadge} />
     </span>
   ) : null;
 }
@@ -206,6 +217,7 @@ function SidebarGroup({
                           >
                             <SubNavItemLeading item={child} />
                             <span className="min-w-0 truncate">{child.label}</span>
+                            <SubNavItemBadge item={child} />
                             <LockIcon className="ml-auto h-3 w-3" />
                           </span>
                         ) : (
@@ -220,6 +232,7 @@ function SidebarGroup({
                           >
                             <SubNavItemLeading item={child} />
                             <span className="min-w-0 truncate">{child.label}</span>
+                            <SubNavItemBadge item={child} />
                           </Link>
                         )}
                       </div>
@@ -472,11 +485,11 @@ export function DashboardShell({
   const hiddenHeaderTabIdSet = new Set(hiddenHeaderTabIds);
   const headerTabs = pageConfig.headerTabs && {
     ...pageConfig.headerTabs,
-    tabs: pageConfig.headerTabs.tabs.filter(
-      (tab) =>
-        (!tab.capability || dashboardAccess.capabilities[tab.capability]) &&
-        !hiddenHeaderTabIdSet.has(tab.id)
-    ),
+    tabs: visibleDashboardTabs(
+      pageConfig.headerTabs.tabs,
+      dashboardAccess.capabilities,
+      flags
+    ).filter((tab) => !hiddenHeaderTabIdSet.has(tab.id)),
   };
   const routeTabs = pageConfig.routeTabs;
   const hasHeaderTabs = Boolean(headerTabs || routeTabs);
@@ -484,6 +497,14 @@ export function DashboardShell({
   // wallet's page has both), as the design does.
   // A page holding work it cannot replay elsewhere locks every way off it, as a modal would.
   const navigationLocked = activeTitleOverride?.navigationLocked === true;
+  // A title the page sets (a record's, the in-shell 404's) brings its own badge or none: the
+  // module's maturity belongs to the module's title.
+  let titleBadge: ReactNode;
+  if (activeTitleOverride) {
+    titleBadge = activeTitleOverride.badge;
+  } else if (pageConfig.maturityBadge) {
+    titleBadge = <ModuleMaturityBadge module={pageConfig.maturityBadge} />;
+  }
   const backAction = pageConfig.backAction ? (
     <HeaderBackAction
       href={pageConfig.backAction.href}
@@ -771,7 +792,7 @@ export function DashboardShell({
                       above={backAction}
                       mark={activeTitleOverride ? activeTitleOverride.mark : pageConfig.titleMark}
                       description={activeTitleOverride ? undefined : pageConfig.description}
-                      badge={activeTitleOverride?.badge}
+                      badge={titleBadge}
                     />
                   </div>
 

@@ -141,17 +141,30 @@ export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: Auth
   return plan;
 }
 
-/** Plan activation: the plan in the caller's project and its owner wallet, which signs. */
+/**
+ * Plan activation: the plan in the caller's project, its owner wallet, which signs now, and its
+ * collector, which the collect job signs with later under each subscription's mandate. Both must
+ * be in the caller's wallet scope, refused before the Idempotency-Key is claimed.
+ */
 export async function authorizeSubscriptionPlanActivate(c: AppContext, input: AuthorizeInput) {
+  const auth = getAuth(c);
   const plan = await getPaymentSubscriptionsRepository(c).getPlanById({
     planId: planIdParam(input),
-    organizationId: getAuth(c).organizationId,
+    organizationId: auth.organizationId,
     projectId: requireProjectId(c),
   });
   if (!plan) {
     throw notFound("Subscription plan");
   }
-  await authorizePlanWallets(c, plan.owner_wallet_id, null);
+  const walletIds = [plan.owner_wallet_id];
+  if (plan.puller_wallet_id !== null) walletIds.push(plan.puller_wallet_id);
+  const wallets = await Promise.all(
+    walletIds.map((walletId) => findRetainedPaymentWalletByWalletId(c, walletId))
+  );
+  for (const wallet of wallets) {
+    if (wallet === null) throw walletNotFound();
+    assertCallerWalletInScope(auth, wallet.id);
+  }
   return plan;
 }
 

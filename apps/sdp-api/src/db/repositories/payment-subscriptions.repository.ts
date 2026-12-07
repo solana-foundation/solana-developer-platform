@@ -66,7 +66,7 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** One row of `payment_subscription_prepared_transactions` (migration 0254). */
+/** One row of `payment_subscription_prepared_transactions` (migration 0257). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
@@ -410,7 +410,7 @@ export interface PaymentSubscriptionsRepository {
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0254). Each
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0257). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
   /**
@@ -470,6 +470,13 @@ export interface PaymentSubscriptionsRepository {
   /** Null when the subscription already has a live build for the operation. */
   createPreparedTransaction(
     input: CreatePreparedTransactionInput
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /**
+   * Stamps a `submitted` build the reconciler read without a verdict, so it takes its turn at the
+   * back of the queue instead of holding its head.
+   */
+  touchSubmittedPreparedTransaction(
+    params: PreparedTransactionKey & { touchedAt: string }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /** `built` to `expired`, once its blockhash can no longer land. */
   expirePreparedTransaction(
@@ -556,7 +563,7 @@ export interface PaymentSubscriptionsRepository {
   }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   /**
    * A direct subscription's attempt under a collect's Idempotency-Key, in any status: a failed or
-   * skipped one answers the key too (migration 0259), so a retry never charges another period.
+   * skipped one answers the key too (migration 0262), so a retry never charges another period.
    */
   findDirectCollectionAttemptByIdempotencyKey(params: {
     organizationId: string;
@@ -581,9 +588,15 @@ export interface PaymentSubscriptionsRepository {
     input: UpdatePaymentSubscriptionCollectionAttemptInput
   ): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   /**
+   * Whether a direct plan's destination is still live: an active counterparty and account, or an
+   * active wallet still at the plan's address. Collection pauses the subscription when it is not.
+   */
+  isDirectPlanDestinationLive(params: DirectPlanKey): Promise<boolean>;
+  /**
    * Saves a direct collection's signed send before it is broadcast, only while the attempt is
-   * `processing` with no send saved, its subscription is still collectible and its plan still
-   * `active`: a merchant cancel or an archive that landed while it signed stops the broadcast.
+   * `processing` with no send saved, its subscription is still collectible, its plan still
+   * `active` and its destination still live: a merchant cancel, a plan archive or a destination
+   * archive that landed while it signed stops the broadcast.
    */
   recordDirectCollectionSend(params: {
     attemptId: string;

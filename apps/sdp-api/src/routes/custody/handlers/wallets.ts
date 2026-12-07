@@ -24,7 +24,7 @@ import {
   AppError,
   badRequest,
   idempotencyKeyReused,
-  internalError,
+  notFound,
   providerUnavailable,
   serviceUnavailable,
 } from "@/lib/errors";
@@ -49,7 +49,6 @@ import { withIssuedTokenLabels } from "@/routes/payments/token-accounts";
 import { resolveIssuedTokenLabelsByMint } from "@/routes/payments/token-labels";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import { recordManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
@@ -228,7 +227,6 @@ function custodyWalletIdempotency(c: AppContext): CustodyWalletIdempotency | nul
 
 interface KeyedCustodyWalletRow {
   id: string;
-  custody_config_id: string | null;
   custody_connection_id: string | null;
   wallet_id: string;
   public_key: string;
@@ -254,41 +252,31 @@ export async function findCustodyWalletCreateReplay(c: AppContext): Promise<Reco
   // compares the fingerprint, which is the request.
   const row = await getDb(c.env)
     .prepare(
-      `SELECT w.id, w.custody_config_id, w.custody_connection_id, w.wallet_id, w.public_key,
+      `SELECT w.id, w.custody_connection_id, w.wallet_id, w.public_key,
               w.label, w.purpose, w.status, w.created_at, w.idempotency_fingerprint
        FROM custody_wallets w
-       LEFT JOIN custody_configs cc ON cc.id = w.custody_config_id
-       LEFT JOIN custody_connections cn ON cn.id = w.custody_connection_id
        WHERE w.idempotency_request_id = ?
-         AND COALESCE(cc.organization_id, cn.organization_id) = ?
-         AND COALESCE(cc.project_id, cn.project_id) = ?
+         AND w.organization_id = ?
+         AND w.project_id = ?
        LIMIT 1`
     )
     .bind(idempotency.requestId, auth.organizationId, projectId)
     .first<KeyedCustodyWalletRow>();
   if (row === null || row.idempotency_fingerprint === null) return null;
-  // custody_wallets_exactly_one_owner (0046): a row has a config or a connection.
-  let owner: { custodyConfigId: string } | { custodyConnectionId: string };
-  if (row.custody_config_id !== null) {
-    owner = { custodyConfigId: row.custody_config_id };
-  } else if (row.custody_connection_id !== null) {
-    owner = { custodyConnectionId: row.custody_connection_id };
-  } else {
-    throw internalError("Custody wallet row has no owner");
-  }
-  const response: CustodyWalletResponse = {
-    wallet: {
-      ...owner,
-      id: row.id,
-      isRuntimeExecutionAllowed: true,
-      walletId: row.wallet_id,
-      publicKey: row.public_key,
-      label: row.label,
-      purpose: row.purpose,
-      status: row.status,
-      createdAt: row.created_at,
-    },
+  const wallet: CustodyWalletSummary = {
+    id: row.id,
+    isRuntimeExecutionAllowed: true,
+    walletId: row.wallet_id,
+    publicKey: row.public_key,
+    label: row.label,
+    purpose: row.purpose,
+    status: row.status,
+    createdAt: row.created_at,
   };
+  if (row.custody_connection_id !== null) {
+    wallet.custodyConnectionId = row.custody_connection_id;
+  }
+  const response: CustodyWalletResponse = { wallet };
   return { fingerprint: row.idempotency_fingerprint, respond: () => created(c, response) };
 }
 
@@ -321,16 +309,11 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
       label: body.label,
       purpose: body.purpose,
       idempotency,
-      recordProviderConnected: recordManagedProviderConnected(c, {
-        provider: body.provider,
-        projectId,
-      }),
     });
 
     const response: CustodyWalletResponse = {
       wallet: {
         id: wallet.id,
-        custodyConfigId: wallet.custodyConfigId,
         isRuntimeExecutionAllowed: true,
         walletId: wallet.walletId,
         publicKey: wallet.publicKey,
@@ -360,7 +343,7 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
     }
     if (error instanceof SigningError) {
       if (error.code === "NOT_FOUND") {
-        throw new AppError("NOT_FOUND", error.message);
+        throw notFound("Managed custody provider");
       }
       if (error.code === "INVALID_REQUEST") {
         throw badRequest(error.message);
@@ -389,20 +372,19 @@ export const deleteWallet = async (c: ValidatedBodyContext<typeof deleteWalletSc
       walletId: body.walletId,
     });
     if (!ownedWallet) {
-      throw new AppError("NOT_FOUND", "Custody wallet not found");
+      throw notFound("Custody wallet");
     }
-    if (ownedWallet.custodyConfigId === undefined) {
-      if (body.provider && body.provider !== ownedWallet.provider) {
-        throw badRequest("Provider does not match custody wallet");
-      }
+    if (body.provider && body.provider !== ownedWallet.provider) {
+      throw badRequest("Provider does not match custody wallet");
+    }
+    if (ownedWallet.custodyConnectionId !== undefined) {
       assertCustodyProviderCanDeleteWallet(ownedWallet.provider);
       throw badRequest("Connection-owned wallet deletion is not supported");
     }
 
     await signingService.deleteWallet(actor.organizationId, projectId, {
-      provider: body.provider,
+      provider: ownedWallet.provider,
       walletId: body.walletId,
-      configId: ownedWallet.custodyConfigId,
     });
 
     const auditService = new AuditService(getDb(c.env));
@@ -429,7 +411,7 @@ export const deleteWallet = async (c: ValidatedBodyContext<typeof deleteWalletSc
   } catch (error) {
     if (error instanceof SigningError) {
       if (error.code === "NOT_FOUND" || error.code === "WALLET_NOT_FOUND") {
-        throw new AppError("NOT_FOUND", error.message);
+        throw notFound("Custody wallet");
       }
       throw badRequest(error.message);
     }

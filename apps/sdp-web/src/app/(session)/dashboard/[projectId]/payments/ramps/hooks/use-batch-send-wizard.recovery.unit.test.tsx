@@ -29,7 +29,6 @@ const wallets: PaymentsDashboardWallet[] = [
     id: "wallet-usdc",
     walletId: "provider-usdc",
     isRuntimeExecutionAllowed: true,
-    custodyConfigId: "cc_test",
     publicKey: "usdc-wallet",
     label: "USDC Treasury",
     balances: [{ token: "USDC", mint: MINT, amount: "50000000", uiAmount: "50", decimals: 6 }],

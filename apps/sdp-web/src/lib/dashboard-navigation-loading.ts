@@ -17,8 +17,7 @@ export const DASHBOARD_FEEDBACK_HREF = "/dashboard/feedback";
 export const DASHBOARD_FEEDBACK_FROM_PARAM = "from";
 
 export const DASHBOARD_MARKETS_SUBNAV_HREFS = {
-  treasurySolutions: "/dashboard/markets/treasury-solutions",
-  embeddedYield: "/dashboard/markets/embedded-yield",
+  earn: "/dashboard/markets/earn",
   dvp: "/dashboard/markets/dvp",
 } as const;
 
@@ -43,9 +42,7 @@ export type DashboardLoadingRoute =
   | "issuance-detail"
   | "payments-overview"
   | "markets-landing"
-  | "treasury-solutions"
-  | "embedded-yield-portfolio"
-  | "embedded-yield-configure"
+  | "earn"
   | "dvp-trades"
   | "dvp-trade-create"
   | "dvp-trade-detail"
@@ -96,13 +93,8 @@ function resolveMarketsLoadingRoute(pathname: string): DashboardLoadingRoute | n
   if (pathname === DASHBOARD_SIDE_NAV_HREFS.markets) {
     return "markets-landing";
   }
-  if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.treasurySolutions) {
-    return "treasury-solutions";
-  }
-  if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield) return "embedded-yield-portfolio";
-  if (pathname === `${DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield}/configure`) {
-    return "embedded-yield-configure";
-  }
+  // One route for every Earn tab: the tab is `?tab=`, which the skeleton reads itself.
+  if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) return "earn";
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.dvp) return "dvp-trades";
   // Before the detail arm: /dvp/create would otherwise match its id pattern.
   if (pathname === `${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/create`) return "dvp-trade-create";

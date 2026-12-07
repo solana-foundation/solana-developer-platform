@@ -139,7 +139,6 @@ const pullerWallet: CustodyWallet = {
   purpose: null,
   status: "active",
   createdAt: iso(ANCHOR),
-  custodyConfigId: "ccfg_test",
 };
 
 function subscription(overrides: Partial<PaymentSubscriptionRow> = {}): PaymentSubscriptionRow {
@@ -199,6 +198,10 @@ interface Store {
   attempts: PaymentSubscriptionCollectionAttemptRow[];
   /** Whether the plan is still `active` when the send is saved. */
   planActive?: boolean;
+  /** The Idempotency-Key each attempt carries, by attempt id. */
+  keys?: Record<string, string>;
+  /** Whether the plan's destination is live; a list answers one read each, keeping its last. */
+  destinationLive?: boolean | boolean[];
 }
 let store: Store;
 
@@ -255,6 +258,22 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       row.updated_at = input.updatedAt;
       return { ...row };
     },
+    async adoptCollectionAttemptIdempotencyKey({ attemptId, idempotencyKey }) {
+      const current = state();
+      const keys = current.keys ?? {};
+      const owner = keys[attemptId];
+      if (owner !== undefined && owner !== idempotencyKey) return false;
+      current.keys = { ...keys, [attemptId]: idempotencyKey };
+      return true;
+    },
+    async isDirectPlanDestinationLive() {
+      const current = state();
+      const live = current.destinationLive ?? true;
+      if (typeof live === "boolean") return live;
+      const [next = true, ...rest] = live;
+      current.destinationLive = rest.length > 0 ? rest : next;
+      return next;
+    },
     async recordDirectCollectionSend(input) {
       const current = state();
       const row = current.attempts.find((candidate) => candidate.id === input.attemptId);
@@ -264,7 +283,12 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
         row.status !== "processing" ||
         row.signature !== null ||
         !isDirectSubscriptionCollectible(current.subscription.status) ||
-        current.planActive === false
+        current.planActive === false ||
+        !(await this.isDirectPlanDestinationLive({
+          planId: "psp_test",
+          organizationId: "org_test",
+          projectId: "prj_test",
+        }))
       ) {
         return null;
       }
@@ -309,7 +333,11 @@ const inTransaction: DirectCollectionTransaction = async (work) => {
 };
 
 /** Collects `sub` as this run read it; the store holds what the database does. */
-function collect(sub = subscription(), admitStart = async () => {}) {
+function collect(
+  sub = subscription(),
+  admitStart = async () => {},
+  idempotencyKey: string | null = null
+) {
   return collectDirectSubscription({
     env,
     repo,
@@ -319,7 +347,7 @@ function collect(sub = subscription(), admitStart = async () => {}) {
     pullerWallet,
     trigger: "automated",
     initiatedByKeyId: null,
-    idempotencyKey: null,
+    idempotencyKey,
     admitStart,
   });
 }
@@ -412,6 +440,23 @@ describe("collectDirectSubscription", () => {
   it("saves no send when the plan was archived while the collector signed", async () => {
     store.planActive = false;
     // Nothing was sent, so the attempt fails as a send that never left.
+    expect((await collectSeeded()).outcome).toBe("failed");
+    expect(store.attempts[0]).toMatchObject({ status: "failed", signature: null });
+  });
+
+  it("pauses, without signing or writing an attempt, while the plan's destination is not live", async () => {
+    store.destinationLive = false;
+    await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toBe(0);
+    expect(store.attempts).toEqual([]);
+    expect(store.subscription).toMatchObject({
+      status: "paused",
+      paused_reason: "destination_unavailable",
+    });
+  });
+
+  it("saves no send when the destination was archived while the collector signed", async () => {
+    store.destinationLive = [true, false];
     expect((await collectSeeded()).outcome).toBe("failed");
     expect(store.attempts[0]).toMatchObject({ status: "failed", signature: null });
   });
@@ -612,6 +657,29 @@ describe("collectDirectSubscription", () => {
       await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
       expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
       expect(store.subscription.failed_collection_attempts).toBe(0);
+      // Stamped, so the recovery queue rotates past it.
+      expect(store.attempts[0]?.updated_at).not.toBe(stale);
+    });
+
+    it("has a keyed collect adopt the held attempt's key before it recovers it", async () => {
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      expect((await collect(store.subscription, async () => {}, "collect-key")).outcome).toBe(
+        "collected"
+      );
+      expect(store.keys).toEqual({ psca_held: "collect-key" });
+    });
+
+    it("refuses a keyed collect for an attempt another key answers for", async () => {
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      store.keys = { psca_held: "first-key" };
+      await expect(collect(store.subscription, async () => {}, "second-key")).rejects.toMatchObject(
+        { code: "CONFLICT" }
+      );
+      expect(store.attempts[0]).toMatchObject({ status: "processing" });
     });
 
     it("moves the due time on past a confirmed attempt it never left", async () => {

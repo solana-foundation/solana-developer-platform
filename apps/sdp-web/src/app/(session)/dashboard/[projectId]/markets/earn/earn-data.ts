@@ -64,10 +64,11 @@ export function earnVaultPositionsRefreshInterval(
  * Read the complete strategy catalogue for the shelf. Tables sort locally, so
  * every page is required before rendering catalogue totals or ordering.
  *
- * Omit `cluster` everywhere except the Treasury page's mainnet preview. Omitted,
- * the API answers the project's own shelf (the one a caller can act on). Named,
- * it reads that cluster's curated shelf, whose rows arrive `fundable: false`
- * from a sandbox project. The API accepts it from a dashboard session only.
+ * Omit `cluster` everywhere except the mainnet preview on Earn's Strategies
+ * tab. Omitted, the API answers the project's own shelf (the one a caller can
+ * act on). Named, it reads that cluster's curated shelf, whose rows arrive
+ * `fundable: false` from a sandbox project. The API accepts it from a
+ * dashboard session only.
  */
 export async function fetchEarnStrategies(cluster?: SolanaCluster): Promise<EarnCoreStrategy[]> {
   const strategies: EarnCoreStrategy[] = [];
@@ -638,30 +639,6 @@ export function useEarnVaultPositions() {
     [mutate, read, merge, retainProofs]
   );
   return { positions: data?.positions, reads, error, isLoading, refresh };
-}
-
-/**
- * Reads every live position for exactly one partner end-user wallet.
- * Kept at the strict dashboard boundary for the planned wallet drill-down.
- */
-export async function fetchEarnWalletPositions(
-  ownerAddress: string
-): Promise<Array<Omit<EarnWalletPosition, "createdAt"> & { createdAt: string | null }>> {
-  const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
-    (query) =>
-      `/api/dashboard/markets/earn/positions?sourceType=address&ownerAddress=${encodeURIComponent(ownerAddress)}&discover=true&${query}`,
-    "Wallet positions"
-  );
-  return positions.map((position) => {
-    if (!("ownerAddress" in position.source) || position.source.ownerAddress !== ownerAddress) {
-      throw new Error("Invalid owner-address position identity");
-    }
-    return {
-      ...position,
-      createdAt: position.createdAt,
-      ownerAddress: position.source.ownerAddress,
-    };
-  });
 }
 
 /** One per-token aggregate; `tokenValue` is absent when any position is unavailable. */

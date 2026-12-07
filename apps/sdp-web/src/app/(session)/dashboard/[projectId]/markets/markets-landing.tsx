@@ -6,6 +6,7 @@ import { ActionTile } from "@/components/ui/action-tile";
 import { dvp, earn } from "@/flags";
 import { getTranslations } from "@/i18n/server";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
+import { earnTabHref } from "@/lib/earn-routes";
 import { requestProjectHref } from "@/lib/sdp-api";
 
 /**
@@ -32,18 +33,18 @@ function MarketsPathGroup({
 }
 
 /**
- * The Markets entry chooser: routes a visitor to the surface built for them
- * before either workspace loads. Markets runs when Earn or DvP does, so each
- * section shows only when its sub-module's flag (capped at the release channel)
- * is on: the same check its segment layout 404s on.
+ * The Markets entry chooser: each tile opens the Earn tab or the DvP page built for that path,
+ * titled with that tab's own label. Markets runs when Earn or DvP does, so each section shows
+ * only when its sub-module's flag (capped at the release channel) is on: the same check its
+ * segment layout 404s on.
  */
 export async function MarketsLanding() {
-  const [t, earnEnabled, dvpEnabled, treasuryHref, embeddedYieldHref, dvpHref] = await Promise.all([
+  const [t, earnEnabled, dvpEnabled, strategiesHref, customersHref, dvpHref] = await Promise.all([
     getTranslations(),
     earn(),
     dvp(),
-    requestProjectHref(DASHBOARD_MARKETS_SUBNAV_HREFS.treasurySolutions),
-    requestProjectHref(DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield),
+    requestProjectHref(earnTabHref("strategies")),
+    requestProjectHref(earnTabHref("customers")),
     requestProjectHref(DASHBOARD_MARKETS_SUBNAV_HREFS.dvp),
   ]);
 
@@ -56,15 +57,15 @@ export async function MarketsLanding() {
             title={t("DashboardMarkets.landing.earnHeading")}
           >
             <ActionTile
-              href={treasuryHref}
+              href={strategiesHref}
               icon={LandmarkIcon}
-              label={t("Shared.dashboardShell.treasurySolutions")}
+              label={t("DashboardMarkets.earn.tabs.strategies")}
               description={t("DashboardMarkets.landing.treasuryTileDescription")}
             />
             <ActionTile
-              href={embeddedYieldHref}
+              href={customersHref}
               icon={UsersRoundIcon}
-              label={t("Shared.dashboardShell.embeddedYield")}
+              label={t("DashboardMarkets.earn.tabs.customers")}
               description={t("DashboardMarkets.landing.programTileDescription")}
             />
           </MarketsPathGroup>

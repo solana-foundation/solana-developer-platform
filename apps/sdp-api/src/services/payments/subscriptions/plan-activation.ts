@@ -1,7 +1,6 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { getChainHeight } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import type { Address, Signature } from "@solana/kit";
+import { type Address, type Signature, signature } from "@solana/kit";
 import {
   fetchMaybePlan,
   getCreatePlanOverlayInstructionAsync,
@@ -14,9 +13,11 @@ import type {
   PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
+import { logEvent } from "@/runtime/money-path-events";
 import {
   confirmSubscriptionSignature,
   derivePlanAddresses,
+  readSavedSend,
   resolvePlanRuntime,
   sendCustodySignedSubscriptionInstructions,
   subscriptionProgramMetadataUri,
@@ -55,20 +56,103 @@ export async function activateSubscriptionPlan(input: {
   /** The plan's puller wallet; null when the plan names none, which activation refuses. */
   pullerWallet: CustodyWallet | null;
 }): Promise<PaymentSubscriptionPlanRow> {
-  const { env, repo, ownerWallet, pullerWallet } = input;
+  const { env, repo, ownerWallet } = input;
   let plan = input.plan;
   if (plan.status === "active") {
     return plan;
   }
+  const terms = await activationTerms(repo, plan, ownerWallet, input.pullerWallet);
+  const rpc = createClusterRpc();
+
+  // The row whose terms this activation reads back. A PATCH that lands after this read changes
+  // `updated_at`, so the send and the activation below match nothing instead of adopting it.
+  let expectedUpdatedAt = plan.updated_at;
+  let onChain = await fetchMaybePlan(rpc, terms.planPda, { commitment: "confirmed" });
+  if (!onChain.exists && plan.activation_signature !== null) {
+    onChain = await settleSavedActivationSend(rpc, plan, terms.planPda);
+  }
+
+  if (!onChain.exists) {
+    // The custody signer decides before anything is written, a cleared send included.
+    const ownerSigner = await createOrgSignerForCustodyWallet<"subscriptions">(
+      env,
+      plan.organization_id,
+      plan.project_id,
+      ownerWallet.id,
+      "subscriptions.plan_activate"
+    );
+    if (plan.activation_signature !== null) {
+      // The chain proved that send never landed, or landed and failed.
+      const cleared = await repo.clearPlanActivationSend({
+        ...planKey(plan),
+        signature: plan.activation_signature,
+        updatedAt: new Date().toISOString(),
+      });
+      if (cleared === null) {
+        throw conflict("Subscription plan changed concurrently");
+      }
+      plan = cleared;
+      expectedUpdatedAt = cleared.updated_at;
+    }
+    const sent = await sendCreatePlan({
+      env,
+      repo,
+      plan,
+      ownerWallet,
+      ownerSigner,
+      terms,
+      expectedUpdatedAt,
+    });
+    expectedUpdatedAt = sent.expectedUpdatedAt;
+    await confirmSubscriptionSignature(
+      sent.signature,
+      "Subscription plan creation failed on chain"
+    );
+    onChain = await fetchMaybePlan(rpc, terms.planPda, { commitment: "confirmed" });
+    if (!onChain.exists) {
+      throw serviceUnavailable(ACTIVATION_IN_FLIGHT);
+    }
+  }
+
+  assertOnChainPlanMatches(onChain.data, {
+    owner: terms.owner,
+    mint: terms.runtime.mint,
+    amount: terms.runtime.amountBaseUnits,
+    periodHours: BigInt(plan.period_hours),
+    destination: terms.destination,
+    puller: terms.puller,
+  });
+  const activated = await repo.markPlanActive({
+    ...planKey(plan),
+    expectedUpdatedAt,
+    planPda: terms.planPda,
+    programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    pullerCustodyWalletId: terms.pullerWallet.id,
+    activatedAt: new Date().toISOString(),
+  });
+  if (activated === null) {
+    throw conflict("Subscription plan changed concurrently");
+  }
+  return activated;
+}
+
+function planKey(plan: PaymentSubscriptionPlanRow) {
+  return { planId: plan.id, organizationId: plan.organization_id, projectId: plan.project_id };
+}
+
+type ActivationTerms = Awaited<ReturnType<typeof activationTerms>>;
+
+/** The draft's on-chain terms, after the checks that refuse it before anything is read. */
+async function activationTerms(
+  repo: PaymentSubscriptionsRepository,
+  plan: PaymentSubscriptionPlanRow,
+  ownerWallet: CustodyWallet,
+  pullerWallet: CustodyWallet | null
+) {
   if (plan.status !== "draft") {
     throw conflict("Only a draft subscription plan can be activated");
   }
-  const key = {
-    planId: plan.id,
-    organizationId: plan.organization_id,
-    projectId: plan.project_id,
-  };
-  if (await repo.isRecurringPaymentPlan(key)) {
+  if (await repo.isRecurringPaymentPlan(planKey(plan))) {
     throw conflict("A recurring payment uses this plan; it cannot be activated directly");
   }
   if (plan.destination_address === null) {
@@ -86,152 +170,148 @@ export async function activateSubscriptionPlan(input: {
   if (ownerWallet.publicKey !== owner) {
     throw conflict("The plan's owner wallet no longer matches its owner address");
   }
-  const destination = assertValidAddress(plan.destination_address, "destinationAddress");
   const puller = assertValidAddress(plan.puller_address, "pullerAddress");
   if (pullerWallet.publicKey !== puller) {
     throw conflict("The plan's collector wallet no longer matches its address");
   }
-  const runtime = await resolvePlanRuntime(plan);
-  const rpc = createClusterRpc();
-
-  // The row whose terms this activation reads back. A PATCH that lands after this read changes
-  // `updated_at`, so the send and the activation below match nothing instead of adopting it.
-  let expectedUpdatedAt = plan.updated_at;
-  let onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
-  if (!onChain.exists && plan.activation_signature !== null) {
-    // A saved send may still land: wait for its blockhash to expire before sending another.
-    if (plan.activation_last_valid_block_height === null) {
-      throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
-    }
-    const lastValid = BigInt(plan.activation_last_valid_block_height);
-    if ((await getChainHeight(rpc, "confirmed")).blockHeight <= lastValid) {
-      throw conflict(ACTIVATION_IN_FLIGHT);
-    }
-    onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
-  }
-
-  if (!onChain.exists) {
-    // The custody signer decides before anything is written, a cleared send included.
-    const ownerSigner = await createOrgSignerForCustodyWallet<"subscriptions">(
-      env,
-      plan.organization_id,
-      plan.project_id,
-      ownerWallet.id,
-      "subscriptions.plan_activate"
-    );
-    if (plan.activation_signature !== null) {
-      // Its blockhash expired and the plan never appeared: that send never landed.
-      const cleared = await repo.clearPlanActivationSend({
-        ...key,
-        signature: plan.activation_signature,
-        updatedAt: new Date().toISOString(),
-      });
-      if (cleared === null) {
-        throw conflict("Subscription plan changed concurrently");
-      }
-      plan = cleared;
-      expectedUpdatedAt = cleared.updated_at;
-    }
-    const instruction = await getCreatePlanOverlayInstructionAsync({
-      amount: runtime.amountBaseUnits,
-      destinations: [destination],
-      endTs: 0n,
-      metadataUri: subscriptionProgramMetadataUri(plan.metadata_uri),
-      mint: runtime.mint,
-      owner: ownerSigner,
-      periodHours: BigInt(plan.period_hours),
-      planId,
-      pullers: [puller],
-      tokenProgram: runtime.tokenProgram,
-    });
-    // One activation at a time asks custody to sign: a second request meets the claim and
-    // stops here, so the provider never sees two approvals for one plan.
-    const claimedAt = new Date();
-    const claimToken = claimedAt.toISOString();
-    const claimed = await repo.claimPlanActivation({
-      ...key,
-      expectedUpdatedAt,
-      claimedAt: claimToken,
-      staleBefore: new Date(claimedAt.getTime() - ACTIVATION_CLAIM_TTL_MS).toISOString(),
-    });
-    if (claimed === null) {
-      throw conflict(ACTIVATION_CLAIMED);
-    }
-    expectedUpdatedAt = claimed.updated_at;
-    let sendSaved = false;
-    const sendInstructions = () =>
-      sendCustodySignedSubscriptionInstructions<"subscriptions">({
-        env,
-        movement: "subscriptions.plan_activate",
-        organizationId: plan.organization_id,
-        projectId: plan.project_id,
-        sourceWallet: ownerWallet,
-        sourceSigner: ownerSigner,
-        instructions: [instruction],
-        submissionStore: {
-          persistSigned: async ({ signature: sent, lastValidBlockHeight }) => {
-            const saved = await repo.recordPlanActivationSend({
-              ...key,
-              signature: sent,
-              lastValidBlockHeight,
-              claimedAt: claimToken,
-              expectedUpdatedAt,
-              updatedAt: new Date().toISOString(),
-            });
-            if (saved === null) {
-              throw conflict("Subscription plan changed concurrently");
-            }
-            expectedUpdatedAt = saved.updated_at;
-            sendSaved = true;
-          },
-          markStarted: async () => {},
-          hasStarted: async () => false,
-          clearSigned: async (refused) => {
-            await repo.clearPlanActivationSend({
-              ...key,
-              signature: refused,
-              updatedAt: new Date().toISOString(),
-            });
-          },
-        },
-      });
-    let signature: Signature;
-    try {
-      signature = await sendInstructions();
-    } catch (error) {
-      // Ended before a send was saved (a refusal or a failed signing): free the plan now.
-      if (!sendSaved) {
-        await repo.releasePlanActivationClaim({ ...key, claimedAt: claimToken }).catch(() => null);
-      }
-      throw error;
-    }
-    await confirmSubscriptionSignature(signature, "Subscription plan creation failed on chain");
-    onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
-    if (!onChain.exists) {
-      throw serviceUnavailable(ACTIVATION_IN_FLIGHT);
-    }
-  }
-
-  assertOnChainPlanMatches(onChain.data, {
+  return {
     owner,
-    mint: runtime.mint,
-    amount: runtime.amountBaseUnits,
-    periodHours: BigInt(plan.period_hours),
-    destination,
-    puller,
-  });
-  const activated = await repo.markPlanActive({
-    ...key,
-    expectedUpdatedAt,
+    planId,
     planPda,
-    programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
-    pullerCustodyWalletId: pullerWallet.id,
-    activatedAt: new Date().toISOString(),
-  });
-  if (activated === null) {
-    throw conflict("Subscription plan changed concurrently");
+    pullerWallet,
+    destination: assertValidAddress(plan.destination_address, "destinationAddress"),
+    puller,
+    runtime: await resolvePlanRuntime(plan),
+  };
+}
+
+/**
+ * Settles a saved `createPlan` send whose plan the chain does not show yet, through the same
+ * absence proof recurring payments use: a send that landed answers with the plan account; one
+ * that may still land refuses; one the chain proved never landed, or landed and failed, answers
+ * with the account absent, so a new send may replace it.
+ */
+async function settleSavedActivationSend(
+  rpc: ReturnType<typeof createClusterRpc>,
+  plan: PaymentSubscriptionPlanRow,
+  planPda: Address
+): Promise<Awaited<ReturnType<typeof fetchMaybePlan>>> {
+  if (plan.activation_signature === null || plan.activation_last_valid_block_height === null) {
+    throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
   }
-  return activated;
+  const outcome = await readSavedSend(rpc, {
+    signature: signature(plan.activation_signature),
+    lastValidBlockHeight: BigInt(plan.activation_last_valid_block_height),
+  });
+  switch (outcome) {
+    case "pending":
+      throw conflict(ACTIVATION_IN_FLIGHT);
+    case "succeeded": {
+      // It landed: the plan account is there, though this read may trail the node that saw it.
+      const landed = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
+      if (!landed.exists) throw serviceUnavailable(ACTIVATION_IN_FLIGHT);
+      return landed;
+    }
+    case "failed":
+    case "expired":
+      return { exists: false, address: planPda };
+  }
+}
+
+/**
+ * Claims the draft, then has its owner wallet sign `createPlan` and sends it, saving the send
+ * before it leaves. One activation at a time asks custody to sign: a second request meets the
+ * claim and stops before custody, so the provider never sees two approvals for one plan.
+ */
+async function sendCreatePlan(input: {
+  env: Env;
+  repo: PaymentSubscriptionsRepository;
+  plan: PaymentSubscriptionPlanRow;
+  ownerWallet: CustodyWallet;
+  ownerSigner: Awaited<ReturnType<typeof createOrgSignerForCustodyWallet<"subscriptions">>>;
+  terms: ActivationTerms;
+  expectedUpdatedAt: string;
+}): Promise<{ signature: Signature; expectedUpdatedAt: string }> {
+  const { env, repo, plan, ownerWallet, ownerSigner, terms } = input;
+  const key = planKey(plan);
+  const instruction = await getCreatePlanOverlayInstructionAsync({
+    amount: terms.runtime.amountBaseUnits,
+    destinations: [terms.destination],
+    endTs: 0n,
+    metadataUri: subscriptionProgramMetadataUri(plan.metadata_uri),
+    mint: terms.runtime.mint,
+    owner: ownerSigner,
+    periodHours: BigInt(plan.period_hours),
+    planId: terms.planId,
+    pullers: [terms.puller],
+    tokenProgram: terms.runtime.tokenProgram,
+  });
+  const claimedAt = new Date();
+  const claimToken = claimedAt.toISOString();
+  const claimed = await repo.claimPlanActivation({
+    ...key,
+    expectedUpdatedAt: input.expectedUpdatedAt,
+    claimedAt: claimToken,
+    staleBefore: new Date(claimedAt.getTime() - ACTIVATION_CLAIM_TTL_MS).toISOString(),
+  });
+  if (claimed === null) {
+    throw conflict(ACTIVATION_CLAIMED);
+  }
+  let expectedUpdatedAt = claimed.updated_at;
+  let sendSaved = false;
+  try {
+    const sent = await sendCustodySignedSubscriptionInstructions<"subscriptions">({
+      env,
+      movement: "subscriptions.plan_activate",
+      organizationId: plan.organization_id,
+      projectId: plan.project_id,
+      sourceWallet: ownerWallet,
+      sourceSigner: ownerSigner,
+      instructions: [instruction],
+      submissionStore: {
+        persistSigned: async ({ signature: saved, lastValidBlockHeight }) => {
+          const row = await repo.recordPlanActivationSend({
+            ...key,
+            signature: saved,
+            lastValidBlockHeight,
+            claimedAt: claimToken,
+            expectedUpdatedAt,
+            updatedAt: new Date().toISOString(),
+          });
+          if (row === null) {
+            throw conflict("Subscription plan changed concurrently");
+          }
+          expectedUpdatedAt = row.updated_at;
+          sendSaved = true;
+        },
+        markStarted: async () => {},
+        hasStarted: async () => false,
+        clearSigned: async (refused) => {
+          await repo.clearPlanActivationSend({
+            ...key,
+            signature: refused,
+            updatedAt: new Date().toISOString(),
+          });
+        },
+      },
+    });
+    return { signature: sent, expectedUpdatedAt };
+  } catch (error) {
+    // Ended before a send was saved (a refusal or a failed signing): free the plan now. A failed
+    // release is reported; the claim then frees itself once it is stale.
+    if (!sendSaved) {
+      await repo.releasePlanActivationClaim({ ...key, claimedAt: claimToken }).catch((release) => {
+        logEvent("error", {
+          event: "sdp_api_subscription_plan_activation_claim_release_failed",
+          organization_id: plan.organization_id,
+          project_id: plan.project_id,
+          plan_id: plan.id,
+          reason: release instanceof Error ? release.name : "unknown",
+        });
+      });
+    }
+    throw error;
+  }
 }
 
 /**

@@ -56,7 +56,6 @@ const wallets: PaymentsDashboardWallet[] = [
     id: "wallet-sol",
     walletId: "provider-sol",
     isRuntimeExecutionAllowed: true,
-    custodyConfigId: "cc_test",
     publicKey: "sol-wallet",
     label: "SOL Treasury",
     balances: [
@@ -67,7 +66,6 @@ const wallets: PaymentsDashboardWallet[] = [
     id: "wallet-usdc",
     walletId: "provider-usdc",
     isRuntimeExecutionAllowed: true,
-    custodyConfigId: "cc_test",
     publicKey: "usdc-wallet",
     label: "USDC Treasury",
     balances: [

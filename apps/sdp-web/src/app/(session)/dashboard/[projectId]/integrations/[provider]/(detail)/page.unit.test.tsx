@@ -21,7 +21,7 @@ const projectRequest = vi.fn();
 const PRIVY_CONNECTED_IN_BYOK = projectProviderAvailability({
   project: PRODUCTION_PROJECT,
   custody: [{ provider: "privy", modes: ["byok"] }],
-  connected: [{ provider: "privy", mode: "byok" }],
+  connected: ["privy"],
   compliance: ["range"],
   ramps: ["moonpay"],
   earn: [],
@@ -89,7 +89,7 @@ describe("IntegrationDetailPage", () => {
       projectProviderAvailability({
         project: SANDBOX_PROJECT,
         custody: [{ provider: "privy", modes: ["managed"] }],
-        connected: [{ provider: "privy", mode: "managed" }],
+        connected: [],
         compliance: [],
         ramps: [],
         earn: [],

@@ -62,7 +62,7 @@ afterEach(() => {
 
 describe("dashboardFetch", () => {
   it("merges explicitly supplied headers with the JSON content type", async () => {
-    setWindowPathname(`/dashboard/${SANDBOX_PROJECT.id}/markets/embedded-yield`);
+    setWindowPathname(`/dashboard/${SANDBOX_PROJECT.id}/markets/earn`);
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(JSON.stringify({ data: { ok: true } }), {

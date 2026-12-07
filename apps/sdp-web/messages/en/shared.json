@@ -405,6 +405,9 @@
     "requestMainnetAccess": "Request access",
     "organizationSettings": "Organization settings"
   },
+  "moduleMaturity": {
+    "beta": "Beta"
+  },
   "dashboardShell": {
     "readOnly": "Read-only",
     "readOnlyEmptyNote": "You have read-only access. Ask a teammate who can make changes to add the first one.",
@@ -434,8 +437,7 @@
     "issuance": "Issuance",
     "payments": "Payments",
     "markets": "Markets",
-    "treasurySolutions": "Treasury",
-    "embeddedYield": "Embedded Yield",
+    "earn": "Earn",
     "heliusRings": "Helius Rings",
     "apiKeys": "API keys",
     "newApiKey": "New API key",

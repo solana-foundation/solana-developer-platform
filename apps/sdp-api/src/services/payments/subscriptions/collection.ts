@@ -3,6 +3,7 @@ import { assertValidAddress } from "@sdp/solana/address";
 import {
   COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
   isDirectSubscriptionCollectible,
+  type PaymentSubscriptionCollectOutcome,
   type PaymentSubscriptionPauseReason,
   RECURRING_PAYMENT_COLLECTION_CONFIG,
 } from "@sdp/types/payments";
@@ -49,17 +50,8 @@ import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 import { tenantOf } from "./authorization";
 
-export type DirectCollectionOutcome =
-  /** One period's amount was pulled into the plan's destination. */
-  | "collected"
-  /** The chain says this period was already pulled: the next due time moved on. */
-  | "already_collected"
-  /** Money admission refused it: the period is skipped, never caught up. */
-  | "skipped"
-  /** The subscription ends before this period starts: the reconciler records the end. */
-  | "ended"
-  /** The pull failed; the period is retried, and the subscription pauses after too many. */
-  | "failed";
+/** What a direct collection did; the meanings are on `PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES`. */
+export type DirectCollectionOutcome = PaymentSubscriptionCollectOutcome;
 
 export interface DirectCollectionResult {
   outcome: DirectCollectionOutcome;
@@ -74,6 +66,8 @@ export type DirectCollectionRepository = Pick<
   | "createCollectionAttempt"
   | "updateCollectionAttempt"
   | "recordDirectCollectionSend"
+  | "isDirectPlanDestinationLive"
+  | "adoptCollectionAttemptIdempotencyKey"
   | "updateSubscription"
 >;
 
@@ -158,17 +152,16 @@ export async function collectDirectSubscription(input: {
     throw conflict("The collecting wallet is not the plan's collector");
   }
   const rpc = createClusterRpc();
-  const held =
-    subscription.next_collection_due_at === null
-      ? null
-      : await repo.getCollectionAttemptByDue({
-          ...tenantOf(subscription),
-          subscriptionId: subscription.id,
-          dueAt: subscription.next_collection_due_at,
-          statuses: COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
-        });
-  if (held !== null) {
-    return recoverHeldAttempt({ repo, inTransaction, rpc, subscription, plan, attempt: held });
+  const recovered = await recoverHeldDirectCollection({
+    repo,
+    inTransaction,
+    rpc,
+    subscription,
+    plan,
+    idempotencyKey: input.idempotencyKey,
+  });
+  if (recovered !== null) {
+    return recovered;
   }
 
   const { planPda } = await derivePlanAddresses(plan);
@@ -197,6 +190,11 @@ export async function collectDirectSubscription(input: {
   if (period.isAnchorPeriod && amountPulledInPeriod >= amountBaseUnits) {
     subscription = await moveDue(repo, subscription, advance);
     return { outcome: "already_collected", subscription, attempt: null };
+  }
+
+  if (!(await repo.isDirectPlanDestinationLive(planKeyOf(plan)))) {
+    await pauseForUnavailableDestination(repo, subscription);
+    throw destinationUnavailable();
   }
 
   subscription = await alignDuePeriod(repo, subscription, dueAt);
@@ -314,7 +312,7 @@ export async function collectDirectSubscription(input: {
           });
           if (!written) {
             throw conflict(
-              "The subscription or its plan changed while the collection was signed; nothing was sent"
+              "The subscription, its plan or its destination changed while the collection was signed; nothing was sent"
             );
           }
           saved.send = sent;
@@ -378,6 +376,46 @@ export async function collectDirectSubscription(input: {
  * sent is a failed period, and a sent one is read from the chain: landed moves the due time on,
  * failed or expired is a failed period, and a pull that may still land stays open.
  */
+/**
+ * Resolves, from the chain, the attempt that still holds the subscription's due period, or answers
+ * null when none does. It signs nothing, so it needs no usable collector: the collect job runs it
+ * for a subscription whose collector it can no longer resolve, so a pull sent before that is still
+ * recorded. A keyed request adopts the attempt's key first, so its retry is answered from the
+ * attempt; an attempt another key answers for is refused as in flight.
+ *
+ * @throws AppError `CONFLICT` while the attempt is in flight, unconfirmed, or another key's.
+ */
+export async function recoverHeldDirectCollection(input: {
+  repo: DirectCollectionRepository;
+  inTransaction: DirectCollectionTransaction;
+  rpc: ReturnType<typeof createClusterRpc>;
+  subscription: PaymentSubscriptionRow;
+  plan: PaymentSubscriptionPlanRow;
+  idempotencyKey: string | null;
+}): Promise<DirectCollectionResult | null> {
+  const { repo, subscription } = input;
+  if (subscription.next_collection_due_at === null) return null;
+  const held = await repo.getCollectionAttemptByDue({
+    ...tenantOf(subscription),
+    subscriptionId: subscription.id,
+    dueAt: subscription.next_collection_due_at,
+    statuses: COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  });
+  if (held === null) return null;
+  if (input.idempotencyKey !== null) {
+    const adopted = await repo.adoptCollectionAttemptIdempotencyKey({
+      attemptId: held.id,
+      organizationId: held.organization_id,
+      projectId: held.project_id,
+      idempotencyKey: input.idempotencyKey,
+    });
+    if (!adopted) {
+      throw conflict("A collection for this period is already in flight");
+    }
+  }
+  return recoverHeldAttempt({ ...input, attempt: held });
+}
+
 async function recoverHeldAttempt(input: {
   repo: DirectCollectionRepository;
   inTransaction: DirectCollectionTransaction;
@@ -445,15 +483,21 @@ async function recoverHeldAttempt(input: {
   }
   assertIsSignature(attempt.signature);
   const signature = attempt.signature;
+  // A read with no verdict, or one that failed, stamps the attempt: the recovery queue takes the
+  // oldest first, so an attempt left as it was would hold its head.
   const outcome = await readSavedSend(input.rpc, {
     signature,
     lastValidBlockHeight:
       attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
+  }).catch(async (error: unknown) => {
+    await touchOrphanedDirectCollectionSend(repo, attempt);
+    throw error;
   });
   switch (outcome) {
     case "succeeded":
       return confirm(signature);
     case "pending":
+      await touchOrphanedDirectCollectionSend(repo, attempt);
       throw conflict("The collection was sent and is not confirmed yet; it is resolved from chain");
     case "failed":
       return fail(conflict("The collection failed on chain"));
@@ -597,6 +641,44 @@ async function moveDue(
  * due list agree on it: after missed periods, or an unpause mid-period, they differ. A new period
  * starts its failure count over.
  */
+/** The 409 for a collection whose plan's destination left the project or was archived. */
+export function destinationUnavailable(): AppError {
+  return conflict(
+    "The subscription plan's destination is unavailable; archive this plan and create a new one"
+  );
+}
+
+function planKeyOf(plan: PaymentSubscriptionPlanRow) {
+  return { planId: plan.id, organizationId: plan.organization_id, projectId: plan.project_id };
+}
+
+/**
+ * Pauses a subscription whose plan's destination is not live, before anything is signed, so the
+ * job stops selecting it. Compare-and-swap on the status it read: a concurrent cancel wins.
+ */
+async function pauseForUnavailableDestination(
+  repo: DirectCollectionRepository,
+  subscription: PaymentSubscriptionRow
+): Promise<void> {
+  const paused = await repo.updateSubscription({
+    subscriptionId: subscription.id,
+    ...tenantOf(subscription),
+    status: "paused",
+    pausedReason: "destination_unavailable",
+    expectedStatus: subscription.status,
+    updatedAt: new Date().toISOString(),
+  });
+  if (paused !== null) {
+    logEvent("warn", {
+      event: "sdp_api_direct_subscription_paused",
+      reason: "destination_unavailable",
+      organization_id: subscription.organization_id,
+      project_id: subscription.project_id,
+      subscription_id: subscription.id,
+    });
+  }
+}
+
 async function alignDuePeriod(
   repo: DirectCollectionRepository,
   subscription: PaymentSubscriptionRow,

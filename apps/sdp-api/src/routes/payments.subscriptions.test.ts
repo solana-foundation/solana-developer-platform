@@ -764,6 +764,45 @@ describe("Payments routes — subscriptions", () => {
     expect(attempts.total).toBe(0);
   });
 
+  it("refuses unpause by a selected-wallet key outside the plan's collector wallet", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await markAuthorized(subscription.id);
+    await seedCachedKey({ walletScope: "selected", walletIds: [] });
+
+    const res = await send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: "FORBIDDEN", details: { reason: "wallet_out_of_scope" } },
+    });
+  });
+
+  it("refuses unpause by a key that may manage subscriptions but not execute them", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await seedCachedKey({ grants: ["subscriptions.manage", "subscriptions.read"] });
+
+    const res = await send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses activation by a selected-wallet key outside the plan's owner or collector wallet", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await seedCachedKey({ walletScope: "selected", walletIds: [] });
+
+    const res = await send("POST", `${PLANS}/${plan.id}/activate`, {}, "activate-out-of-scope");
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: "FORBIDDEN", details: { reason: "wallet_out_of_scope" } },
+    });
+    expect((await getPlan(plan.id)).status).toBe("draft");
+  });
+
   it("answers 404 for another project's plans and subscriptions and lists none of them", async () => {
     const plan = await createPlan();
     const subscription = await subscribe(plan.id);

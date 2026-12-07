@@ -163,7 +163,7 @@ async function useConnectionSource() {
     createdAt: new Date().toISOString(),
   });
   await db
-    .prepare(`UPDATE custody_wallets SET custody_config_id = NULL, custody_connection_id = 'conn-pcv'
+    .prepare(`UPDATE custody_wallets SET custody_connection_id = 'conn-pcv'
       WHERE id = 'cw-pcv-actor'`)
     .run();
   await activateTestCustodyConnection(db, {

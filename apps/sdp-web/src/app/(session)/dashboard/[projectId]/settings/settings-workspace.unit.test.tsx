@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({
     dashboardAccess: { capabilities: { canManageOrgSettings: workspace.canManageOrgSettings } },
+    flags: {},
   }),
 }));
 
