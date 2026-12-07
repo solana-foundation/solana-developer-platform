@@ -17,6 +17,15 @@ const NOW_S = 1_800_000_000n;
 const chain = vi.hoisted(() => ({
   delegation: null as null | { expiresAtTs: bigint },
   built: [] as string[],
+  /** The slot the subscription's authorization landed in, or null when no node has it. */
+  authorizationSlot: null as null | bigint,
+}));
+
+vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
+  getSignatureStatuses: async () => [
+    chain.authorizationSlot === null ? null : { slot: chain.authorizationSlot },
+  ],
 }));
 
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
@@ -113,6 +122,7 @@ const repo = {
 beforeEach(() => {
   chain.delegation = { expiresAtTs: 0n };
   chain.built = [];
+  chain.authorizationSlot = null;
   updates = [];
   expired = [];
   liveBuilds = {};
@@ -174,6 +184,39 @@ describe("reconcileDirectSubscription", () => {
       repo,
       rpc: {} as never,
       subscription: subscription("canceling"),
+      plan,
+    });
+    expect(updates[0]).toMatchObject({ status: "canceled", nextCollectionDueAt: null });
+  });
+
+  it("leaves a running subscription as it is when no node proves its delegation is gone", async () => {
+    chain.delegation = null;
+    const authorized = {
+      ...subscription("active"),
+      authorization_signature:
+        "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV",
+    };
+    const result = await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: authorized,
+      plan,
+    });
+    expect(updates).toEqual([]);
+    expect(result).toBe(authorized);
+  });
+
+  it("cancels once a node past the authorization's slot still has no delegation", async () => {
+    chain.delegation = null;
+    chain.authorizationSlot = 4_200n;
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: {
+        ...subscription("active"),
+        authorization_signature:
+          "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV",
+      },
       plan,
     });
     expect(updates[0]).toMatchObject({ status: "canceled", nextCollectionDueAt: null });
