@@ -117,7 +117,8 @@ export function DashboardHeaderTabs({ tabs, hideOnMobile }: DashboardHeaderTabsC
 /**
  * A tab's label, and the count a page set for it as a pill after it. The pill is 18px on the
  * label's 14px line, and its negative margins hold that line at 14px, so a count arriving with
- * the page's data never changes the header's height. Its spaces are for the tab's name, read
+ * the page's data never changes the header's height; the design-system `Tab`'s own `badge` is
+ * 20px with no margin hook, so it would grow the row. Its spaces are for the tab's name, read
  * "Strategies 2 need you": a flex row draws none.
  */
 function DashboardHeaderTabLabel({
