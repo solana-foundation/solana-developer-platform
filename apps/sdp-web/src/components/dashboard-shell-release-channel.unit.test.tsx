@@ -103,7 +103,7 @@ function IntegrationsPageNamingNoHiddenFamily() {
 }
 
 function EarnPageCountingStrategies({ count }: { count: number }) {
-  useHeaderTabCount("strategies", count, count === 1 ? "needs you" : "need you");
+  useHeaderTabCount("strategies", count, count === 1 ? "needs action" : "need action");
   return <div />;
 }
 
@@ -243,11 +243,11 @@ describe("Earn in the shell", () => {
     setDashboardUrl(`${PROJECT}/markets/earn`, {});
     const flags = dashboardFlagsAt("beta");
     const view = render(shell(flags, <EarnPageCountingStrategies count={2} />));
-    expect(screen.getByRole("tab", { name: "Strategies 2 need you" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Strategies 2 need action" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Movements" })).toBeTruthy();
 
     view.rerender(shell(flags, <EarnPageCountingStrategies count={1} />));
-    expect(screen.getByRole("tab", { name: "Strategies 1 needs you" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Strategies 1 needs action" })).toBeTruthy();
 
     view.rerender(shell(flags, <EarnPageCountingStrategies count={0} />));
     expect(screen.getByRole("tab", { name: "Strategies" }).textContent).toBe("Strategies");

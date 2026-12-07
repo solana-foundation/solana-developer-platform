@@ -99,8 +99,10 @@ describe("EarnNeedsYouBlock", () => {
     ]);
 
     // A screen reader hears the count with the heading.
-    const block = screen.getByRole("heading", { name: "Needs you 3 waiting" }).closest("section");
-    if (!block) throw new Error("Expected the Needs you block");
+    const block = screen
+      .getByRole("heading", { name: "Needs action 3 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
     const rows = within(block).getAllByRole("link");
     expect(rows.map((row) => row.getAttribute("href"))).toEqual(
       ["failed", "route", "unlisted"].map(
@@ -136,8 +138,10 @@ describe("EarnNeedsYouBlock", () => {
       failed(`failed-${index}`, `2026-11-0${index + 1}T00:00:00Z`)
     );
     renderBlock(items);
-    const block = screen.getByRole("heading", { name: "Needs you 7 waiting" }).closest("section");
-    if (!block) throw new Error("Expected the Needs you block");
+    const block = screen
+      .getByRole("heading", { name: "Needs action 7 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
     const links = within(block).getAllByRole("link");
     expect(links).toHaveLength(6);
     expect(links.at(-1)?.textContent).toBe("Show all movements");

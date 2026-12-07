@@ -119,7 +119,7 @@ export function DashboardHeaderTabs({ tabs, hideOnMobile }: DashboardHeaderTabsC
  * label's 14px line, and its negative margins hold that line at 14px, so a count arriving with
  * the page's data never changes the header's height; the design-system `Tab`'s own `badge` is
  * 20px with no margin hook, so it would grow the row. Its spaces are for the tab's name, read
- * "Strategies 2 need you": a flex row draws none.
+ * "Strategies 2 need action": a flex row draws none.
  */
 function DashboardHeaderTabLabel({
   label,
@@ -166,7 +166,7 @@ export function useHiddenHeaderTabs(tabIds: readonly string[]) {
  *
  * @param tabId - The tab the count belongs to.
  * @param count - How many; zero clears the tab's count.
- * @param label - What the number counts ("need you"), for screen readers.
+ * @param label - What the number counts ("need action"), for screen readers.
  */
 export function useHeaderTabCount(tabId: string, count: number, label: string) {
   const setTabCount = useContext(DashboardHeaderTabsCountContext);

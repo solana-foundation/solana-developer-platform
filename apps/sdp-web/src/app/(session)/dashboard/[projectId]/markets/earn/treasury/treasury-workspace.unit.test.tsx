@@ -1603,13 +1603,15 @@ describe("TreasuryWorkspace", () => {
     expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Steakhouse USDC");
   });
 
-  it("lists a failed deposit under Needs you until a newer attempt replaces it", async () => {
+  it("lists a failed deposit under Needs action until a newer attempt replaces it", async () => {
     renderWorkspace();
-    expect(screen.queryByRole("heading", { name: /^Needs you/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
 
     await publishFeed([failedDeposit()]);
-    const block = screen.getByRole("heading", { name: "Needs you 1 waiting" }).closest("section");
-    if (!block) throw new Error("Expected the Needs you block");
+    const block = screen
+      .getByRole("heading", { name: "Needs action 1 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=failed-deposit"
@@ -1628,26 +1630,26 @@ describe("TreasuryWorkspace", () => {
       }),
       failedDeposit(),
     ]);
-    expect(screen.queryByRole("heading", { name: /^Needs you/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
   });
 
-  it("shows a viewer no Needs you, since each item waits on an action", async () => {
+  it("shows a viewer no Needs action, since each item waits on an action", async () => {
     mocks.canWrite = false;
     renderWorkspace();
     await publishFeed([failedDeposit()]);
-    expect(screen.queryByRole("heading", { name: /^Needs you/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
     expect(tabCounts.get("strategies")).toBeNull();
   });
 
-  it("counts Needs you beside the Strategies tab on Strategies and Movements alike", async () => {
+  it("counts Needs action beside the Strategies tab on Strategies and Movements alike", async () => {
     const view = renderWorkspace();
     expect(tabCounts.get("strategies")).toBeNull();
 
     await publishFeed([failedDeposit()]);
-    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs you" });
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
     // Movements is the same workspace, so the count stays while it is open.
     view.rerender(workspaceElement("movements"));
-    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs you" });
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
 
     // The retry resolves the only item, so the count goes with it.
     await publishFeed([
@@ -1663,12 +1665,12 @@ describe("TreasuryWorkspace", () => {
 
     // Customers and Integration never mount the workspace, so leaving clears the count.
     await publishFeed([failedDeposit()]);
-    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs you" });
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
     view.unmount();
     expect(tabCounts.get("strategies")).toBeNull();
   });
 
-  it("gives the escrowed exit's link up to a recovery Needs you already lists", async () => {
+  it("gives the escrowed exit's link up to a recovery Needs action already lists", async () => {
     renderWorkspace();
     const recovery: Operation = {
       ...escrowedExit(),
@@ -1679,17 +1681,19 @@ describe("TreasuryWorkspace", () => {
       createdAt: "2026-11-20T00:00:00Z",
     };
     await publishFeed([recovery, escrowedExit()]);
-    const block = screen.getByRole("heading", { name: "Needs you 1 waiting" }).closest("section");
-    if (!block) throw new Error("Expected the Needs you block");
+    const block = screen
+      .getByRole("heading", { name: "Needs action 1 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
     expect(within(block).getByRole("link").getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
     );
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
 
-  it("keeps the escrowed exit's link when its recovery sits past the rows Needs you shows", async () => {
+  it("keeps the escrowed exit's link when its recovery sits past the rows Needs action shows", async () => {
     renderWorkspace();
-    // Five older failures fill Needs you, so the recovery is its sixth item and has no row.
+    // Five older failures fill Needs action, so the recovery is its sixth item and has no row.
     const failures = Array.from({ length: 5 }, (_, index) =>
       failedDeposit({
         id: `failed-deposit-${index}`,
@@ -1710,10 +1714,12 @@ describe("TreasuryWorkspace", () => {
       createdAt: "2026-11-20T00:00:00Z",
     };
     await publishFeed([recovery, ...failures, escrowedExit()]);
-    const block = screen.getByRole("heading", { name: "Needs you 6 waiting" }).closest("section");
-    if (!block) throw new Error("Expected the Needs you block");
+    const block = screen
+      .getByRole("heading", { name: "Needs action 6 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
     // The tab counts every item, as the block's title does, not only the rows it shows.
-    expect(tabCounts.get("strategies")).toEqual({ count: 6, label: "need you" });
+    expect(tabCounts.get("strategies")).toEqual({ count: 6, label: "need action" });
     expect(
       within(block)
         .getAllByRole("link")

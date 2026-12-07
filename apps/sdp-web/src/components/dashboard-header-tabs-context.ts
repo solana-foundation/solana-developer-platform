@@ -20,7 +20,7 @@ export const DashboardHeaderTabsHideContext = createContext<
 export interface DashboardHeaderTabCount {
   /** How many, above zero: with nothing to count the page clears the tab's count instead. */
   count: number;
-  /** What the number counts, read after it ("need you"); screen readers only. */
+  /** What the number counts, read after it ("need action"); screen readers only. */
   label: string;
 }
 

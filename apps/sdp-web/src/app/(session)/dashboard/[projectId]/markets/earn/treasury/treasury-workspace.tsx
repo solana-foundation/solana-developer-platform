@@ -408,7 +408,7 @@ export function TreasuryWorkspace({
     () => (operations === undefined || !canWrite ? [] : earnNeedsYouItems(operations)),
     [canWrite, operations]
   );
-  // The Strategies tab counts what Needs you lists, on Strategies and Movements alike: the
+  // The Strategies tab counts what Needs action lists, on Strategies and Movements alike: the
   // other tabs never read the feed, so they show no count.
   useHeaderTabCount(
     "strategies" satisfies EarnTabId,
@@ -420,7 +420,7 @@ export function TreasuryWorkspace({
     )
   );
   // Strategies no longer lists an escrowed position, so it links to the Movements row that
-  // offers its recovery, skipping a position whose recovery Needs you shows a row for.
+  // offers its recovery, skipping a position whose recovery Needs action shows a row for.
   const recoveryLinkId = useMemo(() => {
     const covered = new Set(
       shownNeedsYouRows(needsYou).flatMap(({ operation }) => earnWithdrawalPositionIds(operation))

@@ -35,13 +35,13 @@ function itemReason({ operation, reason }: EarnNeedsYouItem, t: Translate): stri
       return t("DashboardEarn.needsYou.chooseRoute");
     default: {
       const exhaustive: never = reason;
-      throw new Error(`Unhandled Needs you reason: ${String(exhaustive)}`);
+      throw new Error(`Unhandled Needs action reason: ${String(exhaustive)}`);
     }
   }
 }
 
 /**
- * Earn's Needs you block: each waiting item named by its strategy or position, why it waits, its
+ * Earn's Needs action block: each waiting item named by its strategy or position, why it waits, its
  * amount and how long, opening its Movements row, where its failure or review lives. Waits are
  * counted from a clock kept out of render, so the block draws once mounted.
  *

@@ -109,10 +109,10 @@ table while the request stays open, expired included, and its operation stays
 row offers Recovery options: the withdraw dialog with All selected, whose
 preparation returns any recovery route or the API's refusal. Active positions
 on Strategies, which no longer lists the position, links to that row by the
-same rule (`firstRecoverableWithdrawal`), unless Needs you already lists a
+same rule (`firstRecoverableWithdrawal`), unless Needs action already lists a
 recovery its owner opened for that position.
 
-Needs you (`earn-needs-you.ts`, drawn by `EarnNeedsYouBlock` under the
+Needs action (`earn-needs-you.ts`, drawn by `EarnNeedsYouBlock` under the
 Strategies summary for members who can write) lists what waits on a person,
 derived from the operations feed with no store of its own, where only the latest
 attempt counts: the latest deposit from a wallet into a strategy failed (one its
@@ -125,7 +125,8 @@ while the holdings workspace is mounted, so on Strategies and Movements;
 Customers and Integration never read the feed and show none. The feed holds the
 newest page of history and any older page a reader loaded, so an older failure
 appears only once Movements loads its page. A queued request past its payment
-date is not listed: every open request reads `settling` (PRO-2695).
+date is not listed: every open request reads `settling` (PRO-2695). Only the
+label says Needs action: files, components and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh

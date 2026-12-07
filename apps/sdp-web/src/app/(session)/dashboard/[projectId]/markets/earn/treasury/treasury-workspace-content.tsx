@@ -1166,7 +1166,7 @@ interface TreasuryWorkspaceContentProps {
   environment: SdpEnvironment;
   mainnetCatalogueFailed: boolean;
   mainnetCatalogueLoading: boolean;
-  /** What waits on the owner (Earn's Needs you), under the summary. */
+  /** What waits on the owner (Earn's Needs action), under the summary. */
   needsYou?: ReactNode;
   onDeposit: (strategy: EarnStrategy) => void;
   onWithdrawPosition: (

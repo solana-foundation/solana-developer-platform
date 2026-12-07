@@ -3,7 +3,7 @@ import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { NEEDS_YOU_LIMIT, shownNeedsYouRows } from "@/components/needs-you-rows";
 import { RecordBlock } from "@/components/refresh-record";
 
-/** One row of a Needs you block: what waits, why, its amount, how long, and where it opens. */
+/** One row of a Needs action block: what waits, why, its amount, how long, and where it opens. */
 export interface NeedsYouRow {
   id: string;
   name: string;
@@ -20,11 +20,11 @@ export interface NeedsYouRow {
 /**
  * What waits on a person, oldest first: five rows at most, each naming the thing, why it waits,
  * its amount and how long, and opening what it waits on; beyond five, a link to the rest. The
- * heading reads "Needs you <n> waiting" to a screen reader. Nothing renders while nothing waits.
+ * heading reads "Needs action <n> waiting" to a screen reader. Nothing renders while nothing waits.
  *
  * @param props - The block's props.
  * @param props.rows - Every waiting row, oldest first.
- * @param props.title - The block's heading ("Needs you").
+ * @param props.title - The block's heading ("Needs action").
  * @param props.waiting - The word a screen reader hears after the count ("waiting").
  * @param props.more - Where every row is, linked once there are more than the block lists.
  * @returns The block, or null while nothing waits.
