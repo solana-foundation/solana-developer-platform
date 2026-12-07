@@ -536,9 +536,11 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
       recurring: null,
     });
     await getDb(env).execute(
-      `UPDATE payment_subscription_plans SET puller_custody_wallet_id = ?
+      // A direct plan pays a live destination: the saved send's guard checks it.
+      `UPDATE payment_subscription_plans
+          SET puller_custody_wallet_id = ?, destination_counterparty_account_id = ?
         WHERE id = (SELECT plan_id FROM payment_subscriptions WHERE id = ?)`,
-      [tenant.custodyWalletId, subscriptionId]
+      [tenant.custodyWalletId, tenant.counterpartyAccountId, subscriptionId]
     );
     await getDb(env).execute(
       "UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?",
