@@ -8,36 +8,50 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
 import { formatCustodyProviderName } from "./provider-catalog";
 
-type PolicyPresentation = { title: string; body: string };
+const POLICY_TITLE = {
+  present: "providerPolicyPresent",
+  missing: "providerPolicyMissing",
+  unknown: "providerPolicyUnknown",
+} as const satisfies Record<ProviderPolicyCheck["status"], string>;
 
-const POLICY_PRESENTATION = {
-  present: { title: "providerPolicyPresent", body: "providerPolicyPresentBody" },
-  missing: { title: "providerPolicyMissing", body: "providerPolicyMissingBody" },
-  unknown: { title: "providerPolicyUnknown", body: "providerPolicyUnknownBody" },
-} as const satisfies Record<ProviderPolicyCheck["status"], PolicyPresentation>;
-
-/** Every translated body the advisory can show, per status and surface. */
+/** Every translated body the advisory can show. */
 type PolicyBody =
-  | (typeof POLICY_PRESENTATION)[keyof typeof POLICY_PRESENTATION]["body"]
+  | "providerPolicyPresentBody"
+  | "providerPolicyMissingBody"
   | "providerPolicyMissingWalletBody"
-  | "providerPolicyDeniedBody";
+  | "providerPolicyDeniedBody"
+  | "providerPolicyUnavailableBody"
+  | "providerPolicyUnreadableBody"
+  | "providerPolicyNotCheckedBody"
+  | "providerPolicyStaleBody"
+  | "providerPolicyCredentialChangedBody";
 
-/** Which translated body explains this observation on this surface. */
+/**
+ * The one thing this observation says, decided by its reason: each reason names
+ * what SDP saw and what the reader can do, and mentions the next check only where
+ * that check can change the result on its own.
+ */
 function policyBody(check: ProviderPolicyCheck, scope: "connection" | "wallet"): PolicyBody {
-  switch (check.status) {
-    case "present":
-      return POLICY_PRESENTATION.present.body;
-    case "missing":
-      return scope === "wallet"
-        ? "providerPolicyMissingWalletBody"
-        : POLICY_PRESENTATION.missing.body;
-    case "unknown":
-      return check.reason === "access_denied"
-        ? "providerPolicyDeniedBody"
-        : POLICY_PRESENTATION.unknown.body;
+  switch (check.reason) {
+    case "policy_detected":
+      return "providerPolicyPresentBody";
+    case "no_policy":
+      return scope === "wallet" ? "providerPolicyMissingWalletBody" : "providerPolicyMissingBody";
+    case "access_denied":
+      return "providerPolicyDeniedBody";
+    case "provider_unavailable":
+      return "providerPolicyUnavailableBody";
+    case "unsupported_response":
+      return "providerPolicyUnreadableBody";
+    case "not_checked":
+      return "providerPolicyNotCheckedBody";
+    case "stale":
+      return "providerPolicyStaleBody";
+    case "credential_changed":
+      return "providerPolicyCredentialChangedBody";
     default: {
-      const exhaustive: never = check.status;
-      throw new Error(`Unhandled provider policy status: ${exhaustive}`);
+      const exhaustive: never = check.reason;
+      throw new Error(`Unhandled provider policy reason: ${exhaustive}`);
     }
   }
 }
@@ -58,12 +72,11 @@ export function ProviderPolicyCallout({
   const timeZone = useTimeZone();
   if (!check || !provider || !isByokCustodyProvider(provider)) return null;
   const name = formatCustodyProviderName(provider);
-  const presentation = POLICY_PRESENTATION[check.status];
   const checkedAt = check.checkedAt ? formatDateTime(locale, timeZone, check.checkedAt) : null;
   return (
     <Callout
       variant={check.status === "present" ? "neutral" : "warning"}
-      title={t(`DashboardCustody.${presentation.title}`)}
+      title={t(`DashboardCustody.${POLICY_TITLE[check.status]}`)}
     >
       <p>{t(`DashboardCustody.${policyBody(check, scope)}`, { provider: name })}</p>
       {checkedAt ? (

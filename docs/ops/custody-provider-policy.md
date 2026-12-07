@@ -11,17 +11,25 @@ blocked.
 
 ## What the result proves
 
-- **present:** Fireblocks returned a native Solana or canonical USDC `TRANSFER`
-  rule whose source includes the connected vault and whose action requires
-  approval (a `2-TIER` action) or blocks the transfer — an `ALLOW` rule is
-  ungated whatever approver fields it carries — or Privy returned at least one
-  `policy_ids` entry on that exact wallet. This
-  does not assess rule ordering, initiators, destinations, limits or policy
-  strength. Fireblocks RAW signing and program-call policies are outside this check.
-- **missing:** a successful provider read contains no matching policy, or a
-  matching Fireblocks rule is an `ALLOW` — the credential could move funds
-  alone, whether the rule stands alone or beside a gated rule. An empty Privy
-  app or policies attached to other wallets do not prove wallet coverage.
+A Fireblocks wallet is judged per operation SDP signs through: **Transfer** (direct
+sends), **RAW** and **Program Call** (sign-only requests behind recurring payments,
+batches and Earn). A rule with `transactionType: "*"` governs all three. The wallet
+stores the worst result; the log line and audit entry carry each operation's own
+`status` and `reason` under `operations`.
+
+- **present:** every operation has a matching rule for the connected vault that
+  limits SDP's credential, and none is a bare `ALLOW`. A rule limits it when it
+  requires approval (`2-TIER`), blocks, or is an `ALLOW` with the limits the policy
+  read can show: a designated signer, plus, for Transfer, whitelisted or named
+  destinations, or, for RAW and Program Call, a source naming this vault rather
+  than any vault. For Privy, at least one `policy_ids` entry on that exact wallet.
+  This does not assess rule ordering, initiators, amounts or policy strength, and
+  cannot see a Co-Signer callback or what a RAW payload contains.
+- **missing:** an operation has no matching rule, or a matching rule is a bare
+  `ALLOW`: no designated signer, or (Transfer) any destination, or (RAW, Program
+  Call) any vault. The credential could sign alone, whether that rule stands alone
+  or beside a gated one. An empty Privy app or policies attached to other wallets
+  do not prove wallet coverage.
 - **unknown:** access was denied, the provider or credential store was unavailable,
   the response could not be interpreted, no check has completed, the credential
   changed, or the observation is at least two hours old.
@@ -66,12 +74,15 @@ investigate an absent checker. Merge the application change before the infra rul
 1. Read `projectId`, `custodyConnectionId`, `custodyWalletId`, `provider`, and
    `reason` in the event. Open that project's connection and wallet detail pages.
 2. Ask an authorized operator to inspect the provider's published configuration.
-   For Fireblocks, check Transfer rules for every imported vault, SOL/USDC,
-   initiators, destinations and required approvals. For Privy, inspect the
+   For Fireblocks, read `operations` in the event to see which operation failed,
+   then check its rules for every imported vault: Transfer rules for SOL/USDC,
+   initiators, destinations and approvals; RAW and Program Call rules for the
+   designated signer, the vault and, where recurring payments rely on it, the
+   Co-Signer callback, which the check cannot see. For Privy, inspect the
    policies attached to the specific wallet, including any signer overrides.
 3. Configure the intended restrictions in the provider. SDP does not edit them.
    The next hourly observation should report present. Confirm the actual rules
-   separately; an `ALLOW` rule is reported as missing.
+   separately; a bare `ALLOW` rule is reported as missing.
 4. For unknown, check API permissions and provider availability. A 403, timeout,
    rate limit or malformed response must never be treated as proof of absence.
 5. Confirm the new ledger observation and Grafana state. If checks stop, inspect

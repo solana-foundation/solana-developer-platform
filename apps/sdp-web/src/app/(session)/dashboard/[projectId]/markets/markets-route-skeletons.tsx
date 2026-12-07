@@ -21,7 +21,7 @@ import {
   TREASURY_POSITIONS_BODY,
   TREASURY_STRATEGIES_BODY,
   TREASURY_STRATEGY_COLUMNS,
-} from "./treasury-solutions/treasury-layout";
+} from "./earn/treasury/treasury-layout";
 
 const TREASURY_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];

@@ -16,10 +16,15 @@ describe("integrationDisplayState", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["managed", "byok"] as const)("shows a custody provider connected in %s", (mode) => {
-    expect(integrationDisplayState({ ...PRIVY, setup: { status: "connected", mode } })).toEqual({
-      status: "connected",
-      mode,
+  it("shows a custody provider connected in BYOK", () => {
+    expect(
+      integrationDisplayState({ ...PRIVY, setup: { status: "connected", mode: "byok" } })
+    ).toEqual({ status: "connected", mode: "byok" });
+  });
+
+  it("shows a custody provider SDP provides as Managed custody as provided", () => {
+    expect(integrationDisplayState({ ...PRIVY, setup: { status: "provided" } })).toEqual({
+      status: "provided",
     });
   });
 

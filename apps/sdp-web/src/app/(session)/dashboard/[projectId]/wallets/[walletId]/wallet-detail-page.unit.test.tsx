@@ -47,9 +47,7 @@ async function defaultApiResponse(path: string): Promise<Response> {
       data: {
         wallet: {
           id: "wallet_record",
-          custodyConfigId: "config_test",
           provider: "privy",
-          isDefaultProvider: true,
           isRuntimeExecutionAllowed: true,
           walletId: "wallet/one",
           publicKey: syntheticWalletAddress(1),

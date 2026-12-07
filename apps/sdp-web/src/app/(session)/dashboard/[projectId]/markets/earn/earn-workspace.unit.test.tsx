@@ -5,21 +5,19 @@ import { type ComponentProps, useEffect } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as treasuryWorkspace from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace";
 import { DashboardUrlStateProvider, replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import * as integrationGuide from "./earn-integration-guide";
 import { EarnWorkspace } from "./earn-workspace";
 import * as embeddedYield from "./embedded-yield-dashboard";
+import * as treasuryWorkspace from "./treasury/treasury-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 let treasuryMounts = 0;
 
 /** The holdings workspace, as the view it was asked for, counting its mounts. */
-function TreasuryStub({
-  view,
-}: ComponentProps<typeof treasuryWorkspace.TreasurySolutionsWorkspace>) {
+function TreasuryStub({ view }: ComponentProps<typeof treasuryWorkspace.TreasuryWorkspace>) {
   useEffect(() => {
     treasuryMounts += 1;
   }, []);
@@ -42,7 +40,7 @@ function panel(container: HTMLElement): Record<string, string | undefined> {
 
 beforeEach(() => {
   treasuryMounts = 0;
-  vi.spyOn(treasuryWorkspace, "TreasurySolutionsWorkspace").mockImplementation(TreasuryStub);
+  vi.spyOn(treasuryWorkspace, "TreasuryWorkspace").mockImplementation(TreasuryStub);
   vi.spyOn(embeddedYield, "EmbeddedYieldDashboard").mockImplementation(({ integrationHref }) => (
     <div data-panel="customers" data-href={integrationHref} />
   ));

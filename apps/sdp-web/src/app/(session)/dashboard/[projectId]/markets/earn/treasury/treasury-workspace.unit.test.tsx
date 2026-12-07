@@ -29,9 +29,9 @@ import {
 } from "@/lib/earn-core-data";
 import {
   EarnTransactionModalLoading,
-  TreasurySolutionsWorkspace,
   type TreasuryView,
-} from "./treasury-solutions-workspace";
+  TreasuryWorkspace,
+} from "./treasury-workspace";
 
 /** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
 function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
@@ -144,7 +144,7 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   }),
 }));
 
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets", () => ({
+vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets", () => ({
   useEarnFundingWallets: () => ({
     error: mocks.walletsError ? new Error("wallets unavailable") : undefined,
     isLoading: false,
@@ -153,7 +153,6 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding
     wallets: [
       {
         id: "cwlt_live",
-        custodyConfigId: "custody_live",
         isRuntimeExecutionAllowed: true,
         walletId: "privy_live",
         publicKey: "LiveWallet111111111111111111111111111111111",
@@ -168,7 +167,6 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding
         ? [
             {
               id: "cwlt_second",
-              custodyConfigId: "custody_live",
               isRuntimeExecutionAllowed: true,
               walletId: "privy_second",
               publicKey: "SecondWallet1111111111111111111111111111111",
@@ -646,7 +644,7 @@ const workspaceElement = (view: TreasuryView = "strategies", beside?: ReactNode)
     <EnglishTestI18n>
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
-          <TreasurySolutionsWorkspace
+          <TreasuryWorkspace
             providerAccess={{
               kamino: { entitled: true, configured: true, enabled: true },
             }}
@@ -775,7 +773,7 @@ afterEach(() => {
   tabRow.remove();
 });
 
-describe("TreasurySolutionsWorkspace", () => {
+describe("TreasuryWorkspace", () => {
   it("waits for an operation outcome before refreshing balances", async () => {
     renderWorkspace();
     await observe(coreOperation("submitted"));
@@ -1806,7 +1804,7 @@ describe("TreasurySolutionsWorkspace", () => {
     mocks.environment = "production";
     render(
       <EnglishTestI18n>
-        <TreasurySolutionsWorkspace
+        <TreasuryWorkspace
           providerAccess={{
             kamino: { entitled: true, configured: true, enabled: true },
             veda: { entitled: true, configured: true, enabled: true },
@@ -1826,7 +1824,7 @@ describe("TreasurySolutionsWorkspace", () => {
   });
 });
 
-describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)", () => {
+describe("TreasuryWorkspace — combined strategy catalogue (PRO-1742)", () => {
   it("shows both networks in sandbox while keeping mainnet deposits disabled", async () => {
     const user = userEvent.setup();
     renderWorkspace();
@@ -2009,7 +2007,7 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
   });
 });
 
-describe("TreasurySolutionsWorkspace: provider access", () => {
+describe("TreasuryWorkspace: provider access", () => {
   const available = { entitled: true, configured: true, enabled: true };
   const everyProvider: EarnProviderAccess = Object.fromEntries(
     VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
@@ -2018,7 +2016,7 @@ describe("TreasurySolutionsWorkspace: provider access", () => {
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
       <EnglishTestI18n>
-        <TreasurySolutionsWorkspace providerAccess={providerAccess} view="strategies" />
+        <TreasuryWorkspace providerAccess={providerAccess} view="strategies" />
       </EnglishTestI18n>
     );
   }

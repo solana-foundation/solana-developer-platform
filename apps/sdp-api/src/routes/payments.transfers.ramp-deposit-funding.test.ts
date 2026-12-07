@@ -1,4 +1,5 @@
-import { formatDecimalAmount } from "@sdp/solana/amount";
+import { address } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
@@ -8,11 +9,7 @@ import { forbidden } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { moonpayWebhook } from "@/services/ramps/webhooks/moonpay";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import {
-  installClusterRpcStub,
-  type StubTokenAccount,
-  tokenAccountsByOwnerResult,
-} from "@/test/helpers/cluster-rpc";
+import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import {
   createOrgSignerForCustodyWalletMock,
@@ -32,6 +29,7 @@ import {
   readTransferResponse,
   readTransferRow,
 } from "@/test/helpers/payments-transfers";
+import { tokenAccountInfoResult } from "@/test/helpers/token-mints";
 
 /** An off-ramp awaiting its 25 USDC deposit to wallet2, as a MoonPay sell leaves it. */
 async function seedUsdcOfframpDeposit(transferId: string) {
@@ -115,24 +113,25 @@ describe("Payments routes — funding an off-ramp token deposit", () => {
   installPaymentsRouteTestHooks();
   const rpc = installClusterRpcStub();
 
-  function answerSourceUsdc(baseUnits: string, state: StubTokenAccount["state"]) {
+  /** The source wallet's USDC ATA, as the one `getAccountInfo` the funding check makes reads it. */
+  function answerSourceUsdc(baseUnits: string, state: "initialized" | "frozen") {
     rpc.answer(
-      "getTokenAccountsByOwner",
-      tokenAccountsByOwnerResult(1, [
-        {
-          pubkey: TEST_SOLANA_ADDRESSES.wallet3,
-          mint: DEVNET_USDC_MINT,
-          amount: baseUnits,
-          decimals: 6,
-          uiAmountString: formatDecimalAmount(BigInt(baseUnits), 6),
-          state,
-        },
-      ])
+      "getAccountInfo",
+      tokenAccountInfoResult({
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+        mint: address(DEVNET_USDC_MINT),
+        owner: address(TEST_SOLANA_ADDRESSES.wallet1),
+        amount: BigInt(baseUnits),
+        frozen: state === "frozen",
+      })
     );
   }
 
+  /** Reads of the source's token account: ATA reads, and any scan of the owner's accounts. */
   function tokenAccountReads(): number {
-    return rpc.calls.filter((call) => call.method === "getTokenAccountsByOwner").length;
+    return rpc.calls.filter(
+      (call) => call.method === "getAccountInfo" || call.method === "getTokenAccountsByOwner"
+    ).length;
   }
 
   it("refuses a deposit the wallet cannot cover, leaving the sale open for the same key", async () => {
@@ -189,19 +188,20 @@ describe("Payments routes — funding an off-ramp token deposit", () => {
     expect(sendTransactionMock).not.toHaveBeenCalled();
   });
 
-  it("refuses a deposit from a wallet with no account for the mint before claiming it", async () => {
+  it("refuses a deposit from a wallet with no ATA for the mint before claiming it", async () => {
     const transferId = generatePaymentTransferId();
     await seedUsdcOfframpDeposit(transferId);
     const quoted = await readTransferRow(transferId);
-    rpc.answer("getTokenAccountsByOwner", tokenAccountsByOwnerResult(1, []));
+    rpc.answer("getAccountInfo", { context: { slot: 1 }, value: null });
 
     const refused = await postTransfer(usdcDepositRequest(transferId), {});
 
     expect(refused.status).toBe(400);
     expect((await readErrorResponse(refused)).error).toMatchObject({
       code: "BAD_REQUEST",
-      message: "Source wallet has no token account for this mint",
+      message: "Source wallet has no associated token account for this mint",
     });
+    expect(rpc.calls.map((call) => call.method)).not.toContain("getTokenAccountsByOwner");
     expect(await readTransferRow(transferId)).toEqual(quoted);
     expect(sendTransactionMock).not.toHaveBeenCalled();
   });

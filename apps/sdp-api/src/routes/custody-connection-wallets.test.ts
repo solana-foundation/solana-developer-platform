@@ -11,7 +11,6 @@ import { getLogger } from "@/runtime/logger";
 import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { insertTestCustodyConfigRow } from "@/test/helpers/custody";
 import {
   insertTestStoredProviderCredential,
   seedTestFireblocksConnection,
@@ -37,7 +36,6 @@ const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWa
 const ORGANIZATION_ID = "org_custody_connection_wallets";
 const PROJECT_ID = "prj_custody_connection_wallets";
 const USER_ID = "usr_custody_connection_wallets";
-const CONFIG_ID = "cust_cfg_connection_wallets";
 const CREDENTIAL_ID = "pcred_connection_wallets";
 const CONNECTION_ID = "cconn_connection_wallets";
 const FIRST_WALLET_RECORD_ID = "cwlt_connection_wallets_first";
@@ -64,7 +62,11 @@ const CACHED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-const originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
+const original = {
+  encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
+  privyAppId: env.PRIVY_APP_ID,
+  privyAppSecret: env.PRIVY_APP_SECRET,
+};
 
 async function seedFixture(): Promise<void> {
   const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
@@ -107,14 +109,6 @@ async function seedFixture(): Promise<void> {
         ALL_API_KEY_GRANTS,
       ]
     );
-    await insertTestCustodyConfigRow(tx, {
-      id: CONFIG_ID,
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "para",
-      configEncrypted: "test",
-      status: "active",
-    });
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
@@ -179,13 +173,17 @@ describe("Connection-owned wallet control plane", () => {
     provisionPrivyWalletMock.mockReset();
     custodyReleaseChannel.outOfChannelMode = null;
     env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString("base64");
+    env.PRIVY_APP_ID = "managed-privy-app-id";
+    env.PRIVY_APP_SECRET = "managed-privy-app-secret";
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
   });
 
   afterEach(async () => {
-    env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
+    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
+    env.PRIVY_APP_ID = original.privyAppId;
+    env.PRIVY_APP_SECRET = original.privyAppSecret;
     await clearKVStores(env);
   });
 
@@ -255,18 +253,13 @@ describe("Connection-owned wallet control plane", () => {
     );
 
     const persisted = await getDb(env)
-      .prepare(
-        `SELECT custody_config_id, custody_connection_id, wallet_id
-         FROM custody_wallets WHERE id = ?`
-      )
+      .prepare("SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?")
       .bind(body.data.wallet.id)
       .first<{
-        custody_config_id: string | null;
         custody_connection_id: string | null;
         wallet_id: string;
       }>();
     expect(persisted).toEqual({
-      custody_config_id: null,
       custody_connection_id: CONNECTION_ID,
       wallet_id: "privy_created_wallet",
     });
@@ -302,11 +295,10 @@ describe("Connection-owned wallet control plane", () => {
       const { data } = custodyWalletResponse.parse(await response.json());
       expect(
         await db.queryOne(
-          "SELECT custody_config_id, custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?",
+          "SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?",
           [data.wallet.id]
         )
       ).toEqual({
-        custody_config_id: null,
         custody_connection_id: CONNECTION_ID,
         wallet_id: "privy_outcome_unavailable",
       });
@@ -430,18 +422,56 @@ describe("Connection-owned wallet control plane", () => {
     expect(await walletCount()).toBe(before);
   });
 
-  it("never creates a provider-only wallet under a Connection", async () => {
-    const before = await walletCount();
-
-    const response = await request("", "POST", { provider: "privy" });
-
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({
-      error: { code: "NOT_FOUND", message: "Custody not initialized for provider: privy" },
-      meta: { requestId: expect.any(String) },
+  it("creates a Managed wallet in the project's own scope, never under the Connection", async () => {
+    provisionPrivyWalletMock.mockResolvedValueOnce({
+      walletId: "managed_wallet",
+      address: CREATED_PUBLIC_KEY,
     });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
-    expect(await walletCount()).toBe(before);
+
+    const response = await request("", "POST", {
+      provider: "privy",
+      label: "Managed",
+      purpose: "transfer",
+    });
+
+    expect(response.status).toBe(201);
+    const json: unknown = await response.json();
+    expect(json).toEqual({
+      data: {
+        wallet: {
+          id: expect.any(String),
+          isRuntimeExecutionAllowed: true,
+          walletId: "privy_managed_wallet",
+          publicKey: CREATED_PUBLIC_KEY,
+          label: "Managed",
+          purpose: "transfer",
+          status: "active",
+          createdAt: expect.any(String),
+        },
+      },
+      meta: { requestId: expect.any(String), timestamp: expect.any(String) },
+    });
+    expect(
+      await getDb(env).queryOne(
+        `SELECT custody_connection_id, organization_id, project_id, provider, environment
+           FROM custody_wallets WHERE id = ?`,
+        [custodyWalletResponse.parse(json).data.wallet.id]
+      )
+    ).toEqual({
+      custody_connection_id: null,
+      organization_id: ORGANIZATION_ID,
+      project_id: PROJECT_ID,
+      provider: "privy",
+      environment: "sandbox",
+    });
+    // The deployment's Managed account, never the Connection's credential.
+    expect(provisionPrivyWalletMock).toHaveBeenCalledExactlyOnceWith(env, {});
+    expect(
+      await getDb(env).queryMany(
+        "SELECT id FROM custody_wallets WHERE custody_connection_id = ? ORDER BY id",
+        [CONNECTION_ID]
+      )
+    ).toEqual([{ id: FIRST_WALLET_RECORD_ID }, { id: SECOND_WALLET_RECORD_ID }]);
   });
 
   it("refuses wallet creation under a Connection that is no longer active", async () => {

@@ -52,14 +52,14 @@ describe("fetchFundingWallets", () => {
     await expect(fetchFundingWallets()).resolves.toEqual([active]);
   });
 
-  it("keeps same-address Connection owners and runtime-disabled wallets in inventory", async () => {
+  it("keeps same-address Connection and Managed wallets and runtime-disabled wallets in inventory", async () => {
     const wallets = [
       { ...wallet({ id: "wallet-a" }), custodyConnectionId: "connection-a" },
       {
         ...wallet({ id: "wallet-b", isRuntimeExecutionAllowed: false }),
         custodyConnectionId: "connection-b",
       },
-      { ...wallet({ id: "wallet-c" }), custodyConfigId: "config-c" },
+      wallet({ id: "wallet-c" }),
     ];
     stubResponse({ data: { wallets } });
 

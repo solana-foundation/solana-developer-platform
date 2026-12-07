@@ -22,7 +22,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", () => ({
     isLoading: false,
   }),
 }));
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets", () => ({
+vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets", () => ({
   useEarnFundingWallets: () => ({
     wallets: [],
     refreshBalances: mocks.refreshWallets,

@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { isByokCustodyProvider } from "@sdp/types/custody";
 import type { Integrations } from "@sdp/types/integrations";
 import { notFound, redirect } from "next/navigation";
 import { findCustodyIntegration } from "@/app/(session)/dashboard/[projectId]/integrations/project-integrations.data";
@@ -15,7 +16,6 @@ import {
 import {
   isKnownCustodyProvider,
   type KnownCustodyProvider,
-  providerSupportsStoredCredentialSetup,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { offersCustodyMode } from "@/lib/provider-availability";
@@ -100,17 +100,15 @@ async function getCustodyConnections(
 }
 
 /**
- * Connections exist only where a tenant installs its own credentials from the
- * Dashboard (`self_service` in the catalog), and only while the project may set
- * the provider up in `byok` mode. The display state cannot say that for a
+ * Connections exist only for a BYOK provider, and only while the project may
+ * set it up in `byok` mode. The display state cannot say that for a
  * provider connected in `managed` mode, so this asks the provider's modes.
  */
 function resolveConnectionsProvider(
   provider: KnownCustodyProvider,
   availability: Integrations
 ): KnownCustodyProvider | null {
-  return offersCustodyMode(availability, provider, "byok") &&
-    providerSupportsStoredCredentialSetup(provider)
+  return offersCustodyMode(availability, provider, "byok") && isByokCustodyProvider(provider)
     ? provider
     : null;
 }

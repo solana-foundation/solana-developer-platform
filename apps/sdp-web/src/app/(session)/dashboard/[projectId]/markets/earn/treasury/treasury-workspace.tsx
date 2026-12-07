@@ -286,7 +286,7 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
  * @param props.view - The tab to draw.
  * @returns The tab's blocks and any open deposit or withdrawal dialog.
  */
-export function TreasurySolutionsWorkspace({
+export function TreasuryWorkspace({
   providerAccess,
   view,
 }: {

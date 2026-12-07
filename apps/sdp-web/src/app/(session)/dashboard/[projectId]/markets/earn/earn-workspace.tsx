@@ -1,10 +1,10 @@
 "use client";
 
-import { TreasurySolutionsWorkspace } from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace";
 import { earnTabHref } from "@/lib/earn-routes";
 import type { EarnProviderAccess } from "./earn-deposit-availability";
 import { EarnIntegrationGuide } from "./earn-integration-guide";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
+import { TreasuryWorkspace } from "./treasury/treasury-workspace";
 import { useActiveEarnTab } from "./use-active-earn-tab";
 
 /**
@@ -33,7 +33,7 @@ export function EarnWorkspace({
   switch (activeTab.id) {
     case "strategies":
     case "movements":
-      return <TreasurySolutionsWorkspace providerAccess={providerAccess} view={activeTab.id} />;
+      return <TreasuryWorkspace providerAccess={providerAccess} view={activeTab.id} />;
     case "customers":
       return <EmbeddedYieldDashboard integrationHref={earnTabHref("integration")} />;
     case "integration":

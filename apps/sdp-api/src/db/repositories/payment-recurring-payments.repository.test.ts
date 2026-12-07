@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedRecurringDatabaseTenant, testSignature } from "@/test/helpers/recurring-payments";
@@ -113,33 +113,17 @@ describe("PaymentRecurringPaymentsRepository (postgres)", () => {
       userId: TEST_USER.id,
       userEmail: TEST_USER.email,
       projectId: TEST_PROJECT_ID,
-      custodyConfigId: "cfg_recurring_payments_exact",
       custodyWalletId: TEST_CUSTODY_WALLET_ID,
       providerWalletId: TEST_PROVIDER_WALLET_ID,
       publicKey: TEST_SOURCE_ADDRESS,
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: "cfg_recurring_payments_sibling",
-          organizationId: TEST_ORG.id,
-          projectId: TEST_PROJECT_ID,
-          provider: "privy",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: TEST_SIBLING_CUSTODY_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: "cfg_recurring_payments_sibling" },
-          walletId: TEST_PROVIDER_WALLET_ID,
-          publicKey: TEST_SOURCE_ADDRESS,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT_ID,
+      provider: "privy",
+      id: TEST_SIBLING_CUSTODY_WALLET_ID,
+      walletId: TEST_PROVIDER_WALLET_ID,
+      publicKey: TEST_SOURCE_ADDRESS,
     });
 
     repo = createPostgresPaymentRecurringPaymentsRepository(db);
@@ -607,7 +591,6 @@ describe("PaymentRecurringPaymentsRepository collection job reads (postgres)", (
       userId: TEST_USER.id,
       userEmail: TEST_USER.email,
       projectId: PROJECT_ID_BY_ENVIRONMENT.sandbox,
-      custodyConfigId: "cfg_recurring_payments_job_reads",
       custodyWalletId: SOURCE_WALLET_BY_ENVIRONMENT.sandbox.custodyWalletId,
       providerWalletId: SOURCE_WALLET_BY_ENVIRONMENT.sandbox.walletId,
       publicKey: TEST_SOURCE_ADDRESS,

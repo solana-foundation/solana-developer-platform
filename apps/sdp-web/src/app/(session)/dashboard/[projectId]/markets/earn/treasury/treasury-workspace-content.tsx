@@ -20,11 +20,11 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/u
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
-import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets";
 import {
   compareUnsignedDecimals,
   isPositiveDecimal,
   sortByOptionalDecimal,
+  sumDecimalStrings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
   type EarnProviderAccess,
@@ -37,22 +37,22 @@ import {
   earnProviderLabel,
   formatCompactUsd,
   formatProviderAmount,
+  formatProviderApy,
   formatTokenValue,
   formatUsd,
   positionDisplayName,
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import {
-  earnMintAsset,
-  earnStrategyAsset,
-  earnStrategyReferenceKey,
-  formatProviderApy,
-  sumDecimalStrings,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-market-presentation";
+import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import {
+  earnMintAsset,
+  earnStrategyAsset,
+  earnStrategyReferenceKey,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -89,8 +89,8 @@ import {
   TREASURY_STRATEGIES_BODY,
   TREASURY_STRATEGY_COLUMNS,
 } from "./treasury-layout";
-import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./treasury-solutions-workspace";
 import { vaultActivities } from "./treasury-vault-balance";
+import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./treasury-workspace";
 import type { TreasuryPositionBalance } from "./use-treasury-balances";
 
 type TrackedVaultActivity = ReturnType<

@@ -33,7 +33,7 @@ import { explorerAddressUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { useEarnStrategies, useEarnWalletPositionSummary } from "./earn-data";
-import { isPositiveDecimal } from "./earn-decimal";
+import { isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
 import {
   earnDetailLine,
   earnProviderLabel,
@@ -43,12 +43,8 @@ import {
   formatTokenValue,
   formatUsd,
 } from "./earn-format";
-import {
-  earnMintAsset,
-  earnStrategyReferenceKey,
-  sumDecimalStrings,
-} from "./earn-market-presentation";
 import { EarnSummary } from "./earn-page-blocks";
+import { earnMintAsset, earnStrategyReferenceKey } from "./earn-strategy";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 import {

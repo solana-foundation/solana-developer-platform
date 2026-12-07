@@ -10,7 +10,7 @@ import { transferResponse } from "@/openapi/paths/responses";
 import { errorResponseSchema } from "@/openapi/schemas/base";
 import type { createTransferSchema } from "@/routes/payments/transfers/schemas";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   seedCachedKey,
@@ -131,29 +131,15 @@ export async function listTransferRows(): Promise<PaymentTransferRow[]> {
  * @returns Resolves once the config and wallet are written.
  */
 export async function seedConfigOwnedDuplicateProviderWallet(): Promise<void> {
-  const configId = "cust_cfg_payments_exact_duplicate_test";
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: configId,
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "privy",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: "cwlt_payments_duplicate_test",
-        owner: { kind: "config", custodyConfigId: configId },
-        walletId: TEST_WALLET_ID,
-        publicKey: TEST_SOLANA_ADDRESSES.wallet3,
-        label: "Config duplicate",
-        purpose: "transfer",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    id: "cwlt_payments_duplicate_test",
+    walletId: TEST_WALLET_ID,
+    publicKey: TEST_SOLANA_ADDRESSES.wallet3,
+    label: "Config duplicate",
+    purpose: "transfer",
   });
 }
 
@@ -181,19 +167,26 @@ export async function seedConnectionOwnedDuplicateProviderWallet(): Promise<void
         TEST_PROJECT.id,
         TEST_USER.id
       ),
-    getDb(env)
-      .prepare(`INSERT INTO custody_wallets
-      (id, custody_connection_id, wallet_id, public_key, label, purpose, status)
-      VALUES ('cwlt_payments_duplicate_test', ?, ?, ?, 'Connection duplicate', 'transfer', 'active')`)
-      .bind(connectionId, TEST_WALLET_ID, TEST_SOLANA_ADDRESSES.wallet3),
-    getDb(env)
-      .prepare(`UPDATE custody_connections SET default_custody_wallet_id =
+  ]);
+  await seedByokCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "local",
+    custodyConnectionId: connectionId,
+    id: "cwlt_payments_duplicate_test",
+    walletId: TEST_WALLET_ID,
+    publicKey: TEST_SOLANA_ADDRESSES.wallet3,
+    label: "Connection duplicate",
+    purpose: "transfer",
+  });
+  await getDb(env)
+    .prepare(`UPDATE custody_connections SET default_custody_wallet_id =
       'cwlt_payments_duplicate_test', provider_account_fingerprint =
       'sha256:payments-exact-duplicate', status = 'active', last_check_status = 'success',
       last_check_at = sdp_iso_now(), activated_at = sdp_iso_now(), updated_at = sdp_iso_now()
       WHERE id = ?`)
-      .bind(connectionId),
-  ]);
+    .bind(connectionId)
+    .run();
 }
 
 /** Make the test key `selected`, listing exactly these custody wallets (HOO-2099). */

@@ -115,9 +115,10 @@ function setUpBy(entry: CustodyProviderCatalogEntry, t: Translate) {
 }
 
 /**
- * The band's one action, if the provider's state offers one. A provider with a
- * connections section, readable or restricted, needs none: the section is where
- * it is managed.
+ * The band's one action, if the provider's state offers one. A connected or unconfigured
+ * provider with a connections section, readable or restricted, needs none: the section is
+ * where it is managed. Create wallet on a provided provider stays, since the section holds
+ * only BYOK connections.
  */
 async function resolveBandAction(
   integration: CustodyIntegration,
@@ -126,12 +127,9 @@ async function resolveBandAction(
   canManageCustody: boolean,
   t: Translate
 ) {
-  if (hasConnections) {
-    return null;
-  }
   switch (state.status) {
     case "connected":
-      return (
+      return hasConnections ? null : (
         <Button asChild size="sm" variant="outline">
           <Link href={await requestProjectHref("/dashboard/wallets")}>
             {t("Shared.integrations.ctaManage")}
@@ -139,7 +137,7 @@ async function resolveBandAction(
         </Button>
       );
     case "not_configured":
-      return canManageCustody ? (
+      return canManageCustody && !hasConnections ? (
         <Button asChild size="sm">
           <Link
             href={
@@ -151,7 +149,17 @@ async function resolveBandAction(
         </Button>
       ) : null;
     case "provided":
-      return null;
+      return canManageCustody ? (
+        <Button asChild size="sm">
+          <Link
+            href={
+              await requestProjectHref(`/dashboard/wallets/setup?provider=${integration.provider}`)
+            }
+          >
+            {t("DashboardCustody.createWallet")}
+          </Link>
+        </Button>
+      ) : null;
     default: {
       const exhaustive: never = state;
       throw new Error(`Unknown integration state: ${String(exhaustive)}`);
@@ -161,14 +169,6 @@ async function resolveBandAction(
 
 function DetailsBlock({ entry, t }: { entry: CustodyProviderCatalogEntry; t: Translate }) {
   const setup = setUpBy(entry, t);
-  const credentialFields =
-    entry.storedCredentialSetup.mode === "self_service"
-      ? entry.storedCredentialSetup.fields.filter(
-          (field) => field.key !== "credentialLabel" && field.key !== "scope"
-        )
-      : [];
-  const yesNo = (value: boolean) =>
-    value ? t("Shared.integrations.detailYes") : t("Shared.integrations.detailNo");
 
   return (
     <RecordBlock title={t("Shared.integrations.detailsTitle")}>
@@ -188,32 +188,18 @@ function DetailsBlock({ entry, t }: { entry: CustodyProviderCatalogEntry; t: Tra
             .map((useCase) => t(CUSTODY_CAPABILITY_LABEL_KEYS[useCase]))
             .join(", ")}
         </RecordLine>
-        <RecordLine
-          label={t("Shared.integrations.capabilitySigning")}
-          hint={t("Shared.integrations.capabilitySigningHint")}
-        >
-          {yesNo(entry.technicalCapabilities.supportsSigning)}
-        </RecordLine>
-        <RecordLine
-          label={t("Shared.integrations.capabilityAdditionalWallets")}
-          hint={t("Shared.integrations.capabilityAdditionalWalletsHint")}
-        >
-          {yesNo(entry.technicalCapabilities.supportsAdditionalWalletCreation)}
-        </RecordLine>
+        {/* Only facts that help choose a provider. Every provider signs, so signing
+            is not a row; the inputs a connection needs (API user, vault account)
+            are asked for in the setup flow, where they are entered. A provider that
+            holds a single wallet says so, because that limits what can be built. */}
+        {entry.technicalCapabilities.supportsAdditionalWalletCreation ? null : (
+          <RecordLine label={t("Shared.integrations.detailWallets")}>
+            {t("Shared.integrations.detailWalletsSingle")}
+          </RecordLine>
+        )}
         <RecordLine label={t("Shared.integrations.detailSetUpBy")} hint={setup.hint}>
           {setup.value}
         </RecordLine>
-        {credentialFields.map((field) =>
-          field.valueHandling === "secret" ? (
-            <RecordLine key={field.key} label={t(field.labelKey)}>
-              {t("Shared.integrations.credentialWriteOnly")}
-            </RecordLine>
-          ) : (
-            <RecordLine key={field.key} label={t(field.labelKey)} hint={t(field.helpTextKey)}>
-              {t("Shared.integrations.credentialFromProvider", { provider: entry.label })}
-            </RecordLine>
-          )
-        )}
         <RecordLine label={t("Shared.integrations.detailResources")}>
           <a
             href={resolveDocsUrl(custodyProviderDocsPath(entry.id))}

@@ -17,7 +17,13 @@ import { RampQuoteSkeleton } from "./ramp-quote-skeleton";
 import { RequirementsFields } from "./requirements-fields";
 import { WalletAssetBreakdown } from "./wallet-asset-breakdown";
 
-function OfframpWalletStep({ wizard }: { wizard: OfframpWizard }) {
+function OfframpWalletStep({
+  wizard,
+  issuedTokenSymbolsByMint,
+}: {
+  wizard: OfframpWizard;
+  issuedTokenSymbolsByMint: Readonly<Record<string, string>>;
+}) {
   const t = useTranslations();
   const { liveWallets, walletsLoading, selectedWallet, fields, setField, sourceWalletHint } =
     wizard;
@@ -43,7 +49,12 @@ function OfframpWalletStep({ wizard }: { wizard: OfframpWizard }) {
       <p hidden={!sourceWalletHint} className="text-sm text-warning">
         {sourceWalletHint}
       </p>
-      {selectedWallet ? <WalletAssetBreakdown wallet={selectedWallet} /> : null}
+      {selectedWallet ? (
+        <WalletAssetBreakdown
+          wallet={selectedWallet}
+          issuedTokenSymbolsByMint={issuedTokenSymbolsByMint}
+        />
+      ) : null}
     </div>
   );
 }
@@ -165,10 +176,18 @@ function OfframpCompleteStep({ wizard }: { wizard: OfframpWizard }) {
   return <RampQuoteSkeleton />;
 }
 
-export function OfframpStepContent({ wizard }: { wizard: OfframpWizard }) {
+export function OfframpStepContent({
+  wizard,
+  issuedTokenSymbolsByMint,
+}: {
+  wizard: OfframpWizard;
+  issuedTokenSymbolsByMint: Readonly<Record<string, string>>;
+}) {
   switch (wizard.currentStepId) {
     case "WALLET":
-      return <OfframpWalletStep wizard={wizard} />;
+      return (
+        <OfframpWalletStep wizard={wizard} issuedTokenSymbolsByMint={issuedTokenSymbolsByMint} />
+      );
     case "WITHDRAW":
       return <OfframpWithdrawStep wizard={wizard} />;
     case "MEMO":

@@ -1,12 +1,13 @@
-import { hashString } from "@sdp/payments/hash";
+import { CUSTODY_CONNECTION_LIFECYCLES } from "@sdp/types/custody";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import { custodyWalletResponse } from "@/openapi/paths/responses";
 import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { clerkAdminHeaders } from "@/test/helpers/clerk-member";
-import { seedTestCustodySetup } from "@/test/helpers/custody";
+import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -14,7 +15,6 @@ import {
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
-import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -23,7 +23,7 @@ const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWa
 const ORGANIZATION_ID = "org_privy_byok_admission";
 const PROJECT_ID = "prj_privy_byok_admission";
 const USER_ID = "usr_privy_byok_admission";
-const API_KEY = {
+const API_KEY: TestApiKeyMaterial = {
   id: "key_privy_byok_admission",
   raw: "sk_test_privy_byok_admission",
   prefix: "sk_test_priv",
@@ -41,8 +41,6 @@ const CACHED_API_KEY: SeededApiKey = {
 };
 
 async function seedActor(): Promise<void> {
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -63,78 +61,37 @@ async function seedActor(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys (
-           id, organization_id, project_id, created_by, name, key_prefix,
-           key_hash, grants, status
-         ) VALUES (?, ?, ?, ?, 'Test', ?, ?, ?, 'active')`
-      )
-      .bind(
-        API_KEY.id,
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        USER_ID,
-        API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS
-      ),
-  ]);
-}
-
-async function requestInitialize(): Promise<Response> {
-  // Custody setup is `wallets.configure`: a signed-in admin, never an API key.
-  const admin = await clerkAdminHeaders(env, getDb(env), {
-    userId: USER_ID,
+  const keyHash = await seedProjectApiKey(getDb(env), env, {
+    key: API_KEY,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
+    createdBy: USER_ID,
+    grants: ALL_API_KEY_GRANTS,
   });
-  return app.request(
-    "/v1/wallets/managed-signing/initialize-with-wallet",
-    {
-      method: "POST",
-      headers: {
-        ...admin,
-        "Content-Type": "application/json",
+  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+}
+
+function createManagedPrivyWallet(): Promise<Response> {
+  return Promise.resolve(
+    app.request(
+      "/v1/wallets",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${API_KEY.raw}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": "privy-byok-admission-managed",
+        },
+        body: JSON.stringify({ provider: "privy", label: "Treasury", purpose: "transfer" }),
       },
-      body: JSON.stringify({ provider: "privy" }),
-    },
-    env
+      env
+    )
   );
 }
 
 const SEEDED_AT = "2026-01-01T00:00:00.000Z";
-const CONFIG_ID = "cust_privy_byok_admission";
 const CONNECTION_ID = "cconn_privy_byok_admission";
 const CUSTODY_ENCRYPTION_KEY = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
-
-async function seedManagedPrivyConfig(): Promise<void> {
-  await seedTestCustodySetup(
-    env,
-    {
-      id: CONFIG_ID,
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      config: "managed",
-      encryptionVersion: "test",
-      status: "active",
-      createdAt: SEEDED_AT,
-      updatedAt: SEEDED_AT,
-    },
-    {
-      id: "cwlt_privy_byok_admission",
-      custodyConfigId: CONFIG_ID,
-      walletId: "privy_wallet_admission",
-      publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-      label: "Managed wallet",
-      purpose: null,
-      status: "active",
-      createdAt: SEEDED_AT,
-    }
-  );
-}
 
 async function seedPendingPrivyConnection(): Promise<void> {
   const db = getDb(env);
@@ -173,14 +130,14 @@ async function seedPendingPrivyConnection(): Promise<void> {
   });
 }
 
-async function connectionStatus(): Promise<{ status: string } | null> {
-  return getDb(env)
-    .prepare("SELECT status FROM custody_connections WHERE id = ?")
-    .bind(CONNECTION_ID)
-    .first<{ status: string }>();
+async function connectionStatus() {
+  const row = await getDb(env).queryOne("SELECT status FROM custody_connections WHERE id = ?", [
+    CONNECTION_ID,
+  ]);
+  return z.object({ status: z.enum(CUSTODY_CONNECTION_LIFECYCLES) }).parse(row).status;
 }
 
-describe("Managed Privy setup beside BYOK Privy", () => {
+describe("Managed Privy beside BYOK Privy", () => {
   const original = {
     appId: env.PRIVY_APP_ID,
     appSecret: env.PRIVY_APP_SECRET,
@@ -204,58 +161,44 @@ describe("Managed Privy setup beside BYOK Privy", () => {
     await clearKVStores(env);
   });
 
-  it("initializes a Managed Privy wallet in a project that also holds a pending Privy Connection", async () => {
+  it("creates a Managed Privy wallet in a project that also holds a pending Privy Connection", async () => {
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "wallet_side_by_side",
       address: TEST_SOLANA_ADDRESSES.wallet2,
     });
     await seedPendingPrivyConnection();
 
-    const response = await requestInitialize();
+    const response = await createManagedPrivyWallet();
 
     expect(response.status).toBe(201);
-    const body = await response.json();
+    const body: unknown = await response.json();
     expect(body).toEqual({
       data: {
-        configId: expect.any(String),
-        walletId: "privy_wallet_side_by_side",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet2,
+        wallet: {
+          id: expect.any(String),
+          isRuntimeExecutionAllowed: true,
+          walletId: "privy_wallet_side_by_side",
+          publicKey: TEST_SOLANA_ADDRESSES.wallet2,
+          label: "Treasury",
+          purpose: "transfer",
+          status: "active",
+          createdAt: expect.any(String),
+        },
       },
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
     expect(
-      await getDb(env)
-        .prepare("SELECT project_id, provider, status FROM custody_configs WHERE id = ?")
-        .bind(body.data.configId)
-        .first()
-    ).toEqual({ project_id: PROJECT_ID, provider: "privy", status: "active" });
-    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
-    expect(await connectionStatus()).toEqual({ status: "pending" });
-  });
-
-  it("keeps the initialize conflict for an active project Config", async () => {
-    await seedManagedPrivyConfig();
-
-    const response = await requestInitialize();
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "CONFLICT",
-        message: `Signing already initialized for org ${ORGANIZATION_ID} project ${PROJECT_ID}`,
-      },
-      meta: { requestId: expect.any(String) },
+      await getDb(env).queryOne(
+        "SELECT project_id, provider, status, custody_connection_id FROM custody_wallets WHERE id = ?",
+        [custodyWalletResponse.parse(body).data.wallet.id]
+      )
+    ).toEqual({
+      project_id: PROJECT_ID,
+      provider: "privy",
+      status: "active",
+      custody_connection_id: null,
     });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
-    const createAudits = required(
-      await getDb(env)
-        .prepare(
-          `SELECT COUNT(*)::int AS count
-           FROM audit_logs
-           WHERE resource_type = 'custody_config' AND action = 'create'`
-        )
-        .first<{ count: number }>()
-    );
-    expect(createAudits.count).toBe(0);
+    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
+    expect(await connectionStatus()).toBe("pending");
   });
 });
