@@ -1,4 +1,9 @@
-import { JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
+import {
+  JUPITER_LEND_MARKETS,
+  JUPITER_LEND_USDT,
+  type JupiterLendMarket,
+} from "@sdp/types/jupiter-lend-programs";
+import { z } from "zod";
 import { providerUnavailable } from "#/errors";
 import { providerFetchJson } from "#/fetch";
 import { StubEarnClient } from "#/providers/stub";
@@ -14,16 +19,15 @@ export const JUPITER_LEND_API_URL = "https://lite-api.jup.ag/lend/v1";
 export const JUPITER_LEND_USDT_MINT = JUPITER_LEND_USDT.assetMint;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-interface JupiterEarnToken {
-  address?: unknown;
-  assetAddress?: unknown;
-  decimals?: unknown;
-  liquiditySupplyData?: {
-    withdrawable?: unknown;
-  };
-  totalAssets?: unknown;
-  totalRate?: unknown;
-}
+const jupiterEarnTokenSchema = z.object({
+  address: z.string(),
+  assetAddress: z.string(),
+  decimals: z.number().int().nonnegative(),
+  liquiditySupplyData: z.object({ withdrawable: z.unknown().optional() }).optional(),
+  totalAssets: z.unknown().optional(),
+  totalRate: z.unknown().optional(),
+});
+export type JupiterEarnToken = z.infer<typeof jupiterEarnTokenSchema>;
 
 function integerString(value: unknown): string | undefined {
   if (typeof value === "bigint") return value >= 0n ? value.toString() : undefined;
@@ -53,22 +57,18 @@ export function jupiterRateFromBps(value: unknown): string | undefined {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
-function atomicUsdtToUsd(value: unknown): number | undefined {
+function atomicStablecoinToUsd(value: unknown): number | undefined {
   const digits = integerString(value);
   if (digits === undefined) return undefined;
   const result = Number(digits) / 1_000_000;
   return Number.isFinite(result) ? result : undefined;
 }
 
-function isUsdtToken(token: JupiterEarnToken): boolean {
-  return token.assetAddress === JUPITER_LEND_USDT_MINT;
-}
-
-function assertUsdtIdentity(
-  token: JupiterEarnToken
-): asserts token is JupiterEarnToken & { address: string; decimals: 6 } {
-  if (token.address !== JUPITER_LEND_USDT.shareMint || token.decimals !== 6) {
-    throw providerUnavailable("Jupiter Lend returned an invalid USDT lending-token identity");
+function assertMarketIdentity(token: JupiterEarnToken, market: JupiterLendMarket): void {
+  if (token.address !== market.shareMint || token.decimals !== market.decimals) {
+    throw providerUnavailable(
+      `Jupiter Lend returned an invalid ${market.symbol} lending-token identity`
+    );
   }
 }
 
@@ -76,84 +76,97 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
   readonly provider = "jupiter_lend" as const;
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     sourceKinds: ["defi"],
-    depositTokens: ["USDT"],
+    depositTokens: JUPITER_LEND_MARKETS.map((market) => market.symbol),
   };
 
-  private async listTokens(): Promise<JupiterEarnToken[]> {
+  protected async listTokens(): Promise<JupiterEarnToken[]> {
     const response = await providerFetchJson<unknown>(
       this.provider,
       `${JUPITER_LEND_API_URL}/earn/tokens`,
       { method: "GET", timeoutMs: REQUEST_TIMEOUT_MS }
     );
-    if (!Array.isArray(response)) {
-      throw providerUnavailable("Jupiter Lend returned a token catalogue that was not an array");
+    const parsed = z.array(jupiterEarnTokenSchema).safeParse(response);
+    if (!parsed.success) {
+      throw providerUnavailable("Jupiter Lend returned an unreadable token catalogue");
     }
-    return response as JupiterEarnToken[];
-  }
-
-  private async usdtToken(): Promise<
-    (JupiterEarnToken & { address: string; decimals: 6 }) | undefined
-  > {
-    const token = (await this.listTokens()).find(isUsdtToken);
-    if (!token) return undefined;
-    assertUsdtIdentity(token);
-    return token;
+    const tokens = parsed.data;
+    for (const market of JUPITER_LEND_MARKETS) {
+      const matches = tokens.filter((token) => token.assetAddress === market.assetMint);
+      if (matches.length > 1) {
+        throw providerUnavailable(`Jupiter Lend returned duplicate ${market.symbol} markets`);
+      }
+      for (const token of matches) assertMarketIdentity(token, market);
+    }
+    return tokens;
   }
 
   /**
-   * Current protocol-wide USDT liquidity available for an immediate redeem,
+   * Current protocol-wide market liquidity available for an immediate redeem,
    * in underlying-token atoms. This is deliberately the provider's
    * `liquiditySupplyData.withdrawable`, not TVL or the looser withdrawal-limit
    * headroom: a vault-direct surface may only advertise what can leave now.
    */
-  protected async readUsdtWithdrawableAssets(): Promise<string> {
-    const token = await this.usdtToken();
+  protected async readMarketWithdrawableAssets(market: JupiterLendMarket): Promise<string> {
+    const token = (await this.listTokens()).find(
+      (token) => token.assetAddress === market.assetMint
+    );
     if (!token) {
-      throw providerUnavailable("Jupiter Lend no longer lists the admitted USDT market");
+      throw providerUnavailable(
+        `Jupiter Lend no longer lists the admitted ${market.symbol} market`
+      );
     }
     const withdrawable = integerString(token.liquiditySupplyData?.withdrawable);
     if (withdrawable === undefined) {
-      throw providerUnavailable("Jupiter Lend returned unreadable USDT withdrawal liquidity");
+      throw providerUnavailable(
+        `Jupiter Lend returned unreadable ${market.symbol} withdrawal liquidity`
+      );
     }
     return withdrawable;
   }
 
   override async listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> {
     if (ctx.environment !== "production") return [];
-    const token = await this.usdtToken();
-    if (!token) return [];
-    const tvlUsd = atomicUsdtToUsd(token.totalAssets);
-    return [
-      {
-        providerReference: JUPITER_LEND_USDT_MINT,
-        name: "Jupiter Lend USDT",
-        sourceKind: "defi",
-        underlyingSource: "Jupiter Lend",
-        depositMints: [JUPITER_LEND_USDT_MINT],
-        shareMint: token.address,
-        hostCluster: "mainnet-beta",
-        apyType: "variable",
-        currentApy: jupiterRateFromBps(token.totalRate),
-        liquidityTerm: "instant",
-        riskMetadata: {
-          curator: "jupiter",
-          ...(tvlUsd === undefined ? {} : { tvlUsd }),
+    const tokens = await this.listTokens();
+    return tokens.flatMap((token) => {
+      const market = JUPITER_LEND_MARKETS.find((market) => market.assetMint === token.assetAddress);
+      if (!market) return [];
+      const riskMetadata: NonNullable<ProviderStrategySnapshot["riskMetadata"]> = {
+        curator: "jupiter",
+      };
+      const tvlUsd = atomicStablecoinToUsd(token.totalAssets);
+      if (tvlUsd !== undefined) riskMetadata.tvlUsd = tvlUsd;
+      return [
+        {
+          providerReference: market.assetMint,
+          name: `Jupiter Lend ${market.symbol}`,
+          sourceKind: "defi" as const,
+          underlyingSource: "Jupiter Lend",
+          depositMints: [market.assetMint],
+          shareMint: market.shareMint,
+          hostCluster: market.cluster,
+          apyType: "variable" as const,
+          currentApy: jupiterRateFromBps(token.totalRate),
+          liquidityTerm: "instant" as const,
+          riskMetadata,
         },
-      },
-    ];
+      ];
+    });
   }
 
   async listStrategyMetrics(ctx: EarnRuntimeContext): Promise<ProviderStrategyMetrics[]> {
     if (ctx.environment !== "production") return [];
-    const token = await this.usdtToken();
-    if (!token) return [];
-    const tvlUsd = atomicUsdtToUsd(token.totalAssets);
-    return [
-      {
-        providerReference: JUPITER_LEND_USDT_MINT,
-        currentApy: jupiterRateFromBps(token.totalRate),
-        riskMetadata: tvlUsd === undefined ? {} : { tvlUsd },
-      },
-    ];
+    const tokens = await this.listTokens();
+    return tokens.flatMap((token) => {
+      const market = JUPITER_LEND_MARKETS.find((market) => market.assetMint === token.assetAddress);
+      if (!market) return [];
+      const tvlUsd = atomicStablecoinToUsd(token.totalAssets);
+      return [
+        {
+          providerReference: market.assetMint,
+          currentApy: jupiterRateFromBps(token.totalRate),
+          riskMetadata: tvlUsd === undefined ? {} : { tvlUsd },
+        },
+      ];
+    });
   }
 }

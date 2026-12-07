@@ -7,7 +7,10 @@ import {
   getWithdrawContext,
 } from "@jup-ag/lend/earn";
 import { badRequest } from "@sdp/earn/errors";
-import { JupiterLendEarnClient } from "@sdp/earn/providers/jupiter_lend/client";
+import {
+  type JupiterEarnToken,
+  JupiterLendEarnClient,
+} from "@sdp/earn/providers/jupiter_lend/client";
 import type {
   EarnProvenRpcResolver,
   EarnRuntimeContext,
@@ -27,7 +30,7 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
-import { JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
+import { JUPITER_LEND_MARKETS, type JupiterLendMarket } from "@sdp/types/jupiter-lend-programs";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   type AccountInfo,
@@ -48,11 +51,18 @@ const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 // biome-ignore lint/security/noSecrets: public Solana program address
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const U64_MAX = new BN(1).ushln(64).subn(1);
-const ASSET_MINT = new PublicKey(JUPITER_LEND_USDT.assetMint);
-const SHARE_MINT = new PublicKey(JUPITER_LEND_USDT.shareMint);
-const DERIVED_SHARE_MINT = lendingPda.getLendingToken(ASSET_MINT, "main");
+const MARKETS = JUPITER_LEND_MARKETS.map((market) => {
+  const asset = new PublicKey(market.assetMint);
+  return {
+    ...market,
+    asset,
+    share: new PublicKey(market.shareMint),
+    derivedShare: lendingPda.getLendingToken(asset, "main"),
+  };
+});
+type AdmittedMarket = (typeof MARKETS)[number];
 const TOKEN_ACCOUNT_SIZE = 165;
-/** USDT and jlUSDT are classic SPL Token mints; the SDK reads only their owner. */
+/** The admitted asset and receipt mints are classic SPL Token mints; the SDK reads only their owner. */
 const PINNED_MINT: AccountInfo<Buffer> = {
   executable: false,
   owner: TOKEN_PROGRAM,
@@ -60,8 +70,8 @@ const PINNED_MINT: AccountInfo<Buffer> = {
   data: Buffer.alloc(0),
 };
 
-let withdrawableAssetsInFlight:
-  | { stamp: number; sentAt: number; read: Promise<string> }
+let catalogueInFlight:
+  | { stamp: number; sentAt: number; read: Promise<JupiterEarnToken[]> }
   | undefined;
 
 function publicKey(field: string, value: string): PublicKey {
@@ -106,7 +116,8 @@ function withPinnedMintOwners(connection: Connection): Connection {
     get(target, property, receiver) {
       if (property !== "getAccountInfo") return Reflect.get(target, property, receiver);
       return async (address: PublicKey, config?: Commitment | GetAccountInfoConfig) => {
-        if (address.equals(ASSET_MINT) || address.equals(SHARE_MINT)) return PINNED_MINT;
+        if (MARKETS.some((market) => address.equals(market.asset) || address.equals(market.share)))
+          return PINNED_MINT;
         return target.getAccountInfo(address, config);
       };
     },
@@ -186,49 +197,52 @@ export class JupiterLendVaultDirectClient
     });
   }
 
-  private asset(reference: string): PublicKey {
-    if (reference !== JUPITER_LEND_USDT.assetMint) {
-      throw badRequest("Jupiter Lend currently supports only the USDT earn market in SDP");
-    }
-    return new PublicKey(JUPITER_LEND_USDT.assetMint);
+  private market(reference: string): AdmittedMarket {
+    const market = MARKETS.find((market) => market.assetMint === reference);
+    if (!market)
+      throw badRequest("Jupiter Lend supports only the admitted USDT and USDC earn markets in SDP");
+    return market;
   }
 
-  private assertShareMint(mint: PublicKey): void {
-    if (mint.toBase58() !== JUPITER_LEND_USDT.shareMint) {
+  private assertShareMint(mint: PublicKey, market: JupiterLendMarket): void {
+    if (mint.toBase58() !== market.shareMint) {
       throw new SdpJupiterLendError(
         "PROGRAM_MISMATCH",
-        "Jupiter Lend derived a receipt mint outside SDP's admitted USDT market"
+        `Jupiter Lend derived a receipt mint outside SDP's admitted ${market.symbol} market`
       );
     }
   }
 
-  private async lendingTokenDetails(connection: Connection) {
+  private async lendingTokenDetails(connection: Connection, market: AdmittedMarket) {
     const details = await getLendingTokenDetails({
-      lendingToken: new PublicKey(JUPITER_LEND_USDT.shareMint),
+      lendingToken: market.share,
       connection,
       market: "main",
     });
     if (
-      details.address.toBase58() !== JUPITER_LEND_USDT.shareMint ||
-      details.asset.toBase58() !== JUPITER_LEND_USDT.assetMint ||
-      details.decimals !== JUPITER_LEND_USDT.decimals ||
+      details.address.toBase58() !== market.shareMint ||
+      details.asset.toBase58() !== market.assetMint ||
+      details.decimals !== market.decimals ||
       details.convertToShares.lten(0) ||
       details.convertToAssets.lten(0)
     ) {
       throw new SdpJupiterLendError(
         "PROGRAM_MISMATCH",
-        "Jupiter Lend returned accounting outside SDP's admitted USDT market"
+        `Jupiter Lend returned accounting outside SDP's admitted ${market.symbol} market`
       );
     }
     return details;
   }
 
-  private async withdrawalAccounting(connection: Connection) {
+  private async withdrawalAccounting(connection: Connection, market: AdmittedMarket) {
     const [details, withdrawableAssetsRaw] = await Promise.all([
-      this.lendingTokenDetails(connection),
-      this.readUsdtWithdrawableAssets(),
+      this.lendingTokenDetails(connection, market),
+      this.readMarketWithdrawableAssets(market),
     ]);
-    const withdrawableAssets = readU64Atoms("USDT withdrawal liquidity", withdrawableAssetsRaw);
+    const withdrawableAssets = readU64Atoms(
+      `${market.symbol} withdrawal liquidity`,
+      withdrawableAssetsRaw
+    );
     const scale = new BN(10).pow(new BN(details.decimals));
     // `withdrawable` is denominated in underlying atoms. Divide by the live
     // assets-per-share rate, rounding DOWN, so this cap never advertises more
@@ -242,40 +256,41 @@ export class JupiterLendVaultDirectClient
    * `canJoinJupiterLendRead` admits: never sent before the caller's read floor,
    * never sent a join window or more ago.
    */
-  protected override readUsdtWithdrawableAssets(): Promise<string> {
-    const inFlight = withdrawableAssetsInFlight;
+  protected override listTokens(): Promise<JupiterEarnToken[]> {
+    const inFlight = catalogueInFlight;
     if (inFlight && canJoinJupiterLendRead(inFlight)) return inFlight.read;
     const entry = {
       stamp: readStamp(),
       sentAt: Date.now(),
-      read: super.readUsdtWithdrawableAssets(),
+      read: super.listTokens(),
     };
     const forget = () => {
-      if (withdrawableAssetsInFlight === entry) withdrawableAssetsInFlight = undefined;
+      if (catalogueInFlight === entry) catalogueInFlight = undefined;
     };
     entry.read.then(forget, forget);
-    withdrawableAssetsInFlight = entry;
+    catalogueInFlight = entry;
     return entry.read;
   }
 
   /**
-   * The atoms in the owner's jlUSDT ATA from the account's own bytes, or null
+   * The atoms in the owner's receipt ATA from the account's own bytes, or null
    * when the account is confirmed missing. Reads what `getTokenAccountBalance`
    * reads, including an ATA whose token owner was reassigned. Anything else at
    * that address (lamports sent to it, say) fails the read, never reads zero.
    */
-  private async shareBalance(connection: Connection, owner: PublicKey): Promise<BN | null> {
-    const account = await connection.getAccountInfo(associatedTokenAddress(owner, SHARE_MINT));
+  private shareBalance(account: AccountInfo<Buffer> | null, market: AdmittedMarket): BN | null {
     if (account === null) return null;
     const { data } = account;
     const state = data[108];
     if (
       !account.owner.equals(TOKEN_PROGRAM) ||
       data.length !== TOKEN_ACCOUNT_SIZE ||
-      !data.subarray(0, 32).equals(SHARE_MINT.toBuffer()) ||
+      !data.subarray(0, 32).equals(market.share.toBuffer()) ||
       (state !== 1 && state !== 2)
     ) {
-      throw new Error("The owner's jlUSDT address does not hold a jlUSDT token account");
+      throw new Error(
+        `The owner's jl${market.symbol} address does not hold a jl${market.symbol} token account`
+      );
     }
     return new BN(data.readBigUInt64LE(64).toString());
   }
@@ -284,15 +299,15 @@ export class JupiterLendVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultDepositQuoteInput
   ): Promise<EarnVaultDepositQuote> {
-    this.asset(input.providerReference);
-    const amount = toAtoms("amount", input.amount, JUPITER_LEND_USDT.decimals);
+    const market = this.market(input.providerReference);
+    const amount = toAtoms("amount", input.amount, market.decimals);
 
     try {
       return await this.withConnection(
         ctx,
         "Quoting the Jupiter Lend deposit",
         async (connection) => {
-          const details = await this.lendingTokenDetails(connection);
+          const details = await this.lendingTokenDetails(connection, market);
           const scale = new BN(10).pow(new BN(details.decimals));
           const sharesOut = amount.mul(details.convertToShares).div(scale);
           if (sharesOut.isZero()) {
@@ -312,7 +327,7 @@ export class JupiterLendVaultDirectClient
       if (error instanceof SdpJupiterLendError) throw error;
       throw new SdpJupiterLendError(
         "VAULT_UNREADABLE",
-        "Could not quote the Jupiter Lend USDT deposit",
+        `Could not quote the Jupiter Lend ${market.symbol} deposit`,
         { cause: error }
       );
     }
@@ -328,11 +343,12 @@ export class JupiterLendVaultDirectClient
         "Jupiter Lend deposits require minSharesOut: SDP will not choose a slippage floor on the caller's behalf."
       );
     }
-    const asset = this.asset(input.providerReference);
+    const market = this.market(input.providerReference);
+    const asset = market.asset;
     const owner = publicKey("owner", input.owner);
     const rentPayer = publicKey("rentPayer", input.rentPayer ?? input.owner);
-    const amount = toAtoms("amount", input.amount, JUPITER_LEND_USDT.decimals);
-    const minSharesOut = toAtoms("minSharesOut", input.minSharesOut, JUPITER_LEND_USDT.decimals);
+    const amount = toAtoms("amount", input.amount, market.decimals);
+    const minSharesOut = toAtoms("minSharesOut", input.minSharesOut, market.decimals);
 
     try {
       return await this.withConnection(
@@ -346,7 +362,7 @@ export class JupiterLendVaultDirectClient
             connection: sdkConnection,
             market: "main",
           });
-          this.assertShareMint(context.fTokenMint);
+          this.assertShareMint(context.fTokenMint, market);
           const ataIxs = await getOrCreateATAInstruction(owner, context.fTokenMint, sdkConnection);
           const createsShareAccount = ataIxs.length > 0;
           assertActive();
@@ -373,8 +389,8 @@ export class JupiterLendVaultDirectClient
               shareMint: context.fTokenMint.toBase58(),
             },
             accepted: {
-              amount: fromAtoms(amount, JUPITER_LEND_USDT.decimals),
-              minSharesOut: fromAtoms(minSharesOut, JUPITER_LEND_USDT.decimals),
+              amount: fromAtoms(amount, market.decimals),
+              minSharesOut: fromAtoms(minSharesOut, market.decimals),
             },
             createsShareAccount,
           });
@@ -384,7 +400,7 @@ export class JupiterLendVaultDirectClient
       if (error instanceof SdpJupiterLendError) throw error;
       throw new SdpJupiterLendError(
         "VAULT_UNREADABLE",
-        "Could not build the Jupiter Lend USDT deposit",
+        `Could not build the Jupiter Lend ${market.symbol} deposit`,
         { cause: error }
       );
     }
@@ -400,11 +416,12 @@ export class JupiterLendVaultDirectClient
         "Jupiter Lend withdrawals require minAmountOut: SDP will not choose a slippage floor on the caller's behalf."
       );
     }
-    const asset = this.asset(input.providerReference);
+    const market = this.market(input.providerReference);
+    const asset = market.asset;
     const owner = publicKey("owner", input.owner);
     const rentPayer = publicKey("rentPayer", input.rentPayer ?? input.owner);
-    const shares = toAtoms("shares", input.shares, JUPITER_LEND_USDT.decimals);
-    const minAmountOut = toAtoms("minAmountOut", input.minAmountOut, JUPITER_LEND_USDT.decimals);
+    const shares = toAtoms("shares", input.shares, market.decimals);
+    const minAmountOut = toAtoms("minAmountOut", input.minAmountOut, market.decimals);
 
     try {
       return await this.withConnection(
@@ -418,7 +435,7 @@ export class JupiterLendVaultDirectClient
             connection: sdkConnection,
             market: "main",
           });
-          this.assertShareMint(context.fTokenMint);
+          this.assertShareMint(context.fTokenMint, market);
           const ataIxs = await getOrCreateATAInstruction(owner, asset, sdkConnection);
           assertActive();
           // `getRedeemIxs` has the same legacy behavior on exits. The guarded
@@ -444,8 +461,8 @@ export class JupiterLendVaultDirectClient
               shareMint: context.fTokenMint.toBase58(),
             },
             accepted: {
-              shares: fromAtoms(shares, JUPITER_LEND_USDT.decimals),
-              minAmountOut: fromAtoms(minAmountOut, JUPITER_LEND_USDT.decimals),
+              shares: fromAtoms(shares, market.decimals),
+              minAmountOut: fromAtoms(minAmountOut, market.decimals),
             },
           });
         }
@@ -454,7 +471,7 @@ export class JupiterLendVaultDirectClient
       if (error instanceof SdpJupiterLendError) throw error;
       throw new SdpJupiterLendError(
         "VAULT_UNREADABLE",
-        "Could not build the Jupiter Lend USDT withdrawal",
+        `Could not build the Jupiter Lend ${market.symbol} withdrawal`,
         { cause: error }
       );
     }
@@ -464,16 +481,18 @@ export class JupiterLendVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultWithdrawQuoteInput
   ): Promise<EarnVaultWithdrawQuote> {
-    this.asset(input.providerReference);
-    const shares = toAtoms("shares", input.shares, JUPITER_LEND_USDT.decimals);
+    const market = this.market(input.providerReference);
+    const shares = toAtoms("shares", input.shares, market.decimals);
 
     try {
       return await this.withConnection(
         ctx,
         "Quoting the Jupiter Lend withdrawal",
         async (connection) => {
-          const { details, scale, withdrawableShares } =
-            await this.withdrawalAccounting(connection);
+          const { details, scale, withdrawableShares } = await this.withdrawalAccounting(
+            connection,
+            market
+          );
           const assetsOut = shares.mul(details.convertToAssets).div(scale);
           if (assetsOut.isZero()) {
             throw new SdpJupiterLendError(
@@ -488,8 +507,7 @@ export class JupiterLendVaultDirectClient
               ? [
                   {
                     code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
-                    message:
-                      "The requested shares exceed Jupiter Lend's current immediately withdrawable USDT liquidity.",
+                    message: `The requested shares exceed Jupiter Lend's current immediately withdrawable ${market.symbol} liquidity.`,
                   },
                 ]
               : [],
@@ -500,7 +518,7 @@ export class JupiterLendVaultDirectClient
       if (error instanceof SdpJupiterLendError) throw error;
       throw new SdpJupiterLendError(
         "VAULT_UNREADABLE",
-        "Could not quote the Jupiter Lend USDT withdrawal",
+        `Could not quote the Jupiter Lend ${market.symbol} withdrawal`,
         { cause: error }
       );
     }
@@ -510,65 +528,90 @@ export class JupiterLendVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnVaultPositionInput
   ): Promise<EarnVaultPositionSnapshot[]> {
-    if (input.providerReferences.some((reference) => reference !== JUPITER_LEND_USDT.assetMint)) {
-      throw badRequest("Jupiter Lend currently supports only the USDT earn market in SDP");
-    }
+    const markets =
+      input.providerReferences.length === 0
+        ? MARKETS
+        : [...new Set(input.providerReferences)].map((reference) => this.market(reference));
     const owner = publicKey("owner", input.owner);
     return this.withConnection(
       ctx,
       "Reading the Jupiter Lend position",
       async (connection, assertActive) => {
-        try {
-          this.assertShareMint(DERIVED_SHARE_MINT);
-          const shareAtoms = await this.shareBalance(connection, owner);
-          assertActive();
-          // A missing ATA is a confirmed zero. For full-shelf discovery that is
-          // not a holding; an exact requested-vault read still returns the
-          // truthful zero snapshot.
-          if (shareAtoms === null || shareAtoms.isZero()) {
-            if (input.providerReferences.length === 0) return [];
-            return [
-              {
-                providerReference: JUPITER_LEND_USDT.assetMint,
-                owner: owner.toBase58(),
-                cluster: "mainnet-beta",
-                shares: "0",
-                withdrawableShares: "0",
-                tokenValue: "0",
-                tokenMint: JUPITER_LEND_USDT.assetMint,
-                shareMint: JUPITER_LEND_USDT.shareMint,
-              },
-            ];
-          }
-          const { details, scale, withdrawableShares } =
-            await this.withdrawalAccounting(connection);
-          assertActive();
-          const shares = fromAtoms(shareAtoms, JUPITER_LEND_USDT.decimals);
-          const immediatelyWithdrawable = shareAtoms.lt(withdrawableShares)
-            ? shareAtoms
-            : withdrawableShares;
-          const tokenValue = shareAtoms.mul(details.convertToAssets).div(scale);
-          return [
-            {
-              providerReference: JUPITER_LEND_USDT.assetMint,
-              owner: owner.toBase58(),
-              cluster: "mainnet-beta",
-              shares,
-              withdrawableShares: fromAtoms(immediatelyWithdrawable, JUPITER_LEND_USDT.decimals),
-              tokenValue: fromAtoms(tokenValue, JUPITER_LEND_USDT.decimals),
-              tokenMint: JUPITER_LEND_USDT.assetMint,
-              shareMint: JUPITER_LEND_USDT.shareMint,
-            },
-          ];
-        } catch (error) {
-          if (error instanceof SdpJupiterLendError) throw error;
-          throw new SdpJupiterLendError(
-            "VAULT_UNREADABLE",
-            "Could not read the Jupiter Lend USDT position",
-            { cause: error }
-          );
-        }
+        const addresses = markets.map((market) => associatedTokenAddress(owner, market.share));
+        const [firstAddress] = addresses;
+        const accounts =
+          addresses.length === 1 && firstAddress
+            ? [await connection.getAccountInfo(firstAddress)]
+            : await connection.getMultipleAccountsInfo(addresses);
+        return (
+          await Promise.all(
+            markets.map(async (market, index): Promise<EarnVaultPositionSnapshot[]> => {
+              try {
+                this.assertShareMint(market.derivedShare, market);
+                const account = accounts[index];
+                if (account === undefined)
+                  throw new Error("Jupiter Lend share-account read was incomplete");
+                const shareAtoms = this.shareBalance(account, market);
+                assertActive();
+                // A missing ATA is a confirmed zero. For full-shelf discovery that is
+                // not a holding; an exact requested-vault read still returns the
+                // truthful zero snapshot.
+                if (shareAtoms === null || shareAtoms.isZero()) {
+                  if (input.providerReferences.length === 0) return [];
+                  return [
+                    {
+                      providerReference: market.assetMint,
+                      owner: owner.toBase58(),
+                      cluster: "mainnet-beta",
+                      shares: "0",
+                      withdrawableShares: "0",
+                      tokenValue: "0",
+                      tokenMint: market.assetMint,
+                      shareMint: market.shareMint,
+                    },
+                  ];
+                }
+                const { details, scale, withdrawableShares } = await this.withdrawalAccounting(
+                  connection,
+                  market
+                );
+                assertActive();
+                const shares = fromAtoms(shareAtoms, market.decimals);
+                const immediatelyWithdrawable = shareAtoms.lt(withdrawableShares)
+                  ? shareAtoms
+                  : withdrawableShares;
+                const tokenValue = shareAtoms.mul(details.convertToAssets).div(scale);
+                return [
+                  {
+                    providerReference: market.assetMint,
+                    owner: owner.toBase58(),
+                    cluster: "mainnet-beta",
+                    shares,
+                    withdrawableShares: fromAtoms(immediatelyWithdrawable, market.decimals),
+                    tokenValue: fromAtoms(tokenValue, market.decimals),
+                    tokenMint: market.assetMint,
+                    shareMint: market.shareMint,
+                  },
+                ];
+              } catch (error) {
+                if (error instanceof SdpJupiterLendError) throw error;
+                throw new SdpJupiterLendError(
+                  "VAULT_UNREADABLE",
+                  `Could not read the Jupiter Lend ${market.symbol} position`,
+                  { cause: error }
+                );
+              }
+            })
+          )
+        ).flat();
       }
-    );
+    ).catch((error) => {
+      if (error instanceof SdpJupiterLendError) throw error;
+      throw new SdpJupiterLendError(
+        "VAULT_UNREADABLE",
+        `Could not read the Jupiter Lend ${markets.map((market) => market.symbol).join("/")} position`,
+        { cause: error }
+      );
+    });
   }
 }

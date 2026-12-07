@@ -7,7 +7,10 @@ import {
   withRpcReadContextFetch,
 } from "@sdp/rpc/read-context";
 import { fetchWithReadSocketRetry } from "@sdp/rpc/socket-retry";
-import { JUPITER_LEND_EARN_PROGRAM_IDS, JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
+import {
+  JUPITER_LEND_EARN_PROGRAM_IDS,
+  JUPITER_LEND_MARKETS,
+} from "@sdp/types/jupiter-lend-programs";
 import {
   type Commitment,
   Connection,
@@ -125,9 +128,11 @@ export function withJupiterLendReadSharing(send: typeof fetch): typeof fetch {
 }
 
 const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
-const ASSET_MINT = new PublicKey(JUPITER_LEND_USDT.assetMint);
-const SHARE_MINT = new PublicKey(JUPITER_LEND_USDT.shareMint);
-const LENDING_ACCOUNT = lendingPda.getLending(ASSET_MINT, "main");
+const LENDING_MARKETS = JUPITER_LEND_MARKETS.map((market) => ({
+  ...market,
+  share: new PublicKey(market.shareMint),
+  lending: lendingPda.getLending(new PublicKey(market.assetMint), "main"),
+}));
 const LENDING_DISCRIMINATOR_BASE58 = "PiDuNSLmEPr";
 const LENDING_DISCRIMINATOR = Buffer.from([135, 199, 82, 16, 249, 131, 182, 241]);
 const LENDING_SHARE_MINT_OFFSET = 40;
@@ -140,26 +145,31 @@ function isMemcmp(filter: unknown, offset: number, bytes: string): boolean {
   return Object.keys(fields).length === 2 && fields.offset === offset && fields.bytes === bytes;
 }
 
-/** The SDK's `getLendingData` scan for the admitted USDT market, and nothing else. */
-function isUsdtLendingLookup(programId: PublicKey, config: GetProgramAccountsConfig): boolean {
+/** Match only the SDK's exact lookup for an admitted market. */
+function lendingLookup(programId: PublicKey, config: GetProgramAccountsConfig) {
   const { commitment: _commitment, filters, ...rest } = config;
-  return (
-    programId.equals(LENDING_PROGRAM) &&
-    Object.keys(rest).length === 0 &&
-    Array.isArray(filters) &&
-    filters.length === 2 &&
-    isMemcmp(filters[0], 0, LENDING_DISCRIMINATOR_BASE58) &&
-    isMemcmp(filters[1], LENDING_SHARE_MINT_OFFSET, JUPITER_LEND_USDT.shareMint)
+  if (
+    !(
+      programId.equals(LENDING_PROGRAM) &&
+      Object.keys(rest).length === 0 &&
+      Array.isArray(filters) &&
+      filters.length === 2 &&
+      isMemcmp(filters[0], 0, LENDING_DISCRIMINATOR_BASE58)
+    )
+  )
+    return undefined;
+  return LENDING_MARKETS.find((market) =>
+    isMemcmp(filters[1], LENDING_SHARE_MINT_OFFSET, market.shareMint)
   );
 }
 
 /**
  * The read Connection handed to the SDK.
  *
- * `getLendingTokenDetails` finds the USDT lending account with a filtered
- * `getProgramAccounts`. Only the PDA [lending, USDT, jlUSDT] can match it:
- * `init_lending` creates every lending account at that seed, and jlUSDT is
- * itself the PDA [f_token_mint, USDT]. That exact query is therefore answered
+ * `getLendingTokenDetails` finds an admitted lending account with a filtered
+ * `getProgramAccounts`. Only the PDA [lending, asset, receipt] can match it:
+ * `init_lending` creates every lending account at that seed, and the receipt is
+ * itself the PDA [f_token_mint, asset]. That exact query is therefore answered
  * by one read of the PDA, checked against the same filters; any other query,
  * or a PDA that does not match, runs the real scan.
  */
@@ -176,19 +186,22 @@ class JupiterLendConnection extends Connection {
     programId: PublicKey,
     configOrCommitment?: GetProgramAccountsConfig | Commitment
   ): Promise<GetProgramAccountsResponse | RpcResponseAndContext<GetProgramAccountsResponse>> {
-    if (
-      typeof configOrCommitment === "object" &&
-      isUsdtLendingLookup(programId, configOrCommitment)
-    ) {
-      const account = await this.getAccountInfo(LENDING_ACCOUNT, configOrCommitment.commitment);
+    const market =
+      typeof configOrCommitment === "object"
+        ? lendingLookup(programId, configOrCommitment)
+        : undefined;
+    if (market) {
+      const commitment =
+        typeof configOrCommitment === "object" ? configOrCommitment.commitment : undefined;
+      const account = await this.getAccountInfo(market.lending, commitment);
       if (
         account?.owner.equals(LENDING_PROGRAM) &&
         account.data.subarray(0, LENDING_DISCRIMINATOR.length).equals(LENDING_DISCRIMINATOR) &&
         account.data
           .subarray(LENDING_SHARE_MINT_OFFSET, LENDING_SHARE_MINT_OFFSET + 32)
-          .equals(SHARE_MINT.toBuffer())
+          .equals(market.share.toBuffer())
       ) {
-        return [{ pubkey: LENDING_ACCOUNT, account }];
+        return [{ pubkey: market.lending, account }];
       }
     }
     return super.getProgramAccounts(programId, configOrCommitment);

@@ -199,7 +199,7 @@ const MODULE_METADATA = [
     name: "@sdp/jupiter-lend",
     allowedTestDependencies: ["@sdp/custody"],
     directory: "packages/sdp-jupiter-lend",
-    purpose: "Jupiter Lend Earn USDT deposit/withdraw plans over the official SDK.",
+    purpose: "Jupiter Lend Earn USDT/USDC deposit/withdraw plans over the official SDK.",
     allowedDependencies: ["@sdp/earn", "@sdp/rpc", "@sdp/solana", "@sdp/types"],
   },
   {

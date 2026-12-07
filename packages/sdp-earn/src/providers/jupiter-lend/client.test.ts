@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
+import {
+  JUPITER_LEND_USDC,
+  JUPITER_LEND_USDT,
+  type JupiterLendMarket,
+} from "@sdp/types/jupiter-lend-programs";
 import { SdpEarnError } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
 import { JUPITER_LEND_USDT_MINT, JupiterLendEarnClient, jupiterRateFromBps } from "./client";
@@ -8,15 +13,15 @@ const ctx: EarnRuntimeContext = { environment: "production", env: {} };
 const response = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
 class TestJupiterLendEarnClient extends JupiterLendEarnClient {
-  readWithdrawableAssets(): Promise<string> {
-    return this.readUsdtWithdrawableAssets();
+  readWithdrawableAssets(market: JupiterLendMarket = JUPITER_LEND_USDT): Promise<string> {
+    return this.readMarketWithdrawableAssets(market);
   }
 }
 
 afterEach(() => mock.restoreAll());
 
 describe("JupiterLendEarnClient", () => {
-  it("catalogues only the exact mainnet USDT earn market", async () => {
+  it("catalogues the exact mainnet USDT market and ignores unadmitted assets", async () => {
     mock.method(globalThis, "fetch", async () =>
       response([
         {
@@ -51,6 +56,93 @@ describe("JupiterLendEarnClient", () => {
         riskMetadata: { curator: "jupiter", tvlUsd: 17_848_613.702332 },
       },
     ]);
+  });
+
+  it("indexes both admitted markets with their own metrics and immediate liquidity", async () => {
+    const fetch = mock.method(globalThis, "fetch", async () =>
+      response([
+        {
+          address: JUPITER_LEND_USDC.shareMint,
+          assetAddress: JUPITER_LEND_USDC.assetMint,
+          decimals: 6,
+          totalAssets: "5000000",
+          totalRate: "345",
+          liquiditySupplyData: { withdrawable: "123" },
+        },
+        {
+          address: JUPITER_LEND_USDT.shareMint,
+          assetAddress: JUPITER_LEND_USDT.assetMint,
+          decimals: 6,
+          totalAssets: "2000000",
+          totalRate: "7",
+          liquiditySupplyData: { withdrawable: "456" },
+        },
+      ])
+    );
+    const client = new TestJupiterLendEarnClient();
+    const strategies = await client.listStrategies(ctx);
+    assert.deepEqual(
+      strategies.map((strategy) => [
+        strategy.name,
+        strategy.depositMints,
+        strategy.shareMint,
+        strategy.currentApy,
+        strategy.riskMetadata,
+      ]),
+      [
+        [
+          "Jupiter Lend USDC",
+          [JUPITER_LEND_USDC.assetMint],
+          JUPITER_LEND_USDC.shareMint,
+          "0.0345",
+          { curator: "jupiter", tvlUsd: 5 },
+        ],
+        [
+          "Jupiter Lend USDT",
+          [JUPITER_LEND_USDT.assetMint],
+          JUPITER_LEND_USDT.shareMint,
+          "0.0007",
+          { curator: "jupiter", tvlUsd: 2 },
+        ],
+      ]
+    );
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual(await client.listStrategyMetrics(ctx), [
+      {
+        providerReference: JUPITER_LEND_USDC.assetMint,
+        currentApy: "0.0345",
+        riskMetadata: { tvlUsd: 5 },
+      },
+      {
+        providerReference: JUPITER_LEND_USDT.assetMint,
+        currentApy: "0.0007",
+        riskMetadata: { tvlUsd: 2 },
+      },
+    ]);
+    assert.equal(await client.readWithdrawableAssets(JUPITER_LEND_USDC), "123");
+    assert.equal(await client.readWithdrawableAssets(JUPITER_LEND_USDT), "456");
+  });
+
+  it("rejects cross-wired, duplicate and malformed USDC markets", async () => {
+    const valid = {
+      address: JUPITER_LEND_USDC.shareMint,
+      assetAddress: JUPITER_LEND_USDC.assetMint,
+      decimals: 6,
+    };
+    for (const body of [
+      [{ ...valid, address: JUPITER_LEND_USDT.shareMint }],
+      [{ ...valid, decimals: 9 }],
+      [valid, valid],
+      null,
+      [{}],
+    ]) {
+      mock.restoreAll();
+      mock.method(globalThis, "fetch", async () => response(body));
+      await assert.rejects(
+        new JupiterLendEarnClient().listStrategies(ctx),
+        (error) => error instanceof SdpEarnError && error.code === "PROVIDER_UNAVAILABLE"
+      );
+    }
   });
 
   it("never calls the mainnet-only API for a sandbox pass", async () => {
