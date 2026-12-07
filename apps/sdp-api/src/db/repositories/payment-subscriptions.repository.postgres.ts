@@ -102,11 +102,14 @@ const attemptRowSchema = z.object({
 // "cached plan must not change result type" once a migration adds a column.
 const PLAN_COLUMNS = `id, organization_id, project_id, owner_wallet_id, owner_address, token,
        amount, period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
-       puller_address, metadata_uri, status, created_by, created_at, updated_at`;
+       puller_address, metadata_uri, status, destination_counterparty_account_id,
+       destination_wallet_id, program_plan_created_at, activation_signature,
+       activation_last_valid_block_height, activated_at, created_by, created_at, updated_at`;
 const SUBSCRIPTION_COLUMNS = `id, organization_id, project_id, plan_id, counterparty_id,
        subscriber_address, subscriber_token_account, subscription_pda,
        subscription_authority_address, authorization_signature, status, current_period_start_at,
-       next_collection_due_at, cancel_at, canceled_at, created_by, created_at, updated_at`;
+       next_collection_due_at, cancel_at, canceled_at, paused_reason, failed_collection_attempts,
+       last_reconciled_at, created_by, created_at, updated_at`;
 const ATTEMPT_COLUMN_NAMES = [
   "id",
   "organization_id",
