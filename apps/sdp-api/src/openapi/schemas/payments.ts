@@ -2,6 +2,7 @@ import { COUNTERPARTY_ENTITY_TYPES } from "@sdp/types/counterparties";
 import { OFFRAMP_CRYPTO_RAILS, ONRAMP_CRYPTO_RAILS } from "@sdp/types/payment-rails";
 import {
   PAYMENT_REQUEST_STATUSES,
+  PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   type PaymentRampQuote,
@@ -1328,18 +1329,10 @@ const paymentSubscriptionSchema = z
     nextCollectionDueAt: isoDateTimeSchema.nullable(),
     cancelAt: isoDateTimeSchema.nullable(),
     canceledAt: isoDateTimeSchema.nullable(),
-    pausedReason: z
-      .enum([
-        "failed_attempts",
-        "custody_policy_refused",
-        "custody_approval_required",
-        "destination_unavailable",
-      ])
-      .nullable()
-      .openapi({
-        description:
-          "Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.",
-      }),
+    pausedReason: z.enum(PAYMENT_SUBSCRIPTION_PAUSE_REASONS).nullable().openapi({
+      description:
+        "Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.",
+    }),
     createdBy: z.string().nullable(),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,

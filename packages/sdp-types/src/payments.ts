@@ -1441,12 +1441,7 @@ export interface PaymentSubscription {
    * Why SDP paused a direct subscription: `failed_attempts`, `custody_policy_refused`,
    * `custody_approval_required` or `destination_unavailable`.
    */
-  pausedReason:
-    | "failed_attempts"
-    | "custody_policy_refused"
-    | "custody_approval_required"
-    | "destination_unavailable"
-    | null;
+  pausedReason: PaymentSubscriptionPauseReason | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
