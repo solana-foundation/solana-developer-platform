@@ -13,6 +13,8 @@ export const custodyQueryKeys = {
   walletBalances: ({ walletId, readAt }: { walletId: string; readAt: number }) =>
     ["wallet-balances", walletId, readAt] as const,
   walletCardBalances: () => "wallet-card-balances",
+  /** The tokens the deployment's faucet requests itself; the same for every wallet. */
+  faucetAssets: () => "wallet-faucet-assets",
   /** Whether the project holds an active Managed wallet of a one-wallet provider. */
   managedWalletHeld: ({ provider }: { provider: KnownCustodyProvider }) =>
     [MANAGED_WALLET_HELD_KEY, provider] as const,

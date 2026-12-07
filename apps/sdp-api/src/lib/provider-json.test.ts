@@ -22,6 +22,19 @@ describe("fetchProviderJson", () => {
     await expect(read()).resolves.toEqual({ figure: 7 });
   });
 
+  it("reads an empty 2xx as an answer only when the caller accepts one", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(null, { status: 204 })
+    );
+    await expect(
+      fetchProviderJson("test-provider", "https://provider.test/v1", z.undefined(), {
+        ...REQUEST,
+        acceptEmptyBody: true,
+      })
+    ).resolves.toBeUndefined();
+    await expect(read()).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  });
+
   it("refuses a body past its cap rather than reading it into memory", async () => {
     answer(JSON.stringify({ figure: 7, padding: "x".repeat(100) }));
     await expect(read()).rejects.toMatchObject({

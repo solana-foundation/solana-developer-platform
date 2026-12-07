@@ -1,7 +1,7 @@
 ---
 module: earn
 title: Balances and earnings
-description: Read a wallet's positions, find holdings opened outside SDP, and total its balances.
+description: Read a wallet's positions and earnings, find holdings opened outside SDP, and total its balances.
 ---
 
 `GET /v1/earn/positions` lists a wallet's holdings. The examples use `api` and
@@ -103,9 +103,35 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
-Earn doesn't return an earned-yield amount. If you show one, compute it only
-where `costBasisKnown` is `true`. `summary.costBasisCoverage` is `complete` when
-that's true for every position.
+Each position reports its earnings in its deposit token:
+
+- `costBasis` is the net principal: finalized deposits minus observed
+  withdrawal payouts. It goes negative once payouts exceed deposits.
+- `earned` is the live value minus `costBasis`. The live value is `tokenValue`
+  plus any `parIntermediate.tokenValue`. After a full exit the position leaves
+  the list, and a detail read with `afterMovementIds` shows the yield it
+  realized. The refresh right after the exit still returns `null`, since that
+  movement just settled.
+
+Both are `null`, never `0`, while SDP can't state them exactly:
+
+- The holding has no purchase history, so `costBasisKnown` is `false`.
+- A deposit or payout amount isn't observed yet.
+- A movement is still settling, or a queued withdrawal is open.
+
+`earned` is also `null` while the live value is unavailable, and for 30
+seconds after a movement settles, until a fresh balance reflects it. Each token
+total carries both fields. They stay `null` while `summary.costBasisCoverage` is
+`unknown`, which means some position in the selection has no purchase history.
+A closed position leaves the totals, along with what it earned.
+
+SDP reads the wallet's whole balance in the strategy, so shares moved in or out
+of the wallet outside SDP shift `earned` by their value. Two positions on the
+same wallet and strategy each subtract their own `costBasis` from that balance.
+
+A summary total counts that balance once, against both positions' `costBasis`,
+so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
+3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
 
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.

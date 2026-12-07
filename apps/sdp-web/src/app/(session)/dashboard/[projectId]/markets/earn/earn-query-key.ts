@@ -1,5 +1,6 @@
 export const earnQueryKeys = {
   operationProgress: () => "dashboard-earn-operation-progress",
+  operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-core-operations",
   operation: (id: string) => ["dashboard-earn-operation", id] as const,
   linkedOperation: (movementId: string) => ["dashboard-earn-linked-operation", movementId] as const,

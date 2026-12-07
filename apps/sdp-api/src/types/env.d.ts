@@ -229,6 +229,10 @@ export interface Env extends ManagedRpcEnv {
   // Helius Rings feature gate — devnet-only shielded wallet API routes.
   HELIUS_RINGS_ENABLED?: string;
 
+  // Circle testnet faucet: sends devnet USDC and EURC to sandbox wallets. Needs a
+  // mainnet-upgraded Circle account's API key; unset hides nothing but refuses those drips.
+  CIRCLE_FAUCET_API_KEY?: string;
+
   // Compliance providers
   RANGE_API_KEY?: string;
   RANGE_API_BASE_URL?: string;

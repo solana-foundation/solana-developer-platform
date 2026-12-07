@@ -54,8 +54,11 @@ Stale feed data cannot restart the watch; explicitly reopening the dialog can.
 Network failures retain backoff and never count as missing rows.
 
 The default activity view polls active work and the newest 50 history entries.
-Older pages load on demand and keep their snapshot while expanded; Refresh
-returns to the newest page. Retain a pending row until shared observation
+Older pages load on demand and keep their snapshot while expanded; the tab
+row's read stamp returns the list to the newest page. Paging state lives in one
+cache key every reader shares (the stamp refreshes the workspace's reader, not
+the list's), so a refresh clears a failed page, drops one still loading, and
+holds Load more until the newest page is read. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
 either feed or detail must refresh holdings on Strategies and Movements alike:
 the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
@@ -109,7 +112,29 @@ table while the request stays open, expired included, and its operation stays
 row offers Recovery options: the withdraw dialog with All selected, whose
 preparation returns any recovery route or the API's refusal. Active positions
 on Strategies, which no longer lists the position, links to that row by the
-same rule (`useRecoverableWithdrawal`).
+same rule (`firstRecoverableWithdrawal`), unless Needs action already lists a
+recovery its owner opened for that position.
+
+Needs action (`earn-needs-you.ts`, drawn by `EarnNeedsYouBlock` under the
+Strategies summary for members who can write) lists what waits on a person,
+derived from the operations feed with no store of its own, where only the latest
+attempt counts: the latest deposit from a wallet into a strategy failed (one its
+owner cancelled does not count), or the latest withdrawal from a position waits
+on a recovery route (`select_option`). An item leaves on the read that resolves
+it or brings a newer attempt. A preparation closed unsigned is not listed:
+closing the dialog leaves it `prepared`, and nothing moved. Each row opens its
+Movements row. The Strategies tab label counts the items (`useHeaderTabCount`)
+while the holdings workspace is mounted, so on Strategies and Movements;
+Customers and Integration never read the feed and show none. The feed holds the
+newest page of history and any older page a reader loaded, so an older failure
+appears only once Movements loads its page. A queued request past its payment
+date is not listed: every open request reads `settling` (PRO-2695). Only the
+label says Needs action: files, components and message keys keep `needsYou`.
+
+The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
+worded as the read's age) shows when positions last read and is the one refresh
+on Strategies and Movements: positions and wallets once each, both shelves,
+whose errors say to refresh, and the activity feed.
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,
@@ -168,7 +193,8 @@ Hiding a provider removes discovery and new deposits, not its tracked holdings
 or exits. Do not apply the Earn shelf or new-deposit entitlement to those
 withdrawals. Discovery currently has no polling or focus refresh; an open list
 needs Refresh/reload after a visibility change. Server admission still refuses
-disabled deposits even while a loaded list is stale.
+disabled deposits even while a loaded list is stale. The tab row's read stamp
+re-reads the shelves with the holdings.
 
 Only Solana addresses render. Render provider position labels as supplied.
 Keep cluster checks and provider availability at the shared seam, including
