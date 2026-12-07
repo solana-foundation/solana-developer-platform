@@ -455,6 +455,16 @@ export function createPostgresPaymentSubscriptionsRepository(
       return row === null ? null : mapPreparedTransactionRow(row);
     },
 
+    touchSubmittedPreparedTransaction(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "updated_at = ?",
+        [params.touchedAt],
+        "status = 'submitted'"
+      );
+    },
+
     expirePreparedTransaction(params) {
       return updatePreparedTransaction(
         db,

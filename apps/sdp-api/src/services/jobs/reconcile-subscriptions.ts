@@ -230,6 +230,8 @@ async function finishSubmitted(
               .send();
             result.rebroadcast += 1;
           }
+          // No verdict yet: take a turn at the back of the queue.
+          await repo.touchSubmittedPreparedTransaction({ ...key, touchedAt: finishedAt });
           break;
         default: {
           const exhaustive: never = outcome;
@@ -245,6 +247,16 @@ async function finishSubmitted(
         prepared_transaction_id: row.id,
         reason: error instanceof Error ? error.name : "unknown",
       });
+      // A failed read still takes its turn, so it never holds the queue's head.
+      await repo
+        .touchSubmittedPreparedTransaction({ ...key, touchedAt: new Date().toISOString() })
+        .catch((touchError: unknown) => {
+          logEvent("warn", {
+            event: "sdp_api_subscription_prepared_transaction_touch_failed",
+            prepared_transaction_id: row.id,
+            reason: touchError instanceof Error ? touchError.name : "unknown",
+          });
+        });
     }
   }
 }

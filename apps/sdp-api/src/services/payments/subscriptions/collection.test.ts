@@ -200,8 +200,8 @@ interface Store {
   planActive?: boolean;
   /** The Idempotency-Key each attempt carries, by attempt id. */
   keys?: Record<string, string>;
-  /** Whether the plan's destination is live; a function answers per read. */
-  destinationLive?: boolean | (() => boolean);
+  /** Whether the plan's destination is live; a list answers one read each, keeping its last. */
+  destinationLive?: boolean | boolean[];
 }
 let store: Store;
 
@@ -267,8 +267,12 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       return true;
     },
     async isDirectPlanDestinationLive() {
-      const live = state().destinationLive ?? true;
-      return typeof live === "function" ? live() : live;
+      const current = state();
+      const live = current.destinationLive ?? true;
+      if (typeof live === "boolean") return live;
+      const [next = true, ...rest] = live;
+      current.destinationLive = rest.length > 0 ? rest : next;
+      return next;
     },
     async recordDirectCollectionSend(input) {
       const current = state();
@@ -452,11 +456,7 @@ describe("collectDirectSubscription", () => {
   });
 
   it("saves no send when the destination was archived while the collector signed", async () => {
-    let reads = 0;
-    store.destinationLive = () => {
-      reads += 1;
-      return reads === 1;
-    };
+    store.destinationLive = [true, false];
     expect((await collectSeeded()).outcome).toBe("failed");
     expect(store.attempts[0]).toMatchObject({ status: "failed", signature: null });
   });

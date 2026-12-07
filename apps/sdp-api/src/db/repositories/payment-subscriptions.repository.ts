@@ -467,6 +467,13 @@ export interface PaymentSubscriptionsRepository {
   createPreparedTransaction(
     input: CreatePreparedTransactionInput
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /**
+   * Stamps a `submitted` build the reconciler read without a verdict, so it takes its turn at the
+   * back of the queue instead of holding its head.
+   */
+  touchSubmittedPreparedTransaction(
+    params: PreparedTransactionKey & { touchedAt: string }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /** `built` to `expired`, once its blockhash can no longer land. */
   expirePreparedTransaction(
     params: PreparedTransactionKey & { updatedAt: string }
