@@ -1,3 +1,4 @@
+import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { RECURRING_PAYMENT_COLLECTION_CONFIG } from "@sdp/types/payments";
 import { getDb } from "@/db/client";
@@ -11,6 +12,7 @@ import {
   collectDirectSubscription,
   type DirectCollectionOutcome,
   directCollectionTransaction,
+  settleOrphanedDirectCollectionSend,
 } from "@/services/payments/subscriptions/collection";
 import type { Env } from "@/types/env";
 
@@ -50,11 +52,13 @@ export async function collectDueDirectSubscriptions(
   };
   const { environment } = currentClusterScope();
   const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+  const staleBefore = new Date(
+    now.getTime() - RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs
+  ).toISOString();
+  await settleOrphanedSends(repo, environment, staleBefore, result);
   const recoverable = await repo.listRecoverableDirectCollections({
     environment,
-    staleBefore: new Date(
-      now.getTime() - RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs
-    ).toISOString(),
+    staleBefore,
     limit: BATCH,
   });
   const due = await repo.listDueDirectSubscriptions({
@@ -82,6 +86,41 @@ export async function collectDueDirectSubscriptions(
     }
   }
   return result;
+}
+
+/**
+ * Settles saved sends whose subscription ended or moved on while they were unresolved, so a pull
+ * that landed is recorded even when no further collection is allowed. Only the attempts change.
+ */
+async function settleOrphanedSends(
+  repo: ReturnType<typeof createPostgresPaymentSubscriptionsRepository>,
+  environment: string,
+  staleBefore: string,
+  result: CollectDueDirectSubscriptionsResult
+): Promise<void> {
+  const orphaned = await repo.listOrphanedDirectCollectionSends({
+    environment,
+    staleBefore,
+    limit: BATCH,
+  });
+  if (orphaned.length === 0) return;
+  const rpc = createClusterRpc();
+  for (const attempt of orphaned) {
+    try {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
+      await settleOrphanedDirectCollectionSend({ repo, rpc, attempt });
+    } catch (error) {
+      result.errors += 1;
+      logEvent("warn", {
+        event: "sdp_api_direct_subscription_orphaned_send_failed",
+        organization_id: attempt.organization_id,
+        project_id: attempt.project_id,
+        subscription_id: attempt.subscription_id,
+        attempt_id: attempt.id,
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
 }
 
 async function collectRow(

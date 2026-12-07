@@ -415,6 +415,17 @@ export interface PaymentSubscriptionsRepository {
     staleBefore: string;
     limit: number;
   }): Promise<PaymentSubscriptionRow[]>;
+  /**
+   * Direct collection attempts in an environment that saved a send and stayed `processing` since
+   * before `staleBefore`, but no longer hold their subscription's due period: the subscription
+   * ended, its plan was archived, or its due time moved on. The held-period recovery never
+   * reaches them, so these are settled from the chain on their own.
+   */
+  listOrphanedDirectCollectionSends(params: {
+    environment: string;
+    staleBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionCollectionAttemptRow[]>;
   /** Submitted builds in an environment, oldest first, for the reconciler. */
   listSubmittedPreparedTransactions(params: {
     environment: string;

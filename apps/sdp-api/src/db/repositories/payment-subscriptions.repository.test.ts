@@ -642,6 +642,35 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     }
   });
 
+  it("lists a stale saved send once its subscription no longer holds the period", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_orphan",
+      subscriptionId,
+      status: "processing",
+      updatedAt: "2026-12-01T00:10:00.000Z",
+    });
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET signature = 'sig_orphan' WHERE id = ?",
+      ["psca_orphan"]
+    );
+    const listOrphans = async () =>
+      (
+        await repo.listOrphanedDirectCollectionSends({
+          environment,
+          staleBefore: "2026-12-01T01:00:00.000Z",
+          limit: 10,
+        })
+      ).map((row) => row.id);
+    // Still the due period of a collectible subscription: held-period recovery owns it.
+    expect(await listOrphans()).toEqual([]);
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET status = 'canceled', next_collection_due_at = NULL WHERE id = ?",
+      [subscriptionId]
+    );
+    expect(await listOrphans()).toEqual(["psca_orphan"]);
+  });
+
   it("leaves a subscription out of the due list while its collector wallet is unusable", async () => {
     const subscriptionId = await seedDirect();
     const listDue = async () =>

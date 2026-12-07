@@ -98,7 +98,8 @@ vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) 
   },
 }));
 
-const { collectDirectSubscription, currentChainPeriod } = await import("./collection");
+const { collectDirectSubscription, currentChainPeriod, settleOrphanedDirectCollectionSend } =
+  await import("./collection");
 
 const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
 
@@ -618,5 +619,27 @@ describe("collectDirectSubscription", () => {
       expect(chain.sends).toBe(0);
       expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
     });
+  });
+});
+
+describe("settleOrphanedDirectCollectionSend", () => {
+  it.each([
+    ["succeeded", "confirmed"],
+    ["failed", "failed"],
+    ["expired", "failed"],
+    ["pending", "processing"],
+  ] as const)("records a %s send as %s, writing only the attempt", async (outcome, status) => {
+    chain.savedSend = outcome;
+    store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
+    const attempt = heldAttempt({ signature: SIGNATURE, last_valid_block_height: "150" });
+    store.attempts = [attempt];
+    const before = { ...store.subscription };
+    const settled = await settleOrphanedDirectCollectionSend({
+      repo: fakeRepo(() => store),
+      rpc: {} as never,
+      attempt,
+    });
+    expect(settled.status).toBe(status);
+    expect(store.subscription).toEqual(before);
   });
 });

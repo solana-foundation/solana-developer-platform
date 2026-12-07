@@ -632,6 +632,33 @@ export function createPostgresPaymentSubscriptionsRepository(
       return result.rows.map(mapSubscriptionRow);
     },
 
+    async listOrphanedDirectCollectionSends({ environment, staleBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT held.* FROM payment_subscription_collection_attempts held
+             JOIN projects p ON p.id = held.project_id
+             JOIN payment_subscriptions s
+               ON s.id = held.subscription_id AND s.organization_id = held.organization_id
+              AND s.project_id = held.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+            WHERE p.environment = ?
+              AND (held.metadata ->> 'direct') = 'true'
+              AND held.status = 'processing'
+              AND held.signature IS NOT NULL
+              AND held.updated_at <= ?
+              AND NOT (s.status = ANY(?::text[])
+                       AND plan.status = 'active'
+                       AND s.next_collection_due_at IS NOT DISTINCT FROM held.due_at)
+            ORDER BY held.updated_at ASC, held.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, staleBefore, [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES], limit)
+        .all<AttemptQueryRow>();
+      return result.rows.map(mapAttemptRow);
+    },
+
     async listSubmittedPreparedTransactions({ environment, limit }) {
       const result = await db
         .prepare(
