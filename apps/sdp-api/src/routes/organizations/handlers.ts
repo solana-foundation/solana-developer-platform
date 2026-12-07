@@ -202,6 +202,9 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
     if (clerkOrganizationId === null) {
       throw badRequest("Organization is not linked to Clerk");
     }
+    // The name the last attempt sent: SDP's newest when Clerk last refused, which may be another
+    // admin's rename rather than this request's.
+    let lastSentName: string | null = null;
     try {
       await new ClerkOrganizationsService(c.env).updateOrganizationName({
         organizationId: clerkOrganizationId,
@@ -214,6 +217,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
           if (!current) {
             throw notFound("Organization");
           }
+          lastSentName = current.name;
           return current.name;
         },
       });
@@ -222,7 +226,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
       await notifyUnsyncedRename(c.env, {
         organizationId: orgId,
         clerkOrganizationId,
-        name: org.name,
+        name: lastSentName,
       });
       throw error;
     }

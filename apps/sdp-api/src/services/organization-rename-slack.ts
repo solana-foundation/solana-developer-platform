@@ -24,30 +24,33 @@ const CLERK_DASHBOARD_URL = "https://dashboard.clerk.com";
 export interface UnsyncedRename {
   organizationId: string;
   clerkOrganizationId: string;
-  /** The name SDP committed, which Clerk should hold. */
-  name: string;
+  /** SDP's name as the last attempt read it; null when no attempt could read it. */
+  name: string | null;
 }
 
 /** The post, built apart from sending so its escaping is testable. */
 export function unsyncedRenameMessage(rename: UnsyncedRename): SlackMessage {
-  const name = escapeSlackText(truncate(rename.name, 200));
-  return slackMessage(
-    `Clerk did not take the rename of ${truncate(rename.name, 200)}`,
-    SLACK_COLORS.unsynced,
-    [
-      mrkdwnSection(
-        `:warning: *Clerk did not take an organization rename.* SDP saved *${name}*; the dashboard's organization switcher still shows the old name.`
-      ),
-      fieldsSection([
-        `*SDP organization*\n\`${escapeSlackText(rename.organizationId)}\``,
-        `*Clerk organization*\n\`${escapeSlackText(rename.clerkOrganizationId)}\``,
-      ]),
-      { type: "actions", elements: [linkButton("Open in Clerk", CLERK_DASHBOARD_URL, "primary")] },
-      contextLine(
-        "To fix: rename the Clerk organization above to SDP's name in the Clerk dashboard. SDP's name stays as saved: Clerk's webhook never writes it back."
-      ),
-    ]
-  );
+  const summary =
+    rename.name === null
+      ? "Clerk did not take an organization rename"
+      : `Clerk did not take the rename of ${truncate(rename.name, 200)}`;
+  const saved =
+    rename.name === null
+      ? "SDP's name could not be read when it was sent"
+      : `SDP held *${escapeSlackText(truncate(rename.name, 200))}* when Clerk last refused it`;
+  return slackMessage(summary, SLACK_COLORS.unsynced, [
+    mrkdwnSection(
+      `:warning: *Clerk did not take an organization rename.* ${saved}; the dashboard's organization switcher still shows an older name.`
+    ),
+    fieldsSection([
+      `*SDP organization*\n\`${escapeSlackText(rename.organizationId)}\``,
+      `*Clerk organization*\n\`${escapeSlackText(rename.clerkOrganizationId)}\``,
+    ]),
+    { type: "actions", elements: [linkButton("Open in Clerk", CLERK_DASHBOARD_URL, "primary")] },
+    contextLine(
+      "To fix: look up the organization's current name in SDP (it may have changed since), then rename the Clerk organization above to it in the Clerk dashboard. Clerk's webhook never writes a name back into SDP."
+    ),
+  ]);
 }
 
 /**

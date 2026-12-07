@@ -63,7 +63,11 @@ describe("ClerkOrganizationsService.updateOrganizationName", () => {
       .mockResolvedValueOnce(Response.json({ id: "org_1" }));
     const names = ["Acme Holdings", "Acme Group"];
 
-    await rename(async () => names.shift() ?? "unexpected read");
+    await rename(async () => {
+      const name = names.shift();
+      if (name === undefined) throw new Error("Unexpected name read");
+      return name;
+    });
 
     expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
       { name: "Acme Holdings" },
