@@ -58,7 +58,7 @@ Open the [configurator](/docs/self-hosting/configurator), keep its defaults, and
 - `SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL`: your devnet RPC endpoint.
 - The Clerk publishable key, secret key, issuer, and webhook secret.
 
-The signing step keeps the local signer and generates its `CUSTODY_PRIVATE_KEY` in your browser. SDP offers the local signer only while that key is set. Save the file as `~/sdp/.env`, then restart the stack:
+The signing step keeps the local signer and generates its `CUSTODY_PRIVATE_KEY` in your browser. Every project's local wallet signs with that key, and SDP offers the local signer only while it is set. Save the file as `~/sdp/.env`, then restart the stack:
 
 ```bash title="Terminal"
 cd ~/sdp
@@ -91,7 +91,7 @@ docker compose logs -f sdp-api
 
 In the dashboard, open **Wallets**, choose the local provider, and create a wallet named `Devnet local wallet`.
 
-This step needs the dashboard. Setting up a custody provider takes `wallets.configure`, which no API key can hold, so an organization admin does it signed in. After that, a key with `wallets.manage` can create more wallets with `POST /v1/wallets`.
+The wallet's address is the address of your `CUSTODY_PRIVATE_KEY`, and it signs with that key. A project holds one local wallet: creating a second returns `409`. A key with `wallets.manage` can create it with `POST /v1/wallets` instead.
 
 </Step>
 

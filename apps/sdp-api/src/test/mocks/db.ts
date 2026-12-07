@@ -52,7 +52,6 @@ const POSTGRES_TEST_TABLES = [
   "secret_retirements",
   "fireblocks_csr_requests",
   "custody_wallets",
-  "custody_configs",
   "payment_recurring_payment_update_events",
   "payment_recurring_payment_update_attempts",
   "payment_recurring_payment_lifecycle_attempts",

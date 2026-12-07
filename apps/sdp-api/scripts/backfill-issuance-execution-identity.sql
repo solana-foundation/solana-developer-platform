@@ -14,27 +14,10 @@ WHERE status = 'pending'
 
 BEGIN;
 
-CREATE TEMP VIEW issuance_catch_up_wallet_scope AS
-SELECT
-    wallet.id,
-    wallet.wallet_id,
-    config.organization_id,
-    config.project_id
-FROM custody_wallets wallet
-JOIN custody_configs config ON config.id = wallet.custody_config_id
-UNION ALL
-SELECT
-    wallet.id,
-    wallet.wallet_id,
-    connection.organization_id,
-    connection.project_id
-FROM custody_wallets wallet
-JOIN custody_connections connection ON connection.id = wallet.custody_connection_id;
-
 WITH unique_matches AS (
     SELECT token.id AS token_id, MIN(wallet.id) AS custody_wallet_id
     FROM issued_tokens token
-    JOIN issuance_catch_up_wallet_scope wallet
+    JOIN custody_wallets wallet
       ON wallet.organization_id = token.organization_id
      AND wallet.project_id = token.project_id
      AND wallet.wallet_id = token.signing_wallet_id
@@ -52,8 +35,6 @@ WHERE token.id = unique_matches.token_id
   AND token.status = 'pending'
   AND token.mint_address IS NULL
   AND token.signing_custody_wallet_id IS NULL;
-
-DROP VIEW issuance_catch_up_wallet_scope;
 
 COMMIT;
 

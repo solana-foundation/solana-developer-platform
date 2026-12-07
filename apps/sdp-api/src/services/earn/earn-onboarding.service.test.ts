@@ -48,7 +48,7 @@ const service = new EarnOnboardingService(
   new WisdomTreeEarnClient(),
   cipher,
   runtime,
-  new CustodyConfigStore(db, env)
+  new CustodyConfigStore(db)
 );
 const draft = {
   application: {

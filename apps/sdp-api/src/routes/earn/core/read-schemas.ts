@@ -81,7 +81,7 @@ export const earnDiscoveryQuerySchema = earnDiscoveryQueryObject.refine(
 );
 
 /**
- * A dashboard session may also name a cluster. The SDP Treasury page is the
+ * A dashboard session may also name a cluster. Earn's Strategies tab is the
  * one caller: a sandbox project shows the mainnet shelf beside its own as a
  * preview, and those rows arrive `fundable: false`.
  */

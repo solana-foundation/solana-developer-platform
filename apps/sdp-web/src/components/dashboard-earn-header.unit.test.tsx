@@ -19,48 +19,27 @@ describe("Markets dashboard headers", () => {
     expect(config.headerAction).toBeUndefined();
   });
 
-  it("titles Treasury left over the page column, without header tabs", () => {
-    const config = getDashboardPageConfig("/dashboard/markets/treasury-solutions", t, []);
+  it("titles Earn left with its Beta badge over its four view tabs, Strategies first", () => {
+    const config = getDashboardPageConfig("/dashboard/markets/earn", t, []);
 
     expect(config).toMatchObject({
-      title: "Shared.dashboardShell.treasurySolutions",
+      title: "Shared.dashboardShell.earn",
       titlePosition: "left",
+      maturityBadge: "earn",
       contentWidthClass: "max-w-page",
     });
-    expect(config.headerTabs).toBeUndefined();
-    expect(config.routeTabs).toBeUndefined();
-  });
-
-  it("titles Embedded Yield left over the page column, with the integration as its action", () => {
-    const config = getDashboardPageConfig("/dashboard/markets/embedded-yield", t, []);
-
-    expect(config).toMatchObject({
-      title: "Shared.dashboardShell.embeddedYield",
-      titlePosition: "left",
-      contentWidthClass: "max-w-page",
-      headerAction: {
-        label: "DashboardMarkets.embeddedYield.configureShort",
-        href: "/dashboard/markets/embedded-yield/configure",
-        variant: "primary",
-      },
+    expect(config.headerTabs).toEqual({
+      tabs: [
+        { id: "strategies", label: "DashboardMarkets.earn.tabs.strategies" },
+        { id: "movements", label: "DashboardMarkets.earn.tabs.movements" },
+        { id: "customers", label: "DashboardMarkets.earn.tabs.customers" },
+        { id: "integration", label: "DashboardMarkets.earn.tabs.integration" },
+      ],
+      hideOnMobile: false,
     });
-    expect(config.headerTabs).toBeUndefined();
-    expect(config.routeTabs).toBeUndefined();
-  });
-
-  it("sets the way back to Embedded Yield over the integration's title", () => {
-    const config = getDashboardPageConfig("/dashboard/markets/embedded-yield/configure", t, []);
-
-    expect(config).toMatchObject({
-      title: "DashboardMarkets.embeddedYield.configureShort",
-      contentWidthClass: "max-w-page",
-      backAction: {
-        href: "/dashboard/markets/embedded-yield",
-        label: "Shared.dashboardShell.embeddedYield",
-      },
-    });
-    expect(config.headerTabs).toBeUndefined();
+    // Integration is a tab now, not the page's action.
     expect(config.headerAction).toBeUndefined();
+    expect(config.routeTabs).toBeUndefined();
   });
 
   it("centers the shared Markets title on DvP", () => {

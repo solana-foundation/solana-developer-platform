@@ -119,7 +119,6 @@
   "GET /v1/wallets": "wallets.read",
   "GET /v1/wallets/:_": "wallets.read",
   "GET /v1/wallets/balances/aggregate": "wallets.read",
-  "GET /v1/wallets/managed-signing/configurations": "wallets.read",
   "GET /v1/wallets/public-key": "wallets.read",
   "PATCH /v1/api-keys/:_": "api_keys.manage",
   "PATCH /v1/counterparties/:_": "counterparties.manage",
@@ -247,6 +246,5 @@
   "POST /v1/private-channels/withdrawals": "private_channels.execute",
   "POST /v1/projects/:_/api-keys": "api_keys.manage",
   "POST /v1/wallets": "wallets.manage",
-  "POST /v1/wallets/managed-signing/initialize-with-wallet": "wallets.configure",
   "POST /v1/wallets/signer-check": "wallets.execute"
 }

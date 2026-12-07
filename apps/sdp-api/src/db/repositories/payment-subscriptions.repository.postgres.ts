@@ -560,15 +560,14 @@ export function createPostgresPaymentSubscriptionsRepository(
               -- unusable one would hold its rows at the head of every batch.
               AND EXISTS (
                     SELECT 1 FROM custody_wallets w
-                      LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
                       LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
                      WHERE w.id = plan.puller_custody_wallet_id
                        AND w.status = 'active'
+                       AND w.organization_id = s.organization_id
+                       AND w.project_id = s.project_id
                        AND w.public_key = COALESCE(plan.puller_address, plan.owner_address)
-                       AND ((cfg.id IS NOT NULL AND cfg.organization_id = s.organization_id
-                             AND cfg.project_id = s.project_id AND cfg.status = 'active')
-                         OR (conn.id IS NOT NULL AND conn.organization_id = s.organization_id
-                             AND conn.project_id = s.project_id AND conn.status = 'active')))
+                       -- A Managed wallet has no Connection; a wallet on a Connection needs it active.
+                       AND (w.custody_connection_id IS NULL OR conn.status = 'active'))
               AND NOT EXISTS (
                     SELECT 1 FROM payment_recurring_payments owner
                      WHERE owner.subscription_id = s.id
@@ -1181,7 +1180,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       projectId,
       idempotencyKey,
     }) {
-      // Every status answers: migration 0259 keeps one direct attempt per key.
+      // Every status answers: migration 0262 keeps one direct attempt per key.
       const row = await db
         .prepare(
           `SELECT *

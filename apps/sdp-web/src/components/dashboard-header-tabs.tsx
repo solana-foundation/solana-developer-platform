@@ -7,7 +7,7 @@ import {
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-trailing-context";
-import type { DashboardCapabilities } from "@/lib/dashboard-access";
+import type { DashboardTabVisibility } from "@/lib/dashboard-tab-visibility";
 import {
   selectActiveDashboardTab,
   useDashboardTab,
@@ -17,9 +17,9 @@ import {
 export interface DashboardHeaderTabsConfig {
   /**
    * Tab options in display order; the first tab is the default (no `?tab=` param). A tab naming
-   * a capability is left out for a member without it, as a header action is.
+   * a capability or a flag is left out where it does not apply (`visibleDashboardTabs`).
    */
-  tabs: readonly { id: string; label: string; capability?: keyof DashboardCapabilities }[];
+  tabs: readonly ({ id: string; label: string } & DashboardTabVisibility)[];
   /**
    * Hide the tab list on mobile viewports and snap back to the default tab.
    * Used by the Overview / API Playground pair, where the playground is

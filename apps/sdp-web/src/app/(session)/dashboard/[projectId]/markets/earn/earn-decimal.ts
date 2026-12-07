@@ -1,60 +1,9 @@
-import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
-
-/**
- * Longest free-text money input any vault surface accepts before parsing. One
- * cap shared by the deposit and withdrawal validators so neither drifts past
- * the other's idea of what a typed amount can be.
- */
-export const MAX_AMOUNT_LENGTH = 128;
-
-export interface ParsedUnsignedDecimal {
-  /** Leading-zero and trailing-fraction-zero normalized representation. */
-  canonical: string;
-  /** Leading-zero normalized integer component. */
-  whole: string;
-  /** Fraction exactly as supplied, for raw mint/API scale enforcement. */
-  fraction: string;
-}
-
-interface ParseUnsignedDecimalOptions {
-  /** Trim surrounding whitespace before validating. Defaults to true. */
-  trim?: boolean;
-  /** Maximum length after optional trimming. */
-  maxLength?: number;
-}
-
-/**
- * Parse one unsigned, non-exponent decimal without touching a JavaScript number.
- *
- * Stricter than `isDecimalString` in `@sdp/solana/amount` on purpose: this is
- * the seam between a typed money field and free text, so it requires digits on
- * BOTH sides of the point (`.5` and `5.` are rejected, not coerced), can refuse
- * untrimmed input, and can cap length. It also returns the canonical form,
- * which the shared helpers do not expose. Scale and ordering are NOT
- * reimplemented here — use `decimalScale` and `compareUnsignedDecimals`.
- */
-export function parseUnsignedDecimal(
-  value: string,
-  { trim = true, maxLength }: ParseUnsignedDecimalOptions = {}
-): ParsedUnsignedDecimal | undefined {
-  const input = trim ? value.trim() : value;
-  if (maxLength !== undefined && input.length > maxLength) return undefined;
-
-  const match = /^(\d+)(?:\.(\d+))?$/.exec(input);
-  if (!match) return undefined;
-
-  const whole = (match[1] ?? "0").replace(/^0+(?=\d)/, "") || "0";
-  const fraction = match[2] ?? "";
-  // Trailing zeros trimmed by index: a /0+$/ replace backtracks on a long run of zeros.
-  let fractionEnd = fraction.length;
-  while (fractionEnd > 0 && fraction[fractionEnd - 1] === "0") fractionEnd -= 1;
-  const canonicalFraction = fraction.slice(0, fractionEnd);
-  return {
-    canonical: canonicalFraction ? `${whole}.${canonicalFraction}` : whole,
-    whole,
-    fraction,
-  };
-}
+import {
+  compareDecimalAmounts,
+  formatDecimalAmount,
+  isDecimalString,
+  parseDecimalAmount,
+} from "@sdp/solana/amount";
 
 /**
  * `compareDecimalAmounts` with the fail-soft contract the money surfaces need.
@@ -83,6 +32,17 @@ export function compareUnsignedDecimals(left: string, right: string): -1 | 0 | 1
  */
 export function isPositiveDecimal(value: string): boolean {
   return compareUnsignedDecimals(value, "0") === 1;
+}
+
+/** Add provider decimal strings without routing money through a JavaScript float. */
+export function sumDecimalStrings(values: readonly string[]): string | undefined {
+  if (values.length === 0 || values.some((value) => !isDecimalString(value))) return undefined;
+  const scale = values.reduce((largest, value) => {
+    const fraction = value.split(".")[1]?.length ?? 0;
+    return Math.max(largest, fraction);
+  }, 0);
+  const total = values.reduce((sum, value) => sum + parseDecimalAmount(value, scale), 0n);
+  return formatDecimalAmount(total, scale);
 }
 
 /**

@@ -302,8 +302,9 @@ describe("createDvpTrade", () => {
       createdBy: TEST_USER.id,
       createdAt: new Date().toISOString(),
     });
-    await db.execute(`UPDATE custody_wallets SET custody_config_id = NULL,
-      custody_connection_id = 'cconn_dvp', provider = 'privy' WHERE id = 'cwlt_settlement'`);
+    await db.execute(
+      "UPDATE custody_wallets SET custody_connection_id = 'cconn_dvp', provider = 'privy' WHERE id = 'cwlt_settlement'"
+    );
     await activateTestCustodyConnection(db, {
       connectionId: "cconn_dvp",
       custodyWalletId: "cwlt_settlement",

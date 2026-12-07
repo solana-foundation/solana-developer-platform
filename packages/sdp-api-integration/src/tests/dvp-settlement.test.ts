@@ -26,8 +26,7 @@ import {
 } from "#/helpers/integration";
 import { env, testChainCluster } from "#env-impl";
 
-const { createOrgSignerForCustodyWallet, createSigningService, CustodyConfigStore, getDb } =
-  apiTestSupport;
+const { createOrgSignerForCustodyWallet, CustodyConfigStore, getDb } = apiTestSupport;
 
 /** Covers the custody wallet's funding transaction and account rent. */
 const WALLET_FUNDING_LAMPORTS = 2_000_000_000;
@@ -94,15 +93,13 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("DvP creation and 
     const state = await initIntegrationSuite();
     custodyWallet = state.custodyWallet;
     if (INTEGRATION_CUSTODY_PROVIDER === "local") {
-      const signing = createSigningService(env as ApiTestEnv);
-      const localConfig = await signing.getConfigurationByProvider(
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        "local"
-      );
-      if (!localConfig) throw new Error("Local DvP custody config was not initialized");
-      const configStore = new CustodyConfigStore(getDb(env), env as ApiTestEnv);
-      const partyWallet = (await configStore.getWallets(localConfig.id)).find(
+      const localScope = {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        provider: "local",
+      } as const;
+      const configStore = new CustodyConfigStore(getDb(env));
+      const partyWallet = (await configStore.getWallets(localScope)).find(
         (wallet) => wallet.id === state.custodyWallet.id
       );
       if (!partyWallet) throw new Error("Local DvP party wallet was not initialized");
@@ -110,7 +107,7 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("DvP creation and 
       await fundAddressToLamports(partyWallet.publicKey, WALLET_FUNDING_LAMPORTS);
 
       const authorityAddress = (await generateKeyPairSigner()).address;
-      const authority = await configStore.createWallet(localConfig.id, {
+      const authority = await configStore.createWallet(localScope, {
         walletId: authorityAddress,
         publicKey: authorityAddress,
         label: "DvP settlement authority",

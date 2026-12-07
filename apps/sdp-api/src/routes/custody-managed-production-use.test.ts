@@ -23,13 +23,12 @@ const API_KEY = {
   raw: "sk_test_managed_production_use",
   prefix: "sk_test_mpu",
 };
-const CONFIG_ID = "cust_managed_production_use_sandbox";
 const WALLET_RECORD_ID = "cwlt_managed_production_use_sandbox";
 const WALLET_ID = "privy_managed_production_use_sandbox";
 
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
-// Production is BYOK only (ADR 0006), and the schema keeps Managed configs in
+// Production is BYOK only (ADR 0006), and the schema keeps Managed wallets in
 // Sandbox projects. These cases keep a Sandbox project's Managed wallet usable.
 describe("Managed custody use in a Sandbox project", () => {
   beforeEach(async () => {
@@ -84,7 +83,6 @@ describe("Managed custody use in a Sandbox project", () => {
         wallets: [
           {
             id: WALLET_RECORD_ID,
-            custodyConfigId: CONFIG_ID,
             provider: "privy",
             isRuntimeExecutionAllowed: true,
             walletId: WALLET_ID,
@@ -141,7 +139,6 @@ async function seedFixture(): Promise<void> {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_IDS.sandbox,
     provider: "privy",
-    custodyConfigId: CONFIG_ID,
     id: WALLET_RECORD_ID,
     walletId: WALLET_ID,
     publicKey: TEST_SOLANA_ADDRESSES.wallet1,

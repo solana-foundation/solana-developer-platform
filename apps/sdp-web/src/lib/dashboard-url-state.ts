@@ -1,7 +1,17 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  createContext,
+  createElement,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 const DASHBOARD_URL_STATE_EVENT = "sdp-dashboard-url-state";
 
@@ -13,8 +23,33 @@ function getSearchSnapshot(): string {
   return window.location.search;
 }
 
-function getServerSearchSnapshot(): string {
-  return "";
+/**
+ * The search the page was requested with: what the server renders from and hydration starts
+ * from. Empty outside `DashboardUrlStateProvider`, so there the server renders every page's
+ * default tab.
+ */
+const DashboardRequestSearchContext = createContext("");
+
+/**
+ * Seeds the URL store with the request's search, so the server renders the `?tab=` (and every
+ * other param) the URL names and hydration starts from that same page. Without it the server
+ * renders the default tab, which hydration mounts, starting its reads, before the browser
+ * switches to the tab the URL names. Next answers `useSearchParams` with the request's params
+ * while it renders a dynamic route. Only the server render and hydration read this value, so
+ * the first one is kept; every later render reads the live URL. Mount once, above everything
+ * that reads the store.
+ *
+ * @param props - The provider's props.
+ * @param props.children - The tree that reads the URL store.
+ * @returns The tree, with the request's search behind the store's server snapshot.
+ */
+export function DashboardUrlStateProvider({ children }: { children: ReactNode }) {
+  const searchParams = useSearchParams();
+  const [requestSearch] = useState(() => {
+    const search = searchParams.toString();
+    return search === "" ? "" : `?${search}`;
+  });
+  return createElement(DashboardRequestSearchContext.Provider, { value: requestSearch }, children);
 }
 
 function subscribe(onStoreChange: () => void) {
@@ -123,7 +158,7 @@ export function refreshKeepingDashboardUrl(router: {
  * Reads the active dashboard tab straight from the current URL, bypassing the
  * reactive snapshot behind `useDashboardTab`. Use where the snapshot can lag
  * the real URL: App Router `<Link>` navigation fires no popstate/custom event,
- * and hydration renders always start from the null server snapshot.
+ * so a navigation's first render still reads the page it left.
  *
  * @returns The live `?tab=` value, or null when absent (or on the server).
  */
@@ -140,13 +175,15 @@ export function readDashboardTabFromUrl(): string | null {
  * re-renders the subscriber.
  *
  * @param name - The search param to read.
- * @returns The param's current value, or null when absent (always null on the server).
+ * @returns The param's current value, or null when absent. On the server and while hydrating,
+ *   the request's value (`DashboardUrlStateProvider`).
  */
 export function useDashboardSearchParam(name: string): string | null {
+  const requestSearch = useContext(DashboardRequestSearchContext);
   return useSyncExternalStore(
     subscribe,
     () => new URLSearchParams(getSearchSnapshot()).get(name),
-    () => null
+    () => new URLSearchParams(requestSearch).get(name)
   );
 }
 
@@ -193,7 +230,8 @@ export function selectActiveDashboardTab<T extends { id: string }>(
 }
 
 export function useDashboardUrlState() {
-  const search = useSyncExternalStore(subscribe, getSearchSnapshot, getServerSearchSnapshot);
+  const requestSearch = useContext(DashboardRequestSearchContext);
+  const search = useSyncExternalStore(subscribe, getSearchSnapshot, () => requestSearch);
 
   const searchParams = useMemo(() => new URLSearchParams(search), [search]);
 

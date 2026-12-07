@@ -93,8 +93,6 @@ export const fetchMaybeSubscriptionDelegationMock = vi.spyOn(
   "fetchMaybeSubscriptionDelegation"
 );
 
-export const TEST_CONFIG_ID = "cust_cfg_payments_test";
-
 export const TEST_CUSTODY_WALLET_ID = "cwlt_payments_test";
 
 export const TEST_WALLET_ID = "wal_payments_test";
@@ -216,7 +214,6 @@ async function seedAuthAndWallet(): Promise<void> {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
     provider: "local",
-    custodyConfigId: TEST_CONFIG_ID,
     id: TEST_CUSTODY_WALLET_ID,
     walletId: TEST_WALLET_ID,
     publicKey: TEST_SOLANA_ADDRESSES.wallet1,

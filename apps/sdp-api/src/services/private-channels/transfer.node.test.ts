@@ -162,7 +162,6 @@ beforeEach(async () => {
   recipient = (await generateKeyPairSigner()).address;
   wallet = {
     id: "cwlt_transfer_test",
-    custodyConfigId: "cust_transfer_test",
     walletId: "wallet_transfer_test",
     publicKey: senderSigner.address,
     label: "Sender",

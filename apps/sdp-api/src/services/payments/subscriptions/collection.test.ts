@@ -139,7 +139,6 @@ const pullerWallet: CustodyWallet = {
   purpose: null,
   status: "active",
   createdAt: iso(ANCHOR),
-  custodyConfigId: "ccfg_test",
 };
 
 function subscription(overrides: Partial<PaymentSubscriptionRow> = {}): PaymentSubscriptionRow {
