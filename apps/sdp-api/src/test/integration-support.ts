@@ -59,7 +59,6 @@ import {
   TEST_PROJECT_CACHED_KEY,
 } from "@/test/fixtures/tokens";
 import { ensureTestClerkIssuer, signTestClerkJwt } from "@/test/helpers/clerk";
-import { unauditedConfigRecorder } from "@/test/helpers/custody-config-recorder";
 import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
@@ -104,7 +103,6 @@ export const apiTestSupport = {
   TEST_PROJECT_API_KEY,
   TEST_PROJECT_CACHED_KEY,
   TEST_USER,
-  unauditedConfigRecorder,
   /** Run real async execution and ledger settlement in the worker's identity and cluster scope. */
   runEarnWorkers: (env: Env, environment: SdpEnvironment) =>
     runWithSystemDatabaseIdentity("integration:earn-workers", () =>

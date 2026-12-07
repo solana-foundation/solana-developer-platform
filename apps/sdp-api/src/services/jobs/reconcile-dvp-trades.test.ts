@@ -182,7 +182,6 @@ describe("reconcileDvpTrades", () => {
     const db = getDb(env);
     await db.prepare("DELETE FROM dvp_trades").run();
     await db.prepare("DELETE FROM custody_wallets").run();
-    await db.prepare("DELETE FROM custody_configs").run();
     await db.prepare("DELETE FROM projects").run();
     await db
       .prepare(

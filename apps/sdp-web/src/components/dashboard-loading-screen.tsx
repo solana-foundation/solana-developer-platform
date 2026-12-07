@@ -24,7 +24,11 @@ export function DashboardLoadingScreen({
   "children" | "contentWidthClass" | "hideTitle"
 >) {
   const t = useTranslations();
-  const path = pathname.split(/[?#]/)[0];
+  const url = new URL(pathname, "https://dashboard.local");
+  const path = url.pathname;
+  // A query names a page other than this URL (`/workspace-loading` paints its return path), so
+  // the skeleton draws that query's tab rather than reading this URL's.
+  const tab = url.search === "" ? undefined : url.searchParams.get("tab");
   const route = resolveDashboardLoadingRoute(path) ?? "home";
   const PageLoading = resolvePageLoadingComponent(route);
   const config = getDashboardPageConfig(
@@ -41,7 +45,7 @@ export function DashboardLoadingScreen({
       contentWidthClass={config.contentWidthClass ?? "max-w-5xl"}
       hideTitle={config.hideTitle}
     >
-      <PageLoading assetProfilesEnabled={flags?.assetProfiles} flags={flags} />
+      <PageLoading assetProfilesEnabled={flags?.assetProfiles} flags={flags} tab={tab} />
     </FullscreenLoadingIndicator>
   );
 }

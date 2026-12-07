@@ -120,8 +120,8 @@ export function parseRequestedWalletScope(input: {
 }
 
 /**
- * Check that every id names a custody wallet of this project (config- or
- * connection-owned), by its immutable row id (APE-390), and return the scope
+ * Check that every id names a custody wallet of this project (Managed or
+ * BYOK), by its immutable row id (APE-390), and return the scope
  * to store. Status is not checked here: the signing waist refuses an inactive
  * wallet, and an edit must be able to keep listing one.
  */
@@ -139,18 +139,10 @@ export async function resolveSigningWalletsInProject(
   const rows = await db.queryMany<{ id: string }>(
     `SELECT w.id
        FROM custody_wallets w
-       LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-       LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
       WHERE w.id = ANY(?::text[])
-        AND ((cfg.organization_id = ? AND cfg.project_id = ?)
-          OR (conn.organization_id = ? AND conn.project_id = ?))`,
-    [
-      [...requested.walletIds],
-      scope.organizationId,
-      scope.projectId,
-      scope.organizationId,
-      scope.projectId,
-    ]
+        AND w.organization_id = ?
+        AND w.project_id = ?`,
+    [[...requested.walletIds], scope.organizationId, scope.projectId]
   );
   const found = new Set(rows.map((row) => row.id));
   const unknown = requested.walletIds.filter((id) => !found.has(id));

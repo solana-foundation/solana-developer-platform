@@ -11,23 +11,23 @@ import {
 
 interface WalletsPlaygroundProps {
   apiBaseUrl?: string | null;
-  connectedProviders: KnownCustodyProvider[];
-  configsError: string | null;
+  managedProviders: KnownCustodyProvider[];
+  providersError: string | null;
   wallets: WalletsPlaygroundWalletView[];
   walletsError: string | null;
 }
 
 export function WalletsPlayground({
   apiBaseUrl,
-  connectedProviders,
-  configsError,
+  managedProviders,
+  providersError,
   wallets,
   walletsError,
 }: WalletsPlaygroundProps) {
   const t = useTranslations();
   const endpoints = useMemo(
-    () => buildWalletsPlaygroundEndpointConfigs({ connectedProviders, wallets, t }),
-    [connectedProviders, t, wallets]
+    () => buildWalletsPlaygroundEndpointConfigs({ managedProviders, wallets, t }),
+    [managedProviders, t, wallets]
   );
 
   return (
@@ -38,7 +38,7 @@ export function WalletsPlayground({
         defaultEndpointId="list-wallets"
         apiBaseUrl={apiBaseUrl}
         leftMessages={[
-          ...(configsError ? [{ text: configsError, tone: "critical" as const }] : []),
+          ...(providersError ? [{ text: providersError, tone: "critical" as const }] : []),
           ...(walletsError ? [{ text: walletsError, tone: "critical" as const }] : []),
         ]}
       />

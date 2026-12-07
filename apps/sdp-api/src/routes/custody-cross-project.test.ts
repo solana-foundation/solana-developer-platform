@@ -30,7 +30,7 @@ const API_KEY = {
 
 const OWNER_WALLETS = [
   {
-    owner: "config",
+    owner: "Managed",
     walletId: "privy_wallet_owner",
     custodyWalletId: "cwlt_cross_project_owner",
   },
@@ -182,7 +182,6 @@ async function readCustodyState() {
   const db = getDb(env);
   return {
     wallets: await db.queryMany("SELECT * FROM custody_wallets ORDER BY id"),
-    configs: await db.queryMany("SELECT * FROM custody_configs ORDER BY id"),
     connections: await db.queryMany("SELECT * FROM custody_connections ORDER BY id"),
   };
 }

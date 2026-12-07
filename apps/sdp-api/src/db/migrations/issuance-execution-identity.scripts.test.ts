@@ -41,17 +41,9 @@ it("catches up only unambiguous pending Issuance drafts and audits live identity
 
   try {
     await client.query("BEGIN");
-    await client.query(`CREATE TEMP TABLE custody_configs (
-      id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, project_id TEXT,
-      status TEXT NOT NULL DEFAULT 'active',
-      updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
-    )`);
-    await client.query(`CREATE TEMP TABLE custody_connections (
-      id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, project_id TEXT NOT NULL
-    )`);
     await client.query(`CREATE TEMP TABLE custody_wallets (
-      id TEXT PRIMARY KEY, custody_config_id TEXT, custody_connection_id TEXT,
-      wallet_id TEXT NOT NULL, public_key TEXT NOT NULL,
+      id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, project_id TEXT NOT NULL,
+      custody_connection_id TEXT, wallet_id TEXT NOT NULL, public_key TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'active'
     )`);
     await client.query(`CREATE TEMP TABLE issued_tokens (
@@ -66,19 +58,13 @@ it("catches up only unambiguous pending Issuance drafts and audits live identity
       created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
     )`);
 
-    await client.query(`INSERT INTO custody_configs (id, organization_id, project_id) VALUES
-      ('cfg_project', 'org_a', 'prj_a'),
-      ('cfg_foreign', 'org_a', 'prj_b')`);
-    await client.query(`INSERT INTO custody_connections (id, organization_id, project_id) VALUES
-      ('conn_project', 'org_a', 'prj_a'),
-      ('conn_duplicate', 'org_a', 'prj_a')`);
     await client.query(`INSERT INTO custody_wallets
-      (id, custody_config_id, custody_connection_id, wallet_id, public_key) VALUES
-      ('cw_project', 'cfg_project', NULL, 'provider_project', 'address_project'),
-      ('cw_connection', NULL, 'conn_project', 'provider_connection', 'address_connection'),
-      ('cw_duplicate_a', 'cfg_project', NULL, 'provider_duplicate', 'address_duplicate_a'),
-      ('cw_duplicate_b', NULL, 'conn_duplicate', 'provider_duplicate', 'address_duplicate_b'),
-      ('cw_foreign', 'cfg_foreign', NULL, 'provider_foreign', 'address_foreign')`);
+      (id, organization_id, project_id, custody_connection_id, wallet_id, public_key) VALUES
+      ('cw_project', 'org_a', 'prj_a', NULL, 'provider_project', 'address_project'),
+      ('cw_connection', 'org_a', 'prj_a', 'conn_project', 'provider_connection', 'address_connection'),
+      ('cw_duplicate_a', 'org_a', 'prj_a', NULL, 'provider_duplicate', 'address_duplicate_a'),
+      ('cw_duplicate_b', 'org_a', 'prj_a', 'conn_duplicate', 'provider_duplicate', 'address_duplicate_b'),
+      ('cw_foreign', 'org_a', 'prj_b', NULL, 'provider_foreign', 'address_foreign')`);
     await client.query(`INSERT INTO issued_tokens
       (id, organization_id, project_id, signing_custody_wallet_id,
        signing_wallet_id, mint_address, status) VALUES
@@ -157,23 +143,13 @@ it("catches up only unambiguous pending Issuance drafts and audits live identity
         signing_wallet_id: "provider_missing",
       },
     ]);
-    expect((await client.query(auditSection(auditSql, "2.", "2a."))).rows).toEqual([
+    expect((await client.query(auditSection(auditSql, "2.", "3."))).rows).toEqual([
       {
         id: "tok_mismatched",
         organization_id: "org_a",
         project_id: "prj_a",
         signing_custody_wallet_id: "cw_foreign",
         signing_wallet_id: "provider_project",
-      },
-    ]);
-    expect((await client.query(auditSection(auditSql, "2a.", "3."))).rows).toEqual([
-      {
-        id: "tok_connection",
-        legacy_custody_wallet_id: null,
-        organization_id: "org_a",
-        project_id: "prj_a",
-        signing_custody_wallet_id: "cw_connection",
-        signing_wallet_id: "provider_connection",
       },
     ]);
     expect((await client.query(auditSection(auditSql, "3.", "4."))).rows).toEqual([

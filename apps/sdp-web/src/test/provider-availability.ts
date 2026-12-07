@@ -6,7 +6,7 @@ import {
   isCustodyModeAllowedInEnvironment,
 } from "@sdp/types/custody";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
-import type { Integration, Integrations } from "@sdp/types/integrations";
+import type { CustodySetup, Integration, Integrations } from "@sdp/types/integrations";
 import type { Project } from "@sdp/types/projects";
 import {
   COMPLIANCE_PROVIDERS,
@@ -25,14 +25,15 @@ import type { ManagedRpcProvider } from "@sdp/types/rpc";
  * family and tuple order, with the listed ones available and the rest
  * unavailable as not entitled, or for Earn, which has no organization gate, as
  * not configured. A custody mode the Project's environment does not allow is
- * unavailable as not allowed; a custody provider is connected in the mode
- * `connected` names for it, and not connected otherwise. The managed RPC pool
+ * unavailable as not allowed. A custody provider with an active Connection is
+ * connected in BYOK while the Project may use BYOK; otherwise one the Project may
+ * use as Managed custody is provided, and the rest are not connected. The managed RPC pool
  * follows, in the order given.
  *
  * @param input - The Project and the providers it can use.
  * @param input.project - The Project the integrations belong to.
  * @param input.custody - The custody providers with modes, each with its modes.
- * @param input.connected - The custody providers with an active setup, and its mode.
+ * @param input.connected - The custody providers with an active Connection.
  * @param input.compliance - The available compliance providers.
  * @param input.ramps - The available ramp providers.
  * @param input.earn - The available earn providers.
@@ -42,7 +43,7 @@ import type { ManagedRpcProvider } from "@sdp/types/rpc";
 export function projectProviderAvailability(input: {
   project: Project;
   custody: readonly { provider: CustodyProvider; modes: CustodyMode[] }[];
-  connected: readonly { provider: CustodyProvider; mode: CustodyMode }[];
+  connected: readonly CustodyProvider[];
   compliance: readonly ComplianceProviderId[];
   ramps: readonly RampProviderId[];
   earn: readonly EarnProviderId[];
@@ -53,7 +54,6 @@ export function projectProviderAvailability(input: {
       const modes = input.custody.flatMap((entry) =>
         entry.provider === provider ? entry.modes : []
       );
-      const connected = input.connected.find((entry) => entry.provider === provider);
       return {
         family: "custody",
         provider,
@@ -64,10 +64,7 @@ export function projectProviderAvailability(input: {
             ? "provider_not_entitled"
             : "custody_mode_not_allowed",
         })),
-        setup:
-          connected === undefined
-            ? { status: "not_connected" }
-            : { status: "connected", mode: connected.mode },
+        setup: custodySetup(custodySetupStatus(input.connected.includes(provider), modes)),
       };
     }),
     ...COMPLIANCE_PROVIDERS.map(
@@ -91,4 +88,27 @@ export function projectProviderAvailability(input: {
     ...input.rpc.map((provider): Integration => ({ family: "rpc", provider, available: true })),
   ];
   return { environment: input.project.environment, providers };
+}
+
+function custodySetupStatus(
+  connected: boolean,
+  modes: readonly CustodyMode[]
+): CustodySetup["status"] {
+  if (connected && modes.includes("byok")) return "connected";
+  if (modes.includes("managed")) return "provided";
+  return "not_connected";
+}
+
+function custodySetup(status: CustodySetup["status"]): CustodySetup {
+  switch (status) {
+    case "connected":
+      return { status, mode: "byok" };
+    case "provided":
+    case "not_connected":
+      return { status };
+    default: {
+      const unhandled: never = status;
+      throw new Error(`Unhandled custody setup status: ${String(unhandled)}`);
+    }
+  }
 }

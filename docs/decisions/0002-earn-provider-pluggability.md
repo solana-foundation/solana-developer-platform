@@ -1352,7 +1352,7 @@ This supersedes "Org-level entitlement" in the enable/disable section and the
 only. `cluster` is no longer a public filter: the strict query schema refuses
 it from an API key with 400, and the public OpenAPI document omits it.
 
-- A dashboard session may still pass `cluster`. The SDP Treasury page is its
+- A dashboard session may still pass `cluster`. Earn's Strategies tab is its
   one caller: a sandbox project shows the mirrored mainnet shelf beside its own
   devnet shelf as a preview, and those rows stay `fundable: false`.
 - Every other surface, the API and the Embedded Yield guide included, lists the

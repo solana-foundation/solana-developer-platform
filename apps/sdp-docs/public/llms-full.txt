@@ -473,7 +473,7 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
 
 **Accepted.** The key is optional, and honored when sent.
 
-- Wallets: `POST /v1/wallets`, `POST /v1/wallets/managed-signing/initialize-with-wallet`, `POST /v1/wallets/signer-check`, `PATCH /v1/wallets/{walletId}`, `DELETE /v1/wallets`
+- Wallets: `POST /v1/wallets`, `POST /v1/wallets/signer-check`, `PATCH /v1/wallets/{walletId}`, `DELETE /v1/wallets`
 - Counterparties: `POST`, `PATCH` and `DELETE` on `/v1/counterparties` and on counterparty accounts
 - Payment requests: `POST /v1/payments/requests` and `POST /v1/payments/requests/{paymentRequestId}/cancel`
 
@@ -2380,7 +2380,7 @@ Source: https://platform.solana.com/docs/reference/api
 
 - [Wallets](/docs/reference/api/wallets.md)
 
-  Wallet signing provider configuration and wallet management.
+  Custody wallet creation, reads, updates and signer checks.
 
 - [Integrations](/docs/reference/api/integrations.md)
 
@@ -2606,14 +2606,13 @@ r = requests.get("https://sdp-api.solana.com/health/ready")
 ### Wallets
 Source: https://platform.solana.com/docs/reference/api/wallets
 
-> Wallet signing provider configuration and wallet management.
+> Custody wallet creation, reads, updates and signer checks.
 
 | Method | Endpoint | Summary |
 | --- | --- | --- |
 | `POST` | `/v1/wallets` | [Create wallet](/docs/reference/api/wallets/create-wallet.md) |
 | `DELETE` | `/v1/wallets` | [Delete wallet](/docs/reference/api/wallets/delete-wallet.md) |
 | `GET` | `/v1/wallets` | [List wallets](/docs/reference/api/wallets/list-wallets.md) |
-| `GET` | `/v1/wallets/managed-signing/configurations` | [List managed signing configurations](/docs/reference/api/wallets/list-wallet-configs.md) |
 | `GET` | `/v1/wallets/balances/aggregate` | [Aggregate wallet balances](/docs/reference/api/wallets/aggregate-wallet-balances.md) |
 | `GET` | `/v1/wallets/public-key` | [Get wallet public key](/docs/reference/api/wallets/get-wallet-public-key.md) |
 | `POST` | `/v1/wallets/signer-check` | [Check signer via simulated memo transaction](/docs/reference/api/wallets/check-wallet-signer.md) |
@@ -2625,11 +2624,11 @@ Source: https://platform.solana.com/docs/reference/api/wallets
 ### Create wallet
 Source: https://platform.solana.com/docs/reference/api/wallets/create-wallet
 
-> Provisions a new wallet under exactly one provider account: the project's Managed config for provider, or the Custody Connection named by connectionId.
+> Provisions a new wallet under exactly one provider account: SDP's Managed account for provider, or the Custody Connection named by connectionId.
 
 `POST /v1/wallets`
 
-A body naming both, or neither, is rejected with `400`. The project's first create for a Managed provider also sets up that provider's Managed config, under the same checks setup runs.
+A body naming both, or neither, is rejected with `400`. A Managed wallet's response carries no `custodyConnectionId`; a BYOK wallet's carries its Connection.
 
 With an `Idempotency-Key`, SDP never records a second wallet for one key: a retry returns the wallet an earlier attempt recorded, even after the 24-hour key window. A provider that accepts a request id also receives one derived from the key.
 
@@ -2649,15 +2648,15 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 `application/json` · required
 
-Create wallet request body. Names exactly one owner: provider (Managed config) or connectionId (Custody Connection); a body naming both, or neither, is rejected with 400.
+Create wallet request body. Names exactly one owner: provider (Managed) or connectionId (Custody Connection); a body naming both, or neither, is rejected with 400.
 
 Any of:
 
-- **Create a wallet under the project's Managed config for provider.** · must not include `connectionId`
+- **Create a Managed wallet with provider.** · must not include `connectionId`
 
   - **`provider`** · `string` · required · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
-    Provider whose Managed config owns the new wallet. A project holds one active config per provider.
+    Managed provider that holds the new wallet in SDP's account.
 
   - **`label`** · `string` · max length 100 · example `Mint authority wallet`
 
@@ -2697,13 +2696,9 @@ Any of:
 
         Wallet record ID.
 
-      - **`custodyConfigId`** · `string` · example `cfg_example`
-
-        Owning custody configuration ID.
-
       - **`custodyConnectionId`** · `string` · example `cconn_example`
 
-        Owning Custody Connection ID.
+        Owning Custody Connection ID. Present for BYOK wallets; absent for Managed wallets.
 
       - **`provider`** · `string` · example `privy`
 
@@ -2769,12 +2764,6 @@ Any of:
 
           Resolved USD value of this balance when pricing is available.
 
-      One of:
-
-      - **Owned by a Managed config.** · must include `custodyConfigId` · must not include `custodyConnectionId`
-
-      - **Owned by a Custody Connection.** · must include `custodyConnectionId` · must not include `custodyConfigId`
-
   - **`meta`** · `object` · required
 
     Response metadata.
@@ -2817,7 +2806,7 @@ Any of:
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `wallets.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason. Forbidden: the caller lacks the route's action or the API key is wallet-scoped, or the provider account was refused. A refusal's details.reason names the failed check: custody_mode_not_allowed when provider names a Managed config in a Production project (Production is BYOK only: create the wallet in a Custody Connection with connectionId), custody_provider_not_in_release_channel, or provider_not_entitled.
+- **`403`** Forbidden. Requires the `wallets.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason. Forbidden: the caller lacks the route's action or the API key is wallet-scoped, or the provider account was refused. A refusal's details.reason names the failed check: custody_mode_not_allowed when provider names a Managed provider in a Production project (Production is BYOK only: create the wallet in a Custody Connection with connectionId), custody_provider_not_in_release_channel, or provider_not_entitled.
 
   Same fields as `400`.
 
@@ -2895,7 +2884,6 @@ r = requests.post("https://sdp-api.solana.com/v1/wallets",
   "data": {
     "wallet": {
       "id": "cwlt_example",
-      "custodyConfigId": "cfg_example",
       "provider": "privy",
       "isRuntimeExecutionAllowed": true,
       "walletId": "privy_wallet_123",
@@ -3122,7 +3110,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List wallets
 Source: https://platform.solana.com/docs/reference/api/wallets/list-wallets
 
-> Lists active wallets under active Config and Connection owners, oldest first.
+> Lists active Managed wallets and active wallets under active Custody Connections, oldest first.
 
 `GET /v1/wallets`
 
@@ -3156,13 +3144,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         Wallet record ID.
 
-      - **`custodyConfigId`** · `string` · example `cfg_example`
-
-        Owning custody configuration ID.
-
       - **`custodyConnectionId`** · `string` · example `cconn_example`
 
-        Owning Custody Connection ID.
+        Owning Custody Connection ID. Present for BYOK wallets; absent for Managed wallets.
 
       - **`provider`** · `string` · example `privy`
 
@@ -3227,12 +3211,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
         - **`usdValue`** · `number` · example `125.5`
 
           Resolved USD value of this balance when pricing is available.
-
-      One of:
-
-      - **Owned by a Managed config.** · must include `custodyConfigId` · must not include `custodyConnectionId`
-
-      - **Owned by a Custody Connection.** · must include `custodyConnectionId` · must not include `custodyConfigId`
 
   - **`meta`** · `object` · required
 
@@ -3319,169 +3297,12 @@ r = requests.get("https://sdp-api.solana.com/v1/wallets",
     "wallets": [
       {
         "id": "cwlt_example",
-        "custodyConfigId": "cfg_example",
         "provider": "privy",
         "isRuntimeExecutionAllowed": true,
         "walletId": "privy_wallet_123",
         "publicKey": "So11111111111111111111111111111111111111112",
         "label": "Treasury wallet",
         "purpose": "transfer",
-        "status": "active",
-        "createdAt": "2025-01-01T00:00:00.000Z"
-      }
-    ]
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: wallets.read",
-    "details": {
-      "action": "wallets.read"
-    }
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
-
-### List managed signing configurations
-Source: https://platform.solana.com/docs/reference/api/wallets/list-wallet-configs
-
-> Returns the active Config-owned wallet signing configurations for the requested scope, one per provider.
-
-`GET /v1/wallets/managed-signing/configurations`
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.read` action.
-
-## Responses
-
-- **`200`** Wallet signing configurations
-
-  - **`data`** · `object` · required
-
-    Wallet signing configurations response payload.
-
-    - **`configs`** · `object[]` · required
-
-      Active wallet signing configurations for the requested scope.
-
-      - **`id`** · `string` · required · example `cfg_example`
-
-        Wallet signing config ID.
-
-      - **`organizationId`** · `string` · required · example `org_example`
-
-        Organization ID that owns this wallet signing config.
-
-      - **`projectId`** · `string | null` · required · min length 1 · example `prj_example`
-
-        Optional project scope for this config.
-
-      - **`provider`** · `string` · required · example `privy`
-
-        Wallet signing provider.
-
-      - **`status`** · `string` · required · one of `active`, `inactive` · example `active`
-
-        Config status.
-
-      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`401`** Unauthorized
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`403`** Forbidden. Requires the `wallets.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `401`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `401`.
-
-## Example request
-
-```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/wallets/managed-signing/configurations' \
-  -H "Authorization: Bearer $SDP_API_KEY"
-```
-
-```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/wallets/managed-signing/configurations", {
-  method: "GET",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`
-  }
-});
-```
-
-```python tab="Python"
-import os, requests
-
-r = requests.get("https://sdp-api.solana.com/v1/wallets/managed-signing/configurations",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "configs": [
-      {
-        "id": "cfg_example",
-        "organizationId": "org_example",
-        "projectId": "prj_example",
-        "provider": "privy",
         "status": "active",
         "createdAt": "2025-01-01T00:00:00.000Z"
       }
@@ -4080,13 +3901,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         Wallet record ID.
 
-      - **`custodyConfigId`** · `string` · example `cfg_example`
-
-        Owning custody configuration ID.
-
       - **`custodyConnectionId`** · `string` · example `cconn_example`
 
-        Owning Custody Connection ID.
+        Owning Custody Connection ID. Present for BYOK wallets; absent for Managed wallets.
 
       - **`provider`** · `string` · required · example `privy`
 
@@ -4155,12 +3972,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
         - **`decimals`** · `number` · required · always `9` · example `9`
 
           Token decimals for SOL.
-
-      One of:
-
-      - **Owned by a Managed config.** · must include `custodyConfigId` · must not include `custodyConnectionId`
-
-      - **Owned by a Custody Connection.** · must include `custodyConnectionId` · must not include `custodyConfigId`
 
   - **`meta`** · `object` · required
 
@@ -4250,7 +4061,6 @@ r = requests.get("https://sdp-api.solana.com/v1/wallets/privy_wallet_123",
   "data": {
     "wallet": {
       "id": "cwlt_example",
-      "custodyConfigId": "cfg_example",
       "provider": "privy",
       "isRuntimeExecutionAllowed": true,
       "walletId": "privy_wallet_123",
@@ -4334,13 +4144,9 @@ Update wallet request body.
 
         Wallet record ID.
 
-      - **`custodyConfigId`** · `string` · example `cfg_example`
-
-        Owning custody configuration ID.
-
       - **`custodyConnectionId`** · `string` · example `cconn_example`
 
-        Owning Custody Connection ID.
+        Owning Custody Connection ID. Present for BYOK wallets; absent for Managed wallets.
 
       - **`provider`** · `string` · example `privy`
 
@@ -4405,12 +4211,6 @@ Update wallet request body.
         - **`usdValue`** · `number` · example `125.5`
 
           Resolved USD value of this balance when pricing is available.
-
-      One of:
-
-      - **Owned by a Managed config.** · must include `custodyConfigId` · must not include `custodyConnectionId`
-
-      - **Owned by a Custody Connection.** · must include `custodyConnectionId` · must not include `custodyConfigId`
 
   - **`meta`** · `object` · required
 
@@ -4522,7 +4322,6 @@ r = requests.patch("https://sdp-api.solana.com/v1/wallets/privy_wallet_123",
   "data": {
     "wallet": {
       "id": "cwlt_example",
-      "custodyConfigId": "cfg_example",
       "provider": "privy",
       "isRuntimeExecutionAllowed": true,
       "walletId": "privy_wallet_123",
@@ -4575,7 +4374,7 @@ Source: https://platform.solana.com/docs/reference/api/integrations
 ### List integrations
 Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists the providers this deployment publishes for your environment, whether you can use each one, and for custody providers whether you have set one up.
+> Lists the providers this deployment publishes for your environment, whether you can use each one, and how each custody provider reaches you.
 
 `GET /v1/integrations`
 
@@ -4589,7 +4388,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
   - **`data`** · `object` · required
 
-    Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
+    Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` how the provider reaches you: `connected` while you hold an active BYOK Connection, otherwise `provided` when SDP supplies it as Managed custody with nothing to set up, else `not_connected`. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
 
     - **`environment`** · `string` · required · one of `sandbox`, `production`
 
@@ -4619,7 +4418,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
             - **`status`** · `string` · required · always `connected`
 
-            - **`mode`** · `string` · required · one of `managed`, `byok`
+            - **`mode`** · `string` · required · always `byok`
+
+          - **status: "provided"**
+
+            - **`status`** · `string` · required · always `provided`
 
           - **status: "not_connected"**
 
@@ -42065,11 +41868,9 @@ A connection signs only with its current credentials. If you rotate or remove th
 
 #### 1. Set up the provider
 
-SDP's account of a provider (Managed custody) has no setup step. Create its wallets with `POST /v1/wallets` and `provider` set to that provider, using an API key that holds `wallets.manage`. The project's first such wallet sets up SDP's account of that provider for the project.
+SDP's account of a provider (Managed custody) has no setup step: SDP provides it to a Sandbox project when the deployment offers that provider and your organization is entitled to it; Production projects use connections only. Create its wallets with `POST /v1/wallets` and `provider` set to that provider, using an API key that holds `wallets.manage`. A Managed wallet's response carries no `custodyConnectionId`; a wallet in one of your connections carries the connection's id there.
 
-A self-hosted deployment's local signer is the exception: setting it up generates and stores the project's key, which takes `wallets.configure`, and no API key can hold a `configure` action. An organization admin sets it up once per project, signed in to the dashboard (see the **Dashboard** tab).
-
-The dashboard calls `POST /v1/wallets/managed-signing/initialize-with-wallet` with that session. The same call with an API key returns `403 INSUFFICIENT_PERMISSIONS` with `details.action` set to `wallets.configure`. It accepts only `local`, and refuses any other provider with `400`.
+A self-hosted deployment's local signer works the same way, with one wallet per project: the project's first `POST /v1/wallets` with `provider` set to `local` creates a wallet at the address of the deployment's `CUSTODY_PRIVATE_KEY`, which signs for it. A second one in the same project returns `409`. Outside a self-hosted deployment, `local` is refused.
 
 Production projects take only your own provider account. A request for SDP's account of a provider (Managed custody) in a Production project returns `403` with `details.reason` set to `custody_mode_not_allowed`. Connect your own account to the project in the dashboard instead. Then create wallets in that connection with `connectionId`, using an API key that holds `wallets.manage`:
 
@@ -45550,7 +45351,7 @@ Open the [configurator](/docs/self-hosting/configurator), keep its defaults, and
 - `SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL`: your devnet RPC endpoint.
 - The Clerk publishable key, secret key, issuer, and webhook secret.
 
-The signing step keeps the local signer and generates its `CUSTODY_PRIVATE_KEY` in your browser. SDP offers the local signer only while that key is set. Save the file as `~/sdp/.env`, then restart the stack:
+The signing step keeps the local signer and generates its `CUSTODY_PRIVATE_KEY` in your browser. Every project's local wallet signs with that key, and SDP offers the local signer only while it is set. Save the file as `~/sdp/.env`, then restart the stack:
 
 ```bash title="Terminal"
 cd ~/sdp
@@ -45583,7 +45384,7 @@ docker compose logs -f sdp-api
 
 In the dashboard, open **Wallets**, choose the local provider, and create a wallet named `Devnet local wallet`.
 
-This step needs the dashboard. Setting up a custody provider takes `wallets.configure`, which no API key can hold, so an organization admin does it signed in. After that, a key with `wallets.manage` can create more wallets with `POST /v1/wallets`.
+The wallet's address is the address of your `CUSTODY_PRIVATE_KEY`, and it signs with that key. A project holds one local wallet: creating a second returns `409`. A key with `wallets.manage` can create it with `POST /v1/wallets` instead.
 
 </Step>
 
@@ -45678,7 +45479,7 @@ The configurator also requires these. The stack starts without them, but most le
 | `FRONTEND_URL` | The dashboard URL the browser loads. With `ENVIRONMENT=production`, the compose default, the API accepts only Clerk sessions issued to this origin, and won't start if it isn't an `http(s)` URL. |
 | `SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL` | The devnet endpoint Sandbox projects read and send through. Without it, they get `503 RPC_UNAVAILABLE`. |
 | `SIGNING_PROVIDER` | The configurator writes `local` unless you pick another provider. The API reads it only at startup, where `local` (also its value when unset) requires `SDP_DEPLOYMENT_MODE=self_hosted`. |
-| `CUSTODY_PRIVATE_KEY` | With local signing selected: SDP offers the local signer only while this is set. |
+| `CUSTODY_PRIVATE_KEY` | With local signing selected: the key every project's local wallet signs with. SDP offers the local signer only while this is set. Every project on the deployment shares it, so keep it secret and use it for testing only. |
 | `CREDENTIAL_FINGERPRINT_PEPPER` | Without it, saving or rotating provider credentials in the dashboard fails. Keep it stable. |
 
 `SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL` is optional: without it, SDP refuses Production projects' chain reads and sends.
@@ -45698,7 +45499,7 @@ The cache choice (`CACHE_MODE`) isn't written to the file either. For an externa
 
 ## Signing providers
 
-The configurator offers `local`, `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, and `utila`. Its list of providers to enable (`SIGNING_PROVIDERS`) only decides which credential fields it shows, and isn't written to the file. Each provider other than `local` needs its own credentials, such as an API key and secret for Fireblocks. Each project picks its signer when you set up custody in the dashboard.
+The configurator offers `local`, `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, and `utila`. Its list of providers to enable (`SIGNING_PROVIDERS`) only decides which credential fields it shows, and isn't written to the file. Each provider other than `local` needs its own credentials, such as an API key and secret for Fireblocks. Each project picks a provider when it creates a wallet; no per-project setup comes first.
 
 Every configured provider, `local` included, is open to every organization. An organization override of `false` in its Clerk private metadata turns one off for that organization.
 

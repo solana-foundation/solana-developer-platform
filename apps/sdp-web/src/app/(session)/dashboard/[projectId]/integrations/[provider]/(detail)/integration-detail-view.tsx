@@ -115,9 +115,10 @@ function setUpBy(entry: CustodyProviderCatalogEntry, t: Translate) {
 }
 
 /**
- * The band's one action, if the provider's state offers one. A provider with a
- * connections section, readable or restricted, needs none: the section is where
- * it is managed.
+ * The band's one action, if the provider's state offers one. A connected or unconfigured
+ * provider with a connections section, readable or restricted, needs none: the section is
+ * where it is managed. Create wallet on a provided provider stays, since the section holds
+ * only BYOK connections.
  */
 async function resolveBandAction(
   integration: CustodyIntegration,
@@ -126,12 +127,9 @@ async function resolveBandAction(
   canManageCustody: boolean,
   t: Translate
 ) {
-  if (hasConnections) {
-    return null;
-  }
   switch (state.status) {
     case "connected":
-      return (
+      return hasConnections ? null : (
         <Button asChild size="sm" variant="outline">
           <Link href={await requestProjectHref("/dashboard/wallets")}>
             {t("Shared.integrations.ctaManage")}
@@ -139,7 +137,7 @@ async function resolveBandAction(
         </Button>
       );
     case "not_configured":
-      return canManageCustody ? (
+      return canManageCustody && !hasConnections ? (
         <Button asChild size="sm">
           <Link
             href={
@@ -151,7 +149,17 @@ async function resolveBandAction(
         </Button>
       ) : null;
     case "provided":
-      return null;
+      return canManageCustody ? (
+        <Button asChild size="sm">
+          <Link
+            href={
+              await requestProjectHref(`/dashboard/wallets/setup?provider=${integration.provider}`)
+            }
+          >
+            {t("DashboardCustody.createWallet")}
+          </Link>
+        </Button>
+      ) : null;
     default: {
       const exhaustive: never = state;
       throw new Error(`Unknown integration state: ${String(exhaustive)}`);
