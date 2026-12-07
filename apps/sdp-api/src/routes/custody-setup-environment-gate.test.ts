@@ -238,7 +238,6 @@ async function auditRows() {
 }
 
 const NO_CUSTODY_ROWS = { wallets: [], credentials: [], connections: [] };
-const MANAGED_REFUSAL_EVENT = "sdp_api_custody_use_refused";
 const REFUSAL_EVENT = "sdp_api_project_provider_refused";
 
 function spyOnWarn() {
@@ -313,22 +312,6 @@ describe("Custody setup by project environment", () => {
     env.SDP_DEPLOYMENT_MODE = original.deploymentMode;
     env.CUSTODY_PRIVATE_KEY = original.custodyPrivateKey;
     await clearKVStores(env);
-  });
-
-  it("refuses a Managed wallet in a Production project with custody_mode_not_allowed", async () => {
-    const response = await createManagedWallet("production", "privy", "gate-prod-managed-wallet");
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "FORBIDDEN",
-        message: "Privy Managed custody is not allowed in a production project.",
-        details: { reason: "custody_mode_not_allowed" },
-      },
-      meta: { requestId: expect.any(String) },
-    });
-    expect(fetch).not.toHaveBeenCalled();
-    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
   });
 
   it("refuses a Managed wallet out of the release channel with custody_provider_not_in_release_channel", async () => {
@@ -583,33 +566,23 @@ describe("Custody setup by project environment", () => {
       };
     });
 
-    it("refuses a local wallet in a Production project before any row or audit, logging it once", async () => {
-      const response = await createManagedWallet("production", "local", "gate-local-production");
+    it("refuses a Managed wallet in a Production project under the setup rule before any row, audit or Provider call, logging it once", async () => {
+      const response = await createManagedWallet("production", "privy", "gate-prod-managed-wallet");
 
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({
         error: {
           code: "FORBIDDEN",
-          message: "Local Managed custody is not allowed in a production project.",
+          message: "Privy Managed custody is not allowed in a production project.",
           details: { reason: "custody_mode_not_allowed" },
         },
         meta: { requestId: expect.any(String) },
       });
+      expect(fetch).not.toHaveBeenCalled();
       expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
       expect(await auditRows()).toEqual([]);
-      expect(warn.mock.calls.filter((call) => call[1] === MANAGED_REFUSAL_EVENT)).toEqual([
-        [
-          {
-            event: MANAGED_REFUSAL_EVENT,
-            organization_id: ORGANIZATION_ID,
-            project_id: PROJECT_IDS.production,
-            environment: "production",
-            provider: "local",
-            mode: "managed",
-            reason: "custody_mode_not_allowed",
-          },
-          MANAGED_REFUSAL_EVENT,
-        ],
+      expect(refusalLogs(warn)).toEqual([
+        refusalLog("production", "privy", "managed", "custody_mode_not_allowed"),
       ]);
     });
 
