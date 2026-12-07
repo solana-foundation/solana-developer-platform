@@ -6,6 +6,7 @@ import {
   type Address,
   address,
   createNoopSigner,
+  getBase64Encoder,
   getPublicKeyFromAddress,
   getTransactionDecoder,
   type Instruction,
@@ -314,6 +315,15 @@ async function saveAuthorizationAddresses(
   return updated;
 }
 
+/** Whether two byte strings are equal, byte for byte. */
+function sameBytes(left: ArrayLike<number>, right: ArrayLike<number>): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
 /**
  * Checks a signed transaction is exactly the stored build with the subscriber's valid signature
  * added and the sponsor's slot left empty for SDP: the signer cannot change the fee payer,
@@ -332,15 +342,15 @@ export async function verifySubscriberSignedTransaction(
   let signedBytes: Uint8Array;
   let decoded: ReturnType<ReturnType<typeof getTransactionDecoder>["decode"]>;
   try {
-    signedBytes = Uint8Array.from(Buffer.from(signedTransactionBase64, "base64"));
+    signedBytes = Uint8Array.from(getBase64Encoder().encode(signedTransactionBase64));
     decoded = getTransactionDecoder().decode(signedBytes);
   } catch {
     throw badRequest("signedTransaction is not a decodable Solana transaction");
   }
   const unsigned = getTransactionDecoder().decode(
-    Uint8Array.from(Buffer.from(build.unsigned_transaction, "base64"))
+    getBase64Encoder().encode(build.unsigned_transaction)
   );
-  if (Buffer.compare(Buffer.from(decoded.messageBytes), Buffer.from(unsigned.messageBytes)) !== 0) {
+  if (!sameBytes(decoded.messageBytes, unsigned.messageBytes)) {
     throw badRequest(
       "signedTransaction does not match the built transaction; sign the exact bytes SDP returned"
     );

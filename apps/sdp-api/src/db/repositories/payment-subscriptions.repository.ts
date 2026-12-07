@@ -197,6 +197,8 @@ export interface ListPaymentSubscriptionPlansInput {
   organizationId: string;
   projectId: string;
   status?: PaymentSubscriptionPlanStatus;
+  /** Leave out plans a recurring payment uses (the direct-subscription routes). */
+  directOnly?: boolean;
   limit: number;
   offset: number;
 }
@@ -251,6 +253,8 @@ export interface ListPaymentSubscriptionsInput {
   subscriberAddress?: string;
   status?: PaymentSubscriptionStatus;
   dueBefore?: string;
+  /** Leave out subscriptions a recurring payment owns (the direct-subscription routes). */
+  directOnly?: boolean;
   limit: number;
   offset: number;
 }
