@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -38,28 +38,13 @@ async function seedBase(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT, production: `${PROJECT}_production` },
   });
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: "cfg_unified_view",
-        organizationId: TEST_ORG.id,
-        projectId: PROJECT,
-        provider: "local",
-        configEncrypted: "encrypted",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: CUSTODY_WALLET,
-        owner: { kind: "config", custodyConfigId: "cfg_unified_view" },
-        walletId: "wallet_unified_view",
-        publicKey: "UnifiedViewWallet111",
-        label: null,
-        purpose: null,
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(db, {
+    organizationId: TEST_ORG.id,
+    projectId: PROJECT,
+    provider: "local",
+    id: CUSTODY_WALLET,
+    walletId: "wallet_unified_view",
+    publicKey: "UnifiedViewWallet111",
   });
   await db
     .prepare(

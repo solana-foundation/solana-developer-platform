@@ -1,10 +1,5 @@
 import { CUSTODY_PROVIDER_CATEGORY_DETAILS } from "@sdp/types/custody";
-import {
-  type Integration,
-  type IntegrationDisplayState,
-  type Integrations,
-  isConfigurableIntegrationDisplayState,
-} from "@sdp/types/integrations";
+import type { Integration, IntegrationDisplayState, Integrations } from "@sdp/types/integrations";
 import type { ReactNode } from "react";
 import {
   CUSTODY_PROVIDER_CATALOG,
@@ -110,10 +105,6 @@ const COMPLIANCE_DESCRIPTION_KEYS = {
   chainalysis: "Shared.integrations.complianceChainalysisDescription",
 } as const satisfies Record<Extract<Integration, { family: "compliance" }>["provider"], MessageKey>;
 
-function hrefWhenConfigurable(state: IntegrationDisplayState, href: string): string | null {
-  return isConfigurableIntegrationDisplayState(state) ? href : null;
-}
-
 function integrationRow(
   integration: ListedIntegration,
   state: IntegrationDisplayState,
@@ -130,7 +121,9 @@ function integrationRow(
         icon: <ProviderBrandMark size="list" mark={CUSTODY_BRAND_MARKS[integration.provider]} />,
         category: t(CUSTODY_PROVIDER_CATEGORY_DETAILS[entry.category].labelKey),
         state,
-        href: hrefWhenConfigurable(state, `/dashboard/integrations/${integration.provider}`),
+        // Every listed custody provider has a detail page, a provided one included: it is
+        // where the provider's capabilities and any BYOK connections live.
+        href: `/dashboard/integrations/${integration.provider}`,
       };
     }
     case "rpc":

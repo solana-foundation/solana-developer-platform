@@ -9,23 +9,11 @@ import {
   connectionWalletOwnerSchema as connectionWalletOwnerSchemaBase,
   createManagedWalletSchema as createManagedWalletSchemaBase,
   deleteWalletSchema as deleteWalletSchemaBase,
-  initializeSigningSchema as initializeSigningSchemaBase,
   managedWalletOwnerSchema as managedWalletOwnerSchemaBase,
   signerCheckSchema as signerCheckSchemaBase,
   updateWalletSchema as updateWalletSchemaBase,
 } from "@/routes/custody/schemas";
-import {
-  isoDateTimeSchema,
-  projectIdParamSchema,
-  solanaAddressSchema,
-  walletIdParamSchema,
-  withOpenApi,
-} from "./base";
-
-export const initializeSigningRequestSchema = withOpenApi(initializeSigningSchemaBase, {
-  description:
-    "Initialize wallet signing provider for the project resolved from the request context.",
-});
+import { isoDateTimeSchema, solanaAddressSchema, walletIdParamSchema, withOpenApi } from "./base";
 
 export const signerCheckRequestSchema = withOpenApi(signerCheckSchemaBase, {
   description:
@@ -41,8 +29,7 @@ const managedWalletOwnerOpenApiSchema = managedWalletOwnerSchemaBase
   .omit({ connectionId: true })
   .extend({
     provider: orgCustodyProviderSchema.meta({ [CUSTODY_MODE_GATE]: "managed" }).openapi({
-      description:
-        "Provider whose Managed config owns the new wallet. A project holds one active config per provider.",
+      description: "Managed provider that holds the new wallet in SDP's account.",
       example: "privy",
     }),
   });
@@ -73,7 +60,7 @@ export const createCustodyWalletRequestSchema = z
     managedWalletOwnerOpenApiSchema
       .extend(walletCreationFieldsOpenApi)
       .meta({ not: { required: ["connectionId"] } })
-      .openapi({ description: "Create a wallet under the project's Managed config for provider." }),
+      .openapi({ description: "Create a Managed wallet with provider." }),
     connectionWalletOwnerOpenApiSchema
       .extend(walletCreationFieldsOpenApi)
       .meta({ not: { required: ["provider"] } })
@@ -81,7 +68,7 @@ export const createCustodyWalletRequestSchema = z
   ])
   .openapi({
     description:
-      "Create wallet request body. Names exactly one owner: provider (Managed config) or connectionId (Custody Connection); a body naming both, or neither, is rejected with 400.",
+      "Create wallet request body. Names exactly one owner: provider (Managed) or connectionId (Custody Connection); a body naming both, or neither, is rejected with 400.",
     example: {
       provider: "privy",
       label: "Treasury wallet",
@@ -111,40 +98,8 @@ export const updateCustodyWalletRequestSchema = updateWalletSchemaBase
   })
   .openapi({ description: "Update wallet request body." });
 
-export const initializeSigningResponseSchema = z
-  .object({
-    configId: z.string().openapi({
-      description: "Created wallet signing config ID.",
-      example: "cfg_example",
-    }),
-    publicKey: solanaAddressSchema.openapi({
-      description: "Public key of the provisioned root wallet.",
-    }),
-    walletId: walletIdParamSchema.openapi({
-      description: "Provider wallet ID of the provisioned root wallet.",
-      example: "privy_wallet_123",
-    }),
-  })
-  .openapi({ description: "Wallet signing initialization result." });
-
-const custodyWalletOwnerConstraint = {
-  oneOf: [
-    {
-      description: "Owned by a Managed config.",
-      required: ["custodyConfigId"],
-      not: { required: ["custodyConnectionId"] },
-    },
-    {
-      description: "Owned by a Custody Connection.",
-      required: ["custodyConnectionId"],
-      not: { required: ["custodyConfigId"] },
-    },
-  ],
-};
-
 const custodyWalletExample = {
   id: "cwlt_example",
-  custodyConfigId: "cfg_example",
   provider: "privy",
   isRuntimeExecutionAllowed: true,
   walletId: "privy_wallet_123",
@@ -157,12 +112,9 @@ const custodyWalletExample = {
 
 const custodyWalletBaseSchema = z.object({
   id: z.string().openapi({ description: "Wallet record ID.", example: "cwlt_example" }),
-  custodyConfigId: z.string().optional().openapi({
-    description: "Owning custody configuration ID.",
-    example: "cfg_example",
-  }),
   custodyConnectionId: z.string().optional().openapi({
-    description: "Owning Custody Connection ID.",
+    description:
+      "Owning Custody Connection ID. Present for BYOK wallets; absent for Managed wallets.",
     example: "cconn_example",
   }),
   provider: orgCustodyProviderSchema.optional(),
@@ -242,7 +194,6 @@ const custodyWalletSchema = custodyWalletBaseSchema
         "Tracked token balances when requested and successfully observed. Omitted when the balance lookup is unavailable; an empty array is a successful zero-token result.",
     }),
   })
-  .meta(custodyWalletOwnerConstraint)
   .openapi({
     description: "Wallet details.",
     example: custodyWalletExample,
@@ -325,38 +276,12 @@ export const custodyWalletByIdResponseSchema = z
               "Current SOL balance for the wallet public key. Omitted when includeBalance=false.",
           }),
       })
-      .meta(custodyWalletOwnerConstraint)
       .openapi({
         description: "Wallet details with provider and optional SOL balance.",
         example: custodyWalletExample,
       }),
   })
   .openapi({ description: "Wallet details by ID response payload." });
-
-const orgCustodyConfigBaseSchema = z.object({
-  id: z.string().openapi({ description: "Wallet signing config ID.", example: "cfg_example" }),
-  organizationId: z.string().openapi({
-    description: "Organization ID that owns this wallet signing config.",
-    example: "org_example",
-  }),
-  projectId: projectIdParamSchema
-    .nullable()
-    .openapi({ description: "Optional project scope for this config." }),
-  provider: orgCustodyProviderSchema,
-  status: z.enum(["active", "inactive"]).openapi({
-    description: "Config status.",
-    example: "active",
-  }),
-  createdAt: isoDateTimeSchema,
-});
-
-export const custodyConfigsResponseSchema = z
-  .object({
-    configs: z
-      .array(orgCustodyConfigBaseSchema)
-      .openapi({ description: "Active wallet signing configurations for the requested scope." }),
-  })
-  .openapi({ description: "Wallet signing configurations response payload." });
 
 export const deleteWalletResponseSchema = z
   .object({

@@ -4,7 +4,7 @@ import {
   type ProviderCallRecord,
 } from "@sdp/custody/client";
 import { ProviderCallError } from "@sdp/custody/outcome";
-import type { Sender, WalletRef } from "@sdp/custody/provider";
+import type { WalletRef } from "@sdp/custody/provider";
 import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -22,6 +22,7 @@ import {
   logVendorCallSuccess,
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
+import { type CustodySenderCredential, createCustodySender } from "./custody-sender";
 import { type ProposalTracking, signingTimedOut, signWithWallet } from "./sign-with-wallet";
 
 export interface WalletSignerInput {
@@ -43,62 +44,68 @@ export function hasCustodyDefinition(
   return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
 }
 
-interface WalletSignerSetup extends WalletSignerInput {
-  provider: DefinedCustodyProvider;
+export interface CustodyClientSetup {
+  /** The provider and the credential its requests carry. */
+  credential: CustodySenderCredential;
   custodyMode: CustodyMode;
-  sender: Sender;
+  /** Runs before every call that starts something at the provider, and throws to refuse it. */
+  admit: () => Promise<void>;
+}
+
+/** SDP's custody client for one credential: every provider call admitted, bounded and logged once. */
+export async function custodyClient({
+  credential,
+  custodyMode,
+  admit,
+}: CustodyClientSetup): Promise<CustodyClient> {
+  const details: VendorCallDetails = {
+    boundary: "adapter_operation",
+    cluster: currentClusterScope().cluster,
+    custody_mode: custodyMode,
+  };
+  return createCustodyClient(
+    CUSTODY_PROVIDER_DEFINITIONS[credential.provider],
+    await createCustodySender(credential),
+    { admit, onCall: (record) => logProviderCall(record, details) }
+  );
+}
+
+export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
+export type CustodyTransfers = NonNullable<CustodyClient["transfer"]>;
+
+/** The client's transfer handlers, for a transfer the provider builds and sends itself. */
+export function transfersOf(client: CustodyClient): CustodyTransfers {
+  if (!client.transfer) {
+    throw new SigningError("Custody provider offers no transfers", "PROVIDER_NOT_CONFIGURED");
+  }
+  return client.transfer;
+}
+
+/**
+ * The client's Custody Proposal handlers, for a flow that keeps a proposal across requests
+ * instead of waiting for its signature inside one.
+ */
+export function proposalsOf(client: CustodyClient): CustodyProposals {
+  if (!client.proposal) {
+    throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");
+  }
+  return client.proposal;
+}
+
+interface WalletSignerSetup extends WalletSignerInput {
+  credential: CustodySenderCredential;
+  custodyMode: CustodyMode;
   /** Spacing between the requests of one batch, as the provider's request delay asks. */
   requestDelayMs: number;
   /** Where this wallet's Custody Proposals are recorded, or null for a wallet signed for without a record. */
   tracking: ProposalTracking | null;
 }
 
-function boundClient(
-  provider: DefinedCustodyProvider,
-  custodyMode: CustodyMode,
-  sender: Sender,
-  admit: () => Promise<void>
-): CustodyClient {
-  const details: VendorCallDetails = {
-    boundary: "adapter_operation",
-    cluster: currentClusterScope().cluster,
-    custody_mode: custodyMode,
-  };
-  return createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS[provider], sender, {
-    admit,
-    onCall: (record) => logProviderCall(record, details),
-  });
-}
-
-export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
-export type CustodyTransfers = NonNullable<CustodyClient["transfer"]>;
-
-interface HandlerSetup {
-  provider: DefinedCustodyProvider;
-  custodyMode: CustodyMode;
-  sender: Sender;
-  admit: () => Promise<void>;
-}
-
-/** A provider's transfer handlers, for a transfer the provider builds and sends itself. `admit` runs before every create. */
-export function custodyTransfers(setup: HandlerSetup): CustodyTransfers {
-  const { transfer } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
-  if (!transfer) {
-    throw new SigningError("Custody provider offers no transfers", "PROVIDER_NOT_CONFIGURED");
-  }
-  return transfer;
-}
-
-/**
- * A provider's Custody Proposal handlers, for a flow that keeps a proposal across requests
- * instead of waiting for its signature inside one. `admit` runs before every create.
- */
-export function custodyProposals(setup: HandlerSetup): CustodyProposals {
-  const { proposal } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
-  if (!proposal) {
-    throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");
-  }
-  return proposal;
+/** What makes a wallet's signer once the signing request names the wallet and its admission. */
+export function walletSignerFactory(
+  setup: Omit<WalletSignerSetup, keyof WalletSignerInput>
+): WalletSignerFactory {
+  return (input) => walletSigner({ ...setup, ...input });
 }
 
 /**
@@ -107,17 +114,17 @@ export function custodyProposals(setup: HandlerSetup): CustodyProposals {
  * is admitted, bounded, logged once and verified by the client; a failed call becomes the API's
  * error here, once.
  */
-export function walletSigner({
-  provider,
+async function walletSigner({
+  credential,
   custodyMode,
-  sender,
   requestDelayMs,
   tracking,
   wallet,
   admit,
   timeoutMs,
-}: WalletSignerSetup): TransactionPartialSigner {
-  const client = boundClient(provider, custodyMode, sender, admit);
+}: WalletSignerSetup): Promise<TransactionPartialSigner> {
+  const { provider } = credential;
+  const client = await custodyClient({ credential, custodyMode, admit });
   // Direct Signing requests overlap, spaced apart. Proposals run one after another, so a wallet
   // never has two requests waiting on its approvers from one call.
   const overlapping = client.sign !== undefined;

@@ -1,9 +1,7 @@
 import type { ManagedRpcEnv } from "@sdp/rpc/types";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  type CustodyConfigStatus,
   type CustodyProvider,
-  INACTIVE_CUSTODY_CONFIG_STATUSES,
   INACTIVE_CUSTODY_CONNECTION_LIFECYCLES,
   type InactiveCustodyConnectionLifecycle,
 } from "@sdp/types/custody";
@@ -23,7 +21,6 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
-import { insertTestCustodyConfigRow } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -132,6 +129,7 @@ const INACTIVE_CONNECTION_CHECKS = {
 >;
 
 const NOT_CONNECTED = { status: "not_connected" } as const satisfies CustodySetup;
+const PROVIDED = { status: "provided" } as const satisfies CustodySetup;
 const SANDBOX_UNCONFIGURED_CUSTODY_MODES: CustodyIntegration["unavailableModes"] = [
   { mode: "managed", reason: "provider_not_configured" },
   { mode: "byok", reason: "custody_provider_not_in_release_channel" },
@@ -177,7 +175,7 @@ const SANDBOX_INTEGRATIONS: Integrations = {
       [{ mode: "managed", reason: "provider_not_configured" }],
       NOT_CONNECTED
     ),
-    custody("privy", ["managed", "byok"], [], NOT_CONNECTED),
+    custody("privy", ["managed", "byok"], [], PROVIDED),
     custody("coinbase_cdp", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("para", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("turnkey", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
@@ -257,17 +255,6 @@ async function seedActivePrivyConnection(environment: SdpEnvironment): Promise<v
     custodyWalletId: `cwlt_integrations_${environment}`,
     walletId: `privy_integrations_${environment}`,
     publicKey: "11111111111111111111111111111111",
-  });
-}
-
-async function seedSandboxPrivyConfig(status: CustodyConfigStatus): Promise<void> {
-  await insertTestCustodyConfigRow(getDb(env), {
-    id: "cust_integrations_privy",
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_IDS.sandbox,
-    provider: "privy",
-    configEncrypted: "not-read",
-    status,
   });
 }
 
@@ -676,16 +663,7 @@ describe("GET /v1/integrations", () => {
       );
     });
 
-    it("reports an active managed config as connected managed", async () => {
-      await seedSandboxPrivyConfig("active");
-
-      expect(await privyIn("sandbox", deploymentEnv({}))).toEqual(
-        custody("privy", ["managed", "byok"], [], { status: "connected", mode: "managed" })
-      );
-    });
-
-    it("reports BYOK when the project holds both an active managed config and an active connection", async () => {
-      await seedSandboxPrivyConfig("active");
+    it("reports BYOK connected over provided when the project also holds an active connection", async () => {
       await seedActivePrivyConnection("sandbox");
 
       expect(await privyIn("sandbox", deploymentEnv({}))).toEqual(
@@ -694,30 +672,17 @@ describe("GET /v1/integrations", () => {
     });
 
     it.each(INACTIVE_CUSTODY_CONNECTION_LIFECYCLES)(
-      "leaves Privy not connected while its only connection is %s",
+      "reports Privy as provided while its only connection is %s",
       async (status) => {
         await seedSandboxPrivyConnection(status);
 
         expect(await privyIn("sandbox", deploymentEnv({}))).toEqual(
-          custody("privy", ["managed", "byok"], [], NOT_CONNECTED)
+          custody("privy", ["managed", "byok"], [], PROVIDED)
         );
       }
     );
 
-    it.each(INACTIVE_CUSTODY_CONFIG_STATUSES)(
-      "leaves Privy not connected while its only managed config is %s",
-      async (status) => {
-        await seedSandboxPrivyConfig(status);
-
-        expect(await privyIn("sandbox", deploymentEnv({}))).toEqual(
-          custody("privy", ["managed", "byok"], [], NOT_CONNECTED)
-        );
-      }
-    );
-
-    it("drops connected from an active managed config once the project may no longer use managed", async () => {
-      await seedSandboxPrivyConfig("active");
-
+    it("drops provided once the deployment holds no Managed credentials", async () => {
       expect(
         await privyIn(
           "sandbox",

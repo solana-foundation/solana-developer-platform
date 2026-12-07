@@ -1,5 +1,4 @@
 import { apiTestSupport } from "@sdp/api/test-support";
-import { runInClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SignerCheckApiResponse } from "#/helpers/api-types";
@@ -12,8 +11,7 @@ import {
 import { KORA_URL_ENV_KEY, koraEndpoint } from "#/helpers/kora";
 import { env } from "#env-impl";
 
-const { createSigningService, getDb, SponsorshipBudgetRepository, TEST_ORG, TEST_PROJECT } =
-  apiTestSupport;
+const { getDb, SponsorshipBudgetRepository, TEST_ORG, TEST_PROJECT } = apiTestSupport;
 
 const KORA_LIVE_SMOKE_PER_TRANSACTION_LAMPORTS = 20_000_000;
 const KORA_LIVE_SMOKE_POLICY_OPERATOR = "kora-live-smoke";
@@ -166,13 +164,6 @@ describe("Kora Fee Payment (Live Smoke)", () => {
       organizationId: TEST_ORG.id,
       projectId: TEST_PROJECT.id,
     });
-    await runInClusterScope(
-      { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
-      () =>
-        createSigningService(env).initializePrivySigning(TEST_ORG.id, TEST_PROJECT.id, {
-          walletLabel: "Kora project root wallet",
-        })
-    );
   });
 
   afterAll(async () => {

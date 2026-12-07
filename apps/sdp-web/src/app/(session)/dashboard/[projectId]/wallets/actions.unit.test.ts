@@ -21,7 +21,6 @@ vi.mock("next/headers", () => import("@/test/next-headers"));
 import {
   checkWalletSignerMemoAction,
   createCustodySetupWalletAction,
-  initializeCustodySetupAction,
   readDevnetFaucetAssetsAction,
   requestDevnetFaucetAction,
 } from "./actions";
@@ -52,98 +51,6 @@ function sentRequest(): SentSdpApiRequest {
   }
   return request;
 }
-
-describe("initializeCustodySetupAction", () => {
-  it("connects the provider under the browser's key and returns the first wallet's ID", async () => {
-    client.fetch.mockResolvedValue({ configId: "cfg_new", walletId: "privy_wallet_first" });
-
-    const result = await initializeCustodySetupAction(
-      walletForm({
-        provider: "privy",
-        walletLabel: "Treasury",
-        idempotencyKey: "browser-key",
-      })
-    );
-
-    expect(result).toEqual({ status: "success", walletId: "privy_wallet_first" });
-    expect(sentRequest()).toEqual({
-      path: "/v1/wallets/managed-signing/initialize-with-wallet",
-      method: "POST",
-      headers: { "Idempotency-Key": "browser-key" },
-      body: { provider: "privy", walletLabel: "Treasury" },
-    });
-    expect(revalidatePath.mock.calls).toEqual([[WALLETS_PATH]]);
-  });
-
-  it("sends Fireblocks setup without an account policy", async () => {
-    client.fetch.mockResolvedValue({ configId: "cfg_new", walletId: "fb_wallet_first" });
-
-    await initializeCustodySetupAction(
-      walletForm({ provider: "fireblocks", accountPolicy: "shared" })
-    );
-
-    expect(sentRequest().body).toEqual({ provider: "fireblocks" });
-  });
-
-  // The key's original request never recorded its outcome: the wallet may
-  // exist, so the user is told to check the list, not that the provider is set up.
-  it("tells the user to check the list after an unknown outcome", async () => {
-    client.fetch.mockRejectedValue(
-      new SdpApiResponseError(
-        409,
-        JSON.stringify({ error: { code: "IDEMPOTENCY_KEY_OUTCOME_UNKNOWN", message: "GET it" } })
-      )
-    );
-
-    const result = await initializeCustodySetupAction(
-      walletForm({ provider: "privy", walletLabel: "Treasury" })
-    );
-
-    expect(result).toEqual({
-      status: "error",
-      message: "Shared.idempotency.outcomeUnknownCheckList",
-      answer: { status: 409, replayed: false, code: "IDEMPOTENCY_KEY_OUTCOME_UNKNOWN" },
-    });
-  });
-
-  // Greptile (#2333): the first setup still running answered the retry with a
-  // 409 that read as "already set up", so the user was sent to add a wallet.
-  it("reports a setup still in flight as a retryable error, not as set up", async () => {
-    client.fetch.mockRejectedValue(
-      new SdpApiResponseError(
-        409,
-        JSON.stringify({ error: { code: "IDEMPOTENCY_KEY_IN_FLIGHT", message: "In progress" } })
-      )
-    );
-
-    const result = await initializeCustodySetupAction(
-      walletForm({ provider: "privy", walletLabel: "Treasury" })
-    );
-
-    expect(result).toEqual({
-      status: "error",
-      message: "DashboardCustody.httpRequestFailed",
-      answer: { status: 409, replayed: false, code: "IDEMPOTENCY_KEY_IN_FLIGHT" },
-    });
-  });
-
-  it("reports an already set up provider and makes no other API call", async () => {
-    client.fetch.mockRejectedValue(
-      new Error('SDP API request failed (409): {"error":{"message":"Signing already initialized"}}')
-    );
-
-    const result = await initializeCustodySetupAction(
-      walletForm({ provider: "privy", walletLabel: "Treasury" })
-    );
-
-    expect(result).toEqual({
-      status: "provider_already_set_up",
-      answer: { status: 409, replayed: false, code: null },
-    });
-    expect(sentRequest().path).toBe("/v1/wallets/managed-signing/initialize-with-wallet");
-    expect(revalidatePath).not.toHaveBeenCalled();
-  });
-});
 
 describe("createCustodySetupWalletAction", () => {
   beforeEach(() => {
@@ -191,7 +98,26 @@ describe("createCustodySetupWalletAction", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("names the provider's Managed config when no connection is chosen", async () => {
+  // The key's original request never recorded its outcome: the wallet may exist, so the user is
+  // told to check the list before trying again.
+  it("tells the user to check the list after an unknown outcome", async () => {
+    client.fetch.mockRejectedValue(
+      new SdpApiResponseError(
+        409,
+        JSON.stringify({ error: { code: "IDEMPOTENCY_KEY_OUTCOME_UNKNOWN", message: "GET it" } })
+      )
+    );
+
+    const result = await createCustodySetupWalletAction(walletForm({ provider: "privy" }));
+
+    expect(result).toEqual({
+      status: "error",
+      message: "Shared.idempotency.outcomeUnknownCheckList",
+      answer: { status: 409, replayed: false, code: "IDEMPOTENCY_KEY_OUTCOME_UNKNOWN" },
+    });
+  });
+
+  it("names the provider for a Managed wallet when no connection is chosen", async () => {
     await createCustodySetupWalletAction(walletForm({ provider: "privy", label: "Treasury" }));
 
     expect(sentRequest().body).toEqual({ provider: "privy", label: "Treasury" });

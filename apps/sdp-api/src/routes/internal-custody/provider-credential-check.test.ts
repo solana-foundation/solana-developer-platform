@@ -9,7 +9,7 @@ import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import { insertTestCustodyWalletRow, seedTestCustodySetup } from "@/test/helpers/custody";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   activateTestCustodyConnection,
@@ -40,7 +40,6 @@ const PROJECT_ID = "prj_provider_credential_installation";
 const USER_ID = "usr_test_provider_credential_installation";
 const CREDENTIAL_ID = "pcred_provider_credential_installation";
 const CONNECTION_ID = "cconn_provider_credential_installation";
-const MANAGED_CONFIG_ID = "cust_cfg_provider_credential_installation";
 const SEEDED_AT = "2026-01-01T00:00:00.000Z";
 const INSTALLATION_COMPLETED_EVENT = "sdp_api_provider_credential_installation_completed";
 const APP_ID = "privy-app-1234";
@@ -207,14 +206,14 @@ async function seedActiveFingerprintConnection(options: {
     createdBy: USER_ID,
     createdAt: SEEDED_AT,
   });
-  await insertTestCustodyWalletRow(db, {
+  await seedByokCustodyWallet(db, {
+    organizationId: ORGANIZATION_ID,
+    projectId: options.projectId,
+    provider: "privy",
+    custodyConnectionId: options.connectionId,
     id: custodyWalletId,
-    owner: { kind: "connection", custodyConnectionId: options.connectionId },
     walletId: `existing-wallet-${options.connectionId}`,
     publicKey: `existing-address-${options.connectionId}`,
-    label: null,
-    purpose: null,
-    status: "active",
   });
   await activateTestCustodyConnection(db, {
     connectionId: options.connectionId,
@@ -223,31 +222,15 @@ async function seedActiveFingerprintConnection(options: {
   });
 }
 
-async function seedManagedConfig(): Promise<void> {
-  await seedTestCustodySetup(
-    env,
-    {
-      id: MANAGED_CONFIG_ID,
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      config: "managed-config",
-      encryptionVersion: "test",
-      status: "active",
-      createdAt: SEEDED_AT,
-      updatedAt: SEEDED_AT,
-    },
-    {
-      id: "cwlt_provider_credential_installation_managed",
-      custodyConfigId: MANAGED_CONFIG_ID,
-      walletId: "managed-wallet",
-      publicKey: "managed-wallet-address",
-      label: null,
-      purpose: null,
-      status: "active",
-      createdAt: SEEDED_AT,
-    }
-  );
+async function seedManagedWallet(): Promise<void> {
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    id: "cwlt_provider_credential_installation_managed",
+    walletId: "managed-wallet",
+    publicKey: "managed-wallet-address",
+  });
 }
 
 async function installationRequest(
@@ -373,7 +356,7 @@ describe("exact Custody Connection installation routes", () => {
 
   it("completes an exact Connection and replays terminal success out of channel beside an untouched Managed Config", async () => {
     const info = vi.spyOn(getLogger(), "info");
-    await seedManagedConfig();
+    await seedManagedWallet();
     const providerFetch = successfulPrivyFetch(CONNECTION_ID);
     const { app, token } = buildApp();
 
@@ -437,7 +420,7 @@ describe("exact Custody Connection installation routes", () => {
         wallet_id: "managed-wallet",
         public_key: "managed-wallet-address",
         label: null,
-        custody_config_id: MANAGED_CONFIG_ID,
+        custody_config_id: null,
         custody_connection_id: null,
         status: "active",
       },
@@ -451,11 +434,6 @@ describe("exact Custody Connection installation routes", () => {
         status: "active",
       },
     ]);
-    expect(
-      await getDb(env).queryOne("SELECT status FROM custody_configs WHERE id = ?", [
-        MANAGED_CONFIG_ID,
-      ])
-    ).toEqual({ status: "active" });
 
     custodyReleaseChannel.outOfChannelMode = "byok";
     providerFetch.mockClear();

@@ -32,11 +32,7 @@ export async function custodyWalletForParty(
   partyAddress: Address,
   walletAccess: WalletAccess
 ): Promise<string | null> {
-  const ids = await new CustodyRuntimeTargets(
-    getDb(env),
-    env,
-    new Map()
-  ).findOperationalWalletIdsByAddress({
+  const ids = await new CustodyRuntimeTargets(getDb(env), env).findOperationalWalletIdsByAddress({
     organizationId: params.organizationId,
     projectId: params.projectId,
     publicKey: partyAddress,
@@ -81,7 +77,7 @@ export async function walletIdIfHoldsAddress(
   walletId: string,
   partyAddress: string
 ): Promise<string | null> {
-  const wallet = await new CustodyRuntimeTargets(db, env, new Map()).findOperationalWalletById({
+  const wallet = await new CustodyRuntimeTargets(db, env).findOperationalWalletById({
     organizationId: params.organizationId,
     projectId: params.projectId,
     custodyWalletId: walletId,

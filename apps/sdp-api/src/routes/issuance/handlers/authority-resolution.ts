@@ -308,26 +308,15 @@ async function findIssuanceWallets(params: {
     (value): value is string => value !== undefined
   );
   const projectId = requireAuthProjectId(auth);
-  const scopeParams = [auth.organizationId, projectId, ...walletParams];
   const rows = await getDb(env).queryMany<IssuanceWalletRow>(
     `SELECT w.id AS custody_wallet_id, w.wallet_id, w.public_key
      FROM custody_wallets w
-     JOIN custody_configs c ON c.id = w.custody_config_id
-     WHERE c.organization_id = ?
-       AND c.project_id = ?
-       ${walletFilter}
-
-     UNION ALL
-
-     SELECT w.id AS custody_wallet_id, w.wallet_id, w.public_key
-     FROM custody_wallets w
-     JOIN custody_connections c ON c.id = w.custody_connection_id
-     WHERE c.organization_id = ?
-       AND c.project_id = ?
+     WHERE w.organization_id = ?
+       AND w.project_id = ?
        ${walletFilter}
      ORDER BY custody_wallet_id
      LIMIT 2`,
-    [...scopeParams, ...scopeParams]
+    [auth.organizationId, projectId, ...walletParams]
   );
 
   return rows.map((row) => ({
@@ -486,7 +475,7 @@ export async function createLegacyResolvedAuthoritySigner(params: {
   if (walletId === null) {
     throw badRequest("signingWalletId is required for the legacy issuance prepare flow");
   }
-  const custodyStore = new CustodyConfigStore(getDb(env), env);
+  const custodyStore = new CustodyConfigStore(getDb(env));
   const projectId = requireAuthProjectId(auth);
   const expectedWallet = expectedCustodyWalletId
     ? await custodyStore.findActiveWalletByIdentifier(

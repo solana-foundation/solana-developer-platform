@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import type { Env } from "@/types/env";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../..");
 
@@ -823,51 +824,26 @@ describe("value-moving authorization and replay conformance", () => {
     ).not.toThrow();
   });
 
-  it("never loads or creates a stored local signing key in a managed deployment", async () => {
-    const { createSignerFromEncryptedConfig } = await import(
+  it("never signs with the deployment's local key in a managed deployment", async () => {
+    const { createManagedSigner } = await import(
       "@/services/custody/signing/provider-adapter-factory"
     );
-    const localRecord = {
-      id: "cfg_local",
-      organizationId: "org_1",
-      projectId: "prj_1",
-      provider: "local",
-      config: JSON.stringify({ provider: "local", encryptedPrivateKey: "ciphertext" }),
-      encryptionVersion: "v2",
-      status: "active",
-      createdAt: "2026-10-02T00:00:00.000Z",
-      updatedAt: "2026-10-02T00:00:00.000Z",
-    } as const;
-    const decrypt = vi.fn().mockRejectedValue(new Error("decrypt reached"));
-    // SAFETY: the guards read only SDP_RELEASE_CHANNEL and SDP_DEPLOYMENT_MODE, and
-    // decrypt is the one cipher method these paths can reach; the fakes implement exactly that.
-    const managedEnv = {
+    const { generateTestLocalCustodyKey } = await import("@/test/helpers/local-custody-key");
+    const key = await generateTestLocalCustodyKey();
+    const deployment = (mode: "managed" | "self_hosted"): Env => ({
+      ENVIRONMENT: "development",
+      API_VERSION: "v1",
       SDP_RELEASE_CHANNEL: "beta",
-      SDP_DEPLOYMENT_MODE: "managed",
-      DATABASE_URL: "postgres://unused",
-    } as never;
-    const selfHostedEnv = {
-      SDP_RELEASE_CHANNEL: "beta",
-      SDP_DEPLOYMENT_MODE: "self_hosted",
-    } as never;
-    const cipher = { decrypt } as never;
+      SDP_DEPLOYMENT_MODE: mode,
+      CUSTODY_PRIVATE_KEY: key.privateKeyBase58,
+    });
 
-    await expect(
-      createSignerFromEncryptedConfig(managedEnv, "org_1", localRecord, cipher)
-    ).rejects.toThrow(/Local signing/);
-    expect(decrypt).not.toHaveBeenCalled();
-
-    await expect(
-      createSignerFromEncryptedConfig(selfHostedEnv, "org_1", localRecord, cipher)
-    ).rejects.toThrow("decrypt reached");
-
-    const { SigningService } = await import("@/services/custody/signing.service");
-    const configStore = { findActiveByProvider: vi.fn() };
-    // SAFETY: initializeLocalSigning must refuse before its first store call;
-    // the fake only records whether that call happened.
-    const service = new SigningService(configStore as never, managedEnv);
-    await expect(service.initializeLocalSigning("org_1", "prj_1")).rejects.toThrow(/Local signing/);
-    expect(configStore.findActiveByProvider).not.toHaveBeenCalled();
+    await expect(createManagedSigner(deployment("managed"), "local")).rejects.toThrow(
+      /Local signing/
+    );
+    await expect(createManagedSigner(deployment("self_hosted"), "local")).resolves.toBeTypeOf(
+      "function"
+    );
   });
 
   it("keeps the local custody provider unavailable in a managed deployment", async () => {

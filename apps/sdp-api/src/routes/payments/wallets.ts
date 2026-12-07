@@ -46,13 +46,11 @@ export async function isOrganizationCustodyWalletAddress(
     .prepare(
       `SELECT 1 AS held
        FROM custody_wallets w
-       LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-       LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
        WHERE w.public_key = ?
-         AND (cfg.organization_id = ? OR conn.organization_id = ?)
+         AND w.organization_id = ?
        LIMIT 1`
     )
-    .bind(address, organizationId, organizationId)
+    .bind(address, organizationId)
     .first<{ held: number }>();
   return row !== null;
 }
@@ -66,20 +64,17 @@ async function findProjectPaymentWallet(
   const projectId = requireProjectId(c);
   const row = await getDb(c.env)
     .prepare(
-      `SELECT w.id, w.custody_config_id, w.custody_connection_id,
+      `SELECT w.id, w.custody_connection_id,
               w.wallet_id, w.public_key, w.label, w.purpose, w.status, w.created_at
        FROM custody_wallets w
-       LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-       LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
        WHERE w.${column} = ?
-         AND ((cfg.organization_id = ? AND cfg.project_id = ?)
-           OR (conn.organization_id = ? AND conn.project_id = ?))
+         AND w.organization_id = ?
+         AND w.project_id = ?
        LIMIT 1`
     )
-    .bind(value, auth.organizationId, projectId, auth.organizationId, projectId)
+    .bind(value, auth.organizationId, projectId)
     .first<{
       id: string;
-      custody_config_id: string | null;
       custody_connection_id: string | null;
       wallet_id: string;
       public_key: string;
@@ -101,19 +96,14 @@ async function findProjectPaymentWallet(
     status: row.status,
     createdAt: row.created_at,
   };
-  if (row.custody_config_id) {
-    return { ...wallet, custodyConfigId: row.custody_config_id };
-  }
-  if (row.custody_connection_id) {
-    return { ...wallet, custodyConnectionId: row.custody_connection_id };
-  }
-  return null;
+  if (row.custody_connection_id === null) return wallet;
+  return { ...wallet, custodyConnectionId: row.custody_connection_id };
 }
 
 export async function resolveScope(c: AppContext, retainedCustodyWalletId?: string | null) {
   const auth = getAuth(c);
   const [operationalWallets, retainedWallet] = await Promise.all([
-    new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).listWallets({
+    new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets({
       organizationId: auth.organizationId,
       projectId: requireProjectId(c),
     }),
@@ -148,11 +138,7 @@ export async function resolveWalletFromParams(c: AppContext) {
   if (!walletId) {
     throw walletNotFound();
   }
-  const wallet = await new CustodyRuntimeTargets(
-    getDb(c.env),
-    c.env,
-    new Map()
-  ).findOperationalWallet({
+  const wallet = await new CustodyRuntimeTargets(getDb(c.env), c.env).findOperationalWallet({
     organizationId: auth.organizationId,
     projectId: requireProjectId(c),
     walletId,

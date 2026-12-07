@@ -122,15 +122,18 @@ internalCustody.get("/connections", requireAction("wallets.configure"), async (c
   });
 });
 
-// What is installed per provider for this scope: legacy config presence, the
-// record that actually backs signing, and connection lifecycle counts. Internal
+// Per provider for this scope: whether SDP provides it as Managed custody, and
+// connection lifecycle counts. Internal
 // on purpose — it drives dashboard setup flows only, so it commits to no public
 // OpenAPI or API-key authorization contract while the setup model evolves.
 internalCustody.get("/providers", requireAction("wallets.configure"), async (c) => {
   const auth = getAuth(c);
   return success(
     c,
-    await getCustodySetupStatus(getDb(c.env), auth.organizationId, requireProjectId(c))
+    await getCustodySetupStatus(c.env, getDb(c.env), {
+      organizationId: auth.organizationId,
+      projectId: requireProjectId(c),
+    })
   );
 });
 

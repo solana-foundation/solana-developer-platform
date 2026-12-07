@@ -2,7 +2,6 @@ import { auth } from "@clerk/nextjs/server";
 import { isByokCustodyProvider } from "@sdp/types/custody";
 import { notFound, redirect } from "next/navigation";
 import { AddConnectionFlow } from "@/app/(session)/dashboard/[projectId]/wallets/connections/add-connection-flow";
-import { providerSupportsStoredCredentialSetup } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { offersCustodyMode } from "@/lib/provider-availability";
@@ -15,10 +14,10 @@ export default async function NewCustodyConnectionPage({
   params: Promise<{ provider: string }>;
 }) {
   const { provider } = await params;
-  // The provider page's connections gate: only a provider with a self-service
-  // credential install, in a project that may set it up in `byok` mode, has
-  // connections to add.
-  if (!isByokCustodyProvider(provider) || !providerSupportsStoredCredentialSetup(provider)) {
+  // The provider page's connections gate: only a BYOK provider (each has a
+  // self-service credential install), in a project that may set it up in `byok`
+  // mode, has connections to add.
+  if (!isByokCustodyProvider(provider)) {
     notFound();
   }
   if (!isModuleInDeploymentReleaseChannel("custody")) {

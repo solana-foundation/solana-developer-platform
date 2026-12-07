@@ -1096,10 +1096,10 @@ async function loadSignerWallets(client: pg.Client, scope: ProjectScope): Promis
   const { rows } = await client.query<{ id: string; wallet_id: string; public_key: string }>(
     `SELECT w.id, w.wallet_id, w.public_key
        FROM custody_wallets w
-       JOIN custody_configs c ON c.id = w.custody_config_id
       WHERE w.status = 'active'
-        AND c.organization_id = $1
-        AND (c.project_id = $2 OR c.project_id IS NULL)
+        AND w.custody_connection_id IS NULL
+        AND w.organization_id = $1
+        AND w.project_id = $2
       ORDER BY w.created_at ASC`,
     [scope.organizationId, scope.projectId]
   );

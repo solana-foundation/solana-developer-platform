@@ -18,13 +18,10 @@ import {
   assertIsTransactionPartialSigner,
   blockhash,
   compileTransaction,
-  createKeyPairFromPrivateKeyBytes,
   createTransactionMessage,
   generateKeyPair,
   generateKeyPairSigner,
-  getAddressEncoder,
   getAddressFromPublicKey,
-  getBase58Decoder,
   getBase64EncodedWireTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -32,26 +29,38 @@ import {
   signBytes,
 } from "@solana/kit";
 import { Context } from "hono";
-import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  aroundEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { getDb } from "@/db/client";
 import { custodyPolicyRefusalMessage } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
-import type { SigningConfigRecord } from "@/services/adapters/signing";
 import * as credentialSecretStore from "@/services/credential-secret-store";
 import * as custodyProvisioning from "@/services/custody/provisioning";
-import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import {
+  CustodyRuntimeTargets,
+  type ManagedScope,
+} from "@/services/custody/signing/custody-runtime-target";
 import { keychainSigner } from "@/services/custody/signing/keychain-signer";
-import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
-import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
+import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { insertTestCustodyWalletRow, seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -60,6 +69,7 @@ import {
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
+import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 import { recordLoggedEvents } from "@/test/helpers/log-events";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -79,9 +89,7 @@ const ORGANIZATION_ID = "org_runtime_targets";
 const PROJECT_ID = "prj_runtime_targets";
 const OTHER_PROJECT_ID = "prj_runtime_targets_other";
 const USER_ID = "usr_runtime_targets";
-// The Config wallet's key is held as bytes too, so a local config can store it.
-const CONFIG_KEY_SEED = crypto.getRandomValues(new Uint8Array(32));
-const CONFIG_KEYS = await createKeyPairFromPrivateKeyBytes(CONFIG_KEY_SEED);
+const CONFIG_KEYS = await generateKeyPair();
 const CONFIG_PUBLIC_KEY = await getAddressFromPublicKey(CONFIG_KEYS.publicKey);
 const CONNECTION_KEYS = await generateKeyPair();
 const CONNECTION_PUBLIC_KEY = await getAddressFromPublicKey(CONNECTION_KEYS.publicKey);
@@ -136,7 +144,7 @@ describe("CustodyRuntimeTargets", () => {
   it("leaves managed Fireblocks wallets on the existing signing path", async () => {
     const wallet = await seedConfig({ provider: "fireblocks", projectId: PROJECT_ID });
     const read = mockStoredCredentialRead();
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
     // A Managed wallet signs: the waist names it a signer and reads no credential for it.
     await expect(
       targets.getTransferHandleForWalletRecord(
@@ -174,7 +182,7 @@ describe("CustodyRuntimeTargets", () => {
       .bind(custodyWalletId)
       .run();
     const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.admitRuntimeExecution({
@@ -193,7 +201,7 @@ describe("CustodyRuntimeTargets", () => {
         project_id: PROJECT_ID,
         provider: "privy",
         custody_mode: "managed",
-        target_id: config.id,
+        target_id: null,
         custody_wallet_id: custodyWalletId,
         reason: "runtime_execution_unavailable",
       }),
@@ -227,7 +235,7 @@ describe("CustodyRuntimeTargets", () => {
   it("admits an active Connection wallet without reading credentials", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const read = mockStoredCredentialRead();
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.admitRuntimeExecution({
@@ -249,7 +257,7 @@ describe("CustodyRuntimeTargets", () => {
           : await seedConnection(DEFAULT_CONNECTION);
       await setPrivyEntitlement(false);
       const read = mockStoredCredentialRead();
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.admitRuntimeExecution({
@@ -267,7 +275,7 @@ describe("CustodyRuntimeTargets", () => {
     await seedConnection(DEFAULT_CONNECTION);
     const read = mockStoredCredentialRead();
     const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.admitRuntimeExecution({
@@ -293,8 +301,7 @@ describe("CustodyRuntimeTargets", () => {
     async function signerFor(custodyWalletId: string, movement: MovementId) {
       const signer = await new CustodyRuntimeTargets(
         getDb(env),
-        env,
-        new Map()
+        env
       ).getTransactionSignerForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
@@ -367,7 +374,7 @@ describe("CustodyRuntimeTargets", () => {
 
   it("answers a missing exact wallet on the signer path with WALLET_NOT_FOUND", async () => {
     const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -416,7 +423,7 @@ describe("CustodyRuntimeTargets", () => {
       }
       const read = mockStoredCredentialRead();
       const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.admitRuntimeExecution({
@@ -450,7 +457,7 @@ describe("CustodyRuntimeTargets", () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const read = mockStoredCredentialRead();
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await targets.admitRuntimeExecution({
       organizationId: ORGANIZATION_ID,
@@ -479,11 +486,11 @@ describe("CustodyRuntimeTargets", () => {
     expect(getConfigAdapter).not.toHaveBeenCalled();
   });
 
-  it("rechecks Connection entitlement before cached exact signer resolution", async () => {
+  it("rechecks Connection entitlement on every exact signer resolution, before reading the credential", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const read = mockStoredCredentialRead();
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await targets.admitRuntimeExecution({
       organizationId: ORGANIZATION_ID,
@@ -519,7 +526,7 @@ describe("CustodyRuntimeTargets", () => {
   it("rechecks Config entitlement before exact signer resolution", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -547,21 +554,22 @@ describe("CustodyRuntimeTargets", () => {
   it("signs with an exact secondary wallet of a Connection whose first wallet is inactive", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const custodyWalletId = `cwlt_${connection.id}_secondary`;
-    await insertTestCustodyWalletRow(getDb(env), {
+    await seedByokCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "privy",
+      custodyConnectionId: connection.id,
       id: custodyWalletId,
-      owner: { kind: "connection", custodyConnectionId: connection.id },
       walletId: `${connection.walletId}_secondary`,
       publicKey: SECOND_CONNECTION_PUBLIC_KEY,
-      label: null,
       purpose: "transfer",
-      status: "active",
     });
     await getDb(env)
       .prepare("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?")
       .bind(`cwlt_${connection.id}`)
       .run();
     const read = mockStoredCredentialRead();
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.admitRuntimeExecution({
@@ -582,35 +590,13 @@ describe("CustodyRuntimeTargets", () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
-  it("reports an inactive exact Config as runtime-unavailable", async () => {
-    const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
-    await getDb(env)
-      .prepare("UPDATE custody_configs SET status = 'inactive' WHERE id = ?")
-      .bind(config.id)
-      .run();
-    vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
-
-    await expect(
-      targets.admitRuntimeExecution({
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        custodyWalletId: `cwlt_${config.id}`,
-      })
-    ).rejects.toMatchObject({
-      code: "CONFLICT",
-      statusCode: 409,
-      details: { reason: "runtime_execution_unavailable" },
-    });
-  });
-
   it("keeps inactive wallet rows out of the public wallet-record resolver", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     await getDb(env)
       .prepare("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?")
       .bind(`cwlt_${config.id}`)
       .run();
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.resolve({
@@ -625,7 +611,7 @@ describe("CustodyRuntimeTargets", () => {
   it("rechecks an exact Config wallet before constructing its signer", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await targets.admitRuntimeExecution({
       organizationId: ORGANIZATION_ID,
@@ -659,7 +645,7 @@ describe("CustodyRuntimeTargets", () => {
       .bind(`cwlt_${config.id}`)
       .run();
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -675,7 +661,7 @@ describe("CustodyRuntimeTargets", () => {
 
   it("rejects an exact signer whose address does not match the wallet row", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -695,7 +681,7 @@ describe("CustodyRuntimeTargets", () => {
   it("resolves an exact Connection without falling back to Config", async () => {
     await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     const connection = await seedConnection(DEFAULT_CONNECTION);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.resolve({
@@ -728,7 +714,7 @@ describe("CustodyRuntimeTargets", () => {
         walletId: "runtime_targets_created",
         address: SECOND_CONNECTION_PUBLIC_KEY,
       });
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     const wallet = await targets.createConnectionWallet({
       auditContext: createAuditContext(),
@@ -774,7 +760,7 @@ describe("CustodyRuntimeTargets", () => {
     const read = mockStoredCredentialRead();
     const provisionPrivyWallet = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
     const walletRowsBefore = await getConnectionWalletRows(connection.id);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.createConnectionWallet({
@@ -801,7 +787,7 @@ describe("CustodyRuntimeTargets", () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     const connection = await seedConnection(DEFAULT_CONNECTION);
     await setPrivyEntitlement(false);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     const wallets = await targets.listWallets({
       organizationId: ORGANIZATION_ID,
@@ -835,7 +821,7 @@ describe("CustodyRuntimeTargets", () => {
       .prepare("UPDATE custody_wallets SET purpose = ? WHERE id = ?")
       .bind(purpose, `cwlt_${config.id}`)
       .run();
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.findOperationalWalletById({
@@ -857,7 +843,7 @@ describe("CustodyRuntimeTargets", () => {
         .prepare("UPDATE custody_wallets SET purpose = 'unexpected' WHERE id = ?")
         .bind(`cwlt_${wallet.id}`)
         .run();
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.findOperationalWalletById({
@@ -876,7 +862,7 @@ describe("CustodyRuntimeTargets", () => {
     });
     const read = mockStoredCredentialRead();
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -903,7 +889,7 @@ describe("CustodyRuntimeTargets", () => {
       .run();
     const read = mockStoredCredentialRead();
     const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -922,11 +908,11 @@ describe("CustodyRuntimeTargets", () => {
     expect(getConfigAdapter).not.toHaveBeenCalled();
   });
 
-  it.each(["config", "connection"] as const)(
+  it.each(["managed", "connection"] as const)(
     "never resolves a %s wallet from another project of the organization",
     async (owner) => {
       const wallet =
-        owner === "config"
+        owner === "managed"
           ? await seedConfig({ provider: "privy", projectId: PROJECT_ID })
           : await seedConnection(DEFAULT_CONNECTION);
       const custodyWalletId = `cwlt_${wallet.id}`;
@@ -934,7 +920,7 @@ describe("CustodyRuntimeTargets", () => {
       const read = mockStoredCredentialRead();
       const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
       vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.resolve({
@@ -981,36 +967,6 @@ describe("CustodyRuntimeTargets", () => {
       expect(await getCustodyWalletRow(custodyWalletId)).toEqual(walletRowBefore);
     }
   );
-
-  it("reads the Credential secret again after its version rotates", async () => {
-    const connection = await seedConnection(DEFAULT_CONNECTION);
-    const custodyWalletId = `cwlt_${connection.id}`;
-    const read = mockStoredCredentialRead();
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
-    const resolveSigner = () =>
-      targets.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        custodyWalletId,
-        "payments.transfer",
-        createConfigAdapterFactory(CONFIG_PUBLIC_KEY)
-      );
-
-    await resolveSigner();
-    expect(read).toHaveBeenCalledOnce();
-
-    await getDb(env)
-      .prepare(
-        `UPDATE provider_credentials
-         SET credential_version = credential_version + 1
-         WHERE id = ?`
-      )
-      .bind(connection.credentialId)
-      .run();
-
-    await resolveSigner();
-    expect(read).toHaveBeenCalledTimes(2);
-  });
 
   describe("BYOK credential fence at the custody signer", () => {
     async function connectionSigner(custodyWalletId: string) {
@@ -1088,8 +1044,7 @@ describe("CustodyRuntimeTargets", () => {
       const connection = await seedConnection(DEFAULT_CONNECTION);
       const signer = await new CustodyRuntimeTargets(
         getDb(env),
-        env,
-        new Map()
+        env
       ).getTransactionSignerForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
@@ -1118,7 +1073,7 @@ describe("CustodyRuntimeTargets", () => {
       destroyVersion: vi.fn(),
       predictFirstVersionRef: vi.fn(() => null),
     });
-    const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
       targets.getTransactionSignerForWalletRecord(
@@ -1290,43 +1245,50 @@ describe("CustodyRuntimeTargets", () => {
     });
   });
 
-  it("signs a local wallet's transaction with the key its config holds", async () => {
-    const config = await seedConfig({ provider: "local", projectId: PROJECT_ID });
-    await getDb(env).execute("UPDATE custody_configs SET config_encrypted = ? WHERE id = ?", [
-      JSON.stringify({ provider: "local", encryptedPrivateKey: "sealed-local-key" }),
-      config.id,
-    ]);
-    const decrypt = vi
-      .fn<CustodyCipher["decrypt"]>()
-      .mockResolvedValue(
-        getBase58Decoder().decode(
-          new Uint8Array([...CONFIG_KEY_SEED, ...getAddressEncoder().encode(CONFIG_PUBLIC_KEY)])
-        )
-      );
-    const signer = await new CustodyRuntimeTargets(
-      getDb(env),
+  it("signs a payments transfer from a Managed local wallet with the deployment key", async () => {
+    const key = await generateTestLocalCustodyKey();
+    const original = { mode: env.SDP_DEPLOYMENT_MODE, key: env.CUSTODY_PRIVATE_KEY };
+    env.SDP_DEPLOYMENT_MODE = "self_hosted";
+    env.CUSTODY_PRIVATE_KEY = key.privateKeyBase58;
+    onTestFinished(() => {
+      env.SDP_DEPLOYMENT_MODE = original.mode;
+      env.CUSTODY_PRIVATE_KEY = original.key;
+    });
+    const custodyWalletId = "cwlt_runtime_targets_local";
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "local",
+      id: custodyWalletId,
+      walletId: key.address,
+      publicKey: key.address,
+      purpose: "transfer",
+    });
+
+    const signer = await createOrgSignerForCustodyWallet<"payments">(
       env,
-      new Map()
-    ).getTransactionSignerForWalletRecord(
       ORGANIZATION_ID,
       PROJECT_ID,
-      `cwlt_${config.id}`,
-      "recurring.cancel",
-      (organizationId, record) =>
-        createSignerFromEncryptedConfig(
-          { ...env, SDP_DEPLOYMENT_MODE: "self_hosted" },
-          organizationId,
-          record,
-          { encrypt: vi.fn<CustodyCipher["encrypt"]>(), decrypt }
-        )
+      custodyWalletId,
+      "payments.transfer"
     );
     assertIsTransactionPartialSigner(signer);
-    const transaction = transactionFor(CONFIG_PUBLIC_KEY);
+    const transaction = transactionFor(key.address);
+    await seedProjectApiKey(getDb(env), env, {
+      key: { id: AUDIT_API_KEY.id, raw: "test-runtime-targets-key", prefix: "test" },
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      createdBy: USER_ID,
+      grants: ALL_API_KEY_GRANTS,
+    });
 
-    await expect(signer.signTransactions([transaction])).resolves.toEqual([
-      { [CONFIG_PUBLIC_KEY]: await signBytes(CONFIG_KEYS.privateKey, transaction.messageBytes) },
+    await expect(
+      runAsMoneyPrincipal({ kind: "api_key", apiKeyId: AUDIT_API_KEY.id }, () =>
+        signer.signTransactions([transaction])
+      )
+    ).resolves.toEqual([
+      { [key.address]: await signBytes(key.keys.privateKey, transaction.messageBytes) },
     ]);
-    expect(decrypt).toHaveBeenCalledExactlyOnceWith(ORGANIZATION_ID, "sealed-local-key");
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -1342,7 +1304,7 @@ describe("CustodyRuntimeTargets", () => {
           : await seedConnection(DEFAULT_CONNECTION);
       custodyReleaseChannel.outOfChannelMode = mode;
       const read = mockStoredCredentialRead();
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.admitRuntimeExecution({
@@ -1364,13 +1326,12 @@ describe("CustodyRuntimeTargets", () => {
     async (mode, owner) => {
       const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
       const connection = await seedConnection(DEFAULT_CONNECTION);
-      const targetId = owner === "config" ? config.id : connection.id;
-      const custodyWalletId = `cwlt_${targetId}`;
+      const custodyWalletId = `cwlt_${owner === "config" ? config.id : connection.id}`;
       custodyReleaseChannel.outOfChannelMode = mode;
       const read = mockStoredCredentialRead();
       const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
       const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.getTransactionSignerForWalletRecord(
@@ -1391,7 +1352,7 @@ describe("CustodyRuntimeTargets", () => {
           project_id: PROJECT_ID,
           provider: "privy",
           custody_mode: mode,
-          target_id: targetId,
+          target_id: owner === "config" ? null : connection.id,
           custody_wallet_id: custodyWalletId,
           reason: "not_in_release_channel",
         }),
@@ -1406,7 +1367,7 @@ describe("CustodyRuntimeTargets", () => {
       const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
       const connection = await seedConnection(DEFAULT_CONNECTION);
       custodyReleaseChannel.outOfChannelMode = mode;
-      const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+      const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
         targets.listWallets({
@@ -1416,7 +1377,6 @@ describe("CustodyRuntimeTargets", () => {
       ).resolves.toEqual([
         {
           id: `cwlt_${config.id}`,
-          custodyConfigId: config.id,
           provider: "privy",
           isRuntimeExecutionAllowed: mode !== "managed",
           walletId: config.walletId,
@@ -1482,28 +1442,14 @@ async function seedConfig(params: {
   const id = `cust_runtime_${params.provider}_${params.projectId}`;
   // Stored as SDP stores provider wallet ids, under the provider's prefix.
   const walletId = `${params.provider}_wallet_${params.projectId}`;
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id,
-        organizationId: ORGANIZATION_ID,
-        projectId: params.projectId,
-        provider: params.provider,
-        configEncrypted: JSON.stringify({ provider: params.provider }),
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: `cwlt_${id}`,
-        owner: { kind: "config", custodyConfigId: id },
-        walletId,
-        publicKey: CONFIG_PUBLIC_KEY,
-        label: null,
-        purpose: "transfer",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: params.projectId,
+    provider: params.provider,
+    id: `cwlt_${id}`,
+    walletId,
+    publicKey: CONFIG_PUBLIC_KEY,
+    purpose: "transfer",
   });
   return { id, walletId };
 }
@@ -1679,7 +1625,7 @@ function createConfigAdapterFactory(signerAddress: string) {
   };
   const makeSigner = keychainSigner(adapter, "privy");
 
-  return vi.fn(async (_orgId: string, _config: SigningConfigRecord) => makeSigner);
+  return vi.fn(async (_scope: ManagedScope) => makeSigner);
 }
 
 interface SeededPrivyWallet {

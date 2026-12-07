@@ -5,7 +5,7 @@ import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
@@ -63,37 +63,21 @@ describe("PaymentTransferBatchesRepository idempotency (postgres)", () => {
       members: [],
       ids: { sandbox: TEST_PROJECT_ID, production: `${TEST_PROJECT_ID}_production` },
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: "cfg_transfer_batches_exact",
-          organizationId: TEST_ORG.id,
-          projectId: TEST_PROJECT_ID,
-          provider: "local",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: TEST_CUSTODY_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: "cfg_transfer_batches_exact" },
-          walletId: TEST_WALLET_ID,
-          publicKey: SOURCE_ADDRESS,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-        {
-          id: OTHER_CUSTODY_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: "cfg_transfer_batches_exact" },
-          walletId: "wallet_transfer_batches_repo_other",
-          publicKey: OTHER_SOURCE_ADDRESS,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT_ID,
+      provider: "local",
+      id: TEST_CUSTODY_WALLET_ID,
+      walletId: TEST_WALLET_ID,
+      publicKey: SOURCE_ADDRESS,
+    });
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT_ID,
+      provider: "local",
+      id: OTHER_CUSTODY_WALLET_ID,
+      walletId: "wallet_transfer_batches_repo_other",
+      publicKey: OTHER_SOURCE_ADDRESS,
     });
 
     repo = createPostgresPaymentTransferBatchesRepository(db);
@@ -563,28 +547,13 @@ describe("PaymentTransferBatchesRepository.listStrandedTransferBatches (postgres
       members: [],
       ids: PROJECT_IDS,
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: "cfg_transfer_batches_stranded",
-          organizationId: TEST_ORG.id,
-          projectId: PROJECT_IDS.sandbox,
-          provider: "local",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: SOURCE_WALLETS.sandbox.custodyWalletId,
-          owner: { kind: "config", custodyConfigId: "cfg_transfer_batches_stranded" },
-          walletId: SOURCE_WALLETS.sandbox.walletId,
-          publicKey: SOURCE_ADDRESS,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(db, {
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT_IDS.sandbox,
+      provider: "local",
+      id: SOURCE_WALLETS.sandbox.custodyWalletId,
+      walletId: SOURCE_WALLETS.sandbox.walletId,
+      publicKey: SOURCE_ADDRESS,
     });
     await seedUnreadPrivyWallet(db, {
       organizationId: TEST_ORG.id,

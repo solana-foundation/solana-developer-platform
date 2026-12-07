@@ -35,9 +35,11 @@ import {
   StateBand,
 } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { useEarnReceiptTokens } from "@/lib/earn-receipt-tokens";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
 import { useWalletActivity } from "./use-wallet-activity";
@@ -221,6 +223,7 @@ function TokensTable({
   const projectHref = useProjectHref();
   const { balances, error } = use(balancesPromise);
   const issued = use(issuedTokensPromise);
+  const receiptTokens = useEarnReceiptTokens();
   if (error) return <p className="text-body text-tertiary">{error}</p>;
   if (balances.length === 0) {
     return (
@@ -251,7 +254,7 @@ function TokensTable({
         <TableBody>
           {balances.map((balance) => {
             const issuedToken = balance.token === "SOL" ? undefined : issued[balance.mint];
-            const name = issuedToken?.name ?? balance.token;
+            const name = issuedToken?.name ?? receiptTokens.get(balance.mint) ?? balance.token;
             // The same valuation as the total above, so a row and the total never disagree.
             const usdValue = resolveUsdBalanceValue(balance);
             return (
@@ -281,6 +284,10 @@ function TokensTable({
                           data-wallet-token-mint
                         >
                           <span className="truncate">{truncateMiddle(balance.mint, 4, 4)}</span>
+                          <UnknownMintBadge
+                            mint={balance.mint}
+                            issued={issuedToken !== undefined}
+                          />
                           <span className="hidden @2xl:contents">
                             <WalletMetadataCopyButton
                               value={balance.mint}
@@ -412,6 +419,7 @@ function RecentActivityRows({
       <WalletActivityTable
         rows={rows.slice(0, RECENT_ACTIVITY)}
         symbols={symbolsByMint(balances, issued)}
+        issued={issued}
       />
     </>
   );

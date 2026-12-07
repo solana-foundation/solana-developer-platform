@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { MessageKey } from "@/i18n/messages";
 import { ISSUED_TOKEN_MINT } from "@/test/issued-tokens";
 import {
+  balanceTokenLabel,
   countUnpricedHoldings,
   formatTokenAmount,
   formatTotalBalance,
@@ -308,5 +309,15 @@ describe("formatTotalBalance", () => {
   it("shows a dash where there is no dollar total, and $0.00 only for a measured zero", () => {
     expect(formatTotalBalance(null, "en-US")).toBe("—");
     expect(formatTotalBalance(0, "en-US")).toBe("$0.00");
+  });
+});
+
+describe("balanceTokenLabel", () => {
+  it("shortens a mint address standing in for a name", () => {
+    expect(balanceTokenLabel(SOL_MINT)).toBe(`${SOL_MINT.slice(0, 6)}…${SOL_MINT.slice(-4)}`);
+  });
+
+  it("leaves a long real name whole", () => {
+    expect(balanceTokenLabel("Kamino Prime USDC Vault")).toBe("Kamino Prime USDC Vault");
   });
 });

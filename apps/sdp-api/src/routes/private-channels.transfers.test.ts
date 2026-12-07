@@ -13,6 +13,7 @@ import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
@@ -30,9 +31,18 @@ const { createChannelTransferMock, resolveGatewayAuthMock } = vi.hoisted(() => (
   createChannelTransferMock: vi.fn(),
   resolveGatewayAuthMock: vi.fn(),
 }));
-// Counts the custody signers built for the source wallet.
-const getProviderSigner = walletSignerModule.walletSigner;
-const providerSignerMock = vi.spyOn(walletSignerModule, "walletSigner");
+// Counts the custody signers built for the source wallet, and still builds the real one.
+const providerSignerMock = vi.fn<(input: walletSignerModule.WalletSignerInput) => void>();
+const buildWalletSignerFactory = walletSignerModule.walletSignerFactory;
+const walletSignerFactorySpy = vi
+  .spyOn(walletSignerModule, "walletSignerFactory")
+  .mockImplementation((setup) => {
+    const makeSigner = buildWalletSignerFactory(setup);
+    return async (input) => {
+      providerSignerMock(input);
+      return makeSigner(input);
+    };
+  });
 const providerFetch = vi.fn<typeof fetch>();
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
@@ -384,30 +394,31 @@ async function seedRouteState(): Promise<void> {
         RECIPIENT_PC_USER_ID,
         ACTOR_USER_ID
       ),
-    db
-      .prepare(
-        `INSERT INTO custody_configs
-           (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES ('cust-pct', ?, ?, 'privy', '{}', 'active')`
-      )
-      .bind(ORGANIZATION_ID, PROJECT_ID),
-    db
-      .prepare(
-        `INSERT INTO custody_wallets
-           (id, custody_config_id, wallet_id, public_key, label, purpose, status)
-         VALUES
-           ('cw-pct-actor', 'cust-pct', ?, ?, 'Actor', 'transfer', 'active'),
-           ('cw-pct-unverified', 'cust-pct', ?, ?, 'Unverified', 'transfer', 'active'),
-           ('cw-pct-other', 'cust-pct', ?, ?, 'Other user', 'transfer', 'active')`
-      )
-      .bind(
-        ACTOR_WALLET_ID,
-        ACTOR_ADDRESS,
-        UNVERIFIED_WALLET_ID,
-        UNVERIFIED_ADDRESS,
-        OTHER_USER_WALLET_ID,
-        OTHER_USER_ADDRESS
-      ),
+  ]);
+  for (const wallet of [
+    { id: "cw-pct-actor", walletId: ACTOR_WALLET_ID, publicKey: ACTOR_ADDRESS, label: "Actor" },
+    {
+      id: "cw-pct-unverified",
+      walletId: UNVERIFIED_WALLET_ID,
+      publicKey: UNVERIFIED_ADDRESS,
+      label: "Unverified",
+    },
+    {
+      id: "cw-pct-other",
+      walletId: OTHER_USER_WALLET_ID,
+      publicKey: OTHER_USER_ADDRESS,
+      label: "Other user",
+    },
+  ]) {
+    await seedManagedCustodyWallet(db, {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "privy",
+      ...wallet,
+      purpose: "transfer",
+    });
+  }
+  await db.batch([
     db
       .prepare(
         `INSERT INTO private_channel_verified_wallets
@@ -497,7 +508,7 @@ describe("Private Channels — transfer access and routes", () => {
   installClusterRpcStub();
 
   afterAll(() => {
-    providerSignerMock.mockRestore();
+    walletSignerFactorySpy.mockRestore();
     env.PRIVY_APP_ID = originalPrivy.appId;
     env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
@@ -517,7 +528,6 @@ describe("Private Channels — transfer access and routes", () => {
     resolveGatewayAuthMock.mockReset();
     providerSignerMock.mockReset();
     createChannelTransferMock.mockResolvedValue(transferDto({}));
-    providerSignerMock.mockImplementation(getProviderSigner);
     providerFetch
       .mockReset()
       .mockImplementation(async () =>

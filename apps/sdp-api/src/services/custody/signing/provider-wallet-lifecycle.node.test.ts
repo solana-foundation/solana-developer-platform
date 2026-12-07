@@ -26,7 +26,7 @@ function stubWalletClient(create: "createDfnsApiClient" | "createIbmHavenApiClie
 afterEach(() => vi.restoreAllMocks());
 
 describe("createProviderWallet", () => {
-  it("creates additional DFNS wallets without reusing the configured signing key", async () => {
+  it("creates an additional DFNS wallet under its label with the dfns_ prefix", async () => {
     const createWallet = stubWalletClient("createDfnsApiClient");
 
     const wallet = await createProviderWallet({
@@ -34,11 +34,7 @@ describe("createProviderWallet", () => {
       orgId: "org_dfns",
       projectId: "project_dfns",
       params: { label: "DFNS treasury" },
-      parsed: {
-        provider: "dfns",
-        walletId: "wa-12345-abcde-rootwallet",
-        signingKeyId: "key-12345-abcde-rootwallet",
-      },
+      parsed: { provider: "dfns" },
     });
 
     expect(dfnsClient.createDfnsApiClient).toHaveBeenCalledExactlyOnceWith(env);
@@ -57,11 +53,7 @@ describe("createProviderWallet", () => {
       orgId: "org_ibm_haven",
       projectId: "project_ibm_haven",
       params: { label: "Haven treasury" },
-      parsed: {
-        provider: "ibm_haven",
-        walletId: "wa-12345-abcde-rootwallet",
-        signingKeyId: "key-12345-abcde-rootwallet",
-      },
+      parsed: { provider: "ibm_haven" },
     });
 
     expect(dfnsClient.createIbmHavenApiClient).toHaveBeenCalledExactlyOnceWith(env);

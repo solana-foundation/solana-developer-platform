@@ -8,7 +8,7 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import { ApiKeyService } from "@/services/api-key.service";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -377,28 +377,12 @@ describe("API key lifecycle", () => {
         allowed_ips: JSON.stringify(["203.0.113.0/24"]),
         expires_at: "2999-01-01T00:00:00.000Z",
       });
-      await seedTestCustodyRows(env, {
-        configs: [
-          {
-            id: "cust_lifecycle",
-            organizationId: ORGANIZATION_ID,
-            projectId: PROJECT_ID,
-            provider: "local",
-            configEncrypted: "test-config",
-            status: "active",
-          },
-        ],
-        wallets: [
-          {
-            id: "cwlt_lifecycle",
-            owner: { kind: "config", custodyConfigId: "cust_lifecycle" },
-            walletId: "wallet_lifecycle",
-            publicKey: "wallet_lifecycle_public_key",
-            label: null,
-            purpose: null,
-            status: "active",
-          },
-        ],
+      await seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        provider: "local",
+        id: "cwlt_lifecycle",
+        walletId: "wallet_lifecycle",
       });
       await getDb(env).execute("UPDATE api_keys SET wallet_scope = 'selected' WHERE id = ?", [
         TARGET_KEY_ID,

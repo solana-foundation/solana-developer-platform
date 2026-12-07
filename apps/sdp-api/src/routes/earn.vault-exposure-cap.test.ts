@@ -11,6 +11,7 @@ import * as earnMovements from "@/db/repositories/earn-movements.repository";
 import { app } from "@/index";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -101,19 +102,14 @@ async function seedAuth(): Promise<void> {
         keyHash,
         ALL_API_KEY_GRANTS
       ),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES ('cfg_earn_cap', ?, ?, 'privy', 'encrypted', 'active')`
-      )
-      .bind(TEST_ORG.id, TEST_PROJECT.id),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, 'cfg_earn_cap', 'privy_earn_cap', ?, 'active')`
-      )
-      .bind(CUSTODY_WALLET_ID, WALLET_ADDRESS),
   ]);
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    id: CUSTODY_WALLET_ID,
+    publicKey: WALLET_ADDRESS,
+  });
 }
 
 async function seedStrategy(

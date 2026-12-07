@@ -40,8 +40,8 @@ import type { Env } from "@/types/env";
 // Credential-bearing provider requests must resolve destinations from trusted
 // server configuration. Operation options intentionally cannot override URLs.
 export type ProvisionFireblocksOptions = CustodyProvisionFireblocksOptions & {
-  apiKey?: string;
-  apiSecretPem?: string;
+  apiKey: string;
+  apiSecretPem: string;
 };
 
 export type ProvisionPrivyOptions = CustodyProvisionPrivyOptions;
@@ -55,7 +55,6 @@ export type ProvisionTurnkeyOptions = CustodyProvisionTurnkeyOptions;
 export type ProvisionUtilaOptions = CustodyProvisionUtilaOptions & {
   serviceAccountEmail?: string;
   serviceAccountPrivateKeyPem?: string;
-  vaultId?: string;
 };
 
 export async function provisionFireblocksVaultAccount(
@@ -65,8 +64,8 @@ export async function provisionFireblocksVaultAccount(
   return provisionFireblocksVaultAccountInCustody(
     createRuntime(),
     {
-      apiKey: options.apiKey ?? env.FIREBLOCKS_API_KEY,
-      apiSecretPem: options.apiSecretPem ?? env.FIREBLOCKS_API_SECRET,
+      apiKey: options.apiKey,
+      apiSecretPem: options.apiSecretPem,
     },
     options
   );
@@ -148,7 +147,7 @@ export async function provisionUtilaWallet(
       serviceAccountEmail: options.serviceAccountEmail ?? env.UTILA_SERVICE_ACCOUNT_EMAIL,
       serviceAccountPrivateKeyPem:
         options.serviceAccountPrivateKeyPem ?? env.UTILA_SERVICE_ACCOUNT_PRIVATE_KEY,
-      vaultId: options.vaultId ?? env.UTILA_VAULT_ID,
+      vaultId: env.UTILA_VAULT_ID,
     },
     options
   );

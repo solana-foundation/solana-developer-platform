@@ -13,7 +13,7 @@ const AVAILABILITY = projectProviderAvailability({
     { provider: "privy", modes: ["managed", "byok"] },
     { provider: "fireblocks", modes: ["managed"] },
   ],
-  connected: [{ provider: "privy", mode: "managed" }],
+  connected: [],
   compliance: ["trm"],
   ramps: ["stripe", "moonpay"],
   earn: ["kamino"],
@@ -28,14 +28,14 @@ describe("availableCustodyProviders", () => {
         provider: "fireblocks",
         modes: ["managed"],
         unavailableModes: [{ mode: "byok", reason: "provider_not_entitled" }],
-        setup: { status: "not_connected" },
+        setup: { status: "provided" },
       },
       {
         family: "custody",
         provider: "privy",
         modes: ["managed", "byok"],
         unavailableModes: [],
-        setup: { status: "connected", mode: "managed" },
+        setup: { status: "provided" },
       },
     ]);
   });

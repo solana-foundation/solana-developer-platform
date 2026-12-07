@@ -16,7 +16,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -69,28 +69,12 @@ async function seed(): Promise<void> {
     if (address === null) {
       continue;
     }
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: `cust_${org}`,
-          organizationId: org,
-          projectId: `prj_${org}`,
-          provider: "local",
-          configEncrypted: "x",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: walletId(org),
-          owner: { kind: "config", custodyConfigId: `cust_${org}` },
-          walletId: `w_${org}`,
-          publicKey: address,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
+    await seedManagedCustodyWallet(db, {
+      organizationId: org,
+      projectId: `prj_${org}`,
+      provider: "local",
+      id: walletId(org),
+      publicKey: address,
     });
   }
 

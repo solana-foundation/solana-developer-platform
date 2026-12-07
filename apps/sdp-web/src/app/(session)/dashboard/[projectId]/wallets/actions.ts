@@ -3,7 +3,6 @@
 import { auth } from "@clerk/nextjs/server";
 import {
   type CustodyWalletResponse,
-  type InitializeSigningResponse,
   WALLET_FAUCET_ASSETS,
   WALLET_FAUCET_FAILURE_REASONS,
   type WalletFaucetAsset,
@@ -12,7 +11,6 @@ import {
   type WalletStablecoinFaucetAsset,
   type WalletStablecoinFaucetResponse,
 } from "@sdp/types/custody";
-import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -108,38 +106,6 @@ function toApiActionErrorMessage(
   return t("DashboardCustody.httpRequestFailed", { error: base, status });
 }
 
-/**
- * Connects the provider the form names and provisions its first wallet.
- *
- * @param formData - The submitted setup form: `provider`, optional `walletLabel`, `accountPolicy`.
- * @returns The provisioned wallet's ID, the one its dashboard page is addressed by.
- */
-async function initializeCustodyWallet(formData: FormData): Promise<string> {
-  const provider = requireCustodyProvider(formData);
-  const walletLabel = getOptionalString(formData, "walletLabel");
-  const accountPolicy = getOptionalString(formData, "accountPolicy");
-
-  const payload: Record<string, unknown> = {
-    provider,
-    walletLabel,
-  };
-
-  if (provider !== "fireblocks" && accountPolicy) {
-    payload.accountPolicy = accountPolicy;
-  }
-
-  const client = await createSdpApiClient();
-  const { walletId } = await client.fetch<InitializeSigningResponse>(
-    "/v1/wallets/managed-signing/initialize-with-wallet",
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-      headers: actionIdempotencyHeaders(formData.get("idempotencyKey")),
-    }
-  );
-  return walletId;
-}
-
 async function revalidateWalletPaths() {
   revalidatePath(await requestProjectHref("/dashboard/wallets"));
 }
@@ -158,7 +124,7 @@ function parseWalletPurpose(value: string | undefined): string | undefined {
 
 /**
  * Creates a wallet in the provider account the form names: the connection
- * when one is chosen (BYOK), otherwise the provider's Managed config. The
+ * when one is chosen (BYOK), otherwise SDP's Managed account for the provider. The
  * request always names exactly one of them; there is no default to fall to.
  *
  * @param formData - The submitted wallet form: `provider`, optional `connectionId`, optional
@@ -196,44 +162,6 @@ export type WalletSetupActionResult =
       /** What the failure settles about the browser's key (`useActionIdempotencyKey`). */
       answer: ApiAnswer;
     };
-
-export type InitializeCustodySetupActionResult =
-  | WalletSetupActionResult
-  | {
-      status: "provider_already_set_up";
-      answer: ApiAnswer;
-    };
-
-/**
- * Connects a provider from the setup flow. `/managed-signing/initialize-with-wallet` answers 409 only when
- * the project already holds this provider's Managed config; that is reported
- * as its own result so the flow can send the user to add a wallet instead.
- *
- * @param formData - The submitted setup form.
- * @returns The setup outcome.
- */
-export async function initializeCustodySetupAction(
-  formData: FormData
-): Promise<InitializeCustodySetupActionResult> {
-  const t = await getTranslations();
-  try {
-    const walletId = await initializeCustodyWallet(formData);
-    await revalidateWalletPaths();
-    return { status: "success", walletId };
-  } catch (error) {
-    const answer = sdpApiAnswer(error);
-    // Only the provider's own conflict means it is set up. The key's refusals (a
-    // request still in flight, an unknown outcome) are errors the user can act on.
-    if (answer.status === 409 && !isIdempotencyErrorCode(answer.code)) {
-      return { status: "provider_already_set_up", answer };
-    }
-    return {
-      status: "error",
-      message: toApiActionErrorMessage(error, t),
-      answer: sdpApiAnswer(error),
-    };
-  }
-}
 
 export async function createCustodySetupWalletAction(
   formData: FormData

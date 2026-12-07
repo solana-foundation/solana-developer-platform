@@ -10,7 +10,7 @@ import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
-import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -27,7 +27,6 @@ const OTHER_ORG = "org_queued_withdrawal_repo_other";
 const USER = "usr_queued_withdrawal_repo";
 const PROJECT = "prj_queued_withdrawal_repo";
 const OTHER_PROJECT = "prj_queued_withdrawal_repo_other";
-const CONFIG = "cfg_queued_withdrawal_repo";
 const WALLET = "cwlt_queued_withdrawal_repo";
 const OWNER = "7YfVedaQueueOwner111111111111111111111111111";
 const VAULT = "8VfVedaQueueVault111111111111111111111111111";
@@ -184,7 +183,7 @@ describe("Earn queued withdrawal repository", () => {
       ).rejects.toThrow(/foreign key/i);
     });
 
-    it("scopes discovery builds to a config or connection even for system writers", async () => {
+    it("scopes discovery builds to the wallet's organization, project and environment even for system writers", async () => {
       const db = getDb(env);
       const strategy = await createPostgresEarnRepository(db).upsertStrategy({
         provider: "veda",
@@ -225,25 +224,14 @@ describe("Earn queued withdrawal repository", () => {
         ["foreign", OTHER_ORG, OTHER_PROJECT],
         ["other_project", ORG, `${PROJECT}_production`],
       ]) {
-        const configId = `cfg_discovery_${suffix}`;
         const walletId = `cwlt_discovery_${suffix}`;
         if (suffix === "foreign") {
-          await insertTestCustodyConfigRow(db, {
-            id: configId,
+          await seedManagedCustodyWallet(db, {
             organizationId,
             projectId,
             provider: "local",
-            configEncrypted: "encrypted",
-            status: "active",
-          });
-          await insertTestCustodyWalletRow(db, {
             id: walletId,
-            owner: { kind: "config", custodyConfigId: configId },
-            walletId,
             publicKey: OWNER,
-            label: null,
-            purpose: null,
-            status: "active",
           });
           await expect(
             runWithSystemDatabaseIdentity("test:queued-source-binding", () =>
@@ -287,6 +275,41 @@ describe("Earn queued withdrawal repository", () => {
           )
         )
       ).toBe(1);
+      await expect(
+        runWithSystemDatabaseIdentity("test:queued-source-binding", () =>
+          db.execute(
+            "UPDATE earn_wallet_withdrawal_request_transactions SET environment = 'production' WHERE id = ?",
+            [built.id]
+          )
+        )
+      ).rejects.toThrow(/custody source/i);
+    });
+
+    it("re-checks a build's custody source only when a column it binds changes", async () => {
+      const db = getDb(env);
+      const built = await queuedBuild({
+        positionId: POSITION,
+        custodyWalletId: WALLET,
+        ownerAddress: OWNER,
+      });
+      // The wallet no longer matches the build, so any re-check would refuse it.
+      await db.execute("UPDATE custody_wallets SET public_key = ? WHERE id = ?", [
+        OWNER_ADDRESS,
+        WALLET,
+      ]);
+
+      expect(
+        await db.execute(
+          "UPDATE earn_wallet_withdrawal_request_transactions SET updated_at = sdp_iso_now() WHERE id = ?",
+          [built.id]
+        )
+      ).toBe(1);
+      await expect(
+        db.execute(
+          "UPDATE earn_wallet_withdrawal_request_transactions SET owner_address = owner_address WHERE id = ?",
+          [built.id]
+        )
+      ).rejects.toThrow(/custody source/i);
     });
 
     it("retains row locks, update counts and irreversible execution guards", async () => {
@@ -454,22 +477,12 @@ describe("Earn queued withdrawal repository", () => {
       members: [],
       ids: { sandbox: OTHER_PROJECT, production: `${OTHER_PROJECT}_production` },
     });
-    await insertTestCustodyConfigRow(db, {
-      id: CONFIG,
+    await seedManagedCustodyWallet(db, {
       organizationId: ORG,
       projectId: PROJECT,
       provider: "local",
-      configEncrypted: "encrypted",
-      status: "active",
-    });
-    await insertTestCustodyWalletRow(db, {
       id: WALLET,
-      owner: { kind: "config", custodyConfigId: CONFIG },
-      walletId: "queued-wallet",
       publicKey: OWNER,
-      label: null,
-      purpose: null,
-      status: "active",
     });
     await db
       .prepare(

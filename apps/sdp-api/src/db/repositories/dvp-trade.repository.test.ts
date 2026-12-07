@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { deriveDvpSettlementAvailability } from "@/services/dvp/observe";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   expectProjectScoped,
@@ -22,7 +22,6 @@ import type {
 import { createPostgresDvpTradeRepository } from "./dvp-trade.repository.postgres";
 
 const TEST_PROJECT_ID = "prj_dvp_repo_test";
-const CUSTODY_CONFIG_ID = "cust_dvp_repo_test";
 const CUSTODY_WALLET_ID = "cwlt_dvp_repo_test";
 const OTHER_CUSTODY_WALLET_ID = "cwlt_dvp_repo_other";
 
@@ -126,38 +125,18 @@ describe("DvpTradeRepository (postgres)", () => {
       members: [],
       ids: { sandbox: TEST_PROJECT_ID, production: `${TEST_PROJECT_ID}_production` },
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        {
-          id: CUSTODY_CONFIG_ID,
-          organizationId: TEST_ORG.id,
-          projectId: TEST_PROJECT_ID,
-          provider: "local",
-          configEncrypted: "x",
-          status: "active",
-        },
-      ],
-      wallets: [
-        {
-          id: CUSTODY_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: CUSTODY_CONFIG_ID },
-          walletId: "w1",
-          publicKey: WALLET_A_PUBKEY,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-        {
-          id: OTHER_CUSTODY_WALLET_ID,
-          owner: { kind: "config", custodyConfigId: CUSTODY_CONFIG_ID },
-          walletId: "w2",
-          publicKey: WALLET_B_PUBKEY,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
-    });
+    for (const [id, publicKey] of [
+      [CUSTODY_WALLET_ID, WALLET_A_PUBKEY],
+      [OTHER_CUSTODY_WALLET_ID, WALLET_B_PUBKEY],
+    ] as const) {
+      await seedManagedCustodyWallet(db, {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        provider: "local",
+        id,
+        publicKey,
+      });
+    }
 
     repo = createPostgresDvpTradeRepository(db);
   });

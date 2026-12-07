@@ -10,7 +10,12 @@ import * as custodyProvisioning from "@/services/custody/provisioning";
 import { privyWalletExternalId } from "@/services/custody/signing/provider-wallet-lifecycle";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import {
+  seedByokCustodyWallet,
+  seedManagedCustodyWallet,
+  type TestCustodyOwner,
+  type TestCustodyWalletFields,
+} from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
@@ -26,7 +31,6 @@ const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWa
 const ORGANIZATION_ID = "org_custody_wallet_owner";
 const PROJECT_ID = "prj_custody_wallet_owner";
 const USER_ID = "usr_custody_wallet_owner";
-const CONFIG_ID = "cust_cfg_wallet_owner_privy";
 const CONFIG_WALLET_RECORD_ID = "cwlt_wallet_owner_config";
 const CREDENTIAL_ID = "pcred_wallet_owner";
 const CONNECTION_ID = "cconn_wallet_owner";
@@ -80,28 +84,15 @@ async function seedFixture(): Promise<void> {
      ) VALUES (?, ?, ?, ?, 'Test', ?, ?, ?, 'active')`,
     [API_KEY.id, ORGANIZATION_ID, PROJECT_ID, USER_ID, API_KEY.prefix, keyHash, ALL_API_KEY_GRANTS]
   );
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "privy",
-        configEncrypted: JSON.stringify({ provider: "privy" }),
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: CONFIG_WALLET_RECORD_ID,
-        owner: { kind: "config", custodyConfigId: CONFIG_ID },
-        walletId: "privy_wallet_owner_config",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-        label: "Managed",
-        purpose: "root",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    id: CONFIG_WALLET_RECORD_ID,
+    walletId: "privy_wallet_owner_config",
+    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+    label: "Managed",
+    purpose: "root",
   });
   const stored = await writeTestPrivyCredentialSecret(env, {
     organizationId: ORGANIZATION_ID,
@@ -220,7 +211,7 @@ describe("Custody wallet owner contract", () => {
     expect(await readWalletRows()).toEqual(before);
   });
 
-  it("creates a Managed wallet under the named provider's config", async () => {
+  it("creates a Managed wallet that carries its project's scope and no Connection", async () => {
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: "managed_created",
       address: CREATED_PUBLIC_KEY,
@@ -237,7 +228,6 @@ describe("Custody wallet owner contract", () => {
     expect(body.data).toEqual({
       wallet: {
         id: expect.any(String),
-        custodyConfigId: CONFIG_ID,
         isRuntimeExecutionAllowed: true,
         walletId: "privy_managed_created",
         publicKey: CREATED_PUBLIC_KEY,
@@ -250,12 +240,18 @@ describe("Custody wallet owner contract", () => {
     expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
     expect(
       await getDb(env).queryOne(
-        "SELECT custody_config_id, custody_connection_id, wallet_id, public_key FROM custody_wallets WHERE id = ?",
+        `SELECT custody_config_id, custody_connection_id, organization_id, project_id, provider,
+                environment, wallet_id, public_key
+           FROM custody_wallets WHERE id = ?`,
         [custodyWalletResponse.parse(body).data.wallet.id]
       )
     ).toEqual({
-      custody_config_id: CONFIG_ID,
+      custody_config_id: null,
       custody_connection_id: null,
+      organization_id: ORGANIZATION_ID,
+      project_id: PROJECT_ID,
+      provider: "privy",
+      environment: "sandbox",
       wallet_id: "privy_managed_created",
       public_key: CREATED_PUBLIC_KEY,
     });
@@ -469,33 +465,15 @@ describe("Custody wallet owner contract", () => {
     // own wallet back, and its insert can fail on the owner-and-wallet unique
     // constraint rather than the request id's.
     it.each([
-      [
-        "Managed",
-        "another",
-        { provider: "privy", label: "Treasury" },
-        { custodyConfigId: CONFIG_ID },
-      ],
-      [
-        "Managed",
-        "the same",
-        { provider: "privy", label: "Treasury" },
-        { custodyConfigId: CONFIG_ID },
-      ],
-      [
-        "BYOK",
-        "another",
-        { connectionId: CONNECTION_ID, label: "Settlement" },
-        { custodyConnectionId: CONNECTION_ID },
-      ],
-      [
-        "BYOK",
-        "the same",
-        { connectionId: CONNECTION_ID, label: "Settlement" },
-        { custodyConnectionId: CONNECTION_ID },
-      ],
+      ["Managed", "another", { provider: "privy", label: "Treasury" }, null],
+      ["Managed", "the same", { provider: "privy", label: "Treasury" }, null],
+      ["BYOK", "another", { connectionId: CONNECTION_ID, label: "Settlement" }, CONNECTION_ID],
+      ["BYOK", "the same", { connectionId: CONNECTION_ID, label: "Settlement" }, CONNECTION_ID],
     ])(
       "answers a %s create that loses the race for its request id, holding %s provider wallet, from the row that won",
-      async (_kind, loserWallet, body, owner) => {
+      async (_kind, loserWallet, body, custodyConnectionId) => {
+        // A Managed wallet answers with no Connection; a BYOK wallet names its own.
+        const owner = custodyConnectionId === null ? {} : { custodyConnectionId };
         provisionPrivyWalletMock.mockImplementationOnce(async () => {
           // A concurrent attempt under the same key recorded its wallet first.
           const claim = required(
@@ -504,23 +482,20 @@ describe("Custody wallet owner contract", () => {
               [KEY]
             )
           );
-          await seedTestCustodyRows(env, {
-            configs: [],
-            wallets: [
-              {
-                id: "cwlt_raced_winner",
-                owner:
-                  "custodyConfigId" in owner
-                    ? { kind: "config", custodyConfigId: owner.custodyConfigId }
-                    : { kind: "connection", custodyConnectionId: owner.custodyConnectionId },
-                walletId: "privy_raced_winner",
-                publicKey: CREATED_PUBLIC_KEY,
-                label: body.label,
-                purpose: null,
-                status: "active",
-              },
-            ],
-          });
+          const winner = {
+            organizationId: ORGANIZATION_ID,
+            projectId: PROJECT_ID,
+            provider: "privy",
+            id: "cwlt_raced_winner",
+            walletId: "privy_raced_winner",
+            publicKey: CREATED_PUBLIC_KEY,
+            label: body.label,
+          } satisfies TestCustodyOwner & TestCustodyWalletFields;
+          if (custodyConnectionId === null) {
+            await seedManagedCustodyWallet(getDb(env), winner);
+          } else {
+            await seedByokCustodyWallet(getDb(env), { ...winner, custodyConnectionId });
+          }
           await getDb(env).execute(
             `UPDATE custody_wallets SET idempotency_request_id = ?, idempotency_fingerprint = ?
               WHERE id = 'cwlt_raced_winner'`,
@@ -553,7 +528,7 @@ describe("Custody wallet owner contract", () => {
                 )`
           )
         ).toEqual({ count: 0 });
-        if ("custodyConnectionId" in owner) {
+        if (custodyConnectionId !== null) {
           // The BYOK outcome names the wallet that won, not the loser's unsaved id.
           expect(
             await getDb(env).queryOne(

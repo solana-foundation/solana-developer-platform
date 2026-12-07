@@ -1,4 +1,5 @@
 import {
+  type Address,
   createKeyPairFromBytes,
   getAddressFromPublicKey,
   getBase58Codec,
@@ -8,13 +9,9 @@ import type { ProviderResponse, Sender } from "#/provider";
 import { SigningError } from "#/signing";
 import { encodeLocalBytes, LOCAL_SIGN_PATH, LOCAL_WALLET_PATH, localSignBodySchema } from "./api";
 
-/**
- * The sender for a local wallet: it holds the key and answers the local provider's requests
- * in-process, where another provider's sender would reach a network.
- *
- * @param privateKeyBase58 - A 64-byte, Base58-encoded Solana keypair.
- */
-export async function createLocalSender(privateKeyBase58: string): Promise<Sender> {
+async function parseLocalKeyPair(
+  privateKeyBase58: string
+): Promise<{ keyPair: Awaited<ReturnType<typeof createKeyPairFromBytes>>; address: Address }> {
   let secretKey: ReturnType<ReturnType<typeof getBase58Codec>["encode"]>;
   try {
     secretKey = getBase58Codec().encode(privateKeyBase58);
@@ -29,7 +26,26 @@ export async function createLocalSender(privateKeyBase58: string): Promise<Sende
     );
   }
   const keyPair = await createKeyPairFromBytes(secretKey);
-  const address = await getAddressFromPublicKey(keyPair.publicKey);
+  return { keyPair, address: await getAddressFromPublicKey(keyPair.publicKey) };
+}
+
+/**
+ * The address a local key signs as, after the same checks its sender makes.
+ *
+ * @param privateKeyBase58 - A 64-byte, Base58-encoded Solana keypair.
+ */
+export async function localKeyAddress(privateKeyBase58: string): Promise<Address> {
+  return (await parseLocalKeyPair(privateKeyBase58)).address;
+}
+
+/**
+ * The sender for a local wallet: it holds the key and answers the local provider's requests
+ * in-process, where another provider's sender would reach a network.
+ *
+ * @param privateKeyBase58 - A 64-byte, Base58-encoded Solana keypair.
+ */
+export async function createLocalSender(privateKeyBase58: string): Promise<Sender> {
+  const { keyPair, address } = await parseLocalKeyPair(privateKeyBase58);
 
   return async (request): Promise<ProviderResponse> => {
     if (request.method === "GET" && request.path === LOCAL_WALLET_PATH) {

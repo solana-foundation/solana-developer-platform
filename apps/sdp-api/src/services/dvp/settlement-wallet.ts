@@ -18,9 +18,10 @@ import type { CustodyWalletOwnerTarget } from "@sdp/types/custody";
 import { type Address, address } from "@solana/kit";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
-import { conflict, notFound } from "@/lib/errors";
+import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { provisionApiKeyWallet } from "@/services/api-key-wallet-provisioning.service";
+import { decideManagedCustodyProvided } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 
 /** Shown in the custody wallet list so this wallet is not a mystery row. */
@@ -145,46 +146,30 @@ export async function getOrCreateDvpSettlementWallet(
 /**
  * Picks the Privy backend a new settlement wallet is created under:
  *
- * - Sandbox with an active Managed Privy config: the Managed config, however many
- *   active Privy BYOK connections the project also has.
- * - Sandbox without one, and every Production project (Managed config ignored):
- *   exactly one active Privy BYOK connection is used; zero, or more than one, is
- *   refused with 409 `dvp_settlement_privy_unavailable`.
+ * - Where SDP provides Privy as Managed custody (Sandbox, with the deployment
+ *   holding Privy's credentials): Managed Privy, however many active Privy BYOK
+ *   connections the project also has.
+ * - Everywhere else: exactly one active Privy BYOK connection is used; zero, or
+ *   more than one, is refused with 409 `dvp_settlement_privy_unavailable`.
  *
- * The more-than-one-connection 409 therefore applies only where no Managed config
- * is taken.
- *
- * Decided from database reads alone and writes nothing, so a refusal precedes
- * every provider call. A connection that stops being usable after this choice is
- * refused by the connection wallet path's own runtime check, not re-checked here.
+ * Decided from database reads and deployment configuration alone and writes
+ * nothing, so a refusal precedes every provider call. A connection that stops
+ * being usable after this choice is refused by the connection wallet path's own
+ * runtime check, not re-checked here.
  *
  * @param env - API process environment.
  * @param scope - Organization and project the trade belongs to.
  * @returns The connection or Managed provider the settlement wallet lives under.
- * @throws 404 when the project is not in the organization.
- * @throws 409 when no Managed config is taken and the project has zero or more than one active Privy connection.
+ * @throws 404 when the project is not an active project of the organization.
+ * @throws 409 when Managed Privy is not provided and the project has zero or more than one active Privy connection.
  */
 async function resolveDvpSettlementOwner(
   env: Env,
   scope: Scope
 ): Promise<CustodyWalletOwnerTarget> {
   const db = getDb(env);
-  const [project, connections] = await Promise.all([
-    db
-      .prepare(
-        `SELECT p.environment,
-                EXISTS (
-                  SELECT 1 FROM custody_configs cfg
-                   WHERE cfg.organization_id = p.organization_id
-                     AND cfg.project_id = p.id
-                     AND cfg.provider = 'privy'
-                     AND cfg.status = 'active'
-                ) AS has_managed_privy
-           FROM projects p
-          WHERE p.id = ? AND p.organization_id = ?`
-      )
-      .bind(scope.projectId, scope.organizationId)
-      .first<{ environment: SdpEnvironment; has_managed_privy: boolean }>(),
+  const [managedPrivy, connections] = await Promise.all([
+    decideManagedCustodyProvided(env, db, scope, "privy"),
     db
       .prepare(
         `SELECT id
@@ -198,23 +183,15 @@ async function resolveDvpSettlementOwner(
       .bind(scope.organizationId, scope.projectId)
       .all<{ id: string }>(),
   ]);
-  if (!project) {
-    throw notFound("Project");
-  }
 
-  const connectionIds = connections.results.map((connection) => connection.id);
-  switch (project.environment) {
-    case "production":
-      return singlePrivyConnection(scope, project.environment, connectionIds);
-    case "sandbox":
-      return project.has_managed_privy
-        ? { provider: "privy" }
-        : singlePrivyConnection(scope, project.environment, connectionIds);
-    default: {
-      const unhandled: never = project.environment;
-      throw new Error(`Unknown project environment: ${String(unhandled)}`);
-    }
+  if (managedPrivy.provided) {
+    return { provider: "privy" };
   }
+  return singlePrivyConnection(
+    scope,
+    managedPrivy.environment,
+    connections.results.map((connection) => connection.id)
+  );
 }
 
 /**

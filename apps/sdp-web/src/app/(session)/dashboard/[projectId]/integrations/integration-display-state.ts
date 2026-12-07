@@ -22,6 +22,8 @@ export function integrationDisplayState(
       switch (integration.setup.status) {
         case "connected":
           return { status: "connected", mode: integration.setup.mode };
+        case "provided":
+          return { status: "provided" };
         case "not_connected":
           return hasCustodyMode(integration.modes)
             ? { status: "not_configured", modes: integration.modes }

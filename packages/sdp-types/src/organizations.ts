@@ -196,8 +196,8 @@ export function normalizeOrganizationTier(value: string | null | undefined): Org
 
 /**
  * An organization's onboarding progress. `custodyProviders` lists, in
- * `CUSTODY_PROVIDERS` order, every provider with an active Managed config or an
- * active BYOK connection in the default sandbox project.
+ * `CUSTODY_PROVIDERS` order, every provider SDP provides as Managed custody or
+ * with an active BYOK connection in the default sandbox project.
  */
 export interface OrganizationOnboardingSetup {
   status: "not_started" | "in_progress" | "complete";

@@ -18,6 +18,7 @@ import { runWithOperatorDatabaseAccess } from "@/db/operator-access";
 import { createCounterpartiesRepository } from "@/db/repositories/repository-factory";
 import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import { createTenantScope } from "@/lib/tenant-scope";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -182,6 +183,33 @@ describe("database-enforced tenant isolation", () => {
            VALUES ('ctp_tenant_isolation_smuggled', ?, ?, 'individual', 'Mallory', 'active',
                    '{}'::jsonb)`,
           [ORG_B, PROJECT_B]
+        )
+      )
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it("scopes a Managed custody wallet to its own organization", async () => {
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORG_A,
+      projectId: PROJECT_A,
+      provider: "privy",
+      id: "cwlt_tenant_isolation_a",
+    });
+    const readAs = (organizationId: string) =>
+      runWithTenantDatabaseIdentity({ organizationId }, () =>
+        getDb(env).queryMany<{ id: string }>("SELECT id FROM custody_wallets")
+      );
+
+    expect(await readAs(ORG_A)).toEqual([{ id: "cwlt_tenant_isolation_a" }]);
+    expect(await readAs(ORG_B)).toEqual([]);
+    await expect(
+      runWithTenantDatabaseIdentity({ organizationId: ORG_B }, () =>
+        getDb(env).execute(
+          `INSERT INTO custody_wallets
+             (id, wallet_id, public_key, organization_id, project_id, provider, environment)
+           VALUES ('cwlt_tenant_isolation_smuggled', 'privy_smuggled', 'smuggled', ?, ?,
+                   'privy', 'sandbox')`,
+          [ORG_A, PROJECT_A]
         )
       )
     ).rejects.toThrow(/row-level security/);

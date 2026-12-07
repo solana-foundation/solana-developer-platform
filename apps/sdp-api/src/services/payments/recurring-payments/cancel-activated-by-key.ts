@@ -28,7 +28,7 @@ export async function cancelRecurringPaymentsActivatedByKey(
   const rows = await createPostgresPaymentRecurringPaymentsRepository(
     getDb(env)
   ).listLiveRecurringPaymentsActivatedByApiKey(scope);
-  const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
+  const targets = new CustodyRuntimeTargets(getDb(env), env);
   const result: CancelActivatedByKeyResult = { canceled: [], failed: [] };
   for (const recurringPayment of rows) {
     if (!isRecurringPaymentLifecycleClaimableStatus("cancel", recurringPayment.status)) {
