@@ -11,7 +11,10 @@ import {
   GET as readMainnetAccess,
   POST as requestMainnetAccess,
 } from "./organizations/[organizationId]/mainnet-access/route";
-import { PATCH as updateOrganization } from "./organizations/[organizationId]/route";
+import {
+  GET as readOrganization,
+  PATCH as updateOrganization,
+} from "./organizations/[organizationId]/route";
 
 const memberParams = { params: Promise.resolve({ memberId: "mem_test/1" }) };
 const organizationParams = { params: Promise.resolve({ organizationId: "org_test/1" }) };
@@ -49,6 +52,11 @@ describe("Settings dashboard routes", () => {
       "/v1/members/invitations",
     ],
     ["route.dashboard.members.leave", (request) => leaveOrganization(request), "/v1/members/me"],
+    [
+      "route.dashboard.organizations.read",
+      (request) => readOrganization(request, organizationParams),
+      "/v1/organizations/org_test%2F1",
+    ],
     [
       "route.dashboard.organizations.update",
       (request) => updateOrganization(request, organizationParams),

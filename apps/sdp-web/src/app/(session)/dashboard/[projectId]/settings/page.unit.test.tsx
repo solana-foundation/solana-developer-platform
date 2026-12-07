@@ -23,7 +23,7 @@ import { MainnetAccessSection } from "./mainnet-access-section";
 import { MembersSection } from "./members-section";
 import { OrganizationAccessSection } from "./organization-access-section";
 import { OrganizationAlertEmailsSection } from "./organization-alert-emails-section";
-import { OrganizationDetailsSection } from "./organization-details-section";
+import { OrganizationDetails } from "./organization-details";
 import SettingsPage from "./page";
 import { SettingsWorkspace } from "./settings-workspace";
 
@@ -36,24 +36,36 @@ function sectionTypes(panel: ReactNode): SectionTypes | null {
   );
 }
 
+function organizationDetailsProps(panel: ReactNode) {
+  if (!isValidElement<{ children: ReactNode }>(panel)) return null;
+  return Children.toArray(panel.props.children).flatMap((child) =>
+    isValidElement<ComponentProps<typeof OrganizationDetails>>(child) &&
+    child.type === OrganizationDetails
+      ? [child.props]
+      : []
+  );
+}
+
 describe("settings page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setPageRequest(`/dashboard/${PRODUCTION_PROJECT.id}/settings`);
     mocks.auth.mockResolvedValue({ userId: "user_test", orgId: "org_test" });
+    vi.spyOn(sdpApi, "requestOrganizationId").mockResolvedValue("org_sdp");
   });
 
   it.each<
     [
       OrganizationRole,
       { general: SectionTypes; members: SectionTypes | null; security: SectionTypes | null },
+      boolean,
     ]
   >([
     [
       "admin",
       {
         general: [
-          OrganizationDetailsSection,
+          OrganizationDetails,
           DashboardQuickStart,
           MainnetAccessSection,
           OrganizationAlertEmailsSection,
@@ -61,27 +73,35 @@ describe("settings page", () => {
         members: [MembersSection],
         security: [OrganizationAccessSection],
       },
+      true,
     ],
     [
       "member",
       {
-        general: [OrganizationDetailsSection, LeaveOrganizationSection],
+        general: [OrganizationDetails, LeaveOrganizationSection],
         members: null,
         security: null,
       },
+      false,
     ],
-  ])("fills each tab with the sections SDP's %s role holds", async (role, panels) => {
-    vi.spyOn(sdpApi, "requestMemberRole").mockResolvedValue(role);
+  ])(
+    "fills each tab with the sections SDP's %s role holds, rename only for admins",
+    async (role, panels, canRename) => {
+      vi.spyOn(sdpApi, "requestMemberRole").mockResolvedValue(role);
 
-    const page: ReactElement<ComponentProps<typeof SettingsWorkspace>> = await SettingsPage({
-      searchParams: Promise.resolve({}),
-    });
+      const page: ReactElement<ComponentProps<typeof SettingsWorkspace>> = await SettingsPage({
+        searchParams: Promise.resolve({}),
+      });
 
-    expect(page.type).toBe(SettingsWorkspace);
-    expect({
-      general: sectionTypes(page.props.general),
-      members: sectionTypes(page.props.members),
-      security: sectionTypes(page.props.security),
-    }).toEqual(panels);
-  });
+      expect(page.type).toBe(SettingsWorkspace);
+      expect({
+        general: sectionTypes(page.props.general),
+        members: sectionTypes(page.props.members),
+        security: sectionTypes(page.props.security),
+      }).toEqual(panels);
+      expect(organizationDetailsProps(page.props.general)).toEqual([
+        { organizationId: "org_sdp", clerkOrganizationId: "org_test", canRename },
+      ]);
+    }
+  );
 });

@@ -6,17 +6,12 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
-import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
-import { SANDBOX_PROJECT } from "@/test/projects";
-import { restoreWindowLocation } from "@/test/window-location";
+import { FreshSWRCache } from "@/test/swr";
 import { OrganizationDetails } from "./organization-details";
 import * as organizationSettings from "./organization-settings";
 
-vi.mock("next/navigation", () => import("@/test/next-navigation"));
-
-const SETTINGS_URL = `/dashboard/${SANDBOX_PROJECT.id}/settings`;
-
 const mocks = {
+  read: vi.spyOn(organizationSettings, "readOrganizationName"),
   save: vi.spyOn(organizationSettings, "saveOrganizationName"),
   reloadClerkOrganization: vi.fn(),
   toast: {
@@ -28,12 +23,13 @@ const mocks = {
 function renderDetails(canRename: boolean) {
   render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <OrganizationDetails
-        organizationId="org_sdp"
-        clerkOrganizationId="org_clerk_test"
-        initialName="Acme"
-        canRename={canRename}
-      />
+      <FreshSWRCache>
+        <OrganizationDetails
+          organizationId="org_sdp"
+          clerkOrganizationId="org_clerk_test"
+          canRename={canRename}
+        />
+      </FreshSWRCache>
     </I18nProvider>
   );
 }
@@ -48,8 +44,8 @@ async function rename(user: ReturnType<typeof userEvent.setup>, name: string) {
 }
 
 beforeEach(() => {
-  resetDashboardNavigation();
-  window.history.replaceState(null, "", SETTINGS_URL);
+  mocks.read.mockReset();
+  mocks.read.mockResolvedValue("Acme");
   mocks.save.mockReset();
   mocks.reloadClerkOrganization.mockReset();
   mocks.reloadClerkOrganization.mockResolvedValue(undefined);
@@ -62,30 +58,39 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  restoreWindowLocation();
 });
 
 describe("OrganizationDetails", () => {
-  it("offers no rename to a member who may not rename", () => {
+  it("offers no rename to a member who may not rename", async () => {
     renderDetails(false);
 
-    screen.getByText("Acme");
+    await screen.findByText("Acme");
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   });
 
-  it("saves the trimmed name and shows the name the API stored", async () => {
+  it("shows why the name could not be read", async () => {
+    mocks.read.mockRejectedValue(new Error("forbidden"));
+    renderDetails(true);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not load the organization: forbidden"
+    );
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  });
+
+  it("saves the trimmed name and shows the API's answer without reading it again", async () => {
     mocks.save.mockResolvedValue({ ok: true, value: "Acme Labs Inc." });
     const user = userEvent.setup();
     renderDetails(true);
 
-    await user.click(screen.getByRole("button", { name: "Rename" }));
+    await user.click(await screen.findByRole("button", { name: "Rename" }));
     await rename(user, "  Acme Labs  ");
 
     await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("Organization renamed"));
     expect(mocks.save).toHaveBeenCalledWith("org_sdp", "Acme Labs", expect.any(String));
     screen.getByText("Acme Labs Inc.");
     expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
-    expect(dashboardRouter.replace).toHaveBeenCalledWith(SETTINGS_URL, { scroll: false });
+    expect(mocks.read).toHaveBeenCalledOnce();
     expect(mocks.reloadClerkOrganization).toHaveBeenCalledOnce();
   });
 
@@ -97,13 +102,12 @@ describe("OrganizationDetails", () => {
     const user = userEvent.setup();
     renderDetails(true);
 
-    await user.click(screen.getByRole("button", { name: "Rename" }));
+    await user.click(await screen.findByRole("button", { name: "Rename" }));
     await rename(user, "Acme Labs");
     await waitFor(() =>
       expect(mocks.toast.error).toHaveBeenCalledWith("Could not rename the organization: conflict")
     );
     screen.getByDisplayValue("Acme Labs");
-    expect(dashboardRouter.replace).not.toHaveBeenCalled();
 
     await user.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledTimes(2));
@@ -122,7 +126,7 @@ describe("OrganizationDetails", () => {
     const user = userEvent.setup();
     renderDetails(true);
 
-    await user.click(screen.getByRole("button", { name: "Rename" }));
+    await user.click(await screen.findByRole("button", { name: "Rename" }));
     await rename(user, "Acme Labs");
 
     await waitFor(() =>

@@ -7,6 +7,7 @@ import {
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import {
+  readOrganizationName,
   saveOrganizationAlertEmails,
   saveOrganizationIpAllowlist,
   saveOrganizationName,
@@ -96,5 +97,24 @@ describe("organization settings saves", () => {
     stubDashboardFetch(() => dashboardDataResponse(200, { settings: { alertEmails: "no" } }));
 
     expect((await saveOrganizationAlertEmails("org_sdp", false, "key_unreadable")).ok).toBe(false);
+  });
+});
+
+describe("readOrganizationName", () => {
+  it("reads the name SDP stores", async () => {
+    const fetchMock = stubDashboardFetch(() =>
+      dashboardDataResponse(200, { id: "org_sdp", name: "Acme Labs" })
+    );
+
+    expect(await readOrganizationName("org_sdp")).toBe("Acme Labs");
+    expect(sentDashboardRequests(fetchMock).map(({ method, path }) => [method, path])).toEqual([
+      ["GET", "/api/dashboard/organizations/org_sdp"],
+    ]);
+  });
+
+  it("throws the API's refusal for SWR to hold", async () => {
+    stubDashboardFetch(() => dashboardErrorResponse(403, "forbidden"));
+
+    await expect(readOrganizationName("org_sdp")).rejects.toThrow("forbidden");
   });
 });
