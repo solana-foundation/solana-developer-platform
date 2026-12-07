@@ -1,6 +1,6 @@
 import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
@@ -219,7 +219,7 @@ async function seedScope(): Promise<void> {
         ALL_API_KEY_GRANTS,
       ]
     );
-    await seedManagedCustodyWallet(tx, {
+    await seedManagedCustodyWallet(asTransactionalClient(tx), {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "para",

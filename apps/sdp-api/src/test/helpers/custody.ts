@@ -13,7 +13,7 @@ import {
 } from "@sdp/types/custody";
 import { getAddressDecoder } from "@solana/kit";
 import { z } from "zod";
-import type { DatabaseExecutor } from "@/db/client";
+import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 
 /**
  * The `config_encrypted` a seeded Managed config holds: plain JSON, which the config reader
@@ -187,51 +187,53 @@ function resolveWallet(fields: TestCustodyWalletFields): SeededTestCustodyWallet
  * Seed a Managed custody wallet: the deployment's own provider account, under the project's
  * config for the provider, which this seeds or reuses (see {@link seedManagedCustodyConfig}).
  * The wallet carries its organization, project, provider and its project's environment.
- * @param db - Executor the writes run on.
+ * @param db - Client the config and wallet writes run on, in one transaction it opens.
  * @param seed - The wallet's project, provider, and the columns the suite names.
  * @returns The config id and the wallet as written.
  */
 export async function seedManagedCustodyWallet(
-  db: DatabaseExecutor,
+  db: DatabaseClient,
   seed: TestManagedCustodyWalletSeed
 ): Promise<SeededTestManagedCustodyWallet> {
-  const custodyConfigId = await seedManagedCustodyConfig(db, {
-    organizationId: seed.organizationId,
-    projectId: seed.projectId,
-    provider: seed.provider,
-    id: seed.custodyConfigId,
-    status: seed.custodyConfigStatus,
-  });
-  const wallet = resolveWallet(seed);
-  const inserted = await db.execute(
-    `INSERT INTO custody_wallets
-       (id, custody_config_id, wallet_id, public_key, label, purpose, status, created_at,
-        organization_id, project_id, provider, environment)
-     SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()),
-            project.organization_id, project.id, ?, project.environment
-       FROM projects project
-      WHERE project.id = ?
-        AND project.organization_id = ?`,
-    [
-      wallet.id,
-      custodyConfigId,
-      wallet.walletId,
-      wallet.publicKey,
-      wallet.label,
-      wallet.purpose,
-      wallet.status,
-      seed.createdAt ?? null,
-      seed.provider,
-      seed.projectId,
-      seed.organizationId,
-    ]
-  );
-  if (inserted !== 1) {
-    throw new Error(
-      `Project ${seed.projectId} is not a project of organization ${seed.organizationId}`
+  return db.transaction(async (tx) => {
+    const custodyConfigId = await seedManagedCustodyConfig(tx, {
+      organizationId: seed.organizationId,
+      projectId: seed.projectId,
+      provider: seed.provider,
+      id: seed.custodyConfigId,
+      status: seed.custodyConfigStatus,
+    });
+    const wallet = resolveWallet(seed);
+    const inserted = await tx.execute(
+      `INSERT INTO custody_wallets
+         (id, custody_config_id, wallet_id, public_key, label, purpose, status, created_at,
+          organization_id, project_id, provider, environment)
+       SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()),
+              project.organization_id, project.id, ?, project.environment
+         FROM projects project
+        WHERE project.id = ?
+          AND project.organization_id = ?`,
+      [
+        wallet.id,
+        custodyConfigId,
+        wallet.walletId,
+        wallet.publicKey,
+        wallet.label,
+        wallet.purpose,
+        wallet.status,
+        seed.createdAt ?? null,
+        seed.provider,
+        seed.projectId,
+        seed.organizationId,
+      ]
     );
-  }
-  return { custodyConfigId, wallet };
+    if (inserted !== 1) {
+      throw new Error(
+        `Project ${seed.projectId} is not a project of organization ${seed.organizationId}`
+      );
+    }
+    return { custodyConfigId, wallet };
+  });
 }
 
 /**
