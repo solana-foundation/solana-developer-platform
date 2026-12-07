@@ -680,12 +680,17 @@ export function createOperationsRepository(db: DatabaseClient) {
         // would walk the project's whole history. The attempt that submitted the movement, or
         // the one that created the provider request a queued payout settled, names the
         // operation by primary key instead.
+        const movementScope = (alias: string) =>
+          `${alias}.organization_id = movement.organization_id
+            AND ${alias}.project_id = movement.project_id
+            AND ${alias}.environment = movement.environment`;
         filters.push(`id = ANY(ARRAY(SELECT attempt.operation_id
           FROM earn_movements movement
           LEFT JOIN earn_vault_withdrawal_requests request
-            ON request.id = movement.withdrawal_request_id
+            ON request.id = movement.withdrawal_request_id AND ${movementScope("request")}
           JOIN operation_attempts attempt
             ON attempt.id IN (movement.request_id, request.client_request_id)
+              AND ${movementScope("attempt")}
           WHERE movement.id = ? AND movement.organization_id = ?
             AND movement.project_id = ? AND movement.environment = ?))`);
         values.push(input.movementId, ...scopeValues(scope));
