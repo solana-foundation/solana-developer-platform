@@ -56,12 +56,14 @@ import {
   vaultProviderErrorCode,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
+import {
+  type PassedClosedExit,
+  type RoutableChoice,
+  selectWithdrawalRoute,
+} from "./withdrawal-routing";
 
 /** One withdrawal route SDP can prepare, with everything its build needs. */
-export interface PreparedStrategyWithdrawalChoice {
-  id: string;
-  /** Which builder prepares it: the vault's own exit, a provider request, or a recovery. */
-  kind: "direct" | "queued" | "recovery";
+export interface PreparedStrategyWithdrawalChoice extends RoutableChoice {
   option: OperationOption;
   terms?: AsyncWithdrawalTermsInput;
   recovery?: EarnVaultWithdrawalRequestRow;
@@ -482,50 +484,37 @@ export async function planStrategyWithdrawal(
   };
 }
 
-const openChoices = (plan: StrategyWithdrawalPlan): PreparedStrategyWithdrawalChoice[] =>
-  plan.exits.flatMap(({ outcome }) => (outcome.status === "open" ? [outcome.choice] : []));
-
-function prepareChoice(
-  plan: StrategyWithdrawalPlan,
-  choice: PreparedStrategyWithdrawalChoice
-): StrategyWithdrawalSelection {
-  // A recovery is reviewed alone; an exit lists the other open exits as alternatives.
-  const others =
-    choice.kind === "recovery" ? [] : openChoices(plan).filter((other) => other.id !== choice.id);
-  return { kind: "prepare", choice, options: [choice.option, ...others.map((o) => o.option)] };
-}
-
-/** Prepare the route a caller named, or say why it can't be taken now. */
-function prepareNamedRoute(
-  plan: StrategyWithdrawalPlan,
-  wanted: WithdrawalRouteRequest
-): StrategyWithdrawalSelection {
-  const route = earnWithdrawalRouteOf(wanted);
-  if (route === null) throw badRequest("Choose one of the reviewed withdrawal options");
-  if (route.purpose === "recovery") {
-    const recovery = plan.recoveries.find((choice) => choice.id === wanted.id);
-    if (recovery === undefined)
-      throw badRequest("That recovery is no longer available for this position");
-    return prepareChoice(plan, recovery);
-  }
-  const exit = plan.exits.find((planned) => planned.route.id === route.id);
-  if (exit === undefined)
-    throw badRequest(`This strategy has no ${route.label.toLowerCase()} route`);
-  switch (exit.outcome.status) {
-    case "open":
-      return prepareChoice(plan, exit.outcome.choice);
-    case "closed":
-      throw badRequest(exit.outcome.reason ?? `${route.label} isn't available right now`);
-    case "unreadable":
-      return rethrowVaultProviderFailure(exit.outcome.cause);
-    default: {
-      const unknownOutcome: never = exit.outcome;
-      throw internalError(`Unknown withdrawal route outcome: ${JSON.stringify(unknownOutcome)}`);
-    }
-  }
-}
-
 const NO_OPEN_ROUTE = "No supported withdrawal route is currently available";
+
+/**
+ * The plan's choice a routing decision names, by reference: the verified core sees the plan
+ * through the minimal `RoutableChoice` view, and every choice it names is one of these (proved),
+ * so the full build comes back by identity. Unreachable for a decision from this plan.
+ */
+function planChoice(
+  plan: StrategyWithdrawalPlan,
+  choice: RoutableChoice
+): PreparedStrategyWithdrawalChoice {
+  for (const { outcome } of plan.exits)
+    if (outcome.status === "open" && outcome.choice === choice) return outcome.choice;
+  const recovery = plan.recoveries.find((candidate) => candidate === choice);
+  if (recovery !== undefined) return recovery;
+  throw internalError(`Withdrawal routing named a choice outside its plan: ${choice.id}`);
+}
+
+/** Log the closed exits a decision stepped over, so a slower payout is never silent. */
+function logPassedClosed(
+  provider: EarnProviderId,
+  passedClosed: readonly PassedClosedExit[]
+): void {
+  for (const closed of passedClosed)
+    logEvent("info", {
+      event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+      provider,
+      route: closed.routeId,
+      reason: closed.reason,
+    });
+}
 
 /**
  * SDP's one withdrawal routing rule, for every provider and every caller.
@@ -538,6 +527,9 @@ const NO_OPEN_ROUTE = "No supported withdrawal route is currently available";
  *    passed over and logged. An exit SDP couldn't read stops here with its 503, so an outage
  *    never moves anyone onto a slower route.
  *
+ * The rule itself is `selectWithdrawalRoute` in `./withdrawal-routing`, verified end to end with
+ * LemmaScript; this wrapper turns its decisions into selections, refusals and logs.
+ *
  * @param plan - What `planStrategyWithdrawal` found.
  * @param wanted - The option the caller named, when it named one.
  * @return The route to prepare with the options its terms list, or a choice to offer.
@@ -548,43 +540,66 @@ export function selectStrategyWithdrawal(
   plan: StrategyWithdrawalPlan,
   wanted?: WithdrawalRouteRequest
 ): StrategyWithdrawalSelection {
-  if (wanted !== undefined) return prepareNamedRoute(plan, wanted);
-  if (plan.recoveries.length > 0) {
-    // The caller chooses among every exit, so one SDP couldn't read is a 503, never dropped.
-    for (const { outcome } of plan.exits)
-      if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
-    return {
-      kind: "choose",
-      options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
-    };
-  }
-  const reasons: string[] = [];
-  for (const { route, outcome } of plan.exits) {
-    switch (outcome.status) {
-      case "open":
-        return prepareChoice(plan, outcome.choice);
-      case "unreadable":
-        return rethrowVaultProviderFailure(outcome.cause);
-      case "closed":
-        if (outcome.reason !== null) reasons.push(outcome.reason);
-        logEvent("info", {
-          event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
-          provider: plan.provider,
-          route: route.id,
-          reason: outcome.reason,
-        });
-        break;
-      default: {
-        const unknownOutcome: never = outcome;
-        throw internalError(`Unknown withdrawal route outcome: ${JSON.stringify(unknownOutcome)}`);
-      }
+  const named =
+    wanted === undefined
+      ? undefined
+      : { requestId: wanted.id, route: earnWithdrawalRouteOf(wanted) };
+  const decision = selectWithdrawalRoute(plan, named);
+  switch (decision.outcome) {
+    case "unknown-route":
+      throw badRequest("Choose one of the reviewed withdrawal options");
+    case "recovery-gone":
+      throw badRequest("That recovery is no longer available for this position");
+    case "no-such-exit":
+      throw badRequest(`This strategy has no ${decision.label.toLowerCase()} route`);
+    case "exit-closed":
+      throw badRequest(
+        decision.reason ?? `${decision.label.toLowerCase()} isn't available right now`
+      );
+    case "named-unreadable": {
+      // The decision's exit is unreadable (proved); rethrow the read's own failure.
+      const { outcome } = plan.exits[decision.exitIndex];
+      if (outcome.status !== "unreadable")
+        throw internalError(`Withdrawal routing named a readable exit: ${decision.exitIndex}`);
+      return rethrowVaultProviderFailure(outcome.cause);
+    }
+    case "unreadable": {
+      logPassedClosed(plan.provider, decision.passedClosed);
+      const { outcome } = plan.exits[decision.exitIndex];
+      if (outcome.status !== "unreadable")
+        throw internalError(`Withdrawal routing named a readable exit: ${decision.exitIndex}`);
+      return rethrowVaultProviderFailure(outcome.cause);
+    }
+    case "choose":
+      return {
+        kind: "choose",
+        options: decision.choices.map((choice) => planChoice(plan, choice).option),
+      };
+    case "prepare": {
+      logPassedClosed(plan.provider, decision.passedClosed);
+      const choice = planChoice(plan, decision.choice);
+      // A recovery is reviewed alone; an exit lists the other open exits as alternatives.
+      return {
+        kind: "prepare",
+        choice,
+        options: [
+          choice.option,
+          ...decision.alternatives.map((other) => planChoice(plan, other).option),
+        ],
+      };
+    }
+    case "all-closed": {
+      logPassedClosed(plan.provider, decision.passedClosed);
+      if (plan.deferred !== null) throw plan.deferred;
+      // Every route's own reason, so the caller sees why each one is closed, not just the first.
+      const reasons = decision.passedClosed
+        .map((closed) => closed.reason)
+        .filter((reason): reason is string => reason !== null);
+      throw badRequest(
+        reasons.length === 0 ? NO_OPEN_ROUTE : `${NO_OPEN_ROUTE}: ${reasons.join("; ")}`
+      );
     }
   }
-  if (plan.deferred !== null) throw plan.deferred;
-  // Every route's own reason, so the caller sees why each one is closed, not just the first.
-  throw badRequest(
-    reasons.length === 0 ? NO_OPEN_ROUTE : `${NO_OPEN_ROUTE}: ${reasons.join("; ")}`
-  );
 }
 
 /** One unsigned approval target for either custody or an owner. */

@@ -65,3 +65,4 @@ apps/sdp-web/test-results/
 private/
 infra/kora/terraform/
 .claude/*.local.md
+.lemmascript/
