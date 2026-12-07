@@ -115,7 +115,7 @@ export async function readEarnStrategyPage(
   const repo = getEarnRepository(c);
   const { environment, cluster: projectCluster } = currentClusterScope();
   // The project's own cluster, unless a dashboard session names one: the
-  // Treasury page's mainnet preview from a sandbox project. API keys cannot
+  // Strategies tab's mainnet preview from a sandbox project. API keys cannot
   // (`earnDashboardDiscoveryQuerySchema`). Naming a cluster changes what is
   // listed, never what can take a deposit: a foreign-cluster row arrives
   // `fundable: false`, and every provider mutation checks the same predicate.

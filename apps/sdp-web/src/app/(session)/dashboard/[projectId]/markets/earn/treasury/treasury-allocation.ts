@@ -6,20 +6,20 @@ import {
 } from "@sdp/solana/amount";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
-import { compareUnsignedDecimals } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
-import { isIntlDecimalLiteral } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
-  earnStrategyReferenceKey,
+  compareUnsignedDecimals,
   sumDecimalStrings,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-market-presentation";
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
+import { isIntlDecimalLiteral } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 
 /**
- * Portfolio-level allocation for the Treasury overview (PRO-1723): available
+ * Portfolio-level allocation for the Strategies summary (PRO-1723): available
  * cash in custody wallets and value deployed into vault positions.
  *
- * ONE function computes every figure this page renders, including each wallet's
- * own line and the set of holdings no position records. That is deliberate:
+ * ONE function computes every figure the page renders from these reads: both
+ * totals and the set of holdings no position records. That is deliberate:
  * every bug found in review here was two surfaces computing the same thing
  * differently, so the surfaces now read from a single result rather than being
  * kept in agreement by convention and tests.
@@ -70,7 +70,7 @@ export interface TreasuryAllocationPosition {
  *
  * Two facts, bundled so a caller cannot pass one without the other: WHICH
  * mints are known, and whether that knowledge is COMPLETE. They answer
- * different questions. Hiding a receipt-token tile only needs the mint to be
+ * different questions. Reading a balance as shares only needs the mint to be
  * known; certifying a deployed total needs the vocabulary to be complete,
  * because for a holding with no position row the strategy catalogue is the
  * only witness that the token is a receipt at all.
@@ -104,20 +104,6 @@ export function isOpenVaultPosition(position: TreasuryAllocationPosition): boole
 }
 
 /**
- * What one wallet's "deployed in vaults" line may claim.
- *
- * `unavailable` exists because a receipt-token balance is independent evidence
- * of vault ownership: the wallet demonstrably holds shares SDP cannot value
- * (the positions read failed, the balances could not be read, or the position
- * was opened outside SDP and has no recorded row). Rendering nothing there
- * would present a deployed wallet as idle, which is the same lie as `0`.
- */
-export type WalletDeploymentDisplay =
-  | { kind: "none" }
-  | { kind: "unavailable" }
-  | { kind: "value"; value: string };
-
-/**
  * Why the deployed figure is absent. Two genuinely different failures that a
  * reader acts on differently: a read did not come back, versus every read came
  * back and they cannot be squared with each other. Naming the second one "a
@@ -133,13 +119,6 @@ export interface TreasuryAllocation {
   deployedValue: string | undefined;
   /** Set exactly when `deployedValue` is absent. */
   deployedAbsence: DeployedAbsence | undefined;
-  /**
-   * Each custody row's cash line, keyed by wallet id and read from that row's
-   * own balances; undefined when they are unavailable.
-   */
-  cashByWalletId: ReadonlyMap<string, string | undefined>;
-  /** Each custody row's deployment line, keyed by wallet id. */
-  deploymentByWalletId: ReadonlyMap<string, WalletDeploymentDisplay>;
   /**
    * Share mints the org demonstrably holds that no open position records, or
    * undefined when that cannot be determined. The strategy table reads this so
@@ -262,33 +241,16 @@ function walletStableCash(
   return amounts.length === 0 ? "0" : sumDecimalStrings(amounts);
 }
 
-/**
- * Each custody row's cash line from its OWN balance read. Rows that share an
- * address share its par intermediates but not a read: one can fail while the
- * other lands.
- */
-function cashByWallet(
-  wallets: readonly TreasuryAllocationWallet[],
-  positions: readonly TreasuryAllocationPosition[] | undefined
-): Map<string, string | undefined> {
-  const openByPublicKey = openPositionsByPublicKey(wallets, positions ?? []);
-  return new Map(
-    wallets.map((wallet) => [
-      wallet.id,
-      walletStableCash(wallet, parIntermediateAmounts(openByPublicKey.get(wallet.publicKey) ?? [])),
-    ])
-  );
-}
-
 /** Portfolio cash: one line per distinct address, so a wallet with several rows counts once. */
 function availableStableCash(
   wallets: readonly TreasuryAllocationWallet[] | undefined,
-  cashByWalletId: ReadonlyMap<string, string | undefined>
+  openByPublicKey: OpenPositionsByPublicKey | undefined
 ): string | undefined {
   if (wallets === undefined) return undefined;
   const amounts: string[] = [];
   for (const wallet of walletsByPublicKey(wallets).values()) {
-    const cash = cashByWalletId.get(wallet.id);
+    const open = openByPublicKey?.get(wallet.publicKey) ?? [];
+    const cash = walletStableCash(wallet, parIntermediateAmounts(open));
     // One wallet whose balances could not be read makes the TOTAL unknowable.
     if (cash === undefined) return undefined;
     amounts.push(cash);
@@ -380,6 +342,8 @@ function deployedVaultValue(
   return amounts.length === 0 ? "0" : sumDecimalStrings(amounts);
 }
 
+type OpenPositionsByPublicKey = Map<string, TreasuryAllocationPosition[]>;
+
 /**
  * Open positions per on-chain wallet.
  *
@@ -391,7 +355,7 @@ function deployedVaultValue(
 function openPositionsByPublicKey(
   wallets: readonly TreasuryAllocationWallet[],
   positions: readonly TreasuryAllocationPosition[]
-): Map<string, TreasuryAllocationPosition[]> {
+): OpenPositionsByPublicKey {
   const publicKeyByWalletId = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
   const grouped = new Map<string, TreasuryAllocationPosition[]>();
   for (const position of positions.filter(isOpenVaultPosition)) {
@@ -406,89 +370,53 @@ function openPositionsByPublicKey(
   return grouped;
 }
 
-/** One wallet's line, given everything already resolved about it. */
-function walletDeploymentLine({
-  complete,
-  held,
-  open,
-  uncovered,
-}: {
-  complete: boolean;
-  held: readonly string[] | undefined;
-  open: readonly TreasuryAllocationPosition[] | undefined;
-  uncovered: readonly string[];
-}): WalletDeploymentDisplay {
-  // Unreadable balances cannot rule OUT a deployment, and an unavailable
-  // positions read cannot value one.
-  if (held === undefined) return { kind: "unavailable" };
-  if (open === undefined) return held.length > 0 ? { kind: "unavailable" } : { kind: "none" };
-  // An incomplete vocabulary cannot certify this line either, and it must not
-  // disagree with the summary above it.
-  if (!complete) {
-    return open.length > 0 || held.length > 0 ? { kind: "unavailable" } : { kind: "none" };
-  }
-  if (uncovered.length > 0) return { kind: "unavailable" };
-  if (open.length === 0) return { kind: "none" };
-  const value = deployedVaultValue(open);
-  return value === undefined ? { kind: "unavailable" } : { kind: "value", value };
-}
-
 interface WalletCoverage {
-  deploymentByWalletId: Map<string, WalletDeploymentDisplay>;
   /** Undefined when the witness could not be built at all. */
   unrecordedShareMints: Set<string> | undefined;
   someWalletUnreadable: boolean;
 }
 
 /**
- * Walk the wallets once, resolving each one's line and the portfolio-wide set
- * of holdings no position records. Both answers come from the same pass on
- * purpose: they are the same question asked at two scopes.
+ * Walk the wallets once for the holdings no open position records, across the
+ * portfolio, and whether any wallet's balances could not be read.
  */
 function resolveWalletCoverage({
-  positions,
+  openByPublicKey,
   shareMints,
   wallets,
 }: {
-  positions: readonly TreasuryAllocationPosition[] | undefined;
+  /** Undefined when the positions read failed. */
+  openByPublicKey: OpenPositionsByPublicKey | undefined;
   shareMints: VaultShareMintVocabulary;
   wallets: readonly TreasuryAllocationWallet[] | undefined;
 }): WalletCoverage {
-  const deploymentByWalletId = new Map<string, WalletDeploymentDisplay>();
   // No wallet inventory is the same failure as one unreadable wallet, a level
   // up: with no witness nothing can be certified. `[].every` would have
   // answered TRUE here, which is how a total once got certified with no
   // witness at all.
-  if (wallets === undefined) {
-    return { deploymentByWalletId, unrecordedShareMints: undefined, someWalletUnreadable: false };
-  }
+  if (wallets === undefined)
+    return { unrecordedShareMints: undefined, someWalletUnreadable: false };
 
-  const openByPublicKey =
-    positions === undefined ? undefined : openPositionsByPublicKey(wallets, positions);
   let unrecordedShareMints: Set<string> | undefined =
-    positions === undefined || !shareMints.complete ? undefined : new Set<string>();
+    openByPublicKey === undefined || !shareMints.complete ? undefined : new Set<string>();
   let someWalletUnreadable = false;
 
   for (const wallet of wallets) {
     const held = heldVaultShareMints(wallet, shareMints.known);
-    const open = openByPublicKey?.get(wallet.publicKey) ?? (openByPublicKey && []);
-    const recorded = new Set((open ?? []).map((position) => position.shareMint));
-    const uncovered = held?.filter((mint) => !recorded.has(mint)) ?? [];
-
-    for (const mint of uncovered) unrecordedShareMints?.add(mint);
     // A wallet we could not read leaves the whole set indeterminate.
     if (held === undefined) {
       unrecordedShareMints = undefined;
       someWalletUnreadable = true;
+      continue;
     }
-
-    deploymentByWalletId.set(
-      wallet.id,
-      walletDeploymentLine({ complete: shareMints.complete, held, open, uncovered })
-    );
+    const open = openByPublicKey?.get(wallet.publicKey) ?? [];
+    const recorded = new Set(open.map((position) => position.shareMint));
+    for (const mint of held) {
+      if (!recorded.has(mint)) unrecordedShareMints?.add(mint);
+    }
   }
 
-  return { deploymentByWalletId, unrecordedShareMints, someWalletUnreadable };
+  return { unrecordedShareMints, someWalletUnreadable };
 }
 
 export function summarizeTreasuryAllocation({
@@ -500,10 +428,16 @@ export function summarizeTreasuryAllocation({
   shareMints: VaultShareMintVocabulary;
   wallets: readonly TreasuryAllocationWallet[] | undefined;
 }): TreasuryAllocation {
-  const cashByWalletId = cashByWallet(wallets ?? [], positions);
-  const availableCash = availableStableCash(wallets, cashByWalletId);
-  const { deploymentByWalletId, someWalletUnreadable, unrecordedShareMints } =
-    resolveWalletCoverage({ positions, shareMints, wallets });
+  const openByPublicKey =
+    wallets === undefined || positions === undefined
+      ? undefined
+      : openPositionsByPublicKey(wallets, positions);
+  const availableCash = availableStableCash(wallets, openByPublicKey);
+  const { someWalletUnreadable, unrecordedShareMints } = resolveWalletCoverage({
+    openByPublicKey,
+    shareMints,
+    wallets,
+  });
 
   // A holding no position records makes the recorded sum a floor, not a total.
   const certified = unrecordedShareMints !== undefined && unrecordedShareMints.size === 0;
@@ -521,8 +455,6 @@ export function summarizeTreasuryAllocation({
           certified || readFailed
           ? "unreadable"
           : "unreconciled",
-    cashByWalletId,
-    deploymentByWalletId,
     unrecordedShareMints,
   };
 }

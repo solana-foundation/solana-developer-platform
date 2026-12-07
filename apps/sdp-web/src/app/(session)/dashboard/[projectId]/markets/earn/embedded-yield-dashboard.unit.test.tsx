@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   error: undefined as Error | undefined,
   isInitialLoading: false,
   strategies: [] as EarnStrategy[],
-  fetchPositions: vi.fn<() => Promise<EarnWalletPosition[]>>(),
   summaryOptions: vi.fn<(options?: { detailsVisible?: boolean }) => void>(),
 }));
 
@@ -29,7 +28,6 @@ vi.mock("@/lib/use-solana-cluster", () => ({
 }));
 
 vi.mock("./earn-data", () => ({
-  fetchEarnWalletPositions: mocks.fetchPositions,
   useEarnWalletPositionSummary: (options?: { detailsVisible?: boolean }) => {
     mocks.summaryOptions(options);
     return {
@@ -86,7 +84,7 @@ function positionFixture(overrides: Partial<EarnWalletPosition> = {}): EarnWalle
 function renderDashboard() {
   return render(
     <EnglishTestI18n>
-      <EmbeddedYieldDashboard configureHref="/dashboard/markets/embedded-yield/configure" />
+      <EmbeddedYieldDashboard integrationHref="/dashboard/markets/earn?tab=integration" />
     </EnglishTestI18n>
   );
 }
@@ -119,7 +117,6 @@ afterEach(() => {
   mocks.error = undefined;
   mocks.isInitialLoading = false;
   mocks.strategies = [];
-  mocks.fetchPositions.mockReset();
   mocks.summaryOptions.mockReset();
   vi.useRealTimers();
 });
@@ -494,10 +491,10 @@ describe("EmbeddedYieldDashboard", () => {
 
     expect(screen.queryByRole("list", { name: "Embedded Yield integration path" })).toBeNull();
     expect(screen.getByRole("link", { name: "Integrate" }).getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/embedded-yield/configure"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=integration"
     );
-    // The empty state's action is the page's own, so the header hides its copy.
-    expect(document.querySelector("[data-hides-page-action]")).toBeTruthy();
+    // Integration is a tab, so the header has no action for the empty state to stand in for.
+    expect(document.querySelector("[data-hides-page-action]")).toBeNull();
     // Zero positions is the empty state alone: no zero hero or empty counts.
     expect(screen.queryByRole("heading", { name: /^Live value/ })).toBeNull();
     expect(screen.queryByText("Preview UI")).toBeNull();
@@ -573,7 +570,6 @@ describe("EmbeddedYieldDashboard", () => {
     expect(screen.getByText("September 2, 2026")).toBeTruthy();
     expect(within(details).getAllByRole("article")).toHaveLength(positions.length);
     expect(within(details).getAllByText("$1.00")).toHaveLength(positions.length);
-    expect(mocks.fetchPositions).not.toHaveBeenCalled();
   });
 
   it("opens wallet addresses on the active project cluster", async () => {
@@ -619,23 +615,6 @@ describe("EmbeddedYieldDashboard", () => {
         },
       ],
     };
-    mocks.fetchPositions.mockResolvedValue([
-      {
-        id: "position_1",
-        ownerAddress: "11111111111111111111111111111111",
-        provider: "kamino",
-        providerReference: "vault_1",
-        label: "USDC Core Yield",
-        tokenMint: USDC,
-        shareMint: "share_mint",
-        createdAt: "2026-09-02T00:00:00.000Z",
-        closedAt: null,
-        shares: "5.9",
-        withdrawableShares: "5.9",
-        tokenValue: "5.9",
-      },
-    ]);
-
     renderDashboard();
     fireEvent.click(
       screen.getByRole("button", { name: "View customer wallets for USDC Core Yield" })

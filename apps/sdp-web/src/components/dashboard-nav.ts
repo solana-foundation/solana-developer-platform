@@ -1,3 +1,4 @@
+import type { SdpPreviewableModule } from "@sdp/types/release-channels";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeftRightIcon,
@@ -24,6 +25,8 @@ export type SubNavItem = {
   href: string;
   /** Artwork drawn in place of an icon (a pinned wallet's logo). */
   leading?: ReactNode;
+  /** The module whose maturity the row names after its label, such as Earn's Beta. */
+  maturityBadge?: SdpPreviewableModule;
   disabled?: boolean;
 };
 
@@ -159,9 +162,8 @@ export function getPaymentsActions(
 }
 
 /**
- * Markets sub-destinations. Treasury Solutions is always listed; Embedded Yield
- * is Earn-backed and shares its gate; DvP is the first sub-module with a flag of
- * its own, so an org can have one without the other.
+ * Markets sub-destinations, each behind its own sub-module flag, so an org can have Earn
+ * without DvP or DvP without Earn.
  */
 function getMarketsActions(
   t: ReturnType<typeof useTranslations>,
@@ -169,15 +171,12 @@ function getMarketsActions(
   dvpEnabled: boolean
 ): SubNavItem[] {
   return [
-    {
-      label: t("Shared.dashboardShell.treasurySolutions"),
-      href: DASHBOARD_MARKETS_SUBNAV_HREFS.treasurySolutions,
-    },
     ...(earnEnabled
       ? [
           {
-            label: t("Shared.dashboardShell.embeddedYield"),
-            href: DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield,
+            label: t("Shared.dashboardShell.earn"),
+            href: DASHBOARD_MARKETS_SUBNAV_HREFS.earn,
+            maturityBadge: "earn" as const,
           },
         ]
       : []),
