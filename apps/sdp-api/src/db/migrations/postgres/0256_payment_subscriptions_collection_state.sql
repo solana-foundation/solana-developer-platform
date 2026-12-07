@@ -9,7 +9,7 @@
 -- `failed_collection_attempts` counts the current due period's failed collections.
 -- `last_reconciled_at` is when SDP last read the subscription's delegation from chain.
 -- The nullable columns rewrite nothing, and a constant default is stored in the catalog, so the
--- counter rewrites nothing either. The check goes on NOT VALID; 0256 validates it.
+-- counter rewrites nothing either. The check goes on NOT VALID; 0259 validates it.
 ALTER TABLE payment_subscriptions
     ADD COLUMN paused_reason TEXT,
     ADD COLUMN failed_collection_attempts INTEGER NOT NULL DEFAULT 0,

@@ -6,7 +6,7 @@
 -- public wallet id, like owner_wallet_id), never both. Recurring payments write none of these
 -- columns.
 -- Every column is nullable with no default, so the add rewrites nothing. The check and the
--- foreign key go on NOT VALID so the add takes no blocking scan; 0256 validates them.
+-- foreign key go on NOT VALID so the add takes no blocking scan; 0259 validates them.
 ALTER TABLE payment_subscription_plans
     ADD COLUMN destination_counterparty_account_id TEXT,
     ADD COLUMN destination_wallet_id TEXT,
