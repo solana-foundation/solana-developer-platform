@@ -14,6 +14,7 @@ const mocks = {
   read: vi.spyOn(organizationSettings, "readOrganizationName"),
   save: vi.spyOn(organizationSettings, "saveOrganizationName"),
   reloadClerkOrganization: vi.fn(),
+  revalidateMemberships: vi.fn(),
   toast: {
     success: vi.spyOn(toast, "success"),
     error: vi.spyOn(toast, "error"),
@@ -49,11 +50,17 @@ beforeEach(() => {
   mocks.save.mockReset();
   mocks.reloadClerkOrganization.mockReset();
   mocks.reloadClerkOrganization.mockResolvedValue(undefined);
+  mocks.revalidateMemberships.mockReset();
+  mocks.revalidateMemberships.mockResolvedValue(undefined);
   mocks.toast.success.mockClear();
   mocks.toast.error.mockClear();
   vi.mocked(vi.spyOn(clerkSdk, "useOrganization"), { partial: true, deep: true }).mockReturnValue({
     organization: { reload: mocks.reloadClerkOrganization },
   });
+  vi.mocked(vi.spyOn(clerkSdk, "useOrganizationList"), {
+    partial: true,
+    deep: true,
+  }).mockReturnValue({ userMemberships: { revalidate: mocks.revalidateMemberships } });
 });
 
 afterEach(() => {
@@ -92,6 +99,7 @@ describe("OrganizationDetails", () => {
     expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
     expect(mocks.read).toHaveBeenCalledOnce();
     expect(mocks.reloadClerkOrganization).toHaveBeenCalledOnce();
+    expect(mocks.revalidateMemberships).toHaveBeenCalledOnce();
   });
 
   it("keeps the draft after a refusal, retrying it with the same key and a new name with a new one", async () => {
@@ -120,9 +128,12 @@ describe("OrganizationDetails", () => {
     expect(other[2]).not.toBe(first[2]);
   });
 
-  it("tells the admin to reload when the organization switcher cannot be refreshed", async () => {
+  it.each([
+    ["the active organization", "reloadClerkOrganization"],
+    ["the membership list", "revalidateMemberships"],
+  ] as const)("tells the admin to reload when %s cannot be refreshed", async (_, refresh) => {
     mocks.save.mockResolvedValue({ ok: true, value: "Acme Labs" });
-    mocks.reloadClerkOrganization.mockRejectedValue(new Error("offline"));
+    mocks[refresh].mockRejectedValue(new Error("offline"));
     const user = userEvent.setup();
     renderDetails(true);
 
