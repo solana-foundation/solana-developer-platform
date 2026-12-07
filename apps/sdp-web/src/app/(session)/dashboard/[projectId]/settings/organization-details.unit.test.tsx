@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import * as clerkSdk from "@clerk/nextjs";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
@@ -8,27 +9,31 @@ import { I18nProvider } from "@/i18n/provider";
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { restoreWindowLocation } from "@/test/window-location";
-import { OrganizationDetails } from "./organization-details";
+import { OrganizationDetails, type OrganizationRename } from "./organization-details";
 import * as organizationSettings from "./organization-settings";
 
-const clerk = vi.hoisted(() => ({
-  organization: { id: "org_clerk", name: "Acme Labs", reload: vi.fn() },
-}));
+const organization = { id: "org_clerk", name: "Acme Labs", reload: vi.fn() };
 
-vi.mock("@clerk/nextjs", () => ({ useOrganization: () => ({ organization: clerk.organization }) }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const mocks = {
+  useOrganization: vi
+    .mocked(vi.spyOn(clerkSdk, "useOrganization"), { partial: true })
+    .mockImplementation(() => ({ organization })),
   save: vi.spyOn(organizationSettings, "saveOrganizationName"),
   toast: { success: vi.spyOn(toast, "success"), error: vi.spyOn(toast, "error") },
 };
 
-function renderDetails(rename: { organizationId: string; name: string } | null) {
-  render(
+function details(rename: OrganizationRename | null) {
+  return (
     <I18nProvider locale="en" messages={getMessages("en")}>
       <OrganizationDetails rename={rename} />
     </I18nProvider>
   );
+}
+
+function renderDetails(rename: OrganizationRename | null) {
+  return render(details(rename));
 }
 
 beforeEach(() => {
@@ -37,7 +42,7 @@ beforeEach(() => {
   mocks.save.mockReset();
   mocks.toast.success.mockClear();
   mocks.toast.error.mockClear();
-  clerk.organization.reload.mockReset();
+  organization.reload.mockReset();
 });
 
 afterEach(() => {
@@ -56,7 +61,7 @@ describe("OrganizationDetails", () => {
   it("renames the organization with the trimmed name and reloads Clerk's copy", async () => {
     mocks.save.mockResolvedValue({ ok: true, value: "Acme Holdings" });
     const user = userEvent.setup();
-    renderDetails({ organizationId: "org_sdp", name: "Acme Labs" });
+    renderDetails({ ok: true, organizationId: "org_sdp", name: "Acme Labs" });
 
     await user.click(screen.getByRole("button", { name: "Rename organization" }));
     const input = screen.getByLabelText("Name");
@@ -66,7 +71,7 @@ describe("OrganizationDetails", () => {
 
     await waitFor(() => screen.getByText("Acme Holdings"));
     expect(mocks.save).toHaveBeenCalledWith("org_sdp", "Acme Holdings", expect.any(String));
-    expect(clerk.organization.reload).toHaveBeenCalled();
+    expect(organization.reload).toHaveBeenCalled();
     expect(mocks.toast.success).toHaveBeenCalledWith("Organization renamed");
   });
 
@@ -74,7 +79,7 @@ describe("OrganizationDetails", () => {
     mocks.save.mockResolvedValueOnce({ ok: false, error: "Service unavailable" });
     mocks.save.mockResolvedValueOnce({ ok: true, value: "Acme Holdings" });
     const user = userEvent.setup();
-    renderDetails({ organizationId: "org_sdp", name: "Acme Labs" });
+    renderDetails({ ok: true, organizationId: "org_sdp", name: "Acme Labs" });
 
     await user.click(screen.getByRole("button", { name: "Rename organization" }));
     const input = screen.getByLabelText("Name");
@@ -97,7 +102,7 @@ describe("OrganizationDetails", () => {
 
   it("does not save an empty name, and Cancel restores the saved one", async () => {
     const user = userEvent.setup();
-    renderDetails({ organizationId: "org_sdp", name: "Acme Labs" });
+    renderDetails({ ok: true, organizationId: "org_sdp", name: "Acme Labs" });
 
     await user.click(screen.getByRole("button", { name: "Rename organization" }));
     await user.clear(screen.getByLabelText("Name"));
@@ -106,5 +111,30 @@ describe("OrganizationDetails", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     screen.getByText("Acme Labs");
     expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("tells an admin the name could not be read instead of offering Clerk's", () => {
+    renderDetails({ ok: false, error: "Service unavailable" });
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Could not load the organization name: Service unavailable"
+    );
+    expect(screen.queryByText("Acme Labs")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rename organization" })).toBeNull();
+  });
+
+  it("shows another admin's later rename over this page's save", async () => {
+    mocks.save.mockResolvedValue({ ok: true, value: "Acme Holdings" });
+    const user = userEvent.setup();
+    const view = renderDetails({ ok: true, organizationId: "org_sdp", name: "Acme Labs" });
+
+    await user.click(screen.getByRole("button", { name: "Rename organization" }));
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Acme Holdings");
+    await user.click(screen.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => screen.getByText("Acme Holdings"));
+
+    view.rerender(details({ ok: true, organizationId: "org_sdp", name: "Acme Group" }));
+    screen.getByText("Acme Group");
   });
 });

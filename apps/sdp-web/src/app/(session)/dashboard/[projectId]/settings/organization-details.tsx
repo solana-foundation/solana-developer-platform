@@ -18,40 +18,49 @@ import { saveOrganizationName } from "./organization-settings";
 
 const MAX_NAME_LENGTH = 100;
 
+/** The admin's view of the name: SDP's, to rename, or why it could not be read. */
+export type OrganizationRename =
+  | { ok: true; organizationId: string; name: string }
+  | { ok: false; error: string };
+
 /**
  * The organization's name and ID; with `rename`, the name row carries a pencil that edits it.
  *
  * @param props - The component props.
- * @param props.rename - The SDP organization and its name, for an admin; null for everyone else.
+ * @param props.rename - SDP's name for an admin, or its load error; null for everyone else.
  */
-export function OrganizationDetails({
-  rename,
-}: {
-  rename: { organizationId: string; name: string } | null;
-}) {
+export function OrganizationDetails({ rename }: { rename: OrganizationRename | null }) {
   const t = useTranslations();
   const { organization } = useOrganization();
-  const [savedName, setSavedName] = useState<string | null>(null);
+  // A save shows at once; it gives way as soon as the server's name differs from the one it
+  // renamed, which is the save itself after the refresh or another admin's rename.
+  const [saved, setSaved] = useState<{ from: string; name: string } | null>(null);
 
   if (!organization) {
     return null;
   }
-  const name = savedName ?? rename?.name ?? organization.name;
+  const label = t("Shared.organizationSettings.name");
   return (
     <RecordSection title={t("Shared.organizationSettings.detailsTitle")}>
       <RecordList>
-        {rename ? (
+        {rename === null ? (
+          <RecordRow label={label}>{organization.name}</RecordRow>
+        ) : rename.ok ? (
           <OrganizationNameRow
             organizationId={rename.organizationId}
-            name={name}
-            onSaved={(saved) => {
-              setSavedName(saved);
+            name={saved?.from === rename.name ? saved.name : rename.name}
+            onSaved={(name) => {
+              setSaved({ from: rename.name, name });
               // The switcher reads Clerk's copy, which the API renamed after its commit.
               void organization.reload();
             }}
           />
         ) : (
-          <RecordRow label={t("Shared.organizationSettings.name")}>{name}</RecordRow>
+          <RecordRow label={label}>
+            <span className="text-error" role="alert">
+              {t("Shared.organizationSettings.nameLoadFailed", { error: rename.error })}
+            </span>
+          </RecordRow>
         )}
         <RecordRow label={t("Shared.SharedComponents.organizationId")} copy={organization.id}>
           <span className="tabular-nums">{organization.id}</span>

@@ -9,10 +9,5 @@ import { loadOrganizationName } from "./organization-settings-load";
  * @param props.canRename - Whether the viewer holds `organizations.manage`.
  */
 export async function OrganizationDetailsSection({ canRename }: { canRename: boolean }) {
-  const loaded = canRename ? await loadOrganizationName() : null;
-  return (
-    <OrganizationDetails
-      rename={loaded?.ok ? { organizationId: loaded.organizationId, name: loaded.name } : null}
-    />
-  );
+  return <OrganizationDetails rename={canRename ? await loadOrganizationName() : null} />;
 }
