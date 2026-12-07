@@ -1,12 +1,15 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
-import type {
-  EarnWalletPosition,
-  EarnWalletPositionSummary,
-  EarnWalletTokenTotal,
-} from "@sdp/types/earn";
+import type { EarnWalletPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import type { EarnCorePositionSummary, EarnCoreTokenTotal } from "@sdp/types/earn-core";
 import type { EarnPositionRow } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
+import {
+  combineSettledPrincipals,
+  type EarnSettledPrincipal,
+  earnedFigures,
+  settledPrincipalOf,
+} from "./core/position-ledger";
 import type { VaultPositionCursor } from "./handlers/vault-position-cursor";
 import {
   type HydratedVaultPositionValue,
@@ -92,9 +95,17 @@ interface MutableTokenTotal {
   tokenMint: string;
   owners: Set<string>;
   values: string[];
+  /** Every counted holding's principal; one unknown withholds the total's ledger figures. */
+  principals: (EarnSettledPrincipal | null)[];
   positionCount: number;
   unavailablePositionCount: number;
 }
+
+/** Live totals over a deduplicated scope; the caller adds cost-basis coverage. */
+export type EarnPositionScopeTotals = Omit<
+  EarnCorePositionSummary,
+  "costBasisCoverage" | "unknownCostBasisPositionCount"
+>;
 
 interface MutableStrategyTotal {
   provider: string;
@@ -106,15 +117,17 @@ interface MutableStrategyTotal {
   tokens: Map<string, MutableTokenTotal>;
 }
 
-/** Exact live totals with explicit disclosure of owner addresses and positions. */
+/**
+ * Exact live totals with explicit disclosure of owner addresses and positions.
+ * `principals` holds every holding's settled principal by ID, null when
+ * unknown, so its totals report no `costBasis` or `earned`.
+ */
 export function summarizeEarnPositions(
   holdings: readonly EarnPositionHolding[],
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
-  options: { includeOwnerAddresses: boolean; includePositions: boolean } = {
-    includeOwnerAddresses: false,
-    includePositions: false,
-  }
-): EarnWalletPositionSummary {
+  options: { includeOwnerAddresses: boolean; includePositions: boolean },
+  principals: ReadonlyMap<string, EarnSettledPrincipal | null>
+): EarnPositionScopeTotals {
   const owners = new Set<string>();
   const strategies = new Map<string, MutableStrategyTotal>();
   const tokens = new Map<string, MutableTokenTotal>();
@@ -151,8 +164,9 @@ export function summarizeEarnPositions(
     strategy.owners.add(holding.ownerAddress);
     strategy.positions?.push(toWalletPositionWire(holding, hydrated));
     strategy.positionCount += 1;
-    addToTokenTotal(strategy.tokens, holding, value);
-    addToTokenTotal(tokens, holding, value);
+    const principal = settledPrincipalOf(principals, holding.id);
+    addToTokenTotal(strategy.tokens, holding, value, principal);
+    addToTokenTotal(tokens, holding, value, principal);
   }
 
   return {
@@ -193,7 +207,8 @@ export function summarizeEarnPositions(
 function addToTokenTotal(
   totals: Map<string, MutableTokenTotal>,
   holding: EarnPositionHolding,
-  tokenValue: string | undefined
+  tokenValue: string | undefined,
+  principal: EarnSettledPrincipal | null
 ) {
   let total = totals.get(holding.tokenMint);
   if (!total) {
@@ -201,6 +216,7 @@ function addToTokenTotal(
       tokenMint: holding.tokenMint,
       owners: new Set(),
       values: [],
+      principals: [],
       positionCount: 0,
       unavailablePositionCount: 0,
     };
@@ -210,19 +226,23 @@ function addToTokenTotal(
   total.positionCount += 1;
   if (tokenValue === undefined) total.unavailablePositionCount += 1;
   else total.values.push(tokenValue);
+  total.principals.push(principal);
 }
 
-function finalizeTokenTotal(total: MutableTokenTotal): EarnWalletTokenTotal {
+function finalizeTokenTotal(total: MutableTokenTotal): EarnCoreTokenTotal {
+  const tokenValue =
+    total.unavailablePositionCount === 0 ? sumDecimalAmounts(total.values) : undefined;
   return {
     tokenMint: total.tokenMint,
     walletCount: total.owners.size,
     positionCount: total.positionCount,
     unavailablePositionCount: total.unavailablePositionCount,
-    tokenValue: total.unavailablePositionCount === 0 ? sumDecimalAmounts(total.values) : undefined,
+    tokenValue,
+    ...earnedFigures(combineSettledPrincipals(total.principals), tokenValue),
   };
 }
 
-function tokenTotalOrder(left: EarnWalletTokenTotal, right: EarnWalletTokenTotal) {
+function tokenTotalOrder(left: EarnCoreTokenTotal, right: EarnCoreTokenTotal) {
   return compareWireStrings(left.tokenMint, right.tokenMint);
 }
 

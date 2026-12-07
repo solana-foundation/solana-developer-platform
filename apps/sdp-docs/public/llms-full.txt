@@ -1340,7 +1340,9 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "shares": "25.42",
   "withdrawableShares": "25.42",
   "tokenValue": "25.81",
-  "costBasisKnown": true
+  "costBasisKnown": true,
+  "costBasis": "25.5",
+  "earned": "0.31"
 }
 ```
 
@@ -1350,6 +1352,8 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `shares` | Strategy shares held. `withdrawableShares` is what you can withdraw now. |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
+| `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
+| `earned` | The live value minus `costBasis`. `null` while either one is unknown or a movement just settled. |
 
 SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
@@ -1649,7 +1653,7 @@ instead.
 ### Balances and earnings
 Source: https://platform.solana.com/docs/earn/balances
 
-> Read a wallet's positions, find holdings opened outside SDP, and total its balances.
+> Read a wallet's positions and earnings, find holdings opened outside SDP, and total its balances.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
@@ -1750,9 +1754,35 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
-Earn doesn't return an earned-yield amount. If you show one, compute it only
-where `costBasisKnown` is `true`. `summary.costBasisCoverage` is `complete` when
-that's true for every position.
+Each position reports its earnings in its deposit token:
+
+- `costBasis` is the net principal: finalized deposits minus observed
+  withdrawal payouts. It goes negative once payouts exceed deposits.
+- `earned` is the live value minus `costBasis`. The live value is `tokenValue`
+  plus any `parIntermediate.tokenValue`. After a full exit the position leaves
+  the list, and a detail read with `afterMovementIds` shows the yield it
+  realized. The refresh right after the exit still returns `null`, since that
+  movement just settled.
+
+Both are `null`, never `0`, while SDP can't state them exactly:
+
+- The holding has no purchase history, so `costBasisKnown` is `false`.
+- A deposit or payout amount isn't observed yet.
+- A movement is still settling, or a queued withdrawal is open.
+
+`earned` is also `null` while the live value is unavailable, and for 30
+seconds after a movement settles, until a fresh balance reflects it. Each token
+total carries both fields. They stay `null` while `summary.costBasisCoverage` is
+`unknown`, which means some position in the selection has no purchase history.
+A closed position leaves the totals, along with what it earned.
+
+SDP reads the wallet's whole balance in the strategy, so shares moved in or out
+of the wallet outside SDP shift `earned` by their value. Two positions on the
+same wallet and strategy each subtract their own `costBasis` from that balance.
+
+A summary total counts that balance once, against both positions' `costBasis`,
+so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
+3 and 2, the positions report `earned` of 7 and 8, and the total reports 5.
 
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
@@ -35932,7 +35962,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/list-earn-core-posit
 
 `GET /v1/earn/positions`
 
-Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.
+Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. Each position reports costBasis, its net principal, and earned, its live value minus that principal. Both are in the deposit token and null whenever SDP can't state them exactly. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36064,6 +36094,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`costBasisKnown`** · `boolean` · required
 
+        `false` when SDP doesn't know what was paid for the holding, as for one found with `discover=true`. Its `costBasis` and `earned` are then null.
+
+      - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
+
+        Net principal in the deposit token (`tokenMint`). It's finalized deposits minus observed withdrawal payouts, so it goes negative once payouts exceed deposits. Null, never zero, while SDP can't state it exactly. That happens when `costBasisKnown` is `false`, a deposit or payout amount isn't observed yet, a movement is still settling, or a queued withdrawal is open.
+
+      - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
+
+        What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit the position leaves the list, and a detail read with `afterMovementIds` shows the yield it realized. The refresh right after the exit still returns null, since that movement just settled. A loss makes it negative. Null when `costBasis` is null, the live value is unavailable, or a movement settled in the last 30 seconds, before the live value can reflect it. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value. Two positions on the same wallet and strategy each subtract their own `costBasis` from that whole value.
+
     - **`hasMore`** · `boolean` · required
 
     - **`nextCursor`** · `string | null` · required
@@ -36178,6 +36218,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so a partial total never looks complete.
 
+          - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
+
+            Total `costBasis` of the positions this total covers. Null while `costBasisCoverage` is `unknown` or any covered position's `costBasis` is null.
+
+          - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
+
+            Total `earned` across the covered holdings: their live value minus their total `costBasis`. Two positions on the same wallet and strategy share one balance, and the total counts it once against both positions' `costBasis`, so adding up `positions[].earned` doesn't reproduce it. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.
+
       - **`totalsByToken`** · `object[]` · required
 
         - **`tokenMint`** · `string` · required · example `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
@@ -36192,7 +36240,17 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so a partial total never looks complete.
 
+        - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
+
+          Total `costBasis` of the positions this total covers. Null while `costBasisCoverage` is `unknown` or any covered position's `costBasis` is null.
+
+        - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
+
+          Total `earned` across the covered holdings: their live value minus their total `costBasis`. Two positions on the same wallet and strategy share one balance, and the total counts it once against both positions' `costBasis`, so adding up `positions[].earned` doesn't reproduce it. Null while `costBasisCoverage` is `unknown`, any covered position's `earned` is null, or `tokenValue` is absent.
+
       - **`costBasisCoverage`** · `string` · required · one of `complete`, `unknown`
+
+        `unknown` when any position in scope has `costBasisKnown: false`. Every total's `costBasis` and `earned` is then null.
 
       - **`unknownCostBasisPositionCount`** · `integer` · required · min 0
 
@@ -36308,7 +36366,9 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
           "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
         },
         "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
-        "costBasisKnown": true
+        "costBasisKnown": true,
+        "costBasis": "100",
+        "earned": "0.37"
       }
     ],
     "hasMore": false,
@@ -36330,7 +36390,9 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
               "walletCount": 1,
               "positionCount": 1,
               "unavailablePositionCount": 0,
-              "tokenValue": "100.37"
+              "tokenValue": "100.37",
+              "costBasis": "100",
+              "earned": "0.37"
             }
           ]
         }
@@ -36341,7 +36403,9 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
           "walletCount": 1,
           "positionCount": 1,
           "unavailablePositionCount": 0,
-          "tokenValue": "100.37"
+          "tokenValue": "100.37",
+          "costBasis": "100",
+          "earned": "0.37"
         }
       ],
       "costBasisCoverage": "complete",
@@ -36482,6 +36546,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`costBasisKnown`** · `boolean` · required
 
+      `false` when SDP doesn't know what was paid for the holding, as for one found with `discover=true`. Its `costBasis` and `earned` are then null.
+
+    - **`costBasis`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `100`
+
+      Net principal in the deposit token (`tokenMint`). It's finalized deposits minus observed withdrawal payouts, so it goes negative once payouts exceed deposits. Null, never zero, while SDP can't state it exactly. That happens when `costBasisKnown` is `false`, a deposit or payout amount isn't observed yet, a movement is still settling, or a queued withdrawal is open.
+
+    - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
+
+      What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit the position leaves the list, and a detail read with `afterMovementIds` shows the yield it realized. The refresh right after the exit still returns null, since that movement just settled. A loss makes it negative. Null when `costBasis` is null, the live value is unavailable, or a movement settled in the last 30 seconds, before the live value can reflect it. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value. Two positions on the same wallet and strategy each subtract their own `costBasis` from that whole value.
+
     - **`balanceReadContext`** · `object`
 
       - **`afterMovementIds`** · `string[]` · required · max items 100
@@ -36599,6 +36673,8 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions/position_example"
     },
     "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
     "costBasisKnown": true,
+    "costBasis": "100",
+    "earned": "0.37",
     "balanceReadContext": {
       "afterMovementIds": [
         "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"

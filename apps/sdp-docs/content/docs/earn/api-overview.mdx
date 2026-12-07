@@ -101,7 +101,9 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "shares": "25.42",
   "withdrawableShares": "25.42",
   "tokenValue": "25.81",
-  "costBasisKnown": true
+  "costBasisKnown": true,
+  "costBasis": "25.5",
+  "earned": "0.31"
 }
 ```
 
@@ -111,6 +113,8 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `shares` | Strategy shares held. `withdrawableShares` is what you can withdraw now. |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
+| `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
+| `earned` | The live value minus `costBasis`. `null` while either one is unknown or a movement just settled. |
 
 SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
