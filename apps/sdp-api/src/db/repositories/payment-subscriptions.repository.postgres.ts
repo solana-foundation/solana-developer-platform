@@ -1,6 +1,7 @@
 import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   paymentSubscriptionCollectionAttemptMetadataSchema,
@@ -29,7 +30,6 @@ import type {
   UpdatePaymentSubscriptionInput,
   UpdatePaymentSubscriptionPlanInput,
 } from "./payment-subscriptions.repository";
-import { PAYMENT_SUBSCRIPTION_PAUSE_REASONS } from "./payment-subscriptions.repository";
 
 const planRowSchema = z.object({
   id: z.string(),
