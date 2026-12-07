@@ -89,15 +89,15 @@ export interface PaymentSubscriptionPreparedTransactionRow {
 export type PaymentSubscriptionPreparedOperation =
   PaymentSubscriptionPreparedTransactionRow["operation"];
 
-/** A prepared transaction's row, by tenant. */
+/** A prepared transaction's row, by tenant and the subscription it belongs to. */
 export interface PreparedTransactionKey {
   id: string;
   organizationId: string;
   projectId: string;
+  subscriptionId: string;
 }
 
 export interface CreatePreparedTransactionInput extends PreparedTransactionKey {
-  subscriptionId: string;
   operation: PaymentSubscriptionPreparedOperation;
   subscriberAddress: string;
   feePayer: string;
@@ -352,17 +352,33 @@ export interface PaymentSubscriptionsRepository {
   archivePlan(
     params: DirectPlanKey & { updatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
-  /** Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved. */
+  /**
+   * Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved
+   * and the row is still the version the send was built from.
+   */
   recordPlanActivationSend(
-    params: DirectPlanKey & { signature: string; lastValidBlockHeight: string; updatedAt: string }
+    params: DirectPlanKey & {
+      signature: string;
+      lastValidBlockHeight: string;
+      expectedUpdatedAt: string;
+      updatedAt: string;
+    }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /** Forgets a saved `createPlan` send that provably never landed. */
   clearPlanActivationSend(
     params: DirectPlanKey & { signature: string; updatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
-  /** `draft` to `active`, once the plan account was read back from chain. */
+  /**
+   * `draft` to `active`, once the plan account was read back from chain against the row version
+   * the activation read.
+   */
   markPlanActive(
-    params: DirectPlanKey & { planPda: string; programPlanCreatedAt: string; activatedAt: string }
+    params: DirectPlanKey & {
+      expectedUpdatedAt: string;
+      planPda: string;
+      programPlanCreatedAt: string;
+      activatedAt: string;
+    }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
    * Transactions SDP built for a direct subscription's subscriber to sign (migration 0254). Each
@@ -388,7 +404,7 @@ export interface PaymentSubscriptionsRepository {
     operation: PaymentSubscriptionPreparedOperation;
   }): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   getPreparedTransactionById(
-    params: PreparedTransactionKey & { subscriptionId: string }
+    params: PreparedTransactionKey
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /** Null when the subscription already has a live build for the operation. */
   createPreparedTransaction(
@@ -398,9 +414,25 @@ export interface PaymentSubscriptionsRepository {
   expirePreparedTransaction(
     params: PreparedTransactionKey & { updatedAt: string }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
-  /** `built` to `submitted`, saving the fully signed bytes before they are broadcast. */
+  /**
+   * Claims a `built` build for one submit before its sponsor signs, stamping `submitted_at`. A
+   * claim older than `staleBefore` (its submit died) can be taken over. Null when another submit
+   * holds it or it is no longer `built`.
+   */
+  claimPreparedTransactionSubmission(
+    params: PreparedTransactionKey & { claimedAt: string; staleBefore: string }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** Frees a claim whose submit saved nothing, so the subscriber can submit again at once. */
+  releasePreparedTransactionClaim(
+    params: PreparedTransactionKey & { claimedAt: string }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /**
+   * `built` to `submitted` under the submit's own claim, saving the fully signed bytes before
+   * they are broadcast.
+   */
   recordPreparedTransactionSubmission(
     params: PreparedTransactionKey & {
+      claimedAt: string;
       signedTransaction: string;
       signature: string;
       requestId: string | null;
@@ -419,6 +451,25 @@ export interface PaymentSubscriptionsRepository {
       finishedAt: string;
     }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** The signature of the subscription's latest confirmed build for `operation`, if any. */
+  getConfirmedPreparedTransactionSignature(params: {
+    organizationId: string;
+    projectId: string;
+    subscriptionId: string;
+    operation: PaymentSubscriptionPreparedOperation;
+  }): Promise<string | null>;
+  /**
+   * The merchant's stop, in one statement: the subscription turns `canceled` from
+   * `expectedStatus` and every build nobody submitted expires with it. Null when the
+   * subscription moved on.
+   */
+  cancelSubscriptionForMerchant(params: {
+    subscriptionId: string;
+    organizationId: string;
+    projectId: string;
+    expectedStatus: PaymentSubscriptionStatus;
+    canceledAt: string;
+  }): Promise<PaymentSubscriptionRow | null>;
   isRecurringPaymentSubscription(params: {
     subscriptionId: string;
     organizationId: string;

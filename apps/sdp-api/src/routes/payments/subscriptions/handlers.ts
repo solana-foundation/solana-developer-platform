@@ -284,14 +284,14 @@ export const submitSubscriptionTransaction = async (
     signedTransaction: c.req.valid("json").signedTransaction,
     requestId: getIdempotencyClaim(c)?.key ?? null,
     // The confirmed transaction's effect, read back from chain.
-    settle: (rpc, current) =>
+    settle: (rpc, current, signature) =>
       build.operation === "authorize"
         ? settleSubscriptionAuthorization({
             repo,
             rpc,
             subscription: current,
             plan,
-            authorizationSignature: build.signature,
+            authorizationSignature: signature,
           })
         : reconcileDirectSubscription({ repo, rpc, subscription: current, plan }),
   });

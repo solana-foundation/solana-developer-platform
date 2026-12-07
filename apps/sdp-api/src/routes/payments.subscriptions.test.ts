@@ -153,11 +153,13 @@ async function getSubscription(subscriptionId: string): Promise<PaymentSubscript
  * it reads it back; the plan-activation service tests cover that.
  */
 async function activatePlan(planId: string): Promise<PaymentSubscriptionPlan> {
+  const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+  const key = { planId, organizationId: TEST_ORG.id, projectId: TEST_PROJECT.id };
+  const draft = required(await repo.getPlanById(key));
   required(
-    await createPostgresPaymentSubscriptionsRepository(getDb(env)).markPlanActive({
-      planId,
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PROJECT.id,
+    await repo.markPlanActive({
+      ...key,
+      expectedUpdatedAt: draft.updated_at,
       planPda: PLAN_PDA,
       programPlanCreatedAt: "1770000000",
       activatedAt: new Date().toISOString(),

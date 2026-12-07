@@ -137,9 +137,32 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
         subscription_id: subscription.id,
         reason: error instanceof Error ? error.name : "unknown",
       });
+      // A failed read still takes its turn, so one bad row never holds the queue's head.
+      await stampReconciled(repo, subscription).catch((stampError: unknown) => {
+        logEvent("warn", {
+          event: "sdp_api_subscription_reconcile_stamp_failed",
+          subscription_id: subscription.id,
+          reason: stampError instanceof Error ? stampError.name : "unknown",
+        });
+      });
     }
   }
   return result;
+}
+
+function stampReconciled(
+  repo: PaymentSubscriptionsRepository,
+  subscription: PaymentSubscriptionRow
+): Promise<PaymentSubscriptionRow | null> {
+  const now = new Date().toISOString();
+  return repo.updateSubscription({
+    subscriptionId: subscription.id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+    lastReconciledAt: now,
+    expectedStatus: subscription.status,
+    updatedAt: now,
+  });
 }
 
 async function finishSubmitted(
@@ -155,7 +178,12 @@ async function finishSubmitted(
   ]);
   for (const [index, row] of submitted.entries()) {
     const status = statuses[index] ?? null;
-    const key = { id: row.id, organizationId: row.organization_id, projectId: row.project_id };
+    const key = {
+      id: row.id,
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      subscriptionId: row.subscription_id,
+    };
     const finishedAt = new Date().toISOString();
     try {
       if (status?.err) {
@@ -187,14 +215,14 @@ async function finishSubmitted(
         });
         result.failed += 1;
       } else if (row.signed_transaction !== null) {
+        // A failed send is this row's error below, not a rebroadcast.
         await rpc
           .sendTransaction(row.signed_transaction as never, {
             encoding: "base64",
             skipPreflight: true,
             maxRetries: 0n,
           })
-          .send()
-          .catch(() => undefined);
+          .send();
         result.rebroadcast += 1;
       }
     } catch (error) {

@@ -2,9 +2,11 @@ import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
+  PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
+  PAYMENT_SUBSCRIPTION_RUNNING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   paymentSubscriptionCollectionAttemptMetadataSchema,
 } from "@sdp/types/payments";
@@ -28,6 +30,7 @@ import type {
   PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
+  PreparedTransactionKey,
   UpdatePaymentSubscriptionCollectionAttemptInput,
   UpdatePaymentSubscriptionInput,
   UpdatePaymentSubscriptionPlanInput,
@@ -179,7 +182,7 @@ function mapPreparedTransactionRow(
 
 async function updatePreparedTransaction(
   db: DatabaseExecutor,
-  key: { id: string; organizationId: string; projectId: string },
+  key: PreparedTransactionKey,
   set: string,
   setValues: readonly unknown[],
   guard: string,
@@ -188,9 +191,10 @@ async function updatePreparedTransaction(
   const row = await db.queryOne<Record<string, unknown>>(
     `UPDATE payment_subscription_prepared_transactions
         SET ${set}
-      WHERE id = ? AND organization_id = ? AND project_id = ? AND ${guard}
+      WHERE id = ? AND organization_id = ? AND project_id = ? AND subscription_id = ?
+        AND ${guard}
       RETURNING *`,
-    [...setValues, key.id, key.organizationId, key.projectId, ...guardValues]
+    [...setValues, key.id, key.organizationId, key.projectId, key.subscriptionId, ...guardValues]
   );
   return row === null ? null : mapPreparedTransactionRow(row);
 }
@@ -428,6 +432,28 @@ export function createPostgresPaymentSubscriptionsRepository(
       );
     },
 
+    claimPreparedTransactionSubmission(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "submitted_at = ?, updated_at = ?",
+        [params.claimedAt, params.claimedAt],
+        "status = 'built' AND (submitted_at IS NULL OR submitted_at < ?)",
+        [params.staleBefore]
+      );
+    },
+
+    releasePreparedTransactionClaim(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "submitted_at = NULL",
+        [],
+        "status = 'built' AND submitted_at = ?",
+        [params.claimedAt]
+      );
+    },
+
     recordPreparedTransactionSubmission(params) {
       return updatePreparedTransaction(
         db,
@@ -441,8 +467,52 @@ export function createPostgresPaymentSubscriptionsRepository(
           params.submittedAt,
           params.submittedAt,
         ],
-        "status = 'built'"
+        "status = 'built' AND submitted_at = ?",
+        [params.claimedAt]
       );
+    },
+
+    async getConfirmedPreparedTransactionSignature(params) {
+      const row = await db.queryOne<{ signature: string | null }>(
+        `SELECT signature FROM payment_subscription_prepared_transactions
+          WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
+            AND status = 'confirmed'
+          ORDER BY finished_at DESC NULLS LAST, id DESC
+          LIMIT 1`,
+        [params.organizationId, params.projectId, params.subscriptionId, params.operation]
+      );
+      return row?.signature ?? null;
+    },
+
+    async cancelSubscriptionForMerchant(params) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `WITH canceled AS (
+           UPDATE payment_subscriptions
+              SET status = 'canceled', canceled_at = ?, next_collection_due_at = NULL,
+                  updated_at = ?
+            WHERE id = ? AND organization_id = ? AND project_id = ? AND status = ?
+            RETURNING *
+         ), expired AS (
+           UPDATE payment_subscription_prepared_transactions tx
+              SET status = 'expired', updated_at = ?
+             FROM canceled
+            WHERE tx.subscription_id = canceled.id
+              AND tx.organization_id = canceled.organization_id
+              AND tx.project_id = canceled.project_id
+              AND tx.status = 'built'
+         )
+         SELECT * FROM canceled`,
+        [
+          params.canceledAt,
+          params.canceledAt,
+          params.subscriptionId,
+          params.organizationId,
+          params.projectId,
+          params.expectedStatus,
+          params.canceledAt,
+        ]
+      );
+      return row === null ? null : mapSubscriptionRow(row);
     },
 
     clearPreparedTransactionSubmission(params) {
@@ -487,7 +557,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           `SELECT s.* FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
             WHERE p.environment = ?
-              AND (s.status IN ('active', 'paused', 'canceling')
+              AND (s.status = ANY(?::text[])
                    OR (s.status = 'pending_authorization' AND s.subscription_pda IS NOT NULL))
               AND NOT EXISTS (
                     SELECT 1 FROM payment_recurring_payments owner
@@ -502,7 +572,7 @@ export function createPostgresPaymentSubscriptionsRepository(
             ORDER BY s.last_reconciled_at ASC NULLS FIRST, s.id ASC
             LIMIT ?`
         )
-        .bind(environment, limit)
+        .bind(environment, [...PAYMENT_SUBSCRIPTION_RUNNING_STATUSES], limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
     },
@@ -561,7 +631,8 @@ export function createPostgresPaymentSubscriptionsRepository(
         params,
         "status = 'archived', updated_at = ?",
         [params.updatedAt],
-        "status IN ('draft', 'active')"
+        "status = ANY(?::text[])",
+        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES]]
       );
     },
 
@@ -571,7 +642,8 @@ export function createPostgresPaymentSubscriptionsRepository(
         params,
         `activation_signature = ?, activation_last_valid_block_height = ?::numeric, updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
-        "status = 'draft' AND activation_signature IS NULL"
+        "status = 'draft' AND activation_signature IS NULL AND updated_at = ?",
+        [params.expectedUpdatedAt]
       );
     },
 
@@ -593,7 +665,8 @@ export function createPostgresPaymentSubscriptionsRepository(
         `status = 'active', plan_pda = ?, program_plan_created_at = ?, activated_at = ?,
          updated_at = ?`,
         [params.planPda, params.programPlanCreatedAt, params.activatedAt, params.activatedAt],
-        "status = 'draft'"
+        "status = 'draft' AND updated_at = ?",
+        [params.expectedUpdatedAt]
       );
     },
 

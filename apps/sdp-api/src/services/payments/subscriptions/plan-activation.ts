@@ -13,7 +13,7 @@ import type {
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
-import { badRequest, conflict, serviceUnavailable } from "@/lib/errors";
+import { badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
 import {
   confirmSubscriptionSignature,
   derivePlanAddresses,
@@ -74,10 +74,16 @@ export async function activateSubscriptionPlan(input: {
   const runtime = await resolvePlanRuntime(plan);
   const rpc = createClusterRpc();
 
+  // The row whose terms this activation reads back. A PATCH that lands after this read changes
+  // `updated_at`, so the send and the activation below match nothing instead of adopting it.
+  let expectedUpdatedAt = plan.updated_at;
   let onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
   if (!onChain.exists && plan.activation_signature !== null) {
     // A saved send may still land: wait for its blockhash to expire before sending another.
-    const lastValid = BigInt(plan.activation_last_valid_block_height ?? "0");
+    if (plan.activation_last_valid_block_height === null) {
+      throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
+    }
+    const lastValid = BigInt(plan.activation_last_valid_block_height);
     if ((await getChainHeight(rpc, "confirmed")).blockHeight <= lastValid) {
       throw conflict(ACTIVATION_IN_FLIGHT);
     }
@@ -104,6 +110,7 @@ export async function activateSubscriptionPlan(input: {
         throw conflict("Subscription plan changed concurrently");
       }
       plan = cleared;
+      expectedUpdatedAt = cleared.updated_at;
     }
     const instruction = await getCreatePlanOverlayInstructionAsync({
       amount: runtime.amountBaseUnits,
@@ -131,11 +138,13 @@ export async function activateSubscriptionPlan(input: {
             ...key,
             signature: sent,
             lastValidBlockHeight,
+            expectedUpdatedAt,
             updatedAt: new Date().toISOString(),
           });
           if (saved === null) {
             throw conflict("Subscription plan changed concurrently");
           }
+          expectedUpdatedAt = saved.updated_at;
         },
         markStarted: async () => {},
         hasStarted: async () => false,
@@ -165,6 +174,7 @@ export async function activateSubscriptionPlan(input: {
   });
   const activated = await repo.markPlanActive({
     ...key,
+    expectedUpdatedAt,
     planPda,
     programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
     activatedAt: new Date().toISOString(),
