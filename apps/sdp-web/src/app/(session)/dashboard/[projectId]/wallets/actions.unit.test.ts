@@ -267,6 +267,12 @@ describe("readDevnetFaucetAssetsAction", () => {
     ]);
   });
 
+  it("returns null for an answer it cannot read", async () => {
+    client.fetch.mockResolvedValue({ requestable: ["sol", "doge"] });
+
+    await expect(readDevnetFaucetAssetsAction()).resolves.toBeNull();
+  });
+
   it("returns null when the read fails, so the dialog keeps its Request buttons", async () => {
     client.fetch.mockRejectedValue(new Error("unreachable"));
 

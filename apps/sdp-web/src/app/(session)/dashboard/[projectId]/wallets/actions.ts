@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import {
   type CustodyWalletResponse,
   type InitializeSigningResponse,
+  WALLET_FAUCET_ASSETS,
   WALLET_FAUCET_FAILURE_REASONS,
   type WalletFaucetAsset,
   type WalletFaucetAssetsResponse,
@@ -14,6 +15,7 @@ import {
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { getTranslations } from "@/i18n/server";
 import {
   type ApiAnswer,
@@ -379,6 +381,10 @@ export async function checkWalletSignerMemoAction(
   }
 }
 
+const walletFaucetAssetsResponseSchema = z.object({
+  requestable: z.array(z.enum(WALLET_FAUCET_ASSETS)),
+}) satisfies z.ZodType<WalletFaucetAssetsResponse>;
+
 /**
  * The tokens SDP requests itself on this deployment; the dialog links the rest to their own
  * faucet sites. Null when the read fails, so every row keeps its Request button and a refusal
@@ -387,10 +393,9 @@ export async function checkWalletSignerMemoAction(
 export async function readDevnetFaucetAssetsAction(): Promise<WalletFaucetAsset[] | null> {
   try {
     const client = await createSdpApiClient();
-    const { requestable } = await client.fetch<WalletFaucetAssetsResponse>(
-      "/internal/dashboard/wallets/faucet"
-    );
-    return requestable;
+    const answer = await client.fetch<unknown>("/internal/dashboard/wallets/faucet");
+    const parsed = walletFaucetAssetsResponseSchema.safeParse(answer);
+    return parsed.success ? parsed.data.requestable : null;
   } catch {
     return null;
   }

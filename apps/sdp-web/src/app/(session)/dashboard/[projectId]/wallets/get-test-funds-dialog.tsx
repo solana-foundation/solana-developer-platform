@@ -142,10 +142,12 @@ export function GetTestFundsDialog({
   };
 
   const isPending = Object.values(rows).some((row) => row.state === "pending");
-  // Read while the dialog is open; until it answers, or if it fails, every row offers Request.
+  // Read once the dialog opens; until it answers, or if it fails, every row offers Request. The
+  // list follows the deployment's settings alone, so nothing refreshes it during the session.
   const { data: requestable } = useSWR(
     isOpen ? custodyQueryKeys.faucetAssets() : null,
-    readDevnetFaucetAssetsAction
+    readDevnetFaucetAssetsAction,
+    { revalidateIfStale: false, revalidateOnFocus: false, revalidateOnReconnect: false }
   );
   const rowOf = (asset: WalletFaucetAsset): RowState =>
     rows[asset].state === "idle" && requestable && !requestable.includes(asset)
