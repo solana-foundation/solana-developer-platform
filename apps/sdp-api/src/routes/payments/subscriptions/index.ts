@@ -122,12 +122,14 @@ subscriptions.post(
   meteredQuota(SUBSCRIPTION_COLLECT_QUOTA),
   collectSubscriptionRoute
 );
+// Unpausing makes the subscription due at once, and the collect job then charges it under the
+// mandate: the same grant and collector wallet scope as a collection.
 subscriptions.post(
   "/:subscriptionId/unpause",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateParams(subscriptionIdParamsSchema),
   validateBody(cancelSubscriptionSchema),
-  authorize(authorizeExistingSubscription),
+  authorize(authorizeSubscriptionCollect),
   idempotent({ key: "accepted", serverErrors: "rerun" }),
   unpauseSubscriptionRoute
 );

@@ -56,6 +56,7 @@ import {
 import {
   collectDirectSubscription,
   type DirectCollectionOutcome,
+  destinationUnavailable,
   directCollectionTransaction,
 } from "@/services/payments/subscriptions/collection";
 import {
@@ -574,8 +575,16 @@ export const unpauseSubscriptionRoute = async (
   if (subscription.status !== "paused") {
     throw conflict("Only a paused subscription can be unpaused");
   }
+  const repo = getPaymentSubscriptionsRepository(c);
+  // A subscription paused for its destination stays paused until the plan pays somewhere live.
+  const destinationLive = await repo.isDirectPlanDestinationLive({
+    planId: subscription.plan_id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+  });
+  if (!destinationLive) throw destinationUnavailable();
   const now = new Date().toISOString();
-  const unpaused = await getPaymentSubscriptionsRepository(c).updateSubscription({
+  const unpaused = await repo.updateSubscription({
     subscriptionId: subscription.id,
     organizationId: subscription.organization_id,
     projectId: subscription.project_id,

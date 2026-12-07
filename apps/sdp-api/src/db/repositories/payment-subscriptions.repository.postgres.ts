@@ -131,6 +131,32 @@ function mapAttemptRow(row: AttemptQueryRow): PaymentSubscriptionCollectionAttem
  *
  * @returns The plan as written, or null when the guard or the tenant matched nothing.
  */
+/**
+ * Whether a direct plan's destination is still live in its project (alias `plan`): an active
+ * counterparty and account, as recurring payments require, or an active wallet still at the
+ * plan's address. Collection checks it before signing and again as the saved send's guard, so an
+ * archive that commits while custody signs stops the pull.
+ */
+const DIRECT_PLAN_DESTINATION_LIVE = `(
+  (plan.destination_counterparty_account_id IS NOT NULL AND EXISTS (
+     SELECT 1 FROM counterparty_accounts account
+       JOIN counterparties counterparty
+         ON counterparty.id = account.counterparty_id
+        AND counterparty.organization_id = account.organization_id
+        AND counterparty.project_id = account.project_id
+      WHERE account.id = plan.destination_counterparty_account_id
+        AND account.organization_id = plan.organization_id
+        AND account.project_id = plan.project_id
+        AND account.status = 'active'
+        AND counterparty.status = 'active'))
+  OR (plan.destination_wallet_id IS NOT NULL AND EXISTS (
+     SELECT 1 FROM custody_wallets destination_wallet
+      WHERE destination_wallet.wallet_id = plan.destination_wallet_id
+        AND destination_wallet.organization_id = plan.organization_id
+        AND destination_wallet.project_id = plan.project_id
+        AND destination_wallet.status = 'active'
+        AND destination_wallet.public_key = plan.destination_address)))`;
+
 async function updateDirectPlan(
   db: DatabaseExecutor,
   key: { planId: string; organizationId: string; projectId: string },
@@ -1263,6 +1289,16 @@ export function createPostgresPaymentSubscriptionsRepository(
       return row ? mapAttemptRow(row) : null;
     },
 
+    async isDirectPlanDestinationLive(params) {
+      const row = await db.queryOne<{ live: boolean }>(
+        `SELECT ${DIRECT_PLAN_DESTINATION_LIVE} AS live
+           FROM payment_subscription_plans plan
+          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
+        [params.planId, params.organizationId, params.projectId]
+      );
+      return row?.live === true;
+    },
+
     async recordDirectCollectionSend(params) {
       const row = await db
         .prepare(
@@ -1283,7 +1319,8 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND s.organization_id = attempt.organization_id
                        AND s.project_id = attempt.project_id
                        AND s.status = ANY(?::text[])
-                       AND plan.status = 'active')
+                       AND plan.status = 'active'
+                       AND ${DIRECT_PLAN_DESTINATION_LIVE})
           RETURNING attempt.*`
         )
         .bind(

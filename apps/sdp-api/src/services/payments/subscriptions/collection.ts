@@ -74,6 +74,7 @@ export type DirectCollectionRepository = Pick<
   | "createCollectionAttempt"
   | "updateCollectionAttempt"
   | "recordDirectCollectionSend"
+  | "isDirectPlanDestinationLive"
   | "updateSubscription"
 >;
 
@@ -199,6 +200,11 @@ export async function collectDirectSubscription(input: {
     return { outcome: "already_collected", subscription, attempt: null };
   }
 
+  if (!(await repo.isDirectPlanDestinationLive(planKeyOf(plan)))) {
+    await pauseForUnavailableDestination(repo, subscription);
+    throw destinationUnavailable();
+  }
+
   subscription = await alignDuePeriod(repo, subscription, dueAt);
   const now = new Date().toISOString();
   const attempt = await repo.createCollectionAttempt({
@@ -314,7 +320,7 @@ export async function collectDirectSubscription(input: {
           });
           if (!written) {
             throw conflict(
-              "The subscription or its plan changed while the collection was signed; nothing was sent"
+              "The subscription, its plan or its destination changed while the collection was signed; nothing was sent"
             );
           }
           saved.send = sent;
@@ -597,6 +603,44 @@ async function moveDue(
  * due list agree on it: after missed periods, or an unpause mid-period, they differ. A new period
  * starts its failure count over.
  */
+/** The 409 for a collection whose plan's destination left the project or was archived. */
+export function destinationUnavailable(): AppError {
+  return conflict(
+    "The subscription plan's destination is unavailable; archive this plan and create a new one"
+  );
+}
+
+function planKeyOf(plan: PaymentSubscriptionPlanRow) {
+  return { planId: plan.id, organizationId: plan.organization_id, projectId: plan.project_id };
+}
+
+/**
+ * Pauses a subscription whose plan's destination is not live, before anything is signed, so the
+ * job stops selecting it. Compare-and-swap on the status it read: a concurrent cancel wins.
+ */
+async function pauseForUnavailableDestination(
+  repo: DirectCollectionRepository,
+  subscription: PaymentSubscriptionRow
+): Promise<void> {
+  const paused = await repo.updateSubscription({
+    subscriptionId: subscription.id,
+    ...tenantOf(subscription),
+    status: "paused",
+    pausedReason: "destination_unavailable",
+    expectedStatus: subscription.status,
+    updatedAt: new Date().toISOString(),
+  });
+  if (paused !== null) {
+    logEvent("warn", {
+      event: "sdp_api_direct_subscription_paused",
+      reason: "destination_unavailable",
+      organization_id: subscription.organization_id,
+      project_id: subscription.project_id,
+      subscription_id: subscription.id,
+    });
+  }
+}
+
 async function alignDuePeriod(
   repo: DirectCollectionRepository,
   subscription: PaymentSubscriptionRow,

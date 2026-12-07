@@ -577,9 +577,15 @@ export interface PaymentSubscriptionsRepository {
     input: UpdatePaymentSubscriptionCollectionAttemptInput
   ): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   /**
+   * Whether a direct plan's destination is still live: an active counterparty and account, or an
+   * active wallet still at the plan's address. Collection pauses the subscription when it is not.
+   */
+  isDirectPlanDestinationLive(params: DirectPlanKey): Promise<boolean>;
+  /**
    * Saves a direct collection's signed send before it is broadcast, only while the attempt is
-   * `processing` with no send saved, its subscription is still collectible and its plan still
-   * `active`: a merchant cancel or an archive that landed while it signed stops the broadcast.
+   * `processing` with no send saved, its subscription is still collectible, its plan still
+   * `active` and its destination still live: a merchant cancel, a plan archive or a destination
+   * archive that landed while it signed stops the broadcast.
    */
   recordDirectCollectionSend(params: {
     attemptId: string;

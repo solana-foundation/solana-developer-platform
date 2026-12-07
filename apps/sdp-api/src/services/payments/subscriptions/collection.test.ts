@@ -198,6 +198,8 @@ interface Store {
   attempts: PaymentSubscriptionCollectionAttemptRow[];
   /** Whether the plan is still `active` when the send is saved. */
   planActive?: boolean;
+  /** Whether the plan's destination is live; a function answers per read. */
+  destinationLive?: boolean | (() => boolean);
 }
 let store: Store;
 
@@ -254,6 +256,10 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       row.updated_at = input.updatedAt;
       return { ...row };
     },
+    async isDirectPlanDestinationLive() {
+      const live = state().destinationLive ?? true;
+      return typeof live === "function" ? live() : live;
+    },
     async recordDirectCollectionSend(input) {
       const current = state();
       const row = current.attempts.find((candidate) => candidate.id === input.attemptId);
@@ -263,7 +269,12 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
         row.status !== "processing" ||
         row.signature !== null ||
         !isDirectSubscriptionCollectible(current.subscription.status) ||
-        current.planActive === false
+        current.planActive === false ||
+        !(await this.isDirectPlanDestinationLive({
+          planId: "psp_test",
+          organizationId: "org_test",
+          projectId: "prj_test",
+        }))
       ) {
         return null;
       }
@@ -411,6 +422,27 @@ describe("collectDirectSubscription", () => {
   it("saves no send when the plan was archived while the collector signed", async () => {
     store.planActive = false;
     // Nothing was sent, so the attempt fails as a send that never left.
+    expect((await collectSeeded()).outcome).toBe("failed");
+    expect(store.attempts[0]).toMatchObject({ status: "failed", signature: null });
+  });
+
+  it("pauses, without signing or writing an attempt, while the plan's destination is not live", async () => {
+    store.destinationLive = false;
+    await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toBe(0);
+    expect(store.attempts).toEqual([]);
+    expect(store.subscription).toMatchObject({
+      status: "paused",
+      paused_reason: "destination_unavailable",
+    });
+  });
+
+  it("saves no send when the destination was archived while the collector signed", async () => {
+    let reads = 0;
+    store.destinationLive = () => {
+      reads += 1;
+      return reads === 1;
+    };
     expect((await collectSeeded()).outcome).toBe("failed");
     expect(store.attempts[0]).toMatchObject({ status: "failed", signature: null });
   });

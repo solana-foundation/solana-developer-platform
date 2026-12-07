@@ -127,8 +127,10 @@ const WALLET_SCOPE_ROUTES = {
     exempt: "edits or archives a plan row, which signs nothing",
   },
   "POST /v1/payments/subscription-plans/:planId/activate": {
-    exempt:
-      "reads the chain, then the custody signer decides on the owner wallet before the send or a cleared send is written",
+    refusedEarly: {
+      file: "routes/payments.subscriptions.test.ts",
+      test: "refuses activation by a selected-wallet key outside the plan's owner or collector wallet",
+    },
   },
   "POST /v1/payments/subscriptions": {
     exempt: "creates a pending subscription, which signs nothing",
@@ -155,7 +157,10 @@ const WALLET_SCOPE_ROUTES = {
     },
   },
   "POST /v1/payments/subscriptions/:subscriptionId/unpause": {
-    exempt: "makes a paused subscription due again, which signs nothing",
+    refusedEarly: {
+      file: "routes/payments.subscriptions.test.ts",
+      test: "refuses unpause by a selected-wallet key outside the plan's collector wallet",
+    },
   },
 
   // Recurring payments
