@@ -1,4 +1,4 @@
--- Custody policy alerts (0252) get their own cursor and a delivery status a revision before them
+-- Custody policy alerts (0255) get their own cursor and a delivery status a revision before them
 -- never claims, so they can ship in the same release as the reader that renders them.
 --
 -- `custody_policy`: a revision before these alerts moves the `money` cursor without reading

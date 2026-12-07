@@ -904,10 +904,11 @@ describe("admin alert emails (HOO-2299)", () => {
           [ORGANIZATION_ID, PRODUCTION_PROJECT, PRODUCTION_PROJECT, TEST_USER.id]
         );
         await db.execute(
-          `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key, label,
-             purpose, status)
-           VALUES (?, 'cconn_policy', 'vault_1', 'policyWalletAddress', ?, 'transfer', 'active')`,
-          [WALLET, label]
+          `INSERT INTO custody_wallets (id, organization_id, project_id, provider, environment,
+             custody_connection_id, wallet_id, public_key, label, purpose, status)
+           VALUES (?, ?, ?, 'fireblocks', 'production', 'cconn_policy', 'vault_1',
+             'policyWalletAddress', ?, 'transfer', 'active')`,
+          [WALLET, ORGANIZATION_ID, PRODUCTION_PROJECT, label]
         );
       });
     }
@@ -972,10 +973,11 @@ describe("admin alert emails (HOO-2299)", () => {
         );
         if (resumedAt) {
           await db.execute(
-            `INSERT INTO custody_wallets (id, custody_connection_id, wallet_id, public_key, label,
-               purpose, status)
-             VALUES ('cwlt_replacement', 'cconn_policy', 'vault_2', 'replacementAddress',
-               'Replacement', 'transfer', 'active')`
+            `INSERT INTO custody_wallets (id, organization_id, project_id, provider, environment,
+               custody_connection_id, wallet_id, public_key, label, purpose, status)
+             VALUES ('cwlt_replacement', ?, ?, 'fireblocks', 'production', 'cconn_policy',
+               'vault_2', 'replacementAddress', 'Replacement', 'transfer', 'active')`,
+            [ORGANIZATION_ID, PRODUCTION_PROJECT]
           );
         }
         await db.execute(
