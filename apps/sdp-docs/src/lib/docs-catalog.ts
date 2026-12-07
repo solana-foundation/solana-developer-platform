@@ -10,7 +10,7 @@
  */
 
 import type { ActionModule } from "@sdp/types/actions";
-import type { ManagedCustodyProvider } from "@sdp/types/custody";
+import type { CustodyProvider } from "@sdp/types/custody";
 import type { RampProviderId } from "@sdp/types/provider-access";
 import type { SdpModule } from "@sdp/types/release-channels";
 
@@ -112,6 +112,16 @@ export type CustodyProviderEntry = {
  */
 export const DOCS_CUSTODY_PROVIDERS = {
   privy: { name: "Privy", description: "Embedded wallet infrastructure platform" },
+  anchorage: {
+    name: "Anchorage Digital",
+    description: "Institutional custody with approved withdrawals",
+    guide: {
+      title: "Connect Anchorage Digital",
+      href: "/docs/wallet-operations/anchorage",
+      description: "Import your Anchorage wallet for approved SOL and USDC withdrawals.",
+      mode: "byok",
+    },
+  },
   fireblocks: {
     name: "Fireblocks",
     description: "Digital asset infrastructure company",
@@ -131,7 +141,7 @@ export const DOCS_CUSTODY_PROVIDERS = {
     description: "Institutional custody on IBM Digital Asset Haven",
   },
   utila: { name: "Utila", description: "Vault-backed wallet signing through service accounts" },
-} as const satisfies Record<ManagedCustodyProvider, CustodyProviderEntry>;
+} as const satisfies Record<Exclude<CustodyProvider, "local">, CustodyProviderEntry>;
 
 /** One ramp provider's capabilities; its page is /docs/payments/ramps-<provider>. */
 export type RampProviderEntry = {

@@ -7,7 +7,7 @@ import { createSdpApiClient, requestProjectHref } from "@/lib/sdp-api";
 
 interface SafeProviderCredential {
   id: string;
-  provider: "privy" | "fireblocks";
+  provider: "privy" | "fireblocks" | "anchorage";
   label: string;
   scope: "organization" | "project";
   status: string;
@@ -152,6 +152,27 @@ async function runCompletion(connectionId: string): Promise<PrivyByokSubmitResul
   return { status: "retry_unknown", connectionId };
 }
 
+function readCredentialFields(formData: FormData, provider: "anchorage" | "fireblocks" | "privy") {
+  const fields =
+    provider === "anchorage"
+      ? {
+          apiKey: String(formData.get("apiKey") ?? "").trim(),
+          signingKeyHex: String(formData.get("signingKeyHex") ?? "").trim(),
+          walletId: String(formData.get("walletId") ?? "").trim(),
+        }
+      : provider === "fireblocks"
+        ? {
+            apiKey: String(formData.get("apiKey") ?? "").trim(),
+            signingKeyId: String(formData.get("signingKeyId") ?? "").trim(),
+            vaultAccountId: String(formData.get("vaultAccountId") ?? "").trim(),
+          }
+        : {
+            appId: String(formData.get("appId") ?? "").trim(),
+            appSecret: String(formData.get("appSecret") ?? ""),
+          };
+  return fields;
+}
+
 function readVaultSelection(
   formData: FormData,
   provider: string,
@@ -189,19 +210,9 @@ export async function submitPrivyCredentialAction(
   const idempotencyKey = String(formData.get("idempotencyKey") ?? "").trim();
   const credentialLabel = String(formData.get("credentialLabel") ?? "").trim();
   const provider = String(formData.get("provider") ?? "privy");
-  if (provider !== "privy" && provider !== "fireblocks")
+  if (provider !== "privy" && provider !== "fireblocks" && provider !== "anchorage")
     return { status: "invalid", message: t("DashboardCustody.byokMissingFields") };
-  const fields =
-    provider === "fireblocks"
-      ? {
-          apiKey: String(formData.get("apiKey") ?? "").trim(),
-          signingKeyId: String(formData.get("signingKeyId") ?? "").trim(),
-          vaultAccountId: String(formData.get("vaultAccountId") ?? "").trim(),
-        }
-      : {
-          appId: String(formData.get("appId") ?? "").trim(),
-          appSecret: String(formData.get("appSecret") ?? ""),
-        };
+  const fields = readCredentialFields(formData, provider);
   const selection = readVaultSelection(formData, provider, fields);
   if (!selection.valid)
     return { status: "invalid", message: t("DashboardCustody.byokMissingFields") };

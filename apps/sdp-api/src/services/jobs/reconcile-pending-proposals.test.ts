@@ -322,6 +322,21 @@ afterEach(() => {
 });
 
 describe("reconcilePendingProposals", () => {
+  it("closes an abandoned Anchorage intent before submission without contacting the provider", async () => {
+    const h = harness([transfer({ provider_reference: null })]);
+    const current = h.state();
+    h.states.set(current.payment_transfer_id, {
+      ...current,
+      provider: "anchorage",
+      state: createCustodyProposalState(),
+    });
+    await runRecovery();
+    expect(h.state().state.providerPhase).toBe("not_sent");
+    expect(h.payment().status).toBe("failed");
+    expect(h.recovery.read).not.toHaveBeenCalled();
+    expect(h.recovery.cancel).not.toHaveBeenCalled();
+  });
+
   it("rechecks live authority using only the recorded principal under the dedicated cron identity", async () => {
     const h = harness();
     h.recovery.admit.mockImplementation(async () => {

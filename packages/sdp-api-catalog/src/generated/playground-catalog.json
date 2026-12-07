@@ -116,6 +116,10 @@
                 "value": "fireblocks"
               },
               {
+                "label": "anchorage",
+                "value": "anchorage"
+              },
+              {
                 "label": "privy",
                 "value": "privy"
               },
@@ -250,6 +254,10 @@
               {
                 "label": "fireblocks",
                 "value": "fireblocks"
+              },
+              {
+                "label": "anchorage",
+                "value": "anchorage"
               },
               {
                 "label": "privy",
@@ -552,6 +560,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -841,6 +853,10 @@
         "expectedResponse": {
           "data": [
             {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -945,6 +961,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -1129,6 +1149,10 @@
             ],
             "transfers": [
               {
+                "anchorage": {
+                  "transactionId": "transaction_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -1264,6 +1288,10 @@
             ],
             "transfers": [
               {
+                "anchorage": {
+                  "transactionId": "transaction_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -1510,6 +1538,10 @@
             ],
             "transfers": [
               {
+                "anchorage": {
+                  "transactionId": "transaction_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -2442,6 +2474,10 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "transfer": {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -8866,6 +8902,9 @@
     "fireblocks": {
       "custodyProvider": "fireblocks"
     },
+    "anchorage": {
+      "custodyProvider": "anchorage"
+    },
     "privy": {
       "custodyProvider": "privy"
     },
@@ -8912,6 +8951,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9135,6 +9178,10 @@
         "expectedResponse": {
           "data": [
             {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9203,6 +9250,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9303,6 +9354,10 @@
             ],
             "transfers": [
               {
+                "anchorage": {
+                  "transactionId": "transaction_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -9402,6 +9457,10 @@
             ],
             "transfers": [
               {
+                "anchorage": {
+                  "transactionId": "transaction_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -9501,6 +9560,10 @@
             ],
             "transfers": [
               {
+                "anchorage": {
+                  "transactionId": "transaction_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -9619,6 +9682,10 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "transfer": {
+              "anchorage": {
+                "transactionId": "transaction_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",

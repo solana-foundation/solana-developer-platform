@@ -21,6 +21,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/wallets/byok-actions";
 import { SecretField } from "@/app/(session)/dashboard/[projectId]/wallets/connections/secret-field";
 import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { AnchorageCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/anchorage-credential-fields";
 import { useWalletInventoryRefresh } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-inventory-refresh";
 import { useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -103,7 +104,9 @@ function CredentialFields({
 }) {
   return (
     <>
-      {provider === "fireblocks" ? (
+      {provider === "anchorage" ? (
+        <AnchorageCredentialFields key={fireblocksResetKey} />
+      ) : provider === "fireblocks" ? (
         <FireblocksCredentialFields
           key={fireblocksResetKey}
           onReadyChange={onFireblocksReadyChange}

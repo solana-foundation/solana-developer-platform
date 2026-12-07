@@ -76,6 +76,7 @@ export const SDP_MODULE_MATURITY = {
  */
 export const SDP_MANAGED_CUSTODY_PROVIDER_MATURITY = {
   local: "beta",
+  anchorage: null,
   fireblocks: "beta",
   privy: "stable",
   coinbase_cdp: "beta",
@@ -84,9 +85,10 @@ export const SDP_MANAGED_CUSTODY_PROVIDER_MATURITY = {
   dfns: "beta",
   ibm_haven: "beta",
   utila: "beta",
-} as const satisfies Record<CustodyProvider, SdpReleaseChannel>;
+} as const satisfies Record<CustodyProvider, SdpReleaseChannel | null>;
 
 export const SDP_BYOK_CUSTODY_PROVIDER_MATURITY = {
+  anchorage: "beta",
   privy: "stable",
   fireblocks: "experimental",
 } as const satisfies Record<ByokCustodyProvider, SdpReleaseChannel>;
@@ -125,8 +127,11 @@ function maturity(releaseChannel: SdpReleaseChannel): number {
   return SDP_RELEASE_CHANNEL_NAMES.indexOf(releaseChannel);
 }
 
-function isMaturityInReleaseChannel(level: SdpReleaseChannel, releaseChannel: SdpReleaseChannel) {
-  return maturity(level) >= maturity(releaseChannel);
+function isMaturityInReleaseChannel(
+  level: SdpReleaseChannel | null,
+  releaseChannel: SdpReleaseChannel
+) {
+  return level !== null && maturity(level) >= maturity(releaseChannel);
 }
 
 /**

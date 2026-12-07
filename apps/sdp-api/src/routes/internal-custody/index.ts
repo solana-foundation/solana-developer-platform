@@ -44,6 +44,7 @@ import {
   ProviderCredentialStore,
 } from "@/services/stores/provider-credential.store";
 import type { Env } from "@/types/env";
+import { anchorageProposals } from "./anchorage-proposals";
 
 const connectionParamsSchema = z.object({ connectionId: z.string().trim().min(1) }).strict();
 const credentialParamsSchema = z.object({ credentialId: z.string().trim().min(1) }).strict();
@@ -58,6 +59,7 @@ internalCustody.use("*", projectContextMiddleware());
 internalCustody.use("*", idempotencyKeyMiddleware());
 
 internalCustody.route("/fireblocks", fireblocksCustody);
+internalCustody.route("/anchorage", anchorageProposals);
 
 // Reload-safe view of setup: which connections exist for this project, where
 // each sits in its lifecycle, and the safe credential columns. This is what

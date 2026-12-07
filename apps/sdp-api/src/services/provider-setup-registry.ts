@@ -3,6 +3,7 @@ import type { ComplianceProviderId, RampProviderId } from "@sdp/types/provider-a
 import type { Context } from "hono";
 import { z } from "zod";
 import {
+  anchorageAuthenticationSchema,
   fireblocksRegistrationSchema,
   privyAuthenticationSchema,
 } from "@/services/custody/byok-credential";
@@ -92,9 +93,19 @@ const fireblocksCredentialSetupSchema = privyCredentialSetupBaseSchema
         new Set(input.fireblocksVaultAccountIds).size === input.fireblocksVaultAccountIds.length),
     "Select distinct vaults including the connection's signing vault"
   );
+const anchorageCredentialSetupSchema = privyCredentialSetupBaseSchema
+  .extend({
+    provider: z.literal("anchorage"),
+    fields: privyCredentialFieldsSchema
+      .omit({ appId: true, appSecret: true })
+      .extend(anchorageAuthenticationSchema.shape)
+      .strict(),
+  })
+  .strict();
 const custodyCredentialSetupSchema = z.discriminatedUnion("provider", [
   privyCredentialSetupSchema,
   fireblocksCredentialSetupSchema,
+  anchorageCredentialSetupSchema,
 ]);
 export function validateCustodySetupPayload(payload: unknown) {
   return custodyCredentialSetupSchema.safeParse(payload);
@@ -183,6 +194,17 @@ function rampSetup<const Provider extends RampProviderId>(provider: Provider) {
  */
 export const PROVIDER_SETUP_REGISTRY = {
   custody: {
+    anchorage: {
+      family: "custody",
+      provider: "anchorage",
+      setupMode: "self_service",
+      validateSetupPayload: (payload: unknown) => anchorageCredentialSetupSchema.safeParse(payload),
+      storeCredentials: storeCustodyCredentials,
+      activate: ({ context, connectionId }: CustodyConnectionOperationInput) =>
+        completeProviderCredentialInstallation(context, connectionId),
+      deactivate: ({ context, connectionId }: CustodyConnectionOperationInput) =>
+        cancelProviderCredentialInstallation(context, connectionId),
+    },
     local: { family: "custody", provider: "local", setupMode: "platform_managed" },
     fireblocks: {
       family: "custody",

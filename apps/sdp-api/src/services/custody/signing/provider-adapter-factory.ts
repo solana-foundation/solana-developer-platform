@@ -164,7 +164,9 @@ const walletSignerFactories = {
     });
   },
 } satisfies {
-  [K in DefinedCustodyProvider]: SignerFactory<Extract<ProviderConfigRecord, { provider: K }>>;
+  [K in Extract<DefinedCustodyProvider, ProviderConfigRecord["provider"]>]: SignerFactory<
+    Extract<ProviderConfigRecord, { provider: K }>
+  >;
 };
 
 /**

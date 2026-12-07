@@ -616,7 +616,8 @@
       "para": "Embedded wallets for the organization.",
       "privy": "Hosted wallets, signed through the API.",
       "turnkey": "Key custody with signing policies.",
-      "utila": "Vaults signed by service accounts."
+      "utila": "Vaults signed by service accounts.",
+      "anchorage": "Withdraw SOL and USDC with approvals in Anchorage Digital."
     },
     "walletSetupDetailsTitle": "Wallet details",
     "walletSetupLabelPlaceholderTreasury": "Treasury wallet",
@@ -873,6 +874,31 @@
     "providerPolicyNotCheckedBody": "SDP has not checked the policy in {provider} yet. The first check runs a few minutes after the wallet connects. Signing is not blocked.",
     "providerPolicyStaleBody": "SDP's last policy check is more than two hours old, so it may no longer match {provider}. Review the policy in {provider} before sending funds. Signing is not blocked.",
     "providerPolicyCredentialChangedBody": "The credential changed since SDP last checked the policy. SDP checks the new credential within a few minutes. Signing is not blocked.",
-    "providerPolicyCheckedAt": "Last checked {at}"
+    "providerPolicyCheckedAt": "Last checked {at}",
+    "providerAnchorageDescription": "Connect an Anchorage Digital wallet for SOL and USDC withdrawals with your approval policy.",
+    "providerAnchorageApiKey": "API access key",
+    "providerAnchorageSigningKey": "Ed25519 signing seed (64 hex characters)",
+    "providerAnchorageWalletId": "Anchorage wallet ID",
+    "anchorageCredentialHint": "Use credentials for your Anchorage staging account in Sandbox, or your live account in Production. This imports an existing Solana wallet. Withdrawals use your own organization’s funds and approved trusted destinations.",
+    "walletSetupModeByokAnchorageDescription": "Import your existing Solana wallet. Approve withdrawals in Anchorage Digital.",
+    "rotateOldCredentialAnchorage": "After the new key works, revoke the old API key in Anchorage Digital. Rotation must use the same wallet and vault.",
+    "anchorageProposals": {
+      "title": "Anchorage Digital approvals",
+      "signing": "Signing requests",
+      "transfers": "Transfers",
+      "cancel": "Cancel proposal",
+      "confirmTitle": "Cancel this proposal?",
+      "confirmBody": "SDP will ask Anchorage Digital to cancel this proposal. Cancellation can race approval or execution. Check the final status before creating a replacement.",
+      "keep": "Keep proposal",
+      "requested": "Cancellation requested. Waiting for the final Anchorage Digital status.",
+      "cancelled": "Anchorage Digital confirmed cancellation.",
+      "unconfirmed": "Cancellation is unconfirmed. Check the current Anchorage Digital status before retrying.",
+      "failed": "Could not confirm cancellation. Retry this request or check the proposal in Anchorage Digital.",
+      "loadFailed": "Could not load Anchorage Digital proposals.",
+      "loading": "Loading Anchorage Digital proposals",
+      "empty": "No proposals in this list.",
+      "previous": "Previous",
+      "next": "Next"
+    }
   }
 }

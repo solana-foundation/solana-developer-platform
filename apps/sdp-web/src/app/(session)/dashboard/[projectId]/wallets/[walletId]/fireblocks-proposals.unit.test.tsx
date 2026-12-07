@@ -52,7 +52,8 @@ it("asks for cancellation and reports acknowledgement without claiming it was ca
     expect(actions.cancelFireblocksProposal).toHaveBeenCalledWith(
       "signing",
       "fbp_1",
-      expect.any(String)
+      expect.any(String),
+      "fireblocks"
     )
   );
   expect(await screen.findByRole("status")).toHaveProperty(
@@ -103,6 +104,51 @@ it("loads native transfers and never offers cancellation for a completed proposa
   expect(screen.queryByRole("button", { name: "Cancel proposal" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Transfers" }));
   await waitFor(() =>
-    expect(actions.listFireblocksProposals).toHaveBeenCalledWith("cwlt_1", "transfer", 0)
+    expect(actions.listFireblocksProposals).toHaveBeenCalledWith(
+      "cwlt_1",
+      "transfer",
+      0,
+      "fireblocks"
+    )
+  );
+});
+
+it("shows Anchorage withdrawals without a signing tab and sends cancellation to Anchorage", async () => {
+  vi.spyOn(actions, "listFireblocksProposals").mockResolvedValue({
+    proposals: [{ ...proposal, kind: "transfer", status: "NEEDS_APPROVAL" }],
+    hasMore: false,
+  });
+  vi.spyOn(actions, "cancelFireblocksProposal").mockResolvedValue({
+    acknowledged: true,
+    proposal: { ...proposal, kind: "transfer", status: "NEEDS_APPROVAL" },
+  });
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <I18nProvider locale="en" messages={getMessages("en")}>
+        <FireblocksProposals custodyWalletId="cwlt_anchor" provider="anchorage" />
+      </I18nProvider>
+    </SWRConfig>
+  );
+  const user = userEvent.setup();
+  await screen.findByText("NEEDS APPROVAL");
+  expect(screen.getByRole("heading", { name: "Anchorage Digital approvals" })).toBeTruthy();
+  expect(actions.listFireblocksProposals).toHaveBeenCalledWith(
+    "cwlt_anchor",
+    "transfer",
+    0,
+    "anchorage"
+  );
+  expect(screen.queryByRole("button", { name: "Signing requests" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Cancel proposal" }));
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel proposal" })
+  );
+  await waitFor(() =>
+    expect(actions.cancelFireblocksProposal).toHaveBeenCalledWith(
+      "transfer",
+      "fbp_1",
+      expect.any(String),
+      "anchorage"
+    )
   );
 });

@@ -1,14 +1,25 @@
 import { createPrivateKey } from "node:crypto";
-import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
+import { CUSTODY_CLUSTER_CONFIG, custodyClusterConfig } from "@sdp/custody/cluster-config";
+import { checkAnchorageCredential } from "@sdp/custody/providers/anchorage/credential";
 import { checkFireblocksCredential } from "@sdp/custody/providers/fireblocks/credential";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { ByokCustodyProvider } from "@sdp/types/custody";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
+
+export const anchorageAuthenticationSchema = z.strictObject({
+  apiKey: z.string().trim().min(1).max(4096),
+  signingKeyHex: z
+    .string()
+    .trim()
+    .regex(/^[a-fA-F0-9]{64}$/),
+  walletId: z.string().trim().min(1).max(256),
+});
 
 export const privyAuthenticationSchema = z
   .object({
@@ -31,6 +42,7 @@ export const fireblocksRegistrationSchema = fireblocksAuthenticationSchema
   .strict();
 
 export const byokRegistrationSchema = z.discriminatedUnion("provider", [
+  z.object({ provider: z.literal("anchorage"), fields: anchorageAuthenticationSchema }).strict(),
   z.object({ provider: z.literal("privy"), fields: privyAuthenticationSchema }).strict(),
   z.object({ provider: z.literal("fireblocks"), fields: fireblocksRegistrationSchema }).strict(),
 ]);
@@ -38,9 +50,14 @@ export type ByokRegistration = z.infer<typeof byokRegistrationSchema>;
 export type ByokCredentialFields = ByokRegistration["fields"];
 
 export type ByokCredentialSecretFields =
+  | z.infer<typeof anchorageAuthenticationSchema>
   | z.infer<typeof privyAuthenticationSchema>
   | z.infer<typeof fireblocksAuthenticationSchema>;
 const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
+  anchorageAuthenticationSchema.extend({
+    provider: z.literal("anchorage"),
+    environment: z.enum(["sandbox", "production"]),
+  }),
   privyAuthenticationSchema.extend({ provider: z.literal("privy") }),
   fireblocksAuthenticationSchema.extend({
     provider: z.literal("fireblocks"),
@@ -55,6 +72,12 @@ export function credentialPayload(
   fields: ByokCredentialSecretFields,
   environment: SdpEnvironment | undefined
 ): Record<string, string> {
+  if (provider === "anchorage") {
+    const parsed = anchorageAuthenticationSchema.safeParse(fields);
+    if (!parsed.success) throw badRequest("Invalid Anchorage credential fields");
+    if (!environment) throw internalError("Project environment is required");
+    return { ...parsed.data, environment };
+  }
   const parsed = (
     provider === "privy" ? privyAuthenticationSchema : fireblocksAuthenticationSchema
   ).safeParse(fields);
@@ -93,6 +116,8 @@ export function credentialDisplayMetadata(fields: ByokCredentialFields): {
   apiKeySuffix?: string;
   primaryVaultId?: string;
 } {
+  if ("walletId" in fields)
+    return { apiKeySuffix: fields.apiKey.length > 4 ? fields.apiKey.slice(-4) : undefined };
   if ("appId" in fields)
     return { appIdSuffix: fields.appId.length > 4 ? fields.appId.slice(-4) : undefined };
   return {
@@ -120,6 +145,26 @@ export type ByokCredentialCheck = z.infer<typeof byokCredentialCheckSchema>;
 export async function checkByokCredential(
   credential: ByokCredentialAuthentication
 ): Promise<ByokCredentialCheck> {
+  if (credential.provider === "anchorage") {
+    if (credential.environment !== currentClusterScope().environment) return { status: "failed" };
+    const result = await checkAnchorageCredential(credential);
+    if (result.status !== "success") return result;
+    const wallet = result.wallet;
+    const fingerprint = `sha256:${await hashString(
+      JSON.stringify([
+        "anchorage",
+        custodyClusterConfig().anchorage.origin,
+        wallet.vaultId,
+        wallet.walletId,
+        wallet.depositAddress.address,
+      ])
+    )}`;
+    return {
+      status: "success",
+      fingerprint,
+      wallet: { walletId: `anchorage_${wallet.walletId}`, address: wallet.depositAddress.address },
+    };
+  }
   if (credential.provider === "privy") {
     const status = await checkPrivyCredential({
       appId: credential.appId,

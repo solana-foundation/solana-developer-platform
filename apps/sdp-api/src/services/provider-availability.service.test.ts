@@ -224,6 +224,7 @@ describe("provider-availability.service", () => {
     expect(resolved.custody).toEqual({
       local: true,
       fireblocks: true,
+      anchorage: true,
       privy: true,
       coinbase_cdp: true,
       para: true,

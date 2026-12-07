@@ -114,7 +114,7 @@ describe("isCustodyProviderAvailable", () => {
     it.each(nonPrivyCustodyProviders)("offers Managed %s", (provider) => {
       expect(
         isCustodyProviderAvailable({ SDP_RELEASE_CHANNEL: releaseChannel }, provider, "managed")
-      ).toBe(true);
+      ).toBe(provider !== "anchorage");
     });
   });
 
@@ -137,7 +137,13 @@ describe("isCustodyProviderAvailable", () => {
     it.each(BYOK_CUSTODY_PROVIDERS)("offers BYOK %s only within its channel", (provider) => {
       expect(
         isCustodyProviderAvailable({ SDP_RELEASE_CHANNEL: releaseChannel }, provider, "byok")
-      ).toBe(provider !== "fireblocks" || releaseChannel === "experimental");
+      ).toBe(
+        provider === "fireblocks"
+          ? releaseChannel === "experimental"
+          : provider === "anchorage"
+            ? releaseChannel !== "stable"
+            : true
+      );
     });
 
     it.each(nonByokCustodyProviders)("never offers BYOK %s", (provider) => {
@@ -256,6 +262,7 @@ describe("release channels", () => {
     expect(SDP_MANAGED_CUSTODY_PROVIDER_MATURITY).toEqual({
       local: "beta",
       fireblocks: "beta",
+      anchorage: null,
       privy: "stable",
       coinbase_cdp: "beta",
       para: "beta",
@@ -267,6 +274,7 @@ describe("release channels", () => {
     expect(SDP_BYOK_CUSTODY_PROVIDER_MATURITY).toEqual({
       privy: "stable",
       fireblocks: "experimental",
+      anchorage: "beta",
     });
   });
 

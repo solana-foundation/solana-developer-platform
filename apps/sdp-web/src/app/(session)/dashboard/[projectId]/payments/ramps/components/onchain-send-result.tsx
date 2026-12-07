@@ -25,6 +25,10 @@ function resultMessage(transfer: PaymentTransferSummary, t: ReturnType<typeof us
   switch (kind) {
     case "failed":
       return transfer.error?.trim() || t("DashboardPayments.onchainSend.transferFailedNoReason");
+    case "anchoragePending":
+      return t("DashboardPayments.onchainSend.anchoragePending");
+    case "anchorageUnknown":
+      return t("DashboardPayments.onchainSend.anchorageUnknown");
     case "fireblocksPending":
       return t("DashboardPayments.onchainSend.fireblocksPending");
     case "fireblocksUnknown":
@@ -65,7 +69,7 @@ export function OnchainSendResult({
         )}
       </RecordList>
       {summary}
-      {transferResult.fireblocks ? (
+      {transferResult.fireblocks || transferResult.anchorage ? (
         <Button asChild variant="secondary">
           <Link
             href={href(`/dashboard/payments/transactions/${encodeURIComponent(transferResult.id)}`)}

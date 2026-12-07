@@ -8,6 +8,7 @@ import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
 import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import { AnchorageCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/anchorage-credential-fields";
 import { FireblocksCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/fireblocks-credential-fields";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
@@ -25,6 +26,7 @@ import { useCustodyAction } from "./use-custody-action";
 const OLD_CREDENTIAL_NOTICE = {
   fireblocks: "DashboardCustody.rotateOldCredentialFireblocks",
   privy: "DashboardCustody.rotateOldCredentialPrivy",
+  anchorage: "DashboardCustody.rotateOldCredentialAnchorage",
 } as const satisfies Record<ByokCustodyProvider, MessageKey>;
 
 /**
@@ -142,7 +144,9 @@ export function RotateCredentialsModal({
           <Callout variant="warning">{t("DashboardCustody.rotateRetryHint")}</Callout>
         ) : null}
 
-        {provider === "fireblocks" ? (
+        {provider === "anchorage" ? (
+          <AnchorageCredentialFields key={csrAttempt} disabled={fieldsDisabled} />
+        ) : provider === "fireblocks" ? (
           <FireblocksCredentialFields
             multiple={false}
             key={csrAttempt}

@@ -208,6 +208,26 @@
       "types": "./src/providers/fireblocks/api.ts",
       "import": "./src/providers/fireblocks/api.ts",
       "default": "./src/providers/fireblocks/api.ts"
+    },
+    "./providers/anchorage/sender": {
+      "types": "./src/providers/anchorage/sender.ts",
+      "import": "./src/providers/anchorage/sender.ts",
+      "default": "./src/providers/anchorage/sender.ts"
+    },
+    "./providers/anchorage/api": {
+      "types": "./src/providers/anchorage/api.ts",
+      "import": "./src/providers/anchorage/api.ts",
+      "default": "./src/providers/anchorage/api.ts"
+    },
+    "./providers/anchorage/credential": {
+      "types": "./src/providers/anchorage/credential.ts",
+      "import": "./src/providers/anchorage/credential.ts",
+      "default": "./src/providers/anchorage/credential.ts"
+    },
+    "./providers/anchorage/definition": {
+      "types": "./src/providers/anchorage/definition.ts",
+      "import": "./src/providers/anchorage/definition.ts",
+      "default": "./src/providers/anchorage/definition.ts"
     }
   },
   "imports": {

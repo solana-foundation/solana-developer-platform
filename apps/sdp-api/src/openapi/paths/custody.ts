@@ -13,6 +13,10 @@ import {
   updateCustodyWalletRequestSchema,
 } from "@/openapi/schemas/custody";
 import {
+  cancelAnchorageProposalParams,
+  listAnchorageProposalsSchema,
+} from "@/routes/internal-custody/anchorage-proposal-schemas";
+import {
   cancelFireblocksProposalParams,
   listFireblocksProposalsSchema,
 } from "@/routes/internal-custody/fireblocks/proposals/schemas";
@@ -131,6 +135,64 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
             data: z.object({
               acknowledged: z.boolean(),
               proposal: fireblocksProposalSummarySchema,
+            }),
+          })
+        ),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 429, 500, 502, 503]),
+    },
+  });
+  registry.registerPath({
+    method: "get",
+    path: "/internal/dashboard/custody/anchorage/proposals",
+    tags: ["Wallets"],
+    summary: "List this wallet's Anchorage proposals",
+    operationId: "listAnchorageProposals",
+    description:
+      "Dashboard administrators only. Lists this project's wallet-bound Anchorage withdrawals, 20 per page. Unavailable reads preserve the last known state. Background reconciliation continues without the dashboard; approvals have no age-based expiry. No Solana RPC is used.",
+    security: [{ clerkBearerAuth: [] }],
+    request: { query: listAnchorageProposalsSchema },
+    responses: {
+      200: {
+        description: "Proposal page",
+        content: jsonContent(
+          z.object({
+            data: z.object({
+              proposals: z.array(
+                fireblocksProposalSummarySchema.extend({ kind: z.literal("transfer") })
+              ),
+              hasMore: z.boolean(),
+            }),
+          })
+        ),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500]),
+    },
+  });
+  registry.registerPath({
+    method: "post",
+    path: "/internal/dashboard/custody/anchorage/proposals/transfer/{proposalId}/cancel",
+    tags: ["Wallets"],
+    summary: "Request cancellation of an Anchorage proposal",
+    operationId: "cancelAnchorageProposal",
+    description:
+      "Dashboard administrators only. Authorizes the exact project and wallet before idempotency replay. Uses retained, account-bound credentials to request rejection, including after execution is disabled. Acknowledgement is not confirmed cancellation: execution can win the race. Only the final provider read settles the payment.",
+    security: [{ clerkBearerAuth: [] }],
+    request: {
+      params: cancelAnchorageProposalParams,
+      headers: declaredIdempotencyHeaders({
+        key: "required",
+        serverErrors: "store",
+      }),
+    },
+    responses: {
+      200: {
+        description: "Cancellation acknowledgement and last known proposal state",
+        content: jsonContent(
+          z.object({
+            data: z.object({
+              acknowledged: z.boolean(),
+              proposal: fireblocksProposalSummarySchema.extend({ kind: z.literal("transfer") }),
             }),
           })
         ),

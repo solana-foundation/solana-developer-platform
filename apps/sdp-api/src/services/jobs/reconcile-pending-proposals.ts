@@ -19,6 +19,8 @@ import { runAsRecordedMoneyPrincipal } from "@/lib/money-principal";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
+  type CustodyProposalAccess,
+  type CustodyProposalRecovery,
   ProposalAdmissionRefusedError,
   transferProposalIntentSchema,
 } from "@/services/custody/signing/admitted-transfer-proposer";
@@ -76,6 +78,30 @@ async function finishTerminalProposal(ledger: ProposalLedger, proposal: CustodyP
   return true;
 }
 
+async function readRecovery(
+  recovery: CustodyProposalRecovery,
+  transferId: string,
+  proposal: CustodyProposalRow
+) {
+  return proposal.provider === "anchorage"
+    ? recovery.read(transferId, proposal.state.providerTransactionId)
+    : recovery.read(transferId);
+}
+async function cancelRecovery(
+  recovery: CustodyProposalRecovery,
+  transferId: string,
+  access: CustodyProposalAccess,
+  proposal: CustodyProposalRow
+) {
+  return proposal.provider === "anchorage"
+    ? recovery.cancel(transferId, access, proposal.state.providerTransactionId)
+    : recovery.cancel(transferId, access);
+}
+
+function isUnsentAnchorageProposal(proposal: CustodyProposalRow): boolean {
+  return proposal.provider === "anchorage" && proposal.state.providerPhase === "unsent";
+}
+
 async function recoverProposalPass(
   env: Env,
   ledger: ProposalLedger,
@@ -83,6 +109,22 @@ async function recoverProposalPass(
 ): Promise<boolean> {
   const initial = await ledger.repo.getTransferById(identity(snapshot));
   if (initial === null) throw internalError("Custody proposal payment is missing");
+  if (isUnsentAnchorageProposal(snapshot)) {
+    // claimDue gives the initiating request its grace period. The CAS winner closes an
+    // abandoned intent; a late request loses its submission claim and sends nothing.
+    const closed = await applyProposalEvent(
+      ledger,
+      initial,
+      snapshot,
+      {
+        type: "submission_refused",
+        at: new Date().toISOString(),
+        error: "Request ended before Anchorage submission",
+      },
+      { error: "Request ended before Anchorage submission" }
+    );
+    return closed.written;
+  }
   const recorded = await reconcileRecordedProposalOutcome(ledger, initial, snapshot, Date.now());
   if (recorded !== null) {
     if (!recorded.written) return false;
@@ -105,7 +147,7 @@ async function recoverProposalPass(
     "payments.transfer"
   );
   // Each pass pins the version before a fresh GET; a lost CAS never reuses its observation.
-  const result = await recovery.read(initial.id);
+  const result = await readRecovery(recovery, initial.id, snapshot);
   let current = await applyProposalObservation(ledger, initial, result, Date.now(), snapshot);
   if (!current.written) return false;
   if (hasUnalertedCustodyProposalRefusal(current.proposal.state)) {
@@ -151,7 +193,7 @@ async function recoverProposalPass(
   // does not settle the payment.
   let accepted: boolean;
   try {
-    accepted = await recovery.cancel(current.transfer.id, access);
+    accepted = await cancelRecovery(recovery, current.transfer.id, access, current.proposal);
   } catch (error) {
     try {
       await recordCancellationResult(ledger, current, {
@@ -267,7 +309,11 @@ async function emitRefusalAlert(
     if (refusal === null) throw internalError("Custody proposal alert has no recorded refusal");
     getLogger().fatal(
       {
-        event: "fireblocks_transfer_committed_after_refusal",
+        event:
+          proposal.provider === "fireblocks"
+            ? "fireblocks_transfer_committed_after_refusal"
+            : "custody_transfer_committed_after_refusal",
+        provider: proposal.provider,
         ...identity(proposal),
         refusalReason: refusal.reason,
         refusedAt: refusal.at,

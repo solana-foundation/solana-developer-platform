@@ -33,7 +33,7 @@ export interface ProviderCredentialRow {
 }
 
 export interface LifecycleCredentialRow extends ProviderCredentialRow {
-  provider: "privy" | "fireblocks";
+  provider: "privy" | "fireblocks" | "anchorage";
   source: "stored" | "runtime";
   storage_backend: StoredCredentialSecret["storageBackend"];
   deactivated_at: string | null;
@@ -67,7 +67,7 @@ export interface CustodyConnectionRow {
   id: string;
   organization_id: string;
   project_id: string;
-  provider: "privy" | "fireblocks";
+  provider: "privy" | "fireblocks" | "anchorage";
   scope: "project";
   provider_credential_id: string;
   provider_credential_scope_key: string;
@@ -85,7 +85,7 @@ export interface CustodyConnectionRow {
 
 export interface ProjectConnectionListRow {
   id: string;
-  provider: "privy" | "fireblocks";
+  provider: "privy" | "fireblocks" | "anchorage";
   connection_status: CustodyConnectionStatus;
   setup_metadata: unknown;
   last_check_status: CustodyConnectionCheckStatus | null;
@@ -130,14 +130,14 @@ const CREATING_SUBMISSION = `creating.status = 'creating'
 const CREDENTIAL_LINEAGE_SQL = `WITH RECURSIVE credential_lineage(id, rotated_from_provider_credential_id, credential_version) AS (
   SELECT id, rotated_from_provider_credential_id, credential_version
   FROM provider_credentials
-  WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')
+  WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')
   UNION
   SELECT related.id, related.rotated_from_provider_credential_id, related.credential_version
   FROM provider_credentials related
   JOIN credential_lineage member
     ON related.rotated_from_provider_credential_id = member.id
     OR related.id = member.rotated_from_provider_credential_id
-  WHERE related.organization_id = ? AND related.provider IN ('privy', 'fireblocks')
+  WHERE related.organization_id = ? AND related.provider IN ('privy', 'fireblocks', 'anchorage')
 )`;
 
 export class ProviderCredentialStore {
@@ -199,7 +199,7 @@ export class ProviderCredentialStore {
        JOIN provider_credentials pc ON pc.id = c.provider_credential_id
        WHERE c.organization_id = ?
          AND c.project_id = ?
-         AND c.provider IN ('privy', 'fireblocks')
+         AND c.provider IN ('privy', 'fireblocks', 'anchorage')
          ${options.provider ? "AND c.provider = ?" : ""}
        ORDER BY c.created_at, c.id
        ${options.lock ? "FOR UPDATE OF c" : ""}`,
@@ -235,7 +235,7 @@ export class ProviderCredentialStore {
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
        FROM provider_credentials
-       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')
+       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')
        ${options.lock ? "FOR UPDATE" : ""}`,
       [id, organizationId]
     );
@@ -253,7 +253,7 @@ export class ProviderCredentialStore {
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
        FROM provider_credentials
-       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')`,
+       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')`,
       [id, organizationId]
     );
   }
@@ -261,7 +261,7 @@ export class ProviderCredentialStore {
   async findGcpContainerRef(organizationId: string, credentialId: string): Promise<string | null> {
     const row = await this.db.queryOne<{ secret_ref: string }>(
       `SELECT secret_ref FROM provider_credentials
-       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')
+       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')
          AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
          AND secret_ref IS NOT NULL AND secret_version_ref IS NOT NULL`,
       [credentialId, organizationId]
@@ -277,7 +277,7 @@ export class ProviderCredentialStore {
     const row = await this.db.queryOne<{ provider_credential_id: string }>(
       `SELECT provider_credential_id
        FROM custody_connections
-       WHERE id = ? AND organization_id = ? AND project_id = ? AND provider IN ('privy', 'fireblocks')`,
+       WHERE id = ? AND organization_id = ? AND project_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')`,
       [connectionId, organizationId, projectId]
     );
     return row?.provider_credential_id ?? null;
@@ -294,7 +294,7 @@ export class ProviderCredentialStore {
        FROM custody_connections c
        JOIN projects p ON p.id = c.project_id
        WHERE c.organization_id = ?
-         AND c.provider IN ('privy', 'fireblocks')
+         AND c.provider IN ('privy', 'fireblocks', 'anchorage')
          AND c.provider_credential_id = ?
          AND c.status <> 'deactivated'
        ORDER BY c.project_id, c.id
@@ -315,7 +315,7 @@ export class ProviderCredentialStore {
        JOIN credential_lineage lineage ON lineage.id = c.provider_credential_id
        JOIN projects p ON p.id = c.project_id
        WHERE c.organization_id = ?
-         AND c.provider IN ('privy', 'fireblocks')
+         AND c.provider IN ('privy', 'fireblocks', 'anchorage')
          AND c.status <> 'deactivated'
        ORDER BY c.project_id, c.id`,
       [providerCredentialId, organizationId, organizationId, organizationId]
@@ -385,7 +385,7 @@ export class ProviderCredentialStore {
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
        FROM provider_credentials
        WHERE organization_id = ?
-         AND provider IN ('privy', 'fireblocks')
+         AND provider IN ('privy', 'fireblocks', 'anchorage')
          AND rotated_from_provider_credential_id = ?
          AND status IN ('creating', 'pending')
        ORDER BY created_at, id
@@ -442,7 +442,7 @@ export class ProviderCredentialStore {
       `UPDATE custody_connections
        SET provider_credential_id = ?, provider_credential_scope_key = ?, updated_at = sdp_iso_now()
        WHERE organization_id = ?
-         AND provider IN ('privy', 'fireblocks')
+         AND provider IN ('privy', 'fireblocks', 'anchorage')
          AND provider_credential_id = ?
          AND status <> 'deactivated'`,
       [params.candidateId, params.candidateScopeKey, params.organizationId, params.predecessorId]
@@ -502,7 +502,7 @@ export class ProviderCredentialStore {
       `UPDATE custody_connections
        SET provider_credential_id = ?, provider_credential_scope_key = ?, updated_at = sdp_iso_now()
        WHERE organization_id = ?
-         AND provider IN ('privy', 'fireblocks')
+         AND provider IN ('privy', 'fireblocks', 'anchorage')
          AND provider_credential_id = ?
          AND status <> 'deactivated'`,
       [params.predecessorId, params.predecessorScopeKey, params.organizationId, params.currentId]
@@ -535,7 +535,7 @@ export class ProviderCredentialStore {
     if (connectionIds.length === 0) return;
     await this.db.queryMany<{ id: string }>(
       `SELECT id FROM custody_connections
-       WHERE organization_id = ? AND provider IN ('privy', 'fireblocks')
+       WHERE organization_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')
          AND id IN (SELECT jsonb_array_elements_text(?::jsonb))
        ORDER BY project_id, id FOR UPDATE`,
       [organizationId, JSON.stringify(connectionIds)]
@@ -546,7 +546,7 @@ export class ProviderCredentialStore {
     const row = await this.db.queryOne<{ id: string }>(
       `SELECT w.id FROM custody_connections c
        JOIN custody_wallets w ON w.custody_connection_id = c.id
-       WHERE c.organization_id = ? AND c.provider IN ('privy', 'fireblocks')
+       WHERE c.organization_id = ? AND c.provider IN ('privy', 'fireblocks', 'anchorage')
          AND c.provider_credential_id = ? AND w.status = 'active'
        LIMIT 1`,
       [organizationId, credentialId]
@@ -573,7 +573,7 @@ export class ProviderCredentialStore {
              deactivated_at = sdp_iso_now(), updated_at = sdp_iso_now()
          WHERE candidate.id = ?
            AND candidate.organization_id = ?
-           AND candidate.provider IN ('privy', 'fireblocks')
+           AND candidate.provider IN ('privy', 'fireblocks', 'anchorage')
            AND candidate.status = ?
            AND candidate.rotated_from_provider_credential_id IS NOT DISTINCT FROM ?
            AND NOT EXISTS (
@@ -652,7 +652,7 @@ export class ProviderCredentialStore {
          WHERE id = ?
            AND organization_id = ?
            AND project_id = ?
-           AND provider IN ('privy', 'fireblocks')
+           AND provider IN ('privy', 'fireblocks', 'anchorage')
            AND scope = 'project'
          UNION
          SELECT next.id
@@ -661,7 +661,7 @@ export class ProviderCredentialStore {
            ON next.rotated_from_provider_credential_id = previous.id
          WHERE next.organization_id = ?
            AND next.project_id = ?
-           AND next.provider IN ('privy', 'fireblocks')
+           AND next.provider IN ('privy', 'fireblocks', 'anchorage')
            AND next.scope = 'project'
        )
        SELECT DISTINCT c.id
@@ -669,7 +669,7 @@ export class ProviderCredentialStore {
        JOIN credential_lineage lineage ON lineage.id = c.provider_credential_id
        WHERE c.organization_id = ?
          AND c.project_id = ?
-         AND c.provider IN ('privy', 'fireblocks')
+         AND c.provider IN ('privy', 'fireblocks', 'anchorage')
        ORDER BY c.id`,
       [
         providerCredentialId,
@@ -693,7 +693,7 @@ export class ProviderCredentialStore {
       `SELECT w.id FROM custody_wallets w
        JOIN custody_connections c ON c.id = w.custody_connection_id
        WHERE c.id = ? AND c.organization_id = ? AND c.project_id = ?
-         AND c.provider IN ('privy', 'fireblocks') AND w.status = 'active'
+         AND c.provider IN ('privy', 'fireblocks', 'anchorage') AND w.status = 'active'
        LIMIT 1`,
       [connectionId, organizationId, projectId]
     ));
@@ -712,7 +712,7 @@ export class ProviderCredentialStore {
         `UPDATE custody_connections c
          SET status = 'deactivated', deactivated_at = sdp_iso_now(), updated_at = sdp_iso_now()
          WHERE c.id = ? AND c.organization_id = ? AND c.project_id = ?
-           AND c.provider IN ('privy', 'fireblocks') AND c.provider_credential_id = ?
+           AND c.provider IN ('privy', 'fireblocks', 'anchorage') AND c.provider_credential_id = ?
            AND c.status = ? AND c.status IN ('failed', 'active')
            AND EXISTS (
              SELECT 1 FROM provider_credentials pc
@@ -785,7 +785,7 @@ export class ProviderCredentialStore {
        WHERE c.id = ?
          AND c.organization_id = ?
          AND c.project_id = ?
-         AND c.provider IN ('privy', 'fireblocks')
+         AND c.provider IN ('privy', 'fireblocks', 'anchorage')
        ${options.lock ? "FOR UPDATE OF c, pc" : ""}`,
       [options.excludedCreatingCredentialId ?? null, connectionId, organizationId, projectId]
     );
@@ -1168,7 +1168,7 @@ export class ProviderCredentialStore {
     return this.db.queryOne<ProviderCredentialRow>(
       `UPDATE provider_credentials
        SET status = 'pending', secret_version_ref = ?, updated_at = sdp_iso_now()
-       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')
+       WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks', 'anchorage')
          AND status = 'creating' AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
          AND secret_ref = ? AND secret_version_ref IS NULL
        RETURNING id, organization_id, project_id, provider, label, scope, scope_key,
@@ -1189,7 +1189,7 @@ export class ProviderCredentialStore {
          SET status = 'deactivated', deactivated_at = sdp_iso_now(),
              last_failed_at = sdp_iso_now(), last_failure_code = 'secret_creation_abandoned',
              secret_retention_expires_at = sdp_iso_now(), updated_at = sdp_iso_now()
-         WHERE pc.id = ? AND pc.organization_id = ? AND pc.provider IN ('privy', 'fireblocks')
+         WHERE pc.id = ? AND pc.organization_id = ? AND pc.provider IN ('privy', 'fireblocks', 'anchorage')
            AND pc.status = 'creating' AND pc.storage_backend = 'gcp_secret_manager'
            AND NOT EXISTS (
              SELECT 1 FROM custody_connections c
@@ -1204,7 +1204,7 @@ export class ProviderCredentialStore {
     id: string;
     organizationId: string;
     projectId: string;
-    provider?: "privy" | "fireblocks";
+    provider?: "privy" | "fireblocks" | "anchorage";
     providerCredentialId: string;
     providerCredentialScopeKey: string;
     requestDelayMs?: number;

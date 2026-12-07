@@ -40,6 +40,8 @@ export interface ApiPlaygroundFieldOption {
 }
 
 export interface ApiPlaygroundFieldConfig {
+  /** Provider-specific request fields follow the API release-channel gate. */
+  custodyProvider?: import("@sdp/types/custody").CustodyProvider;
   key: string;
   label: string;
   placeholder?: string;

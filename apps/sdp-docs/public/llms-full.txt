@@ -108,6 +108,7 @@ the sandbox don't carry over; set them up again here.
 Production runs on your own provider account. Open **Wallets**, click
 **Create wallet**, and choose a provider.
 
+- [Connect Anchorage Digital](/docs/wallet-operations/anchorage): Import your Anchorage wallet for approved SOL and USDC withdrawals.
 - [Connect Fireblocks](/docs/wallet-operations/fireblocks): Connect your own Fireblocks workspace for production custody.
 
 For Privy, keep or rename the **Credential label**. Enter your **Privy app ID** and
@@ -776,6 +777,7 @@ Create a custody wallet, check its balances, and use API key grants to control w
 - [Wallet balances](/docs/wallet-operations/balances): read token balances and optional USD valuations.
 - [Manage API keys](/docs/developing-with-sdp/manage-api-keys): grant only the actions and wallets an integration needs.
 
+- [Connect Anchorage Digital](/docs/wallet-operations/anchorage): Import your Anchorage wallet for approved SOL and USDC withdrawals.
 - [Connect Fireblocks](/docs/wallet-operations/fireblocks): Connect your own Fireblocks workspace for production custody.
 
 See the [Wallets API reference](/docs/reference/api/wallets) for request and response details.
@@ -2954,7 +2956,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 Delete wallet request body.
 
-- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
+- **`provider`** · `string` · one of `fireblocks`, `anchorage`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
   Optional consistency assertion for the Provider of the wallet being deleted.
 
@@ -3131,7 +3133,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Query parameters
 
-- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
+- **`provider`** · `string` · one of `fireblocks`, `anchorage`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
   Wallet signing provider.
 
@@ -3525,7 +3527,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Query parameters
 
-- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
+- **`provider`** · `string` · one of `fireblocks`, `anchorage`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
   Wallet signing provider.
 
@@ -16461,6 +16463,12 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
   Optional memo for the transfer.
 
+- **`anchorage`** · `object`
+
+  Required for Anchorage BYOK withdrawals (beta). Supply the withdrawal purpose. The organization owns the funds; destination AML comes from an existing Anchorage trusted destination. Only direct SOL/USDC payments are supported; Anchorage quorum approval and risk review precede broadcast. SDP memo remains local.
+
+  - **`purpose`** · `string` · required · one of `TRADING_SETTLEMENT`, `LENDING`, `INVESTMENT`, `EXPENSES`, `FEE_PAYMENT`, `GRANT_PAYMENT`, `PRIZE_AWARD`, `GIFT`, `REIMBURSEMENT`, `REBALANCE`, `INTRA_COMPANY`, `REWARDS_DISTRIBUTION`
+
 ## Responses
 
 - **`200`** Transfer executed
@@ -16472,6 +16480,14 @@ Create transfer request payload for a source custody wallet. This endpoint does 
     - **`transfer`** · `object` · required
 
       Transfer details.
+
+      - **`anchorage`** · `object`
+
+        Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+        - **`transactionId`** · `string | null` · required
+
+        - **`status`** · `string` · required
 
       - **`fireblocks`** · `object`
 
@@ -16866,6 +16882,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfers/execute",
 {
   "data": {
     "transfer": {
+      "anchorage": {
+        "transactionId": "transaction_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -17051,6 +17071,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 - **`200`** Transfer list
 
   - **`data`** · `object[]` · required
+
+    - **`anchorage`** · `object`
+
+      Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+      - **`transactionId`** · `string | null` · required
+
+      - **`status`** · `string` · required
 
     - **`fireblocks`** · `object`
 
@@ -17419,6 +17447,10 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfers",
 {
   "data": [
     {
+      "anchorage": {
+        "transactionId": "transaction_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -17547,6 +17579,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
     - **`transfer`** · `object` · required
 
       Transfer details.
+
+      - **`anchorage`** · `object`
+
+        Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+        - **`transactionId`** · `string | null` · required
+
+        - **`status`** · `string` · required
 
       - **`fireblocks`** · `object`
 
@@ -17891,6 +17931,10 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfers/xfr_example",
 {
   "data": {
     "transfer": {
+      "anchorage": {
+        "transactionId": "transaction_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -18469,6 +18513,14 @@ Create an outbound transfer batch.
 
       Payment transfer chunk records associated with this batch.
 
+      - **`anchorage`** · `object`
+
+        Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+        - **`transactionId`** · `string | null` · required
+
+        - **`status`** · `string` · required
+
       - **`fireblocks`** · `object`
 
         Native Fireblocks transfer tracking. A processing payment may await approval in Fireblocks; network fees are paid by its source vault. SDP rechecks the initiating principal on a minute schedule, prioritizing recorded access changes, and requests cancellation if access is lost before signing. Connection health checks do not trigger cancellation. Failed cancellation attempts retry at least five minutes apart while status checks continue. Queued work and provider delays can extend recovery latency. A cancellation request remains processing until Fireblocks confirms its outcome and can race execution. A missing transaction ID means submission is still being reconciled. Do not create a replacement payment while its outcome is unknown.
@@ -18916,6 +18968,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/execu
     ],
     "transfers": [
       {
+        "anchorage": {
+          "transactionId": "transaction_example",
+          "status": "example"
+        },
         "fireblocks": {
           "transactionId": "transaction_example",
           "status": "example",
@@ -19168,6 +19224,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
     - **`transfers`** · `object[]`
 
       Payment transfer chunk records associated with this batch.
+
+      - **`anchorage`** · `object`
+
+        Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+        - **`transactionId`** · `string | null` · required
+
+        - **`status`** · `string` · required
 
       - **`fireblocks`** · `object`
 
@@ -19572,6 +19636,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatc
     ],
     "transfers": [
       {
+        "anchorage": {
+          "transactionId": "transaction_example",
+          "status": "example"
+        },
         "fireblocks": {
           "transactionId": "transaction_example",
           "status": "example",
@@ -20052,6 +20120,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       Payment transfer chunk records associated with this batch.
 
+      - **`anchorage`** · `object`
+
+        Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+        - **`transactionId`** · `string | null` · required
+
+        - **`status`** · `string` · required
+
       - **`fireblocks`** · `object`
 
         Native Fireblocks transfer tracking. A processing payment may await approval in Fireblocks; network fees are paid by its source vault. SDP rechecks the initiating principal on a minute schedule, prioritizing recorded access changes, and requests cancellation if access is lost before signing. Connection health checks do not trigger cancellation. Failed cancellation attempts retry at least five minutes apart while status checks continue. Queued work and provider delays can extend recovery latency. A cancellation request remains processing until Fireblocks confirms its outcome and can race execution. A missing transaction ID means submission is still being reconciled. Do not create a replacement payment while its outcome is unknown.
@@ -20428,6 +20504,10 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch
     ],
     "transfers": [
       {
+        "anchorage": {
+          "transactionId": "transaction_example",
+          "status": "example"
+        },
         "fireblocks": {
           "transactionId": "transaction_example",
           "status": "example",
@@ -22952,6 +23032,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       Transfer transaction record.
 
+      - **`anchorage`** · `object`
+
+        Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.
+
+        - **`transactionId`** · `string | null` · required
+
+        - **`status`** · `string` · required
+
       - **`fireblocks`** · `object`
 
         Native Fireblocks transfer tracking. A processing payment may await approval in Fireblocks; network fees are paid by its source vault. SDP rechecks the initiating principal on a minute schedule, prioritizing recorded access changes, and requests cancellation if access is lost before signing. Connection health checks do not trigger cancellation. Failed cancellation attempts retry at least five minutes apart while status checks continue. Queued work and provider delays can extend recovery latency. A cancellation request remains processing until Fireblocks confirms its outcome and can race execution. A missing transaction ID means submission is still being reconciled. Do not create a replacement payment while its outcome is unknown.
@@ -23374,6 +23462,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
       "updatedAt": "2025-01-01T00:00:00.000Z"
     },
     "transfer": {
+      "anchorage": {
+        "transactionId": "transaction_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -41209,6 +41301,7 @@ A **custody wallet** is a Solana keypair whose key a custody provider holds. SDP
 | Provider | Description |
 | --- | --- |
 | **Privy** | Embedded wallet infrastructure platform |
+| **[Anchorage Digital](/docs/wallet-operations/anchorage)** | Institutional custody with approved withdrawals |
 | **[Fireblocks](/docs/wallet-operations/fireblocks)** | Digital asset infrastructure company |
 | **Coinbase CDP** | Embedded wallets for developers |
 | **Para** | Wallet and authentication suite |
@@ -41217,6 +41310,7 @@ A **custody wallet** is a Solana keypair whose key a custody provider holds. SDP
 | **IBM Digital Asset Haven** | Institutional custody on IBM Digital Asset Haven |
 | **Utila** | Vault-backed wallet signing through service accounts |
 
+- [Connect Anchorage Digital](/docs/wallet-operations/anchorage): Import your Anchorage wallet for approved SOL and USDC withdrawals.
 - [Connect Fireblocks](/docs/wallet-operations/fireblocks): Connect your own Fireblocks workspace for production custody.
 
 **Dashboard**
@@ -45268,6 +45362,109 @@ Every other answer keeps the key for the next send. That covers a transfer, batc
 ---
 
 ## Docs
+
+### Connect Anchorage Digital
+Source: https://platform.solana.com/docs/wallet-operations/anchorage
+
+> Import an Anchorage Digital wallet and submit withdrawals for approval.
+
+Connect an existing Anchorage Digital Solana wallet to SDP. Your Anchorage account
+holds the assets, applies its approval and risk policies, and broadcasts approved
+withdrawals. This integration is available on the **beta** and **experimental**
+release channels.
+
+## Connect your wallet
+
+Sign in as an SDP organization admin. In **Integrations → Anchorage Digital**,
+connect your own account with an API access key, its **32-byte Ed25519 signing seed
+as 64 hexadecimal characters**, and an existing Anchorage wallet ID. SDP verifies
+the signed credential and wallet address before importing the wallet.
+
+An SDP **Sandbox** project uses Anchorage's staging API. A **Production** project
+uses Anchorage's production API and requires
+[mainnet access](/docs/guides/go-to-mainnet). Confirm your Anchorage account's Solana
+network and asset availability before funding it. Staging access and live account
+validation are still required before treating this beta integration as verified
+against your organization.
+
+Use an API key with access to the wallet, asset catalogue, trusted destinations,
+transaction reads, withdrawal creation, and transaction rejection. Keep SOL in the
+source wallet for network fees. SDP does not create wallets or trusted destinations
+in Anchorage.
+
+## Submit a withdrawal
+
+Choose the imported wallet in **Payments → Pay**. Beta supports **SOL** and the
+cluster's canonical **USDC**, your organization's own funds, and an approved
+Anchorage **trusted destination** with no destination memo. Creating an SDP contact
+does not approve a trusted destination in Anchorage.
+
+Choose the withdrawal purpose, review the payment, and submit. Approve it through
+your organization's Anchorage approval flow. SDP shows the payment as processing
+until a subsequent provider read supplies a terminal result. An accepted proposal
+is not a completed payment.
+
+API callers use [Execute transfer](/docs/reference/api/payments/execute-payment-transfer)
+with the usual required `Idempotency-Key` and an additional `anchorage` object:
+
+```json
+{
+  "sourceCustodyWalletId": "cwlt_your_imported_wallet",
+  "destination": "YOUR_APPROVED_SOLANA_ADDRESS",
+  "token": "SOL",
+  "amount": "0.01",
+  "anchorage": { "purpose": "REBALANCE" }
+}
+```
+
+The response includes `anchorage.transactionId` when known and `anchorage.status`.
+Poll [Get transfer](/docs/reference/api/payments/get-payment-transfer) for the final result.
+A successful provider result must match the bound wallet, asset, destination, and
+amount and include a valid Solana transaction signature before SDP marks it
+confirmed. The optional SDP `memo` stays on the payment record; Anchorage's
+transaction description is reserved for SDP's recovery marker.
+
+## Recover an uncertain submission
+
+Keep the original [Idempotency-Key](/docs/developing-with-sdp/idempotency) and payment
+ID if a response is lost. SDP records the proposal before submission, sends the
+payment ID as Anchorage's `idempotentId`, and never repeats an uncertain withdrawal
+POST. Normal polling uses Anchorage's transaction ID.
+
+If that ID was lost with the response, SDP searches a bounded, wallet-filtered
+transaction history for its exact description marker. Anchorage does not document
+a permanent lookup by `idempotentId`. A missing marker, incomplete history, or
+unreadable response leaves the payment processing; it does not prove the withdrawal
+was never accepted. Inspect the existing payment in Anchorage before considering
+another withdrawal. Background reconciliation continues without the dashboard open.
+
+## Cancel and rotate credentials
+
+Open the wallet's **Proposals** section to inspect withdrawals and request
+cancellation. Rejection acknowledgement is not proof of cancellation: execution can
+win the race. SDP waits for Anchorage's terminal status, and records a valid
+settlement even if cancellation was requested. Retained credentials allow recovery
+when execution through the connection has been disabled.
+
+Use **Rotate secret** on the connection to replace credentials. The new key must
+resolve to the same environment, vault, wallet ID, and Solana address. Keep the old
+key available through the rollback window, then revoke it in Anchorage. Disabling
+an API key does not cancel withdrawals already accepted by Anchorage.
+
+## Beta limitations
+
+The published Anchorage Custody API supports withdrawals, not arbitrary Solana
+transaction or message signing. Ownership signing checks, program calls, Earn,
+issuance, ramp execution, batches, and recurring transfers requiring a signing
+wallet are unavailable through this connection. Each connection imports one wallet;
+managed Anchorage accounts and wallet provisioning are unavailable.
+
+SDP does not inspect your Anchorage policy. Configure and review it in Anchorage.
+Automated tests use simulated Anchorage responses with real local database and
+idempotency services. Live approval, risk-review behavior, staging network mapping,
+and mainnet settlement have not yet been validated with an Anchorage organization.
+
+---
 
 ### Connect Fireblocks
 Source: https://platform.solana.com/docs/wallet-operations/fireblocks

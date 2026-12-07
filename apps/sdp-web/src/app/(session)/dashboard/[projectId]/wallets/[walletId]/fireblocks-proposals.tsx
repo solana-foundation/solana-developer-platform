@@ -16,15 +16,53 @@ import { useTranslations } from "@/i18n/provider";
 
 /** What a cancellation response reports: provider-confirmed, accepted, dropped, or never sent. */
 type CancelNoticeOutcome = "cancelled" | "requested" | "unconfirmed" | "failed";
-function cancellationOutcome(status: string, acknowledged: boolean): CancelNoticeOutcome {
-  if (isFireblocksCancellationConfirmed(status)) return "cancelled";
+function cancellationOutcome(
+  status: string,
+  acknowledged: boolean,
+  provider: "fireblocks" | "anchorage"
+): CancelNoticeOutcome {
+  if (provider === "anchorage" ? status === "REJECTED" : isFireblocksCancellationConfirmed(status))
+    return "cancelled";
   if (acknowledged) return "requested";
   return "unconfirmed";
 }
 
-export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: string }) {
+export function FireblocksProposals({
+  custodyWalletId,
+  provider = "fireblocks",
+}: {
+  custodyWalletId: string;
+  provider?: "fireblocks" | "anchorage";
+}) {
   const t = useTranslations();
-  const [kind, setKind] = useState<"signing" | "transfer">("signing");
+  const proposalText = (
+    key:
+      | "title"
+      | "signing"
+      | "transfers"
+      | "cancel"
+      | "confirmTitle"
+      | "confirmBody"
+      | "keep"
+      | "requested"
+      | "cancelled"
+      | "unconfirmed"
+      | "failed"
+      | "loadFailed"
+      | "loading"
+      | "empty"
+      | "previous"
+      | "next"
+  ) =>
+    t(
+      provider === "anchorage"
+        ? `DashboardCustody.anchorageProposals.${key}`
+        : `DashboardCustody.proposals.${key}`
+    );
+
+  const [kind, setKind] = useState<"signing" | "transfer">(
+    provider === "anchorage" ? "transfer" : "signing"
+  );
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<{
     proposal: FireblocksProposalSummary;
@@ -34,20 +72,20 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
   const [notice, setNotice] = useState<CancelNoticeOutcome | null>(null);
   const { data, error, isLoading, isValidating, mutate } = useSWR(
     custodyQueryKeys.fireblocksProposals({ walletId: custodyWalletId, kind, offset }),
-    () => listFireblocksProposals(custodyWalletId, kind, offset),
+    () => listFireblocksProposals(custodyWalletId, kind, offset, provider),
     { refreshInterval: 15_000, revalidateOnFocus: true }
   );
   const inFlight = pending || isValidating;
   function noticeText(outcome: CancelNoticeOutcome): string {
     switch (outcome) {
       case "cancelled":
-        return t("DashboardCustody.proposals.cancelled");
+        return proposalText("cancelled");
       case "requested":
-        return t("DashboardCustody.proposals.requested");
+        return proposalText("requested");
       case "unconfirmed":
-        return t("DashboardCustody.proposals.unconfirmed");
+        return proposalText("unconfirmed");
       case "failed":
-        return t("DashboardCustody.proposals.failed");
+        return proposalText("failed");
       default: {
         const exhaustive: never = outcome;
         return exhaustive;
@@ -61,9 +99,10 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
       const result = await cancelFireblocksProposal(
         selected.proposal.kind,
         selected.proposal.id,
-        selected.key
+        selected.key,
+        provider
       );
-      setNotice(cancellationOutcome(result.proposal.status, result.acknowledged));
+      setNotice(cancellationOutcome(result.proposal.status, result.acknowledged, provider));
       setSelected(null);
       await mutate().catch(() => undefined);
     } catch {
@@ -73,9 +112,12 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
     }
   }
   return (
-    <RecordBlock title={t("DashboardCustody.proposals.title")}>
+    <RecordBlock title={proposalText("title")}>
       <div className="flex flex-wrap gap-2">
-        {(["signing", "transfer"] as const).map((value) => (
+        {(provider === "anchorage"
+          ? (["transfer"] as const)
+          : (["signing", "transfer"] as const)
+        ).map((value) => (
           <Button
             key={value}
             type="button"
@@ -88,11 +130,7 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
               setNotice(null);
             }}
           >
-            {t(
-              value === "signing"
-                ? "DashboardCustody.proposals.signing"
-                : "DashboardCustody.proposals.transfers"
-            )}
+            {proposalText(value === "signing" ? "signing" : "transfers")}
           </Button>
         ))}
       </div>
@@ -103,18 +141,18 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
       ) : null}
       {error ? (
         <p role="alert" className="mt-3 text-body text-critical">
-          {t("DashboardCustody.proposals.loadFailed")}
+          {proposalText("loadFailed")}
         </p>
       ) : null}
       {isLoading ? (
         <div
           className="mt-4 h-16 animate-pulse rounded-control bg-fill-subtle"
           role="status"
-          aria-label={t("DashboardCustody.proposals.loading")}
+          aria-label={proposalText("loading")}
         />
       ) : null}
       {data?.proposals.length === 0 ? (
-        <p className="mt-4 text-body text-tertiary">{t("DashboardCustody.proposals.empty")}</p>
+        <p className="mt-4 text-body text-tertiary">{proposalText("empty")}</p>
       ) : null}
       <ul className="mt-4 divide-y divide-border-subtle">
         {data?.proposals.map((proposal) => (
@@ -125,9 +163,7 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
               </p>
               <p className="text-caption text-tertiary">{proposal.status.replaceAll("_", " ")}</p>
               {proposal.cancellationRequestedAt && proposal.canCancel ? (
-                <p className="text-caption text-secondary">
-                  {t("DashboardCustody.proposals.requested")}
-                </p>
+                <p className="text-caption text-secondary">{proposalText("requested")}</p>
               ) : null}
             </div>
             {proposal.canCancel ? (
@@ -139,7 +175,7 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
                   setNotice(null);
                 }}
               >
-                {t("DashboardCustody.proposals.cancel")}
+                {proposalText("cancel")}
               </Button>
             ) : null}
           </li>
@@ -153,7 +189,7 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
             disabled={inFlight || offset === 0}
             onClick={() => setOffset(Math.max(0, offset - 20))}
           >
-            {t("DashboardCustody.proposals.previous")}
+            {proposalText("previous")}
           </Button>
           <Button
             type="button"
@@ -161,7 +197,7 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
             disabled={inFlight || !data?.hasMore}
             onClick={() => setOffset(offset + 20)}
           >
-            {t("DashboardCustody.proposals.next")}
+            {proposalText("next")}
           </Button>
         </div>
       ) : null}
@@ -170,14 +206,12 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
         onClose={() => {
           if (!pending) setSelected(null);
         }}
-        ariaLabel={t("DashboardCustody.proposals.confirmTitle")}
+        ariaLabel={proposalText("confirmTitle")}
         size="sm"
       >
         <div className="space-y-5 p-6">
-          <p className="text-title font-medium text-primary">
-            {t("DashboardCustody.proposals.confirmTitle")}
-          </p>
-          <p className="text-body text-secondary">{t("DashboardCustody.proposals.confirmBody")}</p>
+          <p className="text-title font-medium text-primary">{proposalText("confirmTitle")}</p>
+          <p className="text-body text-secondary">{proposalText("confirmBody")}</p>
           {notice ? (
             <p role="alert" className="text-body text-critical">
               {noticeText(notice)}
@@ -190,10 +224,10 @@ export function FireblocksProposals({ custodyWalletId }: { custodyWalletId: stri
               disabled={pending}
               onClick={() => setSelected(null)}
             >
-              {t("DashboardCustody.proposals.keep")}
+              {proposalText("keep")}
             </Button>
             <Button type="button" variant="destructive" loading={pending} onClick={cancel}>
-              {t("DashboardCustody.proposals.cancel")}
+              {proposalText("cancel")}
             </Button>
           </div>
         </div>

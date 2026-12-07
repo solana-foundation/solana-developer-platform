@@ -376,7 +376,26 @@
       "fireblocksStatus": "Fireblocks status",
       "fireblocks": "Fireblocks",
       "whitelistWarning": "This address is not whitelisted in Fireblocks.",
-      "whitelistDescription": "Add {address} for {asset} in Fireblocks, or use an allowed one-time transfer. “Don’t show again” applies to this project on this browser."
+      "whitelistDescription": "Add {address} for {asset} in Fireblocks, or use an allowed one-time transfer. “Don’t show again” applies to this project on this browser.",
+      "anchoragePurpose": "Withdrawal purpose",
+      "anchorageReview": "Anchorage supports SOL and USDC withdrawals of your organization’s own funds to approved trusted destinations. Your Anchorage approval and risk policies apply.",
+      "anchoragePending": "Waiting for Anchorage Digital approval or processing. Track this payment for the final result.",
+      "anchorageUnknown": "Anchorage Digital has not confirmed the submission yet. Keep this payment and check its status; do not create another withdrawal.",
+      "anchorage": "Anchorage Digital",
+      "anchoragePurposes": {
+        "TRADING_SETTLEMENT": "Trading settlement",
+        "LENDING": "Lending",
+        "INVESTMENT": "Investment",
+        "EXPENSES": "Expenses",
+        "FEE_PAYMENT": "Fee payment",
+        "GRANT_PAYMENT": "Grant payment",
+        "PRIZE_AWARD": "Prize award",
+        "GIFT": "Gift",
+        "REIMBURSEMENT": "Reimbursement",
+        "REBALANCE": "Rebalance",
+        "INTRA_COMPANY": "Intra-company transfer",
+        "REWARDS_DISTRIBUTION": "Rewards distribution"
+      }
     },
     "onchainReceive": {
       "wallet": "Wallet",

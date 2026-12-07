@@ -50,6 +50,9 @@ const CREDENTIAL_KEYS = new Set([
   // form is a credential while `signingKeyId` stays readable as a resource id
   // (the DFNS provider config persists one).
   "signingkey",
+  "signingkeyhex",
+  "apiaccesskey",
+  "apisignature",
   "token",
 ]);
 

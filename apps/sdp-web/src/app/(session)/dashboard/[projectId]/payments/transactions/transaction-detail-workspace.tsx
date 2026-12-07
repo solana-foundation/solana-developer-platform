@@ -91,6 +91,12 @@ function paymentWhy(
 ): string {
   switch (status) {
     case "processing":
+      if (transfer?.anchorage)
+        return t(
+          transfer.anchorage.transactionId
+            ? "DashboardPayments.onchainSend.anchoragePending"
+            : "DashboardPayments.onchainSend.anchorageUnknown"
+        );
       if (transfer?.fireblocks)
         return t(
           transfer.fireblocks.transactionId
@@ -551,6 +557,21 @@ function TransactionRecord({
           direction={summary.direction}
           contact={summary.contact}
         />
+        {transfer?.anchorage ? (
+          <RecordSection title={t("DashboardPayments.onchainSend.anchorage")}>
+            <RecordList>
+              <RecordRow
+                label={t("DashboardPayments.onchainSend.fireblocksTransactionId")}
+                copy={transfer.anchorage.transactionId ?? undefined}
+              >
+                {transfer.anchorage.transactionId ?? "—"}
+              </RecordRow>
+              <RecordRow label={t("DashboardPayments.onchainSend.fireblocksStatus")}>
+                {transfer.anchorage.status}
+              </RecordRow>
+            </RecordList>
+          </RecordSection>
+        ) : null}
         {transfer?.fireblocks ? (
           <RecordSection title={t("DashboardPayments.onchainSend.fireblocks")}>
             <RecordList>

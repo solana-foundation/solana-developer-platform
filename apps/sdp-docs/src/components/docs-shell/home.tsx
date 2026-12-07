@@ -14,6 +14,7 @@ type Partner = { name: string; logo: string };
 
 const CUSTODY_PARTNERS = {
   local: null,
+  anchorage: null,
   fireblocks: { name: "Fireblocks", logo: "fireblocks" },
   privy: { name: "Privy", logo: "privy" },
   coinbase_cdp: { name: "Coinbase CDP", logo: "coinbase" },

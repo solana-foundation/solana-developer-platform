@@ -50,6 +50,9 @@ describe("isCredentialKey", () => {
       "passphrase",
       "walletPassphrase",
       "signingKey",
+      "signingKeyHex",
+      "Api-Access-Key",
+      "Api-Signature",
       "__clerk_ticket",
       // Normalization strips the separators, so an exact `apikey` rule would
       // miss the header form. This is the shape that reaches Sentry as

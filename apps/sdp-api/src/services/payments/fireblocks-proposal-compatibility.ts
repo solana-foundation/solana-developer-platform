@@ -11,6 +11,18 @@ export const fireblocksProposalBindingSchema = transferProposalIntentSchema
   })
   .strict();
 
+/** New provider bindings use the same immutable intent and canonical proposal ledger. */
+export const custodyTransferBindingSchema = z.union([
+  fireblocksProposalBindingSchema,
+  transferProposalIntentSchema
+    .extend({
+      version: z.literal(1),
+      provider: z.literal("anchorage"),
+      anchorage: transferProposalIntentSchema.shape.anchorage.unwrap(),
+    })
+    .strict(),
+]);
+
 /** Old revisions must see the same submission claim until the rolling window closes. */
 export async function claimLegacyProposalSubmission(
   repo: PaymentsRepository,
@@ -30,7 +42,8 @@ export async function claimLegacyProposalSubmission(
 
 /** Compatibility projection only, never read back as authority after adoption. */
 export function legacyProposalProjection(proposal: CustodyProposalRow): Record<string, unknown> {
-  if (proposal.provider !== "fireblocks") return {};
+  if (proposal.provider !== "fireblocks")
+    return { custodyProviderStatus: proposal.state.providerStatus };
   const { state } = proposal;
   const data: Record<string, unknown> = {};
   if (state.submissionStartedAt !== null)

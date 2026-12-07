@@ -436,6 +436,7 @@ function withUsableRate(
 }
 
 export interface CreateTransferInput {
+  anchorage?: import("@sdp/types/anchorage").AnchorageWithdrawalOptions;
   transferId?: string;
   sourceCustodyWalletId: string;
   destination: string;

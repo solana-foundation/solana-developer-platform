@@ -7,7 +7,11 @@ import {
 } from "@sdp/types/idempotency-required-routes";
 import { RAMP_ONLY_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
-import { SDP_RELEASE_CHANNEL_NAMES, SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
+import {
+  isCustodyProviderInReleaseChannel,
+  SDP_RELEASE_CHANNEL_NAMES,
+  SDP_RELEASE_CHANNELS,
+} from "@sdp/types/release-channels";
 import type {
   OpenAPIObject,
   PathItemObject,
@@ -791,7 +795,13 @@ describe("OpenAPI spec", () => {
       createPublicOpenApiDocument(EXPERIMENTAL).paths?.["/v1/wallets"]?.post?.requestBody
     );
     expect(JSON.stringify(experimentalCreate)).toContain(
-      JSON.stringify(CUSTODY_PROVIDERS.filter((provider) => provider !== "local"))
+      JSON.stringify(
+        CUSTODY_PROVIDERS.filter(
+          (provider) =>
+            provider !== "local" &&
+            isCustodyProviderInReleaseChannel("experimental", provider, "managed")
+        )
+      )
     );
   });
 
@@ -1133,3 +1143,19 @@ describe("Idempotency-Key required routes on public surfaces", () => {
     expect(missing).toEqual([]);
   });
 });
+
+// Provider publication includes its private request fields, not just provider enums.
+it.each(["stable", "beta", "experimental"] as const)(
+  "publishes Anchorage withdrawal fields only from beta (%s)",
+  (releaseChannel) => {
+    const document = createPublicOpenApiDocument({ releaseChannel });
+    const operation = document.paths["/v1/payments/transfers/execute"]?.post;
+    if (!operation) throw new Error("Missing transfer operation");
+    const request = getJsonSchema(operation.requestBody);
+    const response = getJsonSchema(operation.responses["200"]);
+    expect(Boolean(request.properties?.anchorage)).toBe(releaseChannel !== "stable");
+    expect(Boolean(response.properties?.data?.properties?.transfer?.properties?.anchorage)).toBe(
+      releaseChannel !== "stable"
+    );
+  }
+);

@@ -194,6 +194,11 @@ export const createTransferRequestSchema = createTransferSchemaBase
       description: "Token amount in UI units (decimal string).",
       example: "100.00",
     }),
+    anchorage: withOpenApi(createTransferSchemaBase.shape.anchorage, {
+      [CUSTODY_PROVIDER_GATE]: "anchorage",
+      description:
+        "Required for Anchorage BYOK withdrawals (beta). Supply the withdrawal purpose. The organization owns the funds; destination AML comes from an existing Anchorage trusted destination. Only direct SOL/USDC payments are supported; Anchorage quorum approval and risk review precede broadcast. SDP memo remains local.",
+    }),
     memo: withOpenApi(createTransferSchemaBase.shape.memo, {
       description: "Optional memo for the transfer.",
     }),
@@ -327,6 +332,14 @@ const rampTransferSettlementSchema = moonpayRampSettlementSchema;
 
 export const transferSchema = z
   .object({
+    anchorage: z
+      .object({ transactionId: z.string().nullable(), status: z.string() })
+      .optional()
+      .openapi({
+        [CUSTODY_PROVIDER_GATE]: "anchorage",
+        description:
+          "Anchorage withdrawal ID and latest provider status. Submission uncertainty remains processing; cancellation acknowledgment is not a terminal outcome.",
+      }),
     fireblocks: z
       .object({
         transactionId: z.string().nullable(),

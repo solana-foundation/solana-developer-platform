@@ -90,6 +90,15 @@ export function mapTransferRow(row: TransferRow) {
     confirmedAt: row.confirmed_at ?? undefined,
     fee: row.fee,
     error: row.error,
+    anchorage: row.provider_data.custodyTransfer
+      ? {
+          transactionId: row.provider_reference,
+          status:
+            typeof row.provider_data.custodyProviderStatus === "string"
+              ? row.provider_data.custodyProviderStatus
+              : "SUBMISSION_PENDING",
+        }
+      : undefined,
     fireblocks: row.provider_data.fireblocksTransfer
       ? {
           transactionId: row.provider_reference,

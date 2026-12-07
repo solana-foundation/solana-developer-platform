@@ -73,6 +73,7 @@ const SECTION_TITLE_CLASS = "text-subheading font-medium text-primary";
 /** The provider list's one-line summaries, shorter than the integrations catalog's. */
 const PROVIDER_SUMMARY_KEYS = {
   local: "DashboardCustody.walletSetupProviderSummaries.local",
+  anchorage: "DashboardCustody.walletSetupProviderSummaries.anchorage",
   fireblocks: "DashboardCustody.walletSetupProviderSummaries.fireblocks",
   privy: "DashboardCustody.walletSetupProviderSummaries.privy",
   coinbase_cdp: "DashboardCustody.walletSetupProviderSummaries.coinbaseCdp",
@@ -85,6 +86,7 @@ const PROVIDER_SUMMARY_KEYS = {
 
 /** How a project connects its own account of a provider, in that provider's words. */
 const OWN_ACCOUNT_DESCRIPTION_KEYS = {
+  anchorage: "DashboardCustody.walletSetupModeByokAnchorageDescription",
   privy: "DashboardCustody.walletSetupModeByokPrivyDescription",
   fireblocks: "DashboardCustody.walletSetupModeByokDescription",
 } as const satisfies Record<ByokCustodyProvider, MessageKey>;
@@ -104,7 +106,7 @@ const MANAGED_ACCOUNT_COPY = {
     policyFree: false,
   },
 } as const satisfies Record<
-  ByokCustodyProvider,
+  Exclude<ByokCustodyProvider, "anchorage">,
   { descriptionKey: MessageKey; policyFree: boolean }
 >;
 
@@ -461,16 +463,17 @@ function accountRows(input: {
   t: ReturnType<typeof useTranslations>;
 }): AccountRow[] {
   const { options, provider, providerLabel, t } = input;
-  const managed: AccountRow[] = options.offersManaged
-    ? [
-        {
-          kind: "choice",
-          choice: { kind: "managed" },
-          title: t("DashboardCustody.walletSetupModeManagedTitle", { provider: providerLabel }),
-          description: t(MANAGED_ACCOUNT_COPY[provider].descriptionKey),
-        },
-      ]
-    : [];
+  const managed: AccountRow[] =
+    options.offersManaged && provider !== "anchorage"
+      ? [
+          {
+            kind: "choice",
+            choice: { kind: "managed" },
+            title: t("DashboardCustody.walletSetupModeManagedTitle", { provider: providerLabel }),
+            description: t(MANAGED_ACCOUNT_COPY[provider].descriptionKey),
+          },
+        ]
+      : [];
   const connections = options.connections.map(
     (connection): AccountRow =>
       isSelectableConnection(connection)
@@ -1038,6 +1041,7 @@ function setupHint(input: {
   const { accountProvider, account } = model.options;
   if (
     accountProvider !== null &&
+    accountProvider !== "anchorage" &&
     account?.kind === "managed" &&
     MANAGED_ACCOUNT_COPY[accountProvider].policyFree
   ) {

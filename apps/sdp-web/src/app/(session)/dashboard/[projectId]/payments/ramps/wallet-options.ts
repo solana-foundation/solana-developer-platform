@@ -121,7 +121,8 @@ export function onchainPaymentAssetOptions(
   cluster: SolanaCluster
 ): ComboboxOption[] {
   const options = walletBalanceAssetOptions(wallet, issuedTokenSymbolsByMint, t);
-  return wallet?.provider === "fireblocks" && wallet.custodyConnectionId
+  return (wallet?.provider === "fireblocks" || wallet?.provider === "anchorage") &&
+    wallet.custodyConnectionId
     ? options.filter((option) => isFireblocksPaymentMint(option.value, cluster))
     : options;
 }

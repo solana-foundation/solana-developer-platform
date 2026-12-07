@@ -437,8 +437,10 @@ export function WalletOverviewTab({
     <RecordStack>
       <WalletStateBand wallet={wallet} />
       <BalanceBlock wallet={wallet} balancesPromise={balancesPromise} />
-      {wallet.provider === "fireblocks" && wallet.connection && wallet.canManageCustody ? (
-        <FireblocksProposals custodyWalletId={wallet.custodyWalletId} />
+      {(wallet.provider === "fireblocks" || wallet.provider === "anchorage") &&
+      wallet.connection &&
+      wallet.canManageCustody ? (
+        <FireblocksProposals custodyWalletId={wallet.custodyWalletId} provider={wallet.provider} />
       ) : null}
       <TokensBlock
         wallet={wallet}

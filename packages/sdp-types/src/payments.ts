@@ -572,6 +572,7 @@ export interface PaymentTransferSummary {
   counterpartyId?: string;
   counterpartyDisplayName?: string;
   providerReference?: string;
+  anchorage?: { transactionId: string | null; status: string };
   fireblocks?: {
     transactionId: string | null;
     status: string;

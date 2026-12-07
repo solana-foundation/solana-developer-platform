@@ -777,7 +777,7 @@ async function verifySelectedFireblocksVaults(
 async function completeFireblocksInstallation(
   context: InstallationContext,
   target: InstallationConnectionState,
-  credential: Extract<ByokCredentialAuthentication, { provider: "fireblocks" }>,
+  credential: Extract<ByokCredentialAuthentication, { provider: "fireblocks" | "anchorage" }>,
   leaseToken: string
 ): Promise<ProviderOutcome> {
   const checked = await checkByokCredential(credential);
@@ -786,12 +786,10 @@ async function completeFireblocksInstallation(
       ? { kind: "failed", code: "invalid_credentials" }
       : { kind: "retry_unknown" };
   if (!checked.wallet) return { kind: "retry_unknown" };
-  const imported = await verifySelectedFireblocksVaults(
-    context,
-    target,
-    credential,
-    checked.wallet
-  );
+  const imported: ProviderOutcome =
+    credential.provider === "anchorage"
+      ? { kind: "success", wallet: checked.wallet }
+      : await verifySelectedFireblocksVaults(context, target, credential, checked.wallet);
   if (imported.kind !== "success") return imported;
   if (
     target.provider_account_fingerprint &&
@@ -828,7 +826,7 @@ async function executeCompletionMode(
   leaseToken: string,
   mode: "full" | "reconcile_only"
 ): Promise<ProviderOutcome> {
-  if (credential.provider === "fireblocks")
+  if (credential.provider === "fireblocks" || credential.provider === "anchorage")
     return completeFireblocksInstallation(context, target, credential, leaseToken);
   const externalId = `sdp_${target.id}`;
   const fingerprint = await getPrivyProviderAccountFingerprint(credential.appId);

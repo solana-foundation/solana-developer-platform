@@ -1,4 +1,5 @@
 import { compareDecimalAmounts } from "@sdp/solana/amount";
+import { ANCHORAGE_WITHDRAWAL_PURPOSES } from "@sdp/types/anchorage";
 // biome-ignore lint/style/noRestrictedImports: validates a submitted provider id; the picker's options come from getEnabledRampProviders()
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import {
@@ -113,6 +114,7 @@ export const onchainSendSchema = z.object({
   asset: z.string(),
   amount: z.string(),
   memo: z.string(),
+  anchoragePurpose: z.enum(ANCHORAGE_WITHDRAWAL_PURPOSES).or(z.literal("")).optional(),
 });
 
 export type OnchainSendFields = z.input<typeof onchainSendSchema>;

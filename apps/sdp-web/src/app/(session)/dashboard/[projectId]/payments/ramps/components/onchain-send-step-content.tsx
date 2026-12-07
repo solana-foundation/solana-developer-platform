@@ -1,6 +1,7 @@
 "use client";
 
 import { compareDecimalAmounts } from "@sdp/solana/amount";
+import { ANCHORAGE_WITHDRAWAL_PURPOSES } from "@sdp/types/anchorage";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { cn } from "@sdp/ui/cn";
@@ -317,6 +318,29 @@ function PayAmountFields({ wizard }: { wizard: OnchainSendWizard }) {
   );
 }
 
+function AnchoragePurposeField({ wizard }: { wizard: OnchainSendWizard }) {
+  const t = useTranslations();
+  if (wizard.selectedWallet?.provider !== "anchorage") return null;
+  return (
+    <div className="space-y-2">
+      <Combobox
+        label={t("DashboardPayments.onchainSend.anchoragePurpose")}
+        required
+        value={wizard.fields.anchoragePurpose ?? ""}
+        options={ANCHORAGE_WITHDRAWAL_PURPOSES.map((value) => ({
+          value,
+          label: t(`DashboardPayments.onchainSend.anchoragePurposes.${value}`),
+        }))}
+        onChange={(value) => {
+          const purpose = ANCHORAGE_WITHDRAWAL_PURPOSES.find((item) => item === value);
+          wizard.setField("anchoragePurpose", purpose ?? "");
+        }}
+      />
+      <p className="text-sm text-tertiary">{t("DashboardPayments.onchainSend.anchorageReview")}</p>
+    </div>
+  );
+}
+
 function MemoField({ wizard }: { wizard: OnchainSendWizard }) {
   const t = useTranslations();
   const { fields, setField } = wizard;
@@ -340,6 +364,7 @@ function DetailsStep({ wizard, contact, privateSend, onPayByBank }: StepProps) {
       <DestinationFields wizard={wizard} contact={contact} onPayByBank={onPayByBank} />
       <PaySourceWalletField wizard={wizard} />
       <PayAmountFields wizard={wizard} />
+      <AnchoragePurposeField wizard={wizard} />
       <MemoField wizard={wizard} />
       <PrivateSendOption status={privateSend ?? null} />
       <FireblocksTransferPolicy
@@ -385,6 +410,14 @@ function ReviewSummary({ wizard, counterpartyName }: StepProps) {
           <DetailRow label={t("DashboardPayments.onchainSend.memo")}>{memo}</DetailRow>
         )}
       </DetailList>
+      {selectedWallet?.provider === "anchorage" ? (
+        <p className="text-sm text-tertiary">
+          {t("DashboardPayments.onchainSend.anchorageReview")}{" "}
+          {fields.anchoragePurpose
+            ? t(`DashboardPayments.onchainSend.anchoragePurposes.${fields.anchoragePurpose}`)
+            : ""}
+        </p>
+      ) : null}
       {isFireblocksByokWallet(selectedWallet) ? (
         <p className="text-sm text-secondary">
           {t("DashboardPayments.onchainSend.fireblocksReview")}

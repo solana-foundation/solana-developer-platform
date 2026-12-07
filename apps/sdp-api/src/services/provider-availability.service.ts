@@ -187,6 +187,7 @@ function publicApiDefinition(label: string): ProviderAvailabilityDefinition {
 
 const PROVIDER_AVAILABILITY_DEFINITIONS = {
   custody: {
+    anchorage: { label: "Anchorage Digital", isConfigured: () => false },
     local: {
       label: "Local",
       isConfigured: (env) => isSelfHostedDeployment(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY"),

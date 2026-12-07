@@ -3,6 +3,7 @@ import {
   normalizePrivyWalletId,
 } from "@sdp/custody/provider-wallet-ids";
 import { SigningError } from "@sdp/custody/signing";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   CUSTODY_PROVIDERS,
   type CustodyConfigStatus,
@@ -25,7 +26,14 @@ import type { Context } from "hono";
 import type { DatabaseClient } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
 import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
-import { AppError, conflict, internalError, notFound, providerUnavailable } from "@/lib/errors";
+import {
+  AppError,
+  badRequest,
+  conflict,
+  internalError,
+  notFound,
+  providerUnavailable,
+} from "@/lib/errors";
 import { isCustodyProviderAvailable } from "@/lib/feature-flags";
 import {
   decideMovement,
@@ -78,6 +86,7 @@ import {
 } from "./admitted-transaction-proposer";
 import {
   admittedTransferProposer,
+  type CustodyProposalAccess,
   type CustodyProposalCanceller,
   type CustodyProposalReader,
   type CustodyProposalRecovery,
@@ -134,7 +143,11 @@ export type CustodyRuntimeTarget = ConfigRuntimeTarget | ConnectionRuntimeTarget
 function isProposingTarget(
   target: CustodyRuntimeTarget
 ): target is ConnectionRuntimeTarget & { wallet: RuntimeWallet } {
-  return target.kind === "connection" && target.provider === "fireblocks" && target.wallet !== null;
+  return (
+    target.kind === "connection" &&
+    (target.provider === "fireblocks" || target.provider === "anchorage") &&
+    target.wallet !== null
+  );
 }
 
 export type CustodyRuntimeWalletProjection = {
@@ -612,6 +625,8 @@ export class CustodyRuntimeTargets {
     }
 
     const authentication = await this.readByokCredential(target, credential);
+    if (authentication.provider === "anchorage")
+      throw badRequest("Import Anchorage wallets through a custody connection");
     const custodyWalletId = `cwlt_${crypto.randomUUID()}`;
     const audit = new AuditService(this.db);
     const intent = await audit.beginCritical(params.auditContext, {
@@ -815,12 +830,12 @@ export class CustodyRuntimeTargets {
       if (!live || !isProposingTarget(live))
         throw conflict("Fireblocks connection does not match the payment intent");
       this.assertRuntimeExecutionAllowed(live, custodyWalletId);
-      return this.loadProposalAccess(live, null);
+      return this.loadTransferProposalAccess(live, null);
     };
     return {
       kind: "transfer_proposer",
       proposer: admittedTransferProposer(
-        { prepare: () => this.loadProposalAccess(target, null), propose: loadLiveAccess },
+        { prepare: () => this.loadTransferProposalAccess(target, null), propose: loadLiveAccess },
         decide,
         {
           movement,
@@ -828,7 +843,9 @@ export class CustodyRuntimeTargets {
           projectId,
           custodyWalletId,
           address: target.wallet.publicKey,
-        }
+        },
+        undefined,
+        target.provider === "anchorage" ? "anchorage" : "fireblocks"
       ),
     };
   }
@@ -842,6 +859,8 @@ export class CustodyRuntimeTargets {
   ): Promise<CustodyTransactionHandle> {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     if (!isProposingTarget(target)) return { kind: "signer" };
+    if (target.provider === "anchorage")
+      throw badRequest("Anchorage does not support arbitrary transaction signing");
     const ids = { organizationId, projectId, custodyWalletId, movement };
     const exact = async () => {
       const current = await this.resolveExactWalletRecord(
@@ -901,7 +920,7 @@ export class CustodyRuntimeTargets {
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the payment intent"
     );
-    return proposalReader(() => this.loadProposalAccess(target, binding), binding);
+    return proposalReader(() => this.loadTransferProposalAccess(target, binding), binding);
   }
 
   /**
@@ -921,7 +940,7 @@ export class CustodyRuntimeTargets {
     }
     return proposalRecovery(
       async () =>
-        this.loadProposalAccess(
+        this.loadTransferProposalAccess(
           await this.resolveRetainedProposingTarget(
             { organizationId, projectId, custodyWalletId },
             "Fireblocks connection does not match the payment intent"
@@ -1005,7 +1024,7 @@ export class CustodyRuntimeTargets {
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the payment intent"
     );
-    return proposalCanceller(() => this.loadProposalAccess(target, binding), binding);
+    return proposalCanceller(() => this.loadTransferProposalAccess(target, binding), binding);
   }
 
   /**
@@ -1096,6 +1115,35 @@ export class CustodyRuntimeTargets {
    * (preparing or proposing) the Connection must be usable now. With a recorded binding
    * (recovery) it need not be, but must still be the exact account and wallet the intent named.
    */
+  private async loadTransferProposalAccess(
+    target: ConnectionRuntimeTarget & { wallet: RuntimeWallet },
+    binding: (TransferProposalIntent & { sourceAddress: string | null }) | null
+  ): Promise<CustodyProposalAccess> {
+    if (target.provider !== "anchorage") return this.loadProposalAccess(target, binding);
+    const row = await this.loadConnectionCredential(target);
+    if (row?.credential_status !== "active" || row.provider_account_fingerprint === null)
+      throw conflict("Custody Connection is unavailable");
+    if (
+      binding ? !this.proposalBindingMatches(target, row, binding) : !isUsableCredentialOwner(row)
+    )
+      throw conflict("Anchorage connection does not match the payment intent");
+    const secret = await this.readByokCredential(target, row);
+    if (
+      secret.provider !== "anchorage" ||
+      target.wallet.walletId !== `anchorage_${secret.walletId}` ||
+      secret.environment !== currentClusterScope().environment
+    )
+      throw conflict("Invalid Anchorage wallet or environment");
+    return {
+      ...secret,
+      vaultAccountId: secret.walletId,
+      publicKey: target.wallet.publicKey,
+      connectionId: target.connectionId,
+      accountFingerprint: row.provider_account_fingerprint,
+      assetId: "SOL",
+    };
+  }
+
   private async loadProposalAccess(
     target: ConnectionRuntimeTarget & { wallet: NonNullable<ConnectionRuntimeTarget["wallet"]> },
     binding: (TransferProposalIntent & { sourceAddress: string | null }) | null
@@ -1128,7 +1176,11 @@ export class CustodyRuntimeTargets {
     return (
       target.connectionId === binding.connectionId &&
       credential.provider_account_fingerprint === binding.accountFingerprint &&
-      target.wallet.walletId === `fb_${binding.vaultAccountId}` &&
+      target.wallet.walletId ===
+        `${target.provider === "anchorage" ? "anchorage_" : "fb_"}${binding.vaultAccountId}` &&
+      (target.provider === "anchorage"
+        ? binding.anchorage !== undefined
+        : binding.anchorage === undefined) &&
       target.wallet.publicKey === binding.sourceAddress
     );
   }
@@ -1285,6 +1337,8 @@ export class CustodyRuntimeTargets {
     }
 
     const secret = await this.readByokCredential(target, row);
+    if (secret.provider === "anchorage")
+      throw badRequest("Anchorage supports withdrawals, not arbitrary transaction signing");
     const makeSigner = walletSignerFactory({
       credential: secret,
       custodyMode: "byok",

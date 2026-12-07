@@ -328,6 +328,7 @@ export async function seedTestFireblocksConnection(
 const BYOK_CREDENTIAL_LABELS = {
   privy: "Privy",
   fireblocks: "Fireblocks",
+  anchorage: "Anchorage Digital",
 } as const satisfies Record<ByokCustodyProvider, string>;
 
 /**

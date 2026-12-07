@@ -318,6 +318,11 @@
       "types": "./src/earn-composition.ts",
       "import": "./src/earn-composition.ts",
       "default": "./src/earn-composition.ts"
+    },
+    "./anchorage": {
+      "types": "./src/anchorage.ts",
+      "import": "./src/anchorage.ts",
+      "default": "./src/anchorage.ts"
     }
   },
   "scripts": {

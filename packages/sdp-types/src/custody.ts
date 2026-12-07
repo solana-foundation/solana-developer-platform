@@ -21,6 +21,7 @@ export interface ProviderPolicyCheck {
 export const CUSTODY_PROVIDERS = [
   "local",
   "fireblocks",
+  "anchorage",
   "privy",
   "coinbase_cdp",
   "para",
@@ -31,7 +32,7 @@ export const CUSTODY_PROVIDERS = [
 ] as const;
 
 export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
-export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
+export type ManagedCustodyProvider = Exclude<CustodyProvider, "local" | "anchorage">;
 
 /**
  * Managed providers with no setup step: the project's first wallet create for
@@ -72,6 +73,7 @@ export type CustodyMode = ProviderMode;
 export const BYOK_CUSTODY_PROVIDERS = [
   "privy",
   "fireblocks",
+  "anchorage",
 ] as const satisfies readonly CustodyProvider[];
 export type ByokCustodyProvider = (typeof BYOK_CUSTODY_PROVIDERS)[number];
 
@@ -200,6 +202,11 @@ export interface CustodyProviderCapabilities {
 export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProviderCapabilities> = {
   local: {
     supportsSigning: true,
+    supportsAdditionalWalletCreation: false,
+    supportsWalletDeletion: false,
+  },
+  anchorage: {
+    supportsSigning: false,
     supportsAdditionalWalletCreation: false,
     supportsWalletDeletion: false,
   },
@@ -401,6 +408,50 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
           kind: "password",
           required: true,
           valueHandling: "secret",
+        },
+      ],
+    },
+  },
+  anchorage: {
+    id: "anchorage",
+    label: "Anchorage Digital",
+    consoleUrl: "https://anchoragelogin.com",
+    descriptionKey: "DashboardCustody.providerAnchorageDescription",
+    category: "institutional",
+    visible: true,
+    technicalCapabilities: CUSTODY_PROVIDER_CAPABILITIES.anchorage,
+    useCases: ["transfers"],
+    storedCredentialSetup: {
+      mode: "self_service",
+      fields: [
+        {
+          key: "credentialLabel",
+          labelKey: "DashboardCustody.providerCredentialLabel",
+          kind: "text",
+          required: true,
+          defaultValue: "Anchorage credential",
+          valueHandling: "plain",
+        },
+        {
+          key: "apiKey",
+          labelKey: "DashboardCustody.providerAnchorageApiKey",
+          kind: "password",
+          required: true,
+          valueHandling: "secret",
+        },
+        {
+          key: "signingKeyHex",
+          labelKey: "DashboardCustody.providerAnchorageSigningKey",
+          kind: "password",
+          required: true,
+          valueHandling: "secret",
+        },
+        {
+          key: "walletId",
+          labelKey: "DashboardCustody.providerAnchorageWalletId",
+          kind: "text",
+          required: true,
+          valueHandling: "plain",
         },
       ],
     },

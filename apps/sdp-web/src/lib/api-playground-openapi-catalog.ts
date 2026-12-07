@@ -238,6 +238,7 @@ function pruneField(
   field: ApiPlaygroundFieldConfig,
   published: Published
 ): ApiPlaygroundFieldConfig | undefined {
+  if (field.custodyProvider && !published(field.custodyProvider)) return undefined;
   const options = field.options?.filter((option) => published(option.value));
   if (field.options !== undefined && field.options.length > 0 && options?.length === 0) {
     return undefined;

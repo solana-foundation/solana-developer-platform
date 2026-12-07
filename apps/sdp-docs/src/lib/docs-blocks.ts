@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { ApiMethod } from "@sdp/api-catalog/reference";
-import type { ManagedCustodyProvider } from "@sdp/types/custody";
+import type { CustodyProvider } from "@sdp/types/custody";
 import { toDeploymentUrls } from "@sdp/types/site";
 import { embedSource } from "fumadocs-core/mdx-plugins/stringifier";
 import type { Code, Parent, Root, RootContent } from "mdast";
@@ -74,7 +74,7 @@ const publishedModules = (surface: PublicSurface): ModuleEntry[] =>
     (entry) => entry.module === "core" || isModulePublished(entry.module, surface)
   );
 
-type CustodyCatalogRow = [ManagedCustodyProvider, CustodyProviderEntry];
+type CustodyCatalogRow = [CustodyProvider, CustodyProviderEntry];
 
 // Object.entries widens the catalog's keys to string; matching each against the
 // manifest's typed providers keeps the catalog's display order and the type.
@@ -86,7 +86,7 @@ const publishedCustodyProviderEntries = (surface: PublicSurface): CustodyCatalog
 
 /** A provider's guide when this build publishes it: a BYOK-only guide needs the channel's BYOK setup. */
 const publishedGuide = (
-  provider: ManagedCustodyProvider,
+  provider: CustodyProvider,
   { guide }: CustodyProviderEntry,
   surface: PublicSurface
 ): CustodyProviderEntry["guide"] =>

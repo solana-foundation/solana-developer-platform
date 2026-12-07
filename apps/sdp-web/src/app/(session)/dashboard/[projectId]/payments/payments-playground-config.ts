@@ -167,6 +167,13 @@ export function buildPaymentsPlaygroundEndpointConfigs(
       bodyFields: [
         sourceCustodyWalletIdField,
         {
+          key: "anchorage",
+          label: "anchorage",
+          valueType: "json",
+          custodyProvider: "anchorage",
+          placeholder: '{"purpose":"REBALANCE"}',
+        },
+        {
           key: "destination",
           label: "destination",
           placeholder: t("DashboardPayments.playground.solanaAddressPlaceholder"),

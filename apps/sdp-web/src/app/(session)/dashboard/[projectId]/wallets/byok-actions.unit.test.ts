@@ -355,3 +355,23 @@ describe("submitPrivyCredentialAction outcome classification", () => {
     expect(client.fetch).not.toHaveBeenCalled();
   });
 });
+
+it("submits Anchorage's signed API credential without Privy or Fireblocks fields", async () => {
+  const form = submitForm();
+  form.set("provider", "anchorage");
+  form.set("apiKey", "access-key");
+  form.set("signingKeyHex", "01".repeat(32));
+  form.set("walletId", "wallet-1");
+  client.fetch
+    .mockResolvedValueOnce({
+      providerCredential: { ...credential, provider: "anchorage" },
+      connectionId: "conn_test",
+    })
+    .mockResolvedValueOnce(completionResult("success"));
+  expect((await submitPrivyCredentialAction(form)).status).toBe("success");
+  expect(sentSdpApiRequests(client)[0]?.body).toMatchObject({
+    provider: "anchorage",
+    fields: { apiKey: "access-key", signingKeyHex: "01".repeat(32), walletId: "wallet-1" },
+  });
+  expect(JSON.stringify(sentSdpApiRequests(client)[0]?.body)).not.toContain("appSecret");
+});

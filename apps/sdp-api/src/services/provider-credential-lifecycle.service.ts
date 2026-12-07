@@ -1719,7 +1719,7 @@ async function writeRotationSecret(
   context: LifecycleContext,
   store: CredentialSecretStore,
   candidateId: string,
-  provider: "privy" | "fireblocks",
+  provider: "privy" | "fireblocks" | "anchorage",
   fields: ByokCredentialFields,
   idempotencyKey: string,
   existingSecretRef?: string

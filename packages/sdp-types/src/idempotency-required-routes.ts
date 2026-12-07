@@ -27,4 +27,5 @@ export type IdempotencyRequiredRoute = (typeof IDEMPOTENCY_REQUIRED_ROUTES)[numb
 export const INTERNAL_IDEMPOTENCY_REQUIRED_ROUTES = [
   "POST /internal/dashboard/custody/fireblocks/csr",
   "POST /internal/dashboard/custody/fireblocks/proposals/:kind/:proposalId/cancel",
+  "POST /internal/dashboard/custody/anchorage/proposals/transfer/:proposalId/cancel",
 ] as const;

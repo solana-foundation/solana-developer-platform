@@ -177,6 +177,12 @@ const SANDBOX_INTEGRATIONS: Integrations = {
       [{ mode: "managed", reason: "provider_not_configured" }],
       NOT_CONNECTED
     ),
+    custody(
+      "anchorage",
+      ["byok"],
+      [{ mode: "managed", reason: "custody_provider_not_in_release_channel" }],
+      NOT_CONNECTED
+    ),
     custody("privy", ["managed", "byok"], [], NOT_CONNECTED),
     custody("coinbase_cdp", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("para", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
@@ -196,6 +202,12 @@ const PRODUCTION_INTEGRATIONS: Integrations = {
   providers: [
     custody("local", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("fireblocks", ["byok"], [...PRODUCTION_ONLY_BYOK], NOT_CONNECTED),
+    custody(
+      "anchorage",
+      ["byok"],
+      [{ mode: "managed", reason: "custody_provider_not_in_release_channel" }],
+      NOT_CONNECTED
+    ),
     custody("privy", ["byok"], [...PRODUCTION_ONLY_BYOK], NOT_CONNECTED),
     custody("coinbase_cdp", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("para", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),

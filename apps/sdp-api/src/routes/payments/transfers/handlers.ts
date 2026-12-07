@@ -10,6 +10,7 @@ import {
 import { assertValidAddress } from "@sdp/solana/address";
 import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import type { Action } from "@sdp/types/actions";
+import { createCustodyProposalState } from "@sdp/types/custody-proposals";
 import {
   isRampTransferType,
   isSuccessfulPaymentTransferStatus,
@@ -44,6 +45,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { CounterpartyAccountRow } from "@/db/repositories/counterparty-account.repository";
+import { createPostgresCustodyProposalsRepository } from "@/db/repositories/custody-proposals.repository.postgres";
 import {
   generatePaymentTransferId,
   type PaymentTransferDirection as TransferDirection,
@@ -127,6 +129,7 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
+import { custodyTransferBindingSchema } from "@/services/payments/fireblocks-proposal-compatibility";
 import {
   isFireblocksTransfer,
   refreshFireblocksTransfer,
@@ -206,37 +209,52 @@ async function createTransferRecord(
   }
   try {
     const db = getDb(c.env);
-    const repository = createPostgresPaymentsRepository(db, getRequestTenantScope(c));
-
-    const createdRow = await repository.createTransfer({
-      id: generatePaymentTransferId(),
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      custodyWalletId: input.custodyWalletId,
-      walletId: input.walletId,
-      counterpartyId: input.counterpartyId,
-      sourceAddress: input.sourceAddress,
-      destinationAddress: input.destinationAddress,
-      token: input.token,
-      amount: input.amount,
-      memo: input.memo ?? null,
-      type: input.type ?? "transfer",
-      direction: input.direction ?? "outbound",
-      status: input.status ?? "pending",
-      provider: null,
-      providerReference: null,
-      deliveryMode: null,
-      fiatCurrency: null,
-      fiatAmount: null,
-      providerData: input.providerData ?? {},
-      serializedTx: input.serializedTx ?? null,
-      signature: null,
-      slot: null,
-      fee: input.fee ?? null,
-      initiatedByKeyId: input.initiatedByKeyId ?? null,
-      initiatedByPrincipal: principal,
-      idempotencyKey,
-      idempotencyFingerprint: input.idempotency?.fingerprint ?? null,
+    const createdRow = await db.transaction(async (tx) => {
+      const repository = createPostgresPaymentsRepository(tx, getRequestTenantScope(c));
+      const created = await repository.createTransfer({
+        id: generatePaymentTransferId(),
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.custodyWalletId,
+        walletId: input.walletId,
+        counterpartyId: input.counterpartyId,
+        sourceAddress: input.sourceAddress,
+        destinationAddress: input.destinationAddress,
+        token: input.token,
+        amount: input.amount,
+        memo: input.memo ?? null,
+        type: input.type ?? "transfer",
+        direction: input.direction ?? "outbound",
+        status: input.status ?? "pending",
+        provider: null,
+        providerReference: null,
+        deliveryMode: null,
+        fiatCurrency: null,
+        fiatAmount: null,
+        providerData: input.providerData ?? {},
+        serializedTx: input.serializedTx ?? null,
+        signature: null,
+        slot: null,
+        fee: input.fee ?? null,
+        initiatedByKeyId: input.initiatedByKeyId ?? null,
+        initiatedByPrincipal: principal,
+        idempotencyKey,
+        idempotencyFingerprint: input.idempotency?.fingerprint ?? null,
+      });
+      if (created && input.providerData?.custodyTransfer !== undefined) {
+        const binding = custodyTransferBindingSchema.parse(input.providerData.custodyTransfer);
+        await createPostgresCustodyProposalsRepository(
+          tx,
+          getRequestTenantScope(c)
+        ).ensureForTransfer({
+          transfer: created,
+          provider: binding.provider,
+          binding,
+          state: createCustodyProposalState(),
+          now: new Date().toISOString(),
+        });
+      }
+      return created;
     });
 
     if (!createdRow) {
@@ -1199,7 +1217,8 @@ async function completeTransferAudit(
  */
 async function resolveTransferProposal(
   c: AppContext,
-  operation: TransferResolved["operation"]
+  operation: TransferResolved["operation"],
+  anchorage: z.infer<typeof createTransferSchema>["anchorage"]
 ): Promise<
   | { kind: "signer" }
   | {
@@ -1217,16 +1236,20 @@ async function resolveTransferProposal(
   );
   switch (handle.kind) {
     case "signer":
+      if (anchorage !== undefined)
+        throw badRequest("Anchorage options require an Anchorage wallet");
       return handle;
     case "transfer_proposer": {
       const { proposer } = handle;
       // The same identity check a signer gets: the resolved wallet is the one authorize admitted.
       if (proposer.address !== operation.sourceAddress)
-        throw conflict("Fireblocks source wallet changed");
+        throw conflict("Custody source wallet changed");
       const fireblocks = await proposer.prepare({
         token: operation.token,
         amount: operation.amount,
         native: isNativePaymentToken(operation.token),
+        destination: operation.destinationAddress,
+        anchorage,
       });
       return { kind: "transfer_proposer", proposer, fireblocks };
     }
@@ -1235,6 +1258,13 @@ async function resolveTransferProposal(
       throw new Error(`Unhandled transfer handle: ${JSON.stringify(unhandled)}`);
     }
   }
+}
+
+function transferProviderData(execution: Awaited<ReturnType<typeof resolveTransferProposal>>) {
+  if (execution.kind !== "transfer_proposer") return undefined;
+  return execution.proposer.provider === "anchorage"
+    ? { custodyTransfer: { ...execution.fireblocks.intent, version: 1, provider: "anchorage" } }
+    : { fireblocksTransfer: execution.fireblocks.intent };
 }
 
 export async function createTransfer(c: ValidatedBodyContext<typeof createTransferSchema>) {
@@ -1246,13 +1276,13 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
   const fingerprint = getIdempotencyFingerprint(c);
   const idempotency =
     recordKey !== undefined && fingerprint !== undefined ? { key: recordKey, fingerprint } : null;
-  const execution = await resolveTransferProposal(c, operation);
+  const execution = await resolveTransferProposal(c, operation, body.anchorage);
   const fireblocks = execution.kind === "transfer_proposer" ? execution.fireblocks : null;
   // Reject unsupported Fireblocks mints before attempting an unused Solana read.
   // Before the row: a too-precise amount is the caller's 400, never a failed transfer.
   await parseStaticPaymentAmount(operation.amount, assertValidAddress(operation.token, "token"));
   if (fireblocks && body.transferId)
-    throw badRequest("Fireblocks native transfers currently support direct wallet payments only");
+    throw badRequest("Custody provider transfers currently support direct wallet payments only");
   // Before the row, so the refusal is unstored and the same key runs again once it clears.
   // Fireblocks builds and sends its own native transfers; SDP reads no chain state for them.
   if (!fireblocks && isNativePaymentToken(operation.token)) {
@@ -1296,7 +1326,7 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
         status: "processing",
         initiatedByKeyId: scope.auth.id,
         idempotency,
-        providerData: fireblocks ? { fireblocksTransfer: fireblocks.intent } : undefined,
+        providerData: transferProviderData(execution),
         fee: walletFeeAtCreation(fireblocks !== null),
       });
 

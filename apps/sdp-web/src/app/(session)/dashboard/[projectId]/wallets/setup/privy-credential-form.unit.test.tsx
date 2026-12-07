@@ -29,7 +29,7 @@ const WALLETS_HREF = `/dashboard/${PRODUCTION_PROJECT.id}/wallets`;
 const csrRead = vi.fn<() => Response | Promise<Response>>();
 
 function renderForm(
-  provider: "privy" | "fireblocks" = "privy",
+  provider: "privy" | "fireblocks" | "anchorage" = "privy",
   onPendingChange?: (pending: boolean) => void
 ) {
   return render(
@@ -623,4 +623,28 @@ describe("ByokCredentialForm", () => {
     await waitFor(() => expect(dashboardRouter.push).toHaveBeenCalledWith(WALLETS_HREF));
     expect(submitPrivyCredentialAction).toHaveBeenCalledTimes(1);
   });
+});
+
+it("connects Anchorage using its own credential fields and never starts Fireblocks CSR setup", async () => {
+  const submit = vi
+    .spyOn(byokActions, "submitPrivyCredentialAction")
+    .mockResolvedValue({ status: "success", connectionId: "anchorage_connection" });
+  const user = userEvent.setup();
+  renderForm("anchorage");
+  expect(screen.queryByLabelText("App ID")).toBeNull();
+  await user.type(screen.getByLabelText("API access key"), "access-key");
+  await user.type(
+    screen.getByLabelText("Ed25519 signing seed (64 hex characters)"),
+    "01".repeat(32)
+  );
+  await user.type(screen.getByLabelText("Anchorage wallet ID"), "wallet-1");
+  await user.click(screen.getByRole("button", { name: "Connect and verify" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  const [form] = submit.mock.calls[0] ?? [];
+  if (!form) throw new Error("Missing submitted form");
+  expect(form.get("provider")).toBe("anchorage");
+  expect(form.get("walletId")).toBe("wallet-1");
+  expect(form.get("signingKeyHex")).toBe("01".repeat(32));
+  expect(form.get("appSecret")).toBeNull();
+  expect(form.get("signingKeyId")).toBeNull();
 });

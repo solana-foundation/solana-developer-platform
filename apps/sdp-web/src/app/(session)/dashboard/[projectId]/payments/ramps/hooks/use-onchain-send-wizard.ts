@@ -201,6 +201,17 @@ function useOnchainSubmission(signingUnavailable: boolean, t: Translate) {
         });
         return;
       }
+      if (transfer.anchorage && !transfer.signature) {
+        toast.info(t("DashboardPayments.onchainSend.transferSubmitted"), {
+          id: toastId,
+          description: t(
+            transfer.anchorage.transactionId
+              ? "DashboardPayments.onchainSend.anchoragePending"
+              : "DashboardPayments.onchainSend.anchorageUnknown"
+          ),
+        });
+        return;
+      }
       if (transfer.fireblocks && !transfer.signature) {
         toast.info(t("DashboardPayments.onchainSend.transferSubmitted"), {
           id: toastId,
@@ -296,6 +307,7 @@ export function useOnchainSendWizard({
     asset: "",
     amount: "",
     memo: "",
+    anchoragePurpose: "",
   });
   const [addAccountOpen, setAddAccountOpen] = useState(false);
 
@@ -372,14 +384,26 @@ export function useOnchainSendWizard({
 
   const currentStepId = steps[stepIndex].id;
   const isLastStep = stepIndex === steps.length - 1;
-  const readySubmission = resolveReadySubmission(
+  const baseSubmission = resolveReadySubmission(
     fields,
     destinationAddress,
     selectedAssetBalance === null ? null : selectedAssetBalance.mint
   );
+  const anchorageReady =
+    selectedWallet?.provider !== "anchorage" || Boolean(fields.anchoragePurpose);
+  const readySubmission =
+    baseSubmission && anchorageReady
+      ? {
+          ...baseSubmission,
+          ...(selectedWallet?.provider === "anchorage" && fields.anchoragePurpose
+            ? { anchorage: { purpose: fields.anchoragePurpose } }
+            : {}),
+        }
+      : null;
   const canProceed =
     finished ||
-    (!signingUnavailable &&
+    (anchorageReady &&
+      !signingUnavailable &&
       canProceedOnchainSend({
         stepId: currentStepId,
         fields,

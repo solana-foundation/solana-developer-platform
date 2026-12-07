@@ -10,6 +10,8 @@ import {
 export type SendResultKind =
   | "failed"
   | "sent"
+  | "anchoragePending"
+  | "anchorageUnknown"
   | "fireblocksPending"
   | "fireblocksUnknown"
   | "pending";
@@ -17,6 +19,8 @@ export type SendResultKind =
 export function sendResultKind(transfer: PaymentTransferSummary): SendResultKind {
   if (transfer.status === "failed") return "failed";
   if (isSuccessfulPaymentTransferStatus(transfer.status)) return "sent";
+  if (transfer.anchorage && transfer.signature === null)
+    return transfer.anchorage.transactionId ? "anchoragePending" : "anchorageUnknown";
   if (transfer.fireblocks && transfer.signature === null) {
     return transfer.fireblocks.transactionId ? "fireblocksPending" : "fireblocksUnknown";
   }

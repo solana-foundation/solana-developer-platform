@@ -107,16 +107,22 @@ export async function rotateCredentialsAction(
   const connectionId = String(formData.get("connectionId") ?? "").trim();
   const idempotencyKey = String(formData.get("idempotencyKey") ?? "").trim();
   const fields =
-    provider === "fireblocks"
+    provider === "anchorage"
       ? {
           apiKey: String(formData.get("apiKey") ?? "").trim(),
-          signingKeyId: String(formData.get("signingKeyId") ?? "").trim(),
-          vaultAccountId: String(formData.get("vaultAccountId") ?? "").trim(),
+          signingKeyHex: String(formData.get("signingKeyHex") ?? "").trim(),
+          walletId: String(formData.get("walletId") ?? "").trim(),
         }
-      : {
-          appId: String(formData.get("appId") ?? "").trim(),
-          appSecret: String(formData.get("appSecret") ?? ""),
-        };
+      : provider === "fireblocks"
+        ? {
+            apiKey: String(formData.get("apiKey") ?? "").trim(),
+            signingKeyId: String(formData.get("signingKeyId") ?? "").trim(),
+            vaultAccountId: String(formData.get("vaultAccountId") ?? "").trim(),
+          }
+        : {
+            appId: String(formData.get("appId") ?? "").trim(),
+            appSecret: String(formData.get("appSecret") ?? ""),
+          };
 
   if (!credentialId || !idempotencyKey || Object.values(fields).some((value) => !value.trim())) {
     return {

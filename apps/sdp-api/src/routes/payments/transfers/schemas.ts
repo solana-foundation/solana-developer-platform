@@ -1,3 +1,4 @@
+import { anchorageWithdrawalOptionsSchema } from "@sdp/types/anchorage";
 import { PAYMENT_TRANSFER_STATUSES, PAYMENT_TRANSFER_TYPES } from "@sdp/types/payments";
 import { z } from "zod";
 import { rampProviderSchema } from "@/routes/payments/ramps/schemas";
@@ -17,6 +18,7 @@ export const createTransferSchema = z.strictObject({
   token: paymentTokenSchema,
   amount: paymentAmountSchema,
   memo: z.string().max(256).optional(),
+  anchorage: anchorageWithdrawalOptionsSchema.optional(),
 });
 
 /** Ordinary transfers cannot name a ramp deposit on a channel without Ramps. */

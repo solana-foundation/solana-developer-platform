@@ -10,9 +10,13 @@ export interface HttpSenderTarget {
    * The provider's auth and any other headers a request carries. `body` is the exact text sent,
    * empty for a request without one, for a provider whose auth covers the body.
    */
-  headers: (sent: { path: string; body: string }) => Promise<Record<string, string>>;
+  headers: (sent: {
+    method: "GET" | "POST";
+    path: string;
+    body: string;
+  }) => Promise<Record<string, string>>;
   /** The header the provider reads a request's idempotency key from. */
-  idempotencyKeyHeader: string;
+  idempotencyKeyHeader: string | null;
 }
 
 /**
@@ -24,10 +28,15 @@ export interface HttpSenderTarget {
 export function createHttpSender(target: HttpSenderTarget): Sender {
   return async (request, signal) => {
     const body = request.body === undefined ? "" : JSON.stringify(request.body);
-    const headers = { ...(await target.headers({ path: request.path, body })) };
+    const headers = {
+      ...(await target.headers({ method: request.method, path: request.path, body })),
+    };
     if (request.body !== undefined) headers["Content-Type"] = "application/json";
-    if (request.idempotencyKey !== undefined)
+    if (request.idempotencyKey !== undefined) {
+      if (target.idempotencyKeyHeader === null)
+        throw new Error("This provider uses body idempotency");
       headers[target.idempotencyKeyHeader] = request.idempotencyKey;
+    }
     const response = await fetch(`${target.origin()}${request.path}`, {
       method: request.method,
       headers,

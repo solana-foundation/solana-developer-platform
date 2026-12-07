@@ -130,6 +130,10 @@ export async function resolveRegistrationPayload(
   fields: ByokCredentialFields,
   idempotencyKey: string
 ): Promise<Record<string, string>> {
+  if (provider === "anchorage") {
+    if (!("signingKeyHex" in fields)) throw badRequest("Invalid Anchorage credential fields");
+    return credentialPayload(provider, fields, c.get("projectEnvironment"));
+  }
   if (provider === "privy") {
     if (!("appId" in fields)) throw badRequest("Invalid provider credential fields");
     return credentialPayload(provider, fields, c.get("projectEnvironment"));

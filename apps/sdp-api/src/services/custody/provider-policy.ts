@@ -102,6 +102,8 @@ async function inspectBatch(
         credentials.set(target.provider_credential_id, credentialRead);
       }
       const credential = await credentialRead;
+      if (credential.provider === "anchorage")
+        return { result: { status: "unknown", reason: "unsupported_response" } };
       if (credential.provider === "privy") {
         return { result: await readPrivyWalletPolicy(credential, target.wallet_id) };
       }

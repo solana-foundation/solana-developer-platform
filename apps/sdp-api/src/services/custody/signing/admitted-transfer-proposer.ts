@@ -4,6 +4,11 @@ import { ProviderCallError, type ProviderCallFailure, type Transfer } from "@sdp
 import type { WalletRef } from "@sdp/custody/provider";
 import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import {
+  findAnchorageDestination,
+  resolveAnchorageAsset,
+} from "@sdp/custody/providers/anchorage/api";
+import { createAnchorageSender } from "@sdp/custody/providers/anchorage/sender";
+import {
   type FireblocksAddressEntry,
   readFireblocksAddressBook,
 } from "@sdp/custody/providers/fireblocks/address-book";
@@ -15,6 +20,10 @@ import {
 import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { parseDecimalAmount } from "@sdp/solana/amount";
+import {
+  type AnchorageWithdrawalOptions,
+  anchorageWithdrawalIntentSchema,
+} from "@sdp/types/anchorage";
 import { isFireblocksPaymentMint } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
 import { address } from "@solana/kit";
@@ -41,17 +50,31 @@ export const transferProposalIntentSchema = z.object({
   accountFingerprint: z.string(),
   vaultAccountId: z.string(),
   assetId: z.string(),
+  anchorage: anchorageWithdrawalIntentSchema.optional(),
 });
 export type TransferProposalIntent = z.infer<typeof transferProposalIntentSchema>;
 
 /** The provider credential and the exact wallet it serves, read fresh inside the waist. */
 export interface ProposalAccess extends FireblocksTransferAccess {
+  provider?: "fireblocks";
   vaultAccountId: string;
   publicKey: string;
   connectionId: string;
   accountFingerprint: string;
   assetId: string;
 }
+
+export interface AnchorageProposalAccess {
+  provider: "anchorage";
+  apiKey: string;
+  signingKeyHex: string;
+  vaultAccountId: string;
+  publicKey: string;
+  connectionId: string;
+  accountFingerprint: string;
+  assetId: string;
+}
+export type CustodyProposalAccess = ProposalAccess | AnchorageProposalAccess;
 
 export interface TransferProposalRequest {
   /** The SDP transfer id; Fireblocks keeps it as the permanent `externalTxId`. */
@@ -83,10 +106,16 @@ export class ProposalNotSentError extends Error {
  * as each signature does.
  */
 export interface CustodyTransferProposer {
-  readonly provider: "fireblocks";
+  readonly provider: "fireblocks" | "anchorage";
   readonly address: string;
   /** Validates network, token and amount against the provider and binds the intent. Sends nothing. */
-  prepare(operation: { token: string; amount: string; native: boolean }): Promise<{
+  prepare(operation: {
+    token: string;
+    amount: string;
+    native: boolean;
+    destination?: string;
+    anchorage?: AnchorageWithdrawalOptions;
+  }): Promise<{
     intent: TransferProposalIntent;
   }>;
   /** Admits, re-checks the binding, then creates the provider transfer once. */
@@ -141,7 +170,7 @@ export function destinationState(
 
 /** Read-only recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalReader {
-  read(externalId: string): Promise<Transfer | null>;
+  read(externalId: string, providerId?: string | null): Promise<Transfer | null>;
 }
 
 /** A known live-policy refusal, distinct from a temporarily unavailable admission read. */
@@ -179,13 +208,17 @@ export interface CustodyProposalRecovery extends CustodyProposalReader {
    * Resolves account-bound access before the caller claims the attempt: a setup failure proves
    * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
    */
-  prepare(): Promise<ProposalAccess>;
+  prepare(): Promise<CustodyProposalAccess>;
   /**
    * Sends the cancellation with the access resolved via {@link prepare} once the attempt is
    * claimed. It never resolves access itself, so a claimed attempt's only uncertainty is the
    * provider call; true acknowledges the request, it never proves that execution stopped.
    */
-  cancel(externalId: string, access: ProposalAccess): Promise<boolean>;
+  cancel(
+    externalId: string,
+    access: CustodyProposalAccess,
+    providerId?: string | null
+  ): Promise<boolean>;
 }
 
 export const proposalRuntime: CustodyProvisioningRuntime = {
@@ -194,15 +227,19 @@ export const proposalRuntime: CustodyProvisioningRuntime = {
   now: () => Date.now(),
 };
 
-function assertBoundTo(access: ProposalAccess, intent: TransferProposalIntent, source: string) {
+function assertBoundTo(
+  access: CustodyProposalAccess,
+  intent: TransferProposalIntent,
+  source: string
+) {
   if (
     access.connectionId !== intent.connectionId ||
     access.accountFingerprint !== intent.accountFingerprint ||
     access.vaultAccountId !== intent.vaultAccountId ||
     access.publicKey !== source ||
-    !isFireblocksNativeAsset(access.assetId)
+    (access.provider !== "anchorage" && !isFireblocksNativeAsset(access.assetId))
   )
-    throw conflict("Fireblocks connection does not match the payment intent");
+    throw conflict("Custody connection does not match the payment intent");
 }
 
 /**
@@ -211,11 +248,22 @@ function assertBoundTo(access: ProposalAccess, intent: TransferProposalIntent, s
  * exact mint, never by symbol. Shared by preparing a payment and by Pay's destination advisory.
  */
 async function resolvePaymentAsset(
-  access: ProposalAccess,
+  access: CustodyProposalAccess,
   operation: { token: string; native: boolean },
   runtime: CustodyProvisioningRuntime
 ) {
   const network = currentClusterScope().cluster;
+  if (access.provider === "anchorage") {
+    if (!operation.native && !isFireblocksPaymentMint(operation.token, network))
+      throw badRequest("Anchorage payments currently support SOL and USDC only");
+    const sender = createAnchorageSender(access);
+    const signal = AbortSignal.timeout(10_000);
+    const asset = await resolveAnchorageAsset(
+      (request) => sender(request, signal),
+      operation.native ? null : operation.token
+    );
+    return { id: asset.assetType, decimals: asset.decimals };
+  }
   if (!isFireblocksNativeAsset(access.assetId))
     throw badRequest("Fireblocks connection does not match the Solana network");
   if (!operation.native && !isFireblocksPaymentMint(operation.token, network))
@@ -246,20 +294,48 @@ export interface AdmittedProposerContext {
  */
 export function admittedTransferProposer(
   loadAccess: {
-    prepare: () => Promise<ProposalAccess>;
-    propose: () => Promise<ProposalAccess>;
+    prepare: () => Promise<CustodyProposalAccess>;
+    propose: () => Promise<CustodyProposalAccess>;
   },
   decide: () => Promise<MoneyAdmissionDecision>,
   context: AdmittedProposerContext,
-  runtime: CustodyProvisioningRuntime = proposalRuntime
+  runtime: CustodyProvisioningRuntime = proposalRuntime,
+  provider: "fireblocks" | "anchorage" = "fireblocks"
 ): CustodyTransferProposer {
   return {
-    provider: "fireblocks",
+    provider,
     address: context.address,
     async prepare(operation) {
       const access = await loadAccess.prepare();
-      if (access.publicKey !== context.address) throw conflict("Fireblocks source wallet changed");
+      if (access.publicKey !== context.address)
+        throw conflict(
+          access.provider === "anchorage"
+            ? "Anchorage source wallet changed"
+            : "Fireblocks source wallet changed"
+        );
+      if (
+        access.provider === "anchorage" ? !operation.anchorage : operation.anchorage !== undefined
+      )
+        throw badRequest("Supply anchorage.purpose only for an Anchorage withdrawal");
       const asset = await resolvePaymentAsset(access, operation, runtime);
+      let anchorage: TransferProposalIntent["anchorage"];
+      if (access.provider === "anchorage") {
+        if (!operation.destination || !operation.anchorage)
+          throw badRequest("Anchorage withdrawal destination and purpose are required");
+        const sender = createAnchorageSender(access);
+        const signal = AbortSignal.timeout(10_000);
+        const destination = await findAnchorageDestination(
+          (request) => sender(request, signal),
+          asset.id,
+          operation.destination
+        );
+        anchorage = {
+          ...operation.anchorage,
+          trustedDestinationId: destination.id,
+          amount: operation.amount,
+          destinationAddress: operation.destination,
+        };
+      }
       let units: bigint;
       try {
         units = parseDecimalAmount(operation.amount, asset.decimals);
@@ -274,12 +350,23 @@ export function admittedTransferProposer(
           accountFingerprint: access.accountFingerprint,
           vaultAccountId: access.vaultAccountId,
           assetId: asset.id,
+          ...(anchorage ? { anchorage } : {}),
         },
       };
     },
     async checkDestination(destination) {
       const access = await loadAccess.prepare();
       const asset = await resolvePaymentAsset(access, destination, runtime);
+      if (access.provider === "anchorage") {
+        const sender = createAnchorageSender(access);
+        const signal = AbortSignal.timeout(10_000);
+        await findAnchorageDestination(
+          (request) => sender(request, signal),
+          asset.id,
+          destination.address
+        );
+        return { state: "approved", assetId: asset.id };
+      }
       let entries: FireblocksAddressEntry[];
       try {
         entries = await readFireblocksAddressBook(runtime, access);
@@ -311,6 +398,7 @@ export function admittedTransferProposer(
         amount: request.amount,
         // SDP's memo is a payment note, not an instruction added to the chain.
         note: `SDP ${request.externalId}${request.memo ? `: ${request.memo}` : ""}`,
+        ...(request.intent.anchorage ? { anchorage: request.intent.anchorage } : {}),
       });
     },
   };
@@ -334,23 +422,29 @@ export async function connectionProposals(
 
 /** The custody client for a Connection's proposals and transfers, under its BYOK credential. */
 function proposalClient(
-  access: ProposalAccess,
+  access: CustodyProposalAccess,
   admit: () => Promise<void>
 ): Promise<CustodyClient> {
   return custodyClient({
-    credential: {
-      provider: "fireblocks",
-      apiKey: access.apiKey,
-      apiSecretPem: access.apiSecretPem,
-    },
+    credential:
+      access.provider === "anchorage"
+        ? access
+        : {
+            provider: "fireblocks",
+            apiKey: access.apiKey,
+            apiSecretPem: access.apiSecretPem,
+          },
     custodyMode: "byok",
     admit,
   });
 }
 
-export function proposalWallet(access: ProposalAccess): WalletRef {
+export function proposalWallet(access: CustodyProposalAccess): WalletRef {
   return {
-    walletId: normalizeFireblocksWalletId(access.vaultAccountId),
+    walletId:
+      access.provider === "anchorage"
+        ? `anchorage_${access.vaultAccountId}`
+        : normalizeFireblocksWalletId(access.vaultAccountId),
     address: address(access.publicKey),
   };
 }
@@ -371,31 +465,40 @@ export async function refuseMismatchedAnswer<T>(
 }
 
 /** The provider asset a recorded transfer moves: its reads refuse a transaction for any other. */
-type RecordedTransfer = Pick<TransferProposalIntent, "assetId">;
+type RecordedTransfer = Pick<TransferProposalIntent, "assetId" | "anchorage">;
 
 async function readRecorded(
-  access: ProposalAccess,
+  access: CustodyProposalAccess,
   recorded: RecordedTransfer,
-  externalId: string
+  externalId: string,
+  providerId?: string | null
 ): Promise<Transfer | null> {
   return refuseMismatchedAnswer(
     transfersOf(await proposalClient(access, neverCreates)).read(
-      { by: "external_id", id: externalId },
-      { wallet: proposalWallet(access), assetId: recorded.assetId }
+      access.provider === "anchorage" && providerId
+        ? { by: "provider_id", id: providerId }
+        : { by: "external_id", id: externalId },
+      {
+        wallet: proposalWallet(access),
+        assetId: recorded.assetId,
+        ...(recorded.anchorage ? { anchorage: recorded.anchorage } : {}),
+      }
     ),
     ["conflict"],
-    "Fireblocks transaction does not match the payment intent"
+    access.provider === "anchorage"
+      ? "Anchorage transaction does not match the payment intent"
+      : "Fireblocks transaction does not match the payment intent"
   );
 }
 
 /** Status reads for a recorded proposal, bound to the access the waist resolved for its intent. */
 export function proposalReader(
-  loadAccess: () => Promise<ProposalAccess>,
+  loadAccess: () => Promise<CustodyProposalAccess>,
   recorded: RecordedTransfer
 ): CustodyProposalReader {
   return {
-    async read(externalId) {
-      return readRecorded(await loadAccess(), recorded, externalId);
+    async read(externalId, providerId) {
+      return readRecorded(await loadAccess(), recorded, externalId, providerId);
     },
   };
 }
@@ -406,7 +509,7 @@ export function proposalReader(
  * mutation; an arbitrary provider transaction id is never accepted from the caller.
  */
 export function proposalRecovery(
-  loadAccess: () => Promise<ProposalAccess>,
+  loadAccess: () => Promise<CustodyProposalAccess>,
   binding: TransferProposalIntent,
   admit: () => Promise<void>
 ): CustodyProposalRecovery {
@@ -414,10 +517,10 @@ export function proposalRecovery(
     ...proposalReader(loadAccess, binding),
     admit,
     prepare: loadAccess,
-    async cancel(externalId, access) {
+    async cancel(externalId, access, providerId) {
       // The caller prepared this access before its durable claim; the provider's own detail is
       // still verified against the recorded intent before the only mutation this can make.
-      const transfer = await readRecorded(access, binding, externalId);
+      const transfer = await readRecorded(access, binding, externalId, providerId);
       if (transfer === null || transfer.phase !== "pending") return false;
       return transfersOf(await proposalClient(access, neverCreates)).cancel(transfer.providerId);
     },
@@ -426,18 +529,18 @@ export function proposalRecovery(
 
 /** Read-and-cancel recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalCanceller {
-  read(externalId: string): Promise<Transfer | null>;
+  read(externalId: string, providerId?: string | null): Promise<Transfer | null>;
   /**
    * Resolves account-bound access before the caller claims the attempt: a setup failure proves
    * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
    */
-  prepare(): Promise<ProposalAccess>;
+  prepare(): Promise<CustodyProposalAccess>;
   /**
    * Sends the cancellation with the access resolved via {@link prepare} once the attempt is
    * claimed. It never resolves access itself, so a claimed attempt's only uncertainty is the
    * provider POST: a setup failure can never surface after the claim.
    */
-  cancel(transactionId: string, access: ProposalAccess): Promise<boolean>;
+  cancel(transactionId: string, access: CustodyProposalAccess): Promise<boolean>;
 }
 
 /**
@@ -445,12 +548,12 @@ export interface CustodyProposalCanceller {
  * An acknowledgement is not a final status: the next read settles the row either way.
  */
 export function proposalCanceller(
-  loadAccess: () => Promise<ProposalAccess>,
+  loadAccess: () => Promise<CustodyProposalAccess>,
   recorded: RecordedTransfer
 ): CustodyProposalCanceller {
   return {
-    async read(externalId) {
-      return readRecorded(await loadAccess(), recorded, externalId);
+    async read(externalId, providerId) {
+      return readRecorded(await loadAccess(), recorded, externalId, providerId);
     },
     prepare: loadAccess,
     async cancel(transactionId, access) {

@@ -822,6 +822,7 @@ function isUnfinishedInstallationUniqueViolation(error: unknown): boolean {
     [
       "idx_custody_connections_privy_unfinished",
       "idx_custody_connections_fireblocks_unfinished",
+      "idx_custody_connections_anchorage_unfinished",
     ].includes(String(error.constraint ?? ""))
   );
 }

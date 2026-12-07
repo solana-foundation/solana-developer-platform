@@ -1,3 +1,4 @@
+import type { AnchorageWithdrawalIntent } from "@sdp/types/anchorage";
 import type {
   CustodyConnectionCheckStatus,
   CustodyProvider,
@@ -55,12 +56,14 @@ export interface CreateTransferRequest {
   /** A decimal amount of the asset. */
   amount: string;
   note: string;
+  anchorage?: AnchorageWithdrawalIntent;
 }
 
 /** What a transfer was created for: an answer about any other request is not a verdict. */
 export interface TransferExpectation {
   wallet: WalletRef;
   assetId: string;
+  anchorage?: AnchorageWithdrawalIntent;
 }
 
 /** A Custody Proposal as the provider names it, with no verdict and never a signature. */
