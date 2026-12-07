@@ -22711,6 +22711,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`initiatedByKeyId`** · `string | null` · required
 
+          - **`alreadyCollected`** · `boolean` · always `true`
+
         - **object**
 
           - **`recurringPaymentId`** · `string` · required
@@ -23183,7 +23185,8 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
       "metadata": {
         "source": "manual",
         "direct": true,
-        "initiatedByKeyId": "initiatedbykey_example"
+        "initiatedByKeyId": "initiatedbykey_example",
+        "alreadyCollected": true
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -23735,6 +23738,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`initiatedByKeyId`** · `string | null` · required
 
+          - **`alreadyCollected`** · `boolean` · always `true`
+
         - **object**
 
           - **`recurringPaymentId`** · `string` · required
@@ -23892,7 +23897,8 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_
         "metadata": {
           "source": "manual",
           "direct": true,
-          "initiatedByKeyId": "initiatedbykey_example"
+          "initiatedByKeyId": "initiatedbykey_example",
+          "alreadyCollected": true
         },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28868,7 +28874,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
     - **`collectionAttempt`** · `object | null` · required
 
-      The attempt this collect wrote. Null when nothing was attempted: the period was already collected, or the subscription ended.
+      The attempt this collect wrote. Null when nothing was attempted: the subscription ended, or the period was already collected. A collect with an `Idempotency-Key` that finds the period already collected records a `skipped` attempt, so a retry answers `already_collected` again.
 
       - **`id`** · `string` · required · example `psca_example`
 
@@ -28931,6 +28937,8 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
           - **`direct`** · `boolean` · required · always `true`
 
           - **`initiatedByKeyId`** · `string | null` · required
+
+          - **`alreadyCollected`** · `boolean` · always `true`
 
         - **object**
 
@@ -29126,7 +29134,8 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "metadata": {
         "source": "manual",
         "direct": true,
-        "initiatedByKeyId": "initiatedbykey_example"
+        "initiatedByKeyId": "initiatedbykey_example",
+        "alreadyCollected": true
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -29734,6 +29743,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
           - **`initiatedByKeyId`** · `string | null` · required
 
+          - **`alreadyCollected`** · `boolean` · always `true`
+
         - **object**
 
           - **`recurringPaymentId`** · `string` · required
@@ -29891,7 +29902,8 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exam
         "metadata": {
           "source": "manual",
           "direct": true,
-          "initiatedByKeyId": "initiatedbykey_example"
+          "initiatedByKeyId": "initiatedbykey_example",
+          "alreadyCollected": true
         },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-01T00:00:00.000Z"

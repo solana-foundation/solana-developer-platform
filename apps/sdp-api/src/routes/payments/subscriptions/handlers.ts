@@ -528,7 +528,10 @@ export async function findSubscriptionCollectReplay(
     markIdempotencyRecordMismatch(c);
     throw new AppError("IDEMPOTENCY_KEY_REUSED");
   }
-  const outcome = replayedCollectionOutcome(attempt.status);
+  const outcome =
+    attempt.status === "skipped" && attempt.metadata.alreadyCollected === true
+      ? "already_collected"
+      : replayedCollectionOutcome(attempt.status);
   if (outcome === null) return null;
   return {
     fingerprint: null,

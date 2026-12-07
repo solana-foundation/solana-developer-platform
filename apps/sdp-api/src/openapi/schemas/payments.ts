@@ -1452,7 +1452,7 @@ export const paymentSubscriptionCollectionResponseSchema = z
     subscription: paymentSubscriptionSchema,
     collectionAttempt: paymentSubscriptionCollectionAttemptSchema.nullable().openapi({
       description:
-        "The attempt this collect wrote. Null when nothing was attempted: the period was already collected, or the subscription ended.",
+        "The attempt this collect wrote. Null when nothing was attempted: the subscription ended, or the period was already collected. A collect with an `Idempotency-Key` that finds the period already collected records a `skipped` attempt, so a retry answers `already_collected` again.",
     }),
     outcome: z.enum(["collected", "already_collected", "skipped", "ended", "failed"]).openapi({
       description:
