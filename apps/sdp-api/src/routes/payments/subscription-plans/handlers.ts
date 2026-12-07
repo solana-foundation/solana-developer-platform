@@ -209,13 +209,14 @@ export const getSubscriptionPlan = async (c: AppContext) => {
   }
 
   const repo = getPaymentSubscriptionsRepository(c);
-  const plan = await repo.getPlanById({
-    planId: params.data.planId,
-    organizationId: auth.organizationId,
-    projectId,
-  });
+  const key = { planId: params.data.planId, organizationId: auth.organizationId, projectId };
+  // A plan a recurring payment uses is not the direct routes', as the list leaves it out.
+  const [plan, owned] = await Promise.all([
+    repo.getPlanById(key),
+    repo.isRecurringPaymentPlan(key),
+  ]);
 
-  if (!plan) {
+  if (!plan || owned) {
     throw new AppError("NOT_FOUND", "Subscription plan not found");
   }
 

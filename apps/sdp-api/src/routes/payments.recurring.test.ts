@@ -4082,6 +4082,20 @@ describe("Payments routes — recurring", () => {
     }
   );
 
+  it("answers 404 on the direct read routes for a recurring payment's subscription and plan", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    const read = (path: string) =>
+      app.request(path, { method: "GET", headers: RECURRING_HEADERS }, env);
+
+    const reads = await Promise.all([
+      read(`/v1/payments/subscriptions/${activated.subscriptionId}`),
+      read(`/v1/payments/subscriptions/${activated.subscriptionId}/collection-attempts`),
+      read(`/v1/payments/subscription-plans/${activated.planId}`),
+    ]);
+
+    expect(reads.map((res) => res.status)).toEqual([404, 404, 404]);
+  });
+
   it.each(RECURRING_PAYMENT_LIFECYCLE_TRANSITIONS.cancel.claimableStatuses)(
     "puts a %s schedule back when its cancel fails subscription validation",
     async (claimedFrom) => {
