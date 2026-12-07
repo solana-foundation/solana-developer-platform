@@ -8,8 +8,9 @@
  *  2. Signed failures (e.g. `submit_failed`) whose blockhash has expired —
  *     Photon is asked once, then the failure code is upgraded so an operator
  *     can void the wallet's blocked slot.
- *  3. A deleted organization's expired signed failures, voided once the chain
- *     and Photon have no record of them, since no operator can reach them.
+ *  3. A deleted organization's expired signed failures, voided once their
+ *     blockhash has expired and neither the chain nor Photon has a record of
+ *     them, since no operator can reach them.
  *  4. Signed failures Photon has since indexed, completed from that positive
  *     evidence. Never the reverse: absence from an indexer is not proof.
  *  5. In-flight rows, advanced by `executeOperation`, with `indexing` past the
@@ -27,6 +28,7 @@ import {
   type RingsSignatureOutcome,
   readRingsBlockHeight,
   readRingsSignatureStatus,
+  readRingsTransactionLive,
 } from "@/services/helius-rings/rpc-adapter";
 import {
   createHeliusRingsService,
@@ -100,6 +102,8 @@ export interface PollRingsIndexingDependencies {
   readBlockHeight?: () => Promise<string | null>;
   /** Test seam for the lookup that spares a transaction the chain confirms. */
   readSignatureStatus?: SignatureStatusReader;
+  /** Test seam for whether signed bytes' own blockhash is still valid. */
+  readTransactionLive?: (input: { signedTransaction: string }) => Promise<boolean | null>;
 }
 
 export async function pollRingsIndexing(
@@ -136,6 +140,7 @@ export async function pollRingsIndexing(
     await escalateExpiredSignedFailures(repository, serviceFor, logger, blockHeight);
     await voidDeletedOrganizationFailures(repository, serviceFor, logger, blockHeight, {
       readSignatureStatus,
+      readTransactionLive: dependencies.readTransactionLive ?? readRingsTransactionLive,
     });
   }
 
@@ -237,16 +242,18 @@ const DELETED_ORGANIZATION_VOID_ACTOR: HeliusRingsActor = {
  * Deletion revokes every route into the organization, so the void an operator
  * would make never comes, and the operation would keep the organization's
  * Rings Connection, and every other secret it holds, from being retired. The
- * blockhash has expired, so the transaction can no longer land; the chain is
- * asked whether it already did, and `voidOperation` asks Photon again and
- * completes the operation instead if Photon holds it.
+ * The recorded height has passed and the cluster no longer accepts the
+ * blockhash the signed bytes carry, so the transaction can no longer land; the
+ * chain is asked whether it already did, and `voidOperation` asks Photon again
+ * and completes the operation instead if Photon holds it. Anything the chain
+ * cannot answer about is left for the next tick.
  */
 async function voidDeletedOrganizationFailures(
   repository: OperationRepository,
   serviceFor: (operation: HeliusRingsOperationRow) => HeliusRingsService,
   logger: Logger,
   blockHeight: string,
-  chain: ChainCheck
+  chain: ChainCheck & Required<Pick<PollRingsIndexingDependencies, "readTransactionLive">>
 ): Promise<void> {
   const failures = await repository.listDeletedOrganizationExpiredFailures({
     blockHeight,
@@ -254,8 +261,12 @@ async function voidDeletedOrganizationFailures(
   });
   for (const operation of failures) {
     const signature = operation.outer_tx_signature;
-    if (signature === null) continue;
+    const signedTransaction = operation.signed_transaction;
+    if (signature === null || signedTransaction === null) continue;
     try {
+      // The recorded height is only a floor for a shield; the blockhash in the
+      // bytes must have expired too, or the transaction may still land.
+      if ((await chain.readTransactionLive({ signedTransaction })) !== false) continue;
       if (await chainForbidsFailure(operation, chain.readSignatureStatus)) continue;
       await serviceFor(operation).voidOperation(
         operation.id,

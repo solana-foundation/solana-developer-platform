@@ -9,6 +9,9 @@ import {
 } from "@sdp/rpc/solana";
 import { getBase64Codec } from "@solana/codecs";
 import {
+  type Blockhash,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
   isSolanaError,
   type Signature,
   SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
@@ -182,6 +185,51 @@ export async function readRingsSignatureStatus(input: {
 
     if (!status) return "absent";
     return status.err === null ? "landed" : "failed";
+  } catch {
+    return null;
+  }
+}
+
+/** The System program's AdvanceNonceAccount instruction, as its u32 LE tag. */
+const ADVANCE_NONCE_INSTRUCTION = 4;
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+
+/**
+ * Whether signed bytes can still land, judged by the blockhash they carry.
+ *
+ * The recorded `last_valid_block_height` is exact only for a spend: a shield's
+ * builder takes its blockhash after the floor is recorded, so passing the floor
+ * does not expire it. The blockhash in the bytes is what the cluster checks.
+ * `null` is "could not tell": an RPC that failed, bytes that do not decode, or a
+ * durable-nonce transaction, which never expires by blockhash.
+ */
+export async function readRingsTransactionLive(input: {
+  signedTransaction: string;
+  rpc?: SolanaRpc;
+}): Promise<boolean | null> {
+  let blockhash: string;
+  try {
+    const transaction = getTransactionDecoder().decode(
+      getBase64Codec().encode(input.signedTransaction)
+    );
+    const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+    if (!("instructions" in message)) return null;
+    const [first] = message.instructions;
+    const nonce =
+      first !== undefined &&
+      message.staticAccounts[first.programAddressIndex] === SYSTEM_PROGRAM &&
+      first.data?.[0] === ADVANCE_NONCE_INSTRUCTION;
+    if (nonce || !("lifetimeToken" in message) || typeof message.lifetimeToken !== "string") {
+      return null;
+    }
+    blockhash = message.lifetimeToken;
+  } catch {
+    return null;
+  }
+  try {
+    const rpc = input.rpc ?? createClusterRpc();
+    return (await rpc.isBlockhashValid(blockhash as Blockhash, { commitment: "processed" }).send())
+      .value;
   } catch {
     return null;
   }

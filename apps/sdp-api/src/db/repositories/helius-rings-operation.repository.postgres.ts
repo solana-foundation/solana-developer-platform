@@ -493,7 +493,10 @@ export function createPostgresHeliusRingsOperationRepository(
               AND op.outer_tx_signature IS NOT NULL
               AND op.last_valid_block_height IS NOT NULL
               AND op.last_valid_block_height < ?
-            ORDER BY op.last_valid_block_height ASC
+            -- Random, so rows the pass keeps skipping (a transaction the
+            -- chain confirms, an endpoint that fails) cannot hold the batch
+            -- and starve later organizations.
+            ORDER BY random()
             LIMIT ?`
         )
         .bind(input.blockHeight, input.limit ?? DEFAULT_RINGS_IN_FLIGHT_SWEEP_LIMIT)

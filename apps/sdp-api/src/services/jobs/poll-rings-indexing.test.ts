@@ -83,6 +83,9 @@ const NO_HEIGHT = async () => null;
  */
 const CHAIN_HAS_NOTHING = async () => "absent" as const;
 
+/** The cluster no longer accepts the blockhash the signed bytes carry. */
+const BLOCKHASH_EXPIRED = async () => false;
+
 let walletId: string;
 let jobEnv: typeof env;
 
@@ -549,6 +552,7 @@ describe("pollRingsIndexing", () => {
         await pollInDevnet({
           createService: () => serviceWith(stalled()),
           readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
           readSignatureStatus: CHAIN_HAS_NOTHING,
         });
 
@@ -560,11 +564,29 @@ describe("pollRingsIndexing", () => {
         expect(events.map((event) => event.payload.actor.type)).toEqual(["system"]);
       });
 
+      // A shield records only a floor for its expiry; the blockhash it signed
+      // with can outlive it, and while it does the transaction may still land.
+      it("leaves the failure alone while its own blockhash may still be valid", async () => {
+        const id = await strand("shield", "job-deleted-live");
+        await deleteOrganization();
+
+        for (const live of [true, null] as const) {
+          await pollInDevnet({
+            createService: () => serviceWith(stalled()),
+            readBlockHeight: async () => "5000",
+            readSignatureStatus: CHAIN_HAS_NOTHING,
+            readTransactionLive: async () => live,
+          });
+          expect((await readRow(id))?.state).toBe("failed");
+        }
+      });
+
       it("leaves the failure alone while the chain confirms or cannot be asked", async () => {
         const id = await strand("withdraw", "job-deleted-landed");
         await pollInDevnet({
           createService: () => serviceWith(stalled()),
           readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
           readSignatureStatus: CHAIN_HAS_NOTHING,
         });
         await deleteOrganization();
@@ -573,6 +595,7 @@ describe("pollRingsIndexing", () => {
           await pollInDevnet({
             createService: () => serviceWith(stalled()),
             readBlockHeight: async () => "5000",
+            readTransactionLive: BLOCKHASH_EXPIRED,
             readSignatureStatus: async () => outcome,
           });
           expect((await readRow(id))?.state).toBe("failed");
@@ -584,6 +607,7 @@ describe("pollRingsIndexing", () => {
         await pollInDevnet({
           createService: () => serviceWith(stalled()),
           readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
           readSignatureStatus: CHAIN_HAS_NOTHING,
         });
         await deleteOrganization();
@@ -596,6 +620,7 @@ describe("pollRingsIndexing", () => {
         await pollInDevnet({
           createService: () => serviceWith(gateway),
           readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
           readSignatureStatus: CHAIN_HAS_NOTHING,
         });
 
