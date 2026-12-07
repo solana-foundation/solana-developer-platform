@@ -12,6 +12,7 @@ import {
   collectDirectSubscription,
   type DirectCollectionOutcome,
   directCollectionTransaction,
+  recoverHeldDirectCollection,
   settleOrphanedDirectCollectionSend,
   touchOrphanedDirectCollectionSend,
 } from "@/services/payments/subscriptions/collection";
@@ -154,6 +155,18 @@ async function collectRow(
       : null;
   const pullerAddress = plan ? (plan.puller_address ?? plan.owner_address) : null;
   if (!plan || !pullerWallet || pullerWallet.publicKey !== pullerAddress) {
+    // A pull sent before the collector became unusable is still resolved: that signs nothing.
+    const recovered = plan
+      ? await recoverHeldDirectCollection({
+          repo,
+          inTransaction: directCollectionTransaction(getDb(env)),
+          rpc: createClusterRpc(),
+          subscription: row,
+          plan,
+          idempotencyKey: null,
+        })
+      : null;
+    if (recovered !== null) return recovered.outcome;
     logEvent("warn", {
       event: "sdp_api_direct_subscription_collector_unresolved",
       organization_id: row.organization_id,

@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   plans: new Map<string, Record<string, unknown>>(),
   wallets: new Map<string, Record<string, unknown>>(),
   calls: [] as { subscriptionId: string; principal: unknown; walletId: string }[],
+  /** Subscriptions whose held attempt recovery resolves without a collector. */
+  heldRecoveries: new Set<string>(),
 }));
 
 vi.mock("@sdp/rpc/scope", async (importOriginal) => ({
@@ -50,6 +52,8 @@ vi.mock("@/services/payments/subscriptions/collection", () => ({
     state.touchedOrphans.push(attempt.id);
     return attempt;
   },
+  recoverHeldDirectCollection: async ({ subscription }: { subscription: { id: string } }) =>
+    state.heldRecoveries.has(subscription.id) ? { outcome: "collected" } : null,
   directCollectionTransaction: () => async () => {
     throw new Error("the collection is mocked: nothing settles");
   },
@@ -108,6 +112,7 @@ describe("collectDueDirectSubscriptions", () => {
       ["cwlt_moved", { id: "cwlt_moved", publicKey: "SomeoneElse" }],
     ]);
     state.calls = [];
+    state.heldRecoveries = new Set();
   });
 
   it("collects each due subscription as its own mandate, with its plan's collector", async () => {
@@ -155,6 +160,14 @@ describe("collectDueDirectSubscriptions", () => {
     // Stale once past the custody signing bound and any blockhash: fifteen minutes.
     expect(state.recoverableQuery).toMatchObject({ staleBefore: "2026-12-07T11:45:00.000Z" });
     expect(result.collected).toBe(2);
+  });
+
+  it("still resolves a held pull when its collector no longer resolves, signing nothing new", async () => {
+    state.recoverable = [row("psub_held", "psp_moved")];
+    state.heldRecoveries = new Set(["psub_held"]);
+    const result = await collectDueDirectSubscriptions(env, new Date());
+    expect(state.calls).toEqual([]);
+    expect(result).toMatchObject({ collected: 1, unresolved: 0 });
   });
 
   it("skips a subscription whose collector no longer resolves to the plan's address", async () => {

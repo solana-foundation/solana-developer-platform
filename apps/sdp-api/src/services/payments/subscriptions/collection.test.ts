@@ -198,6 +198,8 @@ interface Store {
   attempts: PaymentSubscriptionCollectionAttemptRow[];
   /** Whether the plan is still `active` when the send is saved. */
   planActive?: boolean;
+  /** The Idempotency-Key each attempt carries, by attempt id. */
+  keys?: Record<string, string>;
   /** Whether the plan's destination is live; a function answers per read. */
   destinationLive?: boolean | (() => boolean);
 }
@@ -255,6 +257,14 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       if (input.error !== undefined) row.error = input.error;
       row.updated_at = input.updatedAt;
       return { ...row };
+    },
+    async adoptCollectionAttemptIdempotencyKey({ attemptId, idempotencyKey }) {
+      const current = state();
+      const keys = current.keys ?? {};
+      const owner = keys[attemptId];
+      if (owner !== undefined && owner !== idempotencyKey) return false;
+      current.keys = { ...keys, [attemptId]: idempotencyKey };
+      return true;
     },
     async isDirectPlanDestinationLive() {
       const live = state().destinationLive ?? true;
@@ -319,7 +329,11 @@ const inTransaction: DirectCollectionTransaction = async (work) => {
 };
 
 /** Collects `sub` as this run read it; the store holds what the database does. */
-function collect(sub = subscription(), admitStart = async () => {}) {
+function collect(
+  sub = subscription(),
+  admitStart = async () => {},
+  idempotencyKey: string | null = null
+) {
   return collectDirectSubscription({
     env,
     repo,
@@ -329,7 +343,7 @@ function collect(sub = subscription(), admitStart = async () => {}) {
     pullerWallet,
     trigger: "automated",
     initiatedByKeyId: null,
-    idempotencyKey: null,
+    idempotencyKey,
     admitStart,
   });
 }
@@ -643,6 +657,29 @@ describe("collectDirectSubscription", () => {
       await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
       expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
       expect(store.subscription.failed_collection_attempts).toBe(0);
+      // Stamped, so the recovery queue rotates past it.
+      expect(store.attempts[0]?.updated_at).not.toBe(stale);
+    });
+
+    it("has a keyed collect adopt the held attempt's key before it recovers it", async () => {
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      expect((await collect(store.subscription, async () => {}, "collect-key")).outcome).toBe(
+        "collected"
+      );
+      expect(store.keys).toEqual({ psca_held: "collect-key" });
+    });
+
+    it("refuses a keyed collect for an attempt another key answers for", async () => {
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      store.keys = { psca_held: "first-key" };
+      await expect(collect(store.subscription, async () => {}, "second-key")).rejects.toMatchObject(
+        { code: "CONFLICT" }
+      );
+      expect(store.attempts[0]).toMatchObject({ status: "processing" });
     });
 
     it("moves the due time on past a confirmed attempt it never left", async () => {

@@ -75,6 +75,7 @@ export type DirectCollectionRepository = Pick<
   | "updateCollectionAttempt"
   | "recordDirectCollectionSend"
   | "isDirectPlanDestinationLive"
+  | "adoptCollectionAttemptIdempotencyKey"
   | "updateSubscription"
 >;
 
@@ -159,17 +160,16 @@ export async function collectDirectSubscription(input: {
     throw conflict("The collecting wallet is not the plan's collector");
   }
   const rpc = createClusterRpc();
-  const held =
-    subscription.next_collection_due_at === null
-      ? null
-      : await repo.getCollectionAttemptByDue({
-          ...tenantOf(subscription),
-          subscriptionId: subscription.id,
-          dueAt: subscription.next_collection_due_at,
-          statuses: COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
-        });
-  if (held !== null) {
-    return recoverHeldAttempt({ repo, inTransaction, rpc, subscription, plan, attempt: held });
+  const recovered = await recoverHeldDirectCollection({
+    repo,
+    inTransaction,
+    rpc,
+    subscription,
+    plan,
+    idempotencyKey: input.idempotencyKey,
+  });
+  if (recovered !== null) {
+    return recovered;
   }
 
   const { planPda } = await derivePlanAddresses(plan);
@@ -384,6 +384,46 @@ export async function collectDirectSubscription(input: {
  * sent is a failed period, and a sent one is read from the chain: landed moves the due time on,
  * failed or expired is a failed period, and a pull that may still land stays open.
  */
+/**
+ * Resolves, from the chain, the attempt that still holds the subscription's due period, or answers
+ * null when none does. It signs nothing, so it needs no usable collector: the collect job runs it
+ * for a subscription whose collector it can no longer resolve, so a pull sent before that is still
+ * recorded. A keyed request adopts the attempt's key first, so its retry is answered from the
+ * attempt; an attempt another key answers for is refused as in flight.
+ *
+ * @throws AppError `CONFLICT` while the attempt is in flight, unconfirmed, or another key's.
+ */
+export async function recoverHeldDirectCollection(input: {
+  repo: DirectCollectionRepository;
+  inTransaction: DirectCollectionTransaction;
+  rpc: ReturnType<typeof createClusterRpc>;
+  subscription: PaymentSubscriptionRow;
+  plan: PaymentSubscriptionPlanRow;
+  idempotencyKey: string | null;
+}): Promise<DirectCollectionResult | null> {
+  const { repo, subscription } = input;
+  if (subscription.next_collection_due_at === null) return null;
+  const held = await repo.getCollectionAttemptByDue({
+    ...tenantOf(subscription),
+    subscriptionId: subscription.id,
+    dueAt: subscription.next_collection_due_at,
+    statuses: COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  });
+  if (held === null) return null;
+  if (input.idempotencyKey !== null) {
+    const adopted = await repo.adoptCollectionAttemptIdempotencyKey({
+      attemptId: held.id,
+      organizationId: held.organization_id,
+      projectId: held.project_id,
+      idempotencyKey: input.idempotencyKey,
+    });
+    if (!adopted) {
+      throw conflict("A collection for this period is already in flight");
+    }
+  }
+  return recoverHeldAttempt({ ...input, attempt: held });
+}
+
 async function recoverHeldAttempt(input: {
   repo: DirectCollectionRepository;
   inTransaction: DirectCollectionTransaction;
@@ -451,15 +491,21 @@ async function recoverHeldAttempt(input: {
   }
   assertIsSignature(attempt.signature);
   const signature = attempt.signature;
+  // A read with no verdict, or one that failed, stamps the attempt: the recovery queue takes the
+  // oldest first, so an attempt left as it was would hold its head.
   const outcome = await readSavedSend(input.rpc, {
     signature,
     lastValidBlockHeight:
       attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
+  }).catch(async (error: unknown) => {
+    await touchOrphanedDirectCollectionSend(repo, attempt);
+    throw error;
   });
   switch (outcome) {
     case "succeeded":
       return confirm(signature);
     case "pending":
+      await touchOrphanedDirectCollectionSend(repo, attempt);
       throw conflict("The collection was sent and is not confirmed yet; it is resolved from chain");
     case "failed":
       return fail(conflict("The collection failed on chain"));
