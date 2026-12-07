@@ -1,5 +1,8 @@
 import { BYOK_CUSTODY_PROVIDERS, PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
-import { HELIUS_RINGS_SETTLED_OPERATION_STATUSES } from "@sdp/types/helius-rings";
+import {
+  HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
+  HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
+} from "@sdp/types/helius-rings";
 import { TERMINAL_OPERATION_STATUSES } from "@sdp/types/operations";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
@@ -32,6 +35,7 @@ import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repo
 const CONTAINER_PROVIDERS = `(${sqlLiteralList(BYOK_CUSTODY_PROVIDERS)})`;
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
+const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
 
 // How long an unsigned Rings operation may go untouched before it is treated as
@@ -91,7 +95,7 @@ const AWAITS_CUSTODY_WORK = `(
     WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
       AND (op.outer_tx_signature IS NOT NULL OR op.signed_transaction IS NOT NULL
         OR op.submission_started_at IS NOT NULL
-        OR (op.state NOT IN ('failed', 'approval_required')
+        OR (op.state IN ${RINGS_IN_PROGRESS}
           AND op.updated_at::timestamptz > clock_timestamp() - ${RINGS_PREPARATION_WINDOW})))
 )`;
 

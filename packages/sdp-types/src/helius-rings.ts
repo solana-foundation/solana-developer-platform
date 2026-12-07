@@ -45,6 +45,18 @@ export const HELIUS_RINGS_SETTLED_OPERATION_STATUSES = [
   "voided",
 ] as const satisfies readonly HeliusRingsOperationStatus[];
 
+/**
+ * Statuses a request or the indexing poll still advances: live, and neither
+ * settled nor failed. An operation in any other unsettled status moves only by
+ * an operator's hand.
+ */
+export const HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES =
+  HELIUS_RINGS_LIVE_OPERATION_STATUSES.filter(
+    (status) =>
+      status !== "failed" &&
+      !(HELIUS_RINGS_SETTLED_OPERATION_STATUSES as readonly string[]).includes(status)
+  );
+
 export function isLiveHeliusRingsOperationStatus(
   status: string
 ): status is HeliusRingsLiveOperationStatus {
