@@ -30,8 +30,8 @@ import { koraEndpoint } from "./kora";
 const {
   app,
   createKVStoreSet,
+  createManagedWallet: createApiManagedWallet,
   createMosaicService,
-  createSigningService,
   CustodyConfigStore,
   ensureTestClerkIssuer,
   getDb,
@@ -421,7 +421,9 @@ function createManagedWallet(
   return runInClusterScope(
     { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
     () =>
-      createSigningService(env).createWallet(TEST_ORG.id, TEST_PROJECT.id, {
+      createApiManagedWallet(env, {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
         provider,
         label,
         purpose: "transfer",

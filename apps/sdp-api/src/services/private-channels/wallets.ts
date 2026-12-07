@@ -8,7 +8,7 @@
  *   4. `challenge-wallet` → sign the challenge with THAT wallet → `verify-wallet`
  *   5. persist the verification (idempotent per (user, instance, pubkey))
  *
- * Signing is exact-wallet-specific via `createOrgSignerForCustodyWallet` (not
+ * Signing is exact-wallet-specific via `CustodyRuntimeTargets#signer` (not
  * `SigningService.sign`, which signs with the scope-default wallet). The
  * resolved signer is a message-partial-signer at runtime; we sign the challenge
  * as raw bytes — matching SPC's `signature.verify(pubkey, message.as_bytes())` —

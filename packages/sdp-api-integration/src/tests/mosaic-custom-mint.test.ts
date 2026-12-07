@@ -16,7 +16,7 @@ import {
 } from "#/helpers/integration";
 import { env, testChainCluster } from "#env-impl";
 
-const { createOrgSignerForCustodyWallet } = apiTestSupport;
+const { CustodyRuntimeTargets } = apiTestSupport;
 
 describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Mosaic custom mint", () => {
   let apiKeyHash: string;
@@ -42,11 +42,12 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Mosaic custom min
         environment: SDP_ENVIRONMENT_BY_CLUSTER[testChainCluster],
       },
       () =>
-        createOrgSignerForCustodyWallet<"issuance">(
-          env as ApiTestEnv,
-          TEST_ORG.id,
-          TEST_PROJECT.id,
-          custodyWallet.id,
+        new CustodyRuntimeTargets(env.db, env).signer<"issuance">(
+          {
+            organizationId: TEST_ORG.id,
+            projectId: TEST_PROJECT.id,
+            custodyWalletId: custodyWallet.id,
+          },
           "issuance.authority"
         )
     );

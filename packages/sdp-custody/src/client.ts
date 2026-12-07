@@ -1,6 +1,14 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
-import { type Address, getAbortablePromise } from "@solana/kit";
+import {
+  type Address,
+  getAbortablePromise,
+  getPublicKeyFromAddress,
+  isSignatureBytes,
+  type ReadonlyUint8Array,
+  type SignatureBytes,
+  verifySignature,
+} from "@solana/kit";
 import {
   type CustodyTransferPhase,
   type Proposal,
@@ -11,6 +19,7 @@ import {
 import type {
   CreateProposalRequest,
   CreateTransferRequest,
+  CreateWalletRequest,
   CustodyProviderDefinition,
   ProposalRef,
   ProposalStatus,
@@ -20,14 +29,39 @@ import type {
   TransferExpectation,
   WalletRef,
 } from "#/provider";
-import { isSignatureOver } from "#/solana";
+import { fireblocksProvider } from "#/providers/fireblocks/definition";
+import { localProvider } from "#/providers/local/definition";
+import { privyProvider } from "#/providers/privy/definition";
 
-/** How long one provider call may take, the answer's body included. */
-const PROVIDER_CALL_TIMEOUT_MS = 10_000;
+/**
+ * Every custody provider SDP's own client serves, under its own id. A provider not listed here
+ * still signs through its keychain adapter.
+ */
+const CUSTODY_PROVIDER_DEFINITIONS = {
+  fireblocks: fireblocksProvider,
+  local: localProvider,
+  privy: privyProvider,
+} as const satisfies { [Id in CustodyProvider]?: CustodyProviderDefinition & { id: Id } };
+
+/** A provider SDP's own client serves. */
+export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+
+/** A provider reached through its keychain adapter, not SDP's own client. */
+export type KeychainCustodyProvider = Exclude<CustodyProvider, DefinedCustodyProvider>;
+
+export function hasCustodyDefinition(
+  provider: CustodyProvider
+): provider is DefinedCustodyProvider {
+  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+}
+
+/** How long one provider request may take, the answer's body included. */
+const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
 
 export const CUSTODY_OPERATIONS = [
-  "get_wallet",
-  "sign",
+  "wallet.get",
+  "wallet.create",
+  "wallet.sign",
   "proposal.create",
   "proposal.read",
   "proposal.cancel",
@@ -37,10 +71,14 @@ export const CUSTODY_OPERATIONS = [
 ] as const;
 export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
-/** Whether an operation starts something at the provider, and so asks for admission first. */
-const STARTS_AT_PROVIDER = {
-  get_wallet: false,
-  sign: true,
+/**
+ * Whether an operation asks for admission first. A wallet create starts something but asks for
+ * none: SDP's create checks run before the call is made.
+ */
+const ASKS_ADMISSION = {
+  "wallet.get": false,
+  "wallet.create": false,
+  "wallet.sign": true,
   "proposal.create": true,
   "proposal.read": false,
   "proposal.cancel": false,
@@ -64,7 +102,7 @@ export type ProviderCallRecord = {
 export interface CustodyClientHooks {
   /**
    * Runs before every call that starts something at the provider (`sign`, `proposal.create`,
-   * `transfer.create`) and throws to refuse it. Reads and cancellations never ask.
+   * `transfer.create`) and throws to refuse it. Reads, cancellations and wallet creates never ask.
    */
   admit(): Promise<void>;
   /** Synchronous and must not throw: it runs after the provider has answered. */
@@ -75,6 +113,13 @@ type ClientSign = (request: SignRequest, signal?: AbortSignal) => Promise<SignRe
 
 export interface CustodyClient {
   getWallet(walletId: string, signal?: AbortSignal): Promise<{ address: Address }>;
+  /** The wallet id comes back as SDP stores it, under the provider's prefix. */
+  createWallet:
+    | ((
+        request: CreateWalletRequest,
+        signal?: AbortSignal
+      ) => Promise<{ walletId: string; address: Address }>)
+    | undefined;
   sign: ClientSign | undefined;
   proposal:
     | {
@@ -107,6 +152,24 @@ function verdictOf(result: SignResult | Proposal | Transfer): Verdict {
   return { phase: result.phase, providerStatus: result.providerStatus };
 }
 
+/**
+ * Whether `signature` is `address`'s Ed25519 signature over exactly `messageBytes`.
+ *
+ * Callers pass the bytes they compiled and the address on the wallet row, never bytes or an
+ * address a provider returned. Both inputs are copied first: on the installed Kit a view shorter
+ * than its backing buffer can be verified against the whole buffer.
+ */
+export async function isSignatureOver(
+  address: Address,
+  signature: SignatureBytes,
+  messageBytes: ReadonlyUint8Array
+): Promise<boolean> {
+  const signatureCopy = new Uint8Array(signature);
+  if (!isSignatureBytes(signatureCopy)) return false;
+  const publicKey = await getPublicKeyFromAddress(address);
+  return verifySignature(publicKey, signatureCopy, new Uint8Array(messageBytes));
+}
+
 /** Passes a result through unless it carries a signature that is not the wallet's over the transaction. */
 async function withVerifiedSignature<T extends SignResult | Proposal | null>(
   result: T,
@@ -123,26 +186,16 @@ async function withVerifiedSignature<T extends SignResult | Proposal | null>(
 
 /**
  * Binds a provider's handlers to a sender. Every provider call goes through the one wrapper here:
- * admission for calls that start something, the per-call deadline, one {@link ProviderCallRecord},
- * and classification of a call that got no answer. A signature is returned only after it verifies
- * against the wallet address and transaction the caller named. A definition with a `sign` handler
- * gets a client whose `sign` is always bound.
+ * admission for calls that start something, a deadline on each request, one
+ * {@link ProviderCallRecord}, and classification of a request that got no answer. A signature is
+ * returned only after it verifies against the wallet address and transaction the caller named.
  */
 export function createCustodyClient(
-  provider: CustodyProviderDefinition & Pick<Required<CustodyProviderDefinition>, "sign">,
-  sender: Sender,
-  hooks: CustodyClientHooks
-): CustodyClient & { sign: ClientSign };
-export function createCustodyClient(
-  provider: CustodyProviderDefinition,
-  sender: Sender,
-  hooks: CustodyClientHooks
-): CustodyClient;
-export function createCustodyClient(
-  provider: CustodyProviderDefinition,
+  provider: DefinedCustodyProvider,
   sender: Sender,
   hooks: CustodyClientHooks
 ): CustodyClient {
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
   async function call<T>(
     operation: CustodyOperation,
     callerSignal: AbortSignal | undefined,
@@ -151,35 +204,37 @@ export function createCustodyClient(
   ): Promise<T> {
     callerSignal?.throwIfAborted();
     // Admission comes first and is not a provider call: a refusal is neither timed nor recorded.
-    if (STARTS_AT_PROVIDER[operation]) await hooks.admit();
+    if (ASKS_ADMISSION[operation]) await hooks.admit();
     const startedAt = Date.now();
-    // The deadline aborts with the error the caller is to see, so a sender that honours its
-    // signal and one that ignores it end the call the same way.
-    const deadline = new AbortController();
-    const timer = setTimeout(
-      () => deadline.abort(new ProviderCallError("no_answer", null)),
-      PROVIDER_CALL_TIMEOUT_MS
-    );
-    const signal = callerSignal
-      ? AbortSignal.any([callerSignal, deadline.signal])
-      : deadline.signal;
+    const ended = new AbortController();
+    const callSignal = callerSignal ? AbortSignal.any([callerSignal, ended.signal]) : ended.signal;
     const send: Send = async (request) => {
       // A handler that sends more than once stops sending when the call has ended.
-      signal.throwIfAborted();
+      callSignal.throwIfAborted();
+      // Each request has its own deadline, which aborts with the error the caller is to see, so a
+      // sender that honours its signal and one that ignores it end the request the same way.
+      const deadline = new AbortController();
+      const timer = setTimeout(
+        () => deadline.abort(new ProviderCallError("no_answer", null)),
+        PROVIDER_REQUEST_TIMEOUT_MS
+      );
+      const signal = AbortSignal.any([callSignal, deadline.signal]);
       try {
-        return await sender(request, signal);
+        // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
+        return await getAbortablePromise(sender(request, signal), signal);
       } catch (cause) {
         if (cause instanceof ProviderCallError) throw cause;
         throw new ProviderCallError("no_answer", null, { cause });
+      } finally {
+        clearTimeout(timer);
       }
     };
     let result: T;
     try {
-      // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
-      result = await getAbortablePromise(work(send), signal);
+      result = await getAbortablePromise(work(send), callerSignal);
     } catch (cause) {
       hooks.onCall({
-        provider: provider.id,
+        provider: definition.id,
         operation,
         durationMs: Date.now() - startedAt,
         outcome: "failed",
@@ -187,10 +242,10 @@ export function createCustodyClient(
       });
       throw cause;
     } finally {
-      clearTimeout(timer);
+      ended.abort();
     }
     hooks.onCall({
-      provider: provider.id,
+      provider: definition.id,
       operation,
       durationMs: Date.now() - startedAt,
       outcome: "succeeded",
@@ -201,8 +256,8 @@ export function createCustodyClient(
 
   // SDP stores some providers' wallet ids under a prefix; handlers see the provider's own id.
   const providerWalletId = (walletId: string): string =>
-    provider.walletIdPrefix !== null && walletId.startsWith(provider.walletIdPrefix)
-      ? walletId.slice(provider.walletIdPrefix.length)
+    definition.walletIdPrefix !== null && walletId.startsWith(definition.walletIdPrefix)
+      ? walletId.slice(definition.walletIdPrefix.length)
       : walletId;
   const forProviderWallet = (wallet: WalletRef): WalletRef => ({
     ...wallet,
@@ -213,19 +268,34 @@ export function createCustodyClient(
     wallet: forProviderWallet(request.wallet),
   });
 
-  const { sign, proposal, transfer } = provider;
+  const storedWalletId = (walletId: string): string =>
+    definition.walletIdPrefix === null ? walletId : `${definition.walletIdPrefix}${walletId}`;
+
+  const { createWallet, sign, proposal, transfer } = definition;
   return {
     getWallet: (walletId, signal) =>
       call(
-        "get_wallet",
+        "wallet.get",
         signal,
-        (send) => provider.getWallet(send, providerWalletId(walletId)),
+        (send) => definition.getWallet(send, providerWalletId(walletId)),
         () => null
       ),
+    createWallet: createWallet
+      ? (request, signal) =>
+          call(
+            "wallet.create",
+            signal,
+            async (send) => {
+              const created = await createWallet(send, request);
+              return { walletId: storedWalletId(created.walletId), address: created.address };
+            },
+            () => null
+          )
+      : undefined,
     sign: sign
       ? (request, signal) =>
           call(
-            "sign",
+            "wallet.sign",
             signal,
             async (send) => withVerifiedSignature(await sign(send, forProvider(request)), request),
             verdictOf

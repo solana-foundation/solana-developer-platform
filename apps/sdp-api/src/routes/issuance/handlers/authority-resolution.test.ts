@@ -1,10 +1,11 @@
 import type { Token } from "@sdp/types/tokens";
+import { address, createNoopSigner } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { ApiKeyContext } from "@/lib/auth";
-import * as solanaSigner from "@/services/solana/signer";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env as testEnv } from "@/test/helpers/env";
 import { createTokenTransaction } from "@/test/helpers/factories";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -496,14 +497,12 @@ describe("authority-resolution", () => {
       walletId: "wal_inactive",
       status: "inactive",
     });
-    const exactSigner = vi
-      .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-      .mockRejectedValueOnce(
-        Object.assign(new Error("Custody wallet is unavailable"), {
-          code: "CONFLICT",
-          statusCode: 409,
-        })
-      );
+    const exactSigner = spyOnCustodySigner().mockRejectedValueOnce(
+      Object.assign(new Error("Custody wallet is unavailable"), {
+        code: "CONFLICT",
+        statusCode: 409,
+      })
+    );
 
     await expect(
       resolveAuthoritySigner({
@@ -514,10 +513,7 @@ describe("authority-resolution", () => {
       })
     ).rejects.toMatchObject({ code: "CONFLICT", statusCode: 409 });
     expect(exactSigner).toHaveBeenCalledWith(
-      testEnv,
-      "org_test",
-      "proj_test",
-      "cwlt_inactive",
+      { organizationId: "org_test", projectId: "proj_test", custodyWalletId: "cwlt_inactive" },
       "issuance.authority"
     );
   });
@@ -529,7 +525,7 @@ describe("authority-resolution", () => {
       walletId: "wal_draft",
       status: "inactive",
     });
-    const exactSigner = vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet");
+    const exactSigner = spyOnCustodySigner();
 
     await expect(
       resolveIssuanceWallet({
@@ -615,9 +611,9 @@ describe("authority-resolution", () => {
       walletId: "wal_other",
       publicKey: OTHER_AUTHORITY,
     });
-    const exactSigner = vi
-      .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-      .mockResolvedValueOnce({ address: OTHER_AUTHORITY } as never);
+    const exactSigner = spyOnCustodySigner().mockResolvedValueOnce(
+      createNoopSigner(address(OTHER_AUTHORITY))
+    );
 
     await expect(
       createResolvedAuthoritySigner({
@@ -634,9 +630,7 @@ describe("authority-resolution", () => {
   it("reports a signer that diverges from its wallet record as a conflict", async () => {
     await resetScope();
     await seedConfigWallet({ id: "cwlt_authority", walletId: "wal_authority" });
-    vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet").mockResolvedValueOnce({
-      address: OTHER_AUTHORITY,
-    } as never);
+    spyOnCustodySigner().mockResolvedValueOnce(createNoopSigner(address(OTHER_AUTHORITY)));
 
     await expect(
       createResolvedAuthoritySigner({
@@ -652,7 +646,7 @@ describe("authority-resolution", () => {
   it("keeps legacy prepare signers Config-only", async () => {
     await resetScope();
     await seedConnectionWallet({ id: "cwlt_connection", walletId: "wal_connection" });
-    const exactSigner = vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet");
+    const exactSigner = spyOnCustodySigner();
 
     await expect(
       createLegacyResolvedAuthoritySigner({
@@ -669,7 +663,7 @@ describe("authority-resolution", () => {
   it("rejects a divergent legacy provider mirror before loading secrets", async () => {
     await resetScope();
     await seedConfigWallet({ id: "cwlt_pinned", walletId: "wal_pinned" });
-    const exactSigner = vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet");
+    const exactSigner = spyOnCustodySigner();
 
     await expect(
       createLegacyResolvedAuthoritySigner({

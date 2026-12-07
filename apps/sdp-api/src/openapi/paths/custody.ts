@@ -4,8 +4,6 @@ import { z } from "zod";
 import { errorResponseSchema, walletIdParamSchema } from "@/openapi/schemas/base";
 import {
   createCustodyWalletRequestSchema,
-  custodyPublicKeyResponseSchema,
-  deleteWalletRequestSchema,
   orgCustodyProviderSchema,
   signerCheckRequestSchema,
   updateCustodyWalletRequestSchema,
@@ -16,7 +14,6 @@ import {
 } from "@/routes/internal-custody/fireblocks/proposals/schemas";
 import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
-  custodyDeleteWalletResponse,
   custodySignerCheckResponse,
   custodyWalletAggregateResponse,
   custodyWalletByIdResponse,
@@ -134,31 +131,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
   });
 
   registry.registerPath({
-    method: "delete",
-    path: "/v1/wallets",
-    tags: ["Wallets"],
-    summary: "Delete wallet",
-    operationId: "deleteWallet",
-    description:
-      "Deletes the wallet from its exact owning provider account when that Provider supports wallet deletion. Provider, when supplied, is a consistency assertion.",
-    security: [{ apiKeyAuth: [] }],
-    request: {
-      headers: keyAcceptedHeaders,
-      body: {
-        required: true,
-        content: jsonContent(deleteWalletRequestSchema),
-      },
-    },
-    responses: {
-      200: {
-        description: "Wallet deleted",
-        content: jsonContent(custodyDeleteWalletResponse),
-      },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
-    },
-  });
-
-  registry.registerPath({
     method: "get",
     path: "/v1/wallets",
     tags: ["Wallets"],
@@ -203,29 +175,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
         content: jsonContent(custodyWalletAggregateResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 409, 500, 503]),
-    },
-  });
-
-  registry.registerPath({
-    method: "get",
-    path: "/v1/wallets/public-key",
-    tags: ["Wallets"],
-    summary: "Get wallet public key",
-    operationId: "getWalletPublicKey",
-    description:
-      "Returns the persisted public key for an exact active walletId. walletId is required (400 without it); an API key with selected wallets gets 404 for a wallet it does not list. Resolution is DB-backed only.",
-    security: [{ apiKeyAuth: [] }],
-    request: {
-      query: z.object({
-        walletId: walletIdParamSchema,
-      }),
-    },
-    responses: {
-      200: {
-        description: "Wallet public key",
-        content: jsonContent(custodyPublicKeyResponseSchema),
-      },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500]),
     },
   });
 

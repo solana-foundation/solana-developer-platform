@@ -30,7 +30,7 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   createKoraAdapterMock,
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   DEVNET_USDC_MINT,
   MAINNET_USDC_MINT,
   seedCounterparty,
@@ -94,7 +94,7 @@ export function installRecurringExecutionHooks() {
   beforeEach(async () => {
     sourceSigner = await generateKeyPairSigner();
     await updateSeededWalletPublicKey(sourceSigner.address);
-    createOrgSignerForCustodyWalletMock.mockResolvedValue(sourceSigner);
+    custodySignerMock.mockResolvedValue(sourceSigner);
     // The source wallet holds its USDC ATAs; any other address reads as a mint.
     sourceAtas.clear();
     missingSourceAtas.clear();
