@@ -611,6 +611,37 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     expect(due.map((row) => row.id)).toEqual([failed]);
   });
 
+  it("answers a direct collect's key with its attempt in any status, failed and skipped included", async () => {
+    const subscriptionId = await seedDirect();
+    const tenantKey = { organizationId: TEST_ORG.id, projectId: COLLECTION_PROJECT_ID };
+    for (const [id, status] of [
+      ["psca_key_failed", "failed"],
+      ["psca_key_skipped", "skipped"],
+    ] as const) {
+      await seedDirectAttempt({ id, subscriptionId, status, updatedAt: DUE });
+      expect(
+        await repo.adoptCollectionAttemptIdempotencyKey({
+          attemptId: id,
+          ...tenantKey,
+          idempotencyKey: `key_${id}`,
+        })
+      ).toBe(true);
+      expect(
+        await repo.findDirectCollectionAttemptByIdempotencyKey({
+          ...tenantKey,
+          idempotencyKey: `key_${id}`,
+        })
+      ).toMatchObject({ id, status });
+      // The recurring lookup still leaves settled failures out.
+      expect(
+        await repo.findCollectionAttemptByIdempotencyKey({
+          ...tenantKey,
+          idempotencyKey: `key_${id}`,
+        })
+      ).toBeNull();
+    }
+  });
+
   it("leaves a subscription out of the due list while its collector wallet is unusable", async () => {
     const subscriptionId = await seedDirect();
     const listDue = async () =>

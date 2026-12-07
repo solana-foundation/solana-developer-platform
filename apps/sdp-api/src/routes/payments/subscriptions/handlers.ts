@@ -508,11 +508,19 @@ export async function findSubscriptionCollectReplay(
 ): Promise<RecordAnswer | null> {
   const subscription = getAuthorized<PaymentSubscriptionRow>(c);
   const repo = getPaymentSubscriptionsRepository(c);
-  const attempt = await repo.findCollectionAttemptByIdempotencyKey({
-    organizationId: subscription.organization_id,
-    projectId: subscription.project_id,
-    idempotencyKey,
-  });
+  const [direct, other] = await Promise.all([
+    repo.findDirectCollectionAttemptByIdempotencyKey({
+      organizationId: subscription.organization_id,
+      projectId: subscription.project_id,
+      idempotencyKey,
+    }),
+    repo.findCollectionAttemptByIdempotencyKey({
+      organizationId: subscription.organization_id,
+      projectId: subscription.project_id,
+      idempotencyKey,
+    }),
+  ]);
+  const attempt = direct ?? other;
   if (attempt === null) return null;
   if (
     isRecurringCollectionAttemptMetadata(attempt.metadata) ||

@@ -1138,6 +1138,28 @@ export function createPostgresPaymentSubscriptionsRepository(
       return row ? mapAttemptRow(row) : null;
     },
 
+    async findDirectCollectionAttemptByIdempotencyKey({
+      organizationId,
+      projectId,
+      idempotencyKey,
+    }) {
+      // Every status answers: migration 0259 keeps one direct attempt per key.
+      const row = await db
+        .prepare(
+          `SELECT *
+             FROM payment_subscription_collection_attempts
+            WHERE organization_id = ?
+              AND project_id = ?
+              AND idempotency_key = ?
+              AND (metadata ->> 'direct') = 'true'
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1`
+        )
+        .bind(organizationId, projectId, idempotencyKey)
+        .first<AttemptQueryRow>();
+      return row ? mapAttemptRow(row) : null;
+    },
+
     async adoptCollectionAttemptIdempotencyKey({
       attemptId,
       organizationId,
