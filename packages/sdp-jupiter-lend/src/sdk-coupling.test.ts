@@ -110,6 +110,9 @@ describe.each(JUPITER_LEND_MARKETS)("$symbol", (market) => {
     if (method === "getMultipleAccounts") {
       return {
         context,
+        // SAFETY: this answers the web3.js transport, whose getMultipleAccounts
+        // request always params `[addresses: string[], config]`, so params[0]
+        // is the array of base58 address strings.
         value: (params[0] as string[]).map((address) => {
           const account = chain.get(address);
           return account ? accountJson(account) : null;
