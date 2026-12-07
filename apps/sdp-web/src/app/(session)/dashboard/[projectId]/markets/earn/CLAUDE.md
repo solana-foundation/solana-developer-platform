@@ -69,7 +69,7 @@ the row whose operation id or `earn.movement` reference matches. When the
 loaded feed has no such row, one read (`useEarnLinkedOperation`,
 `GET /v1/operations?movementId=`) returns the operation behind the movement, a
 queued payout's withdrawal included, and the list places it by date without
-paging. That row never enters the feed's cache, so Needs you and the status
+paging. That row never enters the feed's cache, so Needs action and the status
 watch see only the feed, and a failed or empty read names nothing. The lookup
 turns off the dashboard's `keepPreviousData`, which would mark the last link's
 row while a new one reads. Once shown, the row drops

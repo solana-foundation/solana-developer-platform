@@ -676,17 +676,19 @@ export function createOperationsRepository(db: DatabaseClient) {
         values.push(...Array.from({ length: 5 }, () => input.positionId));
       }
       if (input.movementId !== undefined) {
-        // A direct movement is its operation's own resource. A queued payout's movement
-        // belongs to the withdrawal whose provider request it settled.
-        filters.push(`((resource_ref ->> 'kind' = 'earn.movement' AND resource_ref ->> 'id' = ?)
-          OR (resource_ref ->> 'kind' = 'earn.withdrawal_request' AND EXISTS (
-            SELECT 1 FROM earn_movements movement
-            WHERE movement.id = ?
-              AND movement.withdrawal_request_id = operations.resource_ref ->> 'id'
-              AND movement.organization_id = operations.organization_id
-              AND movement.project_id = operations.project_id
-              AND movement.environment = operations.environment)))`);
-        values.push(input.movementId, input.movementId);
+        // RLS keeps `->>` (not leakproof) out of index conditions, so matching resource_ref
+        // would walk the project's whole history. The attempt that submitted the movement, or
+        // the one that created the provider request a queued payout settled, names the
+        // operation by primary key instead.
+        filters.push(`id = ANY(ARRAY(SELECT attempt.operation_id
+          FROM earn_movements movement
+          LEFT JOIN earn_vault_withdrawal_requests request
+            ON request.id = movement.withdrawal_request_id
+          JOIN operation_attempts attempt
+            ON attempt.id IN (movement.request_id, request.client_request_id)
+          WHERE movement.id = ? AND movement.organization_id = ?
+            AND movement.project_id = ? AND movement.environment = ?))`);
+        values.push(input.movementId, ...scopeValues(scope));
       }
       if (input.before !== null) {
         filters.push("(created_at, id) < (?, ?)");

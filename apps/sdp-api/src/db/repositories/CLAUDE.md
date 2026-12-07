@@ -12,6 +12,14 @@ you don't know them.
 `?` after it stays unbound (`syntax error at or near "THEN"`). Keep apostrophes
 out of SQL comments.
 
+Every tenant table forces RLS, so a predicate becomes an index condition only
+when each function in it is leakproof. Plain column comparisons are; jsonb
+operators (`->>`, `@>`, jsonb `=`) are not, so no index on a jsonb expression
+serves the API's role, and filtering on one reads every row the plain columns
+leave. Reach rows through plain columns instead: `list`'s `movementId` goes
+movement, attempt, operation, each by key. `EXPLAIN` a new plan as the runtime
+role (the test database's), never as a superuser, which skips RLS.
+
 ## Earn: one movement ledger
 
 `earn_movements` is the single authoritative record of every Earn money

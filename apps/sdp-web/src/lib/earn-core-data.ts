@@ -323,7 +323,7 @@ export function useEarnOperations() {
 /**
  * The operation behind one Earn movement, for a "View in Earn" link whose row the feed has not
  * loaded. It is one read per movement: never retried, revalidated or written into the feed's
- * cache, so Needs you and the status watch see only the feed. A failed read names nothing.
+ * cache, so Needs action and the status watch see only the feed. A failed read names nothing.
  *
  * @param movementId - The linked movement, or null when there is nothing to look up.
  * @returns The operation; null when none is behind the movement or the read failed; undefined

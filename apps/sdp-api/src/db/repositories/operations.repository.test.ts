@@ -1816,11 +1816,21 @@ describe("durable operations repository", () => {
   it("finds the operation behind an Earn movement, a queued payout's withdrawal included, in its own project", async () => {
     const ownerAddress = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
     const db = getDb(env);
-    async function seedPayout(projectId: string, suffix: string) {
+    /**
+     * The ledger rows a build writes for one submitted attempt: a direct movement records the
+     * attempt as its request, and a queued payout settles a provider request that records it.
+     */
+    async function seedLedger(
+      projectId: string,
+      suffix: string,
+      attemptId: string,
+      queued: boolean
+    ) {
       const positionId = `position_${suffix}`;
-      const requestId = `request_${suffix}`;
+      const requestId = queued ? `request_${suffix}` : null;
       // A payout row's id is fixed by its request (migration 0119).
-      const movementId = `earn_queue_fulfillment_${requestId}`;
+      const movementId =
+        requestId === null ? `movement_${suffix}` : `earn_queue_fulfillment_${requestId}`;
       await db.execute(
         `INSERT INTO earn_positions (id, organization_id, project_id, environment,
            provider, kind, owner_address, vault_address, token_mint, share_mint,
@@ -1829,35 +1839,37 @@ describe("durable operations repository", () => {
            'share', 'Queued strategy', sdp_iso_now(), FALSE)`,
         [positionId, ORG, projectId, ownerAddress, `strategy_${suffix}`]
       );
-      await db.execute(
-        `INSERT INTO earn_vault_withdrawal_requests (id, organization_id, project_id,
-           environment, provider, position_id, owner_address, vault_address,
-           token_mint, share_mint, request_address, status, shares, quoted_assets,
-           share_decimals, asset_decimals, discount_bps, maturity_timestamp,
-           deadline_timestamp, client_request_id, idempotency_fingerprint,
-           creation_signature)
-         VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'token', 'share', ?,
-           'creating', '10', '9', 6, 6, 25, 1700000060, 1700000120, ?, ?, 'signature')`,
-        [
-          requestId,
-          ORG,
-          projectId,
-          positionId,
-          ownerAddress,
-          `strategy_${suffix}`,
-          `queue_${suffix}`,
-          `key_${suffix}`,
-          `fingerprint_${suffix}`,
-        ]
-      );
+      if (requestId !== null) {
+        await db.execute(
+          `INSERT INTO earn_vault_withdrawal_requests (id, organization_id, project_id,
+             environment, provider, position_id, owner_address, vault_address,
+             token_mint, share_mint, request_address, status, shares, quoted_assets,
+             share_decimals, asset_decimals, discount_bps, maturity_timestamp,
+             deadline_timestamp, client_request_id, idempotency_fingerprint,
+             creation_signature)
+           VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'token', 'share', ?,
+             'creating', '10', '9', 6, 6, 25, 1700000060, 1700000120, ?, ?, 'signature')`,
+          [
+            requestId,
+            ORG,
+            projectId,
+            positionId,
+            ownerAddress,
+            `strategy_${suffix}`,
+            `queue_${suffix}`,
+            attemptId,
+            `fingerprint_${suffix}`,
+          ]
+        );
+      }
       await db.execute(
         `INSERT INTO earn_movements (id, organization_id, project_id, environment, provider,
            execution_model, direction, position_id, status, confirmed_at, settled_at,
            denomination, amount_requested, amount_settled, owner_address, vault_address,
            destination_address, provider_reference, signature, idempotency_fingerprint,
-           withdrawal_request_id)
+           request_id, withdrawal_request_id)
          VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', 'withdrawal', ?, 'finalized',
-           sdp_iso_now(), sdp_iso_now(), 'share', '10', '10', ?, ?, ?, ?, ?, ?, ?)`,
+           sdp_iso_now(), sdp_iso_now(), 'share', '10', '10', ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           movementId,
           ORG,
@@ -1869,10 +1881,11 @@ describe("durable operations repository", () => {
           `queue_${suffix}`,
           `payout_signature_${suffix}`,
           `payout_fingerprint_${suffix}`,
+          requestId === null ? attemptId : null,
           requestId,
         ]
       );
-      return { positionId, requestId, movementId };
+      return movementId;
     }
     async function submitted(
       requestKey: string,
@@ -1892,28 +1905,28 @@ describe("durable operations repository", () => {
         nextAction: { type: "wait", reason: "settlement" },
         resourceRef,
       });
-      return record.operation.id;
+      return { operationId: record.operation.id, attemptId: claim.attempt.id };
     }
-    const local = await seedPayout(scope.projectId, "local");
-    const sibling = await seedPayout(`prj_${ORG}_production`, "sibling");
     const direct = await submitted("direct", { kind: "earn.movement", id: "movement_direct" });
-    await submitted("other", { kind: "earn.movement", id: "movement_other" });
-    const queued = await submitted(local.requestId, {
+    const queued = await submitted("request_local", {
       kind: "earn.withdrawal_request",
-      id: local.requestId,
+      id: "request_local",
     });
-    // Names the sibling project's request, whose payout this scope must never match.
-    await submitted(sibling.requestId, {
+    // An attempt in this scope whose ledger rows sit in the sibling project: never a match.
+    const crossing = await submitted("request_sibling", {
       kind: "earn.withdrawal_request",
-      id: sibling.requestId,
+      id: "request_sibling",
     });
+    const movement = await seedLedger(scope.projectId, "direct", direct.attemptId, false);
+    const payout = await seedLedger(scope.projectId, "local", queued.attemptId, true);
+    const sibling = await seedLedger(`prj_${ORG}_production`, "sibling", crossing.attemptId, true);
     const behind = async (movementId: string) =>
       (await repository().list(scope, { movementId, ownerAddress, before: null, limit: 10 })).map(
         (row) => row.operation.id
       );
-    expect(await behind("movement_direct")).toEqual([direct]);
-    expect(await behind(local.movementId)).toEqual([queued]);
-    expect(await behind(sibling.movementId)).toEqual([]);
+    expect(await behind(movement)).toEqual([direct.operationId]);
+    expect(await behind(payout)).toEqual([queued.operationId]);
+    expect(await behind(sibling)).toEqual([]);
     expect(await behind("movement_unknown")).toEqual([]);
   });
 
