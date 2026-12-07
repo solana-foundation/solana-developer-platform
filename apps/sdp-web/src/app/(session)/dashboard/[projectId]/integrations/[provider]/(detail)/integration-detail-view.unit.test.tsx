@@ -110,7 +110,8 @@ function renderWithoutConnections(
 
 function recordLine(markup: string, label: string): string | null {
   const match = new RegExp(`>${label}(?:(?!</dt>).)*</dt><dd[^>]*>(.*?)</dd>`).exec(markup);
-  return match ? match[1].replace(/<[^>]+>/g, "") : null;
+  // The cell's text between its tags; markup is trusted render output, not sanitized input.
+  return match ? match[1].split(/<[^>]+>/).join("") : null;
 }
 
 afterEach(() => {

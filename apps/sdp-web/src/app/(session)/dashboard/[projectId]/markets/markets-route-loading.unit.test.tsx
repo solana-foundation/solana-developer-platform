@@ -5,6 +5,7 @@
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { EARN_TABS, type EarnTabId } from "@/lib/earn-routes";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
@@ -41,6 +42,25 @@ describe("Earn route loading", () => {
     expect(container.querySelector(selector)).not.toBeNull();
     expect(container.querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
   });
+
+  // The read stamp portals into the tab row on Strategies and Movements, so their skeletons
+  // hold its place and the header keeps its height when it mounts.
+  it.each(TAB_SKELETONS)(
+    "holds the read stamp's place in the tab row only where %s has one",
+    (tab) => {
+      window.history.replaceState(null, "", `${EARN_URL}?tab=${tab}`);
+      const tabRow = document.createElement("div");
+      document.body.append(tabRow);
+      render(
+        <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
+          <EarnLoading />
+        </DashboardHeaderTabsTrailingContext.Provider>
+      );
+
+      expect(tabRow.childElementCount).toBe(tab === "customers" || tab === "integration" ? 0 : 1);
+      tabRow.remove();
+    }
+  );
 
   // A stale `?tab=cash` from before Cash was cut lands on Strategies, as the page does.
   it.each([EARN_URL, `${EARN_URL}?tab=cash`, `${EARN_URL}?tab=unknown`])(
