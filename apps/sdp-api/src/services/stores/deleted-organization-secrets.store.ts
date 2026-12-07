@@ -120,12 +120,16 @@ export type OrganizationSecretRetirement =
 export class DeletedOrganizationSecretsStore {
   constructor(private readonly db: DatabaseClient) {}
 
-  /** System sweep: deleted organizations that still hold a secret, ready ones first. */
+  /**
+   * System sweep: deleted organizations that still hold a secret, ready ones
+   * first. Random within each group, so organizations that keep waiting cannot
+   * fill every batch and keep later ones from their cancellations and checks.
+   */
   async listHolding(limit: number): Promise<string[]> {
     const rows = await this.db.queryMany<{ id: string }>(
       `SELECT o.id FROM organizations o
        WHERE o.status = 'deleted' AND ${HOLDS_SECRETS}
-       ORDER BY ${AWAITS_CUSTODY_WORK}, o.updated_at, o.id LIMIT ?`,
+       ORDER BY ${AWAITS_CUSTODY_WORK}, random() LIMIT ?`,
       [limit]
     );
     return rows.map((row) => row.id);
