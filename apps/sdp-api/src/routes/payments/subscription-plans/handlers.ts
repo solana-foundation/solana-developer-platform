@@ -13,6 +13,7 @@ import { AppError, badRequestParams, badRequestQuery, conflict } from "@/lib/err
 import { created, success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
 import type { ValidatedBodyContext } from "@/middleware/validate";
+import { getDirectPlanById } from "@/routes/payments/access";
 import { type AppContext, getPaymentSubscriptionsRepository } from "@/routes/payments/context";
 import { resolveScope, resolveWallet } from "@/routes/payments/wallets";
 import { normalizePaymentToken } from "@/services/payment-operation.service";
@@ -208,15 +209,13 @@ export const getSubscriptionPlan = async (c: AppContext) => {
     throw badRequestParams();
   }
 
-  const repo = getPaymentSubscriptionsRepository(c);
-  const key = { planId: params.data.planId, organizationId: auth.organizationId, projectId };
-  // A plan a recurring payment uses is not the direct routes', as the list leaves it out.
-  const [plan, owned] = await Promise.all([
-    repo.getPlanById(key),
-    repo.isRecurringPaymentPlan(key),
-  ]);
+  const plan = await getDirectPlanById(c, {
+    planId: params.data.planId,
+    organizationId: auth.organizationId,
+    projectId,
+  });
 
-  if (!plan || owned) {
+  if (!plan) {
     throw new AppError("NOT_FOUND", "Subscription plan not found");
   }
 

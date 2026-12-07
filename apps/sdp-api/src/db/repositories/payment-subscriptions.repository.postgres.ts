@@ -802,17 +802,6 @@ export function createPostgresPaymentSubscriptionsRepository(
       return result.rows.map(mapSubscriptionRow);
     },
 
-    async isRecurringPaymentPlan(params) {
-      // A plan that is not there is not a recurring payment's.
-      const row = await db.queryOne<{ owned: boolean }>(
-        `SELECT ${recurringUsesPlan("plan")} AS owned
-           FROM payment_subscription_plans plan
-          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
-        [params.planId, params.organizationId, params.projectId]
-      );
-      return row?.owned === true;
-    },
-
     updateDraftPlan(input) {
       const destination = input.destination;
       return updateDirectPlan(
@@ -1092,6 +1081,17 @@ export function createPostgresPaymentSubscriptionsRepository(
            FROM payment_subscriptions s
           WHERE s.id = ? AND s.organization_id = ? AND s.project_id = ?`,
         [params.subscriptionId, params.organizationId, params.projectId]
+      );
+      return row?.owned === true;
+    },
+
+    async isRecurringPaymentPlan(params) {
+      // A plan that is not there is not a recurring payment's.
+      const row = await db.queryOne<{ owned: boolean }>(
+        `SELECT ${recurringUsesPlan("plan")} AS owned
+           FROM payment_subscription_plans plan
+          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
+        [params.planId, params.organizationId, params.projectId]
       );
       return row?.owned === true;
     },
