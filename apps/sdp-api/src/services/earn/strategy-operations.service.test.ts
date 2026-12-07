@@ -942,17 +942,29 @@ describe("custody proposal recovery", () => {
     }
   );
 
-  it("keeps waiting on a proposal the provider is still executing, accepting no signature", async () => {
-    useExistingProposal();
-    mocks.readProposal.mockResolvedValue(proposal("executing", null));
-    expect(await advance()).toMatchObject({
-      status: "awaiting_signature",
-      error: null,
-      nextAction: { type: "sign_in_provider", providerTransactionId: "proposal" },
-    });
-    expect(mocks.recordSigned).not.toHaveBeenCalled();
-    expect(mocks.submit).not.toHaveBeenCalled();
-  });
+  it.each([
+    [false, 50n],
+    [true, 101n],
+  ] as const)(
+    "waits on a proposal the provider is executing without admitting or cancelling it (expired=%s)",
+    async (_expired, height) => {
+      useExistingProposal();
+      mocks.height.mockResolvedValue(height);
+      mocks.readProposal.mockResolvedValue(proposal("executing", null));
+      expect(await advance()).toMatchObject({
+        status: "awaiting_signature",
+        error: null,
+        nextAction: {
+          type: "wait",
+          reason: "Waiting for the provider to finish the signing request",
+        },
+      });
+      expect(mocks.admitProposal).not.toHaveBeenCalled();
+      expect(mocks.cancelProposal).not.toHaveBeenCalled();
+      expect(mocks.recordSigned).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
 
   it("waits for verified signing cancellation before declaring the expired operation failed", async () => {
     const binding = useExistingProposal();
