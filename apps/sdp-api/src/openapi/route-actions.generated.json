@@ -226,6 +226,7 @@
   "POST /v1/payments/subscriptions/:_/authorize/build-unsigned-transaction": "subscriptions.execute",
   "POST /v1/payments/subscriptions/:_/cancel": "subscriptions.manage",
   "POST /v1/payments/subscriptions/:_/cancel/build-unsigned-transaction": "subscriptions.manage",
+  "POST /v1/payments/subscriptions/:_/cancel/prepared-transactions/:_/submit": "subscriptions.manage",
   "POST /v1/payments/subscriptions/:_/collect/build-unsigned-transaction": "subscriptions.execute",
   "POST /v1/payments/subscriptions/:_/prepared-transactions/:_/submit": "subscriptions.execute",
   "POST /v1/payments/subscriptions/:_/resume/build-unsigned-transaction": "subscriptions.execute",

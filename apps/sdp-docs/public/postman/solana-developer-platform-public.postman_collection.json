@@ -1421,6 +1421,30 @@
           }
         },
         {
+          "name": "Submit subscriber cancel transaction",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/cancel/prepared-transactions/{{transactionId}}/submit",
+            "description": "Submits a cancel the subscriber signed, exactly as the prepared-transaction submit does, for a key that may manage subscriptions without executing them: a cancel is an exit, so it never needs more than the cancel build did. Any build other than a cancel answers 404 here.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signedTransaction\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Build unsigned subscription cancel transaction",
           "request": {
             "method": "POST",

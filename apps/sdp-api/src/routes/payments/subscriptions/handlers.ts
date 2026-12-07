@@ -260,9 +260,22 @@ export const buildSubscriptionAuthorizationTransaction = async (
  * Submits a build the subscriber signed. SDP checks the bytes, adds its fee-payer signature,
  * broadcasts, and activates the subscription once the delegation is on chain.
  */
-export const submitSubscriptionTransaction = async (
+export const submitSubscriptionTransaction = (
   c: ValidatedBodyContext<typeof submitSubscriptionTransactionSchema>
-) => {
+) => submitPreparedTransaction(c, null);
+
+/**
+ * Submits a cancel the subscriber signed. Its own route so a key that may manage subscriptions,
+ * not execute them, can finish the exit it built; any other build is not found here.
+ */
+export const submitSubscriptionCancelTransaction = (
+  c: ValidatedBodyContext<typeof submitSubscriptionTransactionSchema>
+) => submitPreparedTransaction(c, "cancel");
+
+async function submitPreparedTransaction(
+  c: ValidatedBodyContext<typeof submitSubscriptionTransactionSchema>,
+  onlyOperation: "cancel" | null
+) {
   const subscription = getAuthorized<PaymentSubscriptionRow>(c);
   const params = preparedTransactionParamsSchema.parse(c.req.param());
   const repo = getPaymentSubscriptionsRepository(c);
@@ -272,7 +285,9 @@ export const submitSubscriptionTransaction = async (
     projectId: subscription.project_id,
     subscriptionId: subscription.id,
   });
-  if (!build) throw notFound("Prepared transaction");
+  if (!build || (onlyOperation !== null && build.operation !== onlyOperation)) {
+    throw notFound("Prepared transaction");
+  }
   const { plan } = await getSubscriptionWithPlan(c, subscription.id);
   const result = await submitSubscriptionPreparedTransaction({
     c,
@@ -296,7 +311,7 @@ export const submitSubscriptionTransaction = async (
         : reconcileDirectSubscription({ repo, rpc, subscription: current, plan }),
   });
   return preparedResponse(c, result);
-};
+}
 
 export const listSubscriptions = async (c: AppContext) => {
   const auth = getAuth(c);
