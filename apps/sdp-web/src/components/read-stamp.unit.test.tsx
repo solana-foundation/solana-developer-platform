@@ -2,9 +2,9 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
-import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
-import { ReadStamp, ReadStampHold } from "./read-stamp";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
+import { EnglishI18n } from "@/test/i18n";
+import { TabRowReadStamp, TabRowReadStampHold } from "./read-stamp";
 
 const READ_AT = Date.parse("2026-12-04T12:00:00Z");
 
@@ -12,11 +12,11 @@ let slot: HTMLDivElement;
 
 function inTabRow(children: ReactNode) {
   return (
-    <EnglishTestI18n>
+    <EnglishI18n>
       <DashboardHeaderTabsTrailingContext.Provider value={slot}>
         {children}
       </DashboardHeaderTabsTrailingContext.Provider>
-    </EnglishTestI18n>
+    </EnglishI18n>
   );
 }
 
@@ -33,9 +33,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("ReadStamp", () => {
+describe("TabRowReadStamp", () => {
   it("says how long ago the read landed in the tab row, and keeps counting", () => {
-    render(inTabRow(<ReadStamp action="Refresh positions" onRefresh={vi.fn()} readAt={READ_AT} />));
+    render(
+      inTabRow(<TabRowReadStamp label="Refresh positions" onRefresh={vi.fn()} readAt={READ_AT} />)
+    );
     const time = slot.querySelector("time");
     expect(time?.textContent).toBe("Just now");
     expect(time?.getAttribute("dateTime")).toBe("2026-12-04T12:00:00.000Z");
@@ -50,7 +52,9 @@ describe("ReadStamp", () => {
     let settle: () => void = () => {};
     const onRefresh = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)));
     const view = render(
-      inTabRow(<ReadStamp action="Refresh positions" onRefresh={onRefresh} readAt={undefined} />)
+      inTabRow(
+        <TabRowReadStamp label="Refresh positions" onRefresh={onRefresh} readAt={undefined} />
+      )
     );
     expect(slot.querySelector("time")).toBeNull();
 
@@ -62,13 +66,13 @@ describe("ReadStamp", () => {
     await act(async () => settle());
     expect(button.getAttribute("aria-busy")).not.toBe("true");
     view.rerender(
-      inTabRow(<ReadStamp action="Refresh positions" onRefresh={onRefresh} readAt={READ_AT} />)
+      inTabRow(<TabRowReadStamp label="Refresh positions" onRefresh={onRefresh} readAt={READ_AT} />)
     );
     expect(slot.querySelector("time")?.textContent).toBe("Just now");
   });
 
   it("holds the stamp's place in a route skeleton", () => {
-    render(inTabRow(<ReadStampHold />));
+    render(inTabRow(<TabRowReadStampHold />));
     expect(slot.childElementCount).toBe(1);
     expect(slot.querySelector("button")).toBeNull();
   });

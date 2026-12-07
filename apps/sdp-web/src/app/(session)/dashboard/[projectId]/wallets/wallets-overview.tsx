@@ -29,7 +29,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { WalletsToolbarRowHold } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
-import { RefreshStamp } from "@/components/refresh-stamp";
+import { ReadStamp } from "@/components/read-stamp";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
@@ -367,7 +367,7 @@ function WalletsToolbar({
 
   return (
     <>
-      <RefreshStamp
+      <ReadStamp
         label={t("DashboardCustody.refreshWallets")}
         onRefresh={refresh}
         readAt={

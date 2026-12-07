@@ -6,7 +6,7 @@ import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/t
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnNeedsYouItem } from "./earn-needs-you";
-import { EarnNeedsYou } from "./earn-needs-you-block";
+import { EarnNeedsYouBlock } from "./earn-needs-you-block";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
@@ -50,7 +50,7 @@ const failed = (id: string, since: string): EarnNeedsYouItem => ({
 function renderBlock(items: readonly EarnNeedsYouItem[]) {
   return render(
     <EnglishTestI18n>
-      <EarnNeedsYou
+      <EarnNeedsYouBlock
         items={items}
         positions={[{ id: "position_kamino", label: "Kamino Vault USDC" }]}
         strategies={[{ id: "strategy_steakhouse", name: "Steakhouse USDC" }]}
@@ -69,7 +69,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("EarnNeedsYou", () => {
+describe("EarnNeedsYouBlock", () => {
   it("names each item, says why it waits and for how long, and opens its Movements row", () => {
     renderBlock([
       failed("failed", "2026-11-12T00:00:00Z"),

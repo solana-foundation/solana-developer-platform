@@ -8,7 +8,7 @@ import {
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
-} from "@/components/dashboard-header-tabs-trailing-context";
+} from "@/components/dashboard-header-tabs-context";
 import type { DashboardTabVisibility } from "@/lib/dashboard-tab-visibility";
 import {
   selectActiveDashboardTab,
@@ -132,7 +132,7 @@ function DashboardHeaderTabLabel({
   return (
     <span className="inline-flex items-center gap-1.5">
       {label}{" "}
-      <span className="-my-0.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-fill px-1.5 text-[11px] font-medium text-primary tabular-nums">
+      <span className="-my-0.5 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-fill px-1.5 text-xs font-medium text-primary tabular-nums">
         {count.count} <span className="sr-only">{count.label}</span>
       </span>
     </span>

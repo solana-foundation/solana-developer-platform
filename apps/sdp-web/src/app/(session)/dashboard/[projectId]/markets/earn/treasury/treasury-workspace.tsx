@@ -24,7 +24,7 @@ import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
 import { earnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
-import { EarnNeedsYou } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
+import { EarnNeedsYouBlock } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import {
@@ -33,8 +33,8 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { useHeaderTabCount } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
-import { shownNeedsYouRows } from "@/components/needs-you-rows";
-import { ReadStamp } from "@/components/read-stamp";
+import { shownNeedsYouRows } from "@/components/needs-you-block";
+import { TabRowReadStamp } from "@/components/read-stamp";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import {
@@ -502,7 +502,11 @@ export function TreasuryWorkspace({
           mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
           mainnetCatalogueLoading={mainnetCatalogueLoading}
           needsYou={
-            <EarnNeedsYou items={needsYou} positions={positions} strategies={catalogueStrategies} />
+            <EarnNeedsYouBlock
+              items={needsYou}
+              positions={positions}
+              strategies={catalogueStrategies}
+            />
           }
           onDeposit={setDepositStrategy}
           onWithdrawPosition={openVaultExit}
@@ -538,8 +542,8 @@ export function TreasuryWorkspace({
   }
   return (
     <DashboardWorkspaceOverviewPanel>
-      <ReadStamp
-        action={t("DashboardEarn.refreshHoldings")}
+      <TabRowReadStamp
+        label={t("DashboardEarn.refreshHoldings")}
         onRefresh={refreshTreasury}
         readAt={positionsReadAt}
       />

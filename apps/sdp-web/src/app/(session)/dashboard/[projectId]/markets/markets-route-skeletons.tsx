@@ -11,7 +11,7 @@ import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
 } from "@/components/dashboard-workspace-panel";
-import { ReadStampHold } from "@/components/read-stamp";
+import { TabRowReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
@@ -165,7 +165,7 @@ function EarnSectionSkeleton({ children }: { children: ReactNode }) {
 export function EarnStrategiesSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-strategies">
-      <ReadStampHold />
+      <TabRowReadStampHold />
       <RecordStack>
         <EarnSummarySkeleton />
         <EarnSectionSkeleton>
@@ -214,7 +214,7 @@ export function EarnMovementsSkeleton() {
 export function EarnMovementsPageSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">
-      <ReadStampHold />
+      <TabRowReadStampHold />
       <EarnMovementsSkeleton />
     </DashboardWorkspaceOverviewPanel>
   );

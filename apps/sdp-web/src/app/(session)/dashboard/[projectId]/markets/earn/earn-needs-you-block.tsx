@@ -1,7 +1,7 @@
 "use client";
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import { NeedsYou, type NeedsYouRow } from "@/components/refresh-record";
+import { NeedsYouBlock, type NeedsYouRow } from "@/components/needs-you-block";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
@@ -51,7 +51,7 @@ function itemReason({ operation, reason }: EarnNeedsYouItem, t: Translate): stri
  * @param props.strategies - The shelf, to name a deposit by its strategy.
  * @returns The block, or nothing while nothing waits.
  */
-export function EarnNeedsYou({
+export function EarnNeedsYouBlock({
   items,
   positions,
   strategies,
@@ -98,7 +98,7 @@ export function EarnNeedsYou({
     };
   });
   return (
-    <NeedsYou
+    <NeedsYouBlock
       more={{
         label: t("DashboardEarn.needsYou.showAll"),
         href: href(earnTabHref("movements")),

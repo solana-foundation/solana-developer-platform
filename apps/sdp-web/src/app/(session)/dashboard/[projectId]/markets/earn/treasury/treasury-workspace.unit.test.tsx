@@ -20,7 +20,7 @@ import {
   type DashboardHeaderTabCount,
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsTrailingContext,
-} from "@/components/dashboard-header-tabs-trailing-context";
+} from "@/components/dashboard-header-tabs-context";
 import {
   earnCoreClient,
   isEarnOperationTerminal,

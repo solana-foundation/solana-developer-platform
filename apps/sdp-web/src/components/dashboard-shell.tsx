@@ -23,7 +23,7 @@ import {
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
-} from "@/components/dashboard-header-tabs-trailing-context";
+} from "@/components/dashboard-header-tabs-context";
 import { DashboardLoadingScreen } from "@/components/dashboard-loading-screen";
 import {
   DASHBOARD_SUBNAV_GROUPS,

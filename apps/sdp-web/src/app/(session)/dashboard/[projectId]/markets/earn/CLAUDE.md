@@ -111,26 +111,25 @@ on Strategies, which no longer lists the position, links to that row by the
 same rule (`firstRecoverableWithdrawal`), unless Needs you already lists a
 recovery its owner opened for that position.
 
-Needs you (`earn-needs-you.ts`, drawn under the Strategies summary for members
-who can write) lists what waits on a person, derived from the operations feed
-with no store of its own, where only the latest attempt counts: the latest
-deposit from a wallet into a strategy failed (one its owner cancelled does not
-count), or the latest withdrawal from a position waits on a recovery route
-(`select_option`). An item leaves on the read that resolves it or brings a
-newer attempt. A preparation closed unsigned is not listed: closing the dialog
-leaves it `prepared`, and nothing moved. Each row opens its Movements row. The
-Strategies tab label counts the items (`useHeaderTabCount`) while the holdings
-workspace is mounted, so on Strategies and Movements; Customers and Integration
-never read the feed and show none. The
-feed holds the newest page of history and any older page a reader loaded, so
-an older failure appears only once Movements loads its page. A queued request
-past its payment date is not listed:
-every open request reads `settling` (PRO-2695).
+Needs you (`earn-needs-you.ts`, drawn by `EarnNeedsYouBlock` under the
+Strategies summary for members who can write) lists what waits on a person,
+derived from the operations feed with no store of its own, where only the latest
+attempt counts: the latest deposit from a wallet into a strategy failed (one its
+owner cancelled does not count), or the latest withdrawal from a position waits
+on a recovery route (`select_option`). An item leaves on the read that resolves
+it or brings a newer attempt. A preparation closed unsigned is not listed:
+closing the dialog leaves it `prepared`, and nothing moved. Each row opens its
+Movements row. The Strategies tab label counts the items (`useHeaderTabCount`)
+while the holdings workspace is mounted, so on Strategies and Movements;
+Customers and Integration never read the feed and show none. The feed holds the
+newest page of history and any older page a reader loaded, so an older failure
+appears only once Movements loads its page. A queued request past its payment
+date is not listed: every open request reads `settling` (PRO-2695).
 
-The read stamp in the tab row (`ReadStamp`, the Wallets row's `RefreshStamp`)
-shows when positions last read and is the one refresh on Strategies and
-Movements: positions and wallets once each, both shelves, whose errors say to
-refresh, and the activity feed.
+The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
+worded as the read's age) shows when positions last read and is the one refresh
+on Strategies and Movements: positions and wallets once each, both shelves,
+whose errors say to refresh, and the activity feed.
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,

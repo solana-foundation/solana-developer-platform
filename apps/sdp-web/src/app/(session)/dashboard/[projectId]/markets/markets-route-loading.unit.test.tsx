@@ -5,7 +5,7 @@
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { EARN_TABS, type EarnTabId } from "@/lib/earn-routes";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";

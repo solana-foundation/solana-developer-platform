@@ -1,6 +1,10 @@
 import type { Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
-import { earnWithdrawalPositionIds, isWithdrawalPosition } from "./earn-withdrawal-recovery";
+import {
+  earnWithdrawalPositionIds,
+  firstRecoverableWithdrawal,
+  isWithdrawalPosition,
+} from "./earn-withdrawal-recovery";
 
 function operation(overrides: Partial<Operation>): Operation {
   return {
@@ -55,5 +59,20 @@ describe("isWithdrawalPosition", () => {
     expect(isWithdrawalPosition(operation({}), "recorded")).toBe(true);
     expect(isWithdrawalPosition(operation({}), "other")).toBe(false);
     expect(isWithdrawalPosition(deposit, "recorded")).toBe(false);
+  });
+});
+
+describe("firstRecoverableWithdrawal", () => {
+  it("finds the first withdrawal a provider request holds for a listed position", () => {
+    const recovery = { positions: [{ id: "recorded" }], onOpen: () => undefined };
+    const operations = [
+      operation({ id: "direct", resourceRef: { kind: "earn.movement", id: "movement" } }),
+      operation({ id: "escrow", resourceRef: { kind: "earn.withdrawal_request", id: "request" } }),
+    ];
+    expect(firstRecoverableWithdrawal(operations, recovery)?.id).toBe("escrow");
+    expect(firstRecoverableWithdrawal(operations, undefined)).toBeUndefined();
+    expect(firstRecoverableWithdrawal(undefined, recovery)).toBeUndefined();
+    const unlisted = { positions: [{ id: "other" }], onOpen: () => undefined };
+    expect(firstRecoverableWithdrawal(operations, unlisted)).toBeUndefined();
   });
 });
