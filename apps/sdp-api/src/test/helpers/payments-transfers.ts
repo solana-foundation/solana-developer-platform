@@ -135,7 +135,6 @@ export async function seedConfigOwnedDuplicateProviderWallet(): Promise<void> {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
     provider: "privy",
-    custodyConfigId: "cust_cfg_payments_exact_duplicate_test",
     id: "cwlt_payments_duplicate_test",
     walletId: TEST_WALLET_ID,
     publicKey: TEST_SOLANA_ADDRESSES.wallet3,

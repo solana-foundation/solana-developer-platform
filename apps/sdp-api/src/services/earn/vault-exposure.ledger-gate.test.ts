@@ -45,8 +45,6 @@ const PROJECT = "prj_earn_gate";
 const PROJECT_OTHER = "prj_earn_gate_other";
 const WALLET = "cw_earn_gate";
 const WALLET_OTHER = "cw_earn_gate_other";
-const CONFIG = "cc_earn_gate";
-const CONFIG_OTHER = "cc_earn_gate_other";
 const TOKEN_MINT = "GateTokenMint111111111111111111111111111111";
 const SHARE_MINT = "GateShareMint111111111111111111111111111111";
 const WALLET_PUBKEY = "GateDepositor111111111111111111111111111111";
@@ -75,10 +73,6 @@ describe("vault exposure cap: the ledger write gate", () => {
     await db
       .prepare("DELETE FROM custody_wallets WHERE id IN (?, ?)")
       .bind(WALLET, WALLET_OTHER)
-      .run();
-    await db
-      .prepare("DELETE FROM custody_configs WHERE id IN (?, ?)")
-      .bind(CONFIG, CONFIG_OTHER)
       .run();
     await db
       .prepare("DELETE FROM projects WHERE organization_id IN (?, ?)")
@@ -114,15 +108,14 @@ describe("vault exposure cap: the ledger write gate", () => {
       members: [],
       ids: { sandbox: PROJECT_OTHER, production: `${PROJECT_OTHER}_production` },
     });
-    for (const [config, org, project, wallet, pubkey] of [
-      [CONFIG, ORG, PROJECT, WALLET, WALLET_PUBKEY],
-      [CONFIG_OTHER, ORG_OTHER, PROJECT_OTHER, WALLET_OTHER, WALLET_OTHER_PUBKEY],
+    for (const [org, project, wallet, pubkey] of [
+      [ORG, PROJECT, WALLET, WALLET_PUBKEY],
+      [ORG_OTHER, PROJECT_OTHER, WALLET_OTHER, WALLET_OTHER_PUBKEY],
     ]) {
       await seedManagedCustodyWallet(db, {
         organizationId: org,
         projectId: project,
         provider: "local",
-        custodyConfigId: config,
         id: wallet,
         walletId: `${wallet}-ref`,
         publicKey: pubkey,

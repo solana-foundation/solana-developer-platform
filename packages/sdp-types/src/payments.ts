@@ -35,7 +35,7 @@ export interface PaymentsDashboardWallet {
   publicKey: string;
   label: string | null;
   provider?: CustodyProvider;
-  custodyConfigId?: string;
+  /** Present for a BYOK wallet; absent for a Managed one. */
   custodyConnectionId?: string;
   isRuntimeExecutionAllowed: boolean;
   balances?: CustodyWalletTokenBalance[];

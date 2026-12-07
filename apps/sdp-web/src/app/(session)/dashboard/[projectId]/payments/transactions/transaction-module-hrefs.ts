@@ -1,9 +1,10 @@
 import type { UnifiedTransactionModule } from "@sdp/types/unified-transactions";
+import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { transactionHref } from "@/lib/payments-routes";
 
 export const TRANSACTION_MODULE_HREFS = {
   payments: transactionHref,
-  earn: (id) => `/dashboard/markets/embedded-yield?transaction=${encodeURIComponent(id)}`,
+  earn: (id) => earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: id }),
   dvp: (id) => `/dashboard/markets/dvp/${encodeURIComponent(id)}`,
   private_channels: (id) =>
     `/dashboard/integrations/private-channels/overview?transaction=${encodeURIComponent(id)}`,
