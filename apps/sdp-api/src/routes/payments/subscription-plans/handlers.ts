@@ -24,7 +24,7 @@ import {
   type activateSubscriptionPlanSchema,
   type createSubscriptionPlanSchema,
   listSubscriptionPlansQuerySchema,
-  type subscriptionPlanDestinationSchema,
+  type SubscriptionPlanDestinationInput,
   subscriptionPlanIdParamsSchema,
   type updateSubscriptionPlanSchema,
 } from "./schemas";
@@ -75,9 +75,9 @@ function mapPlan(row: PaymentSubscriptionPlanRow): PaymentSubscriptionPlan {
  */
 async function resolvePlanDestination(
   c: AppContext,
-  destination: z.infer<typeof subscriptionPlanDestinationSchema>
+  destination: SubscriptionPlanDestinationInput
 ): Promise<{ address: string; counterpartyAccountId: string | null; walletId: string | null }> {
-  if ("walletId" in destination) {
+  if (destination.type === "wallet") {
     const wallet = resolveWallet((await resolveScope(c)).wallets, destination.walletId);
     return { address: wallet.publicKey, counterpartyAccountId: null, walletId: wallet.walletId };
   }

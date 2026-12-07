@@ -1,7 +1,15 @@
 import {
+  COLLECTION_ATTEMPT_STATUS_SOURCES,
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
+  COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
+  PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
+  PAYMENT_SUBSCRIPTION_RUNNING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   paymentSubscriptionCollectionAttemptMetadataSchema,
 } from "@sdp/types/payments";
@@ -25,11 +33,11 @@ import type {
   PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
+  PreparedTransactionKey,
   UpdatePaymentSubscriptionCollectionAttemptInput,
   UpdatePaymentSubscriptionInput,
   UpdatePaymentSubscriptionPlanInput,
 } from "./payment-subscriptions.repository";
-import { PAYMENT_SUBSCRIPTION_PAUSE_REASONS } from "./payment-subscriptions.repository";
 
 const planRowSchema = z.object({
   id: z.string(),
@@ -94,6 +102,8 @@ const attemptRowSchema = z.object({
   attempted_at: z.string().nullable(),
   status: z.enum(PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES),
   signature: z.string().nullable(),
+  // NUMERIC comes back from pg as a string.
+  last_valid_block_height: z.string().nullable(),
   error: z.string().nullable(),
   metadata: paymentSubscriptionCollectionAttemptMetadataSchema,
   created_at: z.string(),
@@ -151,13 +161,13 @@ const preparedTransactionRowSchema = z.object({
   organization_id: z.string(),
   project_id: z.string(),
   subscription_id: z.string(),
-  operation: z.enum(["authorize", "cancel", "resume"]),
+  operation: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS),
   subscriber_address: z.string(),
   fee_payer: z.string(),
   unsigned_transaction: z.string(),
   // NUMERIC comes back from pg as a string.
   last_valid_block_height: z.string(),
-  status: z.enum(["built", "submitted", "confirmed", "failed", "expired"]),
+  status: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES),
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   request_id: z.string().nullable(),
@@ -178,7 +188,7 @@ function mapPreparedTransactionRow(
 
 async function updatePreparedTransaction(
   db: DatabaseExecutor,
-  key: { id: string; organizationId: string; projectId: string },
+  key: PreparedTransactionKey,
   set: string,
   setValues: readonly unknown[],
   guard: string,
@@ -187,9 +197,10 @@ async function updatePreparedTransaction(
   const row = await db.queryOne<Record<string, unknown>>(
     `UPDATE payment_subscription_prepared_transactions
         SET ${set}
-      WHERE id = ? AND organization_id = ? AND project_id = ? AND ${guard}
+      WHERE id = ? AND organization_id = ? AND project_id = ? AND subscription_id = ?
+        AND ${guard}
       RETURNING *`,
-    [...setValues, key.id, key.organizationId, key.projectId, ...guardValues]
+    [...setValues, key.id, key.organizationId, key.projectId, key.subscriptionId, ...guardValues]
   );
   return row === null ? null : mapPreparedTransactionRow(row);
 }
@@ -427,6 +438,28 @@ export function createPostgresPaymentSubscriptionsRepository(
       );
     },
 
+    claimPreparedTransactionSubmission(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "submitted_at = ?, updated_at = ?",
+        [params.claimedAt, params.claimedAt],
+        "status = 'built' AND (submitted_at IS NULL OR submitted_at < ?)",
+        [params.staleBefore]
+      );
+    },
+
+    releasePreparedTransactionClaim(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "submitted_at = NULL",
+        [],
+        "status = 'built' AND submitted_at = ?",
+        [params.claimedAt]
+      );
+    },
+
     recordPreparedTransactionSubmission(params) {
       return updatePreparedTransaction(
         db,
@@ -440,8 +473,52 @@ export function createPostgresPaymentSubscriptionsRepository(
           params.submittedAt,
           params.submittedAt,
         ],
-        "status = 'built'"
+        "status = 'built' AND submitted_at = ?",
+        [params.claimedAt]
       );
+    },
+
+    async getConfirmedPreparedTransactionSignature(params) {
+      const row = await db.queryOne<{ signature: string | null }>(
+        `SELECT signature FROM payment_subscription_prepared_transactions
+          WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
+            AND status = 'confirmed'
+          ORDER BY finished_at DESC NULLS LAST, id DESC
+          LIMIT 1`,
+        [params.organizationId, params.projectId, params.subscriptionId, params.operation]
+      );
+      return row?.signature ?? null;
+    },
+
+    async cancelSubscriptionForMerchant(params) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `WITH canceled AS (
+           UPDATE payment_subscriptions
+              SET status = 'canceled', canceled_at = ?, next_collection_due_at = NULL,
+                  updated_at = ?
+            WHERE id = ? AND organization_id = ? AND project_id = ? AND status = ?
+            RETURNING *
+         ), expired AS (
+           UPDATE payment_subscription_prepared_transactions tx
+              SET status = 'expired', updated_at = ?
+             FROM canceled
+            WHERE tx.subscription_id = canceled.id
+              AND tx.organization_id = canceled.organization_id
+              AND tx.project_id = canceled.project_id
+              AND tx.status = 'built'
+         )
+         SELECT * FROM canceled`,
+        [
+          params.canceledAt,
+          params.canceledAt,
+          params.subscriptionId,
+          params.organizationId,
+          params.projectId,
+          params.expectedStatus,
+          params.canceledAt,
+        ]
+      );
+      return row === null ? null : mapSubscriptionRow(row);
     },
 
     clearPreparedTransactionSubmission(params) {
@@ -475,7 +552,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
               AND plan.project_id = s.project_id
             WHERE p.environment = ?
-              AND s.status IN ('active', 'canceling')
+              AND s.status = ANY(?::text[])
               AND s.next_collection_due_at IS NOT NULL AND s.next_collection_due_at <= ?
               AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
               AND NOT EXISTS (
@@ -489,7 +566,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND active_attempt.project_id = s.project_id
                        AND active_attempt.subscription_id = s.id
                        AND active_attempt.due_at = s.next_collection_due_at
-                       AND active_attempt.status IN ('pending', 'processing', 'confirmed'))
+                       AND active_attempt.status = ANY(?::text[]))
               AND NOT EXISTS (
                     SELECT 1 FROM payment_subscription_collection_attempts failed_attempt
                      WHERE failed_attempt.organization_id = s.organization_id
@@ -501,7 +578,43 @@ export function createPostgresPaymentSubscriptionsRepository(
             ORDER BY s.next_collection_due_at ASC, s.id ASC
             LIMIT ?`
         )
-        .bind(environment, dueBefore, retryBefore, limit)
+        .bind(
+          environment,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          dueBefore,
+          [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE],
+          retryBefore,
+          limit
+        )
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapSubscriptionRow);
+    },
+
+    async listRecoverableDirectCollections({ environment, staleBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT s.* FROM payment_subscriptions s
+             JOIN projects p ON p.id = s.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+             JOIN payment_subscription_collection_attempts held
+               ON held.organization_id = s.organization_id AND held.project_id = s.project_id
+              AND held.subscription_id = s.id AND held.due_at = s.next_collection_due_at
+            WHERE p.environment = ?
+              AND s.status = ANY(?::text[])
+              AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payments owner
+                     WHERE owner.subscription_id = s.id
+                       AND owner.organization_id = s.organization_id
+                       AND owner.project_id = s.project_id)
+              AND ((held.status = 'processing' AND held.updated_at <= ?)
+                   OR held.status = 'confirmed')
+            ORDER BY held.updated_at ASC, s.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES], staleBefore, limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
     },
@@ -526,7 +639,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           `SELECT s.* FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
             WHERE p.environment = ?
-              AND (s.status IN ('active', 'paused', 'canceling')
+              AND (s.status = ANY(?::text[])
                    OR (s.status = 'pending_authorization' AND s.subscription_pda IS NOT NULL))
               AND NOT EXISTS (
                     SELECT 1 FROM payment_recurring_payments owner
@@ -541,7 +654,7 @@ export function createPostgresPaymentSubscriptionsRepository(
             ORDER BY s.last_reconciled_at ASC NULLS FIRST, s.id ASC
             LIMIT ?`
         )
-        .bind(environment, limit)
+        .bind(environment, [...PAYMENT_SUBSCRIPTION_RUNNING_STATUSES], limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
     },
@@ -600,7 +713,8 @@ export function createPostgresPaymentSubscriptionsRepository(
         params,
         "status = 'archived', updated_at = ?",
         [params.updatedAt],
-        "status IN ('draft', 'active')"
+        "status = ANY(?::text[])",
+        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES]]
       );
     },
 
@@ -610,7 +724,8 @@ export function createPostgresPaymentSubscriptionsRepository(
         params,
         `activation_signature = ?, activation_last_valid_block_height = ?::numeric, updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
-        "status = 'draft' AND activation_signature IS NULL"
+        "status = 'draft' AND activation_signature IS NULL AND updated_at = ?",
+        [params.expectedUpdatedAt]
       );
     },
 
@@ -638,7 +753,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           params.activatedAt,
           params.activatedAt,
         ],
-        "status = 'draft'"
+        "status = 'draft' AND updated_at = ?",
+        [params.expectedUpdatedAt]
       );
     },
 
@@ -1038,19 +1154,15 @@ export function createPostgresPaymentSubscriptionsRepository(
                   attempted_at = CASE WHEN ?::boolean THEN ? ELSE attempted_at END,
                   status = COALESCE(?, status),
                   signature = CASE WHEN ?::boolean THEN ? ELSE signature END,
+                  last_valid_block_height =
+                    CASE WHEN ?::boolean THEN ?::numeric ELSE last_valid_block_height END,
                   error = CASE WHEN ?::boolean THEN ? ELSE error END,
                   metadata = CASE WHEN ?::boolean THEN ?::jsonb ELSE metadata END,
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
-              AND (
-                ?::text IS NULL
-                OR ?::text = status
-                OR (?::text = 'processing' AND status = 'pending')
-                OR (?::text = 'confirmed' AND status IN ('pending', 'processing'))
-                OR (?::text = 'failed' AND status IN ('pending', 'processing'))
-              )
+              AND (?::text IS NULL OR status = ANY(?::text[]))
           RETURNING *`
         )
         .bind(
@@ -1061,6 +1173,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status ?? null,
           input.signature !== undefined,
           input.signature ?? null,
+          input.lastValidBlockHeight !== undefined,
+          input.lastValidBlockHeight ?? null,
           input.error !== undefined,
           input.error ?? null,
           input.metadata !== undefined,
@@ -1070,10 +1184,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.organizationId,
           input.projectId,
           input.status ?? null,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null
+          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]]
         )
         .first<AttemptQueryRow>();
 

@@ -13,12 +13,18 @@ export const paymentSubscriptionPlanStatusSchema = z.enum(PAYMENT_SUBSCRIPTION_P
  * counterparty's Solana account or one of the organization's wallets. SDP derives the address and
  * pulls only into it.
  */
-export const subscriptionPlanDestinationSchema = z.union([
+export const subscriptionPlanDestinationSchema = z.discriminatedUnion("type", [
   z
-    .object({ counterpartyId: z.string().min(1), counterpartyAccountId: z.string().min(1) })
+    .object({
+      type: z.literal("counterparty_account"),
+      counterpartyId: z.string().min(1),
+      counterpartyAccountId: z.string().min(1),
+    })
     .strict(),
-  z.object({ walletId: z.string().min(1) }).strict(),
+  z.object({ type: z.literal("wallet"), walletId: z.string().min(1) }).strict(),
 ]);
+
+export type SubscriptionPlanDestinationInput = z.infer<typeof subscriptionPlanDestinationSchema>;
 
 const metadataUriSchema = z
   .string()

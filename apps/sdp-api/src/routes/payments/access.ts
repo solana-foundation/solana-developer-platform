@@ -6,9 +6,11 @@ import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { AuthorizeInput } from "@/middleware/authorize";
 import { paymentRequestParamsSchema } from "@/routes/payments/payment-requests/schemas";
+import type { SubscriptionPlanDestinationInput } from "@/routes/payments/subscription-plans/schemas";
 import {
   type AppContext,
   getCounterpartiesRepository,
+  getCounterpartyAccountsRepository,
   getPaymentSubscriptionsRepository,
 } from "./context";
 import { findRetainedPaymentWalletByWalletId } from "./wallets";
@@ -66,33 +68,57 @@ export async function authorizeExistingPaymentRequest(
 }
 
 /**
- * The owner wallet and any puller wallet, each in the caller's project whatever
- * its status, so a foreign wallet is a 404 before the key. Whether it is active
- * is the handler's.
+ * The owner wallet, any puller wallet, and the destination the body names (a wallet, or a
+ * counterparty and its account), each in the caller's project whatever its status, so a foreign
+ * one is a 404 before the key. Whether it is active is the handler's.
  */
 async function authorizePlanWallets(
   c: AppContext,
   ownerWalletId: string,
   pullerWalletId: string | null | undefined,
-  destination?: { walletId?: string } | null
+  destination?: SubscriptionPlanDestinationInput | null
 ): Promise<void> {
   const walletIds = [ownerWalletId];
   if (typeof pullerWalletId === "string") walletIds.push(pullerWalletId);
-  if (destination && typeof destination.walletId === "string") walletIds.push(destination.walletId);
-  const wallets = await Promise.all(
-    walletIds.map((walletId) => findRetainedPaymentWalletByWalletId(c, walletId))
-  );
+  if (destination?.type === "wallet") walletIds.push(destination.walletId);
+  const [wallets] = await Promise.all([
+    Promise.all(walletIds.map((walletId) => findRetainedPaymentWalletByWalletId(c, walletId))),
+    destination?.type === "counterparty_account"
+      ? authorizeCounterpartyAccount(c, destination)
+      : Promise.resolve(),
+  ]);
   if (wallets.some((wallet) => wallet === null)) {
     throw walletNotFound();
   }
 }
 
-/** Plan create: the owner wallet and any puller wallet the body names. */
+/** A counterparty and its account, in the caller's project, whatever their status. */
+async function authorizeCounterpartyAccount(
+  c: AppContext,
+  destination: { counterpartyId: string; counterpartyAccountId: string }
+): Promise<void> {
+  const tenant = { organizationId: getAuth(c).organizationId, projectId: requireProjectId(c) };
+  const [counterparty, account] = await Promise.all([
+    getCounterpartiesRepository(c).getCounterpartyById({
+      counterpartyId: destination.counterpartyId,
+      ...tenant,
+    }),
+    getCounterpartyAccountsRepository(c).getCounterpartyAccountById({
+      counterpartyAccountId: destination.counterpartyAccountId,
+      counterpartyId: destination.counterpartyId,
+      ...tenant,
+    }),
+  ]);
+  if (!counterparty) throw notFound("Counterparty");
+  if (!account) throw notFound("Counterparty account");
+}
+
+/** Plan create: the owner wallet, any puller wallet and the destination the body names. */
 export async function authorizeSubscriptionPlanCreate(c: AppContext, input: AuthorizeInput) {
   const { ownerWalletId, pullerWalletId, destination } = body<{
     ownerWalletId: string;
     pullerWalletId?: string;
-    destination?: { walletId?: string };
+    destination?: SubscriptionPlanDestinationInput;
   }>(input);
   await authorizePlanWallets(c, ownerWalletId, pullerWalletId, destination);
 }
@@ -109,7 +135,7 @@ export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: Auth
   }
   const { pullerWalletId, destination } = body<{
     pullerWalletId?: string | null;
-    destination?: { walletId?: string } | null;
+    destination?: SubscriptionPlanDestinationInput | null;
   }>(input);
   await authorizePlanWallets(c, plan.owner_wallet_id, pullerWalletId, destination);
   return plan;

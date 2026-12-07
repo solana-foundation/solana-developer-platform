@@ -1,27 +1,41 @@
+import { COLLECTION_ATTEMPT_STATUS_SOURCES } from "@sdp/types/payments";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  PaymentSubscriptionCollectionAttemptRow,
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionRow,
-  PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { AppError } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import { SigningDeadlineError } from "@/services/custody/signing/signing-timeout";
+import type { SavedSendOutcome } from "@/services/payments/recurring-payments/shared";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import { env } from "@/test/helpers/env";
+import type { DirectCollectionRepository, DirectCollectionTransaction } from "./collection";
 
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 const SUBSCRIBER = address("7iQJKBEwzBccKMvyZgnPmXfSPJB5XjN7hE2vgGYX5Kkv");
 const DESTINATION = address("9wVmMF2GpxZMsJLxCv2xXWjDWVv8HtqTmKqnZxNKkYTz");
-const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const HOUR = 3600n;
 const ANCHOR = 1_800_000_000n;
+/** A well-formed signature (base58 of 64 bytes), as a send saved it. */
+const SIGNATURE =
+  "DyXZZCSiBREJ8YZ5cULd7PVdKpbkhHvHJ7otbJmLJajJtRsyq1irMMqKimYeKvRmZ8Sc2qWLhKjYR4ekM8RSzkV";
 
 const chain = vi.hoisted(() => ({
   delegation: null as null | Record<string, unknown>,
   sends: 0,
-  sendError: null as null | Error,
+  /** Thrown before the send saves its signature: nothing left. */
+  errorBeforeSave: null as null | Error,
+  /** Thrown after the send saved its signature, without clearing it: the outcome is unknown. */
+  errorAfterSave: null as null | Error,
+  /** Thrown after the send cleared its saved signature: a definite refusal. */
+  refusal: null as null | Error,
+  confirmError: null as null | Error,
+  savedSend: "succeeded" as SavedSendOutcome,
 }));
 
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
@@ -34,7 +48,7 @@ vi.mock("@/services/solana/signer", () => ({
 vi.mock("@/services/sponsorship.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/sponsorship.service")>()),
   resolveProjectSponsorshipScope: async () => ({}),
-  createSponsorshipFeePayment: () => ({ getFeePayer: async () => OWNER }),
+  resolveSponsoredFeePayer: async () => OWNER,
 }));
 vi.mock("@solana/subscriptions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@solana/subscriptions")>()),
@@ -50,54 +64,78 @@ vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) 
     mint: MINT,
     tokenProgram: address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),
   }),
-  confirmSubscriptionSignature: async () => {},
+  confirmSubscriptionSignature: async () => {
+    if (chain.confirmError) throw chain.confirmError;
+  },
+  readSavedSend: async () => chain.savedSend,
   sendCustodySignedSubscriptionInstructions: async (input: {
-    submissionStore: { persistSigned(send: { signature: string }): Promise<void> };
+    submissionStore: {
+      persistSigned(send: {
+        signature: string;
+        signedTransaction: string;
+        lastValidBlockHeight: string;
+      }): Promise<void>;
+      clearSigned(signature: string): Promise<void>;
+    };
   }) => {
-    if (chain.sendError) throw chain.sendError;
+    if (chain.errorBeforeSave) throw chain.errorBeforeSave;
     chain.sends += 1;
-    await input.submissionStore.persistSigned({ signature: `sig_${chain.sends}` });
-    return `sig_${chain.sends}`;
+    const signature = `sig_${chain.sends}`;
+    await input.submissionStore.persistSigned({
+      signature,
+      signedTransaction: "AA==",
+      lastValidBlockHeight: "150",
+    });
+    if (chain.refusal) {
+      await input.submissionStore.clearSigned(signature);
+      throw chain.refusal;
+    }
+    if (chain.errorAfterSave) throw chain.errorAfterSave;
+    return signature;
   },
 }));
 
 const { collectDirectSubscription, currentChainPeriod } = await import("./collection");
 
-const plan = {
+const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
+
+const plan: PaymentSubscriptionPlanRow = {
   id: "psp_test",
   organization_id: "org_test",
   project_id: "prj_test",
+  owner_wallet_id: "wal_owner",
   owner_address: OWNER,
-  program_plan_id: "7",
-  period_hours: 1,
-  status: "active",
   token: MINT,
   amount: "1",
+  period_hours: 1,
+  program_plan_id: "7",
+  plan_pda: null,
   destination_address: DESTINATION,
+  puller_wallet_id: null,
+  puller_address: null,
+  metadata_uri: null,
+  status: "active",
+  destination_counterparty_account_id: null,
+  destination_wallet_id: null,
+  program_plan_created_at: "1770000000",
+  activation_signature: null,
+  activation_last_valid_block_height: null,
+  activated_at: iso(ANCHOR),
   puller_custody_wallet_id: "cwlt_owner",
-} as unknown as PaymentSubscriptionPlanRow;
-const pullerWallet = {
+  created_by: null,
+  created_at: iso(ANCHOR),
+  updated_at: iso(ANCHOR),
+};
+const pullerWallet: CustodyWallet = {
   id: "cwlt_owner",
   walletId: "wal_owner",
   publicKey: OWNER,
-} as unknown as CustodyWallet;
-
-let attempts: Record<string, unknown>[];
-let updates: Record<string, unknown>[];
-const repo = {
-  createCollectionAttempt: async (input: Record<string, unknown>) => {
-    attempts.push(input);
-    return { id: input.id, ...input };
-  },
-  updateCollectionAttempt: async (input: Record<string, unknown>) => {
-    attempts.push(input);
-    return input;
-  },
-  updateSubscription: async (input: Record<string, unknown>) => {
-    updates.push(input);
-    return { ...subscription(), ...input } as unknown as PaymentSubscriptionRow;
-  },
-} as unknown as PaymentSubscriptionsRepository;
+  label: null,
+  purpose: null,
+  status: "active",
+  createdAt: iso(ANCHOR),
+  custodyConfigId: "ccfg_test",
+};
 
 function subscription(overrides: Partial<PaymentSubscriptionRow> = {}): PaymentSubscriptionRow {
   return {
@@ -105,22 +143,152 @@ function subscription(overrides: Partial<PaymentSubscriptionRow> = {}): PaymentS
     organization_id: "org_test",
     project_id: "prj_test",
     plan_id: "psp_test",
+    counterparty_id: "cp_test",
     subscriber_address: SUBSCRIBER,
+    subscriber_token_account: null,
+    subscription_pda: null,
+    subscription_authority_address: null,
+    authorization_signature: null,
     status: "active",
-    next_collection_due_at: new Date(Number(ANCHOR) * 1000).toISOString(),
+    current_period_start_at: iso(ANCHOR),
+    next_collection_due_at: iso(ANCHOR),
+    cancel_at: null,
+    canceled_at: null,
+    paused_reason: null,
     failed_collection_attempts: 0,
+    last_reconciled_at: null,
+    created_by: null,
+    created_at: iso(ANCHOR),
+    updated_at: iso(ANCHOR),
     ...overrides,
-  } as unknown as PaymentSubscriptionRow;
+  };
 }
 
-function delegation(overrides: Record<string, unknown> = {}) {
-  return { currentPeriodStartTs: ANCHOR, amountPulledInPeriod: 0n, expiresAtTs: 0n, ...overrides };
+function heldAttempt(
+  overrides: Partial<PaymentSubscriptionCollectionAttemptRow> = {}
+): PaymentSubscriptionCollectionAttemptRow {
+  return {
+    id: "psca_held",
+    organization_id: "org_test",
+    project_id: "prj_test",
+    subscription_id: "psub_test",
+    transfer_id: null,
+    token: MINT,
+    amount: "1",
+    due_at: iso(ANCHOR),
+    attempted_at: iso(ANCHOR),
+    status: "processing",
+    signature: null,
+    last_valid_block_height: null,
+    error: null,
+    metadata: { source: "automated", direct: true, initiatedByKeyId: null },
+    created_at: iso(ANCHOR),
+    updated_at: iso(ANCHOR),
+    ...overrides,
+  };
 }
 
-const collect = (sub = subscription(), admitStart = async () => {}) =>
-  collectDirectSubscription({
+/** The database the fake repository reads and writes; a transaction commits a staged copy. */
+interface Store {
+  subscription: PaymentSubscriptionRow;
+  attempts: PaymentSubscriptionCollectionAttemptRow[];
+}
+let store: Store;
+
+function fakeRepo(state: () => Store): DirectCollectionRepository {
+  return {
+    async getCollectionAttemptByDue({ subscriptionId, dueAt, statuses }) {
+      const found = state()
+        .attempts.filter(
+          (row) =>
+            row.subscription_id === subscriptionId &&
+            row.due_at === dueAt &&
+            (statuses === undefined || statuses.some((status) => status === row.status))
+        )
+        .at(-1);
+      return found === undefined ? null : { ...found };
+    },
+    async createCollectionAttempt(input) {
+      const row: PaymentSubscriptionCollectionAttemptRow = {
+        id: input.id,
+        organization_id: input.organizationId,
+        project_id: input.projectId,
+        subscription_id: input.subscriptionId,
+        transfer_id: input.transferId,
+        token: input.token,
+        amount: input.amount,
+        due_at: input.dueAt,
+        attempted_at: input.attemptedAt,
+        status: input.status,
+        signature: input.signature,
+        last_valid_block_height: null,
+        error: input.error,
+        metadata: input.metadata,
+        created_at: input.createdAt,
+        updated_at: input.updatedAt,
+      };
+      state().attempts.push(row);
+      return { ...row };
+    },
+    async updateCollectionAttempt(input) {
+      const row = state().attempts.find((candidate) => candidate.id === input.attemptId);
+      if (row === undefined) return null;
+      if (
+        input.status !== undefined &&
+        !COLLECTION_ATTEMPT_STATUS_SOURCES[input.status].some((source) => source === row.status)
+      ) {
+        return null;
+      }
+      if (input.status !== undefined) row.status = input.status;
+      if (input.signature !== undefined) row.signature = input.signature;
+      if (input.lastValidBlockHeight !== undefined) {
+        row.last_valid_block_height = input.lastValidBlockHeight;
+      }
+      if (input.error !== undefined) row.error = input.error;
+      row.updated_at = input.updatedAt;
+      return { ...row };
+    },
+    async updateSubscription(input) {
+      const row = state().subscription;
+      if (
+        input.expectedNextCollectionDueAt !== undefined &&
+        row.next_collection_due_at !== input.expectedNextCollectionDueAt
+      ) {
+        return null;
+      }
+      if (input.expectedStatus !== undefined && row.status !== input.expectedStatus) return null;
+      if (input.status !== undefined) row.status = input.status;
+      if (input.currentPeriodStartAt !== undefined) {
+        row.current_period_start_at = input.currentPeriodStartAt;
+      }
+      if (input.nextCollectionDueAt !== undefined) {
+        row.next_collection_due_at = input.nextCollectionDueAt;
+      }
+      if (input.failedCollectionAttempts !== undefined) {
+        row.failed_collection_attempts = input.failedCollectionAttempts;
+      }
+      if (input.pausedReason !== undefined) row.paused_reason = input.pausedReason;
+      row.updated_at = input.updatedAt;
+      return { ...row };
+    },
+  };
+}
+
+const repo = fakeRepo(() => store);
+/** Commits the staged copy only when the work succeeds, as a rolled-back transaction would not. */
+const inTransaction: DirectCollectionTransaction = async (work) => {
+  const staged = structuredClone(store);
+  const result = await work(fakeRepo(() => staged));
+  store = staged;
+  return result;
+};
+
+/** Collects `sub` as this run read it; the store holds what the database does. */
+function collect(sub = subscription(), admitStart = async () => {}) {
+  return collectDirectSubscription({
     env,
     repo,
+    inTransaction,
     subscription: sub,
     plan,
     pullerWallet,
@@ -129,6 +297,17 @@ const collect = (sub = subscription(), admitStart = async () => {}) =>
     idempotencyKey: null,
     admitStart,
   });
+}
+
+/** Seeds the store's subscription, then collects it as read. */
+function collectSeeded(overrides: Partial<PaymentSubscriptionRow> = {}) {
+  store.subscription = subscription(overrides);
+  return collect(store.subscription);
+}
+
+function delegation(overrides: Record<string, unknown> = {}) {
+  return { currentPeriodStartTs: ANCHOR, amountPulledInPeriod: 0n, expiresAtTs: 0n, ...overrides };
+}
 
 function at(seconds: bigint) {
   vi.useFakeTimers({ now: Number(seconds) * 1000, toFake: ["Date"] });
@@ -137,9 +316,12 @@ function at(seconds: bigint) {
 beforeEach(() => {
   chain.delegation = delegation();
   chain.sends = 0;
-  chain.sendError = null;
-  attempts = [];
-  updates = [];
+  chain.errorBeforeSave = null;
+  chain.errorAfterSave = null;
+  chain.refusal = null;
+  chain.confirmError = null;
+  chain.savedSend = "succeeded";
+  store = { subscription: subscription(), attempts: [] };
   at(ANCHOR + 60n);
 });
 
@@ -159,92 +341,47 @@ describe("currentChainPeriod", () => {
 });
 
 describe("collectDirectSubscription", () => {
-  it("pulls one period, saving the signature first, and moves the due time to the next", async () => {
-    const result = await collect();
+  it("pulls one period, saving the signature and its expiry first, and moves the due time on", async () => {
+    const result = await collectSeeded();
     expect(result.outcome).toBe("collected");
     expect(chain.sends).toBe(1);
-    expect(attempts.map((row) => row.status ?? (row.signature ? "signed" : "?"))).toEqual([
-      "processing",
-      "signed",
-      "confirmed",
+    expect(store.attempts).toEqual([
+      expect.objectContaining({
+        status: "confirmed",
+        signature: "sig_1",
+        last_valid_block_height: "150",
+      }),
     ]);
-    expect(updates.at(-1)).toMatchObject({
-      currentPeriodStartAt: new Date(Number(ANCHOR) * 1000).toISOString(),
-      nextCollectionDueAt: new Date(Number(ANCHOR + HOUR) * 1000).toISOString(),
-      failedCollectionAttempts: 0,
+    expect(store.subscription).toMatchObject({
+      current_period_start_at: iso(ANCHOR),
+      next_collection_due_at: iso(ANCHOR + HOUR),
+      failed_collection_attempts: 0,
     });
   });
 
   it("collects only the current period after skipped ones, never catching up", async () => {
     at(ANCHOR + 3n * HOUR + 30n);
-    await collect();
+    await collectSeeded();
     expect(chain.sends).toBe(1);
-    expect(attempts[0]).toMatchObject({
-      dueAt: new Date(Number(ANCHOR + 3n * HOUR) * 1000).toISOString(),
-    });
+    expect(store.attempts[0]).toMatchObject({ due_at: iso(ANCHOR + 3n * HOUR) });
   });
 
   it("sends nothing when the chain shows this period already pulled", async () => {
     chain.delegation = delegation({ amountPulledInPeriod: 1_000_000n });
-    const result = await collect();
+    const result = await collectSeeded();
     expect(result.outcome).toBe("already_collected");
     expect(chain.sends).toBe(0);
-    expect(attempts).toEqual([]);
+    expect(store.attempts).toEqual([]);
+    expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
   });
 
   it("collects a canceling subscription until its cancel takes effect, then stops", async () => {
     chain.delegation = delegation({ expiresAtTs: ANCHOR + HOUR });
-    expect((await collect(subscription({ status: "canceling" }))).outcome).toBe("collected");
+    expect((await collectSeeded({ status: "canceling" })).outcome).toBe("collected");
     at(ANCHOR + HOUR + 10n);
     chain.sends = 0;
-    expect((await collect(subscription({ status: "canceling" }))).outcome).toBe("ended");
+    expect((await collect({ ...store.subscription, status: "canceling" })).outcome).toBe("ended");
     expect(chain.sends).toBe(0);
-  });
-
-  it("skips a period money admission refuses, without signing", async () => {
-    const result = await collect(subscription(), async () => {
-      throw new MoneyMovementRefusedError("organization_inactive");
-    });
-    expect(result.outcome).toBe("skipped");
-    expect(chain.sends).toBe(0);
-    expect(attempts.at(-1)).toMatchObject({ status: "skipped" });
-  });
-
-  it("pauses after the fifth failed period, and at once on a custody policy refusal", async () => {
-    chain.sendError = new AppError("TRANSACTION_FAILED", "failed");
-    await collect(subscription({ failed_collection_attempts: 4 }));
-    expect(updates.at(-1)).toMatchObject({
-      failedCollectionAttempts: 5,
-      status: "paused",
-      pausedReason: "failed_attempts",
-    });
-    chain.sendError = new AppError("CUSTODY_POLICY_REFUSED", "refused");
-    await collect(subscription({ failed_collection_attempts: 0 }));
-    expect(updates.at(-1)).toMatchObject({
-      status: "paused",
-      pausedReason: "custody_policy_refused",
-    });
-    chain.sendError = new AppError("TRANSACTION_FAILED", "failed");
-    await collect(subscription({ failed_collection_attempts: 1 }));
-    expect(updates.at(-1)).toMatchObject({ failedCollectionAttempts: 2 });
-    expect(updates.at(-1)).not.toHaveProperty("status");
-  });
-
-  it("pauses with custody_approval_required when the puller's signing keeps timing out", async () => {
-    chain.sendError = new SigningDeadlineError("Custody signing timed out after 75000ms");
-    await collect(subscription({ failed_collection_attempts: 1 }));
-    expect(updates.at(-1)).toMatchObject({ failedCollectionAttempts: 2 });
-    expect(updates.at(-1)).not.toHaveProperty("status");
-    expect(attempts.at(-1)).toMatchObject({
-      status: "failed",
-      error: "The puller's custody provider did not sign in time",
-    });
-    await collect(subscription({ failed_collection_attempts: 4 }));
-    expect(updates.at(-1)).toMatchObject({
-      failedCollectionAttempts: 5,
-      status: "paused",
-      pausedReason: "custody_approval_required",
-    });
   });
 
   it("refuses a wallet that is not the plan's collector", async () => {
@@ -252,14 +389,205 @@ describe("collectDirectSubscription", () => {
       collectDirectSubscription({
         env,
         repo,
+        inTransaction,
         subscription: subscription(),
         plan,
-        pullerWallet: { ...pullerWallet, id: "cwlt_other" } as CustodyWallet,
+        pullerWallet: { ...pullerWallet, id: "cwlt_other" },
         trigger: "manual",
         initiatedByKeyId: null,
         idempotencyKey: null,
         admitStart: async () => {},
       })
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  describe("a refused period", () => {
+    const refuse = async () => {
+      throw new MoneyMovementRefusedError("organization_inactive");
+    };
+
+    it("is skipped, with the due time moved on in the same write, without signing", async () => {
+      const result = await collect(store.subscription, refuse);
+      expect(result.outcome).toBe("skipped");
+      expect(chain.sends).toBe(0);
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "skipped" })]);
+      expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
+      expect(result.attempt).toMatchObject({ status: "skipped" });
+    });
+
+    it("leaves the attempt as it was when the due time changed underneath it", async () => {
+      // Another writer moved the due time on after this run read the subscription.
+      const read = store.subscription;
+      store.subscription = { ...read, next_collection_due_at: iso(ANCHOR + HOUR) };
+      await expect(collect(read, refuse)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
+      expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
+    });
+  });
+
+  describe("failed periods", () => {
+    it("pauses after the fifth failed period, and at once on a custody policy refusal", async () => {
+      chain.errorBeforeSave = new AppError("TRANSACTION_FAILED", "failed");
+      await collectSeeded({ failed_collection_attempts: 4 });
+      expect(store.subscription).toMatchObject({
+        failed_collection_attempts: 5,
+        status: "paused",
+        paused_reason: "failed_attempts",
+      });
+      chain.errorBeforeSave = new AppError("CUSTODY_POLICY_REFUSED", "refused");
+      store.attempts = [];
+      await collectSeeded();
+      expect(store.subscription).toMatchObject({
+        status: "paused",
+        paused_reason: "custody_policy_refused",
+      });
+      chain.errorBeforeSave = new AppError("TRANSACTION_FAILED", "failed");
+      store.attempts = [];
+      await collectSeeded({ failed_collection_attempts: 1 });
+      expect(store.subscription).toMatchObject({ failed_collection_attempts: 2, status: "active" });
+    });
+
+    it("pauses with custody_approval_required when the puller's signing keeps timing out", async () => {
+      chain.errorBeforeSave = new SigningDeadlineError("Custody signing timed out after 75000ms");
+      await collectSeeded({ failed_collection_attempts: 1 });
+      expect(store.subscription).toMatchObject({ failed_collection_attempts: 2, status: "active" });
+      expect(store.attempts.at(-1)).toMatchObject({
+        status: "failed",
+        error: "The puller's custody provider did not sign in time",
+      });
+      store.attempts = [];
+      await collectSeeded({ failed_collection_attempts: 4 });
+      expect(store.subscription).toMatchObject({
+        failed_collection_attempts: 5,
+        status: "paused",
+        paused_reason: "custody_approval_required",
+      });
+    });
+
+    it("counts a pull the chain failed, and a send preflight refused", async () => {
+      chain.confirmError = new AppError("TRANSACTION_FAILED", "The collection failed on chain");
+      expect((await collectSeeded()).outcome).toBe("failed");
+      expect(store.subscription.failed_collection_attempts).toBe(1);
+      chain.confirmError = null;
+      chain.refusal = new AppError("TRANSACTION_FAILED", "preflight refused");
+      store.attempts = [];
+      expect((await collectSeeded()).outcome).toBe("failed");
+      expect(store.attempts).toEqual([
+        expect.objectContaining({ status: "failed", signature: null }),
+      ]);
+    });
+
+    it("leaves a send whose confirmation timed out open, counting nothing", async () => {
+      chain.confirmError = new Error("confirmation timed out");
+      await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts[0]).toMatchObject({ status: "processing", signature: "sig_1" });
+      expect(store.subscription.failed_collection_attempts).toBe(0);
+    });
+
+    it("leaves an unanswered broadcast open, counting nothing", async () => {
+      chain.errorAfterSave = new Error("socket hang up");
+      await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([
+        expect.objectContaining({ status: "processing", signature: "sig_1" }),
+      ]);
+      expect(store.subscription.failed_collection_attempts).toBe(0);
+    });
+  });
+
+  describe("the due period", () => {
+    it("points the due time at the attempted period after an unpause mid-period, keeping its count", async () => {
+      // The unpause made it due at once, mid-period; the period's failures were reset then.
+      chain.errorBeforeSave = new AppError("TRANSACTION_FAILED", "failed");
+      await collectSeeded({
+        next_collection_due_at: iso(ANCHOR + 30n),
+        failed_collection_attempts: 2,
+      });
+      expect(store.attempts[0]).toMatchObject({ due_at: iso(ANCHOR), status: "failed" });
+      // The failed attempt and the due time agree, so the due list's retry backoff applies.
+      expect(store.subscription).toMatchObject({
+        next_collection_due_at: iso(ANCHOR),
+        current_period_start_at: iso(ANCHOR),
+        failed_collection_attempts: 3,
+      });
+    });
+
+    it("starts a new period's failure count over after a missed period", async () => {
+      at(ANCHOR + 2n * HOUR + 30n);
+      chain.errorBeforeSave = new AppError("TRANSACTION_FAILED", "failed");
+      await collectSeeded({ failed_collection_attempts: 4 });
+      expect(store.subscription).toMatchObject({
+        next_collection_due_at: iso(ANCHOR + 2n * HOUR),
+        current_period_start_at: iso(ANCHOR + 2n * HOUR),
+        failed_collection_attempts: 1,
+        status: "active",
+      });
+    });
+  });
+
+  describe("an attempt holding the due period", () => {
+    const stale = iso(ANCHOR - HOUR);
+
+    it("is left alone while its run may still be working", async () => {
+      store.attempts = [heldAttempt({ updated_at: iso(ANCHOR) })];
+      await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
+      expect(chain.sends).toBe(0);
+    });
+
+    it("fails a stale one that was never sent, and counts it", async () => {
+      store.attempts = [heldAttempt({ updated_at: stale })];
+      const result = await collect();
+      expect(result.outcome).toBe("failed");
+      expect(chain.sends).toBe(0);
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "failed" })]);
+      expect(store.subscription.failed_collection_attempts).toBe(1);
+    });
+
+    it("confirms a stale send that landed and moves the due time on, without sending again", async () => {
+      store.subscription = subscription({ failed_collection_attempts: 2 });
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      chain.savedSend = "succeeded";
+      const result = await collect(store.subscription);
+      expect(result.outcome).toBe("collected");
+      expect(chain.sends).toBe(0);
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "confirmed" })]);
+      expect(store.subscription).toMatchObject({
+        next_collection_due_at: iso(ANCHOR + HOUR),
+        failed_collection_attempts: 0,
+      });
+    });
+
+    it.each([
+      ["failed", "The collection failed on chain"],
+      ["expired", "The collection expired without landing on chain"],
+    ] as const)("records a stale send that %s as a failed period", async (outcome, error) => {
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      chain.savedSend = outcome;
+      expect((await collect()).outcome).toBe("failed");
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "failed", error })]);
+      expect(store.subscription.failed_collection_attempts).toBe(1);
+    });
+
+    it("keeps a stale send that may still land open", async () => {
+      store.attempts = [
+        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+      ];
+      chain.savedSend = "pending";
+      await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
+      expect(store.subscription.failed_collection_attempts).toBe(0);
+    });
+
+    it("moves the due time on past a confirmed attempt it never left", async () => {
+      store.attempts = [heldAttempt({ status: "confirmed", signature: SIGNATURE })];
+      const result = await collect();
+      expect(result.outcome).toBe("collected");
+      expect(chain.sends).toBe(0);
+      expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR + HOUR));
+    });
   });
 });

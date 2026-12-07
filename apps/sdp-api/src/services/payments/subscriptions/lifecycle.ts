@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import type { SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
+import { isRunningPaymentSubscriptionStatus } from "@sdp/types/payments";
 import { type Address, createNoopSigner, type MaybeAccount } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
@@ -22,9 +23,9 @@ import {
 import type { Env } from "@/types/env";
 import {
   answerLiveBuild,
-  createSponsor,
   type PreparedSubscriptionOperation,
   settleSubscriptionAuthorization,
+  sponsorFeePayer,
   storeBuild,
   tenantOf,
 } from "./authorization";
@@ -68,7 +69,7 @@ export async function buildSubscriptionCancel(input: {
   if (!delegation.exists || delegation.data.expiresAtTs !== 0n) {
     throw conflict("The subscription is already canceled on chain");
   }
-  const feePayer = await (await createSponsor(env, subscription, "cancel")).getFeePayer();
+  const feePayer = await sponsorFeePayer(env, subscription);
   return storeBuild({
     repo,
     subscription,
@@ -124,7 +125,7 @@ export async function buildSubscriptionResume(input: {
     throw conflict("The subscription's cancel already took effect; it cannot be resumed");
   }
   const { mint } = await resolvePlanRuntime(plan);
-  const feePayer = await (await createSponsor(env, subscription, "resume")).getFeePayer();
+  const feePayer = await sponsorFeePayer(env, subscription);
   return storeBuild({
     repo,
     subscription,
@@ -161,40 +162,22 @@ export async function cancelSubscriptionForMerchant(input: {
     throw conflict("An expired subscription cannot be canceled");
   }
   const now = new Date().toISOString();
-  const canceled = await repo.updateSubscription({
+  // One statement: the subscription and its unsubmitted builds end together or not at all.
+  const canceled = await repo.cancelSubscriptionForMerchant({
     subscriptionId: subscription.id,
     ...tenantOf(subscription),
-    status: "canceled",
-    canceledAt: now,
-    nextCollectionDueAt: null,
     expectedStatus: subscription.status,
-    updatedAt: now,
+    canceledAt: now,
   });
   if (!canceled) throw conflict("Subscription changed concurrently");
-  // A build nobody submitted yet can no longer be: its subscription is over.
-  await Promise.all(
-    (["authorize", "cancel", "resume"] as const).map(async (operation) => {
-      const live = await repo.getLivePreparedTransaction({
-        ...tenantOf(subscription),
-        subscriptionId: subscription.id,
-        operation,
-      });
-      if (live) {
-        await repo.expirePreparedTransaction({
-          id: live.id,
-          ...tenantOf(subscription),
-          updatedAt: now,
-        });
-      }
-    })
-  );
   return canceled;
 }
 
 /**
  * What the chain says a direct subscription's status is: no delegation, or one past its
  * `expiresAtTs`, is `canceled`; one with a future `expiresAtTs` is `canceling`; one with none is
- * running, which keeps SDP's own `paused`.
+ * running. SDP's own `paused` holds until the merchant unpauses it or the subscription ends: a
+ * subscriber's cancel only records its end (`endsAt`) until it takes effect.
  */
 export function statusFromDelegation(
   delegation: MaybeAccount<SubscriptionDelegation>,
@@ -203,10 +186,12 @@ export function statusFromDelegation(
 ): { status: PaymentSubscriptionRow["status"]; endsAt: bigint | null } {
   if (!delegation.exists) return { status: "canceled", endsAt: null };
   const { expiresAtTs } = delegation.data;
-  if (expiresAtTs === 0n) {
-    return { status: current === "paused" ? "paused" : "active", endsAt: null };
+  if (expiresAtTs !== 0n && expiresAtTs <= nowSeconds) {
+    return { status: "canceled", endsAt: expiresAtTs };
   }
-  return { status: expiresAtTs > nowSeconds ? "canceling" : "canceled", endsAt: expiresAtTs };
+  const endsAt = expiresAtTs === 0n ? null : expiresAtTs;
+  if (current === "paused") return { status: "paused", endsAt };
+  return { status: endsAt === null ? "active" : "canceling", endsAt };
 }
 
 /**
@@ -236,7 +221,7 @@ export async function reconcileDirectSubscription(input: {
       authorizationSignature: null,
     });
   }
-  if (!["active", "paused", "canceling"].includes(subscription.status)) {
+  if (!isRunningPaymentSubscriptionStatus(subscription.status)) {
     return subscription;
   }
   const { subscriptionPda } = await delegationAddress(subscription, plan);
@@ -253,8 +238,7 @@ export async function reconcileDirectSubscription(input: {
     subscriptionId: subscription.id,
     ...tenantOf(subscription),
     status,
-    cancelAt:
-      status === "canceling" ? endsAtIso : status === "canceled" ? subscription.cancel_at : null,
+    cancelAt: status === "canceled" ? subscription.cancel_at : endsAtIso,
     canceledAt: status === "canceled" ? (endsAtIso ?? now.toISOString()) : null,
     nextCollectionDueAt: status === "canceled" ? null : undefined,
     lastReconciledAt: now.toISOString(),

@@ -1,3 +1,4 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   type Address,
   address,
@@ -21,7 +22,7 @@ import type {
 } from "@/db/repositories/payment-subscriptions.repository";
 
 const MEMO_PROGRAM = address("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
-const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 
 const chain = vi.hoisted(() => ({ delegation: null as null | Record<string, unknown> }));
@@ -182,7 +183,10 @@ describe("settleSubscriptionAuthorization", () => {
     repo = {
       updateSubscription: async (input: Record<string, unknown>) => {
         updates.push(input);
-        return { ...subscription(), status: input.status } as PaymentSubscriptionRow;
+        return {
+          ...subscription(),
+          status: input.status ?? "pending_authorization",
+        } as PaymentSubscriptionRow;
       },
     } as unknown as PaymentSubscriptionsRepository;
   });
@@ -219,10 +223,14 @@ describe("settleSubscriptionAuthorization", () => {
       authorizationSignature: "sig_auth",
     });
 
-  it("leaves a subscription pending while no delegation exists", async () => {
+  // Every read is stamped, so a build nobody submitted does not hold the reconciler's queue.
+  it("leaves a subscription pending while no delegation exists, stamping the read", async () => {
     chain.delegation = null;
     expect((await settle()).status).toBe("pending_authorization");
-    expect(updates).toEqual([]);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ expectedStatus: "pending_authorization" });
+    expect(updates[0]).toHaveProperty("lastReconciledAt");
+    expect(updates[0]).not.toHaveProperty("status");
   });
 
   it("activates on a matching delegation, with the chain's period start due at once", async () => {
@@ -243,7 +251,6 @@ describe("settleSubscriptionAuthorization", () => {
   it.each([
     ["another delegator", { header: { delegator: OWNER } }],
     ["other terms", { terms: { amount: 1n, periodHours: 720n, createdAt: 1_770_000_000n } }],
-    ["a cancel already set", { expiresAtTs: 1_770_002_000n }],
   ])("does not activate on %s", async (_label, overrides) => {
     const base = await delegation();
     chain.delegation = {
@@ -252,6 +259,46 @@ describe("settleSubscriptionAuthorization", () => {
       header: { ...base.header, ...((overrides as { header?: object }).header ?? {}) },
     };
     expect((await settle()).status).toBe("pending_authorization");
-    expect(updates).toEqual([]);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).not.toHaveProperty("status");
+  });
+
+  it("records a cancel the subscriber made before SDP first read it", async () => {
+    const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
+    chain.delegation = await delegation({ expiresAtTs: nowSeconds + 3_600n });
+    expect((await settle()).status).toBe("canceling");
+    expect(updates[0]).toMatchObject({
+      status: "canceling",
+      cancelAt: new Date(Number(nowSeconds + 3_600n) * 1000).toISOString(),
+      authorizationSignature: "sig_auth",
+    });
+
+    updates = [];
+    chain.delegation = await delegation({ expiresAtTs: 1_770_002_000n });
+    expect((await settle()).status).toBe("canceled");
+    expect(updates[0]).toMatchObject({
+      status: "canceled",
+      canceledAt: new Date(1_770_002_000_000).toISOString(),
+      nextCollectionDueAt: null,
+    });
+  });
+
+  it("reads the landed authorization's signature when the caller has none", async () => {
+    chain.delegation = await delegation();
+    repo = {
+      ...repo,
+      getConfirmedPreparedTransactionSignature: async () => "sig_from_build",
+    } as unknown as PaymentSubscriptionsRepository;
+    await settleSubscriptionAuthorization({
+      repo,
+      rpc: {} as never,
+      subscription: subscription(),
+      plan,
+      authorizationSignature: null,
+    });
+    expect(updates[0]).toMatchObject({
+      status: "active",
+      authorizationSignature: "sig_from_build",
+    });
   });
 });

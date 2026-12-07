@@ -40,11 +40,11 @@ import {
   buildWalletWithdrawalTransaction,
 } from "@/services/earn/vault-wallet.service";
 import { createMosaicService } from "@/services/issuance/mosaic";
-import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import {
   type CollectDueDirectSubscriptionsResult,
   collectDueDirectSubscriptions,
 } from "@/services/jobs/collect-direct-subscriptions";
+import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import {
   type ReconcileSubscriptionsResult,
   reconcileSubscriptions,

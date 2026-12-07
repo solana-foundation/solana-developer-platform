@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { confirmTransaction, getChainHeight, type SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
+import { isPaymentSubscriptionPreparedOperationAllowed } from "@sdp/types/payments";
 import {
   type Address,
   address,
@@ -30,6 +31,8 @@ import type {
   PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
+  PreparedTransactionKey,
+  UpdatePaymentSubscriptionInput,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { badRequest, conflict, internalError } from "@/lib/errors";
 import { enforceRateLimit } from "@/middleware/rate-limit";
@@ -43,6 +46,7 @@ import {
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
+  resolveSponsoredFeePayer,
 } from "@/services/sponsorship.service";
 import { submitSponsoredTransaction } from "@/services/sponsorship-submission";
 import type { Env } from "@/types/env";
@@ -52,6 +56,11 @@ const SPONSOR_SIGNATURES_PER_HOUR = 10;
 const SPONSOR_SIGNATURE_WINDOW_MS = 3_600_000;
 /** How long a submit waits for its transaction to confirm before the reconciler takes over. */
 const SUBMIT_CONFIRMATION_TIMEOUT_MS = 20_000;
+/**
+ * How long a submit holds its claim on a build before another may take it over. It covers the
+ * sponsor's signature and the save; a submit that died holding it frees the build after this.
+ */
+const SUBMIT_CLAIM_TTL_MS = 120_000;
 
 /** The movement each subscriber operation's sponsor signature serves. */
 const SPONSOR_MOVEMENTS = {
@@ -124,7 +133,7 @@ export async function buildSubscriptionAuthorization(input: {
     tokenMint: mint,
   });
   const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const feePayer = await (await createSponsor(env, subscription, "authorize")).getFeePayer();
+  const feePayer = await sponsorFeePayer(env, subscription);
   // The subscriber and the sponsor sign later: a build only names them as signers.
   const payer = createNoopSigner(feePayer);
   const subscriberSigner = createNoopSigner(subscriber);
@@ -178,6 +187,21 @@ export async function buildSubscriptionAuthorization(input: {
   });
 }
 
+function sponsorshipScope(env: Env, subscription: PaymentSubscriptionRow) {
+  return resolveProjectSponsorshipScope(env, {
+    ...tenantOf(subscription),
+    actor: { type: "subscription", id: subscription.id },
+  });
+}
+
+/** The fee payer a subscriber build names: the subscription's sponsor, by address only. */
+export async function sponsorFeePayer(
+  env: Env,
+  subscription: PaymentSubscriptionRow
+): Promise<Address> {
+  return resolveSponsoredFeePayer(env, await sponsorshipScope(env, subscription));
+}
+
 /**
  * The sponsor for a subscriber operation, scoped to the subscription so each has its own quota.
  * The subscriber signs; no custody wallet does.
@@ -189,10 +213,7 @@ export async function createSponsor(
 ) {
   return createSponsorshipFeePayment<"subscriptions">(
     env,
-    await resolveProjectSponsorshipScope(env, {
-      ...tenantOf(subscription),
-      actor: { type: "subscription", id: subscription.id },
-    }),
+    await sponsorshipScope(env, subscription),
     SPONSOR_MOVEMENTS[operation],
     { custodyWalletId: null }
   );
@@ -213,6 +234,9 @@ export async function storeBuild(input: {
   const prepared = await buildPreparedSubscriptionTransaction(input.feePayer, input.instructions, [
     subscriber,
   ]);
+  if (prepared.lastValidBlockHeight === undefined) {
+    throw internalError("A subscriber build has no blockhash window");
+  }
   const created = await repo.createPreparedTransaction({
     id: `pspt_${crypto.randomUUID()}`,
     ...tenantOf(subscription),
@@ -221,7 +245,7 @@ export async function storeBuild(input: {
     subscriberAddress: subscriber,
     feePayer: input.feePayer,
     unsignedTransaction: prepared.serialized,
-    lastValidBlockHeight: prepared.lastValidBlockHeight ?? "0",
+    lastValidBlockHeight: prepared.lastValidBlockHeight,
     createdBy: input.createdBy,
     initiatedByKeyId: input.initiatedByKeyId,
     createdAt: new Date().toISOString(),
@@ -257,6 +281,7 @@ export async function answerLiveBuild(
   await repo.expirePreparedTransaction({
     id: live.id,
     ...tenantOf(subscription),
+    subscriptionId: subscription.id,
     updatedAt: new Date().toISOString(),
   });
   return null;
@@ -360,10 +385,19 @@ export async function submitSubscriptionPreparedTransaction(input: {
   build: PaymentSubscriptionPreparedTransactionRow;
   signedTransaction: string;
   requestId: string | null;
-  settle: (rpc: SolanaRpc, subscription: PaymentSubscriptionRow) => Promise<PaymentSubscriptionRow>;
+  /** The confirmed transaction's effect, read back from chain; `signature` is the one that landed. */
+  settle: (
+    rpc: SolanaRpc,
+    subscription: PaymentSubscriptionRow,
+    signature: Signature
+  ) => Promise<PaymentSubscriptionRow>;
 }): Promise<PreparedSubscriptionOperation> {
   const { c, env, repo, plan, build } = input;
-  const key = { id: build.id, ...tenantOf(input.subscription) };
+  const key = {
+    id: build.id,
+    ...tenantOf(input.subscription),
+    subscriptionId: input.subscription.id,
+  };
   if (build.status !== "built") {
     if (build.status === "expired") {
       throw conflict("This build expired; build the transaction again");
@@ -375,12 +409,7 @@ export async function submitSubscriptionPreparedTransaction(input: {
     if (!replayed) throw conflict("This build was already submitted");
     return { subscription: input.subscription, transaction: build };
   }
-  const allowed: Record<PaymentSubscriptionPreparedOperation, readonly string[]> = {
-    authorize: ["pending_authorization"],
-    cancel: ["active", "paused"],
-    resume: ["canceling"],
-  };
-  if (!allowed[build.operation].includes(input.subscription.status)) {
+  if (!isPaymentSubscriptionPreparedOperationAllowed(build.operation, input.subscription.status)) {
     throw conflict(
       `The subscription is ${input.subscription.status}; build again if it still applies`
     );
@@ -398,7 +427,32 @@ export async function submitSubscriptionPreparedTransaction(input: {
     SPONSOR_SIGNATURES_PER_HOUR,
     { failClosed: true, windowMs: SPONSOR_SIGNATURE_WINDOW_MS, metricTier: "subscription_sponsor" }
   );
-  const feePayment = await createSponsor(env, input.subscription, build.operation);
+  // Claimed before the sponsor is asked to sign, so concurrent submits never both spend a sponsor
+  // signature: the loser answers with the build as the winner left it.
+  const claimedAt = new Date();
+  const claimToken = claimedAt.toISOString();
+  const claimed = await repo.claimPreparedTransactionSubmission({
+    ...key,
+    claimedAt: claimToken,
+    staleBefore: new Date(claimedAt.getTime() - SUBMIT_CLAIM_TTL_MS).toISOString(),
+  });
+  if (!claimed) {
+    const current = await repo.getPreparedTransactionById(key);
+    if (!current) throw conflict("This build changed concurrently");
+    return { subscription: input.subscription, transaction: current };
+  }
+  const releaseClaim = () =>
+    repo.releasePreparedTransactionClaim({
+      ...key,
+      claimedAt: claimToken,
+    });
+  let feePayment: Awaited<ReturnType<typeof createSponsor>>;
+  try {
+    feePayment = await createSponsor(env, input.subscription, build.operation);
+  } catch (error) {
+    await releaseClaim();
+    throw error;
+  }
   const audit = new AuditService(getDb(env));
   const intent = await audit.beginCritical(c, {
     organizationId: input.subscription.organization_id,
@@ -424,6 +478,7 @@ export async function submitSubscriptionPreparedTransaction(input: {
         persistSigned: async ({ signature: sent, signedTransaction }) => {
           const saved = await repo.recordPreparedTransactionSubmission({
             ...key,
+            claimedAt: claimToken,
             signedTransaction,
             signature: sent,
             requestId: input.requestId,
@@ -443,6 +498,8 @@ export async function submitSubscriptionPreparedTransaction(input: {
       },
     });
   } catch (error) {
+    // A claim the send never saved over is freed now; a saved send keeps its row.
+    await releaseClaim();
     await audit.completeCritical(c, intent, {
       status: "failure",
       metadata: { errorCode: error instanceof Error ? error.name : "UNCLASSIFIED_ERROR" },
@@ -454,12 +511,9 @@ export async function submitSubscriptionPreparedTransaction(input: {
   const finished = await finishIfConfirmed(repo, rpc, key, signature);
   const subscription =
     finished?.status === "confirmed"
-      ? await input.settle(rpc, input.subscription)
+      ? await input.settle(rpc, input.subscription, signature)
       : input.subscription;
-  const current =
-    finished ??
-    (await repo.getPreparedTransactionById({ ...key, subscriptionId: input.subscription.id })) ??
-    build;
+  const current = finished ?? (await repo.getPreparedTransactionById(key)) ?? build;
   return { subscription, transaction: current };
 }
 
@@ -470,7 +524,7 @@ export async function submitSubscriptionPreparedTransaction(input: {
 async function finishIfConfirmed(
   repo: PaymentSubscriptionsRepository,
   rpc: SolanaRpc,
-  key: { id: string; organizationId: string; projectId: string },
+  key: PreparedTransactionKey,
   signature: Signature
 ): Promise<PaymentSubscriptionPreparedTransactionRow | null> {
   let confirmation: Awaited<ReturnType<typeof confirmTransaction>>;
@@ -499,9 +553,13 @@ async function finishIfConfirmed(
  * The activation rule, shared by submit and the reconciler: a pending subscription becomes
  * `active` once its delegation exists on chain for this subscriber and plan, with the plan's
  * terms, not canceled. The period clock comes from the chain, which enforces it; the first
- * collection is due at once (charge at signup).
+ * collection is due at once (charge at signup). A delegation the subscriber already canceled
+ * from their wallet records `canceling` until its end, then `canceled`. Every read is stamped, so
+ * a build nobody submitted does not hold the reconciler's queue.
  *
- * @returns The subscription, `active` when the delegation was found, otherwise as it was.
+ * @param input.authorizationSignature - The authorization that landed; when the caller does not
+ *   know it (the reconciler), it is read from the subscription's confirmed authorization build.
+ * @returns The subscription as written.
  */
 export async function settleSubscriptionAuthorization(input: {
   repo: PaymentSubscriptionsRepository;
@@ -512,13 +570,22 @@ export async function settleSubscriptionAuthorization(input: {
 }): Promise<PaymentSubscriptionRow> {
   const { repo, rpc, subscription, plan } = input;
   if (subscription.status !== "pending_authorization") return subscription;
+  const now = new Date();
+  const stampRead = async () =>
+    (await repo.updateSubscription({
+      subscriptionId: subscription.id,
+      ...tenantOf(subscription),
+      lastReconciledAt: now.toISOString(),
+      expectedStatus: "pending_authorization",
+      updatedAt: now.toISOString(),
+    })) ?? subscription;
   const { planPda } = await derivePlanAddresses(plan);
   const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
   const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
   const delegation = await fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
     commitment: "confirmed",
   });
-  if (!delegation.exists) return subscription;
+  if (!delegation.exists) return stampRead();
   const { header, terms, currentPeriodStartTs, expiresAtTs } = delegation.data;
   const { amountBaseUnits } = await resolvePlanRuntime(plan);
   const matches =
@@ -536,23 +603,51 @@ export async function settleSubscriptionAuthorization(input: {
       subscription_id: subscription.id,
       plan_id: plan.id,
     });
-    return subscription;
+    return stampRead();
   }
-  if (expiresAtTs !== 0n) {
-    // Canceled before SDP saw it active: the reconciler records the cancel.
-    return subscription;
-  }
+  const authorizationSignature =
+    input.authorizationSignature ??
+    subscription.authorization_signature ??
+    (await repo.getConfirmedPreparedTransactionSignature({
+      ...tenantOf(subscription),
+      subscriptionId: subscription.id,
+      operation: "authorize",
+    }));
   const periodStart = new Date(Number(currentPeriodStartTs) * 1000).toISOString();
-  const activated = await repo.updateSubscription({
+  const nowSeconds = BigInt(Math.floor(now.getTime() / 1000));
+  const settled = await repo.updateSubscription({
     subscriptionId: subscription.id,
     ...tenantOf(subscription),
-    status: "active",
     subscriptionPda,
-    authorizationSignature: input.authorizationSignature ?? subscription.authorization_signature,
+    authorizationSignature,
     currentPeriodStartAt: periodStart,
-    nextCollectionDueAt: periodStart,
+    lastReconciledAt: now.toISOString(),
     expectedStatus: "pending_authorization",
-    updatedAt: new Date().toISOString(),
+    updatedAt: now.toISOString(),
+    ...pendingDelegationOutcome(expiresAtTs, nowSeconds, periodStart),
   });
-  return activated ?? subscription;
+  return settled ?? subscription;
+}
+
+/**
+ * Where a pending subscription goes once its delegation is on chain: `active` and due at once; or,
+ * when the subscriber canceled it before SDP first read it, `canceling` (collectable until the
+ * cancel's end) or `canceled` once that end passed.
+ */
+function pendingDelegationOutcome(
+  expiresAtTs: bigint,
+  nowSeconds: bigint,
+  periodStart: string
+): Pick<
+  UpdatePaymentSubscriptionInput,
+  "status" | "cancelAt" | "canceledAt" | "nextCollectionDueAt"
+> {
+  if (expiresAtTs === 0n) {
+    return { status: "active", nextCollectionDueAt: periodStart };
+  }
+  const endsAt = new Date(Number(expiresAtTs) * 1000).toISOString();
+  if (expiresAtTs > nowSeconds) {
+    return { status: "canceling", cancelAt: endsAt, nextCollectionDueAt: periodStart };
+  }
+  return { status: "canceled", cancelAt: endsAt, canceledAt: endsAt, nextCollectionDueAt: null };
 }

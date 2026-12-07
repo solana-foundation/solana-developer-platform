@@ -814,6 +814,79 @@ export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES = [
 export type PaymentSubscriptionCollectionAttemptStatus =
   (typeof PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES)[number];
 
+/** Why SDP paused a direct subscription; mirrors `payment_subscriptions_paused_reason_check`. */
+export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
+  "failed_attempts",
+  "custody_policy_refused",
+  "custody_approval_required",
+  "destination_unavailable",
+] as const;
+export type PaymentSubscriptionPauseReason = (typeof PAYMENT_SUBSCRIPTION_PAUSE_REASONS)[number];
+
+/** What a transaction SDP builds for a direct subscription's subscriber does. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS = [
+  "authorize",
+  "cancel",
+  "resume",
+] as const;
+export type PaymentSubscriptionPreparedTransactionOperation =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS)[number];
+
+/** Where a subscriber's prepared transaction stands; mirrors its table's status check. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
+  "built",
+  "submitted",
+  "confirmed",
+  "failed",
+  "expired",
+] as const;
+export type PaymentSubscriptionPreparedTransactionStatus =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
+
+/** The subscription statuses each subscriber operation proceeds from. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_OPERATION_SOURCE_STATUSES = {
+  authorize: ["pending_authorization"],
+  cancel: ["active", "paused"],
+  resume: ["canceling"],
+} as const satisfies Record<
+  PaymentSubscriptionPreparedTransactionOperation,
+  readonly PaymentSubscriptionStatus[]
+>;
+
+/** Whether a subscriber operation may proceed from the subscription's status. */
+export function isPaymentSubscriptionPreparedOperationAllowed(
+  operation: PaymentSubscriptionPreparedTransactionOperation,
+  status: PaymentSubscriptionStatus
+): boolean {
+  const sources: readonly PaymentSubscriptionStatus[] =
+    PAYMENT_SUBSCRIPTION_PREPARED_OPERATION_SOURCE_STATUSES[operation];
+  return sources.includes(status);
+}
+
+/**
+ * The statuses of a running direct subscription whose delegation can change on chain, so the
+ * reconciler reads it. A pending one is read too once its build saved the delegation's address.
+ */
+export const PAYMENT_SUBSCRIPTION_RUNNING_STATUSES = [
+  "active",
+  "paused",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+export function isRunningPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_RUNNING_STATUSES)[number] {
+  return (PAYMENT_SUBSCRIPTION_RUNNING_STATUSES as readonly PaymentSubscriptionStatus[]).includes(
+    status
+  );
+}
+
+/** The plan statuses a direct plan can be archived from. */
+export const PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES = [
+  "draft",
+  "active",
+] as const satisfies readonly PaymentSubscriptionPlanStatus[];
+
 const collectionAttemptMetadataBaseSchema = z.object({
   recurringPaymentId: z.string(),
   initiatedByKeyId: z.string().nullable(),
@@ -1051,6 +1124,32 @@ export const COLLECTION_ATTEMPT_STATUSES_SETTLING_TO = {
   confirmed: ["pending", "processing", "confirmed"],
   failed: ["pending", "processing", "failed"],
 } as const satisfies Record<string, readonly PaymentSubscriptionCollectionAttemptStatus[]>;
+/**
+ * The statuses each collection-attempt status may be written from: the compare-and-swap
+ * `updateCollectionAttempt` applies. Every status rewrites itself; nothing leaves `confirmed`,
+ * `failed` or `skipped` for another status. A direct subscription's collect records a period money
+ * admission refused as `skipped` from its `processing` attempt (PRO-2493).
+ */
+export const COLLECTION_ATTEMPT_STATUS_SOURCES = {
+  pending: ["pending"],
+  processing: ["pending", "processing"],
+  confirmed: ["pending", "processing", "confirmed"],
+  failed: ["pending", "processing", "failed"],
+  skipped: ["pending", "processing", "skipped"],
+} as const satisfies Record<
+  PaymentSubscriptionCollectionAttemptStatus,
+  readonly PaymentSubscriptionCollectionAttemptStatus[]
+>;
+/** A direct subscription SDP collects from: running, or canceled by its subscriber but not ended. */
+export const DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES = [
+  "active",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/** Whether SDP collects from a direct subscription in `status`. */
+export function isDirectSubscriptionCollectible(status: PaymentSubscriptionStatus): boolean {
+  return DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES.some((candidate) => candidate === status);
+}
 export const COLLECTION_ATTEMPT_INITIAL_STATUSES = [
   "processing",
   "failed",
@@ -1676,17 +1775,6 @@ export interface PaymentSubscriptionResponse {
   subscription: PaymentSubscription;
 }
 
-export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
-  "built",
-  "submitted",
-  "confirmed",
-  "failed",
-  "expired",
-] as const;
-
-export type PaymentSubscriptionPreparedTransactionStatus =
-  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
-
 /**
  * A transaction SDP built for a direct subscription's subscriber to sign (PRO-2493). Sign
  * `transaction` as it is and submit it: SDP adds the fee-payer signature and broadcasts.
@@ -1694,7 +1782,7 @@ export type PaymentSubscriptionPreparedTransactionStatus =
 export interface PaymentSubscriptionPreparedTransaction {
   id: string;
   subscriptionId: string;
-  operation: "authorize" | "cancel" | "resume";
+  operation: PaymentSubscriptionPreparedTransactionOperation;
   status: PaymentSubscriptionPreparedTransactionStatus;
   /** Base64 wire transaction with empty signature slots. */
   transaction: string;

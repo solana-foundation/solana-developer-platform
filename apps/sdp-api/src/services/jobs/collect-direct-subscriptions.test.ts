@@ -4,6 +4,8 @@ import { env } from "@/test/helpers/env";
 
 const state = vi.hoisted(() => ({
   due: [] as Record<string, unknown>[],
+  recoverable: [] as Record<string, unknown>[],
+  recoverableQuery: null as null | { staleBefore: string },
   plans: new Map<string, Record<string, unknown>>(),
   wallets: new Map<string, Record<string, unknown>>(),
   calls: [] as { subscriptionId: string; principal: unknown; walletId: string }[],
@@ -16,6 +18,10 @@ vi.mock("@sdp/rpc/scope", async (importOriginal) => ({
 vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
   createPostgresPaymentSubscriptionsRepository: () => ({
     listDueDirectSubscriptions: async () => state.due,
+    listRecoverableDirectCollections: async (query: { staleBefore: string }) => {
+      state.recoverableQuery = query;
+      return state.recoverable;
+    },
     getPlanById: async ({ planId }: { planId: string }) => state.plans.get(planId) ?? null,
   }),
 }));
@@ -27,6 +33,9 @@ vi.mock("@/services/custody/signing/custody-runtime-target", () => ({
   },
 }));
 vi.mock("@/services/payments/subscriptions/collection", () => ({
+  directCollectionTransaction: () => async () => {
+    throw new Error("the collection is mocked: nothing settles");
+  },
   collectDirectSubscription: async (input: {
     subscription: { id: string };
     pullerWallet: { id: string };
@@ -52,6 +61,8 @@ const row = (id: string, planId: string) => ({
 describe("collectDueDirectSubscriptions", () => {
   beforeEach(() => {
     state.due = [];
+    state.recoverable = [];
+    state.recoverableQuery = null;
     state.plans = new Map([
       [
         "psp_ok",
@@ -94,6 +105,21 @@ describe("collectDueDirectSubscriptions", () => {
         walletId: "cwlt_collector",
       },
     ]);
+    expect(result.collected).toBe(2);
+  });
+
+  it("first resolves subscriptions whose due period an attempt still holds", async () => {
+    // The due list leaves these out, so without this pass they would never collect again.
+    state.recoverable = [row("psub_stuck", "psp_ok")];
+    state.due = [row("psub_due", "psp_ok")];
+    const now = new Date("2026-12-07T12:00:00.000Z");
+    const result = await collectDueDirectSubscriptions(env, now);
+    expect(state.calls.map((call) => call.subscriptionId)).toEqual(["psub_stuck", "psub_due"]);
+    expect(state.calls[0]).toMatchObject({
+      principal: { kind: "subscription_mandate", subscriptionId: "psub_stuck" },
+    });
+    // Stale once past the custody signing bound and any blockhash: fifteen minutes.
+    expect(state.recoverableQuery).toMatchObject({ staleBefore: "2026-12-07T11:45:00.000Z" });
     expect(result.collected).toBe(2);
   });
 

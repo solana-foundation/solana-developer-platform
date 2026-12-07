@@ -1,7 +1,12 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { assertValidAddress } from "@sdp/solana/address";
-import { RECURRING_PAYMENT_COLLECTION_CONFIG } from "@sdp/types/payments";
-import { createNoopSigner } from "@solana/kit";
+import {
+  COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  isDirectSubscriptionCollectible,
+  type PaymentSubscriptionPauseReason,
+  RECURRING_PAYMENT_COLLECTION_CONFIG,
+} from "@sdp/types/payments";
+import { assertIsSignature, createNoopSigner, type Signature } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
   findSubscriptionAuthorityPda,
@@ -13,26 +18,33 @@ import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
 } from "@solana-program/token-2022";
+import type { DatabaseClient } from "@/db/client";
 import type {
   PaymentSubscriptionCollectionAttemptRow,
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
+  UpdatePaymentSubscriptionCollectionAttemptInput,
+  UpdatePaymentSubscriptionInput,
 } from "@/db/repositories/payment-subscriptions.repository";
-import { AppError, conflict } from "@/lib/errors";
+import { createPostgresPaymentSubscriptionsRepository } from "@/db/repositories/payment-subscriptions.repository.postgres";
+import { AppError, conflict, internalError } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
+import { logEvent } from "@/runtime/money-path-events";
 import { isCustodySigningDeadline } from "@/services/custody/signing/signing-timeout";
 import {
   confirmSubscriptionSignature,
   derivePlanAddresses,
+  readSavedSend,
   resolvePlanRuntime,
   sendCustodySignedSubscriptionInstructions,
 } from "@/services/payments/recurring-payments/shared";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
-  createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
+  resolveSponsoredFeePayer,
 } from "@/services/sponsorship.service";
+import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 import { tenantOf } from "./authorization";
@@ -55,7 +67,36 @@ export interface DirectCollectionResult {
   attempt: PaymentSubscriptionCollectionAttemptRow | null;
 }
 
+/** The repository calls a direct collection makes. */
+export type DirectCollectionRepository = Pick<
+  PaymentSubscriptionsRepository,
+  | "getCollectionAttemptByDue"
+  | "createCollectionAttempt"
+  | "updateCollectionAttempt"
+  | "updateSubscription"
+>;
+
+/** Runs `work` in one database transaction, with the repository bound to it. */
+export type DirectCollectionTransaction = <T>(
+  work: (repo: DirectCollectionRepository) => Promise<T>
+) => Promise<T>;
+
+/**
+ * The transaction runner for a direct collection's settling writes on `db`.
+ *
+ * @param db - The database client the collection writes through.
+ */
+export function directCollectionTransaction(db: DatabaseClient): DirectCollectionTransaction {
+  return (work) => db.transaction((tx) => work(createPostgresPaymentSubscriptionsRepository(tx)));
+}
+
 const PERIOD_UNITS = 3600n;
+
+/**
+ * An attempt still `processing` this long after its last write belongs to a run that died: past
+ * the custody signing bound and any send's blockhash, as a recurring payment's recovery waits.
+ */
+const STALE_ATTEMPT_AFTER_MS = RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs;
 
 /**
  * The chain's current period for a delegation: periods are anchored on the delegation's period
@@ -81,14 +122,21 @@ const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
  * Collects one period of a direct subscription (PRO-2493). The plan's collector custody wallet
  * signs the program's pull through the signing waist as `subscriptions.collect`; the program caps
  * it at the plan amount and sends it only to the plan's destination. The attempt row is written
- * before anything is signed and carries the send's signature before it leaves.
+ * before anything is signed and carries the send's signature and blockhash expiry before it leaves.
+ *
+ * An attempt that still holds the subscription's due period is resolved first, from the chain,
+ * instead of signing again: a run that died, or a confirmed pull whose due time never moved on.
+ * A send whose outcome is unknown stays `processing` for that recovery; only a pull known to have
+ * failed, or never sent, counts as a failed period.
  *
  * @param input.admitStart - Money admission for this collection, run before the signer is asked.
  * @returns What happened, with the subscription and its attempt as written.
+ * @throws AppError `CONFLICT` while a collection for the period is in flight or unconfirmed.
  */
 export async function collectDirectSubscription(input: {
   env: Env;
-  repo: PaymentSubscriptionsRepository;
+  repo: DirectCollectionRepository;
+  inTransaction: DirectCollectionTransaction;
   subscription: PaymentSubscriptionRow;
   plan: PaymentSubscriptionPlanRow;
   pullerWallet: CustodyWallet;
@@ -97,9 +145,9 @@ export async function collectDirectSubscription(input: {
   idempotencyKey: string | null;
   admitStart: () => Promise<void>;
 }): Promise<DirectCollectionResult> {
-  const { env, repo, plan, pullerWallet } = input;
+  const { env, repo, inTransaction, plan, pullerWallet } = input;
   let subscription = input.subscription;
-  if (subscription.status !== "active" && subscription.status !== "canceling") {
+  if (!isDirectSubscriptionCollectible(subscription.status)) {
     throw conflict("Only an active or canceling subscription can be collected");
   }
   if (plan.status !== "active" || plan.destination_address === null) {
@@ -108,11 +156,24 @@ export async function collectDirectSubscription(input: {
   if (plan.puller_custody_wallet_id !== pullerWallet.id) {
     throw conflict("The collecting wallet is not the plan's collector");
   }
+  const rpc = createClusterRpc();
+  const held =
+    subscription.next_collection_due_at === null
+      ? null
+      : await repo.getCollectionAttemptByDue({
+          ...tenantOf(subscription),
+          subscriptionId: subscription.id,
+          dueAt: subscription.next_collection_due_at,
+          statuses: COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+        });
+  if (held !== null) {
+    return recoverHeldAttempt({ repo, inTransaction, rpc, subscription, plan, attempt: held });
+  }
+
   const { planPda } = await derivePlanAddresses(plan);
   const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
   const destination = assertValidAddress(plan.destination_address, "destinationAddress");
   const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const rpc = createClusterRpc();
   const delegation = await fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
     commitment: "confirmed",
   });
@@ -130,16 +191,14 @@ export async function collectDirectSubscription(input: {
   if (expiresAtTs !== 0n && expiresAtTs <= period.startTs) {
     return { outcome: "ended", subscription, attempt: null };
   }
-  const nextDue = iso(period.endTs);
+  const dueAt = iso(period.startTs);
+  const advance = { currentPeriodStartAt: dueAt, nextCollectionDueAt: iso(period.endTs) };
   if (period.isAnchorPeriod && amountPulledInPeriod >= amountBaseUnits) {
-    subscription = await moveDue(repo, subscription, {
-      currentPeriodStartAt: iso(period.startTs),
-      nextCollectionDueAt: nextDue,
-    });
+    subscription = await moveDue(repo, subscription, advance);
     return { outcome: "already_collected", subscription, attempt: null };
   }
 
-  const dueAt = iso(period.startTs);
+  subscription = await alignDuePeriod(repo, subscription, dueAt);
   const now = new Date().toISOString();
   const attempt = await repo.createCollectionAttempt({
     id: `psca_${crypto.randomUUID()}`,
@@ -168,19 +227,21 @@ export async function collectDirectSubscription(input: {
   } catch (error) {
     if (!(error instanceof MoneyMovementRefusedError)) throw error;
     // A refused period is skipped, not retried, and never caught up.
-    const skipped = await repo.updateCollectionAttempt({
-      ...attemptKey,
-      status: "skipped",
-      error: error.message,
-      updatedAt: new Date().toISOString(),
+    const skipped = await settle(inTransaction, {
+      attempt: {
+        ...attemptKey,
+        status: "skipped",
+        error: error.message,
+        updatedAt: new Date().toISOString(),
+      },
+      subscription: advanceInput(subscription, advance),
     });
-    subscription = await moveDue(repo, subscription, {
-      currentPeriodStartAt: dueAt,
-      nextCollectionDueAt: nextDue,
-    });
-    return { outcome: "skipped", subscription, attempt: skipped ?? attempt };
+    return { outcome: "skipped", ...skipped };
   }
 
+  // The send this run saved, until a definite refusal clears it: while one is saved, a failure
+  // may hide a pull that landed.
+  const saved: { send: Signature | null } = { send: null };
   try {
     const signer = await createOrgSignerForCustodyWallet<"subscriptions">(
       env,
@@ -205,15 +266,13 @@ export async function collectDirectSubscription(input: {
       source: sourceAta,
       tokenProgram,
     });
-    const feePayer = await createSponsorshipFeePayment<"subscriptions">(
+    const feePayer = await resolveSponsoredFeePayer(
       env,
       await resolveProjectSponsorshipScope(env, {
         ...tenantOf(subscription),
         actor: { type: "wallet", id: pullerWallet.walletId },
-      }),
-      "subscriptions.collect",
-      { custodyWalletId: pullerWallet.id }
-    ).getFeePayer();
+      })
+    );
     const signature = await sendCustodySignedSubscriptionInstructions<"subscriptions">({
       env,
       movement: "subscriptions.collect",
@@ -242,102 +301,278 @@ export async function collectDirectSubscription(input: {
         }),
       ],
       submissionStore: {
-        persistSigned: async ({ signature: sent }) => {
-          const saved = await repo.updateCollectionAttempt({
+        persistSigned: async ({ signature: sent, lastValidBlockHeight }) => {
+          const written = await repo.updateCollectionAttempt({
             ...attemptKey,
             signature: sent,
+            lastValidBlockHeight,
             updatedAt: new Date().toISOString(),
           });
-          if (!saved) throw conflict("The collection attempt changed concurrently");
+          if (!written) throw conflict("The collection attempt changed concurrently");
+          saved.send = sent;
         },
         markStarted: async () => {},
         hasStarted: async () => false,
         clearSigned: async () => {
-          await repo.updateCollectionAttempt({
+          const cleared = await repo.updateCollectionAttempt({
             ...attemptKey,
             signature: null,
+            lastValidBlockHeight: null,
             updatedAt: new Date().toISOString(),
           });
+          if (!cleared) throw conflict("The collection attempt changed concurrently");
+          saved.send = null;
         },
       },
     });
     await confirmSubscriptionSignature(signature, "The collection failed on chain");
-    const confirmed = await repo.updateCollectionAttempt({
-      ...attemptKey,
-      status: "confirmed",
-      signature,
-      updatedAt: new Date().toISOString(),
+    const collected = await settle(inTransaction, {
+      attempt: {
+        ...attemptKey,
+        status: "confirmed",
+        signature,
+        updatedAt: new Date().toISOString(),
+      },
+      subscription: advanceInput(subscription, advance),
     });
-    subscription = await moveDue(repo, subscription, {
-      currentPeriodStartAt: dueAt,
-      nextCollectionDueAt: nextDue,
-    });
-    return { outcome: "collected", subscription, attempt: confirmed ?? attempt };
+    return { outcome: "collected", ...collected };
   } catch (error) {
-    const failed = await repo.updateCollectionAttempt({
-      ...attemptKey,
-      status: "failed",
-      error:
-        error instanceof AppError
-          ? error.message
-          : isCustodySigningDeadline(error)
-            ? "The puller's custody provider did not sign in time"
-            : "The collection failed",
-      updatedAt: new Date().toISOString(),
+    if (saved.send !== null && !isDefiniteSubmissionError(error)) {
+      // The pull may have landed: a confirmation timeout, an unanswered broadcast, or a write
+      // after it. The attempt stays open with its signature, and recovery reads the outcome.
+      logEvent("warn", {
+        event: "sdp_api_direct_subscription_collection_unresolved",
+        organization_id: subscription.organization_id,
+        project_id: subscription.project_id,
+        subscription_id: subscription.id,
+        attempt_id: attempt.id,
+        signature: saved.send,
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+      throw conflict("The collection was sent and is not confirmed yet; it is resolved from chain");
+    }
+    const failed = await settle(inTransaction, {
+      attempt: {
+        ...attemptKey,
+        status: "failed",
+        error: failureMessage(error),
+        updatedAt: new Date().toISOString(),
+      },
+      subscription: failureInput(subscription, error),
     });
-    subscription = await recordFailure(repo, subscription, error);
-    return { outcome: "failed", subscription, attempt: failed ?? attempt };
+    return { outcome: "failed", ...failed };
   }
 }
 
-/** Advances the due time, compare-and-swap on the one this run read, and resets the failures. */
-async function moveDue(
-  repo: PaymentSubscriptionsRepository,
+/**
+ * Resolves the attempt holding a subscription's due period instead of signing again. A confirmed
+ * one moves the due time on. A `processing` one is left alone until it is stale; then one never
+ * sent is a failed period, and a sent one is read from the chain: landed moves the due time on,
+ * failed or expired is a failed period, and a pull that may still land stays open.
+ */
+async function recoverHeldAttempt(input: {
+  repo: DirectCollectionRepository;
+  inTransaction: DirectCollectionTransaction;
+  rpc: ReturnType<typeof createClusterRpc>;
+  subscription: PaymentSubscriptionRow;
+  plan: PaymentSubscriptionPlanRow;
+  attempt: PaymentSubscriptionCollectionAttemptRow;
+}): Promise<DirectCollectionResult> {
+  const { repo, inTransaction, subscription, plan, attempt } = input;
+  const attemptKey = { attemptId: attempt.id, ...tenantOf(subscription) };
+  const periodStart = BigInt(Math.floor(Date.parse(attempt.due_at) / 1000));
+  const advance = {
+    currentPeriodStartAt: attempt.due_at,
+    nextCollectionDueAt: iso(periodStart + BigInt(plan.period_hours) * PERIOD_UNITS),
+  };
+  const fail = async (error: Error): Promise<DirectCollectionResult> => {
+    const failed = await settle(inTransaction, {
+      attempt: {
+        ...attemptKey,
+        status: "failed",
+        error: failureMessage(error),
+        updatedAt: new Date().toISOString(),
+      },
+      subscription: failureInput(subscription, error),
+    });
+    return { outcome: "failed", ...failed };
+  };
+  const confirm = async (signature: Signature): Promise<DirectCollectionResult> => {
+    const collected = await settle(inTransaction, {
+      attempt: {
+        ...attemptKey,
+        status: "confirmed",
+        signature,
+        updatedAt: new Date().toISOString(),
+      },
+      subscription: advanceInput(subscription, advance),
+    });
+    return { outcome: "collected", ...collected };
+  };
+
+  switch (attempt.status) {
+    case "confirmed":
+      return {
+        outcome: "collected",
+        subscription: await moveDue(repo, subscription, advance),
+        attempt,
+      };
+    case "pending":
+    case "processing":
+      break;
+    case "failed":
+    case "skipped":
+      throw internalError("A settled collection attempt cannot hold the due period");
+    default: {
+      const exhaustive: never = attempt.status;
+      throw internalError(`Unknown collection attempt status: ${exhaustive}`);
+    }
+  }
+  if (Date.parse(attempt.updated_at) > Date.now() - STALE_ATTEMPT_AFTER_MS) {
+    throw conflict("A collection for this period is already in flight");
+  }
+  if (attempt.signature === null) {
+    // The signature is saved before the send, so this run never sent anything.
+    return fail(conflict("The collection was interrupted before it was sent"));
+  }
+  assertIsSignature(attempt.signature);
+  const signature = attempt.signature;
+  const outcome = await readSavedSend(input.rpc, {
+    signature,
+    lastValidBlockHeight:
+      attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
+  });
+  switch (outcome) {
+    case "succeeded":
+      return confirm(signature);
+    case "pending":
+      throw conflict("The collection was sent and is not confirmed yet; it is resolved from chain");
+    case "failed":
+      return fail(conflict("The collection failed on chain"));
+    case "expired":
+      return fail(conflict("The collection expired without landing on chain"));
+    default: {
+      const exhaustive: never = outcome;
+      throw internalError(`Unknown collection outcome: ${exhaustive}`);
+    }
+  }
+}
+
+/**
+ * Settles a collection attempt and writes its subscription in one transaction.
+ *
+ * @throws AppError `CONFLICT` when either compare-and-swap matched nothing; neither is written.
+ */
+function settle(
+  inTransaction: DirectCollectionTransaction,
+  writes: {
+    attempt: UpdatePaymentSubscriptionCollectionAttemptInput & {
+      status: PaymentSubscriptionCollectionAttemptRow["status"];
+    };
+    subscription: UpdatePaymentSubscriptionInput;
+  }
+): Promise<{
+  attempt: PaymentSubscriptionCollectionAttemptRow;
+  subscription: PaymentSubscriptionRow;
+}> {
+  return inTransaction(async (tx) => {
+    const attempt = await tx.updateCollectionAttempt(writes.attempt);
+    if (attempt === null) throw conflict("The collection attempt changed concurrently");
+    const subscription = await tx.updateSubscription(writes.subscription);
+    if (subscription === null) throw conflict("The subscription changed concurrently");
+    return { attempt, subscription };
+  });
+}
+
+/** The write that moves a subscription's due time on, compare-and-swap on the one it read. */
+function advanceInput(
   subscription: PaymentSubscriptionRow,
   next: { currentPeriodStartAt: string; nextCollectionDueAt: string }
-): Promise<PaymentSubscriptionRow> {
-  const moved = await repo.updateSubscription({
+): UpdatePaymentSubscriptionInput {
+  return {
     subscriptionId: subscription.id,
     ...tenantOf(subscription),
     ...next,
     failedCollectionAttempts: 0,
     expectedNextCollectionDueAt: subscription.next_collection_due_at,
     updatedAt: new Date().toISOString(),
-  });
-  return moved ?? subscription;
+  };
+}
+
+/** Advances the due time and resets the failures. */
+async function moveDue(
+  repo: DirectCollectionRepository,
+  subscription: PaymentSubscriptionRow,
+  next: { currentPeriodStartAt: string; nextCollectionDueAt: string }
+): Promise<PaymentSubscriptionRow> {
+  const moved = await repo.updateSubscription(advanceInput(subscription, next));
+  if (moved === null) throw conflict("The subscription changed concurrently");
+  return moved;
 }
 
 /**
- * Counts a failed period. A custody policy refusal pauses the subscription at once. The limit
- * pauses it with `custody_approval_required` when this failure was the puller's custody not signing
- * in time (it is waiting for a person, which the puller's standing rule should make unnecessary),
- * and with `failed_attempts` otherwise.
+ * Points the subscription's due time at the period about to be attempted, so the attempt and the
+ * due list agree on it: after missed periods, or an unpause mid-period, they differ. A new period
+ * starts its failure count over.
  */
-async function recordFailure(
-  repo: PaymentSubscriptionsRepository,
+async function alignDuePeriod(
+  repo: DirectCollectionRepository,
+  subscription: PaymentSubscriptionRow,
+  dueAt: string
+): Promise<PaymentSubscriptionRow> {
+  if (
+    subscription.next_collection_due_at === dueAt &&
+    subscription.current_period_start_at === dueAt
+  ) {
+    return subscription;
+  }
+  const aligned = await repo.updateSubscription({
+    subscriptionId: subscription.id,
+    ...tenantOf(subscription),
+    currentPeriodStartAt: dueAt,
+    nextCollectionDueAt: dueAt,
+    failedCollectionAttempts:
+      subscription.current_period_start_at === dueAt ? subscription.failed_collection_attempts : 0,
+    expectedNextCollectionDueAt: subscription.next_collection_due_at,
+    updatedAt: new Date().toISOString(),
+  });
+  if (aligned === null) throw conflict("The subscription changed concurrently");
+  return aligned;
+}
+
+function failureMessage(error: unknown): string {
+  if (error instanceof AppError) return error.message;
+  if (isCustodySigningDeadline(error)) return "The puller's custody provider did not sign in time";
+  return "The collection failed";
+}
+
+/**
+ * Why a failed period pauses the subscription, or null when it does not. A custody policy refusal
+ * pauses it at once. The limit pauses it with `custody_approval_required` when this failure was the
+ * puller's custody not signing in time (it is waiting for a person, which the puller's standing
+ * rule should make unnecessary), and with `failed_attempts` otherwise.
+ */
+function pauseReasonFor(error: unknown, failures: number): PaymentSubscriptionPauseReason | null {
+  if (error instanceof AppError && error.code === "CUSTODY_POLICY_REFUSED") {
+    return "custody_policy_refused";
+  }
+  if (failures < RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause) return null;
+  return isCustodySigningDeadline(error) ? "custody_approval_required" : "failed_attempts";
+}
+
+/** The write that counts a failed period, compare-and-swap on the status it read. */
+function failureInput(
   subscription: PaymentSubscriptionRow,
   error: unknown
-): Promise<PaymentSubscriptionRow> {
+): UpdatePaymentSubscriptionInput {
   const failures = subscription.failed_collection_attempts + 1;
-  const policyRefused = error instanceof AppError && error.code === "CUSTODY_POLICY_REFUSED";
-  const pause =
-    policyRefused || failures >= RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause;
-  const updated = await repo.updateSubscription({
+  const pausedReason = pauseReasonFor(error, failures);
+  const counted = {
     subscriptionId: subscription.id,
     ...tenantOf(subscription),
     failedCollectionAttempts: failures,
-    ...(pause
-      ? {
-          status: "paused" as const,
-          pausedReason: policyRefused
-            ? ("custody_policy_refused" as const)
-            : isCustodySigningDeadline(error)
-              ? ("custody_approval_required" as const)
-              : ("failed_attempts" as const),
-        }
-      : {}),
     expectedStatus: subscription.status,
     updatedAt: new Date().toISOString(),
-  });
-  return updated ?? subscription;
+  };
+  return pausedReason === null ? counted : { ...counted, status: "paused", pausedReason };
 }

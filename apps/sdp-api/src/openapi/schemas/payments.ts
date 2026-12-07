@@ -2,6 +2,7 @@ import { COUNTERPARTY_ENTITY_TYPES } from "@sdp/types/counterparties";
 import { OFFRAMP_CRYPTO_RAILS, ONRAMP_CRYPTO_RAILS } from "@sdp/types/payment-rails";
 import {
   PAYMENT_REQUEST_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   type PaymentRampQuote,
   paymentSubscriptionCollectionAttemptMetadataSchema,
@@ -1123,16 +1124,17 @@ export const paymentRecurringPaymentListResponseSchema = z
   .openapi({ description: "Recurring payment list response payload." });
 
 const subscriptionPlanDestinationRequestSchema = z
-  .union([
+  .discriminatedUnion("type", [
     z
       .object({
+        type: z.literal("counterparty_account"),
         counterpartyId: z.string().min(1).openapi({ example: "cp_example" }),
         counterpartyAccountId: z.string().min(1).openapi({ example: "cpa_example" }),
       })
       .strict()
       .openapi({ description: "An active counterparty's Solana `crypto_wallet` account." }),
     z
-      .object({ walletId: walletIdParamSchema })
+      .object({ type: z.literal("wallet"), walletId: walletIdParamSchema })
       .strict()
       .openapi({ description: "One of the project's custody wallets." }),
   ])
@@ -1369,7 +1371,7 @@ const paymentSubscriptionPreparedTransactionSchema = z
   .object({
     id: z.string().openapi({ example: "pspt_example" }),
     subscriptionId: z.string(),
-    operation: z.enum(["authorize", "cancel", "resume"]),
+    operation: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS),
     status: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES).openapi({
       description:
         "`built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.",

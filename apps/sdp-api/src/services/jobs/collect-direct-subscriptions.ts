@@ -1,4 +1,5 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { RECURRING_PAYMENT_COLLECTION_CONFIG } from "@sdp/types/payments";
 import { getDb } from "@/db/client";
 import type { PaymentSubscriptionRow } from "@/db/repositories/payment-subscriptions.repository";
 import { createPostgresPaymentSubscriptionsRepository } from "@/db/repositories/payment-subscriptions.repository.postgres";
@@ -9,12 +10,13 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import {
   collectDirectSubscription,
   type DirectCollectionOutcome,
+  directCollectionTransaction,
 } from "@/services/payments/subscriptions/collection";
 import type { Env } from "@/types/env";
 
-const BATCH = 25;
+const BATCH = RECURRING_PAYMENT_COLLECTION_CONFIG.batchSize;
 /** A failed period is retried after this long, until the subscription pauses. */
-const RETRY_AFTER_MS = 30 * 60 * 1000;
+const RETRY_AFTER_MS = RECURRING_PAYMENT_COLLECTION_CONFIG.retryAfterMinutes * 60 * 1000;
 
 export type CollectDueDirectSubscriptionsResult = Record<
   DirectCollectionOutcome | "unresolved" | "errors",
@@ -23,7 +25,9 @@ export type CollectDueDirectSubscriptionsResult = Record<
 
 /**
  * Collects the direct subscriptions due now (PRO-2493), for the open cluster scope's
- * environment. Each runs as its own subscription mandate: money admission and the signing waist
+ * environment. Recovery runs first: a subscription whose due period an attempt still holds (a run
+ * that died mid-collection, or a confirmed pull whose due time never moved on) is left out of the
+ * due list, so this pass resolves that attempt from the chain. Each runs as its own subscription mandate: money admission and the signing waist
  * admit it by the subscription's live row and its plan's collector wallet, never by whoever
  * created it, so revoking that key does not stop it. Canceling the subscription does.
  *
@@ -46,6 +50,13 @@ export async function collectDueDirectSubscriptions(
   };
   const { environment } = currentClusterScope();
   const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+  const recoverable = await repo.listRecoverableDirectCollections({
+    environment,
+    staleBefore: new Date(
+      now.getTime() - RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs
+    ).toISOString(),
+    limit: BATCH,
+  });
   const due = await repo.listDueDirectSubscriptions({
     environment,
     dueBefore: now.toISOString(),
@@ -53,7 +64,7 @@ export async function collectDueDirectSubscriptions(
     limit: BATCH,
   });
   const targets = new CustodyRuntimeTargets(getDb(env), env);
-  for (const row of due) {
+  for (const row of [...recoverable, ...due]) {
     try {
       // Sequential on purpose: a bounded batch, each a guarded signing.
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
@@ -108,6 +119,7 @@ async function collectRow(
     const collected = await collectDirectSubscription({
       env,
       repo,
+      inTransaction: directCollectionTransaction(getDb(env)),
       subscription: row,
       plan,
       pullerWallet,
