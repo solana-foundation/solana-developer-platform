@@ -2,6 +2,7 @@ import { COUNTERPARTY_ENTITY_TYPES } from "@sdp/types/counterparties";
 import { OFFRAMP_CRYPTO_RAILS, ONRAMP_CRYPTO_RAILS } from "@sdp/types/payment-rails";
 import {
   PAYMENT_REQUEST_STATUSES,
+  PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
@@ -1461,7 +1462,7 @@ export const paymentSubscriptionCollectionResponseSchema = z
       description:
         "The attempt this collect wrote. Null when nothing was attempted: the period was already collected, or the subscription ended.",
     }),
-    outcome: z.enum(["collected", "already_collected", "skipped", "ended", "failed"]).openapi({
+    outcome: z.enum(PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES).openapi({
       description:
         "`collected`: one period's amount was pulled into the plan's destination. `already_collected`: the chain shows this period was pulled. `skipped`: money admission refused it, and the period is skipped, never caught up. `ended`: the subscriber's cancel takes effect before this period. `failed`: the pull failed; it is retried, and the subscription pauses after five failures.",
     }),

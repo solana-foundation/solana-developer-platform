@@ -1,12 +1,14 @@
 import {
   isDirectSubscriptionCollectible,
   isTerminalPaymentSubscriptionStatus,
+  PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   type PaymentSubscription,
   type PaymentSubscriptionCollectionAttempt,
+  type PaymentSubscriptionCollectOutcome,
   type PaymentSubscriptionPlan,
   type PaymentSubscriptionStatus,
   paymentSubscriptionCollectionAttemptMetadataSchema,
@@ -123,18 +125,11 @@ const collectionAttemptListSchema = z.object({
   collectionAttempts: z.array(collectionAttemptSchema),
   ...pageFields,
 });
-export const SUBSCRIPTION_COLLECT_OUTCOMES = [
-  "collected",
-  "already_collected",
-  "skipped",
-  "ended",
-  "failed",
-] as const;
-export type SubscriptionCollectOutcome = (typeof SUBSCRIPTION_COLLECT_OUTCOMES)[number];
+export type SubscriptionCollectOutcome = PaymentSubscriptionCollectOutcome;
 const collectResponseSchema = z.object({
   subscription: subscriptionSchema,
   collectionAttempt: collectionAttemptSchema.nullable(),
-  outcome: z.enum(SUBSCRIPTION_COLLECT_OUTCOMES),
+  outcome: z.enum(PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES),
 });
 
 const apiErrorEnvelopeSchema = z.object({

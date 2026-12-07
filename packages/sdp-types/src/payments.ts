@@ -1826,12 +1826,31 @@ export interface PaymentSubscriptionCollectionAttemptResponse {
   collectionAttempt: PaymentSubscriptionCollectionAttempt;
 }
 
+/**
+ * What a direct subscription's collect did (PRO-2493), the one list the service, the OpenAPI
+ * document and the dashboard read:
+ * - `collected`: one period's amount was pulled into the plan's destination.
+ * - `already_collected`: the chain says this period was already pulled; the due time moved on.
+ * - `skipped`: money admission refused it; the period is skipped, never caught up.
+ * - `ended`: the subscription ends before this period starts; the reconciler records the end.
+ * - `failed`: the pull failed; the period is retried, and the subscription pauses after too many.
+ */
+export const PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES = [
+  "collected",
+  "already_collected",
+  "skipped",
+  "ended",
+  "failed",
+] as const;
+export type PaymentSubscriptionCollectOutcome =
+  (typeof PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES)[number];
+
 /** A direct subscription's collect (PRO-2493): what happened, and the attempt it wrote. */
 export interface PaymentSubscriptionCollectionResponse {
   subscription: PaymentSubscription;
   /** Null when nothing was attempted: the period was already collected, or the subscription ended. */
   collectionAttempt: PaymentSubscriptionCollectionAttempt | null;
-  outcome: "collected" | "already_collected" | "skipped" | "ended" | "failed";
+  outcome: PaymentSubscriptionCollectOutcome;
 }
 
 export interface ListPaymentSubscriptionCollectionAttemptsResponse {
