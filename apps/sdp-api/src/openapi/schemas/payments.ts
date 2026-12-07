@@ -1197,6 +1197,11 @@ export const updateSubscriptionPlanRequestSchema = updateSubscriptionPlanSchemaB
   .openapi({
     description:
       "A `draft` plan may change its destination, puller and metadata. Any plan that is not archived may be archived, alone in its own request. An `active` plan's terms are fixed on chain.",
+    // A draft edit: archiving takes `status` alone, so the fields are never shown together.
+    example: {
+      destination: { type: "wallet", walletId: "wal_merchant" },
+      pullerWalletId: "wal_collector",
+    },
   });
 
 export const activateSubscriptionPlanRequestSchema = z

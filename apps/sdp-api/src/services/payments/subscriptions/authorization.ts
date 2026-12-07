@@ -409,6 +409,10 @@ export async function submitSubscriptionPreparedTransaction(input: {
     if (!replayed) throw conflict("This build was already submitted");
     return { subscription: input.subscription, transaction: build };
   }
+  // An archived plan takes no new subscriber and no resume; a cancel always goes through.
+  if (build.operation !== "cancel" && plan.status !== "active") {
+    throw conflict("The subscription's plan must be active");
+  }
   if (!isPaymentSubscriptionPreparedOperationAllowed(build.operation, input.subscription.status)) {
     throw conflict(
       `The subscription is ${input.subscription.status}; build again if it still applies`

@@ -2971,7 +2971,7 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"destination\": {\n    \"type\": \"counterparty_account\",\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"archived\"\n}",
+            "defaultValue": "{\n  \"destination\": {\n    \"type\": \"wallet\",\n    \"walletId\": \"wal_merchant\"\n  },\n  \"pullerWalletId\": \"wal_collector\"\n}",
             "required": true
           }
         ],

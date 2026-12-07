@@ -1,6 +1,6 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { getChainHeight, getSignatureStatuses, type SolanaRpc } from "@sdp/rpc/solana";
+import type { SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import type { Signature } from "@solana/kit";
 import {
@@ -16,7 +16,7 @@ import type {
 } from "@/db/repositories/payment-subscriptions.repository";
 import { createPostgresPaymentSubscriptionsRepository } from "@/db/repositories/payment-subscriptions.repository.postgres";
 import { logEvent } from "@/runtime/money-path-events";
-import { derivePlanAddresses } from "@/services/payments/recurring-payments/shared";
+import { derivePlanAddresses, readSavedSend } from "@/services/payments/recurring-payments/shared";
 import { reconcileDirectSubscription } from "@/services/payments/subscriptions/lifecycle";
 import type { Env } from "@/types/env";
 
@@ -171,13 +171,7 @@ async function finishSubmitted(
   submitted: PaymentSubscriptionPreparedTransactionRow[],
   result: ReconcileSubscriptionsResult
 ): Promise<void> {
-  const signatures = submitted.map((row) => row.signature as Signature);
-  const [statuses, height] = await Promise.all([
-    getSignatureStatuses(rpc, signatures, { searchTransactionHistory: true }),
-    getChainHeight(rpc, "confirmed").then((chain) => chain.blockHeight),
-  ]);
-  for (const [index, row] of submitted.entries()) {
-    const status = statuses[index] ?? null;
+  for (const row of submitted) {
     const key = {
       id: row.id,
       organizationId: row.organization_id,
@@ -186,44 +180,61 @@ async function finishSubmitted(
     };
     const finishedAt = new Date().toISOString();
     try {
-      if (status?.err) {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
-        await repo.finishPreparedTransaction({
-          ...key,
-          status: "failed",
-          error: "The transaction failed on chain",
-          finishedAt,
-        });
-        result.failed += 1;
-      } else if (
-        status?.confirmationStatus === "confirmed" ||
-        status?.confirmationStatus === "finalized"
-      ) {
-        await repo.finishPreparedTransaction({
-          ...key,
-          status: "confirmed",
-          error: null,
-          finishedAt,
-        });
-        result.confirmed += 1;
-      } else if (height > BigInt(row.last_valid_block_height)) {
-        await repo.finishPreparedTransaction({
-          ...key,
-          status: "failed",
-          error: "The transaction expired without landing",
-          finishedAt,
-        });
-        result.failed += 1;
-      } else if (row.signed_transaction !== null) {
-        // A failed send is this row's error below, not a rebroadcast.
-        await rpc
-          .sendTransaction(row.signed_transaction as never, {
-            encoding: "base64",
-            skipPreflight: true,
-            maxRetries: 0n,
-          })
-          .send();
-        result.rebroadcast += 1;
+      if (row.signature === null) {
+        throw new Error(`Submitted build ${row.id} has no signature`);
+      }
+      // A send is failed only on a final on-chain failure, or once every endpoint, read past
+      // its blockhash's expiry at a finalized slot, proves it never landed.
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
+      const outcome = await readSavedSend(rpc, {
+        signature: row.signature as Signature,
+        lastValidBlockHeight: BigInt(row.last_valid_block_height),
+      });
+      switch (outcome) {
+        case "succeeded":
+          await repo.finishPreparedTransaction({
+            ...key,
+            status: "confirmed",
+            error: null,
+            finishedAt,
+          });
+          result.confirmed += 1;
+          break;
+        case "failed":
+          await repo.finishPreparedTransaction({
+            ...key,
+            status: "failed",
+            error: "The transaction failed on chain",
+            finishedAt,
+          });
+          result.failed += 1;
+          break;
+        case "expired":
+          await repo.finishPreparedTransaction({
+            ...key,
+            status: "failed",
+            error: "The transaction expired without landing",
+            finishedAt,
+          });
+          result.failed += 1;
+          break;
+        case "pending":
+          if (row.signed_transaction !== null) {
+            // A failed send is this row's error below, not a rebroadcast.
+            await rpc
+              .sendTransaction(row.signed_transaction as never, {
+                encoding: "base64",
+                skipPreflight: true,
+                maxRetries: 0n,
+              })
+              .send();
+            result.rebroadcast += 1;
+          }
+          break;
+        default: {
+          const exhaustive: never = outcome;
+          throw new Error(`Unknown saved send outcome: ${exhaustive}`);
+        }
       }
     } catch (error) {
       result.errors += 1;
