@@ -66,7 +66,7 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** One row of `payment_subscription_prepared_transactions` (migration 0257). */
+/** One row of `payment_subscription_prepared_transactions` (migration 0258). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
@@ -416,7 +416,7 @@ export interface PaymentSubscriptionsRepository {
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0257). Each
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0258). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
   /**
@@ -569,7 +569,7 @@ export interface PaymentSubscriptionsRepository {
   }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   /**
    * A direct subscription's attempt under a collect's Idempotency-Key, in any status: a failed or
-   * skipped one answers the key too (migration 0262), so a retry never charges another period.
+   * skipped one answers the key too (migration 0263), so a retry never charges another period.
    */
   findDirectCollectionAttemptByIdempotencyKey(params: {
     organizationId: string;

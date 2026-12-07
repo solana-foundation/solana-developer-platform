@@ -353,12 +353,19 @@ function recurringOwnsSubscription(ref: string): string {
                          AND linked.project_id = ${ref}.project_id))`;
 }
 
-/** Whether a recurring payment uses the plan `ref` names; see {@link recurringOwnsSubscription}. */
+/**
+ * Whether a recurring payment uses the plan `ref` names: as its current plan, or as the old or new
+ * plan of an update attempt that replaced it; see {@link recurringOwnsSubscription}.
+ */
 function recurringUsesPlan(ref: string): string {
-  return `EXISTS (SELECT 1 FROM payment_recurring_payments owner
-                   WHERE owner.plan_id = ${ref}.id
-                     AND owner.organization_id = ${ref}.organization_id
-                     AND owner.project_id = ${ref}.project_id)`;
+  return `(EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                    WHERE owner.plan_id = ${ref}.id
+                      AND owner.organization_id = ${ref}.organization_id
+                      AND owner.project_id = ${ref}.project_id)
+           OR EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                       WHERE (linked.new_plan_id = ${ref}.id OR linked.old_plan_id = ${ref}.id)
+                         AND linked.organization_id = ${ref}.organization_id
+                         AND linked.project_id = ${ref}.project_id))`;
 }
 
 export function createPostgresPaymentSubscriptionsRepository(
@@ -1268,7 +1275,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       projectId,
       idempotencyKey,
     }) {
-      // Every status answers: migration 0262 keeps one direct attempt per key.
+      // Every status answers: migration 0263 keeps one direct attempt per key.
       const row = await db
         .prepare(
           `SELECT ${ATTEMPT_COLUMNS}

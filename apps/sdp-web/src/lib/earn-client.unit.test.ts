@@ -104,6 +104,8 @@ describe("Earn core client", () => {
       createdAt: null,
       closedAt: null,
       costBasisKnown: false,
+      costBasis: null,
+      earned: null,
       feeSponsored: false,
     };
     const transport = vi.fn(async (_path: string, _init?: RequestInit) =>
