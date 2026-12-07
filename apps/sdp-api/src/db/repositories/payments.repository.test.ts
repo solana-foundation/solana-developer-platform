@@ -31,7 +31,6 @@ async function resetPaymentFixtures(): Promise<SeededDefaultProjects> {
   await db.prepare("DELETE FROM payment_transfer_batches").run();
   await db.prepare("DELETE FROM payment_transfers").run();
   await db.prepare("DELETE FROM custody_wallets").run();
-  await db.prepare("DELETE FROM custody_configs").run();
   await db.prepare("DELETE FROM projects").run();
 
   await db

@@ -100,14 +100,13 @@ describe("provisionApiKeyWallet", () => {
     expect(
       await getDb(env)
         .prepare(
-          `SELECT custody_connection_id, custody_config_id, label, purpose, status
+          `SELECT custody_connection_id, label, purpose, status
            FROM custody_wallets WHERE id = ?`
         )
         .bind(wallet.id)
         .first()
     ).toEqual({
       custody_connection_id: CONNECTION_ID,
-      custody_config_id: null,
       label: "Settlement wallet",
       purpose: "dvp_settlement_authority",
       status: "active",
@@ -137,14 +136,12 @@ describe("provisionApiKeyWallet", () => {
     expect(wallet.walletId).toBe("privy_managed_settlement_wallet");
     expect(
       await getDb(env).queryOne(
-        `SELECT custody_connection_id, custody_config_id, project_id, provider, public_key, label,
-                purpose, status
+        `SELECT custody_connection_id, project_id, provider, public_key, label, purpose, status
          FROM custody_wallets WHERE id = ?`,
         [wallet.id]
       )
     ).toEqual({
       custody_connection_id: null,
-      custody_config_id: null,
       project_id: PROJECT_ID,
       provider: "privy",
       public_key: TEST_SOLANA_ADDRESSES.wallet2,

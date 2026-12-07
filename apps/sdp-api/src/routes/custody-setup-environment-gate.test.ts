@@ -400,7 +400,7 @@ describe("Custody setup by project environment", () => {
     expect(
       await getDb(env).queryMany(
         `SELECT wallet_id, public_key, organization_id, project_id, provider, environment,
-                custody_config_id, custody_connection_id, status
+                custody_connection_id, status
          FROM custody_wallets ORDER BY custody_connection_id NULLS FIRST`
       )
     ).toEqual([
@@ -411,7 +411,6 @@ describe("Custody setup by project environment", () => {
         project_id: PROJECT_IDS.sandbox,
         provider: "privy",
         environment: "sandbox",
-        custody_config_id: null,
         custody_connection_id: null,
         status: "active",
       },
@@ -422,14 +421,13 @@ describe("Custody setup by project environment", () => {
         project_id: PROJECT_IDS.sandbox,
         provider: "privy",
         environment: "sandbox",
-        custody_config_id: null,
         custody_connection_id: connectionId,
         status: "active",
       },
     ]);
   });
 
-  it("creates a project's first and later Managed Fireblocks wallets with the deployment key, writing only the wallets", async () => {
+  it("creates a project's first and later Managed Fireblocks wallets with the deployment key", async () => {
     provisionFireblocksVaultMock
       .mockResolvedValueOnce({ vaultAccountId: "41", publicKey: TEST_SOLANA_ADDRESSES.wallet2 })
       .mockResolvedValueOnce({ vaultAccountId: "42", publicKey: TEST_SOLANA_ADDRESSES.wallet3 });
@@ -445,11 +443,9 @@ describe("Custody setup by project environment", () => {
       env,
       expect.objectContaining({ orgId: ORGANIZATION_ID, apiKey: "managed-fireblocks-key" })
     );
-    expect(await getDb(env).queryMany("SELECT id FROM custody_configs")).toEqual([]);
     expect(
       await getDb(env).queryMany(
-        `SELECT wallet_id, public_key, project_id, provider, environment, custody_config_id,
-                custody_connection_id
+        `SELECT wallet_id, public_key, project_id, provider, environment, custody_connection_id
          FROM custody_wallets ORDER BY wallet_id`
       )
     ).toEqual(
@@ -461,7 +457,6 @@ describe("Custody setup by project environment", () => {
         project_id: PROJECT_IDS.sandbox,
         provider: "fireblocks",
         environment: "sandbox",
-        custody_config_id: null,
         custody_connection_id: null,
       }))
     );
@@ -536,7 +531,7 @@ describe("Custody setup by project environment", () => {
     });
     expect(
       await getDb(env).queryMany(
-        `SELECT wallet_id, public_key, project_id, provider, custody_config_id, custody_connection_id
+        `SELECT wallet_id, public_key, project_id, provider, custody_connection_id
          FROM custody_wallets`
       )
     ).toEqual([
@@ -545,7 +540,6 @@ describe("Custody setup by project environment", () => {
         public_key: key.address,
         project_id: PROJECT_IDS.sandbox,
         provider: "local",
-        custody_config_id: null,
         custody_connection_id: null,
       },
     ]);
