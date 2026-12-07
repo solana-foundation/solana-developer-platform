@@ -34,6 +34,10 @@ const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
 
+// How long an unsigned Rings operation may go untouched before it is treated as
+// abandoned: well past any request that builds, proves and signs one.
+const RINGS_PREPARATION_WINDOW = "interval '30 minutes'";
+
 // Each clause is a secret the retirement below still has to move. A row it has
 // moved matches none of them, so the sweep stops selecting the organization.
 const HOLDS_SECRETS = `(
@@ -63,11 +67,14 @@ const HOLDS_SECRETS = `(
 // (canonical, or a legacy sign-only row an older revision wrote and the
 // reconciliation worker has not adopted yet), an unfinished Earn operation
 // bound to a provider proposal, and reconciling a Helius Rings
-// operation through its pinned connection. A Rings failure that never signed or
-// submitted can reach no chain, so nothing reconciles it and it does not wait;
-// a signed one is voided by the Rings poll once its blockhash expires with no
-// record on chain or in Photon. It waits for a terminal result, however long
-// that takes; the sweep logs each org it keeps waiting on.
+// operation through its pinned connection. A Rings operation with signed bytes
+// or a started submission may be on chain, so it waits until it settles; a
+// signed failure is voided by the Rings poll once its blockhash expires with no
+// record on chain or in Photon. One without either can reach no chain: it waits
+// only while the request preparing it may still be running, since nothing
+// advances a `draft`, `preparing` or retired `approval_required` row a crash
+// left behind. It waits for a terminal result, however long that takes; the
+// sweep logs each org it keeps waiting on.
 const AWAITS_CUSTODY_WORK = `(
   EXISTS (SELECT 1 FROM custody_proposals cp
     WHERE cp.organization_id = o.id AND cp.status = 'active'
@@ -82,8 +89,10 @@ const AWAITS_CUSTODY_WORK = `(
       AND a.proposal_binding IS NOT NULL)
   OR EXISTS (SELECT 1 FROM helius_rings_operations op
     WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
-      AND NOT (op.state = 'failed' AND op.outer_tx_signature IS NULL
-        AND op.signed_transaction IS NULL AND op.submission_started_at IS NULL))
+      AND (op.outer_tx_signature IS NOT NULL OR op.signed_transaction IS NOT NULL
+        OR op.submission_started_at IS NOT NULL
+        OR (op.state NOT IN ('failed', 'approval_required')
+          AND op.updated_at::timestamptz > clock_timestamp() - ${RINGS_PREPARATION_WINDOW})))
 )`;
 
 // Time since the soft delete. An organization deleted before deleted_at was

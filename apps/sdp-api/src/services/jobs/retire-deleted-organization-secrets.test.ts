@@ -503,6 +503,36 @@ describe("retireOrganizationSecrets", () => {
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
   });
 
+  it("waits on an unsigned Rings operation only while its preparation may still be running", async () => {
+    await seedSecrets();
+    await db().execute(
+      `INSERT INTO helius_rings_wallets (id, organization_id, project_id, sdp_wallet_id, name)
+       VALUES ('hrw_deleted', ?, ?, 'sdpw_deleted', 'Treasury')`,
+      [ORG, PROJECT]
+    );
+    await db().execute(
+      `INSERT INTO helius_rings_operations
+         (id, organization_id, project_id, wallet_id, rings_connection_id, op_type, state,
+          intent_key, ring_program_id)
+       VALUES ('hrop_draft', ?, ?, 'hrw_deleted', 'hrconn_deleted', 'shield', 'preparing',
+         'sha256:hrop_draft', 'RingProgram1111111111111111111111111111111')`,
+      [ORG, PROJECT]
+    );
+    await markDeleted();
+
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
+      outcome: "awaiting_custody_work",
+    });
+    // A crash left it behind and nothing advances it: no bytes, so no chain to
+    // reconcile against, and the wait ends.
+    await db().execute(
+      `UPDATE helius_rings_operations
+          SET updated_at = to_char(timezone('UTC', now() - interval '31 minutes'), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        WHERE id = 'hrop_draft'`
+    );
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+  });
+
   it("keeps a self-hosted local custody config, whose ciphertext is the wallet's key", async () => {
     await db().execute(
       `INSERT INTO custody_configs
