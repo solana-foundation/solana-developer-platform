@@ -268,18 +268,23 @@ export class ClerkOrganizationsService {
   }
 
   /**
-   * Renames the Clerk organization to the name SDP holds, retrying a transient failure: setting a
-   * name is idempotent, so a repeat after a lost answer changes nothing.
+   * Renames the Clerk organization to the name SDP holds, retrying a transient failure. Each
+   * attempt sends the name SDP holds at that moment, so a retry after a later rename sends the
+   * later name instead of overwriting it with its own.
    *
    * @param params.organizationId - The Clerk organization id.
-   * @param params.name - The organization's name.
+   * @param params.readName - Reads the organization's committed name from SDP.
    */
-  async updateOrganizationName(params: { organizationId: string; name: string }): Promise<void> {
+  async updateOrganizationName(params: {
+    organizationId: string;
+    readName: () => Promise<string>;
+  }): Promise<void> {
     for (let attempt = 0; ; attempt += 1) {
       try {
+        const name = await params.readName();
         await this.request<unknown>(`/organizations/${params.organizationId}`, {
           method: "PATCH",
-          body: JSON.stringify({ name: params.name }),
+          body: JSON.stringify({ name }),
         });
         return;
       } catch (error) {

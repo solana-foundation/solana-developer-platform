@@ -203,7 +203,17 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
     }
     await new ClerkOrganizationsService(c.env).updateOrganizationName({
       organizationId: clerkOrganizationId,
-      name: org.name,
+      // Read per attempt: a retry after another admin's rename sends theirs, never this one.
+      readName: async () => {
+        const current = await getDb(c.env)
+          .prepare("SELECT name FROM organizations WHERE id = ?")
+          .bind(orgId)
+          .first<{ name: string }>();
+        if (!current) {
+          throw notFound("Organization");
+        }
+        return current.name;
+      },
     });
   }
 

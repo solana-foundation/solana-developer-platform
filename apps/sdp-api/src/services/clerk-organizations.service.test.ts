@@ -33,11 +33,11 @@ describe("ClerkOrganizationsService.updateOrganizationName", () => {
   const clerkError = (status: number) =>
     Response.json({ errors: [{ code: "x", message: "x" }] }, { status });
 
-  function rename() {
+  function rename(readName: () => Promise<string> = async () => "Acme Holdings") {
     return new ClerkOrganizationsService({
       ...env,
       CLERK_SECRET_KEY: "sk_test_1",
-    }).updateOrganizationName({ organizationId: "org_1", name: "Acme Holdings" });
+    }).updateOrganizationName({ organizationId: "org_1", readName });
   }
 
   it("retries a rate limit and a Clerk server error, then lands the rename", async () => {
@@ -54,6 +54,21 @@ describe("ClerkOrganizationsService.updateOrganizationName", () => {
       expect(url).toBe("https://api.clerk.com/v1/organizations/org_1");
       expect(JSON.parse(String(init?.body))).toEqual({ name: "Acme Holdings" });
     }
+  });
+
+  it("retries with the name SDP holds now, so a later rename is not overwritten", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(clerkError(429))
+      .mockResolvedValueOnce(Response.json({ id: "org_1" }));
+    const names = ["Acme Holdings", "Acme Group"];
+
+    await rename(async () => names.shift() ?? "unexpected read");
+
+    expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { name: "Acme Holdings" },
+      { name: "Acme Group" },
+    ]);
   });
 
   it("gives up after three attempts", async () => {
