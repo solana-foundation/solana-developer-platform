@@ -19,7 +19,6 @@ export type KnownCustodyProvider = CustodyProvider;
 
 type DashboardCustodyProviderSetupField = CustodyProviderSetupField & {
   labelKey: MessageKey;
-  helpTextKey: MessageKey;
   options?: readonly (CustodyProviderSetupFieldOption & { labelKey: MessageKey })[];
 };
 

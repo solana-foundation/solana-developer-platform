@@ -1,5 +1,5 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { getAccountInfo, type SolanaRpc } from "@sdp/rpc/solana";
+import type { SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
@@ -99,34 +99,31 @@ function parseTokenAmountInfo(info: JsonParsedTokenAccount): {
 }
 
 /**
- * Whether `tokenAccount` is `owner`'s associated token account for `mint` under `tokenProgram`.
- * Derives the address; reads nothing.
+ * Whether `tokenAccount` is `owner`'s associated token account for `mint`. With `tokenProgram`
+ * (an RPC token balance names it when the node sends it), one derivation under that program; a
+ * program that is neither SPL Token nor Token-2022 matches nothing. Without it, both programs: an
+ * address matches the derivation for its own program only, so that is still exact. Reads nothing.
  */
-async function isAssociatedTokenAccount(
-  tokenAccount: string,
-  owner: Address,
-  mint: Address,
-  tokenProgram: Address
-): Promise<boolean> {
-  const [ata] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
-  return ata === tokenAccount;
-}
-
-/**
- * Whether `tokenAccount` is `owner`'s associated token account for `mint` under either token
- * program. An account's address matches the derivation for its own program only, so checking
- * both is exact without knowing which program owns it. Derives addresses; reads nothing.
- */
-export async function isOwnersAssociatedTokenAccount(
+export async function isAssociatedTokenAccount(
   tokenAccount: string,
   owner: string,
-  mint: string
+  mint: string,
+  tokenProgram: string | null
 ): Promise<boolean> {
   if (!isAddress(owner) || !isAddress(mint)) return false;
+  const programs =
+    tokenProgram === null
+      ? SPL_TOKEN_PROGRAM_IDS
+      : SPL_TOKEN_PROGRAM_IDS.filter((programId) => programId === tokenProgram);
   const matches = await Promise.all(
-    SPL_TOKEN_PROGRAM_IDS.map((programId) =>
-      isAssociatedTokenAccount(tokenAccount, address(owner), address(mint), programId)
-    )
+    programs.map(async (programId) => {
+      const [ata] = await findAssociatedTokenPda({
+        owner: address(owner),
+        mint: address(mint),
+        tokenProgram: programId,
+      });
+      return ata === tokenAccount;
+    })
   );
   return matches.includes(true);
 }
@@ -238,6 +235,15 @@ export async function readOwnerAssociatedTokenAccount(
   tokenProgram: Address
 ): Promise<OwnerTokenAccount | null> {
   const [tokenAccount] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+  return readOwnerTokenAccountAt(tokenAccount, owner, mint);
+}
+
+/** The read behind `readOwnerAssociatedTokenAccount`, at an address already derived. */
+async function readOwnerTokenAccountAt(
+  tokenAccount: Address,
+  owner: Address,
+  mint: Address
+): Promise<OwnerTokenAccount | null> {
   const account = await fetchEncodedAccount(createClusterRpc(), tokenAccount, {
     commitment: "confirmed",
   });
@@ -278,23 +284,26 @@ export async function resolveSourceTokenAccount(
   return { ...account, decimals: paymentMint.decimals };
 }
 
+/**
+ * The owner's associated token account for a mint, for a flow that may create it: the address
+ * is derived once and read once, and an existing account is checked for its mint, owner and
+ * program like any other send's source.
+ *
+ * @returns The address and whether a token account holds it.
+ * @throws AppError `BAD_REQUEST` as `readOwnerAssociatedTokenAccount` does.
+ */
 export async function resolveSourceTokenAccountOrAta(
   owner: Address,
   mint: Address,
-  paymentMint: PaymentMint
-): Promise<{ tokenAccount: Address; decimals: number; exists: boolean }> {
+  paymentMint: Pick<PaymentMint, "tokenProgram">
+): Promise<{ tokenAccount: Address; exists: boolean }> {
   const [tokenAccount] = await findAssociatedTokenPda({
     owner,
     tokenProgram: paymentMint.tokenProgram,
     mint,
   });
-  const tokenAccountInfo = await getAccountInfo(createClusterRpc(), tokenAccount);
-
-  return {
-    tokenAccount,
-    decimals: paymentMint.decimals,
-    exists: holdsTokenAccount(tokenAccountInfo?.owner ?? null),
-  };
+  const account = await readOwnerTokenAccountAt(tokenAccount, owner, mint);
+  return { tokenAccount, exists: account !== null };
 }
 
 const SYSTEM_PROGRAM_ID = address("11111111111111111111111111111111");

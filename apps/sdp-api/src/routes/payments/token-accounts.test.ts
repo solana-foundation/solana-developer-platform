@@ -342,25 +342,41 @@ describe("resolveSourceTokenAccountOrAta", () => {
       resolveSourceTokenAccountOrAta(owner, mint, paymentMint)
     );
 
-  it("finds the token account the mint's token program owns at the ATA address", async () => {
-    rpc.answer("getAccountInfo", accountOwnedBy(TOKEN_2022_PROGRAM_ADDRESS));
+  it("finds the token account the mint's token program owns at the ATA address, in one read", async () => {
+    const ata = await associatedTokenAddress(owner, mint);
+    respondMintAccounts(rpc, {
+      mints: new Map(),
+      tokenAccounts: new Map([[ata, { mint, owner, amount: 5n }]]),
+      clockUnixTimestamp: 1n,
+    });
+    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, exists: true });
+    expect(chainReads(rpc.requests)).toEqual(["getAccountInfo"]);
+  });
+
+  it("treats no account and a system-owned dust account as no token account", async () => {
     const [ata] = await findAssociatedTokenPda({
       owner,
       mint,
       tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
     });
-    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, decimals: 6, exists: true });
-  });
-
-  it("treats no account and a system-owned dust account as no token account", async () => {
     rpc.answer("getAccountInfo", { context: { slot: 1 }, value: null });
-    await expect(resolve()).resolves.toMatchObject({ exists: false });
+    await expect(resolve()).resolves.toEqual({ tokenAccount: ata, exists: false });
     rpc.answer("getAccountInfo", systemAccountInfoResult(1, 1));
     await expect(resolve()).resolves.toMatchObject({ exists: false });
   });
 
   it("refuses an account another program owns at the ATA address", async () => {
     rpc.answer("getAccountInfo", accountOwnedBy(syntheticAddress(23)));
+    await expect(resolve()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("refuses a token account at the ATA address that another owner holds", async () => {
+    const ata = await associatedTokenAddress(owner, mint);
+    respondMintAccounts(rpc, {
+      mints: new Map(),
+      tokenAccounts: new Map([[ata, { mint, owner: syntheticAddress(24), amount: 5n }]]),
+      clockUnixTimestamp: 1n,
+    });
     await expect(resolve()).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

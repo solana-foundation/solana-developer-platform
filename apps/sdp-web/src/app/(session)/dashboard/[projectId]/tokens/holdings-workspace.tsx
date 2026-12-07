@@ -11,7 +11,9 @@ import {
   resolveTransferTokenLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { TokenMark } from "@/components/token-mark";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { tokenActivityHref } from "./holdings-links";
 import { buildHoldingsRows } from "./holdings-rows";
@@ -23,16 +25,25 @@ import { buildHoldingsRows } from "./holdings-rows";
  * stays a summary, which left an organization holding a dozen tokens looking at a
  * count with nothing behind it. This is what that count opens, so it caps nothing.
  */
-export function HoldingsWorkspace({ balances }: { balances: CustodyWalletTokenBalance[] }) {
+export function HoldingsWorkspace({
+  balances,
+  issuedMints,
+}: {
+  balances: CustodyWalletTokenBalance[];
+  /** Mints of the tokens this project issued. */
+  issuedMints: readonly string[];
+}) {
   const t = useTranslations();
   const locale = useLocale();
   const href = useProjectHref();
   const rows = buildHoldingsRows(balances);
+  const issued = new Set(issuedMints);
 
   // Balances carry their own symbols, so a token the catalogue has never heard of
   // is still named rather than falling back to a shortened mint.
-  const symbolsByMint = Object.fromEntries(
-    balances.map((balance) => [balance.mint, balance.token])
+  const symbolsByMint = withReceiptTokenNames(
+    Object.fromEntries(balances.map((balance) => [balance.mint, balance.token])),
+    useEarnReceiptTokens()
   );
 
   if (rows.length === 0) {
@@ -84,6 +95,7 @@ export function HoldingsWorkspace({ balances }: { balances: CustodyWalletTokenBa
                       >
                         <TokenMark mint={row.mint} symbol={symbol} size="sm" />
                         <span className="min-w-0 truncate font-medium text-primary">{symbol}</span>
+                        <UnknownMintBadge mint={row.mint} issued={issued.has(row.mint)} />
                       </Link>
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-secondary">

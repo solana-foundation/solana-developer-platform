@@ -20,13 +20,15 @@ import type { WalletActivityRow } from "@/app/(session)/dashboard/[projectId]/wa
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { RowDisclosureButton } from "@/components/row-disclosure-button";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useOpenRow } from "@/lib/use-open-row";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
-import { activityDisplayId } from "./wallet-detail.shared";
+import { activityDisplayId, type IssuedTokensByMint } from "./wallet-detail.shared";
 
 const SETTLED = new Set(["confirmed", "finalized", "completed", "succeeded", "success"]);
 const FAILED = new Set(["failed", "rejected", "canceled", "cancelled", "expired"]);
@@ -134,9 +136,12 @@ function WalletActivityDetails({ row }: { row: WalletActivityRow }) {
 export function WalletActivityTable({
   rows,
   symbols,
+  issued,
 }: {
   rows: readonly WalletActivityRow[];
   symbols: Record<string, string>;
+  /** The project's issued tokens by mint; their mints never read as unknown. */
+  issued: IssuedTokensByMint;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -146,6 +151,7 @@ export function WalletActivityTable({
   const incoming = t("DashboardCustody.incoming");
   const outgoing = t("DashboardCustody.outgoing");
   const detailsLabel = t("DashboardCustody.walletActivityDetails");
+  const names = withReceiptTokenNames(symbols, useEarnReceiptTokens());
   return (
     <div className="overflow-x-auto -mx-3">
       <Table
@@ -178,7 +184,7 @@ export function WalletActivityTable({
           {rows.map((row, index) => {
             const sign =
               row.operationLabel === incoming ? "+" : row.operationLabel === outgoing ? "−" : "";
-            const token = row.token ? resolveTransferTokenLabel(row.token, symbols) : "";
+            const token = row.token ? resolveTransferTokenLabel(row.token, names) : "";
             const open = openRow.isOpen(row.id);
             const toggle = () => openRow.toggle(row.id);
             const detailId = `${detailsId}-${index}`;
@@ -209,7 +215,13 @@ export function WalletActivityTable({
                     )}
                   >
                     {row.amount ? (
-                      `${sign}${row.amount}${token ? ` ${token}` : ""}`
+                      <span className="inline-flex max-w-full items-center justify-end gap-1.5">
+                        <span className="truncate">{`${sign}${row.amount}${token ? ` ${token}` : ""}`}</span>
+                        <UnknownMintBadge
+                          mint={row.mint}
+                          issued={Boolean(row.mint && row.mint in issued)}
+                        />
+                      </span>
                     ) : (
                       <span className="text-tertiary">—</span>
                     )}

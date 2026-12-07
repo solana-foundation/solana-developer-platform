@@ -276,7 +276,6 @@ export interface CustodyProviderSetupFieldOption {
 interface CustodyProviderSetupFieldBase {
   key: string;
   labelKey: string;
-  helpTextKey: string;
   required: boolean;
 }
 
@@ -365,7 +364,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
         {
           key: "credentialLabel",
           labelKey: "DashboardCustody.providerCredentialLabel",
-          helpTextKey: "DashboardCustody.providerCredentialLabelDescription",
           kind: "text",
           required: true,
           defaultValue: "Privy credential",
@@ -374,7 +372,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
         {
           key: "scope",
           labelKey: "DashboardCustody.providerCredentialScope",
-          helpTextKey: "DashboardCustody.providerCredentialScopeDescription",
           kind: "select",
           required: true,
           defaultValue: "organization",
@@ -393,7 +390,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
         {
           key: "appId",
           labelKey: "DashboardCustody.providerPrivyAppId",
-          helpTextKey: "DashboardCustody.providerPrivyAppIdDescription",
           kind: "text",
           required: true,
           valueHandling: "redacted_metadata",
@@ -402,7 +398,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
         {
           key: "appSecret",
           labelKey: "DashboardCustody.providerPrivyAppSecret",
-          helpTextKey: "DashboardCustody.providerPrivyAppSecretDescription",
           kind: "password",
           required: true,
           valueHandling: "secret",
@@ -425,7 +420,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
         {
           key: "credentialLabel",
           labelKey: "DashboardCustody.providerCredentialLabel",
-          helpTextKey: "DashboardCustody.providerCredentialLabelDescription",
           kind: "text",
           required: true,
           defaultValue: "Fireblocks credential",
@@ -434,7 +428,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
         {
           key: "apiKey",
           labelKey: "DashboardCustody.providerFireblocksApiKey",
-          helpTextKey: "DashboardCustody.providerFireblocksApiKeyDescription",
           kind: "text",
           required: true,
           valueHandling: "redacted_metadata",
@@ -444,8 +437,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
           key: "vaultAccountId",
           // biome-ignore lint/security/noSecrets: translation key, not a credential.
           labelKey: "DashboardCustody.providerFireblocksVaultAccountId",
-          // biome-ignore lint/security/noSecrets: translation key, not a credential.
-          helpTextKey: "DashboardCustody.providerFireblocksVaultAccountIdDescription",
           kind: "text",
           required: true,
           valueHandling: "plain",
