@@ -7,11 +7,12 @@ import type {
   PaymentSubscriptionPlan,
   PaymentsDashboardWallet,
 } from "@sdp/types/payments";
+import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useState } from "react";
+import { Fragment, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
@@ -39,6 +40,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import type { SubscriptionMerchantAction } from "./subscription-merchant-actions";
 import {
+  COLLECTION_ATTEMPTS_PAGE_SIZE,
   latestCollectionAttempt,
   runSubscriptionAction,
   type SubscriptionCollectOutcome,
@@ -50,6 +52,7 @@ import {
 import { ConfirmPanel } from "./subscriptions-shared";
 import {
   SUBSCRIPTION_STATUS_KEYS,
+  SUBSCRIPTIONS_HREF,
   subscriptionPlanTerms,
   subscriptionTokenLabel,
 } from "./subscriptions-shared.utils";
@@ -355,16 +358,31 @@ function CollectionsBlock({
   subscription,
   collectionAttempts,
   collectionAttemptsTotal,
+  collectionAttemptsPage,
   collectionAttemptsError,
   tokenLabelForMint,
 }: {
   subscription: PaymentSubscription;
   collectionAttempts: PaymentSubscriptionCollectionAttempt[];
   collectionAttemptsTotal: number;
+  collectionAttemptsPage: number;
   collectionAttemptsError?: string;
   tokenLabelForMint: (mint: string) => string;
 }) {
   const t = useTranslations();
+  const router = useRouter();
+  const projectHref = useProjectHref();
+  const [isPending, startTransition] = useTransition();
+  const pageCount = Math.max(1, Math.ceil(collectionAttemptsTotal / COLLECTION_ATTEMPTS_PAGE_SIZE));
+  const openPage = (page: number) => {
+    const search = page === 1 ? "" : `?attempts=${page}`;
+    startTransition(() =>
+      router.replace(
+        projectHref(`${SUBSCRIPTIONS_HREF}/${encodeURIComponent(subscription.id)}${search}`),
+        { scroll: false }
+      )
+    );
+  };
   return (
     <RecordBlock
       title={t("DashboardPayments.subscriptions.collections")}
@@ -385,6 +403,14 @@ function CollectionsBlock({
         tokenLabelForMint={tokenLabelForMint}
         pendingActivation={subscription.status === "pending_authorization"}
       />
+      {collectionAttemptsError || (collectionAttemptsPage === 1 && pageCount === 1) ? null : (
+        <ArrowPagination
+          page={collectionAttemptsPage}
+          pageCount={pageCount}
+          onPageChange={(next) => openPage(Math.min(next, pageCount))}
+          disabled={isPending}
+        />
+      )}
     </RecordBlock>
   );
 }
@@ -457,6 +483,8 @@ export interface SubscriptionDetailWorkspaceProps {
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   collectionAttempts: PaymentSubscriptionCollectionAttempt[];
   collectionAttemptsTotal: number;
+  /** The history page shown, from the URL; the status reads the latest attempt only on page 1. */
+  collectionAttemptsPage: number;
   collectionAttemptsError?: string;
   /** When the server read the subscription, so server and browser offer the same actions. */
   renderedAt: number;
@@ -476,6 +504,7 @@ export function SubscriptionDetailWorkspace({
   issuedTokensByMint,
   collectionAttempts,
   collectionAttemptsTotal,
+  collectionAttemptsPage,
   collectionAttemptsError,
   renderedAt,
 }: SubscriptionDetailWorkspaceProps) {
@@ -490,7 +519,8 @@ export function SubscriptionDetailWorkspace({
     ? subscriptionPlanTerms(plan, tokenLabelForMint(plan.token), locale, t)
     : t("DashboardPayments.subscriptions.planUnavailable");
   const destination = plan ? subscriptionPlanDestinationView(plan, wallets, accounts) : null;
-  const lastAttempt = latestCollectionAttempt(collectionAttempts);
+  const lastAttempt =
+    collectionAttemptsPage === 1 ? latestCollectionAttempt(collectionAttempts) : null;
   const lastFailure = lastAttempt?.status === "failed" ? (lastAttempt.error ?? "") : null;
   const band = statusBand({ subscription, lastFailure, locale, timeZone, t });
   // The API answers a recurring payment's subscription 404 here, so this page is always direct.
@@ -523,6 +553,7 @@ export function SubscriptionDetailWorkspace({
             subscription={subscription}
             collectionAttempts={collectionAttempts}
             collectionAttemptsTotal={collectionAttemptsTotal}
+            collectionAttemptsPage={collectionAttemptsPage}
             collectionAttemptsError={collectionAttemptsError}
             tokenLabelForMint={tokenLabelForMint}
           />

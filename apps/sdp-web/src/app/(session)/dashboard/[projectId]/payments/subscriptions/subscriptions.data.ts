@@ -36,7 +36,15 @@ type Translate = (key: MessageKey, values?: TranslationValues) => string;
 const PLANS_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 100;
 export const SUBSCRIPTIONS_LIST_DEFAULT_PAGE_SIZE = 25;
-const COLLECTION_ATTEMPTS_PAGE_SIZE = 25;
+export const COLLECTION_ATTEMPTS_PAGE_SIZE = 25;
+
+/** The collection history page a detail URL names (`?attempts=2`); page 1 when it names none. */
+export function parseCollectionAttemptsPage(
+  params: Record<string, string | string[] | undefined>
+): number {
+  const parsed = z.coerce.number().int().min(1).safeParse(params.attempts);
+  return parsed.success ? parsed.data : 1;
+}
 
 export type SubscriptionsFetchResult<T> =
   | { ok: true; data: T }
@@ -600,13 +608,14 @@ export function fetchSubscriptionById(
 export function fetchSubscriptionCollectionAttempts(
   request: SdpApiClient["request"],
   subscriptionId: string,
-  t: Translate
+  t: Translate,
+  page = 1
 ) {
   return readServer(
     request,
     `/v1/payments/subscriptions/${encodeURIComponent(
       subscriptionId
-    )}/collection-attempts?page=1&pageSize=${COLLECTION_ATTEMPTS_PAGE_SIZE}`,
+    )}/collection-attempts?page=${page}&pageSize=${COLLECTION_ATTEMPTS_PAGE_SIZE}`,
     envelope(collectionAttemptListSchema),
     t("DashboardPayments.subscriptions.unableToLoadAttempts")
   );

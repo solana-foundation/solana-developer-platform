@@ -9,6 +9,7 @@ import {
   buildCreateSubscriptionPlanBody,
   fetchSubscriptionPlans,
   latestCollectionAttempt,
+  parseCollectionAttemptsPage,
   parseSubscriptionsListParams,
   type SubscriptionCounterpartyAccountView,
   type SubscriptionPlanDraftFields,
@@ -177,6 +178,15 @@ describe("subscriptionPlanActions", () => {
       activate: false,
       archive: false,
     });
+  });
+});
+
+describe("parseCollectionAttemptsPage", () => {
+  it("reads the history page from the URL, and page 1 for anything else", () => {
+    expect(parseCollectionAttemptsPage({ attempts: "3" })).toBe(3);
+    expect(parseCollectionAttemptsPage({})).toBe(1);
+    expect(parseCollectionAttemptsPage({ attempts: "0" })).toBe(1);
+    expect(parseCollectionAttemptsPage({ attempts: "two" })).toBe(1);
   });
 });
 

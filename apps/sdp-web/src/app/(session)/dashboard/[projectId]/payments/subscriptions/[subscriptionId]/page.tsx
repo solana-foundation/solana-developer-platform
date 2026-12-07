@@ -12,6 +12,7 @@ import {
   fetchSubscriptionById,
   fetchSubscriptionCollectionAttempts,
   fetchSubscriptionPlanById,
+  parseCollectionAttemptsPage,
 } from "@/app/(session)/dashboard/[projectId]/payments/subscriptions/subscriptions.data";
 import { getTranslations } from "@/i18n/server";
 import { withDashboardPageTrace } from "@/lib/dashboard-page-trace";
@@ -20,8 +21,10 @@ export const dynamic = "force-dynamic";
 
 export default async function SubscriptionDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ subscriptionId: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { orgId } = await auth();
   if (!orgId) {
@@ -29,6 +32,7 @@ export default async function SubscriptionDetailPage({
   }
 
   const { subscriptionId } = await params;
+  const attemptsPage = parseCollectionAttemptsPage((await searchParams) ?? {});
 
   return withDashboardPageTrace(
     "dashboard.subscriptions.detail.page",
@@ -40,7 +44,7 @@ export default async function SubscriptionDetailPage({
             fetchSubscriptionById(apiClient.request, subscriptionId, t)
           ),
           trace.step("fetch_collection_attempts", () =>
-            fetchSubscriptionCollectionAttempts(apiClient.request, subscriptionId, t)
+            fetchSubscriptionCollectionAttempts(apiClient.request, subscriptionId, t, attemptsPage)
           ),
           trace.step("fetch_wallets", () =>
             fetchPaymentsWallets(apiClient.request, { includeBalances: true })
@@ -89,6 +93,7 @@ export default async function SubscriptionDetailPage({
           )}
           collectionAttempts={attemptsResult.ok ? attemptsResult.data.collectionAttempts : []}
           collectionAttemptsTotal={attemptsResult.ok ? attemptsResult.data.total : 0}
+          collectionAttemptsPage={attemptsPage}
           collectionAttemptsError={attemptsResult.ok ? undefined : attemptsResult.error}
           renderedAt={renderedAt}
         />
