@@ -28,16 +28,16 @@ const WalletsPlayground = dynamic(
 
 interface WalletsWorkspaceProps {
   apiBaseUrl: string | null;
-  connectedProviders: KnownCustodyProvider[];
-  configsError: string | null;
+  managedProviders: KnownCustodyProvider[];
+  providersError: string | null;
   wallets: CustodyWalletSummary[];
   walletsError: string | null;
 }
 
 export function WalletsWorkspace({
   apiBaseUrl,
-  connectedProviders,
-  configsError,
+  managedProviders,
+  providersError,
   wallets,
   walletsError,
 }: WalletsWorkspaceProps) {
@@ -73,7 +73,7 @@ export function WalletsWorkspace({
             content: (
               <div className="contents">
                 <WalletsOverview
-                  configsError={configsError}
+                  providersError={providersError}
                   wallets={wallets}
                   walletsError={walletsError}
                   canManageCustody={dashboardAccess.capabilities.canManageCustody}
@@ -87,8 +87,8 @@ export function WalletsWorkspace({
             content: (
               <WalletsPlayground
                 apiBaseUrl={apiBaseUrl}
-                connectedProviders={connectedProviders}
-                configsError={configsError}
+                managedProviders={managedProviders}
+                providersError={providersError}
                 wallets={wallets.map((wallet) => ({
                   walletId: wallet.walletId,
                   label: wallet.label,

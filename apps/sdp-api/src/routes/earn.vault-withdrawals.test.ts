@@ -15,6 +15,7 @@ import type { WalletWithdrawalBuildInput } from "@/services/earn/vault-wallet.se
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
@@ -162,19 +163,14 @@ async function seedAuth(): Promise<void> {
         keyHash,
         ALL_API_KEY_GRANTS
       ),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES ('cfg_earn_vw', ?, ?, 'privy', 'encrypted', 'active')`
-      )
-      .bind(TEST_ORG.id, TEST_PROJECT.id),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, 'cfg_earn_vw', 'privy_earn_vw', ?, 'active')`
-      )
-      .bind(CUSTODY_WALLET_ID, WALLET_ADDRESS),
   ]);
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    id: CUSTODY_WALLET_ID,
+    publicKey: WALLET_ADDRESS,
+  });
 }
 
 async function seedPosition(
@@ -407,20 +403,13 @@ describe("POST /v1/earn/withdraw request validation", () => {
         production: "prj_earn_vw_other_production",
       },
     });
-    await getDb(env).batch([
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-           VALUES ('cfg_earn_vw_other', 'org_earn_vw_other', 'prj_earn_vw_other', 'privy', 'e', 'active')`
-        )
-        .bind(),
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-           VALUES ('cwlt_earn_vw_other', 'cfg_earn_vw_other', 'privy_earn_vw_other', 'Fore1gnWa11etPubKey111111111111111111111111', 'active')`
-        )
-        .bind(),
-    ]);
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: "org_earn_vw_other",
+      projectId: "prj_earn_vw_other",
+      provider: "privy",
+      id: "cwlt_earn_vw_other",
+      publicKey: "Fore1gnWa11etPubKey111111111111111111111111",
+    });
     const foreign = await seedPosition({
       organizationId: "org_earn_vw_other",
       projectId: "prj_earn_vw_other",

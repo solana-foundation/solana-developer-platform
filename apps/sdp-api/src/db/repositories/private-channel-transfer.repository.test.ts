@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -109,25 +110,28 @@ describe("PrivateChannelTransferRepository (postgres)", () => {
       ids: { sandbox: TEST_PROJECT_ID, production: `${TEST_PROJECT_ID}_production` },
     });
 
-    await db
-      .prepare(
-        `INSERT INTO custody_configs (
-           id, organization_id, project_id, provider, config_encrypted
-         ) VALUES ('cc_pct_repo_test', ?, ?, 'local', 'encrypted-test-config')`
-      )
-      .bind(TEST_ORG.id, TEST_PROJECT_ID)
-      .run();
-    await db
-      .prepare(
-        `INSERT INTO custody_wallets (
-           id, custody_config_id, wallet_id, public_key, label
-         ) VALUES
-           ('cw_pct_sender', 'cc_pct_repo_test', 'wal_pct_sender', ?, 'Treasury'),
-           ('cw_pct_recipient_a', 'cc_pct_repo_test', 'wal_pct_recipient_a', ?, 'Operations'),
-           ('cw_pct_recipient_b', 'cc_pct_repo_test', 'wal_pct_recipient_b', ?, NULL)`
-      )
-      .bind(SENDER, RECIPIENT, "RecipientTwo11111111111111111111111111111111")
-      .run();
+    for (const wallet of [
+      { id: "cw_pct_sender", walletId: "wal_pct_sender", publicKey: SENDER, label: "Treasury" },
+      {
+        id: "cw_pct_recipient_a",
+        walletId: "wal_pct_recipient_a",
+        publicKey: RECIPIENT,
+        label: "Operations",
+      },
+      {
+        id: "cw_pct_recipient_b",
+        walletId: "wal_pct_recipient_b",
+        publicKey: "RecipientTwo11111111111111111111111111111111",
+        label: null,
+      },
+    ]) {
+      await seedManagedCustodyWallet(db, {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        provider: "local",
+        ...wallet,
+      });
+    }
 
     await db
       .prepare(

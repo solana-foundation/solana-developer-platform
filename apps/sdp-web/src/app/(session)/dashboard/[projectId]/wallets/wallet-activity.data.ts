@@ -23,6 +23,8 @@ export interface WalletActivityRow {
   status: string;
   signature: string | null;
   token?: string;
+  /** The token's mint address, which decides the unknown-mint badge; `token` may be a symbol. */
+  mint?: string;
   amount?: string;
   address?: string;
   createdAt?: string;
@@ -116,6 +118,7 @@ export function buildWalletActivityRows(
     status: transfer.status,
     signature: transfer.signature,
     token: transfer.token,
+    mint: transfer.token,
     amount: transfer.amount,
     address: resolvePaymentAddress(transfer),
     createdAt: transfer.createdAt,
@@ -129,6 +132,7 @@ export function buildWalletActivityRows(
     status: transaction.status,
     signature: transaction.signature,
     token: token.symbol || token.name,
+    mint: token.mintAddress ?? undefined,
     amount: resolveIssuanceAmount(transaction),
     address: resolveIssuanceAddress(transaction),
     createdAt: transaction.createdAt,

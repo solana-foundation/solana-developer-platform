@@ -3,7 +3,7 @@ title: Wallet balances
 description: Per-wallet token balances with optional USD valuation via SDP.
 ---
 
-`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Token accounts with a zero balance are left out.
+`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Each token's balance is what the wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for that mint holds; tokens in any other token account are not counted. Zero balances are left out.
 
 ## Request
 
@@ -92,7 +92,7 @@ Use an executable quote for a trade and an independently verified valuation for 
 
 ## Compared with onchain RPC
 
-You can also list SPL token balances by calling `getTokenAccountsByOwner` on a Solana RPC node and decoding the token-account data. Use SDP's balances endpoint for:
+You can also list SPL token balances by calling `getTokenAccountsByOwner` on a Solana RPC node and decoding the token-account data. That call returns every token account the wallet owns, including any that are not its associated token account and that SDP does not count. Use SDP's balances endpoint for:
 
 - **Token resolution:** SDP resolves the mint to a symbol when it knows one; raw RPC returns mints only.
 - **USD pricing:** RPC has no prices.

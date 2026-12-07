@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
@@ -9,7 +9,6 @@ import { requestIdMiddleware } from "@/middleware/request-id";
 import { successResponseSchema } from "@/openapi/schemas/base";
 import { organizationOnboardingSetupSchema } from "@/openapi/schemas/onboarding";
 import { seedClerkIdentity } from "@/test/helpers/clerk";
-import { seedTestCustodyRows, type TestCustodyConfigRow } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -83,40 +82,6 @@ const statusResponseSchema = successResponseSchema(
   z.object({ setup: organizationOnboardingSetupSchema })
 );
 
-function custodyConfig(
-  overrides: Pick<TestCustodyConfigRow, "id" | "projectId" | "provider" | "status">
-): TestCustodyConfigRow {
-  return {
-    ...overrides,
-    organizationId: ORGANIZATION_ID,
-    configEncrypted: "encrypted",
-  };
-}
-
-async function seedDefaultSandboxCustodyWallet() {
-  await seedTestCustodyRows(env, {
-    configs: [
-      custodyConfig({
-        id: "cfg_onboarding_test",
-        projectId: PROJECT_ID,
-        provider: "privy",
-        status: "active",
-      }),
-    ],
-    wallets: [
-      {
-        id: "cw_onboarding_test",
-        owner: { kind: "config", custodyConfigId: "cfg_onboarding_test" },
-        walletId: "wallet_onboarding_test",
-        publicKey: "11111111111111111111111111111111",
-        label: "Onboarding wallet",
-        purpose: null,
-        status: "active",
-      },
-    ],
-  });
-}
-
 async function seedPrivyConnection(params: {
   connectionId: string;
   lastCheckStatus: "success" | "retry_unknown";
@@ -161,6 +126,20 @@ async function getSetup() {
 }
 
 describe("organization onboarding handlers", () => {
+  const original = {
+    privyAppId: env.PRIVY_APP_ID,
+    privyAppSecret: env.PRIVY_APP_SECRET,
+    fireblocksApiKey: env.FIREBLOCKS_API_KEY,
+    fireblocksApiSecret: env.FIREBLOCKS_API_SECRET,
+  };
+
+  afterEach(() => {
+    env.PRIVY_APP_ID = original.privyAppId;
+    env.PRIVY_APP_SECRET = original.privyAppSecret;
+    env.FIREBLOCKS_API_KEY = original.fireblocksApiKey;
+    env.FIREBLOCKS_API_SECRET = original.fireblocksApiSecret;
+  });
+
   beforeEach(async () => {
     await seedTestDatabase(env);
     await seedOrganization();
@@ -177,8 +156,9 @@ describe("organization onboarding handlers", () => {
     });
   });
 
-  it("moves to in progress once the default sandbox custody config exists", async () => {
-    await seedDefaultSandboxCustodyWallet();
+  it("moves to in progress once SDP provides a custody provider as Managed", async () => {
+    env.PRIVY_APP_ID = "onboarding-privy-app";
+    env.PRIVY_APP_SECRET = "onboarding-privy-secret";
 
     expect(await getSetup()).toEqual({
       status: "in_progress",
@@ -206,73 +186,18 @@ describe("organization onboarding handlers", () => {
     });
   });
 
-  it("lists distinct active sandbox providers in catalog order", async () => {
-    await getDb(env)
-      .prepare(
-        `INSERT INTO organizations (id, name, slug, tier, status)
-         VALUES ('org_onboarding_other', 'Onboarding other', 'onboarding-other', 'enterprise', 'active')`
-      )
-      .run();
-    await seedDefaultProjects(getDb(env), {
-      organizationId: "org_onboarding_other",
-      createdBy: USER_ID,
-      members: [],
-      ids: {
-        sandbox: "project_onboarding_other_sandbox",
-        production: "project_onboarding_other_production",
-      },
-    });
-    await seedTestCustodyRows(env, {
-      configs: [
-        custodyConfig({
-          id: "cfg_onboarding_turnkey",
-          projectId: PROJECT_ID,
-          provider: "turnkey",
-          status: "active",
-        }),
-        custodyConfig({
-          id: "cfg_onboarding_para",
-          projectId: PROJECT_ID,
-          provider: "para",
-          status: "active",
-        }),
-        custodyConfig({
-          id: "cfg_onboarding_privy",
-          projectId: PROJECT_ID,
-          provider: "privy",
-          status: "active",
-        }),
-        {
-          id: "cfg_onboarding_other_organization_dfns",
-          organizationId: "org_onboarding_other",
-          projectId: "project_onboarding_other_sandbox",
-          provider: "dfns",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [],
-    });
+  it("lists Managed-provided and actively connected providers once each, in catalog order", async () => {
+    env.FIREBLOCKS_API_KEY = "onboarding-fireblocks-key";
+    env.FIREBLOCKS_API_SECRET = "onboarding-fireblocks-secret";
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_active",
       lastCheckStatus: "success",
     });
 
-    expect((await getSetup()).custodyProviders).toEqual(["privy", "para", "turnkey"]);
+    expect((await getSetup()).custodyProviders).toEqual(["fireblocks", "privy"]);
   });
 
-  it("leaves out inactive configs and connections that are not active", async () => {
-    await seedTestCustodyRows(env, {
-      configs: [
-        custodyConfig({
-          id: "cfg_onboarding_inactive",
-          projectId: PROJECT_ID,
-          provider: "turnkey",
-          status: "inactive",
-        }),
-      ],
-      wallets: [],
-    });
+  it("leaves out a connection that is not active", async () => {
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_pending",
       lastCheckStatus: "retry_unknown",

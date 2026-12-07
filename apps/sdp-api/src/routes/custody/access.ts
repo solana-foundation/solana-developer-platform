@@ -5,7 +5,7 @@ import {
 } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
-import { AppError, badRequest, internalError } from "@/lib/errors";
+import { AppError, badRequest, internalError, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import type { AuthorizeInput } from "@/middleware/authorize";
 import { markIdempotencyRerunnable } from "@/middleware/idempotency";
@@ -28,7 +28,7 @@ function body<T>(input: AuthorizeInput): T {
   return input.body as T;
 }
 
-const walletNotFound = () => new AppError("NOT_FOUND", "Custody wallet not found");
+const walletNotFound = () => notFound("Custody wallet");
 
 /**
  * The named wallet belongs to the caller's project, whatever its status or its
@@ -47,22 +47,12 @@ async function assertCustodyWalletInProject(
     .prepare(
       `SELECT w.id
          FROM custody_wallets w
-         LEFT JOIN custody_configs cfg ON cfg.id = w.custody_config_id
-         LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
         WHERE (w.wallet_id = ? OR (?::boolean AND w.id = ?))
-          AND ((cfg.organization_id = ? AND cfg.project_id = ?)
-            OR (conn.organization_id = ? AND conn.project_id = ?))
+          AND w.organization_id = ?
+          AND w.project_id = ?
         LIMIT 1`
     )
-    .bind(
-      walletId,
-      allowRecordIdAlias,
-      walletId,
-      auth.organizationId,
-      projectId,
-      auth.organizationId,
-      projectId
-    )
+    .bind(walletId, allowRecordIdAlias, walletId, auth.organizationId, projectId)
     .first<{ id: string }>();
   if (!row) {
     throw notFound();
@@ -145,11 +135,7 @@ export async function authorizeDeleteWallet(c: AppContext, input: AuthorizeInput
   // A selected key reaches only the wallets it lists (HOO-2099): the record
   // the handler would deactivate is checked here, before the key is claimed.
   const auth = getAuth(c);
-  const owned = await new CustodyRuntimeTargets(
-    getDb(c.env),
-    c.env,
-    new Map()
-  ).findOwnedWalletForMutation({
+  const owned = await new CustodyRuntimeTargets(getDb(c.env), c.env).findOwnedWalletForMutation({
     organizationId: auth.organizationId,
     projectId: requireProjectId(c),
     walletId,

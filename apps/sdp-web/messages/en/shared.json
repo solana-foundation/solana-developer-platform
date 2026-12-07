@@ -277,6 +277,8 @@
     "leaveFailed": "Could not leave the organization: {error}"
   },
   "SharedComponents": {
+    "unknownMint": "Unknown mint",
+    "unknownMintHint": "This mint is not on SDP's list of well-known tokens. A token can name itself anything, so check the mint address before you trust it: {mint}",
     "copied": "Copied",
     "copy": "Copy",
     "apiDebugLogs": "API Debug Logs",
@@ -527,7 +529,7 @@
     "totalBalance": "Total Balance",
     "todaysVolume": "Today's Volume",
     "walletsTracked": "Wallets",
-    "tokensHeld": "Tokens held",
+    "tokensHeld": "Tokens",
     "balanceByToken": "Balance by token",
     "firstRunTitle": "Create a wallet to get started",
     "firstRunBody": "Balances, payment activity and token holdings appear here once this organization has its first wallet.",
@@ -590,8 +592,8 @@
         "other": "wallets"
       },
       "tokens": {
-        "one": "token held",
-        "other": "tokens held"
+        "one": "token",
+        "other": "tokens"
       },
       "volume": "today’s volume",
       "payments": {
@@ -639,8 +641,8 @@
       "firstRunTitle": "Start with a wallet",
       "firstRunBody": "Everything else here needs one. A token you issue has to be held somewhere, and a payment has to leave from somewhere.",
       "firstRunBodyPayments": "Everything else here needs one: a payment has to leave from somewhere.",
-      "quickActionWalletsBody": "Somewhere to hold funds.",
-      "quickActionApiKeysBody": "So your systems can call."
+      "quickActionWalletsBody": "Hold and send tokens.",
+      "quickActionApiKeysBody": "Call the API from your own systems."
     }
   },
   "holdings": {
@@ -673,8 +675,6 @@
     "detailResources": "Resources",
     "detailDocs": "View documentation",
     "backToIntegrations": "Back to integrations",
-    "capabilityAdditionalWallets": "Additional wallets",
-    "capabilitySigning": "Transaction signing",
     "connectSelfServe": "Connect this provider yourself using credentials from your own account. Secrets are write-only and never shown again after submission.",
     "connectManaged": "Provisioned per deployment. This provider is configured by your SDP operator rather than self-serve.",
     "detailsTitle": "Details",
@@ -682,14 +682,10 @@
     "detailKind": "Kind",
     "detailUsedFor": "Used for",
     "detailSetUpBy": "Set up by",
-    "detailYes": "Yes",
-    "detailNo": "No",
+    "detailWallets": "Wallets",
+    "detailWalletsSingle": "One wallet per connection",
     "setUpBySelf": "You, with your {provider} app",
     "setUpByOperator": "Your SDP operator",
-    "capabilitySigningHint": "SDP can sign transactions through this provider.",
-    "capabilityAdditionalWalletsHint": "SDP can create more wallets after the first one.",
-    "credentialWriteOnly": "Write-only, never shown again",
-    "credentialFromProvider": "From your {provider} dashboard",
     "stateConnected": "Connected",
     "stateProvided": "Provided by SDP",
     "stateNotConfigured": "Not configured",

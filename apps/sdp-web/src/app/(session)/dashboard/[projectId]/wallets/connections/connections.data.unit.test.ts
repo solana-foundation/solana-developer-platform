@@ -291,14 +291,14 @@ describe("summarizeProviderConnections", () => {
 });
 
 describe("fetchWalletsByConnection", () => {
-  it("groups connection-owned wallets and drops config-owned ones", async () => {
+  it("groups connection-owned wallets and drops Managed ones", async () => {
     const request = vi.fn(async () =>
       jsonResponse({
         data: {
           wallets: [
             { walletId: "w-1", custodyConnectionId: "conn-1" },
             { walletId: "w-2", custodyConnectionId: "conn-1" },
-            { walletId: "w-3", custodyConfigId: "config-1" },
+            { walletId: "w-3" },
             { walletId: "w-4", custodyConnectionId: "conn-2" },
           ],
         },

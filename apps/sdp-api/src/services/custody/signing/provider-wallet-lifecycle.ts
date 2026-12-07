@@ -12,6 +12,7 @@ import {
   createIbmHavenApiClient,
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
+import { localKeyAddress } from "@sdp/custody/providers/local/sender";
 import { SigningError } from "@sdp/custody/signing";
 import {
   provisionCoinbaseCdpAccount,
@@ -21,9 +22,12 @@ import {
   provisionTurnkeyPrivateKey,
   provisionUtilaWallet,
 } from "@/services/custody/provisioning";
-import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
-import type { ProviderConfigRecord } from "./provider-config";
+import {
+  managedFireblocksCredential,
+  managedLocalCredential,
+  type ProviderConfigRecord,
+} from "./provider-config";
 
 export type ProvisionedProviderWallet = {
   walletId: string;
@@ -44,7 +48,6 @@ type WalletCreateContext<TParsed extends ProviderConfigRecord = ProviderConfigRe
     requestId?: string;
   };
   parsed: TParsed;
-  cipher?: CustodyCipher;
 };
 
 /**
@@ -68,25 +71,23 @@ type WalletLifecycleHandler<TParsed extends ProviderConfigRecord = ProviderConfi
 };
 
 const providerWalletLifecycleRegistry = {
-  local: {},
+  local: {
+    // The project's one local wallet is the deployment key's address, so a second create in the
+    // project names the same wallet and is refused when it is recorded.
+    create: async ({ env }) => {
+      const address = await localKeyAddress(managedLocalCredential(env).privateKeyBase58);
+      return { walletId: address, publicKey: address };
+    },
+  },
   fireblocks: {
-    create: async ({ env, orgId, parsed, cipher }) => {
-      if (!parsed.apiKey || !parsed.apiSecretEncrypted) {
-        throw new SigningError(
-          "Fireblocks configuration is missing API credentials",
-          "PROVIDER_NOT_CONFIGURED"
-        );
-      }
-
-      const apiSecretPem = await (cipher ?? createCustodyCipher(env)).decrypt(
-        orgId,
-        parsed.apiSecretEncrypted
-      );
+    create: async ({ env, orgId, params }) => {
+      const { apiKey, apiSecretPem } = managedFireblocksCredential(env);
       const provisioned = await withProvisioningError("Fireblocks", () =>
         provisionFireblocksVaultAccount(env, {
           orgId,
           orgSlug: orgId,
-          apiKey: parsed.apiKey,
+          idempotencyKey: params.requestId,
+          apiKey,
           apiSecretPem,
         })
       );
@@ -117,8 +118,8 @@ const providerWalletLifecycleRegistry = {
     },
   },
   coinbase_cdp: {
-    create: async ({ env, orgId, projectId, params, parsed }) => {
-      // Additional wallets get a unique seed: every create provisions a fresh
+    create: async ({ env, orgId, projectId, params }) => {
+      // Every wallet gets a unique seed: every create provisions a fresh
       // account, and a name collision is an error rather than a silent reuse.
       // A keyed create seeds the name with its request id instead, so a retry
       // resolves to the account the first attempt made: by CDP's idempotency
@@ -128,7 +129,6 @@ const providerWalletLifecycleRegistry = {
           orgId,
           projectId,
           walletSeed: params.requestId ?? crypto.randomUUID(),
-          accountPolicy: parsed.accountPolicy,
           idempotencyKey: params.requestId,
           reuseExisting: params.requestId !== undefined,
         })
@@ -213,11 +213,10 @@ const providerWalletLifecycleRegistry = {
     },
   },
   utila: {
-    create: async ({ env, params, parsed }) => {
+    create: async ({ env, params }) => {
       // Create a new Solana sub-wallet inside the configured Utila vault.
       const provisioned = await withProvisioningError("Utila", () =>
         provisionUtilaWallet(env, {
-          vaultId: parsed.vaultId,
           displayName: params.label,
         })
       );

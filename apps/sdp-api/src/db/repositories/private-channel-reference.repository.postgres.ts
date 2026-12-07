@@ -101,10 +101,10 @@ export function createPostgresPrivateChannelReferenceRepository(
           sql: `SELECT 'wallet' AS kind, k.key AS key,
                        COALESCE(NULLIF(w.label, ''), w.wallet_id) AS name
                   FROM custody_wallets w
-                  JOIN custody_configs cc ON cc.id = w.custody_config_id
                   CROSS JOIN unnest(ARRAY[w.public_key, w.wallet_id]) AS k(key)
-                 WHERE cc.organization_id = ?
-                   AND cc.project_id = ?`,
+                 WHERE w.organization_id = ?
+                   AND w.project_id = ?
+                   AND w.custody_connection_id IS NULL`,
           binds: [organizationId, projectId],
         });
       }

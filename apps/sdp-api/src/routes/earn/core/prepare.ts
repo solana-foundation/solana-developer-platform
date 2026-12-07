@@ -146,9 +146,7 @@ export async function resolveStrategySource(
     if (!isAddress(source.ownerAddress)) throw badRequest("ownerAddress must be a Solana address");
     return { source, ownerAddress: source.ownerAddress, wallet: null };
   }
-  const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).listWallets(
-    actor
-  );
+  const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets(actor);
   const wallet = resolveEarnCustodyWallet(wallets, source.walletId);
   assertCallerWalletInScope(actor.auth, wallet.id);
   return { source, ownerAddress: wallet.publicKey, wallet };

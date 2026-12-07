@@ -21,7 +21,6 @@ const WALLET = {
   id: "cwlt_1",
   publicKey: "5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn",
   label: "Treasury",
-  custodyConfigId: "cc_config",
   isRuntimeExecutionAllowed: true,
 };
 const WALLET_WITH_BALANCES = {
@@ -80,16 +79,12 @@ describe("fetchDvpCreateContext", () => {
     { label: { name: "Treasury" } },
     { isRuntimeExecutionAllowed: "true" },
     { isRuntimeExecutionAllowed: undefined },
-    { custodyConfigId: "" },
-    { custodyConfigId: undefined },
-    { custodyConnectionId: "conn_conflict" },
+    { custodyConnectionId: "" },
   ])("reports invalid wallet fields instead of offering a signing choice: %j", async (fields) => {
     const load = vi.fn(async (path: string) => {
       if (path === "/v1/wallets") {
         return Response.json({
-          data: [
-            { ...WALLET, custodyConfigId: "cc_config", isRuntimeExecutionAllowed: true, ...fields },
-          ],
+          data: [{ ...WALLET, ...fields }],
         });
       }
       if (path === "/v1/issuance/tokens?pageSize=100") return Response.json({ data: [] });
@@ -108,7 +103,6 @@ describe("fetchDvpCreateContext", () => {
         data: [
           {
             ...WALLET,
-            custodyConfigId: undefined,
             custodyConnectionId: "conn_external",
             isRuntimeExecutionAllowed: false,
           },
@@ -140,7 +134,6 @@ describe("fetchDvpCreateContext", () => {
         id: "cwlt_1",
         address: WALLET.publicKey,
         label: "Treasury",
-        custodyConfigId: "cc_config",
         isRuntimeExecutionAllowed: true,
         // Not loaded, which the form reads as unknown rather than "holds nothing".
         balances: null,

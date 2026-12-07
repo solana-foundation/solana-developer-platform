@@ -4,12 +4,16 @@ import {
 } from "@sdp/types/payments";
 import { getBase58Decoder } from "@solana/codecs";
 import {
+  type Address,
+  address,
   generateKeyPairSigner,
   getSignatureFromTransaction,
   getTransactionDecoder,
   type Signature,
   signature,
 } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { beforeEach, expect, vi } from "vitest";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -22,11 +26,13 @@ import {
 } from "@/openapi/schemas/payments";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   createKoraAdapterMock,
   createOrgSignerForCustodyWalletMock,
   DEVNET_USDC_MINT,
+  MAINNET_USDC_MINT,
   seedCounterparty,
   sendTransactionMock,
   TEST_CUSTODY_WALLET_ID,
@@ -37,7 +43,11 @@ import {
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { fullySignTestTransaction, TEST_MOCK_FEE_PAYER } from "@/test/helpers/sponsor-signing";
-import { mintAccountInfoResult } from "@/test/helpers/token-mints";
+import {
+  associatedTokenAddress,
+  mintAccountInfoResult,
+  tokenAccountInfoResult,
+} from "@/test/helpers/token-mints";
 import { withIdempotencyKeys } from "./idempotency-keys";
 
 // Every mutation carries a fresh key unless a test sets its own (HOO-1918).
@@ -64,11 +74,50 @@ export function installRecurringExecutionHooks() {
     typeof vi.fn<(transaction: Uint8Array) => Promise<Uint8Array>>
   >;
 
+  type SourceTokenProgram = typeof TOKEN_PROGRAM_ADDRESS | typeof TOKEN_2022_PROGRAM_ADDRESS;
+  const sourceAtas = new Map<string, { mint: Address; tokenProgram: SourceTokenProgram }>();
+
+  /** Gives the source wallet an associated token account for `mint`, which reads as funded. */
+  async function holdSource(
+    mint: Address,
+    tokenProgram: SourceTokenProgram = TOKEN_2022_PROGRAM_ADDRESS
+  ): Promise<void> {
+    sourceAtas.set(await associatedTokenAddress(sourceSigner.address, mint, tokenProgram), {
+      mint,
+      tokenProgram,
+    });
+  }
+
+  const missingSourceAtas = new Set<string>();
+  const reassignedSourceAtas = new Map<string, Address>();
+
   beforeEach(async () => {
     sourceSigner = await generateKeyPairSigner();
     await updateSeededWalletPublicKey(sourceSigner.address);
     createOrgSignerForCustodyWalletMock.mockResolvedValue(sourceSigner);
-    rpc.answer("getAccountInfo", mintAccountInfoResult({ decimals: 6, extensions: null }));
+    // The source wallet holds its USDC ATAs; any other address reads as a mint.
+    sourceAtas.clear();
+    missingSourceAtas.clear();
+    reassignedSourceAtas.clear();
+    await holdSource(address(DEVNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
+    await holdSource(address(MAINNET_USDC_MINT), TOKEN_PROGRAM_ADDRESS);
+    rpc.respond("getAccountInfo", (request) => {
+      const held = sourceAtas.get(String(request.params[0]));
+      if (missingSourceAtas.has(String(request.params[0]))) {
+        return { result: { context: { slot: 1 }, value: null } };
+      }
+      return {
+        result:
+          held === undefined
+            ? mintAccountInfoResult({ decimals: 6, extensions: null })
+            : tokenAccountInfoResult({
+                tokenProgram: held.tokenProgram,
+                mint: held.mint,
+                owner: reassignedSourceAtas.get(String(request.params[0])) ?? sourceSigner.address,
+                amount: 1_000_000_000_000n,
+              }),
+      };
+    });
     signAsFeePayerMock = vi
       .fn<(transaction: Uint8Array) => Promise<Uint8Array>>()
       .mockImplementation(async (transaction) => fullySignTestTransaction(transaction));
@@ -83,6 +132,20 @@ export function installRecurringExecutionHooks() {
 
   return {
     rpc,
+    holdSource,
+    /** Reads as no token account at the source wallet's associated token account for `mint`. */
+    dropSource: async (mint: Address, tokenProgram: SourceTokenProgram) => {
+      const ata = await associatedTokenAddress(sourceSigner.address, mint, tokenProgram);
+      sourceAtas.delete(ata);
+      missingSourceAtas.add(ata);
+    },
+    /** Reads the source wallet's associated token account for `mint` as owned by `newOwner`. */
+    reassignSource: async (mint: Address, tokenProgram: SourceTokenProgram, newOwner: Address) => {
+      reassignedSourceAtas.set(
+        await associatedTokenAddress(sourceSigner.address, mint, tokenProgram),
+        newOwner
+      );
+    },
     sourceSigner: () => sourceSigner,
     signAsFeePayerMock: () => signAsFeePayerMock,
   };
@@ -457,7 +520,6 @@ export async function seedRecurringDatabaseTenant(options: {
   userId: string;
   userEmail: string;
   projectId: string;
-  custodyConfigId: string;
   custodyWalletId: string;
   providerWalletId: string;
   publicKey: string;
@@ -481,27 +543,15 @@ export async function seedRecurringDatabaseTenant(options: {
     members: [],
     ids: { sandbox: options.projectId, production: `${options.projectId}_production` },
   });
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO custody_configs
-           (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES (?, ?, ?, 'local', 'encrypted', 'active')`
-      )
-      .bind(options.custodyConfigId, options.organizationId, options.projectId),
-    db
-      .prepare(
-        `INSERT INTO custody_wallets
-           (id, custody_config_id, wallet_id, public_key, purpose, status)
-         VALUES (?, ?, ?, ?, 'transfer', 'active')`
-      )
-      .bind(
-        options.custodyWalletId,
-        options.custodyConfigId,
-        options.providerWalletId,
-        options.publicKey
-      ),
-  ]);
+  await seedManagedCustodyWallet(db, {
+    organizationId: options.organizationId,
+    projectId: options.projectId,
+    provider: "local",
+    id: options.custodyWalletId,
+    walletId: options.providerWalletId,
+    publicKey: options.publicKey,
+    purpose: "transfer",
+  });
 }
 
 export const DEFAULT_RECURRING_FIXTURE = {

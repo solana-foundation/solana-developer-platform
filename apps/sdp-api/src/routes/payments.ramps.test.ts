@@ -3,7 +3,11 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED } from "@solana/kit";
+import {
+  address,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "@/app";
@@ -20,6 +24,7 @@ import {
   systemAccountInfoResult,
   tokenAccountsByOwnerResult,
 } from "@/test/helpers/cluster-rpc";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { stubOfframpQuoteReads } from "@/test/helpers/offramp-quote";
 import {
@@ -28,7 +33,6 @@ import {
   seedCounterparty,
   seedProductionPrivyWallet,
   TEST_API_KEY,
-  TEST_CONFIG_ID,
   TEST_CUSTODY_WALLET_ID,
   TEST_MOONPAY_API_KEY,
   TEST_MOONPAY_OFFRAMP_URL,
@@ -44,6 +48,7 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import { providerMaturity } from "@/test/helpers/provider-maturity";
 import { required } from "@/test/helpers/required";
 import { installStripeTestEnv } from "@/test/helpers/stripe-env";
+import { associatedTokenAddress } from "@/test/helpers/token-mints";
 import { seedRateLimit } from "@/test/mocks/kv";
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
@@ -109,13 +114,19 @@ async function seedActiveConnectionWallet(params: {
         TEST_PROJECT.id,
         TEST_USER.id
       ),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_wallets (
-           id, custody_connection_id, wallet_id, public_key, label, purpose, status
-         ) VALUES (?, ?, ?, ?, 'Connection balance wallet', 'transfer', 'active')`
-      )
-      .bind(TEST_CONNECTION_CUSTODY_WALLET_ID, connectionId, walletId, publicKey),
+  ]);
+  await seedByokCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    custodyConnectionId: connectionId,
+    id: TEST_CONNECTION_CUSTODY_WALLET_ID,
+    walletId,
+    publicKey,
+    label: "Connection balance wallet",
+    purpose: "transfer",
+  });
+  await getDb(env).batch([
     getDb(env)
       .prepare(
         `UPDATE custody_connections
@@ -432,6 +443,15 @@ describe("Payments routes — ramps", () => {
       async ({ environment, cluster }) => {
         const walletId = await BALANCE_WALLET_BY_ENVIRONMENT[environment]();
         const usdc = WELL_KNOWN_TOKENS.USDC.mints[cluster];
+        const walletAddress =
+          environment === "production"
+            ? TEST_SOLANA_ADDRESSES.wallet3
+            : TEST_SOLANA_ADDRESSES.wallet1;
+        const usdcAta = await associatedTokenAddress(
+          address(walletAddress),
+          address(usdc.address),
+          TOKEN_PROGRAM_ADDRESS
+        );
         rpc.answer("getAccountInfo", systemAccountInfoResult(101, 2_500_000_000));
         rpc.respond("getTokenAccountsByOwner", (request) => ({
           result: tokenAccountsByOwnerResult(
@@ -440,11 +460,20 @@ describe("Payments routes — ramps", () => {
               SPL_TOKEN_PROGRAMS["spl-token"]
               ? [
                   {
-                    pubkey: TEST_SOLANA_ADDRESSES.wallet1,
+                    pubkey: usdcAta,
                     mint: usdc.address,
                     amount: "12500000",
                     decimals: usdc.decimals,
                     uiAmountString: "12.5",
+                    state: "initialized",
+                  },
+                  // Another USDC token account the wallet owns: not its ATA, so not counted.
+                  {
+                    pubkey: TEST_SOLANA_ADDRESSES.wallet2,
+                    mint: usdc.address,
+                    amount: "7000000",
+                    decimals: usdc.decimals,
+                    uiAmountString: "7",
                     state: "initialized",
                   },
                 ]
@@ -1158,19 +1187,16 @@ describe("Payments routes — ramps", () => {
     const scopeKeyToTestWallet = () => seedCachedKey({ walletIds: [TEST_CUSTODY_WALLET_ID] });
 
     it("lets a wallet-scoped key cancel MoonPay and Stripe transfers in another wallet", async () => {
-      await getDb(env)
-        .prepare(
-          `INSERT INTO custody_wallets
-             (id, custody_config_id, wallet_id, public_key, label, purpose, status)
-           VALUES (?, ?, ?, ?, 'Sibling wallet', 'transfer', 'active')`
-        )
-        .bind(
-          "cwlt_cancel_sibling",
-          TEST_CONFIG_ID,
-          "wallet_cancel_sibling",
-          TEST_SOLANA_ADDRESSES.wallet2
-        )
-        .run();
+      await seedManagedCustodyWallet(getDb(env), {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        provider: "local",
+        id: "cwlt_cancel_sibling",
+        walletId: "wallet_cancel_sibling",
+        publicKey: TEST_SOLANA_ADDRESSES.wallet2,
+        label: "Sibling wallet",
+        purpose: "transfer",
+      });
       await scopeKeyToTestWallet();
 
       for (const provider of ["moonpay", "stripe"]) {

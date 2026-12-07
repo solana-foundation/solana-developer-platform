@@ -11,7 +11,7 @@ import { AuditService } from "@/services/audit.service";
 import type { CredentialSecretStore } from "@/services/credential-secret-store";
 import * as credentialSecretStoreModule from "@/services/credential-secret-store";
 import { cleanupRetiredProviderCredentialSecrets } from "@/services/jobs/cleanup-provider-credential-secrets";
-import { insertTestCustodyWalletRow, seedTestCustodySetup } from "@/test/helpers/custody";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { activateTestCustodyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
@@ -31,7 +31,6 @@ const submissionSchema = z.object({
     providerCredential: z.looseObject({ id: z.string() }),
   }),
 });
-const SEEDED_AT = "2026-01-01T00:00:00.000Z";
 const VALID_BODY = {
   provider: "privy",
   fields: {
@@ -1273,14 +1272,14 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       } else {
         const historyWalletId = "cwlt_active_history";
         const db = getDb(env);
-        await insertTestCustodyWalletRow(db, {
+        await seedByokCustodyWallet(db, {
+          organizationId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
+          provider: "privy",
+          custodyConnectionId: ids.connectionId,
           id: historyWalletId,
-          owner: { kind: "connection", custodyConnectionId: ids.connectionId },
           walletId: "privy_active_history",
           publicKey: "active_history_public_key",
-          label: null,
-          purpose: null,
-          status: "active",
         });
         await db.execute(
           `UPDATE provider_credentials
@@ -1393,56 +1392,33 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
   });
 
-  it("admits a pending BYOK Connection beside an active Managed Privy Config in a Sandbox project", async () => {
-    const configId = "cust_active_exact_project";
-    await seedTestCustodySetup(
-      env,
-      {
-        id: configId,
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "privy",
-        config: "managed",
-        encryptionVersion: "test",
-        status: "active",
-        createdAt: SEEDED_AT,
-        updatedAt: SEEDED_AT,
-      },
-      {
-        id: "cwal_active_exact_project",
-        custodyConfigId: configId,
-        walletId: "managed-wallet",
-        publicKey: "managed-public-key",
-        label: "Managed wallet",
-        purpose: null,
-        status: "active",
-        createdAt: SEEDED_AT,
-      }
-    );
+  it("admits a pending BYOK Connection beside an active Managed Privy wallet in a Sandbox project", async () => {
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "privy",
+      id: "cwal_active_exact_project",
+      walletId: "managed-wallet",
+      publicKey: "managed-public-key",
+      label: "Managed wallet",
+    });
     const db = getDb(env);
     const readManagedState = () =>
       db
         .prepare(
-          `SELECT c.id AS config_id, c.config_encrypted,
-                c.status AS config_status, w.id AS custody_wallet_id,
-                w.wallet_id, w.public_key, w.status AS wallet_status,
-                w.custody_config_id, w.custody_connection_id
-         FROM custody_configs c
-         JOIN custody_wallets w ON w.custody_config_id = c.id
-         WHERE c.id = ?`
+          `SELECT w.id AS custody_wallet_id, w.wallet_id, w.public_key,
+                w.status AS wallet_status, w.custody_connection_id
+         FROM custody_wallets w
+         WHERE w.id = ?`
         )
-        .bind(configId)
+        .bind("cwal_active_exact_project")
         .first();
     const managedBefore = await readManagedState();
     expect(managedBefore).toEqual({
-      config_id: configId,
-      config_encrypted: "managed",
-      config_status: "active",
       custody_wallet_id: "cwal_active_exact_project",
       wallet_id: "managed-wallet",
       public_key: "managed-public-key",
       wallet_status: "active",
-      custody_config_id: configId,
       custody_connection_id: null,
     });
     const { app, token } = buildApp();

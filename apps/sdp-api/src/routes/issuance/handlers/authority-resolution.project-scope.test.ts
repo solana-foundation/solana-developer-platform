@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import type { ApiKeyContext } from "@/lib/auth";
 import * as solanaSigner from "@/services/solana/signer";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -21,8 +21,6 @@ const REQUESTER_PROJECT_ID = "prj_issuance_project_scope";
 const OWNER_PROJECT_ID = "prj_issuance_project_scope_production";
 const OTHER_ORGANIZATION_ID = "org_issuance_project_scope_other";
 const OTHER_ORGANIZATION_SANDBOX_PROJECT_ID = "prj_issuance_project_scope_other_sandbox";
-const OWNER_CONFIG_ID = "cfg_issuance_project_scope_owner";
-const REQUESTER_CONFIG_ID = "cfg_issuance_project_scope_requester";
 const SHARED_AUTHORITY = TEST_SOLANA_ADDRESSES.wallet1;
 
 const OWNER_WALLETS = [
@@ -66,28 +64,14 @@ function clerkAuth(organizationId: string, projectId: string): ApiKeyContext {
 }
 
 async function seedOwnerProjectCustody(): Promise<void> {
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: OWNER_CONFIG_ID,
-        organizationId: OWNER_WALLETS[0].organizationId,
-        projectId: OWNER_WALLETS[0].projectId,
-        provider: "local",
-        configEncrypted: "encrypted",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: OWNER_WALLETS[0].custodyWalletId,
-        owner: { kind: "config", custodyConfigId: OWNER_CONFIG_ID },
-        walletId: OWNER_WALLETS[0].providerWalletId,
-        publicKey: OWNER_WALLETS[0].publicKey,
-        label: null,
-        purpose: "root",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: OWNER_WALLETS[0].organizationId,
+    projectId: OWNER_WALLETS[0].projectId,
+    provider: "local",
+    id: OWNER_WALLETS[0].custodyWalletId,
+    walletId: OWNER_WALLETS[0].providerWalletId,
+    publicKey: OWNER_WALLETS[0].publicKey,
+    purpose: "root",
   });
   await getDb(env).transaction((tx) =>
     seedTestPrivyConnection(tx, {
@@ -115,28 +99,14 @@ async function seedOwnerProjectCustody(): Promise<void> {
 }
 
 async function seedRequesterProjectWallet(): Promise<void> {
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: REQUESTER_CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: REQUESTER_PROJECT_ID,
-        provider: "local",
-        configEncrypted: "encrypted",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: REQUESTER_WALLET.custodyWalletId,
-        owner: { kind: "config", custodyConfigId: REQUESTER_CONFIG_ID },
-        walletId: REQUESTER_WALLET.providerWalletId,
-        publicKey: REQUESTER_WALLET.publicKey,
-        label: null,
-        purpose: "root",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: REQUESTER_PROJECT_ID,
+    provider: "local",
+    id: REQUESTER_WALLET.custodyWalletId,
+    walletId: REQUESTER_WALLET.providerWalletId,
+    publicKey: REQUESTER_WALLET.publicKey,
+    purpose: "root",
   });
 }
 

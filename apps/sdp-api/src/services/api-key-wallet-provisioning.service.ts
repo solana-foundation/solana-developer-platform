@@ -35,7 +35,7 @@ export async function provisionApiKeyWallet(
   }
 ): Promise<{ id: string; walletId: string }> {
   if (params.owner.connectionId !== undefined) {
-    return new CustodyRuntimeTargets(db, env, new Map()).createConnectionWallet({
+    return new CustodyRuntimeTargets(db, env).createConnectionWallet({
       auditContext: params.auditContext,
       creationReason: params.creationReason,
       organizationId: params.organizationId,
@@ -46,8 +46,9 @@ export async function provisionApiKeyWallet(
     });
   }
 
+  const { provider } = params.owner;
   return createSigningService(env).createWallet(params.organizationId, params.projectId, {
-    provider: params.owner.provider,
+    provider,
     label: params.label,
     purpose: params.purpose,
   });

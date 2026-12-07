@@ -19,7 +19,10 @@ import {
   type TransactionSigner,
 } from "@solana/kit";
 import * as subscriptionsProgram from "@solana/subscriptions";
-import { getCreateAssociatedTokenIdempotentInstruction } from "@solana-program/token-2022";
+import {
+  findAssociatedTokenPda,
+  getCreateAssociatedTokenIdempotentInstruction,
+} from "@solana-program/token-2022";
 import { getDb } from "@/db/client";
 import type {
   PaymentRecurringPaymentActivationAttemptRow,
@@ -648,6 +651,41 @@ async function prepareSubscriptionAuthorityForActivation(input: {
   return subscriptionAuthority;
 }
 
+/**
+ * Refuses an activation whose claim was lost: to an edit (a fresh activation whose row is still
+ * pending, so the caller reviewed other terms) or to another activation already processing.
+ */
+async function refuseLostActivationClaim(input: {
+  recurringRepo: ReturnType<typeof createPaymentRecurringPaymentsRepository>;
+  recurringPayment: PaymentRecurringPaymentRow;
+  organizationId: string;
+  projectId: string;
+  nowIso: string;
+  recoveringStaleActivation: boolean;
+}): Promise<never> {
+  if (!input.recoveringStaleActivation) {
+    const current = await input.recurringRepo.getRecurringPaymentById({
+      recurringPaymentId: input.recurringPayment.id,
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+    });
+    if (current?.status === "pending_activation") {
+      throw new AppError("RECURRING_PAYMENT_CHANGED", undefined, {
+        recurringPaymentId: current.id,
+        updatedAt: current.updated_at,
+      });
+    }
+  }
+  await journalActivationClaimConflict({
+    recurringRepo: input.recurringRepo,
+    recurringPayment: input.recurringPayment,
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    nowIso: input.nowIso,
+  });
+  throw conflict("Recurring payment activation is already processing");
+}
+
 export async function activateRecurringPayment(input: {
   env: Env;
   organizationId: string;
@@ -760,28 +798,14 @@ export async function activateRecurringPayment(input: {
   });
 
   if (!claimResult) {
-    if (!recoveringStaleActivation) {
-      // Lost to an edit rather than to another activation: the caller reviewed other terms.
-      const current = await recurringRepo.getRecurringPaymentById({
-        recurringPaymentId: input.recurringPayment.id,
-        organizationId: input.organizationId,
-        projectId: input.projectId,
-      });
-      if (current?.status === "pending_activation") {
-        throw new AppError("RECURRING_PAYMENT_CHANGED", undefined, {
-          recurringPaymentId: current.id,
-          updatedAt: current.updated_at,
-        });
-      }
-    }
-    await journalActivationClaimConflict({
+    return refuseLostActivationClaim({
       recurringRepo,
       recurringPayment: input.recurringPayment,
       organizationId: input.organizationId,
       projectId: input.projectId,
       nowIso,
+      recoveringStaleActivation,
     });
-    throw conflict("Recurring payment activation is already processing");
   }
   const { attempt, claimed, revokeFence } = claimResult;
   const lease = recurringPaymentLease(claimed, "activation");
@@ -833,7 +857,13 @@ export async function activateRecurringPayment(input: {
     const mint = assertValidAddress(claimed.token, "token");
     const paymentMint = await loadPaymentMint(mint);
     const { tokenProgram } = paymentMint;
-    const sourceTokenAccount = await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
+    // A fresh activation reads the source account (checking its owner) before it sends anything.
+    // A recovered one reads it only before a send it still has to make, so a run whose steps
+    // already landed finishes even if the account changed owners since.
+    const [sourceAta] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+    let sourceTokenAccount = recoveringStaleActivation
+      ? null
+      : await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
     const amountBaseUnits = paymentMint.toBaseUnits(claimed.amount);
 
     if (amountBaseUnits <= 0n) {
@@ -909,6 +939,7 @@ export async function activateRecurringPayment(input: {
     if (!onChainPlan) {
       sendMayLand = false;
       const planSigner = await signerForNewSend();
+      sourceTokenAccount ??= await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
       const createPlanInstruction = await subscriptionsProgram.getCreatePlanOverlayInstructionAsync(
         {
           amount: amountBaseUnits,
@@ -1009,7 +1040,7 @@ export async function activateRecurringPayment(input: {
       subscriptionId: subscription.id,
       organizationId: input.organizationId,
       projectId: input.projectId,
-      subscriberTokenAccount: sourceTokenAccount.tokenAccount,
+      subscriberTokenAccount: sourceAta,
       subscriptionPda,
       subscriptionAuthorityAddress,
       updatedAt: authorizationUpdatedAt,
@@ -1063,6 +1094,7 @@ export async function activateRecurringPayment(input: {
     if (!onChainSubscription) {
       sendMayLand = false;
       const authorizationSigner = await signerForNewSend();
+      sourceTokenAccount ??= await resolveSourceTokenAccountOrAta(owner, mint, paymentMint);
       let subscriptionAuthority = await subscriptionsProgram.fetchMaybeSubscriptionAuthority(
         rpc,
         subscriptionAuthorityAddress,
