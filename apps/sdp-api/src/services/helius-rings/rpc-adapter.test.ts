@@ -1,7 +1,6 @@
-import type { SolanaRpc } from "@sdp/rpc/solana";
 import {
-  type Address,
-  type Blockhash,
+  address,
+  blockhash,
   compileTransaction,
   createTransactionMessage,
   getBase58Codec,
@@ -17,7 +16,11 @@ import * as guardedEgress from "@/services/guarded-egress";
 import { signedRingsTransaction } from "@/test/fixtures/rings-transactions";
 import type { Env } from "@/types/env";
 import { RingsAdapterError } from "./adapter-error";
-import { readRingsTransactionLive, submitRingsOuterTransaction } from "./rpc-adapter";
+import {
+  type BlockhashValidityRpc,
+  readRingsTransactionLive,
+  submitRingsOuterTransaction,
+} from "./rpc-adapter";
 
 const productionEnv: Env = { ENVIRONMENT: "production", API_VERSION: "v1" };
 const SIGNED_TX_BASE64 = signedRingsTransaction(1).signedTxBase64;
@@ -79,10 +82,14 @@ describe("submitRingsOuterTransaction with a persisted connection URL", () => {
 });
 
 describe("readRingsTransactionLive", () => {
-  const carried = getBase58Codec().decode(new Uint8Array(32).fill(7)) as Blockhash;
+  const carriedValue = getBase58Codec().decode(new Uint8Array(32).fill(7));
+  const carried = blockhash(carriedValue);
   function rpcAnswering(answer: () => Promise<{ value: boolean }>) {
-    const isBlockhashValid = vi.fn(() => ({ send: answer }));
-    return { rpc: { isBlockhashValid } as unknown as SolanaRpc, isBlockhashValid };
+    const isBlockhashValid = vi.fn<BlockhashValidityRpc["isBlockhashValid"]>(() => ({
+      send: answer,
+    }));
+    const rpc: BlockhashValidityRpc = { isBlockhashValid };
+    return { rpc, isBlockhashValid };
   }
 
   it("asks the cluster about the blockhash the signed bytes carry", async () => {
@@ -112,7 +119,10 @@ describe("readRingsTransactionLive", () => {
   // old the value in its blockhash slot.
   it("cannot tell for a durable-nonce transaction", async () => {
     const { rpc, isBlockhashValid } = rpcAnswering(async () => ({ value: false }));
-    const payer = "11111111111111111111111111111112" as Address;
+    const payer = address("11111111111111111111111111111112");
+    // SAFETY: kit exports no checked constructor for Nonce; any base58 value
+    // stands in for a nonce account's stored value here.
+    const nonce = carriedValue as Nonce;
     const compiled = compileTransaction(
       pipe(
         createTransactionMessage({ version: 0 }),
@@ -120,8 +130,8 @@ describe("readRingsTransactionLive", () => {
         (message) =>
           setTransactionMessageLifetimeUsingDurableNonce(
             {
-              nonce: carried as string as Nonce,
-              nonceAccountAddress: "SysvarRent111111111111111111111111111111111" as Address,
+              nonce,
+              nonceAccountAddress: address("SysvarRent111111111111111111111111111111111"),
               nonceAuthorityAddress: payer,
             },
             message

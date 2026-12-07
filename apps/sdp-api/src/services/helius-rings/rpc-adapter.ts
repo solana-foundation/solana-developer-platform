@@ -10,6 +10,7 @@ import {
 import { getBase64Codec } from "@solana/codecs";
 import {
   type Blockhash,
+  blockhash as checkedBlockhash,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   isSolanaError,
@@ -203,11 +204,19 @@ const SYSTEM_PROGRAM = "11111111111111111111111111111111";
  * `null` is "could not tell": an RPC that failed, bytes that do not decode, or a
  * durable-nonce transaction, which never expires by blockhash.
  */
+/** The one RPC method the liveness read calls; `SolanaRpc` satisfies it. */
+export interface BlockhashValidityRpc {
+  isBlockhashValid(
+    blockhash: Blockhash,
+    config: { commitment: "processed" }
+  ): { send(): Promise<{ value: boolean }> };
+}
+
 export async function readRingsTransactionLive(input: {
   signedTransaction: string;
-  rpc?: SolanaRpc;
+  rpc?: BlockhashValidityRpc;
 }): Promise<boolean | null> {
-  let blockhash: string;
+  let blockhash: Blockhash;
   try {
     const transaction = getTransactionDecoder().decode(
       getBase64Codec().encode(input.signedTransaction)
@@ -222,14 +231,13 @@ export async function readRingsTransactionLive(input: {
     if (nonce || !("lifetimeToken" in message) || typeof message.lifetimeToken !== "string") {
       return null;
     }
-    blockhash = message.lifetimeToken;
+    blockhash = checkedBlockhash(message.lifetimeToken);
   } catch {
     return null;
   }
   try {
-    const rpc = input.rpc ?? createClusterRpc();
-    return (await rpc.isBlockhashValid(blockhash as Blockhash, { commitment: "processed" }).send())
-      .value;
+    const rpc: BlockhashValidityRpc = input.rpc ?? createClusterRpc();
+    return (await rpc.isBlockhashValid(blockhash, { commitment: "processed" }).send()).value;
   } catch {
     return null;
   }
