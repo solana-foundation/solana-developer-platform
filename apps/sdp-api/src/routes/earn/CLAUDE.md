@@ -298,6 +298,10 @@ Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
 have unknown acquisition time and cost basis. A live balance is not earned yield.
+A withdrawal through a selector that names a tracked holding resolves to it,
+as position detail does, and keeps its cost basis. An imported holding stays
+visible and active without a successful movement, so a failed first exit never
+hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
@@ -308,13 +312,8 @@ movement or an open queued request. A ledger change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
 withholds `earned` only: the balance may predate it. Only financial transitions
 move `updated_at`, so polling never flaps it. A position uses only its own
-ledger. The
-summary combines every claim it collapses into one physical holding, and its
-totals are null while `costBasisCoverage` is `unknown`.
-A withdrawal through a selector that names a tracked holding resolves to it,
-as position detail does, and keeps its cost basis. An imported holding stays
-visible and active without a successful movement, so a failed first exit never
-hides it.
+ledger. The summary combines every claim it collapses into one physical
+holding, and its totals are null while `costBasisCoverage` is `unknown`.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts

@@ -245,14 +245,15 @@ function positionSummary(
       if (holding.costBasisKnown === false) existing.holding.costBasisKnown = false;
     }
   }
-  const scope = [...unique.values()].map((entry) => entry.holding);
+  const entries = [...unique.values()];
+  const scope = entries.map((entry) => entry.holding);
   const unknownCostBasisPositionCount = scope.filter(
     (holding) => holding.costBasisKnown === false
   ).length;
   // One holding without acquisition history leaves every total's cost basis
   // and earnings unknown, so no total reads as complete.
   const scopePrincipals = new Map(
-    [...unique.values()].map((entry) => [
+    entries.map((entry) => [
       entry.holding.id,
       unknownCostBasisPositionCount > 0 ? null : combineSettledPrincipals(entry.claims),
     ])

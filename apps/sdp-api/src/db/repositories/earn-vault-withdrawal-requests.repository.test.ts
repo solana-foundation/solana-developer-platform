@@ -590,6 +590,16 @@ describe("Earn queued withdrawal repository", () => {
     return repository.createSignedRequest(input);
   }
 
+  /** Ledger totals for the positions, counting changes since `changedSince` (default: any). */
+  function positionLedgers(positionIds: string[], changedSince = new Date(0).toISOString()) {
+    return createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers({
+      organizationId: ORG,
+      environment: "sandbox",
+      positionIds,
+      changedSince,
+    });
+  }
+
   it("health separates scheduled reads from fulfillment deadlines and ignores terminal requests", async () => {
     const nowSeconds = Math.floor(Date.now() / 1_000);
     const created = await createRequest({
@@ -2226,14 +2236,7 @@ describe("Earn queued withdrawal repository", () => {
     // The fulfilled request now exists BOTH as a persisted movement and as a
     // queue row; each position's earned totals must count its payout once,
     // custody and owner-address alike.
-    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers(
-      {
-        organizationId: ORG,
-        environment: "sandbox",
-        positionIds: [OWNER_POSITION, POSITION],
-        changedSince: new Date(0).toISOString(),
-      }
-    );
+    const totals = await positionLedgers([OWNER_POSITION, POSITION]);
     expect(totals.get(OWNER_POSITION)).toMatchObject({
       finalizedDeposits: "0",
       finalizedWithdrawals: "9.8",
@@ -2251,14 +2254,7 @@ describe("Earn queued withdrawal repository", () => {
 
   it("counts an open custody request against its position's earnings", async () => {
     await createRequest();
-    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers(
-      {
-        organizationId: ORG,
-        environment: "sandbox",
-        positionIds: [POSITION],
-        changedSince: new Date(0).toISOString(),
-      }
-    );
+    const totals = await positionLedgers([POSITION]);
     expect(totals.get(POSITION)).toMatchObject({
       finalizedWithdrawals: "0",
       openWithdrawalRequestCount: 1,
@@ -2283,12 +2279,7 @@ describe("Earn queued withdrawal repository", () => {
       fulfilledAt: "2026-09-18T01:00:00.000Z",
     });
     const aggregate = (offsetMs: number) =>
-      createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers({
-        organizationId: ORG,
-        environment: "sandbox",
-        positionIds: [POSITION, OWNER_POSITION],
-        changedSince: new Date(Date.now() + offsetMs).toISOString(),
-      });
+      positionLedgers([POSITION, OWNER_POSITION], new Date(Date.now() + offsetMs).toISOString());
     const recent = await aggregate(-60_000);
     expect(recent.get(POSITION)?.recentChangeCount).toBe(1);
     expect(recent.get(OWNER_POSITION)).toMatchObject({
@@ -2324,14 +2315,7 @@ describe("Earn queued withdrawal repository", () => {
     await fulfill(second.request.id, "9.8");
     expect(await fulfill(first.request.id, "9.9")).toBeNull();
     expect(await fulfill(second.request.id, "9.8")).toBeNull();
-    const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers(
-      {
-        organizationId: ORG,
-        environment: "sandbox",
-        positionIds: [OWNER_POSITION],
-        changedSince: new Date(0).toISOString(),
-      }
-    );
+    const totals = await positionLedgers([OWNER_POSITION]);
     expect(totals.get(OWNER_POSITION)).toMatchObject({
       finalizedWithdrawals: "19.7",
       finalizedWithdrawalCount: 2,

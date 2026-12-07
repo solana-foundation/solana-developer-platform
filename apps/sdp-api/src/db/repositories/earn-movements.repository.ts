@@ -1344,11 +1344,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
 
     async aggregatePositionLedgers(params) {
       if (params.positionIds.length === 0) return new Map();
-      const positionIds = [...params.positionIds];
       // Postgres numeric is exact, and every summed row shares its position's
       // deposit-token denomination. Unknown receipts contribute no invented
       // amount and withhold earnings through the unvalued counts. Both halves
-      // read through a position index (0252 for requests).
+      // read through a position index (idx_earn_movements_position_created,
+      // idx_earn_vault_withdrawal_requests_position).
       const result = await db
         .prepare(
           `WITH facts AS (
@@ -1428,11 +1428,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.changedSince,
           params.organizationId,
           params.environment,
-          positionIds,
+          params.positionIds,
           params.changedSince,
           params.organizationId,
           params.environment,
-          positionIds
+          params.positionIds
         )
         .all<{
           position_id: string;

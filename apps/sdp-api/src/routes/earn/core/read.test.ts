@@ -1632,15 +1632,20 @@ describe("Earn position earnings", () => {
     });
   }
 
-  /**
-   * Finalized history through the ledger's own writers, stamped long before
-   * the live read so `earned` isn't withheld as a fresh change.
-   */
+  /** Stamp a position's movements long before the live read, so none reads as a fresh change. */
+  async function backdateLedger(positionId: string) {
+    await getDb(env).execute("UPDATE earn_movements SET updated_at = ? WHERE position_id = ?", [
+      SETTLED_AT,
+      positionId,
+    ]);
+  }
+
+  /** Finalized history through the ledger's own writers, backdated so `earned` isn't withheld. */
   async function seedSettledHistory(input: {
     reference: string;
     deposit: string;
     walletId: string | null;
-    exits: readonly { shares: string; payout: string | undefined }[];
+    exits?: readonly { shares: string; payout: string | undefined }[];
   }): Promise<string> {
     const deposit = await signDeposit({
       reference: input.reference,
@@ -1648,7 +1653,7 @@ describe("Earn position earnings", () => {
       walletId: input.walletId,
     });
     await finalize(deposit.movementId, undefined);
-    for (const exit of input.exits) {
+    for (const exit of input.exits ?? []) {
       const movementId = await signExit({
         reference: input.reference,
         positionId: deposit.positionId,
@@ -1657,10 +1662,7 @@ describe("Earn position earnings", () => {
       });
       await finalize(movementId, exit.payout);
     }
-    await getDb(env).execute("UPDATE earn_movements SET updated_at = ? WHERE position_id = ?", [
-      SETTLED_AT,
-      deposit.positionId,
-    ]);
+    await backdateLedger(deposit.positionId);
     return deposit.positionId;
   }
 
@@ -1709,7 +1711,6 @@ describe("Earn position earnings", () => {
       reference: "address-history",
       deposit: "3.25",
       walletId: null,
-      exits: [],
     });
 
     const page = await readPositions("");
@@ -1755,7 +1756,6 @@ describe("Earn position earnings", () => {
       reference: "unstamped",
       deposit: "4",
       walletId,
-      exits: [],
     });
     await getDb(env).execute("UPDATE earn_positions SET project_id = NULL WHERE id = ?", [id]);
     await getDb(env).execute("UPDATE earn_movements SET project_id = NULL WHERE position_id = ?", [
@@ -1801,7 +1801,6 @@ describe("Earn position earnings", () => {
       reference: "unread-value",
       deposit: "4",
       walletId: null,
-      exits: [],
     });
     readVaultPositions.mockRejectedValue(new Error("Provider unavailable"));
     const position = (await readPositions("")).byId(id);
@@ -1814,7 +1813,6 @@ describe("Earn position earnings", () => {
       reference: "known-history",
       deposit: "4",
       walletId: null,
-      exits: [],
     });
     const strategy = await seedStrategy("imported-holding");
     await getDb(env).transaction((tx) =>
@@ -1854,13 +1852,11 @@ describe("Earn position earnings", () => {
       reference: "same-holding",
       deposit: "3",
       walletId,
-      exits: [],
     });
     const address = await seedSettledHistory({
       reference: "same-holding",
       deposit: "2",
       walletId: null,
-      exits: [],
     });
     const page = await readPositions("");
     const summarized = await readPositions("?includeSummary=true");
@@ -1880,7 +1876,6 @@ describe("Earn position earnings", () => {
       reference: "racing-deposit",
       deposit: "4",
       walletId,
-      exits: [],
     });
     const pending = await signDeposit({ reference: "racing-deposit", amount: "6", walletId });
     expect(pending.positionId).toBe(id);
@@ -1898,7 +1893,6 @@ describe("Earn position earnings", () => {
       reference: "racing-exit",
       deposit: "4",
       walletId: null,
-      exits: [],
     });
     const exit = await signExit({
       reference: "racing-exit",
@@ -1914,10 +1908,7 @@ describe("Earn position earnings", () => {
       expect.objectContaining({ costBasis: "2.5", earned: null }),
     ]);
     // The next read is fresh, once the change is older than the window.
-    await getDb(env).execute("UPDATE earn_movements SET updated_at = ? WHERE position_id = ?", [
-      SETTLED_AT,
-      id,
-    ]);
+    await backdateLedger(id);
     expect((await readPositions("")).byId(id)).toMatchObject({ costBasis: "2.5", earned: "7.5" });
   });
 
@@ -1926,7 +1917,6 @@ describe("Earn position earnings", () => {
       reference: "racing-detail",
       deposit: "4",
       walletId: null,
-      exits: [],
     });
     const pending = await signDeposit({ reference: "racing-detail", amount: "6", walletId: null });
     settleDuringLiveRead(() => finalize(pending.movementId, undefined));
