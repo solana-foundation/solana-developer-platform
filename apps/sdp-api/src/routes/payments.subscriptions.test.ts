@@ -425,6 +425,28 @@ describe("Payments routes — subscriptions", () => {
     expect(await listedIds("status=active")).toEqual([active.id]);
   });
 
+  it("refuses a destination counterparty outside the project before the Idempotency-Key", async () => {
+    const res = await send(
+      "POST",
+      PLANS,
+      {
+        ownerWalletId: TEST_WALLET_ID,
+        token: DEVNET_USDC_MINT,
+        amount: "25.00",
+        periodHours: 720,
+        destination: { counterpartyId: "cp_foreign", counterpartyAccountId: "cpa_foreign" },
+      },
+      "plan-foreign-destination"
+    );
+    expect(res.status).toBe(404);
+    expect(await errorOf(res)).toEqual({ code: "NOT_FOUND", message: "Counterparty not found" });
+    const stored = await getDb(env)
+      .prepare("SELECT count(*)::int AS n FROM idempotency_keys WHERE idempotency_key = ?")
+      .bind("plan-foreign-destination")
+      .first<{ n: number }>();
+    expect(stored?.n ?? 0).toBe(0);
+  });
+
   it("rejects archived counterparties when creating subscriptions", async () => {
     const plan = await createPlan();
     const counterpartyId = await seedCounterparty();

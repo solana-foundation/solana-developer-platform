@@ -1,3 +1,4 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   type Address,
   address,
@@ -21,7 +22,7 @@ import type {
 } from "@/db/repositories/payment-subscriptions.repository";
 
 const MEMO_PROGRAM = address("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
-const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 
 const chain = vi.hoisted(() => ({ delegation: null as null | Record<string, unknown> }));

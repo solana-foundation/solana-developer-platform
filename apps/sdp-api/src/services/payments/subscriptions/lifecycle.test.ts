@@ -1,3 +1,4 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -10,7 +11,7 @@ import { env } from "@/test/helpers/env";
 
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 const SUBSCRIBER = address("7iQJKBEwzBccKMvyZgnPmXfSPJB5XjN7hE2vgGYX5Kkv");
-const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const NOW_S = 1_800_000_000n;
 
 const chain = vi.hoisted(() => ({
