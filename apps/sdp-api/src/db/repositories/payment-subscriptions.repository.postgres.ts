@@ -2,13 +2,13 @@ import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
-  PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   PAYMENT_SUBSCRIPTION_RUNNING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   paymentSubscriptionCollectionAttemptMetadataSchema,
+  paymentSubscriptionPlanSourcesOf,
 } from "@sdp/types/payments";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
@@ -751,7 +751,7 @@ export function createPostgresPaymentSubscriptionsRepository(
         // A draft whose activation is saved or claimed may still land on chain: it stays.
         `status = ANY(?::text[]) AND (status <> 'draft' OR (activation_signature IS NULL
          AND (activation_claimed_at IS NULL OR activation_claimed_at < ?)))`,
-        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES], params.claimStaleBefore]
+        [paymentSubscriptionPlanSourcesOf("archived"), params.claimStaleBefore]
       );
     },
 

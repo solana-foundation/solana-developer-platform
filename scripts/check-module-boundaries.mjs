@@ -70,11 +70,13 @@ const MODULE_METADATA = [
     purpose: "Dashboard application.",
     // @sdp/issuance is imported only through its mosaic-free `capabilities`
     // subpath (the advanced-settings catalog + lookups the editor renders).
+    // @sdp/payments supplies shared exact arithmetic through its decimal subpath.
     allowedDependencies: [
       "@sdp/api-catalog",
       "@sdp/design-tokens",
       "@sdp/ip",
       "@sdp/issuance",
+      "@sdp/payments",
       "@sdp/private-channels",
       "@sdp/redaction",
       "@sdp/solana",
@@ -197,7 +199,7 @@ const MODULE_METADATA = [
     name: "@sdp/jupiter-lend",
     allowedTestDependencies: ["@sdp/custody"],
     directory: "packages/sdp-jupiter-lend",
-    purpose: "Jupiter Lend Earn USDT deposit/withdraw plans over the official SDK.",
+    purpose: "Jupiter Lend Earn USDT/USDC deposit/withdraw plans over the official SDK.",
     allowedDependencies: ["@sdp/earn", "@sdp/rpc", "@sdp/solana", "@sdp/types"],
   },
   {

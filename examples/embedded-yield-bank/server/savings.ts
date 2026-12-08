@@ -82,15 +82,15 @@ export interface SavingsSummary {
 }
 
 /**
- * Entries must be scoped to the savings strategy. Earnings equal live value
- * plus completed withdrawal payouts minus completed deposits, and remain
- * unknown while an entry is pending or an observed amount is unavailable.
+ * Use the API's net figure for a live position. Once the position closes,
+ * the demo's completed, strategy-scoped movements report realized earnings.
  */
 export function summarizeSavings(
   checking: Pick<TokenBalance, "amount">,
   position: YieldPosition | null,
   entries: readonly SavingsLedgerEntry[],
-  pendingOperationWithdrawal = false
+  pendingOperationWithdrawal = false,
+  netReturn?: string | null
 ): SavingsSummary {
   const positionBalance = position ? position.tokenValue : "0";
   const queuedBalance = pendingOperationWithdrawal ? undefined : "0";
@@ -100,15 +100,29 @@ export function summarizeSavings(
       : addDecimals([positionBalance, queuedBalance]);
   return {
     balance,
-    earned:
-      position?.discovered || position?.costBasisKnown === false
-        ? undefined
-        : earnedFromLedger(balance, entries),
+    earned: savingsNetReturn(balance, position, entries, netReturn),
     total:
       balance === undefined
         ? undefined
         : addDecimals([checking.amount, balance]),
   };
+}
+
+function savingsNetReturn(
+  balance: string | undefined,
+  position: YieldPosition | null,
+  entries: readonly SavingsLedgerEntry[],
+  netReturn: string | null | undefined
+): string | undefined {
+  if (
+    balance === undefined ||
+    entries.some(({ status }) => status === "pending")
+  )
+    return undefined;
+  if (position === null) return earnedFromLedger(balance, entries);
+  if (position.discovered || position.costBasisKnown === false)
+    return undefined;
+  return netReturn ?? undefined;
 }
 
 export function earnedFromLedger(

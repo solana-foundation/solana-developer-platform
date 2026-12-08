@@ -4,28 +4,81 @@ Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
 them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
-Movements are views of one holdings workspace (`TreasuryWorkspace`),
+Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
-Customers is Embedded Yield and Integration is the guide. No Earn tab lists
-custody wallets; the Strategies summary carries their stablecoin total, and the
-deposit dialog tells a project with none, offering Create wallet to a custody
-manager. The server renders the requested tab, so a page opened on Customers or
-Integration never mounts the holdings workspace or starts its RPC-backed reads.
+Customers shows external-wallet holdings and Integration is the guide.
+No Earn tab lists custody wallets; the Strategies summary carries their
+stablecoins to deposit, and the deposit dialog offers Create wallet to a
+custody manager on projects without one. The server renders the requested
+tab. The holdings workspace starts its RPC-backed reads on Strategies and
+Movements.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
 
+## Customers tab
+
+Customers refreshes one project-scoped position summary from the tab row's
+read stamp. The wallet table groups the summary's
+`totalsByStrategy[].positions` by `ownerAddress`. Unread positions still count,
+and their value totals stay hidden. Breakdown allocates shares across strategies
+with readable values. The accordion opens the shared strategy details modal.
+
+## Strategies tab
+
+`holdings-workspace-content.tsx` draws the readings, Needs action, Active
+positions, Available strategies and No longer offered. The project's own shelf
+(`holdingsShelfScope`) decides what counts: an open position in a strategy it no
+longer lists is withdraw only, listed under No longer offered and left out of In
+strategies, est. APY, earned to date and the overview's held rows
+(`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
+leaves it, and Active positions keeps its loading rows so an off-shelf holding
+never shows there first. Stablecoins to deposit is the available cash on
+mainnet, where a swap funds any deposit; elsewhere it counts only the mints a
+shelf strategy takes, and waits for that shelf. A position's status is its
+newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
+as a word and its reason; while that is a withdrawal, its exit reads Withdraw
+more. SDP names a deposit's position only once it lands, so a queued or unsigned
+top-up finds its row by wallet and strategy (`earnTopUpPosition`). Available
+strategies (`holdings-strategies.tsx`) works out each row once
+(`holdings-strategy-list.ts`). Filter (Holding, Asset class, Provider), the sort
+select and search only narrow and reorder those rows in the same table, 25 a
+page, the project's own shelf above a Sandbox mainnet preview whatever the sort.
+A filter offers only choices some row has, and Holding only while every row can
+say.
+
+## Markets overview
+
+`markets/page.tsx` renders `MarketsOverview` (`markets/markets-overview.tsx`).
+With Earn on it calls `useHoldingsSummary`, the hook Strategies calls, so the
+two share every SWR key and its "In strategies" is Strategies' figure from the
+same read: never give it a read or a sum of its own. It reads the shared feed
+for Needs action and Recent movements; the settlement refresh comes with
+`useHoldingsSummary`. Each recent movement opens its Movements row; held
+strategies stay plain rows until the strategy record exists (PRO-2678). "Nothing
+at work yet" shows only once the feed has nothing on the move, and the failure
+panel replaces the hero only when a first positions or wallets read failed. With
+Earn off it draws DvP's tiles and reads nothing from Earn; with DvP off it names
+no trade. Earnings come from the API's custody position summary on the first
+positions page, and wait on a settlement as Strategies' do (see Positions and
+balances). A negative net return displays as a loss. A holding off the shelf is
+in none of its figures but keeps the hero off zero. Derivations live in
+`markets-overview.data.ts`, the tiles rule in
+`markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
+both shared with the route skeleton.
+
 ## Data and action seams
 
 - `src/lib/earn-client.ts` is the typed HTTP client with an injected transport.
   `earn-response-schemas.ts` validates reads; shared operation schemas validate
-  writes and polling. `earn-core-data.ts` owns dashboard transport and polling.
-- `earn-core-action-modal.tsx` collects intent, shows current operation terms,
+  writes and polling. `earn-dashboard-client.ts` binds that client to the
+  dashboard's routes, and `earn-operations.ts` polls operations.
+- `earn-transaction-modal.tsx` collects intent, shows current operation terms,
   then requires explicit submission. For a funding swap, show the quoted output
   and encoded deposit amount from the current action's `terms.swap`.
-- `earn-core-operations.tsx` shows requested and verified settled amounts
+- `earn-movements.tsx` shows requested and verified settled amounts
   separately. Queue acceptance or Solana submission never means payout.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
   endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
@@ -53,17 +106,21 @@ its last financial status and scope the unavailable error to that operation.
 Stale feed data cannot restart the watch; explicitly reopening the dialog can.
 Network failures retain backoff and never count as missing rows.
 
-The default activity view polls active work and the newest 50 history entries.
-Older pages load on demand and keep their snapshot while expanded; the tab
-row's read stamp returns the list to the newest page. Paging state lives in one
+The default activity view polls active work and the newest 50 movement history
+entries. The history query excludes preparations before pagination. The active
+query still includes route choices waiting on the project.
+Older pages load on demand and keep their snapshot while expanded. In that case
+Markets reads a live newest page without changing the saved cursor. The tab
+row's read stamp returns Movements to the newest page. Paging state lives in one
 cache key every reader shares (the stamp refreshes the workspace's reader, not
 the list's), so a refresh clears a failed page, drops one still loading, and
 holds Load more until the newest page is read. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
 either feed or detail must refresh holdings on Strategies and Movements alike:
-the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
-whichever of the two is open.
-A transaction's View in Earn opens
+`useHoldingsSummary` watches the feed (`useEarnOperationStatusChanges`) and
+refreshes what a settlement changed (`refreshSettledHoldings`), so the holdings
+workspace, whichever tab is open, and the Markets overview get it by calling it.
+A transaction's View in Earn (`earnMovementHref`) opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
 the row whose operation id or `earn.movement` reference matches. When the
 loaded feed has no such row, one read (`useEarnLinkedOperation`,
@@ -108,15 +165,17 @@ deposit or withdrawal request.
 
 A queued exit that escrows every share drops its position from the holdings
 table while the request stays open, expired included, and its operation stays
-`wait`. Treasury passes those positions as `withdrawalRecovery`, so the settling
-row offers Recovery options: the withdraw dialog with All selected, whose
+`wait`. The holdings workspace passes those positions as `withdrawalRecovery`,
+so the settling row offers Recovery options: the withdraw dialog with All selected, whose
 preparation returns any recovery route or the API's refusal. Active positions
 on Strategies, which no longer lists the position, links to that row by the
 same rule (`firstRecoverableWithdrawal`), unless Needs action already lists a
 recovery its owner opened for that position.
 
-Needs action (`earn-needs-you.ts`, drawn by `EarnNeedsYouBlock` under the
-Strategies summary for members who can write) lists what waits on a person,
+Needs action (`earn-needs-you.ts`, read through `useEarnNeedsYouItems`, which
+lists nothing for a member who cannot write, and drawn by `EarnNeedsYouBlock`
+under the Strategies summary and on the Markets overview)
+lists what waits on a person,
 derived from the operations feed with no store of its own, where only the latest
 attempt counts: the latest deposit from a wallet into a strategy failed (one its
 owner cancelled does not count), or the latest withdrawal from a position waits
@@ -156,21 +215,35 @@ earnings, never zero principal or profit equal to the imported balance.
 Use paired position and funding-wallet refreshes after an operation obtains a
 movement reference. Pass `afterMovementIds` into positions and retain the
 returned minimum-slot read context until both snapshots succeed. Coalesce
-completions and refresh only affected positions and wallets. Retain one
-`minimumSlotMovementId` proof per position plus still-pending movements, never
-all completed movements. Keep polling single-flight and quiet. Missing shares
-or token value remain unavailable and cannot acknowledge a paired refresh.
+completions and refresh only affected positions and wallets. That targeted read
+cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
+until the next poll (15 s once any position exists) and carries the last
+certified one as `lastCertifiedSummary`; it never adds a read. The API also
+withholds `earned` for 30 s after a movement settles, and only then does a
+token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
+reads both waits, and a null `costBasis` in the carried summary as one too (it
+predates the movement behind the targeted read), so earned alone shows
+refreshing. The ledger states no `costBasis` while a movement is unsettled, so
+a strategy with a custody movement SDP is moving (queued, signing or
+confirming, per `earnCustodyStrategiesInFlight`) waits too. `useHoldingsSummary`
+keeps it waiting until the next read lands, because the feed can report the
+movement done a render before its settlement refresh starts. One waiting on
+its provider (`settling`) reads as a dash, as does any other withheld total.
+Retain one `minimumSlotMovementId` proof per position plus still-pending
+movements, never all completed movements. Keep polling single-flight and quiet.
+Missing shares or token value remain unavailable and cannot acknowledge a
+paired refresh.
 Use decimal strings and exact decimal helpers, never `Number` for money.
 
 ## Catalogue and availability
 
 Strategy visibility, executability and wallet funding are separate decisions.
 Discovery returns the Earn shelf (`@sdp/types/earn-shelf`); the dashboard never asks for
-catalogue-only rows. Every surface lists the project's own shelf. Treasury alone
-adds another cluster: a sandbox project shows the mainnet shelf as a preview
-(`cluster=mainnet-beta`), and neither shelf gets a client-side filter. Show
-returned rows even when deposits are unavailable
-(another cluster or adapter). Treasury rows
+catalogue-only rows. Every surface lists the project's own shelf. The Strategies tab
+alone adds another cluster: a sandbox project shows the mainnet shelf as a preview
+(`cluster=mainnet-beta`) below its devnet shelf, and the dashboard curates
+neither shelf. Show returned rows even when deposits are unavailable
+(another cluster or adapter). The Strategies tab's rows
 carry their reason; the Embedded Yield picker lists every strategy as a plain
 option and says why the selected one can't be funded under it, code still
 shown. Earn has no organization gate (ADR 0002), so a provider's access entry
@@ -198,7 +271,7 @@ re-reads the shelves with the holdings.
 
 Only Solana addresses render. Render provider position labels as supplied.
 Keep cluster checks and provider availability at the shared seam, including
-the Treasury preview's mainnet rows, visible but unavailable to a sandbox
+the Strategies tab's mainnet preview rows, visible but unavailable to a sandbox
 project.
 
 ## UI rules
@@ -239,7 +312,7 @@ classes without Tailwind merging, so conflicting parent classes are unsafe.
 
 Use Vitest with a jsdom docblock for DOM tests. Mock the data/client seam and
 cover review before execution, unknown outcomes, retries and refresh behavior.
-Run the Earn and Treasury unit suites, web typecheck and Biome. Browser checks
+Run the Earn unit suites, web typecheck and Biome. Browser checks
 require the app's built-in Browser; report when it is unavailable.
 
 Local setup and RPC rules live in `packages/sdp-earn/CLAUDE.md`. Run SDP-owned

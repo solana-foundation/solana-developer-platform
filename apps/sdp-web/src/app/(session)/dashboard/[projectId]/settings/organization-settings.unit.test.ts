@@ -6,7 +6,7 @@ import {
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
-import { saveOrganizationAlertEmails, saveOrganizationIpAllowlist } from "./organization-settings";
+import { saveOrganizationIpAllowlist } from "./organization-settings";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,25 +43,6 @@ describe("organization settings saves", () => {
     ]);
   });
 
-  it("patches alert emails off and returns the stored value", async () => {
-    const fetchMock = stubDashboardFetch(() =>
-      dashboardDataResponse(200, { settings: { alertEmails: false } })
-    );
-
-    expect(await saveOrganizationAlertEmails("org_sdp", false, "key_alerts_off")).toEqual({
-      ok: true,
-      value: false,
-    });
-    expect(sentDashboardRequests(fetchMock)).toEqual([
-      {
-        path: "/api/dashboard/organizations/org_sdp",
-        method: "PATCH",
-        idempotencyKey: "key_alerts_off",
-        body: { settings: { alertEmails: false } },
-      },
-    ]);
-  });
-
   it("returns the API's refusal", async () => {
     stubDashboardFetch(() => dashboardErrorResponse(400, "invalid entry"));
 
@@ -72,8 +53,10 @@ describe("organization settings saves", () => {
   });
 
   it("refuses an answer it cannot read rather than showing it as saved", async () => {
-    stubDashboardFetch(() => dashboardDataResponse(200, { settings: { alertEmails: "no" } }));
+    stubDashboardFetch(() =>
+      dashboardDataResponse(200, { settings: { allowedIpAddresses: "203.0.113.0/24" } })
+    );
 
-    expect((await saveOrganizationAlertEmails("org_sdp", false, "key_unreadable")).ok).toBe(false);
+    expect((await saveOrganizationIpAllowlist("org_sdp", "", "key_unreadable")).ok).toBe(false);
   });
 });

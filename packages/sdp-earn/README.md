@@ -121,7 +121,8 @@ module visibility, not the provider on/off lever — see the ADR 0002 addendum.
 | Movement ledger and holdings              | `earn_movements`, `earn_positions`                               |
 | Operation coordination                    | `operations`, `operation_attempts`                               |
 | Provider withdrawal obligations           | `earn_vault_withdrawal_requests` and its actions                 |
-| Dashboard client and polling              | `apps/sdp-web/src/lib/earn-client.ts`, `earn-core-data.ts`       |
+| Dashboard client                          | `apps/sdp-web/src/lib/earn-{client,dashboard-client}.ts`         |
+| Dashboard operation polling               | `apps/sdp-web/src/lib/earn-operations.ts`                        |
 
 `CLAUDE.md` describes provider capabilities and the execution invariants.
 
@@ -195,7 +196,7 @@ and is never sent to the mainnet endpoint.
   production pass's accepted mainnet shelf, written from the same fetch (the
   mirror never re-reads the provider). Mirrored rows derive `fundable: false`
   and every provider mutation refuses them; reads answer the environment's own
-  cluster, and only the dashboard's Treasury preview reads the mirror (a
+  cluster, and only the Strategies tab's mainnet preview reads the mirror (a
   session-only `cluster` parameter). A
   reference both sources list stays on the own (fundable) shelf: the mirror
   under-reports it, warned hourly (ADR 0002, PRO-1742 addendum: this caps a

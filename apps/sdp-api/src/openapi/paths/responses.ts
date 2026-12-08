@@ -71,6 +71,7 @@ import {
 } from "@/openapi/schemas/issuance";
 import { onboardingStatusResponseSchema } from "@/openapi/schemas/onboarding";
 import {
+  alertEmailPreferencesSchema,
   createOrganizationResponseSchema,
   inviteMemberResponseSchema,
   listMembersResponseSchema,
@@ -119,6 +120,7 @@ export const createOrganizationResponse = successResponseSchema(createOrganizati
 export const listMembersResponse = successResponseSchema(listMembersResponseSchema);
 export const inviteMemberResponse = successResponseSchema(inviteMemberResponseSchema);
 export const memberRoleResponse = successResponseSchema(memberRoleSchema);
+export const alertEmailPreferencesResponse = successResponseSchema(alertEmailPreferencesSchema);
 export const memberApiKeysResponse = successResponseSchema(memberApiKeysResponseSchema);
 export const actionSuccessResponse = successResponseSchema(actionSuccessSchema);
 

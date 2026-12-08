@@ -752,6 +752,15 @@ export function isProviderCredentialCreationInProgress(status: ProviderCredentia
   return status === "creating";
 }
 
+/**
+ * Statuses lifecycle has not ended: the credential is neither still being
+ * created nor revoked. Deleting its organization deactivates it from these.
+ */
+export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = PROVIDER_CREDENTIAL_STATUSES.filter(
+  (status) =>
+    !isProviderCredentialCreationInProgress(status) && !isProviderCredentialRevoked(status)
+);
+
 export interface CustodyProviderSetupStatus {
   provider: CustodyProvider;
   /** SDP supplies the provider to this project as Managed custody (Integration State Provided). */

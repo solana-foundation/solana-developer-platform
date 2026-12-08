@@ -29,6 +29,7 @@ import { useSolanaCluster } from "@/lib/use-solana-cluster";
 const RUN_STATUS_TONES = {
   pending: "attention",
   processing: "progress",
+  sent: "progress",
   confirmed: "positive",
   failed: "critical",
   skipped: "neutral",
@@ -37,6 +38,7 @@ const RUN_STATUS_TONES = {
 const RUN_STATUS_KEYS = {
   pending: "DashboardPayments.recurring.pending",
   processing: "DashboardPayments.recurring.processing",
+  sent: "DashboardPayments.recurring.sent",
   confirmed: "DashboardPayments.recurring.collected",
   failed: "DashboardPayments.recurring.failed",
   skipped: "DashboardPayments.recurring.skipped",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useClerk } from "@clerk/nextjs";
+import { ORGANIZATION_NAME_MAX_LENGTH } from "@sdp/types/organizations";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { useRouter } from "next/navigation";
@@ -56,7 +57,7 @@ export function CreateOrganizationForm() {
           id="organization-name"
           name="name"
           value={name}
-          maxLength={100}
+          maxLength={ORGANIZATION_NAME_MAX_LENGTH}
           autoComplete="organization"
           placeholder={t("Shared.SharedComponents.organizationNamePlaceholder")}
           disabled={isPending}

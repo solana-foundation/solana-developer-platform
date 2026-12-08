@@ -83,6 +83,9 @@ const NO_HEIGHT = async () => null;
  */
 const CHAIN_HAS_NOTHING = async () => "absent" as const;
 
+/** The cluster no longer accepts the blockhash the signed bytes carry. */
+const BLOCKHASH_EXPIRED = async () => false;
+
 let walletId: string;
 let jobEnv: typeof env;
 
@@ -448,7 +451,7 @@ describe("pollRingsIndexing", () => {
       expect(row?.failure_code).toBeNull();
     });
 
-    it("never voids from the poll", async () => {
+    it("never voids an active organization's failure from the poll", async () => {
       const id = await strand("withdraw", "job-failed-absent");
       await createHeliusRingsOperationRepository(env).failOperation({
         ...tenant,
@@ -530,6 +533,99 @@ describe("pollRingsIndexing", () => {
       });
       // Blockhash still alive: the tx might yet land, so escalation is unsafe.
       expect(row?.failure_code).toBe("submit_failed");
+    });
+
+    describe("a deleted organization", () => {
+      const deleteOrganization = () =>
+        getDb(env).execute("UPDATE organizations SET status = 'deleted' WHERE id = ?", [
+          TEST_ORG.id,
+        ]);
+      const readRow = (id: string) =>
+        createHeliusRingsOperationRepository(env).getOperationById({ ...tenant, id });
+
+      // No operator can reach the void route once the organization is gone, and
+      // the failure would keep its Connection, and every secret it holds, alive.
+      it("voids an expired signed failure neither the chain nor Photon holds", async () => {
+        const id = await strand("withdraw", "job-deleted-void");
+        await deleteOrganization();
+
+        await pollInDevnet({
+          createService: () => serviceWith(stalled()),
+          readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
+          readSignatureStatus: CHAIN_HAS_NOTHING,
+        });
+
+        expect((await readRow(id))?.state).toBe("voided");
+        const events = await getDb(env).queryMany<{ payload: { actor: { type: string } } }>(
+          "SELECT payload FROM helius_rings_events WHERE operation_id = ? AND kind = 'operation.voided'",
+          [id]
+        );
+        expect(events.map((event) => event.payload.actor.type)).toEqual(["system"]);
+      });
+
+      // A shield records only a floor for its expiry; the blockhash it signed
+      // with can outlive it, and while it does the transaction may still land.
+      it("leaves the failure alone while its own blockhash may still be valid", async () => {
+        const id = await strand("shield", "job-deleted-live");
+        await deleteOrganization();
+
+        for (const live of [true, null] as const) {
+          await pollInDevnet({
+            createService: () => serviceWith(stalled()),
+            readBlockHeight: async () => "5000",
+            readSignatureStatus: CHAIN_HAS_NOTHING,
+            readTransactionLive: async () => live,
+          });
+          expect((await readRow(id))?.state).toBe("failed");
+        }
+      });
+
+      it("leaves the failure alone while the chain confirms or cannot be asked", async () => {
+        const id = await strand("withdraw", "job-deleted-landed");
+        await pollInDevnet({
+          createService: () => serviceWith(stalled()),
+          readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
+          readSignatureStatus: CHAIN_HAS_NOTHING,
+        });
+        await deleteOrganization();
+
+        for (const outcome of ["landed", null] as const) {
+          await pollInDevnet({
+            createService: () => serviceWith(stalled()),
+            readBlockHeight: async () => "5000",
+            readTransactionLive: BLOCKHASH_EXPIRED,
+            readSignatureStatus: async () => outcome,
+          });
+          expect((await readRow(id))?.state).toBe("failed");
+        }
+      });
+
+      it("completes the failure instead when Photon holds it", async () => {
+        const id = await strand("withdraw", "job-deleted-indexed");
+        await pollInDevnet({
+          createService: () => serviceWith(stalled()),
+          readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
+          readSignatureStatus: CHAIN_HAS_NOTHING,
+        });
+        await deleteOrganization();
+        // The pass under test reads Photon inside the void; the completion pass
+        // after it would also complete the row, so it is the void's read that
+        // must not release the slot first.
+        const gateway = ringsGateway();
+        gateway.recordSubmission(OUTER_TX.signature);
+
+        await pollInDevnet({
+          createService: () => serviceWith(gateway),
+          readBlockHeight: async () => "5000",
+          readTransactionLive: BLOCKHASH_EXPIRED,
+          readSignatureStatus: CHAIN_HAS_NOTHING,
+        });
+
+        expect((await readRow(id))?.state).toBe("completed");
+      });
     });
 
     /**

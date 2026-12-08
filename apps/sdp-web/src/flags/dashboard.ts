@@ -1,14 +1,6 @@
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
-import {
-  assetProfiles,
-  dvp,
-  earn,
-  heliusRings,
-  issuance,
-  markets,
-  privateChannels,
-  sandboxOnBeta,
-} from "@/flags";
+import { assetProfiles, sandboxOnBeta } from "@/flags";
+import { dvp, earn, heliusRings, issuance, markets, privateChannels } from "@/flags/modules";
 import {
   deploymentReleaseChannel,
   isModuleInDeploymentReleaseChannel,

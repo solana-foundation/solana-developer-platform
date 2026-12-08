@@ -13,6 +13,10 @@ import { CoinsIcon, KeyIcon, ReceiptIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useMemo } from "react";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
+import {
+  dashboardOverviewColumnsClassName,
+  dashboardOverviewTilesClassName,
+} from "@/components/dashboard-workspace-panel";
 import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
@@ -401,7 +405,7 @@ function OverviewActions({ tiles }: { tiles: readonly OverviewTile[] }) {
   if (tiles.length === 0) return null;
   return (
     <section
-      className="grid min-w-0 grid-cols-2 content-start gap-2"
+      className={dashboardOverviewTilesClassName}
       aria-label={t("Shared.homeWorkspace.actionsLabel")}
       data-overview-section="actions"
     >
@@ -755,7 +759,7 @@ export function HomeWorkspace({
     // foot of a page, so Recent activity would otherwise end on the window's edge.
     <div className="flex w-full min-w-0 flex-col gap-16 pb-16" data-overview>
       <DashboardQuickStart variant="overview" />
-      <div className="grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12">
+      <div className={dashboardOverviewColumnsClassName}>
         {firstRun ? (
           <FirstWalletPrompt canCreateWallet={canCreateWallet} issuanceEnabled={flags.issuance} />
         ) : (

@@ -8,7 +8,7 @@ import {
   fetchPaymentsIssuedTokenSymbols,
   WALLET_TRANSFERS_DEADLINE_MS,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { issuance } from "@/flags";
+import { issuance } from "@/flags/modules";
 import { getTranslations } from "@/i18n/server";
 import { dashboardJson } from "@/lib/dashboard-response";
 import { createTimedTrace, logRouteResult } from "@/lib/request-tracing";

@@ -4,7 +4,7 @@ import { ISSUED_TOKEN, ISSUED_TOKEN_MINT } from "@/test/issued-tokens";
 const flags = vi.hoisted(() => ({ issuance: vi.fn() }));
 
 // The deployment's Issuance flag, the gate's one ambient input.
-vi.mock("@/flags", () => ({ issuance: flags.issuance }));
+vi.mock("@/flags/modules", () => ({ issuance: flags.issuance }));
 
 import {
   fetchIssuedTokenSymbolsWhenIssuanceEnabled,

@@ -105,7 +105,7 @@ export const apiTestSupport = {
   TEST_USER,
   /** Run real async execution and ledger settlement in the worker's identity and cluster scope. */
   runEarnWorkers: (env: Env, environment: SdpEnvironment) =>
-    runWithSystemDatabaseIdentity("integration:earn-workers", () =>
+    runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
       runInEnvironmentClusterScope(environment, async () => {
         await reconcileOperations(env);
         await reconcileEarnVaultMovements(env);

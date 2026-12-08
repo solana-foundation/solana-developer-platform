@@ -58,19 +58,26 @@ function readMigration(migrationFile: string) {
 const LAST_SHARED_MIGRATION_NUMBER = 125;
 
 /**
- * Later pairs of merged files that share a number. Both files have run wherever their revision
- * deployed, and renaming either would run it again, so a pair stays once it ships. Each pair here
- * touches different tables, so the suffix order between them changes nothing. Only these exact
- * files share the number: a third file with it still fails.
+ * Shipped migrations keep their filenames because the runner records them as applied versions.
+ * For each shared number, the check requires an exact match to the sorted list of filenames.
  * - 226: #2849 and #2864.
  * - 247: #3006 and #3004.
+ * - 259: #3113, #3086, and #3111.
  */
 const SHIPPED_SHARED_MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [226, ["0226_payment_transfer_batches_drop_options.sql", "0226_payment_transfer_principal.sql"]],
   [247, ["0247_custody_sign_only_proposals.sql", "0247_earn_vault_compositions.sql"]],
+  [
+    259,
+    [
+      "0259_operations_movement_history_index.sql",
+      "0259_organization_deleted_at.sql",
+      "0259_organization_member_muted_alert_topics.sql",
+    ],
+  ],
 ]);
 
-function isShippedPair(number: number, names: readonly string[]): boolean {
+function isShippedCollision(number: number, names: readonly string[]): boolean {
   const shipped = SHIPPED_SHARED_MIGRATIONS.get(number);
   return (
     shipped !== undefined &&
@@ -90,13 +97,15 @@ function invalidSharedMigrationNumbers(files: readonly string[]): string[][] {
   return [...byNumber]
     .filter(
       ([number, names]) =>
-        number > LAST_SHARED_MIGRATION_NUMBER && !isShippedPair(number, names) && names.length > 1
+        number > LAST_SHARED_MIGRATION_NUMBER &&
+        !isShippedCollision(number, names) &&
+        names.length > 1
     )
     .map(([, names]) => names.sort());
 }
 
 describe("Postgres migration numbering", () => {
-  it("gives every migration after the historical pairs its own number", () => {
+  it("requires unique numbers for migrations outside the shipped exceptions", () => {
     const testDir = path.dirname(fileURLToPath(import.meta.url));
     const files = readdirSync(path.join(testDir, "../db/migrations/postgres")).filter((file) =>
       file.endsWith(".sql")
@@ -116,6 +125,21 @@ describe("Postgres migration numbering", () => {
     expect(invalidSharedMigrationNumbers(replacement)).toEqual([replacement]);
     const newCollision = ["0227_first.sql", "0227_second.sql"];
     expect(invalidSharedMigrationNumbers(newCollision)).toEqual([newCollision]);
+  });
+
+  it("allows only the exact shipped 0259 trio", () => {
+    const shippedTrio = [
+      "0259_operations_movement_history_index.sql",
+      "0259_organization_deleted_at.sql",
+      "0259_organization_member_muted_alert_topics.sql",
+    ] as const;
+    expect(invalidSharedMigrationNumbers([...shippedTrio].reverse())).toEqual([]);
+
+    const extraFile = [...shippedTrio, "0259_another_migration.sql"];
+    expect(invalidSharedMigrationNumbers(extraFile)).toEqual([[...extraFile].sort()]);
+
+    const replacement = [shippedTrio[0], shippedTrio[1], "0259_another_migration.sql"];
+    expect(invalidSharedMigrationNumbers(replacement)).toEqual([[...replacement].sort()]);
   });
 });
 

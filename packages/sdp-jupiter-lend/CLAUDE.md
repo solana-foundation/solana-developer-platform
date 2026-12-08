@@ -1,6 +1,7 @@
 # @sdp/jupiter-lend: agent notes
 
-Vault-direct client for Jupiter Lend's USDT earn market (jlUSDT), mainnet only.
+Vault-direct client for Jupiter Lend's USDT and USDC earn markets
+(jlUSDT/jlUSDC), mainnet only.
 It reads positions, quotes and builds unsigned plans through the pinned
 `@jup-ag/lend` SDK; it never signs or submits. The RPC budget rule in
 `packages/sdp-earn/CLAUDE.md` applies to every path here.
@@ -32,24 +33,28 @@ fail an exit build outright.
 
 `getLendingTokenDetails` finds the lending account with `getProgramAccounts`
 on the lending program, filtered by memcmp@0 `PiDuNSLmEPr` (the discriminator)
-and memcmp@40 jlUSDT. `JupiterLendConnection` answers exactly that query (no
-other config keys) with one `getAccountInfo` of the PDA [lending, USDT, jlUSDT],
-`F7tLdeF2YZZex9MR8HgGggyFiz7UU2UgUube2tmfwNPE`, checked against owner,
-discriminator and fTokenMint. Any mismatch runs the real scan.
+and memcmp@40 the admitted receipt mint. `JupiterLendConnection` answers exactly
+that query (no other config keys) with one `getAccountInfo` of the market's PDA
+[lending, asset, receipt], checked against owner, discriminator and fTokenMint.
+Any mismatch runs the real scan.
 
-- Premise: only that PDA can match. `init_lending` creates every lending
-  account at [lending, mint, f_token_mint], and jlUSDT is itself the PDA
-  [f_token_mint, USDT].
-- Not yet observed on mainnet. Before launch, run that exact query once,
-  read-only, and confirm it returns exactly the address above.
+- Premise: only that market's PDA can match. `init_lending` creates every lending
+  account at [lending, mint, f_token_mint], and each receipt mint is itself the PDA
+  [f_token_mint, asset].
+- The admitted market identities live in `JUPITER_LEND_MARKETS` in
+  `@sdp/types/jupiter-lend-programs`; USDC was checked against Jupiter's
+  public `/lend/v1/earn/tokens` catalogue on 2026-12-07.
+- Not yet observed on mainnet. Before launch, run the shim's exact query once,
+  read-only, for every admitted market and confirm each returns exactly its
+  own PDA above.
 - `sdk-coupling.test.ts` pins the SDK's query; an SDK bump that changes it
   falls back to the scan.
 
 ## Pinned mints
 
-Builds hand the SDK `withPinnedMintOwners(connection)`: its reads of the USDT
-and jlUSDT mints are answered from constants (owner Tokenkeg; the SDK reads
-only `owner`, pinned in `sdk-coupling.test.ts`). Every other read is live,
+Builds hand the SDK `withPinnedMintOwners(connection)`: its reads of the USDT/USDC
+and jlUSDT/jlUSDC mints are answered from constants (owner Tokenkeg; the SDK
+reads only `owner`, pinned in `sdk-coupling.test.ts`). Every other read is live,
 including the SDK's own ATA read, whose `.catch(() => null)` still decides the
 idempotent ATA create. So an RPC failure on that read plans a create and can
 report `createsShareAccount: true` for an existing account, as the SDK always
@@ -57,9 +62,10 @@ has.
 
 ## Position read
 
-The jlUSDT balance is decoded from the share ATA's `getAccountInfo` bytes and
+The receipt balance is decoded from the share ATA's `getAccountInfo` bytes
+(a full-market read batches both ATAs through `getMultipleAccountsInfo`) and
 accepts what `getTokenAccountBalance` reads there: an initialized or frozen
-Tokenkeg jlUSDT account, whatever its token owner (Tokenkeg lets an ATA's owner
+Tokenkeg receipt account, whatever its token owner (Tokenkeg lets an ATA's owner
 be reassigned). A missing account is a confirmed zero; anything else is
 unreadable, never zero. Concurrent reads share one in-flight withdrawal
 liquidity request to lite-api, under the same read-floor and 2 s join-window
@@ -73,3 +79,9 @@ rules.
 | Three holders read together     | 39 + 3          | 9 + 1          |
 | Deposit quote, withdrawal quote | 10, 10 + 1      | 6, 6 + 1       |
 | Deposit build, withdrawal build | 3 each          | 1 each         |
+
+Adding USDC preserves the per-market counts and sequential RPC rounds above;
+the SDK lookup-query and PDA-parity pins run against both markets. Full-market
+discovery reads both ATAs in one batched request; concurrent markets share the
+same in-flight REST catalogue response while retaining separate rates, balances
+and liquidity.

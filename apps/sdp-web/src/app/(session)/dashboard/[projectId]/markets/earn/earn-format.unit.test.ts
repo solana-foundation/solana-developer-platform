@@ -12,6 +12,7 @@ import {
   formatTokenQuantity,
   formatTokenValue,
   formatUsd,
+  netReturnReading,
 } from "./earn-format";
 
 const USDC_MINT = wellKnownMint("USDC", "mainnet-beta") ?? "";
@@ -164,5 +165,14 @@ describe("formatAllocationWeight", () => {
   it("formats in the caller's locale", () => {
     // `Intl` separates the number and % sign with a non-breaking space.
     expect(formatAllocationWeight("23.94", "de")).toBe("23,9\u00A0%");
+  });
+});
+
+describe("netReturnReading", () => {
+  it("reads a signed net return as a loss or a gain with its amount unsigned", () => {
+    expect(netReturnReading("-12.5")).toEqual({ loss: true, amount: "12.5" });
+    expect(netReturnReading("12.5")).toEqual({ loss: false, amount: "12.5" });
+    expect(netReturnReading("0")).toEqual({ loss: false, amount: "0" });
+    expect(netReturnReading(undefined)).toEqual({ loss: false, amount: undefined });
   });
 });

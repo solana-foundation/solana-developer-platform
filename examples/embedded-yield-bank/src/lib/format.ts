@@ -5,12 +5,20 @@ export function currencyPrefix(symbol: string): string {
   return USD_STABLECOINS.has(symbol) ? "$" : "";
 }
 
+const CENTS = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const SUBCENT = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
+
 /** The unsigned digits a money figure renders with: sub-cent values get four places. */
 function displayDigits(magnitude: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: magnitude > 0 && magnitude < 0.01 ? 4 : 2,
-  }).format(magnitude);
+  return (magnitude > 0 && magnitude < 0.01 ? SUBCENT : CENTS).format(
+    magnitude
+  );
 }
 
 function isZeroDigits(digits: string): boolean {
@@ -18,8 +26,7 @@ function isZeroDigits(digits: string): boolean {
 }
 
 /**
- * Whether a figure renders as zero, so it may carry no sign: a vault's
- * rounding leaves earnings like -0.000002 that must not read as a loss.
+ * Whether a figure rounds to zero at this formatter's display precision.
  */
 export function roundsToZero(value: string): boolean {
   const amount = Number(value);
@@ -56,6 +63,23 @@ export function formatAmount(
     : `${sign}${digits} ${symbol}`;
 }
 
+/** Label the magnitude of the signed net result in the savings card. */
+export function formatSavingsReturn(
+  value: string,
+  symbol: string
+): { detail: string; positive?: boolean } {
+  const loss = value.startsWith("-");
+  const magnitude = loss ? value.slice(1) : value;
+  const amount = Number(magnitude);
+  if (!Number.isFinite(amount)) return { detail: "Earnings unavailable" };
+  if (amount === 0) return { detail: "Nothing earned yet" };
+  const display =
+    amount < 0.01
+      ? `<${formatAmount("0.01", symbol)}`
+      : formatAmount(magnitude, symbol);
+  return { detail: `${display} ${loss ? "loss" : "earned"}`, positive: !loss };
+}
+
 const QUEUE_DISCOUNT = new Intl.NumberFormat("en-US", {
   style: "percent",
   maximumFractionDigits: 2,
@@ -84,30 +108,34 @@ export function formatQueueTerms(
   return `A solver takes a ${QUEUE_DISCOUNT.format(discountBps / 10_000)} discount and has ${window} to fill it.`;
 }
 
+const APY = new Intl.NumberFormat("en-US", {
+  style: "percent",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const TIME = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function formatApy(value: string | undefined): string {
   const apy = Number(value);
   if (value === undefined || !Number.isFinite(apy)) return "Variable APY";
-  return `${new Intl.NumberFormat("en-US", {
-    style: "percent",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(apy)} APY`;
+  return `${APY.format(apy)} APY`;
 }
 
 export function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value));
+  return DATE.format(new Date(value));
 }
 
 export function formatTime(value: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value));
+  return TIME.format(new Date(value));
 }
 
 export function shortAddress(address: string): string {

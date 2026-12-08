@@ -1,4 +1,5 @@
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
+import { dashboardOverviewTilesClassName } from "@/components/dashboard-workspace-panel";
 
 const BALANCE_SKELETON_ROW_IDS = ["one", "two"];
 const ACTIVITY_SKELETON_ROW_IDS = ["one", "two", "three", "four", "five"];
@@ -35,7 +36,7 @@ export function PaymentsSummarySkeleton() {
 
 export function PaymentsActionsSkeleton() {
   return (
-    <section className="grid min-w-0 grid-cols-2 content-start gap-2">
+    <section className={dashboardOverviewTilesClassName}>
       {ACTION_SKELETON_IDS.map((id) => (
         <SkeletonBlock key={id} className="h-[120px] w-full rounded-control" />
       ))}

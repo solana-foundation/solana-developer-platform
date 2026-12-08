@@ -10,18 +10,18 @@ import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navi
 import * as integrationGuide from "./earn-integration-guide";
 import { EarnWorkspace } from "./earn-workspace";
 import * as embeddedYield from "./embedded-yield-dashboard";
-import * as treasuryWorkspace from "./treasury/treasury-workspace";
+import * as holdingsWorkspace from "./holdings/holdings-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-let treasuryMounts = 0;
+let holdingsMounts = 0;
 
 /** The holdings workspace, as the view it was asked for, counting its mounts. */
-function TreasuryStub({ view }: ComponentProps<typeof treasuryWorkspace.TreasuryWorkspace>) {
+function HoldingsStub({ view }: ComponentProps<typeof holdingsWorkspace.EarnHoldingsWorkspace>) {
   useEffect(() => {
-    treasuryMounts += 1;
+    holdingsMounts += 1;
   }, []);
-  return <div data-panel="treasury" data-view={view} />;
+  return <div data-panel="holdings" data-view={view} />;
 }
 
 const EARN_URL = "/dashboard/prj_test_sandbox/markets/earn";
@@ -39,8 +39,8 @@ function panel(container: HTMLElement): Record<string, string | undefined> {
 }
 
 beforeEach(() => {
-  treasuryMounts = 0;
-  vi.spyOn(treasuryWorkspace, "TreasuryWorkspace").mockImplementation(TreasuryStub);
+  holdingsMounts = 0;
+  vi.spyOn(holdingsWorkspace, "EarnHoldingsWorkspace").mockImplementation(HoldingsStub);
   vi.spyOn(embeddedYield, "EmbeddedYieldDashboard").mockImplementation(({ integrationHref }) => (
     <div data-panel="customers" data-href={integrationHref} />
   ));
@@ -64,7 +64,7 @@ describe("EarnWorkspace", () => {
     ["?tab=cash", "strategies"],
     ["?tab=unknown", "strategies"],
   ])("renders the holdings workspace's view for %s", (search, view) => {
-    expect(panel(renderAt(search))).toEqual({ panel: "treasury", view });
+    expect(panel(renderAt(search))).toEqual({ panel: "holdings", view });
   });
 
   it("renders Customers with Integrate leading to the Integration tab", () => {
@@ -87,11 +87,11 @@ describe("EarnWorkspace", () => {
     const container = renderAt("");
 
     act(() => replaceDashboardSearchParams({ tab: "movements" }));
-    expect(panel(container)).toEqual({ panel: "treasury", view: "movements" });
+    expect(panel(container)).toEqual({ panel: "holdings", view: "movements" });
     act(() => replaceDashboardSearchParams({ tab: null }));
-    expect(panel(container)).toEqual({ panel: "treasury", view: "strategies" });
+    expect(panel(container)).toEqual({ panel: "holdings", view: "strategies" });
 
-    expect(treasuryMounts).toBe(1);
+    expect(holdingsMounts).toBe(1);
   });
 
   // The server renders the tab the request names, so hydration never mounts the Strategies
@@ -118,7 +118,7 @@ describe("EarnWorkspace", () => {
     });
 
     expect(panel(container)).toEqual(expected);
-    expect(treasuryMounts).toBe(0);
+    expect(holdingsMounts).toBe(0);
     container.remove();
   });
 });

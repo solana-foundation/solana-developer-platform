@@ -5,7 +5,7 @@ import { strategyDetailsCopy } from "./strategy-details-copy";
 
 /**
  * Every strategy a details disclosure can describe: discovery rows carry
- * composition (only discovery populates it), Treasury's rows keep it optional
+ * composition (only discovery populates it), the holdings rows keep it optional
  * beside the catalogue fields they join.
  */
 export type StrategyForDetails = EarnStrategy & Pick<EarnCoreStrategy, "composition">;

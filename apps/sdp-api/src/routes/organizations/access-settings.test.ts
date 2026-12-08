@@ -236,6 +236,36 @@ describe("Organization access settings", () => {
       ).toEqual(["203.0.113.0/24"]);
     });
   });
+  describe("renaming when Clerk never takes it", () => {
+    beforeEach(async () => {
+      await seedOrganization(null);
+      await signInAdmin();
+    });
+    afterEach(() => {
+      env.SDP_REQUESTS_SLACK_WEBHOOK_URL = undefined;
+    });
+    it("keeps SDP's rename, retries Clerk three times and posts to #sdp-requests", async () => {
+      const clerk = stubClerkBackend(env);
+      env.SDP_REQUESTS_SLACK_WEBHOOK_URL = "https://hooks.slack.com/services/T0/B0/x";
+      const failure = { status: 503, body: { errors: [{ code: "unavailable", message: "down" }] } };
+      clerk.answer(failure, failure, failure);
+
+      const res = await patch({ name: "Renamed Organization" }, "203.0.113.42");
+
+      expect(res.status).toBe(500);
+      expect(clerk.requests.filter((request) => request.method === "PATCH")).toHaveLength(3);
+      const row = await getDb(env)
+        .prepare("SELECT name FROM organizations WHERE id = ?")
+        .bind(ORGANIZATION_ID)
+        .first<{ name: string }>();
+      expect(required(row).name).toBe("Renamed Organization");
+      const slackPosts = vi
+        .mocked(globalThis.fetch)
+        .mock.calls.filter(([input]) => String(input).startsWith("https://hooks.slack.com/"));
+      expect(slackPosts).toHaveLength(1);
+      expect(String(slackPosts[0]?.[1]?.body)).toContain("Renamed Organization");
+    });
+  });
   describe("enforcing settings.allowedIpAddresses", () => {
     it("rejects an API key request from outside the organization's range", async () => {
       await seedOrganization({ allowedIpAddresses: ["203.0.113.0/24"] });

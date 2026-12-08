@@ -47,7 +47,7 @@ export default async function SettingsPage({
     <SettingsWorkspace
       general={
         <div className="@container flex w-full flex-col gap-2.5">
-          <OrganizationDetailsSection />
+          <OrganizationDetailsSection canRename={canManageOrgSettings} />
           {canManageApiKeys ? <DashboardQuickStart variant="settings" /> : null}
           {canManageOrgSettings ? <MainnetAccessSection /> : null}
           {canManageOrgSettings ? <OrganizationAlertEmailsSection /> : null}

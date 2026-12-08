@@ -2,7 +2,7 @@ import { loadInstance } from "@/app/(session)/dashboard/[projectId]/integrations
 import type { OnboardingStatusResponse } from "@/app/(session)/dashboard/[projectId]/onboarding-status";
 import { fetchCounterparties } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-page.data";
 import { fetchIssuedTokenSymbolsWhenIssuanceEnabled } from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
-import { privateChannels } from "@/flags";
+import { privateChannels } from "@/flags/modules";
 import { getEnabledRampProviders, isRampsEnabled } from "@/flags/ramps";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import {

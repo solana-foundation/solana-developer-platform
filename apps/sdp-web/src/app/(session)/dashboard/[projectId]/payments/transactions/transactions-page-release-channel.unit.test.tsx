@@ -14,9 +14,9 @@ vi.mock("@clerk/nextjs/server", () => ({
   auth: async () => ({ userId: "user_test", orgId: "org_test" }),
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-// The issued-token read follows the deployment's own `issuance` flag, off on stable.
-vi.mock("@/flags", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/flags")>()),
+// The issued-token read follows the Issuance module, which stable does not run.
+vi.mock("@/flags/modules", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/flags/modules")>()),
   issuance: async () => false,
 }));
 
