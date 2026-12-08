@@ -196,7 +196,7 @@ and is never sent to the mainnet endpoint.
   production pass's accepted mainnet shelf, written from the same fetch (the
   mirror never re-reads the provider). Mirrored rows derive `fundable: false`
   and every provider mutation refuses them; reads answer the environment's own
-  cluster, and only the dashboard's Treasury preview reads the mirror (a
+  cluster, and only the Strategies tab's mainnet preview reads the mirror (a
   session-only `cluster` parameter). A
   reference both sources list stays on the own (fundable) shelf: the mirror
   under-reports it, warned hourly (ADR 0002, PRO-1742 addendum: this caps a
