@@ -3,6 +3,7 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { useEffect, useState } from "react";
 import { useSWRConfig } from "swr";
+import { z } from "zod";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
@@ -62,6 +63,32 @@ async function* readServerSentEvents(
   }
 }
 
+const statusMessageSchema = z.object({ live: z.boolean() });
+/** The fields the page reads; the API sends the balances route's full shape. */
+const balancesMessageSchema = z.object({
+  balances: z.array(
+    z
+      .object({
+        token: z.string(),
+        mint: z.string(),
+        amount: z.string(),
+        uiAmount: z.string(),
+        decimals: z.number(),
+      })
+      .loose()
+  ),
+});
+
+/** `data` parsed and checked against `schema`, or null when it is not JSON or not that shape. */
+function parseMessage<T>(data: string, schema: z.ZodType<T>): T | null {
+  try {
+    const parsed = schema.safeParse(JSON.parse(data));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Hand each stream message to its handler: `status` sets liveness, `balances` the figures. */
 async function consumeBalanceStream(
   body: ReadableStream<Uint8Array>,
@@ -72,11 +99,11 @@ async function consumeBalanceStream(
 ): Promise<void> {
   for await (const message of readServerSentEvents(body)) {
     if (message.event === "status") {
-      handlers.status((JSON.parse(message.data) as { live: boolean }).live);
+      const status = parseMessage(message.data, statusMessageSchema);
+      if (status) handlers.status(status.live);
     } else if (message.event === "balances") {
-      handlers.balances(
-        (JSON.parse(message.data) as { balances: CustodyWalletTokenBalance[] }).balances
-      );
+      const update = parseMessage(message.data, balancesMessageSchema);
+      if (update) handlers.balances(update.balances as CustodyWalletTokenBalance[]);
     }
   }
 }
@@ -102,8 +129,16 @@ export function useLiveWalletBalances(
   useEffect(() => {
     let stopped = false;
     let controller: AbortController | null = null;
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Every pending timer (poll, reconnect), so the cleanup below clears them all. */
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    let polling = false;
+    const later = (delay: number, run: () => void) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        run();
+      }, delay);
+      timers.add(timer);
+    };
     let reconnectDelay = 1_000;
     let live = false;
 
@@ -117,9 +152,10 @@ export function useLiveWalletBalances(
     };
 
     const schedulePoll = () => {
-      if (pollTimer !== null || stopped) return;
-      pollTimer = setTimeout(async () => {
-        pollTimer = null;
+      if (polling || stopped) return;
+      polling = true;
+      later(BALANCE_REFRESH_INTERVAL_MS, async () => {
+        polling = false;
         if (stopped || live) return;
         if (document.visibilityState === "visible") {
           await fetchWalletBalance(walletId)
@@ -127,7 +163,7 @@ export function useLiveWalletBalances(
             .catch(() => {});
         }
         schedulePoll();
-      }, BALANCE_REFRESH_INTERVAL_MS);
+      });
     };
 
     const setLive = (next: boolean) => {
@@ -137,12 +173,14 @@ export function useLiveWalletBalances(
     };
 
     const connect = async () => {
-      if (stopped || document.visibilityState !== "visible") return;
-      controller = new AbortController();
+      // One stream at a time: a reconnect timer and a tab coming back can both call this.
+      if (stopped || controller !== null || document.visibilityState !== "visible") return;
+      const own = new AbortController();
+      controller = own;
       try {
         const response = await dashboardRequest(
           `/api/dashboard/wallets/${encodeURIComponent(walletId)}/balance-stream`,
-          { method: "GET", cache: "no-store", signal: controller.signal }
+          { method: "GET", cache: "no-store", signal: own.signal }
         );
         if (!response.ok || response.body === null) {
           // A refused stream (no access, module off) will not start working on retry.
@@ -157,19 +195,18 @@ export function useLiveWalletBalances(
         setLive(false);
         reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
       }
+      if (controller === own) controller = null;
       // The API ends each stream every few minutes; reconnect, and its first read catches up.
-      if (!stopped) reconnectTimer = setTimeout(() => void connect(), reconnectDelay);
+      if (!stopped) later(reconnectDelay, () => void connect());
     };
 
     const disconnect = () => {
       controller?.abort();
       controller = null;
-      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
-      reconnectTimer = null;
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === "visible" && controller === null) void connect();
+      if (document.visibilityState === "visible") void connect();
       if (document.visibilityState === "hidden") disconnect();
     };
 
@@ -178,7 +215,8 @@ export function useLiveWalletBalances(
     return () => {
       stopped = true;
       disconnect();
-      if (pollTimer !== null) clearTimeout(pollTimer);
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [walletId, serverBalances, mutate]);

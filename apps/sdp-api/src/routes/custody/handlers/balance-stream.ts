@@ -29,6 +29,22 @@ const WATCH_ACK_MS = 10_000;
 /** A failed read is retried after 1 s, 2 s, then 4 s; past that the page polls until one lands. */
 const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
+/**
+ * The wallet's balances at `slot`, or at any slot when the pool's node lags the watcher's.
+ *
+ * @throws AppError `SERVICE_UNAVAILABLE` when neither read lands.
+ */
+function readAtSlot(
+  c: AppContext,
+  wallet: { walletId: string; publicKey: string },
+  slot: bigint
+): ReturnType<typeof readWalletBalanceSnapshot> {
+  if (slot === 0n) return readWalletBalanceSnapshot(c, wallet);
+  return readWalletBalanceSnapshot(c, wallet, Number(slot)).catch(() =>
+    readWalletBalanceSnapshot(c, wallet)
+  );
+}
+
 export async function streamWalletBalances(c: AppContext) {
   const { wallet } = await resolveWalletFromParams(c);
   const environment = resolveSdpEnvironment(c);
@@ -42,109 +58,93 @@ export async function streamWalletBalances(c: AppContext) {
     let pendingSlot: bigint | null = 0n;
     let live: boolean | null = null;
     let announced: boolean | null = null;
-    /** Consecutive failed reads; while it exceeds the retries the page is told to poll. */
+    /** Consecutive failed reads; past the retries the page is told to poll. */
     let failedReads = 0;
-    const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+    const timers = new Set<ReturnType<typeof setTimeout>>();
 
     const poke = () => {
       const resolve = wake;
       wake = null;
       resolve?.();
     };
+    const raise = (slot: bigint) => {
+      pendingSlot = pendingSlot === null || slot > pendingSlot ? slot : pendingSlot;
+    };
+    const later = (delay: number, run: () => void) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        run();
+        poke();
+      }, delay);
+      timer.unref?.();
+      timers.add(timer);
+    };
+    /** Tell the page whether to rely on pushes, once a watcher answered or its deadline passed. */
+    const announce = async () => {
+      if (live === null) return;
+      const nowLive = live && watch.listening() && failedReads <= READ_RETRY_DELAYS_MS.length;
+      if (nowLive === announced) return;
+      announced = nowLive;
+      await stream.writeSSE({ event: "status", data: JSON.stringify({ live: nowLive }) });
+    };
+    /** Read and send the balances; a failed read is retried, never dropped. */
+    const send = async (slot: bigint) => {
+      const startedAt = Date.now();
+      try {
+        const snapshot = await readAtSlot(c, wallet, slot);
+        const readMs = Date.now() - startedAt;
+        await stream.writeSSE({
+          event: "balances",
+          data: JSON.stringify({ ...snapshot, slot: slot.toString(), readMs }),
+        });
+        failedReads = 0;
+      } catch (error) {
+        getLogger().warn({ error, walletId: wallet.walletId }, "balance stream: read failed");
+        const delay = READ_RETRY_DELAYS_MS[failedReads];
+        failedReads += 1;
+        if (delay !== undefined) later(delay, () => raise(slot));
+      }
+    };
+
     stream.onAbort(() => {
       closed = true;
       poke();
     });
-
     const watch = watchWallet(
       c.env,
       { environment, walletId: wallet.walletId, address: wallet.publicKey },
       (change: WalletChange) => {
-        if (change.kind === "watching") {
-          live = change.live;
-        } else {
-          const slot = BigInt(change.slot);
-          pendingSlot = pendingSlot === null || slot > pendingSlot ? slot : pendingSlot;
-        }
+        if (change.kind === "watching") live = change.live;
+        else raise(BigInt(change.slot));
         poke();
       }
     );
-    const ackDeadline = setTimeout(() => {
+    later(WATCH_ACK_MS, () => {
       if (live === null) live = false;
-      poke();
-    }, WATCH_ACK_MS);
-    const lifetime = setTimeout(() => {
+    });
+    later(STREAM_LIFETIME_MS, () => {
       closed = true;
-      poke();
-    }, STREAM_LIFETIME_MS);
+    });
 
     try {
       while (!closed) {
-        const nowLive: boolean =
-          (live as boolean | null) === true &&
-          watch.listening() &&
-          failedReads <= READ_RETRY_DELAYS_MS.length;
-        if ((live as boolean | null) !== null && nowLive !== announced) {
-          announced = nowLive;
-          await stream.writeSSE({ event: "status", data: JSON.stringify({ live: nowLive }) });
-        }
-        if (pendingSlot !== null) {
-          const slot = pendingSlot;
+        await announce();
+        const slot = pendingSlot as bigint | null;
+        if (slot !== null) {
           pendingSlot = null;
-          const startedAt = Date.now();
-          try {
-            const snapshot = await readWalletBalanceSnapshot(
-              c,
-              wallet,
-              slot > 0n ? Number(slot) : undefined
-            ).catch((error) =>
-              // The node behind the pool may lag the watcher's: read once more at any slot.
-              slot > 0n ? readWalletBalanceSnapshot(c, wallet) : Promise.reject(error)
-            );
-            await stream.writeSSE({
-              event: "balances",
-              data: JSON.stringify({
-                ...snapshot,
-                slot: slot.toString(),
-                readMs: Date.now() - startedAt,
-              }),
-            });
-            failedReads = 0;
-          } catch (error) {
-            getLogger().warn({ error, walletId: wallet.walletId }, "balance stream: read failed");
-            // A change whose read failed must not be dropped: the page would stay stale until the
-            // next change. Retry it, and tell the page to poll once the retries run out.
-            const delay = READ_RETRY_DELAYS_MS[failedReads];
-            failedReads += 1;
-            if (delay === undefined) {
-              if (announced !== false) {
-                announced = false;
-                await stream.writeSSE({ event: "status", data: JSON.stringify({ live: false }) });
-              }
-            } else {
-              const timer = setTimeout(() => {
-                retryTimers.delete(timer);
-                pendingSlot = pendingSlot === null || slot > pendingSlot ? slot : pendingSlot;
-                poke();
-              }, delay);
-              retryTimers.add(timer);
-            }
-          }
+          await send(slot);
           continue;
         }
-        const heartbeat = new Promise<void>((resolve) => {
+        await new Promise<void>((resolve) => {
           wake = resolve;
           setTimeout(resolve, HEARTBEAT_MS).unref?.();
         });
-        await heartbeat;
         if (!closed && (pendingSlot as bigint | null) === null) {
           await stream.write(": keep-alive\n\n");
         }
       }
     } finally {
-      clearTimeout(ackDeadline);
-      clearTimeout(lifetime);
-      for (const timer of retryTimers) clearTimeout(timer);
+      for (const timer of timers) clearTimeout(timer);
       watch.stop();
     }
   });
