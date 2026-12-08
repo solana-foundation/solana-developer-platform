@@ -82,16 +82,16 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
 import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { isOpenVaultPosition, type TreasuryAllocation } from "./treasury-allocation";
+import { type HoldingsAllocation, isOpenVaultPosition } from "./holdings-allocation";
 import {
-  TREASURY_POSITION_COLUMNS,
-  TREASURY_POSITIONS_BODY,
-  TREASURY_STRATEGIES_BODY,
-  TREASURY_STRATEGY_COLUMNS,
-} from "./treasury-layout";
-import { vaultActivities } from "./treasury-vault-balance";
-import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./treasury-workspace";
-import type { TreasuryPositionBalance } from "./use-treasury-balances";
+  HOLDINGS_POSITION_COLUMNS,
+  HOLDINGS_POSITIONS_BODY,
+  HOLDINGS_STRATEGIES_BODY,
+  HOLDINGS_STRATEGY_COLUMNS,
+} from "./holdings-layout";
+import { vaultActivities } from "./holdings-vault-balance";
+import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./holdings-workspace";
+import type { HoldingsPositionBalance } from "./use-holdings-balances";
 
 type TrackedVaultActivity = ReturnType<
   typeof vaultActivities<TrackedVaultDeposit, TrackedVaultWithdrawal>
@@ -106,20 +106,20 @@ type EarnStrategy = BaseEarnStrategy &
   Partial<Pick<EarnCoreStrategy, "rate" | "composition">>;
 
 /** Whether the project's own shelf can take a deposit, as far as the page knows. */
-type TreasuryShelfDeposits = "loading" | "failed" | "open" | "closed";
+type HoldingsShelfDeposits = "loading" | "failed" | "open" | "closed";
 
 /**
  * The project's own shelf, judged by the check each row's Deposit button uses.
  * Sandbox's mirrored mainnet rows answer `cluster_unavailable`, so only the
  * project's own shelf can open deposits.
  */
-function treasuryShelfDeposits(shelf: {
+function holdingsShelfDeposits(shelf: {
   environment: SdpEnvironment;
   failed: boolean;
   loading: boolean;
   providerAccess: EarnProviderAccess | null;
   strategies: readonly EarnStrategy[] | undefined;
-}): TreasuryShelfDeposits {
+}): HoldingsShelfDeposits {
   if (shelf.failed) return "failed";
   if (shelf.loading || shelf.strategies === undefined) return "loading";
   const open = shelf.strategies.some(
@@ -130,7 +130,7 @@ function treasuryShelfDeposits(shelf: {
   return open ? "open" : "closed";
 }
 
-const TREASURY_AVAILABILITY_LABELS = {
+const HOLDINGS_AVAILABILITY_LABELS = {
   available: "DashboardMarkets.treasury.depositAvailable",
   cluster_unavailable: "DashboardMarkets.treasury.clusterUnavailable",
   strategy_unavailable: "DashboardMarkets.treasury.depositUnavailable",
@@ -239,8 +239,8 @@ function strategyPositionValue(
   return { count: active.length, value: sumDecimalStrings(values as string[]) };
 }
 
-function treasuryStrategiesDisclosureKey(
-  shelfDeposits: TreasuryShelfDeposits,
+function holdingsStrategiesDisclosureKey(
+  shelfDeposits: HoldingsShelfDeposits,
   providerAccess: EarnProviderAccess | null
 ) {
   if (providerAccess === null) return "DashboardMarkets.treasury.accessDisclosure" as const;
@@ -324,13 +324,13 @@ function SortableNumericTableHead({
  * The page's summary: what is deposited is the hero figure, then the stat line with the cash still
  * in custody and the rate the positions earn.
  */
-function TreasurySummary({
+function HoldingsSummary({
   allocation,
   estimatedApy,
   isLoading,
   refreshing,
 }: {
-  allocation: TreasuryAllocation;
+  allocation: HoldingsAllocation;
   estimatedApy: string | undefined;
   isLoading: boolean;
   refreshing: boolean;
@@ -410,7 +410,7 @@ function vaultPositionStatus(
 }
 
 /** A position's status in its tone, explained on hover and focus. */
-function TreasuryPositionStatus({ status }: { status: EarnVaultPositionUiStatus }) {
+function HoldingsPositionStatus({ status }: { status: EarnVaultPositionUiStatus }) {
   const t = useTranslations();
   const display = earnVaultPositionStatusLabels(status, t);
   const description =
@@ -438,7 +438,7 @@ function TreasuryPositionStatus({ status }: { status: EarnVaultPositionUiStatus 
   );
 }
 
-function TreasuryPositionBalanceCell({
+function HoldingsPositionBalanceCell({
   formattedBalance,
   parIntermediate,
   status,
@@ -490,7 +490,7 @@ function TreasuryPositionBalanceCell({
     <TableCell
       className={cn(
         PAYMENTS_TABLE_CELL,
-        TREASURY_POSITION_COLUMNS.balance,
+        HOLDINGS_POSITION_COLUMNS.balance,
         "text-primary tabular-nums"
       )}
     >
@@ -524,7 +524,7 @@ function TreasuryPositionBalanceCell({
   );
 }
 
-function TreasuryPositionActions({
+function HoldingsPositionActions({
   onWithdraw,
   position,
 }: {
@@ -582,7 +582,7 @@ function TreasuryPositionActions({
   );
 }
 
-function TreasuryPositions({
+function HoldingsPositions({
   balanceOf,
   deposits,
   failed,
@@ -594,7 +594,7 @@ function TreasuryPositions({
   wallets,
   withdrawals,
 }: {
-  balanceOf: (position: EarnVaultPosition) => TreasuryPositionBalance;
+  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
   deposits: readonly TrackedVaultDeposit[];
   failed: boolean;
   isLoading: boolean;
@@ -638,7 +638,7 @@ function TreasuryPositions({
   const centered = !isLoading && activePositions.length === 0;
   let body: ReactNode;
   if (isLoading) {
-    body = <EarnTableSkeleton columns={TREASURY_POSITION_COLUMNS} rows={2} />;
+    body = <EarnTableSkeleton columns={HOLDINGS_POSITION_COLUMNS} rows={2} />;
   } else if (failed && activePositions.length === 0) {
     body = (
       <ListEmptyState
@@ -665,20 +665,20 @@ function TreasuryPositions({
   } else {
     body = (
       <div className={EARN_TABLE_FRAME}>
-        <Table className={EARN_TABLE} data-treasury-table="positions">
+        <Table className={EARN_TABLE} data-holdings-table="positions">
           <TableHeader>
             <TableRow>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_POSITION_COLUMNS.position)}>
+              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.position)}>
                 {t("DashboardMarkets.treasury.position")}
               </TableHead>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_POSITION_COLUMNS.wallet)}>
+              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.wallet)}>
                 {t("DashboardMarkets.treasury.custodyWallet")}
               </TableHead>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_POSITION_COLUMNS.status)}>
+              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.status)}>
                 {t("DashboardMarkets.treasury.positionStatus")}
               </TableHead>
               <SortableNumericTableHead
-                className={TREASURY_POSITION_COLUMNS.balance}
+                className={HOLDINGS_POSITION_COLUMNS.balance}
                 direction={balanceSort}
                 onToggle={() =>
                   setBalanceSort((current) =>
@@ -688,7 +688,7 @@ function TreasuryPositions({
               >
                 {t("DashboardMarkets.treasury.balance")}
               </SortableNumericTableHead>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_POSITION_COLUMNS.actions)}>
+              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.actions)}>
                 <span className="sr-only">{t("DashboardMarkets.treasury.actions")}</span>
               </TableHead>
             </TableRow>
@@ -702,7 +702,7 @@ function TreasuryPositions({
               return (
                 <TableRow key={position.id}>
                   <TableCell
-                    className={cn(PAYMENTS_TABLE_CELL, TREASURY_POSITION_COLUMNS.position)}
+                    className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}
                   >
                     <EarnRowIdentity
                       asset={asset}
@@ -713,25 +713,25 @@ function TreasuryPositions({
                   <TableCell
                     className={cn(
                       PAYMENTS_TABLE_CELL,
-                      TREASURY_POSITION_COLUMNS.wallet,
+                      HOLDINGS_POSITION_COLUMNS.wallet,
                       "truncate text-secondary"
                     )}
                   >
                     {wallet?.label?.trim() ||
                       shortenMarketAddress(wallet?.publicKey ?? position.custodyWalletId)}
                   </TableCell>
-                  <TableCell className={cn(PAYMENTS_TABLE_CELL, TREASURY_POSITION_COLUMNS.status)}>
-                    <TreasuryPositionStatus status={status} />
+                  <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
+                    <HoldingsPositionStatus status={status} />
                   </TableCell>
-                  <TreasuryPositionBalanceCell
+                  <HoldingsPositionBalanceCell
                     formattedBalance={formatTokenValue(balance.value, position.tokenMint, locale)}
                     lastVerifiedAt={balance.lastVerifiedAt}
                     parIntermediate={position.parIntermediate}
                     status={status}
                     syncing={balance.syncing}
                   />
-                  <TableCell className={cn(PAYMENTS_TABLE_CELL, TREASURY_POSITION_COLUMNS.actions)}>
-                    <TreasuryPositionActions onWithdraw={onWithdraw} position={position} />
+                  <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
+                    <HoldingsPositionActions onWithdraw={onWithdraw} position={position} />
                   </TableCell>
                 </TableRow>
               );
@@ -760,7 +760,7 @@ function TreasuryPositions({
       }
       title={t("DashboardMarkets.treasury.vaultPositionsTitle")}
     >
-      <div className={cn(TREASURY_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
+      <div className={cn(HOLDINGS_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
     </RecordBlock>
   );
 }
@@ -800,11 +800,11 @@ function StrategyAction({
     ? t("DashboardMarkets.treasury.clusterUnavailable", {
         cluster: SOLANA_CLUSTER_LABELS["mainnet-beta"],
       })
-    : earnDepositAvailabilityLabel(availability, TREASURY_AVAILABILITY_LABELS, strategy, t);
+    : earnDepositAvailabilityLabel(availability, HOLDINGS_AVAILABILITY_LABELS, strategy, t);
   // The reason wraps rather than truncates: on a phone its column is too narrow for two words.
   return (
     <span className="inline-flex max-w-full items-center justify-end gap-1.5 text-tertiary">
-      <span className="min-w-0 whitespace-normal text-right" data-treasury-deposit-unavailable>
+      <span className="min-w-0 whitespace-normal text-right" data-holdings-deposit-unavailable>
         {reason}
       </span>
       {sandboxMainnet && hint ? (
@@ -884,30 +884,30 @@ function StrategyTable({
 
   return (
     <div className={EARN_TABLE_FRAME}>
-      <Table className={EARN_TABLE} data-treasury-table="strategies">
+      <Table className={EARN_TABLE} data-holdings-table="strategies">
         <TableHeader>
           <TableRow>
-            <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_STRATEGY_COLUMNS.strategy)}>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_STRATEGY_COLUMNS.strategy)}>
               {t("DashboardMarkets.treasury.strategy")}
             </TableHead>
             <SortableNumericTableHead
-              className={TREASURY_STRATEGY_COLUMNS.apy}
+              className={HOLDINGS_STRATEGY_COLUMNS.apy}
               direction={strategySort.field === "apy" ? strategySort.direction : "none"}
               onToggle={() => toggleStrategySort("apy")}
             >
               {t("DashboardMarkets.treasury.apy")}
             </SortableNumericTableHead>
             <SortableNumericTableHead
-              className={TREASURY_STRATEGY_COLUMNS.tvl}
+              className={HOLDINGS_STRATEGY_COLUMNS.tvl}
               direction={strategySort.field === "tvl" ? strategySort.direction : "none"}
               onToggle={() => toggleStrategySort("tvl")}
             >
               {t("DashboardMarkets.treasury.tvl")}
             </SortableNumericTableHead>
-            <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_STRATEGY_COLUMNS.position)}>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_STRATEGY_COLUMNS.position)}>
               {t("DashboardMarkets.treasury.yourPosition")}
             </TableHead>
-            <TableHead className={cn(PAYMENTS_TABLE_HEAD, TREASURY_STRATEGY_COLUMNS.actions)}>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_STRATEGY_COLUMNS.actions)}>
               <span className="sr-only">{t("DashboardMarkets.treasury.actions")}</span>
             </TableHead>
           </TableRow>
@@ -931,7 +931,7 @@ function StrategyTable({
                   earnProviderLabel(strategy.provider),
                   ...(strategy.hostCluster === "devnet" ? [SOLANA_CLUSTER_LABELS.devnet] : []),
                 ])}
-                identityClassName={cn(PAYMENTS_TABLE_CELL, TREASURY_STRATEGY_COLUMNS.strategy)}
+                identityClassName={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.strategy)}
                 strategy={strategy}
                 // A read-only member's modal footer renders nothing: the same
                 // canWrite gate the actions cell applies.
@@ -955,7 +955,7 @@ function StrategyTable({
                 <TableCell
                   className={cn(
                     PAYMENTS_TABLE_CELL,
-                    TREASURY_STRATEGY_COLUMNS.apy,
+                    HOLDINGS_STRATEGY_COLUMNS.apy,
                     "text-primary tabular-nums"
                   )}
                 >
@@ -964,7 +964,7 @@ function StrategyTable({
                 <TableCell
                   className={cn(
                     PAYMENTS_TABLE_CELL,
-                    TREASURY_STRATEGY_COLUMNS.tvl,
+                    HOLDINGS_STRATEGY_COLUMNS.tvl,
                     "text-primary tabular-nums"
                   )}
                 >
@@ -973,7 +973,7 @@ function StrategyTable({
                 <TableCell
                   className={cn(
                     PAYMENTS_TABLE_CELL,
-                    TREASURY_STRATEGY_COLUMNS.position,
+                    HOLDINGS_STRATEGY_COLUMNS.position,
                     "text-primary tabular-nums"
                   )}
                 >
@@ -988,7 +988,7 @@ function StrategyTable({
                     </span>
                   ) : null}
                 </TableCell>
-                <TableCell className={cn(PAYMENTS_TABLE_CELL, TREASURY_STRATEGY_COLUMNS.actions)}>
+                <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.actions)}>
                   <StrategyAction
                     environment={environment}
                     onDeposit={onDeposit}
@@ -1023,7 +1023,7 @@ function CatalogueShelfError({ shelf }: { shelf: CatalogueShelf }) {
   );
 }
 
-interface TreasuryStrategiesProps {
+interface HoldingsStrategiesProps {
   devnetFailed: boolean;
   devnetLoading: boolean;
   environment: SdpEnvironment;
@@ -1050,9 +1050,9 @@ function StrategiesBody({
   providerAccess,
   strategies,
   unrecordedShareMints,
-}: Omit<TreasuryStrategiesProps, "devnetLoading" | "mainnetLoading">) {
+}: Omit<HoldingsStrategiesProps, "devnetLoading" | "mainnetLoading">) {
   const t = useTranslations();
-  if (isLoading) return <EarnTableSkeleton columns={TREASURY_STRATEGY_COLUMNS} rows={4} />;
+  if (isLoading) return <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />;
   if (failed) {
     return (
       <ListEmptyState
@@ -1102,7 +1102,7 @@ function StrategiesLoadingStatus({ mainnetLoading }: { mainnetLoading: boolean }
   );
 }
 
-function TreasuryStrategies({
+function HoldingsStrategies({
   devnetFailed,
   devnetLoading,
   environment,
@@ -1115,10 +1115,10 @@ function TreasuryStrategies({
   providerAccess,
   strategies,
   unrecordedShareMints,
-}: TreasuryStrategiesProps) {
+}: HoldingsStrategiesProps) {
   const t = useTranslations();
   // The project's own shelf: devnet's lane in sandbox, the base shelf in production.
-  const shelfDeposits = treasuryShelfDeposits({
+  const shelfDeposits = holdingsShelfDeposits({
     environment,
     failed: environment === "sandbox" ? devnetFailed : failed,
     loading: environment === "sandbox" ? devnetLoading : isLoading,
@@ -1134,11 +1134,11 @@ function TreasuryStrategies({
           <StrategiesLoadingStatus mainnetLoading={mainnetLoading} />
         ) : undefined
       }
-      hint={t(treasuryStrategiesDisclosureKey(shelfDeposits, providerAccess))}
+      hint={t(holdingsStrategiesDisclosureKey(shelfDeposits, providerAccess))}
       title={t("DashboardMarkets.treasury.strategiesTitle")}
     >
       {/* A failed or empty shelf sits in the middle of the four rows it replaces. */}
-      <div className={cn(TREASURY_STRATEGIES_BODY, !isLoading && !hasRows && "justify-center")}>
+      <div className={cn(HOLDINGS_STRATEGIES_BODY, !isLoading && !hasRows && "justify-center")}>
         <StrategiesBody
           devnetFailed={devnetFailed}
           environment={environment}
@@ -1156,8 +1156,8 @@ function TreasuryStrategies({
   );
 }
 
-interface TreasuryWorkspaceContentProps {
-  allocation: TreasuryAllocation;
+interface EarnHoldingsWorkspaceContentProps {
+  allocation: HoldingsAllocation;
   catalogueFailed: boolean;
   catalogueLoading: boolean;
   catalogueStrategies: readonly EarnStrategy[] | undefined;
@@ -1177,7 +1177,7 @@ interface TreasuryWorkspaceContentProps {
   positions: readonly EarnVaultPosition[] | undefined;
   positionsFailed: boolean;
   positionsLoading: boolean;
-  balanceOf: (position: EarnVaultPosition) => TreasuryPositionBalance;
+  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
   providerAccess: EarnProviderAccess | null;
   /** A withdrawal waiting on its provider request for a position this tab no longer lists. */
   recoverableWithdrawalId?: string;
@@ -1193,7 +1193,7 @@ interface TreasuryWorkspaceContentProps {
  * Earn's Strategies tab, in the page column the shell titles: the summary, what waits on the
  * owner, open positions and the strategies available to deposit into.
  */
-export function TreasuryWorkspaceContent({
+export function EarnHoldingsWorkspaceContent({
   allocation,
   catalogueFailed,
   catalogueLoading,
@@ -1218,17 +1218,17 @@ export function TreasuryWorkspaceContent({
   vaultDeposits,
   vaultWithdrawals,
   wallets,
-}: TreasuryWorkspaceContentProps) {
+}: EarnHoldingsWorkspaceContentProps) {
   return (
     <RecordStack>
-      <TreasurySummary
+      <HoldingsSummary
         allocation={allocation}
         estimatedApy={portfolioApy}
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
       />
       {needsYou}
-      <TreasuryPositions
+      <HoldingsPositions
         balanceOf={balanceOf}
         deposits={vaultDeposits}
         failed={positionsFailed}
@@ -1240,7 +1240,7 @@ export function TreasuryWorkspaceContent({
         wallets={wallets}
         withdrawals={vaultWithdrawals}
       />
-      <TreasuryStrategies
+      <HoldingsStrategies
         devnetFailed={devnetCatalogueFailed}
         devnetLoading={devnetCatalogueLoading}
         environment={environment}

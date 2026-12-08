@@ -1,4 +1,4 @@
-import { issuance } from "@/flags";
+import { issuance } from "@/flags/modules";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import {
   type FetchResult,

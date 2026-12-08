@@ -114,7 +114,7 @@ export function EarnIntegrationGuide({
   const t = useTranslations();
   const locale = useLocale();
   const { sdpEnvironment } = useDashboardWorkspace();
-  // The project's own shelf, as an API key would see it. Only Treasury previews mainnet.
+  // The project's own shelf, as an API key would see it. Only the Strategies tab previews mainnet.
   const { strategies, error, isLoading } = useEarnStrategies();
   const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(
     initialStrategyId ?? null

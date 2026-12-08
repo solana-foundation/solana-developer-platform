@@ -8,6 +8,9 @@ import type { OrganizationProviderOverrides } from "./provider-access";
 import type { SdpPreviewableModule } from "./release-channels";
 import type { OrganizationRole } from "./roles";
 
+/** The longest name an organization may take, at creation or rename; the API trims it first. */
+export const ORGANIZATION_NAME_MAX_LENGTH = 100;
+
 export const ORGANIZATION_TIERS = ["individual", "enterprise"] as const;
 export type OrganizationTier = (typeof ORGANIZATION_TIERS)[number];
 

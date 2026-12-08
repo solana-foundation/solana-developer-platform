@@ -17,13 +17,19 @@ function saveResultSchema<TValue extends z.ZodType>(valueSchema: TValue) {
   ]);
 }
 
+/** The organization read, for its name; SDP owns it and Clerk's copy follows a rename. */
+export const organizationNameSchema = z
+  .object({ name: z.string() })
+  .transform((organization) => organization.name);
+
 const allowlistSaveResultSchema = saveResultSchema(z.array(z.string()));
+const nameSaveResultSchema = saveResultSchema(z.string());
 
 // `answerSchema` reads sdp-api's organization into the saved setting; `resultSchema` checks that
 // setting as the save's value, so the two never parse each other's shape.
-async function patchOrganizationSettings<TResult extends z.ZodType>(
+async function patchOrganization<TResult extends z.ZodType>(
   organizationId: string,
-  settings: { allowedIpAddresses: string[] },
+  body: { settings: { allowedIpAddresses: string[] } } | { name: string },
   idempotencyKey: string,
   answerSchema: z.ZodType,
   resultSchema: TResult
@@ -33,7 +39,7 @@ async function patchOrganizationSettings<TResult extends z.ZodType>(
     {
       method: "PATCH",
       headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      body: { settings },
+      body,
     }
   );
   if (!result.ok) return resultSchema.parse({ ok: false, error: result.error });
@@ -54,11 +60,26 @@ export function saveOrganizationIpAllowlist(
   value: string,
   idempotencyKey: string
 ): Promise<z.output<typeof allowlistSaveResultSchema>> {
-  return patchOrganizationSettings(
+  return patchOrganization(
     organizationId,
-    { allowedIpAddresses: parseAllowedIps(value) },
+    { settings: { allowedIpAddresses: parseAllowedIps(value) } },
     idempotencyKey,
     organizationAllowlistSchema,
     allowlistSaveResultSchema
+  );
+}
+
+/** Renames the organization; the saved name is the API's, which trims it. */
+export function saveOrganizationName(
+  organizationId: string,
+  name: string,
+  idempotencyKey: string
+): Promise<z.output<typeof nameSaveResultSchema>> {
+  return patchOrganization(
+    organizationId,
+    { name },
+    idempotencyKey,
+    organizationNameSchema,
+    nameSaveResultSchema
   );
 }

@@ -567,7 +567,7 @@ describe("earnVaultPositionsRefreshInterval", () => {
   });
 
   it("idles once a read lists no position", () => {
-    // A first position only arrives through a movement Treasury reads directly.
+    // A first position only arrives through a movement the holdings workspace reads directly.
     expect(earnVaultPositionsRefreshInterval(read([]))).toBe(120_000);
   });
 

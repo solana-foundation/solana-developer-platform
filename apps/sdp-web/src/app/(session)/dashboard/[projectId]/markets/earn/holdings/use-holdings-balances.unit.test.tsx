@@ -3,8 +3,8 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnVaultPositionsRead } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
-import type { VaultActivity } from "./treasury-vault-balance";
-import { treasuryRefreshRetryDelay, useTreasuryBalances } from "./use-treasury-balances";
+import type { VaultActivity } from "./holdings-vault-balance";
+import { holdingsRefreshRetryDelay, useHoldingsBalances } from "./use-holdings-balances";
 
 const mocks = vi.hoisted(() => ({
   reads: [] as EarnVaultPositionsRead[],
@@ -73,10 +73,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Treasury balance coordinator", () => {
+describe("Holdings balance coordinator", () => {
   it("holds early chain balances until confirmation and the paired wallet read complete", async () => {
     let activities: VaultActivity[] = [];
-    const { result, rerender } = renderHook(() => useTreasuryBalances(activities));
+    const { result, rerender } = renderHook(() => useHoldingsBalances(activities));
     expect(result.current.balanceOf(position)).toEqual({ value: "10", syncing: false });
     let finish: () => void = () => {};
     act(() => {
@@ -121,7 +121,7 @@ describe("Treasury balance coordinator", () => {
 
   it("refreshes the exact funding wallet after a core operation closes its last position", async () => {
     mocks.positions = [];
-    const { result } = renderHook(() => useTreasuryBalances([]));
+    const { result } = renderHook(() => useHoldingsBalances([]));
     await act(async () => {
       await result.current.refreshOperation("operation-movement", "closed-position", "wallet");
     });
@@ -135,7 +135,7 @@ describe("Treasury balance coordinator", () => {
   });
 
   it("does not let an old submission's completion clear a newer pending attempt", () => {
-    const { result } = renderHook(() => useTreasuryBalances([]));
+    const { result } = renderHook(() => useHoldingsBalances([]));
     let first: () => void = () => {};
     let second: () => void = () => {};
     act(() => {
@@ -150,7 +150,7 @@ describe("Treasury balance coordinator", () => {
 
   it("keeps unrelated verified holdings visible through a failed wallet refresh and recovers", async () => {
     mocks.refreshWallets.mockRejectedValueOnce(new Error("wallet RPC unavailable"));
-    const { result } = renderHook(() => useTreasuryBalances([]));
+    const { result } = renderHook(() => useHoldingsBalances([]));
     await act(async () => {
       await result.current.refresh();
     });
@@ -182,7 +182,7 @@ describe("confirmation refresh recovery", () => {
     });
     mocks.refreshWallets.mockRejectedValueOnce(new Error("wallet RPC unavailable"));
     const activities = [movement("confirmed")];
-    const { result } = renderHook(() => useTreasuryBalances(activities));
+    const { result } = renderHook(() => useHoldingsBalances(activities));
     await act(async () => {});
     expect(result.current.walletsError).toBeInstanceOf(Error);
     expect(result.current.balanceOf(position)).toEqual({ value: undefined, syncing: true });
@@ -214,7 +214,7 @@ describe("confirmation refresh recovery", () => {
         landedAt: 12,
       });
       const activities = [activity];
-      renderHook(() => useTreasuryBalances(activities));
+      renderHook(() => useHoldingsBalances(activities));
       await waitFor(() => expect(mocks.refreshWallets).toHaveBeenCalledWith(101, ["wallet"]));
       expect(mocks.refreshWallets).toHaveBeenCalledTimes(1);
     }
@@ -223,7 +223,7 @@ describe("confirmation refresh recovery", () => {
   it("waits for an unknown movement wallet instead of making its slot a global bound", async () => {
     mocks.positions = [];
     const activities = [movement("confirmed")];
-    const { result } = renderHook(() => useTreasuryBalances(activities));
+    const { result } = renderHook(() => useHoldingsBalances(activities));
     await waitFor(() => expect(result.current.walletsError).toBeInstanceOf(Error));
     expect(mocks.refreshWallets).not.toHaveBeenCalled();
     expect(result.current.balanceOf(position).syncing).toBe(true);
@@ -246,7 +246,7 @@ describe("confirmation refresh recovery", () => {
       )
       .mockRejectedValueOnce(new Error("new wallet read failed"));
     let activities = [movement("confirmed")];
-    const { result, rerender } = renderHook(() => useTreasuryBalances(activities));
+    const { result, rerender } = renderHook(() => useHoldingsBalances(activities));
     await waitFor(() => expect(mocks.refreshWallets).toHaveBeenCalledTimes(1));
     activities = [
       ...activities,
@@ -284,7 +284,7 @@ it("keeps retries within the API limit after more than 100 confirmations in one 
     mocks.reads = [read];
     return read;
   });
-  const { result, rerender } = renderHook(() => useTreasuryBalances(activities));
+  const { result, rerender } = renderHook(() => useHoldingsBalances(activities));
   for (let index = 0; index < 120; index += 1) {
     observed.push({
       kind: "deposit",
@@ -294,7 +294,7 @@ it("keeps retries within the API limit after more than 100 confirmations in one 
         observedOrder: index,
       },
     });
-    // Same bounded history maintained by Treasury's deposit watch list.
+    // Same bounded history as the holdings workspace's deposit watch list.
     activities = observed.slice(-50);
     await act(async () => rerender());
   }
@@ -335,7 +335,7 @@ it("retains an unpaired holding after its movement leaves visible activity", asy
   });
   mocks.refreshWallets.mockRejectedValue(new Error("wallet read unavailable"));
   let activities = [movement("confirmed")];
-  const { result, rerender } = renderHook(() => useTreasuryBalances(activities));
+  const { result, rerender } = renderHook(() => useHoldingsBalances(activities));
   await act(async () => {});
   activities = Array.from({ length: 50 }, (_, index) => ({
     kind: "deposit" as const,
@@ -351,7 +351,7 @@ it("retains an unpaired holding after its movement leaves visible activity", asy
   expect(mocks.refreshPositions.mock.lastCall?.[0]).toContain("movement");
   mocks.refreshWallets.mockResolvedValue([]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(treasuryRefreshRetryDelay(2));
+    await vi.advanceTimersByTimeAsync(holdingsRefreshRetryDelay(2));
   });
   expect(mocks.refreshWallets).toHaveBeenLastCalledWith(101, ["wallet", "other-wallet"]);
   expect(result.current.balanceOf(position)).toEqual({ value: "10", syncing: false });
@@ -393,7 +393,7 @@ it("recovers more than 100 outstanding pairs through bounded HTTP reads", async 
   mocks.refreshWallets.mockRejectedValue(new Error("sustained wallet read failure"));
   const all: VaultActivity[] = [];
   let activities: VaultActivity[] = [];
-  const { result, rerender } = renderHook(() => useTreasuryBalances(activities));
+  const { result, rerender } = renderHook(() => useHoldingsBalances(activities));
   for (let index = 0; index < 120; index += 1) {
     all.push({
       kind: "deposit",
@@ -410,7 +410,7 @@ it("recovers more than 100 outstanding pairs through bounded HTTP reads", async 
   expect(mocks.refreshPositions.mock.lastCall?.[0]).toHaveLength(120);
   mocks.refreshWallets.mockResolvedValue([]);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(treasuryRefreshRetryDelay(120));
+    await vi.advanceTimersByTimeAsync(holdingsRefreshRetryDelay(120));
   });
   expect(batchSizes.every((count) => count <= 100)).toBe(true);
   expect(batchSizes.slice(-2)).toEqual([100, 20]);
@@ -421,7 +421,7 @@ it("recovers more than 100 outstanding pairs through bounded HTTP reads", async 
 });
 
 describe("failed refresh retries", () => {
-  async function failRefresh(result: { current: ReturnType<typeof useTreasuryBalances> }) {
+  async function failRefresh(result: { current: ReturnType<typeof useHoldingsBalances> }) {
     await act(async () => {
       await result.current.refresh();
     });
@@ -443,7 +443,7 @@ describe("failed refresh retries", () => {
   it("backs off 5, 10, 20, 40 s, caps at 60 s and restarts at 5 s after a success", async () => {
     vi.useFakeTimers();
     mocks.refreshWallets.mockRejectedValue(new Error("wallet RPC unavailable"));
-    const { result } = renderHook(() => useTreasuryBalances([]));
+    const { result } = renderHook(() => useHoldingsBalances([]));
     await failRefresh(result);
     for (const delay of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]) {
       await expectRetryAfter(delay);
@@ -461,7 +461,7 @@ describe("failed refresh retries", () => {
     vi.useFakeTimers();
     mocks.refreshWallets.mockRejectedValueOnce(new Error("wallet RPC unavailable"));
     let activities: VaultActivity[] = [];
-    const { result, rerender } = renderHook(() => useTreasuryBalances(activities));
+    const { result, rerender } = renderHook(() => useHoldingsBalances(activities));
     await failRefresh(result);
     const calls = mocks.refreshPositions.mock.calls.length;
     for (let second = 1; second < 5; second += 1) {
@@ -491,7 +491,7 @@ describe("failed refresh retries", () => {
     };
     try {
       mocks.refreshWallets.mockRejectedValueOnce(new Error("wallet RPC unavailable"));
-      const { result } = renderHook(() => useTreasuryBalances([]));
+      const { result } = renderHook(() => useHoldingsBalances([]));
       await failRefresh(result);
       const calls = mocks.refreshPositions.mock.calls.length;
       await setHidden(true);
@@ -513,7 +513,7 @@ describe("failed refresh retries", () => {
 });
 
 it("coalesces one batch of completions into a single position and wallet refresh", async () => {
-  const { result } = renderHook(() => useTreasuryBalances([]));
+  const { result } = renderHook(() => useHoldingsBalances([]));
   await act(async () => {
     await Promise.all(
       Array.from({ length: 100 }, (_, i) =>

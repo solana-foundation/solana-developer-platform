@@ -31,7 +31,7 @@ import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/mar
  */
 
 /** The slice of a funding wallet the allocation reads. */
-export interface TreasuryAllocationWallet {
+export interface HoldingsAllocationWallet {
   id: string;
   /**
    * The on-chain address. Load-bearing, not decoration: one wallet can appear
@@ -40,10 +40,10 @@ export interface TreasuryAllocationWallet {
    * balances. Summing per row would count the same dollars once per row.
    */
   publicKey: string;
-  balances?: readonly TreasuryAllocationBalance[];
+  balances?: readonly HoldingsAllocationBalance[];
 }
 
-export interface TreasuryAllocationBalance {
+export interface HoldingsAllocationBalance {
   mint: string;
   uiAmount: string;
   /**
@@ -55,7 +55,7 @@ export interface TreasuryAllocationBalance {
 }
 
 /** The slice of a vault position the allocation reads. */
-export interface TreasuryAllocationPosition {
+export interface HoldingsAllocationPosition {
   closedAt: string | null;
   custodyWalletId: string;
   shareMint: string;
@@ -92,7 +92,7 @@ export interface VaultShareMintVocabulary {
  * close-out uses. Shared with the Active-positions table so the summary and
  * the rows beneath it always describe the same set.
  */
-export function isOpenVaultPosition(position: TreasuryAllocationPosition): boolean {
+export function isOpenVaultPosition(position: HoldingsAllocationPosition): boolean {
   return (
     position.closedAt === null &&
     (position.shares === undefined ||
@@ -112,7 +112,7 @@ export function isOpenVaultPosition(position: TreasuryAllocationPosition): boole
  */
 type DeployedAbsence = "unreadable" | "unreconciled";
 
-export interface TreasuryAllocation {
+export interface HoldingsAllocation {
   /** USD-stable cash across wallets; undefined when any wallet read is unavailable. */
   availableCash: string | undefined;
   /** Value of open vault positions; undefined when it cannot be certified complete. */
@@ -136,7 +136,7 @@ export interface TreasuryAllocation {
  * unrecognized tokens. So `usdPrice` CLASSIFIES while the summed amount stays
  * the decimal string: no `Number` touches an amount.
  */
-function isUsdStableBalance(balance: TreasuryAllocationBalance): boolean {
+function isUsdStableBalance(balance: HoldingsAllocationBalance): boolean {
   return WELL_KNOWN_TOKEN_BY_MINT.get(balance.mint)?.isUsdStable === true || balance.usdPrice === 1;
 }
 
@@ -157,7 +157,7 @@ function isUsdStableBalance(balance: TreasuryAllocationBalance): boolean {
  * unparseable amount reads as held: it is not evidence of an empty account.
  */
 export function heldVaultShareMints(
-  wallet: TreasuryAllocationWallet,
+  wallet: HoldingsAllocationWallet,
   vaultShareMints: ReadonlySet<string>
 ): string[] | undefined {
   if (wallet.balances === undefined) return undefined;
@@ -172,9 +172,9 @@ export function heldVaultShareMints(
 
 /** Distinct on-chain wallets, keeping the first custody row that describes each. */
 function walletsByPublicKey(
-  wallets: readonly TreasuryAllocationWallet[]
-): Map<string, TreasuryAllocationWallet> {
-  const distinct = new Map<string, TreasuryAllocationWallet>();
+  wallets: readonly HoldingsAllocationWallet[]
+): Map<string, HoldingsAllocationWallet> {
+  const distinct = new Map<string, HoldingsAllocationWallet>();
   for (const wallet of wallets) {
     if (!distinct.has(wallet.publicKey)) distinct.set(wallet.publicKey, wallet);
   }
@@ -194,7 +194,7 @@ function subtractFloored(left: string, right: string): string | undefined {
  * mint. Undefined marks a malformed amount.
  */
 function parIntermediateAmounts(
-  open: readonly TreasuryAllocationPosition[]
+  open: readonly HoldingsAllocationPosition[]
 ): Map<string, string | undefined> {
   const byMint = new Map<string, string | undefined>();
   for (const { parIntermediate } of open) {
@@ -216,7 +216,7 @@ function parIntermediateAmounts(
  * moments) floors at zero rather than overstating cash.
  */
 function walletStableCash(
-  wallet: TreasuryAllocationWallet,
+  wallet: HoldingsAllocationWallet,
   parIntermediates: ReadonlyMap<string, string | undefined>
 ): string | undefined {
   if (wallet.balances === undefined) return undefined;
@@ -243,7 +243,7 @@ function walletStableCash(
 
 /** Portfolio cash: one line per distinct address, so a wallet with several rows counts once. */
 function availableStableCash(
-  wallets: readonly TreasuryAllocationWallet[] | undefined,
+  wallets: readonly HoldingsAllocationWallet[] | undefined,
   openByPublicKey: OpenPositionsByPublicKey | undefined
 ): string | undefined {
   if (wallets === undefined) return undefined;
@@ -258,13 +258,13 @@ function availableStableCash(
   return amounts.length === 0 ? "0" : sumDecimalStrings(amounts);
 }
 
-interface TreasuryRateStrategy {
+interface HoldingsRateStrategy {
   currentApy?: string;
   provider: string;
   providerReference: string;
 }
 
-interface TreasuryRatePosition extends TreasuryAllocationPosition {
+interface HoldingsRatePosition extends HoldingsAllocationPosition {
   provider: string;
   providerReference: string;
 }
@@ -273,12 +273,12 @@ interface TreasuryRatePosition extends TreasuryAllocationPosition {
  * Value-weighted APY across every open position. Missing values, rates, or
  * catalogue matches poison the estimate so a partial portfolio never looks complete.
  */
-export function estimatedTreasuryApy({
+export function estimatedHoldingsApy({
   positions,
   strategies,
 }: {
-  positions: readonly TreasuryRatePosition[] | undefined;
-  strategies: readonly TreasuryRateStrategy[] | undefined;
+  positions: readonly HoldingsRatePosition[] | undefined;
+  strategies: readonly HoldingsRateStrategy[] | undefined;
 }): string | undefined {
   if (positions === undefined || strategies === undefined) return undefined;
   const open = positions.filter(isOpenVaultPosition);
@@ -329,7 +329,7 @@ export function estimatedTreasuryApy({
  * position cannot be honestly valued.
  */
 function deployedVaultValue(
-  positions: readonly TreasuryAllocationPosition[] | undefined
+  positions: readonly HoldingsAllocationPosition[] | undefined
 ): string | undefined {
   if (positions === undefined) return undefined;
   const amounts: string[] = [];
@@ -342,7 +342,7 @@ function deployedVaultValue(
   return amounts.length === 0 ? "0" : sumDecimalStrings(amounts);
 }
 
-type OpenPositionsByPublicKey = Map<string, TreasuryAllocationPosition[]>;
+type OpenPositionsByPublicKey = Map<string, HoldingsAllocationPosition[]>;
 
 /**
  * Open positions per on-chain wallet.
@@ -353,11 +353,11 @@ type OpenPositionsByPublicKey = Map<string, TreasuryAllocationPosition[]>;
  * "unavailable" forever.
  */
 function openPositionsByPublicKey(
-  wallets: readonly TreasuryAllocationWallet[],
-  positions: readonly TreasuryAllocationPosition[]
+  wallets: readonly HoldingsAllocationWallet[],
+  positions: readonly HoldingsAllocationPosition[]
 ): OpenPositionsByPublicKey {
   const publicKeyByWalletId = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
-  const grouped = new Map<string, TreasuryAllocationPosition[]>();
+  const grouped = new Map<string, HoldingsAllocationPosition[]>();
   for (const position of positions.filter(isOpenVaultPosition)) {
     const publicKey = publicKeyByWalletId.get(position.custodyWalletId);
     // A position whose custody wallet is absent from the read is handled by the
@@ -388,7 +388,7 @@ function resolveWalletCoverage({
   /** Undefined when the positions read failed. */
   openByPublicKey: OpenPositionsByPublicKey | undefined;
   shareMints: VaultShareMintVocabulary;
-  wallets: readonly TreasuryAllocationWallet[] | undefined;
+  wallets: readonly HoldingsAllocationWallet[] | undefined;
 }): WalletCoverage {
   // No wallet inventory is the same failure as one unreadable wallet, a level
   // up: with no witness nothing can be certified. `[].every` would have
@@ -419,15 +419,15 @@ function resolveWalletCoverage({
   return { unrecordedShareMints, someWalletUnreadable };
 }
 
-export function summarizeTreasuryAllocation({
+export function summarizeHoldingsAllocation({
   positions,
   shareMints,
   wallets,
 }: {
-  positions: readonly TreasuryAllocationPosition[] | undefined;
+  positions: readonly HoldingsAllocationPosition[] | undefined;
   shareMints: VaultShareMintVocabulary;
-  wallets: readonly TreasuryAllocationWallet[] | undefined;
-}): TreasuryAllocation {
+  wallets: readonly HoldingsAllocationWallet[] | undefined;
+}): HoldingsAllocation {
   const openByPublicKey =
     wallets === undefined || positions === undefined
       ? undefined

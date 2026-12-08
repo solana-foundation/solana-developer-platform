@@ -7,11 +7,11 @@ vi.mock("@/i18n/server", () => ({
   getTranslations: vi.fn(async () => (key: string) => key),
 }));
 
-const flagMocks = vi.hoisted(() => ({
+const moduleMocks = vi.hoisted(() => ({
   earn: vi.fn(async () => true),
   dvp: vi.fn(async () => true),
 }));
-vi.mock("@/flags", () => flagMocks);
+vi.mock("@/flags/modules", () => moduleMocks);
 vi.mock("next/headers", () => import("@/test/next-headers"));
 vi.mock("next/link", () => ({
   default: ({ children, ...props }: ComponentProps<"a">) => <a {...props}>{children}</a>,
@@ -61,7 +61,7 @@ describe("MarketsLanding", () => {
 
   it("leaves out DvP where the release channel runs Earn without it", async () => {
     // Stage: Earn is `beta`, DvP `experimental`, so the DvP card linked to a 404.
-    flagMocks.dvp.mockResolvedValueOnce(false);
+    moduleMocks.dvp.mockResolvedValueOnce(false);
     const html = renderToStaticMarkup(await MarketsLanding());
     expect(html).toContain("markets-earn-heading");
     expect(html).not.toContain("markets-settlement-heading");
@@ -69,7 +69,7 @@ describe("MarketsLanding", () => {
   });
 
   it("leaves out the Earn paths where only DvP runs", async () => {
-    flagMocks.earn.mockResolvedValueOnce(false);
+    moduleMocks.earn.mockResolvedValueOnce(false);
     const html = renderToStaticMarkup(await MarketsLanding());
     expect(html).not.toContain("markets-earn-heading");
     expect(html).toContain("markets-settlement-heading");

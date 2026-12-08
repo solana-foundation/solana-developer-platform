@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { RecordStack } from "@/components/refresh-record";
 import { ActionTile } from "@/components/ui/action-tile";
-import { dvp, earn } from "@/flags";
+import { dvp, earn } from "@/flags/modules";
 import { getTranslations } from "@/i18n/server";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { earnTabHref } from "@/lib/earn-routes";
@@ -35,7 +35,7 @@ function MarketsPathGroup({
 /**
  * The Markets entry chooser: each tile opens the Earn tab or the DvP page built for that path,
  * titled with that tab's own label. Markets runs when Earn or DvP does, so each section shows
- * only when its sub-module's flag (capped at the release channel) is on: the same check its
+ * only when the organization may use its sub-module here: the same check its
  * segment layout 404s on.
  */
 export async function MarketsLanding() {

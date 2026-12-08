@@ -16,13 +16,13 @@ import { Loader2Icon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
-import {
-  EarnCoreOperations,
-  useEarnOperationStatusChanges,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
+import {
+  EarnMovements,
+  useEarnOperationStatusChanges,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
 import { EarnNeedsYouBlock } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
@@ -41,23 +41,23 @@ import {
   type EarnOperationsFeed,
   isEarnOperationTerminal,
   useEarnOperations,
-} from "@/lib/earn-core-data";
+} from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import {
-  estimatedTreasuryApy,
+  estimatedHoldingsApy,
+  type HoldingsAllocation,
   isOpenVaultPosition,
-  summarizeTreasuryAllocation,
-  type TreasuryAllocation,
+  summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
-} from "./treasury-allocation";
-import type { VaultMovementBalanceState } from "./treasury-vault-balance";
-import { TreasuryWorkspaceContent } from "./treasury-workspace-content";
-import { useTreasuryBalances } from "./use-treasury-balances";
+} from "./holdings-allocation";
+import type { VaultMovementBalanceState } from "./holdings-vault-balance";
+import { EarnHoldingsWorkspaceContent } from "./holdings-workspace-content";
+import { useHoldingsBalances } from "./use-holdings-balances";
 
-const EMPTY_TREASURY_ACTIVITIES = [] as const;
+const EMPTY_HOLDINGS_ACTIVITIES = [] as const;
 
 /** The Earn tabs this workspace draws: everything funded from the project's custody wallets. */
-export type TreasuryView = Extract<EarnTabId, "strategies" | "movements">;
+export type EarnHoldingsView = Extract<EarnTabId, "strategies" | "movements">;
 
 export function EarnTransactionModalLoading() {
   const t = useTranslations();
@@ -76,10 +76,10 @@ export function EarnTransactionModalLoading() {
   );
 }
 
-const EarnCoreActionModal = dynamic(
+const EarnTransactionModal = dynamic(
   () =>
-    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-action-modal").then(
-      (module) => module.EarnCoreActionModal
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-transaction-modal").then(
+      (module) => module.EarnTransactionModal
     ),
   { loading: EarnTransactionModalLoading, ssr: false }
 );
@@ -98,7 +98,7 @@ export type TrackedVaultWithdrawal = Pick<
 > &
   VaultMovementBalanceState;
 
-function treasuryShareMints(
+function holdingsShareMints(
   positions: readonly EarnVaultPosition[] | undefined,
   strategies: readonly EarnStrategy[] | undefined,
   strategiesError: unknown
@@ -128,18 +128,18 @@ function availableValue<Value>(error: unknown, value: Value | undefined): Value 
   return error ? undefined : value;
 }
 
-function treasuryPortfolioApy(
-  allocation: TreasuryAllocation,
+function holdingsPortfolioApy(
+  allocation: HoldingsAllocation,
   positions: readonly EarnVaultPosition[] | undefined,
   positionsError: unknown,
   strategies: readonly EarnStrategy[] | undefined,
   strategiesError: unknown
 ): string | undefined {
   if (allocation.deployedValue === undefined || positionsError || strategiesError) return undefined;
-  return estimatedTreasuryApy({ positions, strategies });
+  return estimatedHoldingsApy({ positions, strategies });
 }
 
-function treasurySummaryLoading(input: {
+function holdingsSummaryLoading(input: {
   positionsError: unknown;
   positionsLoading: boolean;
   strategiesError: unknown;
@@ -223,7 +223,7 @@ function combinedCatalogueStrategies({
 // own, at the cadence the snapshot can actually change.
 const SHELF_REFRESH_MS = EARN_COMPOSITION_REFRESH_MINUTES * 60_000;
 
-function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
+function useHoldingsCatalogueShelves(sdpEnvironment: SdpEnvironment) {
   const sandboxCatalogue = sdpEnvironment === "sandbox";
   const catalogueCluster = sandboxCatalogue ? "mainnet-beta" : undefined;
   const {
@@ -286,12 +286,12 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
  * @param props.view - The tab to draw.
  * @returns The tab's blocks and any open deposit or withdrawal dialog.
  */
-export function TreasuryWorkspace({
+export function EarnHoldingsWorkspace({
   providerAccess,
   view,
 }: {
   providerAccess: EarnProviderAccess | null;
-  view: TreasuryView;
+  view: EarnHoldingsView;
 }) {
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
@@ -309,7 +309,7 @@ export function TreasuryWorkspace({
     strategies,
     strategiesError,
     strategiesLoading,
-  } = useTreasuryCatalogueShelves(sdpEnvironment);
+  } = useHoldingsCatalogueShelves(sdpEnvironment);
   const [depositStrategy, setDepositStrategy] = useState<EarnStrategy | null>(null);
   // One value, so an exit opened from a holding row never inherits a recovery's All.
   const [vaultExit, setVaultExit] = useState<{
@@ -338,9 +338,9 @@ export function TreasuryWorkspace({
     walletsLoading,
     balancesRefreshing,
     balanceOf,
-    refresh: refreshTreasuryBalances,
+    refresh: refreshHoldingsBalances,
     refreshOperation,
-  } = useTreasuryBalances(EMPTY_TREASURY_ACTIVITIES);
+  } = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
 
   const { mutate: mutateCore } = useSWRConfig();
   const observedCoreResults = useRef(new Map<string, { observation: string; balance: string }>());
@@ -377,10 +377,10 @@ export function TreasuryWorkspace({
         (operation.resourceRef?.kind === "earn.withdrawal_recovery" &&
           operation.status === "completed")
       ) {
-        void refreshTreasuryBalances();
+        void refreshHoldingsBalances();
       }
     },
-    [mutateCore, refreshOperation, refreshTreasuryBalances]
+    [mutateCore, refreshOperation, refreshHoldingsBalances]
   );
   // Strategies refreshes holdings when work finishes too, not only Movements, which lists it.
   useEarnOperationStatusChanges(onCoreUpdated);
@@ -450,14 +450,14 @@ export function TreasuryWorkspace({
   //   - every row actually NAMED its share mint, since a row without one
   //     contributes nothing and leaves a real vault unnameable.
   const shareMints = useMemo(
-    () => treasuryShareMints(positions, strategies, strategiesError),
+    () => holdingsShareMints(positions, strategies, strategiesError),
     [positions, strategies, strategiesError]
   );
   // Every figure on this page comes from here, so no two surfaces can compute
   // the same thing differently.
   const allocation = useMemo(
     () =>
-      summarizeTreasuryAllocation({
+      summarizeHoldingsAllocation({
         positions: availableValue(positionsError, positions),
         shareMints,
         wallets: availableValue(walletsError, wallets),
@@ -465,10 +465,10 @@ export function TreasuryWorkspace({
     [positions, positionsError, shareMints, wallets, walletsError]
   );
   const portfolioApy = useMemo(
-    () => treasuryPortfolioApy(allocation, positions, positionsError, strategies, strategiesError),
+    () => holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError),
     [allocation, positions, positionsError, strategies, strategiesError]
   );
-  const summaryLoading = treasurySummaryLoading({
+  const summaryLoading = holdingsSummaryLoading({
     positionsError,
     positionsLoading,
     strategiesError,
@@ -479,9 +479,9 @@ export function TreasuryWorkspace({
   // The read stamp is the one refresh on Strategies and Movements: positions and wallets once
   // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
   // newest page. The stamp spins until every read has settled.
-  const refreshTreasury = async () => {
+  const refreshHoldings = async () => {
     await Promise.allSettled([
-      refreshTreasuryBalances(),
+      refreshHoldingsBalances(),
       refreshStrategies(),
       catalogueCluster === undefined ? undefined : refreshCatalogue(),
       refreshOperations(),
@@ -491,7 +491,7 @@ export function TreasuryWorkspace({
   switch (view) {
     case "strategies":
       panel = (
-        <TreasuryWorkspaceContent
+        <EarnHoldingsWorkspaceContent
           allocation={allocation}
           catalogueFailed={Boolean(catalogueError)}
           catalogueLoading={catalogueLoading && catalogueStrategies === undefined}
@@ -527,7 +527,7 @@ export function TreasuryWorkspace({
       break;
     case "movements":
       panel = (
-        <EarnCoreOperations
+        <EarnMovements
           onUpdated={onCoreUpdated}
           strategies={catalogueStrategies}
           positions={positions}
@@ -544,13 +544,13 @@ export function TreasuryWorkspace({
     <DashboardWorkspaceOverviewPanel>
       <TabRowReadStamp
         label={t("DashboardEarn.refreshHoldings")}
-        onRefresh={refreshTreasury}
+        onRefresh={refreshHoldings}
         readAt={positionsReadAt}
       />
       {panel}
 
       {depositStrategy ? (
-        <EarnCoreActionModal
+        <EarnTransactionModal
           kind="deposit"
           strategy={depositStrategy}
           onClose={() => setDepositStrategy(null)}
@@ -559,7 +559,7 @@ export function TreasuryWorkspace({
       ) : null}
 
       {vaultExit ? (
-        <EarnCoreActionModal
+        <EarnTransactionModal
           kind="withdraw"
           position={vaultExit.position}
           intermediate={vaultExit.parSource === "intermediate"}

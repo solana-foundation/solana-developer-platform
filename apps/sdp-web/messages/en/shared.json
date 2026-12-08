@@ -727,6 +727,12 @@
     },
     "detailsTitle": "Details",
     "name": "Name",
+    "rename": "Rename organization",
+    "cancelRename": "Cancel",
+    "saveRename": "Save",
+    "renamed": "Organization renamed",
+    "renameFailed": "Could not rename the organization: {error}",
+    "nameLoadFailed": "Could not load the organization name: {error}",
     "dangerZoneTitle": "Danger zone"
   },
   "account": {

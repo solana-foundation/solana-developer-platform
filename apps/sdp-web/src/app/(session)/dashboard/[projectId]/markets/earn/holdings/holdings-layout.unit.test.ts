@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { tableColumnShares, tableColumnTotals } from "@/test/table-columns";
-import { TREASURY_POSITION_COLUMNS, TREASURY_STRATEGY_COLUMNS } from "./treasury-layout";
+import { HOLDINGS_POSITION_COLUMNS, HOLDINGS_STRATEGY_COLUMNS } from "./holdings-layout";
 
 const TABLES = [
-  ["positions", TREASURY_POSITION_COLUMNS],
-  ["strategies", TREASURY_STRATEGY_COLUMNS],
+  ["positions", HOLDINGS_POSITION_COLUMNS],
+  ["strategies", HOLDINGS_STRATEGY_COLUMNS],
 ] as const;
 
-describe("Treasury table columns", () => {
+describe("Holdings table columns", () => {
   it.each(TABLES)("fill the %s table exactly on a phone and from @2xl", (_name, columns) => {
     expect(tableColumnTotals(columns)).toEqual({ phone: 100, wide: 100 });
   });

@@ -4,26 +4,8 @@ import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations
 import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
-import { dashboardRequest } from "./dashboard-fetch";
-import { createEarnClient } from "./earn-client";
+import { earnDashboardClient } from "./earn-dashboard-client";
 import { type EarnObservationProgress, EarnOperationObserver } from "./earn-operation-observer";
-
-/** Both Earn products use the same project-scoped transport and typed contract. */
-export const earnCoreClient = createEarnClient((path, init) => {
-  let dashboardPath: string;
-  if (path.startsWith("/v1/earn/")) {
-    dashboardPath = path.replace("/v1/earn/", "/api/dashboard/markets/earn/");
-  } else if (
-    path === "/v1/operations" ||
-    path.startsWith("/v1/operations?") ||
-    path.startsWith("/v1/operations/")
-  ) {
-    dashboardPath = path.replace("/v1/operations", "/api/dashboard/operations");
-  } else {
-    throw new Error("Unsupported Earn client path");
-  }
-  return dashboardRequest(dashboardPath, init ?? {});
-});
 
 /** Settlement, rejection and confirmed cancellation stop active operation polling. */
 export function isEarnOperationTerminal(operation: Operation): boolean {
@@ -108,7 +90,7 @@ async function fetchActiveOperations(): Promise<Operation[]> {
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page += 1) {
-    const result = await earnCoreClient.operations({ status: "active", limit: 100, cursor });
+    const result = await earnDashboardClient.operations({ status: "active", limit: 100, cursor });
     operations.push(...result.operations);
     if (result.nextCursor === null) return operations;
     if (seen.has(result.nextCursor)) throw new Error("Earn operation pagination did not advance");
@@ -129,7 +111,7 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   const observer = new EarnOperationObserver({
     visible: () => !document.hidden,
     read: async (ids) => {
-      const page = await earnCoreClient.operations(
+      const page = await earnDashboardClient.operations(
         { operationIds: ids.join(","), limit: 100 },
         AbortSignal.timeout(10_000)
       );
@@ -196,7 +178,9 @@ export function useEarnOperations() {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
       fetchActiveOperations(),
-      expanded ? undefined : earnCoreClient.operations({ limit: OPERATIONS_HISTORY_PAGE_SIZE }),
+      expanded
+        ? undefined
+        : earnDashboardClient.operations({ limit: OPERATIONS_HISTORY_PAGE_SIZE }),
     ]);
     const previous = currentFeed();
     for (const operation of mergeOperations(
@@ -261,7 +245,7 @@ export function useEarnOperations() {
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
         revalidate: false,
       });
-      const page = await earnCoreClient.operations({
+      const page = await earnDashboardClient.operations({
         cursor,
         limit: OPERATIONS_HISTORY_PAGE_SIZE,
       });
@@ -333,7 +317,7 @@ export function useEarnLinkedOperation(movementId: string | null): Operation | n
   const { data, error } = useSWR(
     movementId === null ? null : earnQueryKeys.linkedOperation(movementId),
     async ([, id]: readonly [string, string]) =>
-      (await earnCoreClient.operations({ movementId: id, limit: 1 })).operations[0] ?? null,
+      (await earnDashboardClient.operations({ movementId: id, limit: 1 })).operations[0] ?? null,
     {
       // The dashboard keeps a key's data while the next key reads, which would mark the last
       // link's row while a new one loads.
@@ -380,7 +364,7 @@ export function useEarnOperation(
   );
   const { data, error, mutate } = useSWR(
     operationId ? earnQueryKeys.operation(operationId) : null,
-    () => earnCoreClient.operation(operationId ?? ""),
+    () => earnDashboardClient.operation(operationId ?? ""),
     {
       fallbackData: initial,
       revalidateOnMount: initial === undefined,

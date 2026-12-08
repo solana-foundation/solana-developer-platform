@@ -147,7 +147,7 @@ export interface ListEarnStrategiesInput {
   /**
    * Restrict to one cluster's sub-shelf. Server-resolved: discovery passes the
    * project's own cluster, or the mirrored mainnet shelf when a dashboard
-   * session asks for it (the Treasury preview, PRO-1742). A NULL `host_cluster`
+   * session asks for it (the Strategies tab's preview, PRO-1742). A NULL `host_cluster`
    * row counts as the environment's own cluster, mapStrategyRow's rule. Callers
    * that want every cluster (the internal catalogue reads) simply omit it.
    */

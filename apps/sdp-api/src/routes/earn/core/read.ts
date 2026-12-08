@@ -174,7 +174,7 @@ export async function readEarnDiscovery(
 
 /**
  * GET /v1/earn/discovery. An API key reads its project's shelf only; a
- * dashboard session may also name a cluster, for the Treasury preview.
+ * dashboard session may also name a cluster, for the Strategies tab's mainnet preview.
  */
 export async function listEarnDiscovery(c: AppContext) {
   const schema =

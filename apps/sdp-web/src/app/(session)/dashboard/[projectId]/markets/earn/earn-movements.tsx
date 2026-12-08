@@ -16,10 +16,10 @@ import {
   mergeOperations,
   useEarnLinkedOperation,
   useEarnOperations,
-} from "@/lib/earn-core-data";
+} from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
-import { EarnOperationReview } from "./earn-core-action-modal";
 import { EARN_OPERATION_STATUS_TONE, formatIntentAmount, formatTokenValue } from "./earn-format";
+import { EarnOperationReview } from "./earn-transaction-modal";
 import {
   awaitsProviderRequest,
   type EarnWithdrawalRecovery,
@@ -83,7 +83,7 @@ function isLinkedMovement(operation: Operation, movementId: string | null): bool
  * once by movement when the feed has not loaded it, and the URL then lets the link go: this list
  * keeps the row marked, a later visit opens unmarked.
  */
-export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
+export function EarnMovements<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
   onUpdated,
   strategies,
   positions,
@@ -147,7 +147,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
         // may offer it keeps the action's height from its first render.
         const recoverySlot = withdrawalRecovery !== undefined && awaitsProviderRequest(operation);
         return (
-          <EarnCoreOperationRow
+          <EarnMovementRow
             key={operation.id}
             operation={operation}
             strategyName={strategyName}
@@ -173,7 +173,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   );
 }
 
-function EarnCoreOperationRow({
+function EarnMovementRow({
   operation,
   strategyName,
   shareMint,

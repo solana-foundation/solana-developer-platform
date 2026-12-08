@@ -161,7 +161,7 @@ export interface EarnStrategy extends EarnStrategyParticipation {
    * environment stores a browse-only MIRROR of the production mainnet shelf
    * beside its own cluster's rows, so the curated catalogue can be reviewed
    * outside production. List reads answer the environment's own cluster; only
-   * the dashboard's Treasury preview reads the mirrored shelf (a
+   * the Strategies tab's mainnet preview reads the mirrored shelf (a
    * session-only `cluster` parameter). Either way, this field plus `fundable`
    * below are what keep a mirrored row honest.
    *
