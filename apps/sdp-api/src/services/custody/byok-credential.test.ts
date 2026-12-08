@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { runInClusterScope } from "@sdp/rpc/scope";
 import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
@@ -13,9 +14,31 @@ const fields = {
 const address = syntheticAddress(1);
 
 afterEach(() => vi.restoreAllMocks());
-aroundEach((runTest) => inSandboxScope(runTest));
+
+describe("reading a stored Fireblocks credential", () => {
+  const stored = { apiKey: fields.apiKey, apiSecretPem: "stored-pem", vaultAccountId: "0" };
+  const credential = { provider: "fireblocks", ...stored };
+  it.each([
+    { environment: "sandbox", native: "SOL_TEST", other: "SOL" },
+    { environment: "production", native: "SOL", other: "SOL_TEST" },
+  ] as const)(
+    "takes the native asset from the $environment cluster",
+    ({ environment, native, other }) =>
+      runInClusterScope({ projectId: null, environment }, () => {
+        expect(parseByokCredential("fireblocks", stored)).toEqual(credential);
+        expect(parseByokCredential("fireblocks", { ...stored, assetId: native })).toEqual(
+          credential
+        );
+        expect(() => parseByokCredential("fireblocks", { ...stored, assetId: other })).toThrow(
+          "Custody credential does not match this Solana network"
+        );
+      })
+  );
+});
 
 describe("Fireblocks BYOK credentials", () => {
+  aroundEach((runTest) => inSandboxScope(runTest));
+
   it("parses only the stored provider's credential variant", () => {
     expect(parseByokCredential("privy", { appId: "app", appSecret: "secret" })).toEqual({
       provider: "privy",
@@ -37,35 +60,39 @@ describe("Fireblocks BYOK credentials", () => {
         apiKey: fields.apiKey,
       })
     ).toThrow();
-    expect(() => parseByokCredential("fireblocks", { ...fields, assetId: "ETH" })).toThrow();
-  });
-
-  it("normalizes RSA PEM and pins the asset to the project environment", () => {
-    const sandbox = credentialPayload("fireblocks", fields, "sandbox");
-    expect(sandbox.assetId).toBe("SOL_TEST");
-    expect(sandbox.apiSecretPem).toContain("BEGIN PRIVATE KEY");
-    expect(credentialPayload("fireblocks", fields, "production").assetId).toBe("SOL");
-    expect(() => credentialPayload("fireblocks", fields, undefined)).toThrow();
-    expect(() =>
-      credentialPayload("fireblocks", { ...fields, apiSecretPem: "invalid" }, "sandbox")
-    ).toThrow();
-    expect(() =>
-      credentialPayload("fireblocks", { appId: "app", appSecret: "secret" }, "sandbox")
-    ).toThrow();
     expect(() =>
       parseByokCredential("fireblocks", { appId: "app", appSecret: "secret" })
     ).toThrow();
-    expect(() => parseByokCredential("fireblocks", fields)).toThrow();
+  });
+
+  it("stores an RSA key in PKCS#8 form and refuses anything else", () => {
+    expect(credentialPayload("fireblocks", fields)).toMatchObject({
+      apiKey: fields.apiKey,
+      vaultAccountId: fields.vaultAccountId,
+      apiSecretPem: expect.stringContaining("BEGIN PRIVATE KEY"),
+    });
+    expect(() => credentialPayload("fireblocks", { ...fields, apiSecretPem: "invalid" })).toThrow();
+    expect(() => credentialPayload("fireblocks", { appId: "app", appSecret: "secret" })).toThrow();
+  });
+
+  it("keeps the fingerprint of a credential stored with its asset", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ addresses: [{ address }] })
+    );
+    const payload = credentialPayload("fireblocks", fields);
+    for (const stored of [payload, { ...payload, assetId: "SOL_TEST" }]) {
+      expect(await checkByokCredential(parseByokCredential("fireblocks", stored))).toMatchObject({
+        status: "success",
+        fingerprint: "sha256:2ad1fb2fecd513e00e046118b2069d8e807867ec2319342b3bf72cc20e2c18b0",
+      });
+    }
   });
 
   it("uses one authenticated keychain read without proposing or broadcasting a transaction", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(Response.json({ addresses: [{ address }] }));
-    const credential = parseByokCredential(
-      "fireblocks",
-      credentialPayload("fireblocks", fields, "sandbox")
-    );
+    const credential = parseByokCredential("fireblocks", credentialPayload("fireblocks", fields));
     const result = await checkByokCredential(credential);
     expect(result).toEqual({
       status: "success",
@@ -85,20 +112,19 @@ describe("Fireblocks BYOK credentials", () => {
     );
   });
 
-  it("allows API-user rotation but binds continuity to the vault address, ID and asset", async () => {
+  it("allows API-user rotation but binds continuity to the vault address and ID", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({ addresses: [{ address }] })
     );
     const auth = (overrides = {}) =>
       parseByokCredential("fireblocks", {
-        ...credentialPayload("fireblocks", fields, "sandbox"),
+        ...credentialPayload("fireblocks", fields),
         ...overrides,
       });
     const first = await checkByokCredential(auth());
     expect(first.status).toBe("success");
     expect(await checkByokCredential(auth({ apiKey: "new-api-user" }))).toEqual(first);
     expect(await checkByokCredential(auth({ vaultAccountId: "1" }))).not.toEqual(first);
-    expect(await checkByokCredential(auth({ assetId: "SOL" }))).not.toEqual(first);
     vi.mocked(globalThis.fetch).mockResolvedValue(
       Response.json({ addresses: [{ address: syntheticAddress(2) }] })
     );
@@ -118,7 +144,7 @@ describe("Fireblocks BYOK credentials", () => {
         new Response("sensitive upstream body", { status })
       );
       const result = await checkByokCredential(
-        parseByokCredential("fireblocks", credentialPayload("fireblocks", fields, "sandbox"))
+        parseByokCredential("fireblocks", credentialPayload("fireblocks", fields))
       );
       expect(result).toEqual({ status: expected });
     }
@@ -128,7 +154,7 @@ describe("Fireblocks BYOK credentials", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network unavailable"));
     expect(
       await checkByokCredential(
-        parseByokCredential("fireblocks", credentialPayload("fireblocks", fields, "sandbox"))
+        parseByokCredential("fireblocks", credentialPayload("fireblocks", fields))
       )
     ).toEqual({ status: "retry_unknown" });
   });

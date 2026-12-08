@@ -261,7 +261,6 @@ export async function writeTestFireblocksCredentialSecret(
     apiKey: string;
     apiSecretPem: string;
     vaultAccountId: string;
-    assetId: "SOL" | "SOL_TEST";
   }
 ): Promise<StoredCredentialSecret> {
   const { organizationId, credentialId, ...payload } = params;
@@ -304,7 +303,6 @@ export async function seedTestFireblocksConnection(
     apiKey: seed.apiKey,
     apiSecretPem: seed.apiSecretPem,
     vaultAccountId: seed.wallet.vaultAccountId,
-    assetId: "SOL_TEST",
   });
   await getDb(env).transaction((tx) =>
     seedTestByokConnection(tx, "fireblocks", {
