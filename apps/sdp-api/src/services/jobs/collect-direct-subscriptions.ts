@@ -91,6 +91,74 @@ export async function collectDueDirectSubscriptions(
 }
 
 /**
+ * Resolves, from the chain, every saved collection send without starting a new one (PRO-2493):
+ * the orphaned sends, and each attempt that still holds its subscription's due period. It signs
+ * nothing, so it runs where collection is switched off too, and a pull that landed is recorded
+ * even after the release channel stops offering the module.
+ *
+ * @param env - Runtime environment.
+ * @param now - The tick time.
+ * @returns Counts per outcome.
+ */
+export async function recoverDirectCollections(
+  env: Env,
+  now: Date
+): Promise<CollectDueDirectSubscriptionsResult> {
+  const result: CollectDueDirectSubscriptionsResult = {
+    collected: 0,
+    already_collected: 0,
+    skipped: 0,
+    ended: 0,
+    failed: 0,
+    unresolved: 0,
+    errors: 0,
+  };
+  const { environment } = currentClusterScope();
+  const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+  const staleBefore = new Date(
+    now.getTime() - RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs
+  ).toISOString();
+  await settleOrphanedSends(repo, environment, staleBefore, result);
+  const recoverable = await repo.listRecoverableDirectCollections({
+    environment,
+    staleBefore,
+    limit: BATCH,
+  });
+  const rpc = createClusterRpc();
+  for (const row of recoverable) {
+    try {
+      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
+      const plan = await repo.getPlanById({
+        planId: row.plan_id,
+        organizationId: row.organization_id,
+        projectId: row.project_id,
+      });
+      const recovered = plan
+        ? await recoverHeldDirectCollection({
+            repo,
+            inTransaction: directCollectionTransaction(getDb(env)),
+            rpc,
+            subscription: row,
+            plan,
+            idempotencyKey: null,
+          })
+        : null;
+      result[recovered?.outcome ?? "unresolved"] += 1;
+    } catch (error) {
+      result.errors += 1;
+      logEvent("warn", {
+        event: "sdp_api_direct_subscription_collection_recovery_failed",
+        organization_id: row.organization_id,
+        project_id: row.project_id,
+        subscription_id: row.id,
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+  return result;
+}
+
+/**
  * Settles saved sends whose subscription ended or moved on while they were unresolved, so a pull
  * that landed is recorded even when no further collection is allowed. Only the attempts change.
  */
