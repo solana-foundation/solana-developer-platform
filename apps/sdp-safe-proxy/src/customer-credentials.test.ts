@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { it, type TestContext } from "node:test";
+import { importSPKI, jwtVerify } from "jose";
+import type { CredentialStore } from "@/credentials/store";
+import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "@/endpoints/protocol";
+import type { SafeProxyProvider } from "@/endpoints/providers";
+import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
+import {
+  CREDENTIAL_ID,
+  CUSTOMER_FIREBLOCKS,
+  CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM,
+  CUSTOMER_PRIVY,
+  localFileStore,
+  VERSION_1,
+} from "@/test/helpers/credential-store";
+import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
+import { channelOfferingOnlyManaged } from "@/test/helpers/release-channels";
+
+const PATHS = {
+  privy: `/privy/${SERVED_CLUSTER}/v1/wallets`,
+  fireblocks: `/fireblocks/${SERVED_CLUSTER}/v1/vault/accounts_paged?namePrefix=vault-e74`,
+} as const satisfies Record<SafeProxyProvider, string>;
+const PAYLOADS = {
+  privy: JSON.stringify(CUSTOMER_PRIVY),
+  fireblocks: JSON.stringify(CUSTOMER_FIREBLOCKS),
+} as const satisfies Record<SafeProxyProvider, string>;
+const WITH_REF = { headers: { [CREDENTIAL_REF_HEADER]: VERSION_1 } } as const;
+
+async function customerApp(t: TestContext) {
+  const { store, path } = await localFileStore(t);
+  return { store, path, ...createForwardApp(t, { credentialStore: store }) };
+}
+
+const answerOf = async (response: Response) => ({
+  status: response.status,
+  fromProvider: response.headers.get(FROM_PROVIDER_HEADER),
+  body: await response.text(),
+});
+
+it("authenticates Privy with the customer credential its ref names, ignoring keys beyond its auth", async (t) => {
+  const forwardApp = await customerApp(t);
+  const stored = { ...CUSTOMER_PRIVY, environment: "devnet" };
+  await forwardApp.store.create(CREDENTIAL_ID, "privy", JSON.stringify(stored));
+  const answer = await answerOf(await forwardApp.send(PATHS.privy, WITH_REF));
+
+  assert.deepEqual(answer, { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' });
+  assert.deepEqual(forwardApp.calls, [
+    {
+      url: `https://${servedHost("privy")}/v1/wallets`,
+      method: "GET",
+      headers: {
+        authorization: "Basic Y3VzdF9hcHBfcjhtOmN1c3Qtc2VjcmV0LXI4bQ==",
+        "privy-app-id": "cust_app_r8m",
+      },
+      body: null,
+      redirect: "manual",
+    },
+  ]);
+});
+
+it("signs Fireblocks with the customer credential its ref names", async (t) => {
+  const forwardApp = await customerApp(t);
+  await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", PAYLOADS.fireblocks);
+  await forwardApp.send(PATHS.fireblocks, WITH_REF);
+
+  const [{ headers }] = forwardApp.calls;
+  assert.equal(headers["x-api-key"], "cust-fireblocks-r8m");
+  const bearer = /^Bearer (\S+)$/.exec(headers.authorization);
+  assert.ok(bearer, "the call carries a bearer token");
+  const publicKey = await importSPKI(CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM, "RS256");
+  const { payload } = await jwtVerify(bearer[1], publicKey);
+  assert.equal(payload.sub, "cust-fireblocks-r8m");
+});
+
+it("reads the customer credential on every request, so a disabled version stops the next one", async (t) => {
+  const forwardApp = await customerApp(t);
+  await forwardApp.store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy);
+  const first = await forwardApp.send(PATHS.privy, WITH_REF);
+  await forwardApp.store.changeVersionState(CREDENTIAL_ID, 1, "disabled");
+  const second = await answerOf(await forwardApp.send(PATHS.privy, WITH_REF));
+
+  assert.equal(first.status, 200);
+  assert.deepEqual(second, {
+    status: 403,
+    fromProvider: null,
+    body: '{"error":"sdp_safe_proxy_credential_not_found"}',
+  });
+  assert.equal(forwardApp.calls.length, 1);
+});
+
+const refusals: {
+  name: string;
+  path: string;
+  request: ForwardRequest;
+  arrange: (store: CredentialStore, path: string) => Promise<void>;
+  status: number;
+  error: string;
+}[] = [
+  {
+    name: "a Fireblocks version holding only the CSR key",
+    path: PATHS.fireblocks,
+    request: WITH_REF,
+    arrange: async (store) => {
+      const keyOnly = { apiSecretPem: CUSTOMER_FIREBLOCKS.apiSecretPem };
+      await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(keyOnly));
+    },
+    status: 403,
+    error: "credential_payload_invalid",
+  },
+  {
+    name: "a Privy credential on a Fireblocks path",
+    path: PATHS.fireblocks,
+    request: WITH_REF,
+    arrange: async (store) => {
+      await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy);
+    },
+    status: 403,
+    error: "credential_payload_invalid",
+  },
+  {
+    name: "a ref the store does not hold",
+    path: PATHS.privy,
+    request: WITH_REF,
+    arrange: async () => {},
+    status: 403,
+    error: "credential_not_found",
+  },
+  {
+    name: "a ref outside the store's project",
+    path: PATHS.privy,
+    request: { headers: { [CREDENTIAL_REF_HEADER]: VERSION_1.replace("sdp-test-", "other-") } },
+    arrange: async (store) => {
+      await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy);
+    },
+    status: 403,
+    error: "credential_ref_invalid",
+  },
+  {
+    name: "a store that cannot be read",
+    path: PATHS.privy,
+    request: WITH_REF,
+    arrange: (_, path) => rm(path),
+    status: 503,
+    error: "credential_store_unavailable",
+  },
+  {
+    name: "a caller not on the endpoint, before reading the store",
+    path: PATHS.privy,
+    request: { ...WITH_REF, token: "cron" },
+    arrange: (_, path) => rm(path),
+    status: 403,
+    error: "caller_not_allowed",
+  },
+];
+for (const { name, path, request, arrange, status, error } of refusals) {
+  it(`answers ${status} to a customer credential ref with ${name}, and reaches no provider`, async (t) => {
+    const forwardApp = await customerApp(t);
+    await arrange(forwardApp.store, forwardApp.path);
+    assert.deepEqual(await answerOf(await forwardApp.send(path, request)), {
+      status,
+      fromProvider: null,
+      body: JSON.stringify({ error: `sdp_safe_proxy_${error}` }),
+    });
+    assert.equal(forwardApp.calls.length, 0);
+  });
+}
+
+it("checks the release channel for a customer credential, not the platform's", async (t) => {
+  const { releaseChannel, provider } = channelOfferingOnlyManaged();
+  const { store } = await localFileStore(t);
+  const forwardApp = createForwardApp(t, { releaseChannel, credentialStore: store });
+  await store.create(CREDENTIAL_ID, provider, PAYLOADS[provider]);
+
+  assert.deepEqual(
+    [
+      await answerOf(await forwardApp.send(PATHS[provider], WITH_REF)),
+      (await forwardApp.send(PATHS[provider])).status,
+    ],
+    [
+      {
+        status: 403,
+        fromProvider: null,
+        body: '{"error":"sdp_safe_proxy_provider_not_in_release_channel"}',
+      },
+      200,
+    ]
+  );
+  assert.equal(forwardApp.calls.length, 1);
+});
