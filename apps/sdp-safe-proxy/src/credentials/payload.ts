@@ -72,6 +72,22 @@ function parseStored<Schema extends z.ZodType>(
   return parsed.success ? parsed.data : null;
 }
 
+export const fireblocksApiKeySchema = z.strictObject({ apiKey: fireblocksPayload.shape.apiKey });
+
+const fireblocksKeyOnly = z.strictObject({ apiSecretPem: fireblocksPayload.shape.apiSecretPem });
+
+/** What a stored Fireblocks version holds: the CSR key alone, or a key with its API key. */
+export type StoredFireblocksVersion =
+  | { holds: "key_only"; apiSecretPem: string }
+  | { holds: "api_key" }
+  | { holds: "other" };
+
+export function storedFireblocksVersion(text: string): StoredFireblocksVersion {
+  const keyOnly = parseStored(fireblocksKeyOnly, text);
+  if (keyOnly !== null) return { holds: "key_only", apiSecretPem: keyOnly.apiSecretPem };
+  return parseStored(fireblocksPayload, text) === null ? { holds: "other" } : { holds: "api_key" };
+}
+
 /**
  * The credential a stored payload holds, or null when it does not parse as `provider`'s.
  * Keys beyond the provider's authentication (older payloads carry some) are ignored.

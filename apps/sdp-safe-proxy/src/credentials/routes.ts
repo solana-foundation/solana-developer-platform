@@ -1,16 +1,27 @@
-import type { CredentialSecretVersionState } from "@sdp/types/custody";
+import {
+  type CredentialSecretVersionState,
+  isCredentialSecretVersionReadable,
+} from "@sdp/types/custody";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type { SafeProxyCaller } from "@/endpoints/callers";
 import type { SafeProxyProvider } from "@/endpoints/providers";
-import { badRequest, forbidden, notFound } from "@/errors";
+import { badRequest, conflict, forbidden, notFound } from "@/errors";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { inReleaseChannel } from "@/utils";
 import { fromStore } from "./failures";
 import { generateFireblocksCsr } from "./fireblocks-csr";
-import { type CredentialWrite, credentialWriteSchema, storablePayload } from "./payload";
+import {
+  type CredentialWrite,
+  credentialWriteSchema,
+  fireblocksApiKeySchema,
+  storablePayload,
+  storedFireblocksVersion,
+} from "./payload";
 import { credentialIdSchema, versionNumberSchema } from "./ref";
-import type { CredentialStore } from "./store";
+import type { CredentialStore, CredentialVersion } from "./store";
+
+const jsonSchema = z.json();
 
 const credentialParams = z.strictObject({ credentialId: credentialIdSchema });
 const versionParams = z.strictObject({
@@ -44,9 +55,7 @@ function admitProvider(c: Context<AppEnv>, provider: SafeProxyProvider): void {
   if (!inReleaseChannel(provider, "byok")) throw forbidden("provider_not_in_release_channel");
 }
 
-async function credentialWrite(
-  c: Context<AppEnv>
-): Promise<{ write: CredentialWrite; payload: string }> {
+async function jsonBody(c: Context<AppEnv>): Promise<z.infer<typeof jsonSchema>> {
   let body: unknown;
   try {
     body = await c.req.json();
@@ -54,7 +63,20 @@ async function credentialWrite(
     if (error instanceof SyntaxError) throw badRequest("invalid_request");
     throw error;
   }
-  const parsed = credentialWriteSchema.safeParse(body);
+  const parsed = jsonSchema.safeParse(body);
+  if (!parsed.success) throw badRequest("invalid_request");
+  return parsed.data;
+}
+
+/** The contract answers a version as its ref and state; the version number stays internal. */
+function answered(version: CredentialVersion) {
+  return { ref: version.ref, state: version.state };
+}
+
+async function credentialWrite(
+  c: Context<AppEnv>
+): Promise<{ write: CredentialWrite; payload: string }> {
+  const parsed = credentialWriteSchema.safeParse(await jsonBody(c));
   if (!parsed.success) throw badRequest("invalid_request");
   const write = parsed.data;
   admitProvider(c, write.provider);
@@ -98,6 +120,45 @@ export function credentialRoutes(options: {
     return c.json({ ref, csrPem }, 201);
   });
 
+  // Finishes a Fireblocks registration without the key leaving Safe Proxy: the customer's API key
+  // joins the CSR key in a new version, and the key-only version is disabled.
+  app.post("/:credentialId/fireblocks-api-key", callers(["api"]), async (c) => {
+    c.get("line").endpoint = "POST /credentials/{credentialId}/fireblocks-api-key";
+    const { credentialId } = params(c, credentialParams);
+    admitProvider(c, "fireblocks");
+    const body = fireblocksApiKeySchema.safeParse(await jsonBody(c));
+    if (!body.success) throw badRequest("invalid_request");
+    const versions = await fromStore("credentials", store.listVersions(credentialId));
+    const latest = versions
+      .filter((version) => isCredentialSecretVersionReadable(version.state))
+      .at(-1);
+    if (latest === undefined) throw notFound();
+    const stored = storedFireblocksVersion(await fromStore("credentials", store.read(latest.ref)));
+    switch (stored.holds) {
+      case "api_key":
+        throw conflict("credential_api_key_exists");
+      case "other":
+        throw badRequest("credential_payload_invalid");
+      case "key_only": {
+        const payload = storablePayload({
+          provider: "fireblocks",
+          payload: { apiKey: body.data.apiKey, apiSecretPem: stored.apiSecretPem },
+        });
+        if (payload === null) throw badRequest("credential_payload_invalid");
+        const ref = await fromStore("credentials", store.addVersion(credentialId, payload));
+        await fromStore(
+          "credentials",
+          store.changeVersionState(credentialId, latest.version, "disabled")
+        );
+        return c.json({ ref }, 201);
+      }
+      default: {
+        const unreachable: never = stored;
+        return unreachable;
+      }
+    }
+  });
+
   app.post("/:credentialId/versions", callers(["api"]), async (c) => {
     c.get("line").endpoint = "POST /credentials/{credentialId}/versions";
     const { credentialId } = params(c, credentialParams);
@@ -110,7 +171,7 @@ export function credentialRoutes(options: {
     c.get("line").endpoint = "GET /credentials/{credentialId}/versions";
     const { credentialId } = params(c, credentialParams);
     const versions = await fromStore("credentials", store.listVersions(credentialId));
-    return c.json({ versions });
+    return c.json({ versions: versions.map(answered) });
   });
 
   for (const [action, change] of Object.entries(VERSION_CHANGES)) {
@@ -121,7 +182,7 @@ export function credentialRoutes(options: {
         "credentials",
         store.changeVersionState(credentialId, version, change.state)
       );
-      return c.json(changed);
+      return c.json(answered(changed));
     });
   }
 
