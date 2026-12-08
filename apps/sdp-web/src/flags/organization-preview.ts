@@ -78,5 +78,8 @@ export async function isModuleOpenToSignedInOrganization(
   module: SdpModule,
   readAllowlist: () => Promise<readonly SdpPreviewableModule[]> = organizationPreviewModules
 ): Promise<boolean> {
-  return (await organizationModulePredicate(readAllowlist))(module);
+  const channel = deploymentReleaseChannel();
+  // Only this module's preview needs the allowlist: Issuance on `stable` never waits on Earn's.
+  const previewModules = await previewAllowlistIfNeeded(channel, [module], readAllowlist);
+  return isModuleOpenToOrganization(channel, module, previewModules, SDP_RAMP_PROVIDER_MATURITY);
 }

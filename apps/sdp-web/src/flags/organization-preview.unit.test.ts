@@ -27,6 +27,15 @@ describe("isModuleOpenToSignedInOrganization", () => {
     expect(await isModuleOpenToSignedInOrganization("markets", none)).toBe(false);
   });
 
+  it("reads the allowlist on stable only for a module in private preview", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
+    const read = allowlist(["earn"]);
+
+    expect(await isModuleOpenToSignedInOrganization("issuance", read)).toBe(false);
+    expect(await isModuleOpenToSignedInOrganization("payments", read)).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("opens every module the channel runs without asking for the allowlist", async () => {
     vi.stubEnv("SDP_RELEASE_CHANNEL", "experimental");
     const read = allowlist([]);
