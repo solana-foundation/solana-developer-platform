@@ -1,6 +1,8 @@
 "use client";
 
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import { fetchEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
@@ -140,6 +142,51 @@ export function receiptHoldingValue(
   if (holding?.shares === undefined || holding.tokenValue === undefined) return undefined;
   if (compareUnsignedDecimals(holding.tokenValue, "0") === undefined) return undefined;
   return compareUnsignedDecimals(holding.shares, uiAmount) === 0 ? holding.tokenValue : undefined;
+}
+
+/**
+ * A wallet's balances with each receipt token valued at its holding's deposit-token value, for
+ * dollar totals. Only where `receiptHoldingValue` states one and the deposit token is a
+ * well-known USD stablecoin, matched by mint, so a dollar figure is the deposit-token amount. A
+ * balance the API already priced keeps that price, and any other receipt token stays unpriced,
+ * out of the total.
+ *
+ * @param balances - The wallet's balances.
+ * @param holdings - From {@link useWalletEarnHoldings}.
+ * @returns The balances, with `usdValue` set on the receipt tokens it can state.
+ */
+export function withReceiptHoldingValues(
+  balances: readonly CustodyWalletTokenBalance[],
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): CustodyWalletTokenBalance[] {
+  return balances.map((balance) => {
+    if (typeof balance.usdValue === "number") return balance;
+    const holding = holdings.get(balance.mint);
+    const value = receiptHoldingValue(holding, balance.uiAmount);
+    if (value === undefined || holding === undefined) return balance;
+    if (WELL_KNOWN_TOKEN_BY_MINT.get(holding.tokenMint)?.isUsdStable !== true) return balance;
+    const usdValue = Number(value);
+    return Number.isFinite(usdValue) ? { ...balance, usdValue } : balance;
+  });
+}
+
+/**
+ * Display names by mint with a wallet's receipt tokens added: its own holdings' strategy names
+ * over discovery's, over whatever the surface already held.
+ *
+ * @param symbols - Names a surface already holds, by mint.
+ * @param receiptTokens - From {@link useEarnReceiptTokens}.
+ * @param holdings - From {@link useWalletEarnHoldings}.
+ * @returns The merged names.
+ */
+export function withWalletReceiptTokenNames(
+  symbols: Readonly<Record<string, string>>,
+  receiptTokens: ReadonlyMap<string, string>,
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): Record<string, string> {
+  const names = withReceiptTokenNames(symbols, receiptTokens);
+  for (const [mint, holding] of holdings) names[mint] = holding.label;
+  return names;
 }
 
 async function readWalletHoldings(

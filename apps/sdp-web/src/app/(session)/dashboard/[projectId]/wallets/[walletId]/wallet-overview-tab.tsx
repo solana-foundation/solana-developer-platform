@@ -44,6 +44,7 @@ import {
   receiptHoldingValue,
   useEarnReceiptTokens,
   useWalletEarnHoldings,
+  withReceiptHoldingValues,
 } from "@/lib/earn-receipt-tokens";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
@@ -100,9 +101,17 @@ function WalletStateBand({ wallet }: { wallet: WalletPageView }) {
   );
 }
 
-function BalanceFigure({ balancesPromise }: { balancesPromise: Promise<WalletBalancesResult> }) {
+function BalanceFigure({
+  custodyWalletId,
+  balancesPromise,
+}: {
+  custodyWalletId: string;
+  balancesPromise: Promise<WalletBalancesResult>;
+}) {
   const locale = useLocale();
-  const { balances, error } = use(balancesPromise);
+  const { balances: read, error } = use(balancesPromise);
+  // Earn receipt tokens count at their deposit-token value, as their rows below show it.
+  const balances = withReceiptHoldingValues(read, useWalletEarnHoldings(custodyWalletId));
   if (error) {
     return (
       <div className="flex flex-col gap-1">
@@ -138,7 +147,7 @@ function BalanceBlock({
       <Suspense
         fallback={<div className="h-11 w-48 animate-pulse rounded-control bg-fill-subtle" />}
       >
-        <BalanceFigure balancesPromise={balancesPromise} />
+        <BalanceFigure custodyWalletId={wallet.custodyWalletId} balancesPromise={balancesPromise} />
       </Suspense>
       {/* The design's facts under the figure: three to a row, four when a connection joins
           them, two on a phone, where Created moves to the end. */}
@@ -436,10 +445,12 @@ function TokensBlock({
 
 function RecentActivityRows({
   walletId,
+  custodyWalletId,
   balancesPromise,
   issuedTokensPromise,
 }: {
   walletId: string;
+  custodyWalletId: string;
   balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
 }) {
@@ -475,6 +486,7 @@ function RecentActivityRows({
     <>
       {refreshFailed}
       <WalletActivityTable
+        custodyWalletId={custodyWalletId}
         rows={rows.slice(0, RECENT_ACTIVITY)}
         symbols={symbolsByMint(balances, issued)}
         issued={issued}
@@ -525,6 +537,7 @@ export function WalletOverviewTab({
         <Suspense fallback={<PartSkeleton />}>
           <RecentActivityRows
             walletId={wallet.walletId}
+            custodyWalletId={wallet.custodyWalletId}
             balancesPromise={balancesPromise}
             issuedTokensPromise={issuedTokensPromise}
           />

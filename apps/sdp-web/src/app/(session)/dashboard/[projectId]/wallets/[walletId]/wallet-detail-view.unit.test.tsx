@@ -273,7 +273,21 @@ describe("Overview", () => {
       nextCursor: null,
       coverage: "sdp_tracked_positions",
     });
-    serveActivity(feed([], false));
+    serveActivity(
+      feed(
+        [
+          {
+            ...INCOMING_ROW,
+            id: "payment-xfr_earn0000receipt",
+            status: "confirmed",
+            token: shareMint,
+            mint: shareMint,
+            amount: "15",
+          },
+        ],
+        false
+      )
+    );
     await renderView(wallet, "overview", null, {
       releaseChannel: "beta",
       balances: [
@@ -282,14 +296,26 @@ describe("Overview", () => {
       ],
     });
 
-    const name = await screen.findByText("Steakhouse USDC");
-    const row = required(name.closest<HTMLElement>("tr"));
+    const tokens = required(
+      (await screen.findByText("15.00 shares")).closest<HTMLElement>("[data-wallet-tokens]")
+    );
+    const row = required(within(tokens).getByText("Steakhouse USDC").closest<HTMLElement>("tr"));
     expect(within(row).getByText("15.00 shares")).toBeTruthy();
     expect(within(row).getByText("15.02 USDC")).toBeTruthy();
     expect(within(row).queryByText(shareMint)).toBeNull();
     expect(within(row).queryByText("Unknown mint")).toBeNull();
-    // Earn names the custody wallet, not the provider's wallet id the page is keyed by.
-    expect(positions).toHaveBeenCalledWith({ walletId: "cwlt_one", limit: 100 });
+    // The total counts the shares at their USDC value, as the row does.
+    await waitFor(() =>
+      expect(required(document.querySelector("[data-wallet-balance]")).textContent).toBe(
+        "$4,015.02"
+      )
+    );
+    // Recent activity names the receipt token from the same holding, not its mint.
+    const activity = await activityTable();
+    expect(within(activity).getByText("+15 Steakhouse USDC")).toBeTruthy();
+    expect(within(activity).queryByText("Unknown mint")).toBeNull();
+    // One holdings read serves the total, the row and the activity, by the custody wallet id.
+    expect(positions).toHaveBeenCalledExactlyOnceWith({ walletId: "cwlt_one", limit: 100 });
   });
 
   // Stable runs neither Ramps nor Issuance, so the band names Payments alone.
