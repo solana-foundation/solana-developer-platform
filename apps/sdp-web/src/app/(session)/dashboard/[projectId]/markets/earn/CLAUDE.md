@@ -21,10 +21,22 @@ program creation and allocation configuration.
 ## Customers tab
 
 Customers refreshes one project-scoped position summary from the tab row's
-read stamp. The wallet table groups the summary's
-`totalsByStrategy[].positions` by `ownerAddress`. Unread positions still count,
-and their value totals stay hidden. Breakdown allocates shares across strategies
-with readable values. The accordion opens the shared strategy details modal.
+read stamp, and `earn-customers-data.ts` derives every view from it. A row
+holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
+Held for customers and Breakdown show dollars, by one rule (`dollarTotal`): the
+USD stablecoin holdings added up and other currencies left out, Held saying so
+behind its (i). A strategy in another currency gets no slice and states its
+amount. Only an unread dollar position withholds Held, and then Breakdown
+draws no ring, since a share of what was read is a share of a short total:
+every strategy states its amount. Rows sort largest first, unread last, and a
+wallet lists its
+strategies by its own holding in each. By wallet groups
+`totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
+wallet that holds the strategy at all. Unread positions still count, and a
+total that includes one reads Could not read, never a short sum. An open
+strategy lists its five largest wallets: Show all filters By wallet to it, and
+Open the strategy opens the shared details modal until the strategy record
+exists (PRO-2678).
 
 ## Strategies tab
 

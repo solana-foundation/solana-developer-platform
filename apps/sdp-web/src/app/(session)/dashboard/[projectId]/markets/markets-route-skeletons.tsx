@@ -20,7 +20,10 @@ import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn
 import {
   CUSTOMER_READINGS,
   CUSTOMER_STRATEGY_ROW,
+  CUSTOMER_TABLE_FRAME,
   CUSTOMER_WALLET_COLUMNS,
+  CUSTOMER_WALLET_SEARCH,
+  CUSTOMER_WALLET_TOOLBAR,
 } from "./earn/embedded-yield-layout";
 import {
   HOLDINGS_POSITION_COLUMNS,
@@ -102,22 +105,34 @@ export function EarnSummarySkeleton() {
 }
 
 /**
- * An Earn table while it loads, in the same table, columns and type the rows render into: the
- * first cell's two 20px lines, every other cell's one.
+ * An Earn table while it loads, in the same frame, table, columns and type the rows render into:
+ * every cell's one 20px line, and the first cell's second (`lead="name"`) or, for a copyable
+ * address, its one 24px line (`lead="address"`).
  */
-export function EarnTableSkeleton({ columns, rows }: { columns: EarnTableColumns; rows: number }) {
+export function EarnTableSkeleton({
+  columns,
+  rows,
+  frame = EARN_TABLE_FRAME,
+  lead = "name",
+}: {
+  columns: EarnTableColumns;
+  rows: number;
+  frame?: string;
+  lead?: "name" | "address";
+}) {
   const entries = Object.entries(columns);
-  // Each block sits where its column sets its text: numbers and actions at the right.
-  const lineClass = (className: string) =>
-    cn("flex h-5 items-center", className.includes("text-right") && "justify-end");
+  // Each block sits where its column sets its text, on its line's height: numbers and actions at
+  // the right, a heading's 16px line inside the header's 30px.
+  const lineClass = (className: string, height: "h-4" | "h-5" | "h-6") =>
+    cn("flex items-center", height, className.includes("text-right") && "justify-end");
   return (
-    <div className={EARN_TABLE_FRAME} data-earn-loading="table">
+    <div className={frame} data-earn-loading="table">
       <Table className={EARN_TABLE}>
         <TableHeader>
           <TableRow>
             {entries.map(([id, className]) => (
               <TableHead className={cn(PAYMENTS_TABLE_HEAD, className)} key={id}>
-                <div className={lineClass(className)}>
+                <div className={lineClass(className, "h-4")}>
                   <SkeletonBlock className="h-3 w-14" />
                 </div>
               </TableHead>
@@ -129,10 +144,15 @@ export function EarnTableSkeleton({ columns, rows }: { columns: EarnTableColumns
             <TableRow key={row}>
               {entries.map(([id, className], index) => (
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, className)} key={id}>
-                  <div className={lineClass(className)}>
+                  <div
+                    className={lineClass(
+                      className,
+                      index === 0 && lead === "address" ? "h-6" : "h-5"
+                    )}
+                  >
                     <SkeletonBlock className={index === 0 ? "h-3.5 w-32" : "h-3.5 w-12"} />
                   </div>
-                  {index === 0 ? (
+                  {index === 0 && lead === "name" ? (
                     <div className="flex h-5 items-center">
                       <SkeletonBlock className="h-3 w-20" />
                     </div>
@@ -240,7 +260,10 @@ export function EarnMovementsPageSkeleton() {
   );
 }
 
-/** Customers while its summary loads, with space for the readings, strategy list and wallet table. */
+/**
+ * Customers while its summary loads, in the ready tab's footprint: the readings, two ruled
+ * strategy rows, then the wallets as a phone's two-line rows or, from 56rem, the table.
+ */
 export function EmbeddedYieldPortfolioSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="portfolio">
@@ -248,11 +271,11 @@ export function EmbeddedYieldPortfolioSkeleton() {
       <RecordStack>
         <div className={CUSTOMER_READINGS} data-earn-loading="customer-readings">
           {CUSTOMER_READING_IDS.map((id) => (
-            <div className="space-y-2" key={id}>
-              <div className="flex h-5 items-center">
+            <div className="flex flex-col gap-1" key={id}>
+              <div className="flex h-4 items-center">
                 <SkeletonBlock className="h-3 w-24" />
               </div>
-              <div className="flex h-7 items-center">
+              <div className="flex h-8 items-center">
                 <SkeletonBlock className="h-6 w-16" />
               </div>
             </div>
@@ -263,28 +286,57 @@ export function EmbeddedYieldPortfolioSkeleton() {
             <SkeletonBlock className="h-4 w-24" />
             <SkeletonBlock className="h-7 w-32" />
           </div>
-          <div
-            className="divide-y divide-border-subtle rounded-card border border-border-default"
-            data-earn-loading="customer-strategies"
-          >
+          <div className="-mt-1 flex flex-col" data-earn-loading="customer-strategies">
             {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
-              <div className={CUSTOMER_STRATEGY_ROW} key={id}>
-                <SkeletonBlock className="size-8 shrink-0 rounded-full" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <SkeletonBlock className="h-3.5 w-32 max-w-full" />
-                  <SkeletonBlock className="h-3 w-24 max-w-full" />
+              <div className="border-b border-border-subtle last:border-b-0" key={id}>
+                <div className={CUSTOMER_STRATEGY_ROW}>
+                  <SkeletonBlock className="size-7 shrink-0 rounded-full" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex h-5 items-center">
+                      <SkeletonBlock className="h-3.5 w-32 max-w-full" />
+                    </div>
+                    <div className="flex h-4 items-center">
+                      <SkeletonBlock className="h-3 w-24 max-w-full" />
+                    </div>
+                  </div>
+                  <SkeletonBlock className="h-3.5 w-20 shrink-0" />
+                  <SkeletonBlock className="size-4 shrink-0" />
                 </div>
-                <SkeletonBlock className="h-3.5 w-16 shrink-0" />
-                <SkeletonBlock className="size-4 shrink-0" />
               </div>
             ))}
           </div>
         </section>
         <EarnSectionSkeleton>
-          <ListToolbar filters={<SkeletonBlock className="h-control-sm w-20" />}>
-            <SkeletonBlock className="h-control-sm min-w-0 flex-1 sm:w-56 sm:flex-none" />
+          <ListToolbar
+            className={CUSTOMER_WALLET_TOOLBAR}
+            filters={<SkeletonBlock className="h-control-sm w-20" />}
+          >
+            <SkeletonBlock className={cn("h-control-sm", CUSTOMER_WALLET_SEARCH)} />
           </ListToolbar>
-          <EarnTableSkeleton columns={CUSTOMER_WALLET_COLUMNS} rows={2} />
+          <div className="flex flex-col @4xl:hidden" data-earn-loading="customer-wallets">
+            {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
+              <div
+                className="flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0"
+                key={id}
+              >
+                <div className="flex h-6 items-center justify-between gap-3">
+                  <SkeletonBlock className="h-3.5 w-24" />
+                  <SkeletonBlock className="h-3.5 w-20" />
+                </div>
+                <div className="flex h-4 items-center">
+                  <SkeletonBlock className="h-3 w-40 max-w-full" />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden @4xl:block">
+            <EarnTableSkeleton
+              columns={CUSTOMER_WALLET_COLUMNS}
+              frame={CUSTOMER_TABLE_FRAME}
+              lead="address"
+              rows={2}
+            />
+          </div>
         </EarnSectionSkeleton>
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>

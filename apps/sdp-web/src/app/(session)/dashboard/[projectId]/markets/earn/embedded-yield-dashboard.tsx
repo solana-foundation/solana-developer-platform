@@ -3,10 +3,12 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
+import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { useMemo, useRef, useState } from "react";
 import { EmbeddedYieldPortfolioSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
+import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { TabRowReadStamp } from "@/components/read-stamp";
@@ -14,29 +16,77 @@ import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { buildCustomersPortfolio } from "./earn-customers-data";
+import { buildCustomersPortfolio, type CustomerDollarTotal } from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
-import { CustomersByWallet, CustomerValue } from "./earn-customers-wallets";
+import { CustomersByWallet } from "./earn-customers-wallets";
 import { useEarnStrategies, useEarnWalletPositionSummary } from "./earn-data";
+import { formatUsd } from "./earn-format";
 import { CUSTOMER_READINGS } from "./embedded-yield-layout";
 
+interface CustomerReading {
+  id: string;
+  label: string;
+  value: string;
+  /** What the figure leaves out, or why it is withheld, behind an (i). */
+  hint?: string;
+  quiet?: boolean;
+}
+
+/**
+ * Held for customers as the dollar total reads: a sum that leaves other currencies out says so
+ * behind its (i), as a wallet's total says what it excludes (`UnpricedHoldingsHint`).
+ */
+function heldReading(
+  held: CustomerDollarTotal,
+  t: ReturnType<typeof useTranslations>,
+  locale: string
+): CustomerReading {
+  const label = t("DashboardMarkets.customers.heldForCustomers");
+  switch (held.status) {
+    case "read":
+      return {
+        id: "held",
+        label,
+        value: formatUsd(held.value, locale),
+        hint: held.leavesOut ? t("DashboardMarkets.customers.heldExcludesHint") : undefined,
+      };
+    case "unread":
+      return {
+        id: "held",
+        label,
+        value: t("DashboardMarkets.customers.couldNotRead"),
+        hint: t("DashboardMarkets.customers.heldHint"),
+        quiet: true,
+      };
+    case "none":
+      return {
+        id: "held",
+        label,
+        value: formatUsd(undefined, locale),
+        hint: t("DashboardMarkets.customers.nonDollarHint"),
+        quiet: true,
+      };
+  }
+}
+
+/**
+ * The design's lead readings: a 13px label over its 24px figure. A total that is withheld reads
+ * `Could not read` in the quiet ink, with an (i) on why.
+ */
 function CustomerReadings({
   summary,
-  heldValue,
-  hasNonDollarAssets,
+  held,
 }: {
   summary: EarnCorePositionSummary;
-  heldValue: string | undefined;
-  hasNonDollarAssets: boolean;
+  held: CustomerDollarTotal;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const count = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-  const readings = [
+  const readings: CustomerReading[] = [
     {
       id: "wallets",
       label: t("DashboardMarkets.customers.customerWallets"),
-      hint: t("DashboardMarkets.customers.customerWalletsHint"),
       value: count.format(summary.walletCount),
     },
     {
@@ -44,34 +94,23 @@ function CustomerReadings({
       label: t("DashboardMarkets.customers.openPositions"),
       value: count.format(summary.positionCount),
     },
-    {
-      id: "held",
-      label: t("DashboardMarkets.customers.heldForCustomers"),
-      hint: t(
-        hasNonDollarAssets
-          ? "DashboardMarkets.customers.nonDollarHint"
-          : "DashboardMarkets.customers.heldHint"
-      ),
-      value:
-        heldValue === undefined ? (
-          <span className="text-body">
-            <CustomerValue locale={locale} />
-          </span>
-        ) : (
-          <CustomerValue locale={locale} value={heldValue} />
-        ),
-    },
+    heldReading(held, t, locale),
   ];
 
   return (
     <dl className={CUSTOMER_READINGS}>
       {readings.map((reading) => (
-        <div className="min-w-0 space-y-2" key={reading.id}>
-          <dt className="flex min-h-5 items-center gap-1.5 text-meta text-secondary">
+        <div className="flex min-w-0 flex-col gap-1" key={reading.id}>
+          <dt className="flex min-h-4 items-center gap-1 text-meta text-secondary">
             {reading.label}
             {reading.hint ? <InfoHint text={reading.hint} /> : null}
           </dt>
-          <dd className="min-h-7 text-xl font-medium text-primary tabular-nums @lg:text-2xl">
+          <dd
+            className={cn(
+              "text-heading font-normal tabular-nums",
+              reading.quiet ? "text-tertiary" : "text-primary"
+            )}
+          >
             {reading.value}
           </dd>
         </div>
@@ -96,6 +135,8 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
 
   if (isInitialLoading) return <EmbeddedYieldPortfolioSkeleton />;
 
+  const sandbox = sdpEnvironment === "sandbox";
+
   return (
     <DashboardWorkspaceOverviewPanel>
       <TabRowReadStamp
@@ -110,9 +151,10 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
           </div>
         ) : null}
         {!summary || !portfolio ? (
-          <ListEmptyState
-            message={t("DashboardMarkets.customers.readFailed")}
-            description={t("DashboardMarkets.customers.tryRefresh")}
+          <RecordLoadError
+            description={t("DashboardMarkets.customers.readFailedLine")}
+            onRetry={() => void refresh()}
+            title={t("DashboardMarkets.customers.readFailed")}
           />
         ) : summary.positionCount === 0 ? (
           <ListEmptyState
@@ -123,19 +165,20 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
                 </DashboardTabLink>
               </Button>
             }
+            description={t(
+              sandbox
+                ? "DashboardMarkets.customers.emptySandboxLine"
+                : "DashboardMarkets.customers.emptyLine"
+            )}
             message={t(
-              sdpEnvironment === "sandbox"
+              sandbox
                 ? "DashboardMarkets.customers.emptySandbox"
                 : "DashboardMarkets.customers.empty"
             )}
           />
         ) : (
           <>
-            <CustomerReadings
-              hasNonDollarAssets={portfolio.hasNonDollarAssets}
-              heldValue={portfolio.heldValue}
-              summary={summary}
-            />
+            <CustomerReadings held={portfolio.held} summary={summary} />
             {portfolio.hasIncompleteWallets ? (
               <Callout variant="warning">
                 {t("DashboardMarkets.customers.incompleteWallets")}

@@ -42,6 +42,8 @@ const MONOGRAM_TINTS: Record<string, string> = {
 const SIZE_STYLES = {
   xs: { box: "size-5", text: "text-[8px]", px: 20 },
   sm: { box: "size-6", text: "text-[9px]", px: 24 },
+  /** The 28px mark a list row leads with. */
+  row: { box: "size-7", text: "text-[10px]", px: 28 },
   md: { box: "size-8", text: "text-[10px]", px: 32 },
   lg: { box: "size-9", text: "text-[11px]", px: 36 },
 } as const;

@@ -4,7 +4,18 @@ import { isPositiveDecimal, sortByOptionalDecimal } from "./earn-decimal";
 export interface EarnBreakdownItem {
   id: string;
   name: string;
+  /** Its dollar value; an item without a positive one gets no slice. */
   value: string | undefined;
+  /**
+   * Its dollar value is unread. While any item is, the total is unknown, so there is no ring and no
+   * share: every item reads its `absent` line or the view's word for unread. An item outside the
+   * dollar total, in another currency, is not unread.
+   */
+  unread?: boolean;
+  /** The line under its name. */
+  note?: string;
+  /** What reads in its value's place when it has no slice; the view's word for unread otherwise. */
+  absent?: string;
 }
 
 const SERIES_COLORS = [
@@ -23,20 +34,23 @@ type EarnBreakdownSlice = ReadableBreakdownItem & {
   units: bigint;
   key: string;
   color: string;
-  other: boolean;
+  /** How many items the Other slice groups; zero on a named slice. */
+  grouped: number;
 };
 
 function hasPositiveValue(item: EarnBreakdownItem): item is ReadableBreakdownItem {
   return item.value !== undefined && isPositiveDecimal(item.value);
 }
 
-/** Four named slices, an optional Other slice, then legend rows with no slice. */
+/**
+ * Four named slices, an optional Other slice, then legend rows with no slice. While an item is
+ * unread there are no slices: a share of what was read would be a share of a short total.
+ */
 export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
-  const readable = sortByOptionalDecimal(
-    items.filter(hasPositiveValue),
-    (item) => item.value,
-    "descending"
-  );
+  const withheld = items.some((item) => item.unread === true);
+  const readable = withheld
+    ? []
+    : sortByOptionalDecimal(items.filter(hasPositiveValue), (item) => item.value, "descending");
   const scale = readable.reduce((max, item) => Math.max(max, decimalScale(item.value)), 0);
   const slices = SERIES_COLORS.flatMap<EarnBreakdownSlice>((color, index) => {
     const item = readable[index];
@@ -47,7 +61,7 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
         key: `item:${item.id}`,
         units: parseDecimalAmount(item.value, scale),
         color,
-        other: false,
+        grouped: 0,
       },
     ];
   });
@@ -61,7 +75,7 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
       value: formatDecimalAmount(units, scale),
       units,
       color: OTHER_COLOR,
-      other: true,
+      grouped: rest.length,
     });
   }
 
@@ -93,6 +107,7 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
 
   return {
     slices: shares,
-    withoutSlice: items.filter((item) => !hasPositiveValue(item)),
+    total: total === 0n ? undefined : formatDecimalAmount(total, scale),
+    withoutSlice: withheld ? [...items] : items.filter((item) => !hasPositiveValue(item)),
   };
 }
