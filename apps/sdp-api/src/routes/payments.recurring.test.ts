@@ -8262,6 +8262,9 @@ describe("Payments routes — recurring", () => {
         .prepare("SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?")
         .bind(key)
         .first<{ response_status: number | null }>();
+      // The claim row itself must survive the 409: it is the recovery point
+      // the stale-timeout retry resumes from (ADR 0009).
+      expect(record).not.toBeNull();
       expect(record?.response_status ?? null).toBeNull();
       expect(sendTransactionMock).toHaveBeenCalledTimes(sendsBefore);
     });

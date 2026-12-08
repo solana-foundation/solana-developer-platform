@@ -210,6 +210,9 @@ async function expectRejectedWith(
 
 describe("0247 custody sign-only proposals", () => {
   it("accepts every state product each kind's transition table can hold", async () => {
+    // An emptied transition table would run the loop zero times and pass
+    // without touching the constraints, so count what the loop accepted.
+    let accepted = 0;
     for (const [kind, transitions] of Object.entries(
       CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND
     )) {
@@ -225,9 +228,11 @@ describe("0247 custody sign-only proposals", () => {
             ...productOverrides(providerPhase, authorization),
             id: `${kind}_${phase}_${authorization}`,
           });
+          accepted += 1;
         }
       }
     }
+    expect(accepted).toBeGreaterThan(0);
   });
 
   it("rejects a stored outcome the proposal kind does not own", async () => {

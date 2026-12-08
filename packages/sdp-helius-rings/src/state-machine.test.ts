@@ -12,10 +12,43 @@ describe("nextState", () => {
   });
 
   it("advances every guarded transition when the guard matches", () => {
-    const guarded = TRANSITIONS.filter((t) => t.guard);
-    for (const transition of guarded) {
-      expect(nextState(transition.from, transition.guard)).toBe(transition.to);
-    }
+    // Each landing is pinned literally: reading the expectation back from the
+    // matched TRANSITIONS row would make this check self-confirming, since
+    // nextState returns the `to` of the row it just matched.
+    expect(nextState("preparing", "prepared")).toBe("proving");
+    expect(nextState("proving", "proof_received")).toBe("ready_to_sign");
+    expect(nextState("ready_to_sign", "signed")).toBe("submitted");
+    expect(nextState("submitted", "submitted")).toBe("indexing");
+    expect(nextState("indexing", "indexed")).toBe("completed");
+    // The table holds exactly these guarded rows, so a new or edited landing
+    // or fail edge cannot appear without updating the pins above.
+    expect(TRANSITIONS.filter((transition) => transition.guard)).toEqual([
+      { from: "preparing", to: "proving", guard: "prepared" },
+      {
+        from: "proving",
+        to: "ready_to_sign",
+        guard: "proof_received",
+        onFail: { code: "proof_failed", retryable: true },
+      },
+      {
+        from: "ready_to_sign",
+        to: "submitted",
+        guard: "signed",
+        onFail: { code: "signer_failed", retryable: true },
+      },
+      {
+        from: "submitted",
+        to: "indexing",
+        guard: "submitted",
+        onFail: { code: "submit_failed", retryable: true },
+      },
+      {
+        from: "indexing",
+        to: "completed",
+        guard: "indexed",
+        onFail: { code: "indexing_timeout", retryable: true },
+      },
+    ]);
   });
 
   it("returns null for an unmatched guard on a guarded transition", () => {

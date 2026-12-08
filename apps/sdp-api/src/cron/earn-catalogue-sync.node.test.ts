@@ -689,6 +689,9 @@ describe("runEarnCatalogueSyncIfDue", () => {
       ),
     });
     expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+    // The mirror lane must actually converge: a sync that stopped calling
+    // deprecate at all would make the every check below vacuously true.
+    expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(1);
     expect(mocks.deprecateUnlistedStrategies.mock.calls.every(isMirrorConvergence)).toBe(true);
 
     mocks.deprecateUnlistedStrategies.mockClear();
@@ -703,6 +706,8 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
 
     expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+    // Same floor for the partial-write pass: the mirror still converges.
+    expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(1);
     expect(mocks.deprecateUnlistedStrategies.mock.calls.every(isMirrorConvergence)).toBe(true);
   });
 

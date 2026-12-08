@@ -102,13 +102,19 @@ describe("requestTracingMiddleware", () => {
     const oversized = `web_${"b".repeat(32)}${"secret".repeat(80)}`;
     const malformed = "sk_live_exposed";
 
-    await app.request("https://example.test/join", {
+    const oversizedResponse = await app.request("https://example.test/join", {
       headers: { "X-SDP-Trace-ID": oversized },
     });
-    await app.request("https://example.test/join", {
+    const malformedResponse = await app.request("https://example.test/join", {
       headers: { "X-SDP-Trace-ID": malformed },
     });
 
+    // The handler must have run for both requests: an `.every` over an empty
+    // `contexts` would pass even if the middleware had blocked them instead.
+    expect(oversizedResponse.status).toBe(200);
+    expect(malformedResponse.status).toBe(200);
+    expect(contexts).toHaveLength(2);
+    expect(contexts.map((context) => context.route)).toEqual(["GET /join", "GET /join"]);
     expect(contexts.every((context) => context.web_trace_hash === undefined)).toBe(true);
     expect(JSON.stringify([contexts, info.mock.calls])).not.toContain(oversized);
     expect(JSON.stringify([contexts, info.mock.calls])).not.toContain(malformed);

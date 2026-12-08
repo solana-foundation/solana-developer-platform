@@ -18,8 +18,9 @@ export interface EarnStrategyRow {
   /**
    * Open TEXT column (ADR 0002): a row can outlive its provider's registry
    * entry, so reads never narrow to EarnProviderId — all dispatch goes through
-   * the fail-closed resolveEarnProviderClient. Writes stay closed (see
-   * UpsertEarnStrategyInput).
+   * the fail-closed resolveEarnExecutionClient (services/earn/
+   * execution-registry.ts), which answers null for an id this deployment
+   * cannot execute. Writes stay closed (see UpsertEarnStrategyInput).
    */
   provider: string;
   provider_reference: string;

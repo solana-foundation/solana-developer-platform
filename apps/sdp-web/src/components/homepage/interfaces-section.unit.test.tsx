@@ -139,6 +139,19 @@ describe("InterfacesSection", () => {
 });
 
 describe("interface snippets", () => {
+  // The two it.each blocks below partition this list by `gate`. A snippet
+  // list that lost its entries would make every block run zero tests and stay
+  // green, and a newly gated snippet would silently start running only the
+  // held-back block — so pin the partition itself.
+  it("pins the public and held-back snippet split", () => {
+    expect(INTERFACE_SNIPPETS.length).toBeGreaterThan(0);
+    expect(
+      INTERFACE_SNIPPETS.filter((snippet) => snippet.gate !== undefined).map(
+        (snippet) => `${snippet.method} ${snippet.path}`
+      )
+    ).toEqual([]);
+  });
+
   it.each(INTERFACE_SNIPPETS.filter((snippet) => snippet.gate === undefined))(
     "$method $path is a public API route on stable",
     (snippet) => {

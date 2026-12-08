@@ -125,6 +125,22 @@ describe("resolveVaultDirectClient", () => {
   });
 
   /**
+   * Executing clients capture an operation's deadline and RPC failover at
+   * construction, so two resolutions must never share an instance: each
+   * operation resolves its own client.
+   */
+  it("builds a fresh client per resolution, never a shared singleton", () => {
+    const fetchSpy = forbidFetch();
+    const first = resolveVaultDirectClient(executionEnv, "kamino", createVaultDeadline());
+    const second = resolveVaultDirectClient(executionEnv, "kamino", createVaultDeadline());
+
+    expect(first).not.toBeNull();
+    expect(second).not.toBe(first);
+    expect(second?.provider).toBe(first?.provider);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  /**
    * The mainnet Veda deployment is configured (PRO-1777), so production work
    * no longer dies on the deployment table. The first missing fact for this
    * test process is the mainnet managed pool, and that refusal must still
