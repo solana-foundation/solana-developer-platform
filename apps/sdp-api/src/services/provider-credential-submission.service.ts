@@ -20,9 +20,7 @@ import {
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
 import {
-  type ByokCredentialFields,
   type ByokRegistration,
-  byokRegistrationSchema,
   credentialDisplayMetadata,
   credentialFingerprint,
 } from "@/services/custody/byok-credential";
@@ -44,6 +42,7 @@ import {
   type InstallationConflictReason,
   installationFactsFromConnection,
 } from "@/services/provider-credential-installation";
+import type { CustodyCredentialSetup } from "@/services/provider-setup-registry";
 import {
   type ProjectConnectionState,
   type ProviderCredentialRow,
@@ -56,13 +55,7 @@ const UNFINISHED_INSTALLATION_MESSAGE =
   "A custody installation is already in progress for this project";
 const REPLACEMENT_CONFLICT_MESSAGE = "Custody Connection cannot accept replacement credentials";
 
-interface SubmitByokCredentialInput {
-  provider: ByokCustodyProvider;
-  requestDelayMs?: number;
-  walletLabel?: string;
-  fireblocksVaultAccountIds?: string[];
-  fields: ByokCredentialFields & { credentialLabel: string; scope: "project" };
-}
+type SubmitByokCredentialInput = CustodyCredentialSetup;
 
 export interface SafeProviderCredential {
   id: string;
@@ -671,7 +664,7 @@ async function insertSubmissionCredential(
   plan: SetupPlan,
   creating: boolean
 ): Promise<ProviderCredentialRow> {
-  const registration = submittedRegistration(submission.input);
+  const registration: ByokRegistration = submission.input;
   return store.insertCredential({
     id: submission.providerCredentialId,
     organizationId: submission.organizationId,
@@ -696,13 +689,6 @@ async function insertSubmissionCredential(
   });
 }
 
-function submittedRegistration(input: SubmitByokCredentialInput): ByokRegistration {
-  const { credentialLabel: _label, scope: _scope, ...fields } = input.fields;
-  const parsed = byokRegistrationSchema.safeParse({ provider: input.provider, fields });
-  if (!parsed.success) throw internalError("Provider credential fields do not match the provider");
-  return parsed.data;
-}
-
 async function persistConnection(
   store: ProviderCredentialStore,
   submission: PersistedSubmission,
@@ -720,7 +706,7 @@ async function persistConnection(
       fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
       requestDelayMs: submission.input.requestDelayMs,
       pendingWalletLabel: submission.input.walletLabel,
-      pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
+      pendingFireblocksVaultIds: selectedVaultIds(submission.input),
       createdBy: submission.userId,
     });
     return;
@@ -734,7 +720,7 @@ async function persistConnection(
     fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
     requestDelayMs: submission.input.requestDelayMs,
     pendingWalletLabel: submission.input.walletLabel,
-    pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
+    pendingFireblocksVaultIds: selectedVaultIds(submission.input),
   });
   if (!updated) {
     throw new SetupConflict(undefined, lockedPlan.connection.id);
@@ -747,11 +733,23 @@ function connectionVaultAccountId(input: SubmitByokCredentialInput): string | nu
     case "privy":
       return null;
     case "fireblocks":
-      if (!("vaultAccountId" in input.fields))
-        throw internalError("Fireblocks credential fields are unavailable");
       return input.fields.vaultAccountId;
     default: {
-      const unhandled: never = input.provider;
+      const unhandled: never = input;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
+
+/** The vaults a Fireblocks setup asked to bring in; Privy selects none. */
+function selectedVaultIds(input: SubmitByokCredentialInput): string[] | undefined {
+  switch (input.provider) {
+    case "privy":
+      return undefined;
+    case "fireblocks":
+      return input.fireblocksVaultAccountIds;
+    default: {
+      const unhandled: never = input;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
@@ -892,7 +890,7 @@ async function buildProviderCredentialSubmissionFingerprint(params: {
       provider: params.input.provider,
       requestDelayMs: params.input.requestDelayMs,
       walletLabel: params.input.walletLabel,
-      fireblocksVaultAccountIds: params.input.fireblocksVaultAccountIds,
+      fireblocksVaultAccountIds: selectedVaultIds(params.input),
       fields: params.input.fields,
     })
   );
