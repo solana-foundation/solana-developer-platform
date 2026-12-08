@@ -28990,9 +28990,9 @@ Takes no fields.
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
