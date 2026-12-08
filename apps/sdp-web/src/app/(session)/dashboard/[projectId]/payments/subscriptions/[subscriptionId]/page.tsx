@@ -24,7 +24,7 @@ export default async function SubscriptionDetailPage({
   searchParams,
 }: {
   params: Promise<{ subscriptionId: string }>;
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { orgId } = await auth();
   if (!orgId) {
@@ -32,7 +32,7 @@ export default async function SubscriptionDetailPage({
   }
 
   const { subscriptionId } = await params;
-  const attemptsPage = parseCollectionAttemptsPage((await searchParams) ?? {});
+  const attemptsPage = parseCollectionAttemptsPage(await searchParams);
 
   return withDashboardPageTrace(
     "dashboard.subscriptions.detail.page",

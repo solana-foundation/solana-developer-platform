@@ -15,7 +15,7 @@ import { SubscriptionsWorkspace } from "./subscriptions-workspace";
 export const dynamic = "force-dynamic";
 
 interface SubscriptionsPageProps {
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
 export default async function SubscriptionsPage({ searchParams }: SubscriptionsPageProps) {
@@ -24,7 +24,7 @@ export default async function SubscriptionsPage({ searchParams }: SubscriptionsP
     redirect("/dashboard");
   }
 
-  const listState = parseSubscriptionsListParams((await searchParams) ?? {});
+  const listState = parseSubscriptionsListParams(await searchParams);
 
   return withDashboardPageTrace("dashboard.subscriptions.page", async ({ trace, apiClient }) => {
     const t = await getTranslations();
