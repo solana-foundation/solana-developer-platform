@@ -1,16 +1,20 @@
 import {
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+  PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS,
   PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+  PAYMENT_SUBSCRIPTION_PLAN_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS,
   PAYMENT_SUBSCRIPTION_STATUSES,
+  PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_TRANSITIONS,
   paymentSubscriptionCollectionAttemptSourcesOf,
   paymentSubscriptionPlanSourcesOf,
@@ -32,7 +36,7 @@ const LIFECYCLES = [
     statuses: PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
     transitions: PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
-    terminal: ["archived"],
+    terminal: PAYMENT_SUBSCRIPTION_PLAN_TERMINAL_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_PLAN_STATUSES.map(
       (target) => [target, paymentSubscriptionPlanSourcesOf(target)] as const
     ),
@@ -42,7 +46,7 @@ const LIFECYCLES = [
     statuses: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
     transitions: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
-    terminal: ["confirmed", "failed", "expired"],
+    terminal: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TERMINAL_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES.map(
       (target) => [target, paymentSubscriptionPreparedTransactionSourcesOf(target)] as const
     ),
@@ -52,7 +56,7 @@ const LIFECYCLES = [
     statuses: PAYMENT_SUBSCRIPTION_STATUSES,
     transitions: PAYMENT_SUBSCRIPTION_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES,
-    terminal: ["canceled", "expired"],
+    terminal: PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_STATUSES.map(
       (target) => [target, paymentSubscriptionSourcesOf(target)] as const
     ),
@@ -62,7 +66,7 @@ const LIFECYCLES = [
     statuses: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
     transitions: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_IN_FLIGHT_STATUSES,
-    terminal: ["confirmed", "failed", "skipped"],
+    terminal: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES.map(
       (target) => [target, paymentSubscriptionCollectionAttemptSourcesOf(target)] as const
     ),
@@ -153,9 +157,9 @@ describe("subscription lifecycle subsets", () => {
          FROM pg_index
         WHERE indexrelid = 'idx_payment_subscription_prepared_transactions_live'::regclass`
     );
-    const live = [...(rows[0]?.definition.matchAll(/'([a-z_]+)'::text/g) ?? [])].map(
-      (match) => match[1]
-    );
+    const [index] = rows;
+    if (index === undefined) throw new Error("The live build index is missing");
+    const live = [...index.definition.matchAll(/'([a-z_]+)'::text/g)].map((match) => match[1]);
     expect(live.sort()).toEqual(
       [...PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES].sort()
     );
