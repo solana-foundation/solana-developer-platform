@@ -30,6 +30,19 @@ export function isPositiveDecimal(value: string): boolean {
   return compareUnsignedDecimals(value, "0") === 1;
 }
 
+/**
+ * A wire decimal that can be compared, else undefined. Provider-supplied figures are not trusted
+ * to compare, so an unparseable one ranks as unknown (last in `sortByOptionalDecimal`).
+ *
+ * @param value - The figure as it came over the wire.
+ * @returns The value when it compares, otherwise undefined.
+ */
+export function knownWireDecimal(value: string | undefined): string | undefined {
+  return value !== undefined && compareUnsignedDecimals(value, "0") !== undefined
+    ? value
+    : undefined;
+}
+
 /** Add provider decimal strings without routing money through a JavaScript float. */
 export function sumDecimalStrings(values: readonly string[]): string | undefined {
   return values.every(isDecimalString) ? sumSignedDecimalAmounts(values) : undefined;

@@ -166,11 +166,20 @@ function summary(
     earnedUsd?: string;
   } = {}
 ): SummaryFixture {
+  const shelf = {
+    strategies: SHELF,
+    error: undefined,
+    isLoading: false,
+    refresh: vi.fn(async () => {}),
+    ...overrides.shelf,
+  };
   return {
     allocation: {
       availableCash: "500",
+      depositableCash: "500",
       deployedValue: "750",
       deployedAbsence: undefined,
+      offShelfPositionIds: new Set(),
       unrecordedShareMints: new Set(),
       ...overrides.allocation,
     },
@@ -206,13 +215,8 @@ function summary(
     earnedUsd: Object.hasOwn(overrides, "earnedUsd") ? overrides.earnedUsd : "12.34",
     retryFailedReads: vi.fn(async () => {}),
     refreshSettledHoldings: vi.fn(),
-    shelf: {
-      strategies: SHELF,
-      error: undefined,
-      isLoading: false,
-      refresh: vi.fn(async () => {}),
-      ...overrides.shelf,
-    },
+    shelf,
+    shelfUnread: shelf.strategies === undefined && !shelf.error,
   };
 }
 

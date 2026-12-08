@@ -1,70 +1,51 @@
 "use client";
 
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import {
-  type EarnStrategy as BaseEarnStrategy,
-  type EarnVaultPosition,
-  isEarnVaultHoldingEmpty,
-} from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
+import { type EarnVaultPosition, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
-import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
-import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import {
-  compareUnsignedDecimals,
   isPositiveDecimal,
+  knownWireDecimal,
   sortByOptionalDecimal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
-  type EarnProviderAccess,
-  earnVaultDepositAvailability,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
-import {
-  type EarnDepositAvailabilityLabels,
-  earnDepositAvailabilityLabel,
   earnDetailLine,
   earnProviderLabel,
-  formatCompactUsd,
   formatProviderAmount,
   formatProviderApy,
   formatTokenValue,
   formatUsd,
+  netReturnReading,
   positionDisplayName,
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
+  type EarnMovement,
+  earnInFlightMovementByPosition,
+  earnMovementStatus,
+  earnTopUpPosition,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import {
   BalanceRefreshing,
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import {
-  earnMintAsset,
-  earnStrategyAsset,
-  earnStrategyRateValue,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import { earnMintAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-table-layout";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
-import {
-  type EarnVaultPositionUiStatus,
-  earnVaultDepositUiState,
-  earnVaultPositionStatusLabels,
-  earnVaultWithdrawalUiState,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-ui-state";
-import { StrategyDetailsRow } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-disclosure";
 import {
   EarnSummarySkeleton,
   EarnTableSkeleton,
@@ -76,165 +57,26 @@ import {
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useTimeZone } from "@/i18n/time-zone";
-import { formatDateTime } from "@/lib/date-format";
 import { earnMovementHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   type HoldingsAllocation,
   holdingsSummaryHints,
   isOpenVaultPosition,
-  strategyPositionValue,
 } from "./holdings-allocation";
-import {
-  HOLDINGS_POSITION_COLUMNS,
-  HOLDINGS_POSITIONS_BODY,
-  HOLDINGS_STRATEGIES_BODY,
-  HOLDINGS_STRATEGY_COLUMNS,
-} from "./holdings-layout";
-import { vaultActivities } from "./holdings-vault-balance";
-import type { TrackedVaultDeposit, TrackedVaultWithdrawal } from "./holdings-workspace";
+import { HOLDINGS_POSITION_COLUMNS, HOLDINGS_POSITIONS_BODY } from "./holdings-layout";
+import { HoldingsStrategies, type HoldingsStrategiesProps } from "./holdings-strategies";
 import type { HoldingsPositionBalance } from "./use-holdings-balances";
 
-type TrackedVaultActivity = ReturnType<
-  typeof vaultActivities<TrackedVaultDeposit, TrackedVaultWithdrawal>
->[number];
-
-type NumericSortDirection = "ascending" | "descending";
-type NumericSortState = NumericSortDirection | "none";
-type StrategySortField = "apy" | "tvl";
-
-type EarnStrategy = BaseEarnStrategy &
-  Pick<EarnCoreStrategy, "capabilities"> &
-  Partial<Pick<EarnCoreStrategy, "rate" | "composition">>;
-
-/** Whether the project's own shelf can take a deposit, as far as the page knows. */
-type HoldingsShelfDeposits = "loading" | "failed" | "open" | "closed";
-
-/**
- * The project's own shelf, judged by the check each row's Deposit button uses.
- * Sandbox's mirrored mainnet rows answer `cluster_unavailable`, so only the
- * project's own shelf can open deposits.
- */
-function holdingsShelfDeposits(shelf: {
-  environment: SdpEnvironment;
-  failed: boolean;
-  loading: boolean;
-  providerAccess: EarnProviderAccess | null;
-  strategies: readonly EarnStrategy[] | undefined;
-}): HoldingsShelfDeposits {
-  if (shelf.failed) return "failed";
-  if (shelf.loading || shelf.strategies === undefined) return "loading";
-  const open = shelf.strategies.some(
-    (strategy) =>
-      earnVaultDepositAvailability(strategy, shelf.environment, shelf.providerAccess) ===
-      "available"
-  );
-  return open ? "open" : "closed";
-}
-
-const HOLDINGS_AVAILABILITY_LABELS = {
-  available: "DashboardMarkets.treasury.depositAvailable",
-  cluster_unavailable: "DashboardMarkets.treasury.clusterUnavailable",
-  strategy_unavailable: "DashboardMarkets.treasury.depositUnavailable",
-  environment_unavailable: "DashboardMarkets.treasury.productionUnavailable",
-  region_unavailable: "DashboardMarkets.treasury.regionUnavailable",
-  access_unavailable: "DashboardMarkets.treasury.accessUnavailable",
-  provider_not_configured: "DashboardMarkets.treasury.depositUnavailable",
-  provider_disabled: "DashboardMarkets.treasury.depositUnavailable",
-  production_only: "DashboardMarkets.treasury.sandboxUnavailable",
-} as const satisfies EarnDepositAvailabilityLabels;
+type NumericSortState = "ascending" | "descending" | "none";
 
 /** When a stale balance was last verified, in UTC so every reader sees the same instant. */
 const VERIFIED_AT_FORMAT = {
   timeZone: "UTC",
   timeZoneName: "short",
 } as const satisfies Intl.DateTimeFormatOptions;
-
-/**
- * A wire decimal that can be compared. Strategy rows are provider-supplied,
- * so an unparseable value ranks as unknown (last) rather than being trusted
- * to compare.
- */
-function knownWireDecimal(value: string | undefined): string | undefined {
-  return value !== undefined && compareUnsignedDecimals(value, "0") !== undefined
-    ? value
-    : undefined;
-}
-
-function strategyTvlUsd(strategy: EarnStrategy): string | undefined {
-  const tvl = strategy.riskMetadata?.tvlUsd;
-  return typeof tvl === "number" && Number.isFinite(tvl) && tvl >= 0 ? String(tvl) : undefined;
-}
-
-function strategyNetworkRank(strategy: EarnStrategy): number {
-  if (strategy.hostCluster === "mainnet-beta") return 0;
-  if (strategy.hostCluster === "devnet") return 1;
-  return 2;
-}
-
-function latestVaultActivityByPosition(
-  activities: readonly TrackedVaultActivity[]
-): Map<string, TrackedVaultActivity> {
-  const latestActivityByPositionId = new Map<string, TrackedVaultActivity>();
-  const rememberLatest = (activity: TrackedVaultActivity) => {
-    const current = latestActivityByPositionId.get(activity.movement.positionId);
-    const activityCreatedAt = activity.movement.createdAt;
-    const currentCreatedAt = current?.movement.createdAt;
-    const isNewer =
-      current === undefined ||
-      (activityCreatedAt !== undefined && currentCreatedAt !== undefined
-        ? activityCreatedAt > currentCreatedAt ||
-          (activityCreatedAt === currentCreatedAt &&
-            activity.movement.observedOrder > current.movement.observedOrder)
-        : activity.movement.observedOrder > current.movement.observedOrder);
-    if (isNewer) latestActivityByPositionId.set(activity.movement.positionId, activity);
-  };
-  for (const activity of activities) rememberLatest(activity);
-  return latestActivityByPositionId;
-}
-
-/**
- * The positions the table lists, newest first as the API orders them: a just-submitted
- * deposit's provisional row leads until the API lists the position itself, so the row keeps
- * its place when it does.
- */
-function displayedVaultPositions(
-  positions: readonly EarnVaultPosition[] | undefined,
-  deposits: readonly TrackedVaultDeposit[]
-): EarnVaultPosition[] {
-  const authoritative = positions ?? [];
-  const shownIds = new Set(authoritative.map(({ id }) => id));
-  const provisional: EarnVaultPosition[] = [];
-  for (const deposit of [...deposits].reverse()) {
-    const position = deposit.provisionalPosition;
-    if (deposit.status === "failed" || !position || shownIds.has(position.id)) continue;
-    provisional.push(position);
-    shownIds.add(position.id);
-  }
-  return [...provisional, ...authoritative];
-}
-
-function holdingsStrategiesDisclosureKey(
-  shelfDeposits: HoldingsShelfDeposits,
-  providerAccess: EarnProviderAccess | null
-) {
-  if (providerAccess === null) return "DashboardMarkets.treasury.accessDisclosure" as const;
-  switch (shelfDeposits) {
-    case "closed":
-      return "DashboardMarkets.treasury.depositsClosedDisclosure" as const;
-    // A loading or failed shelf says nothing about deposits; the body shows it.
-    case "loading":
-    case "failed":
-    case "open":
-      return "DashboardMarkets.treasury.rateDisclosure" as const;
-    default: {
-      const unhandled: never = shelfDeposits;
-      throw new Error(`Unhandled shelf deposit state: ${String(unhandled)}`);
-    }
-  }
-}
 
 /** Where a position's balance read stands, for tests and tooling reading the row. */
 function balanceReadState(
@@ -282,16 +124,21 @@ function SortableNumericTableHead({
 }
 
 /**
- * The page's summary: what is deposited is the hero figure, then the stat line with the cash still
- * in custody and the rate the positions earn.
+ * The tab's readings: what is in strategies as the hero figure, then the estimated APY, the
+ * stablecoins a deposit can start from and what the positions earned. Holdings the shelf no
+ * longer lists are in none of them.
  */
 function HoldingsSummary({
   allocation,
+  earned,
+  environment,
   estimatedApy,
   isLoading,
   refreshing,
 }: {
   allocation: HoldingsAllocation;
+  earned: string | undefined;
+  environment: SdpEnvironment;
   estimatedApy: string | undefined;
   isLoading: boolean;
   refreshing: boolean;
@@ -301,6 +148,16 @@ function HoldingsSummary({
   if (isLoading) return <EarnSummarySkeleton />;
 
   const hints = holdingsSummaryHints(allocation);
+  const net = netReturnReading(earned);
+  // Swaps fund a deposit on mainnet only, so Sandbox counts just the mints a devnet strategy
+  // takes, and needs that shelf read to count them.
+  let depositCashHint: MessageKey = hints.cash;
+  if (environment === "sandbox" && allocation.availableCash !== undefined) {
+    depositCashHint =
+      allocation.depositableCash === undefined
+        ? "DashboardMarkets.treasury.summaryDepositCashPending"
+        : "DashboardMarkets.treasury.summarySandboxCashCaption";
+  }
   return (
     <EarnSummary
       figure={
@@ -311,15 +168,8 @@ function HoldingsSummary({
         )
       }
       hint={hints.deployed && t(hints.deployed)}
-      label={t("DashboardMarkets.treasury.summaryDeposited")}
+      label={t("DashboardMarkets.overview.inStrategies")}
       stats={[
-        {
-          id: "cash",
-          hint: t(hints.cash),
-          label: t("DashboardMarkets.treasury.summaryLineCash"),
-          value: formatUsd(allocation.availableCash, locale),
-          refreshing,
-        },
         {
           id: "apy",
           hint: t(
@@ -331,57 +181,53 @@ function HoldingsSummary({
           value: formatProviderApy(estimatedApy, locale),
           refreshing,
         },
+        {
+          id: "cash",
+          hint: t(depositCashHint),
+          label: t("DashboardMarkets.treasury.summaryLineDepositCash"),
+          value: formatUsd(allocation.depositableCash, locale),
+          refreshing,
+        },
+        {
+          id: "earned",
+          hint: t(
+            earned === undefined
+              ? "DashboardMarkets.overview.earnedUnavailable"
+              : "DashboardMarkets.overview.earnedCaption"
+          ),
+          label: t(
+            net.loss
+              ? "DashboardMarkets.treasury.summaryLineLost"
+              : "DashboardMarkets.treasury.summaryLineEarned"
+          ),
+          value: formatUsd(net.amount, locale),
+          refreshing,
+        },
       ]}
     />
   );
 }
 
-const POSITION_STATUS_TONE = {
-  active: "positive",
-  pending: "progress",
-} as const satisfies Record<EarnVaultPositionUiStatus, StatusTone>;
-
-/**
- * Settled positions read Active, ones whose latest deposit or withdrawal is still moving read
- * Pending.
- */
-function vaultPositionStatus(
-  activity: TrackedVaultActivity | undefined
-): EarnVaultPositionUiStatus {
-  if (activity === undefined) return "active";
-  if (activity.kind === "deposit") {
-    return earnVaultDepositUiState(activity.movement.status).positionStatus;
-  }
-  return earnVaultWithdrawalUiState(activity.movement.status).positionStatus;
+/** How a position reads: its newest movement under way, in words with why, or Active. */
+interface PositionStatusText {
+  word: string;
+  tone: StatusTone;
+  reason?: string;
 }
 
-/** A position's status in its tone, explained on hover and focus. */
-function HoldingsPositionStatus({ status }: { status: EarnVaultPositionUiStatus }) {
-  const t = useTranslations();
-  const display = earnVaultPositionStatusLabels(status, t);
-  const description =
-    status === "pending"
-      ? t("DashboardMarkets.treasury.positionStatusPendingDescription")
-      : t("DashboardMarkets.treasury.positionStatusActiveDescription");
-
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            aria-label={`${display.label}: ${description}`}
-            className="inline-flex max-w-full cursor-help rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-            type="button"
-          >
-            <StatusText className="truncate" tone={POSITION_STATUS_TONE[status]}>
-              {display.label}
-            </StatusText>
-          </button>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-64 text-xs leading-5">{description}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
+function positionStatusText(
+  movement: EarnMovement | undefined,
+  t: ReturnType<typeof useTranslations>
+): PositionStatusText {
+  if (movement === undefined) {
+    return { word: t("DashboardMarkets.treasury.positionStatusActive"), tone: "positive" };
+  }
+  const status = earnMovementStatus(movement);
+  return {
+    word: t(`DashboardEarn.movementStatus.${status.word}` as const),
+    tone: status.tone,
+    reason: t(`DashboardEarn.core.status.${movement.status}` as const),
+  };
 }
 
 function HoldingsPositionBalanceCell({
@@ -393,7 +239,7 @@ function HoldingsPositionBalanceCell({
 }: {
   formattedBalance: string;
   parIntermediate: EarnVaultPosition["parIntermediate"];
-  status: EarnVaultPositionUiStatus;
+  status: PositionStatusText;
   syncing: boolean;
   lastVerifiedAt?: number;
 }) {
@@ -401,8 +247,7 @@ function HoldingsPositionBalanceCell({
   const locale = useLocale();
   const syncingLabel = t("DashboardMarkets.treasury.positionBalanceSyncing");
   // One line under the balance qualifies it: a stale read, the par intermediate it includes, or,
-  // on a phone, where the status column drops out, the position's status. A note never shows
-  // while a movement is unconfirmed, so a position that has one reads Active.
+  // on a phone, where the status column drops out, the position's status word.
   let note: ReactNode;
   if (lastVerifiedAt !== undefined) {
     note = (
@@ -427,8 +272,8 @@ function HoldingsPositionBalanceCell({
     );
   } else {
     note = (
-      <StatusText className="block truncate @2xl:hidden" tone={POSITION_STATUS_TONE[status]}>
-        {earnVaultPositionStatusLabels(status, t).label}
+      <StatusText className="block truncate @2xl:hidden" tone={status.tone}>
+        {status.word}
       </StatusText>
     );
   }
@@ -473,9 +318,12 @@ function HoldingsPositionBalanceCell({
 function HoldingsPositionActions({
   onWithdraw,
   position,
+  withdrawing,
 }: {
   onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
   position: EarnVaultPosition;
+  /** A withdrawal from it is under way, so another one withdraws more. */
+  withdrawing: boolean;
 }) {
   const t = useTranslations();
   const canWrite = useCanWrite();
@@ -521,78 +369,170 @@ function HoldingsPositionActions({
           type="button"
           variant="outline"
         >
-          {t("DashboardMarkets.treasury.withdraw")}
+          {t(
+            withdrawing
+              ? "DashboardMarkets.treasury.withdrawMore"
+              : "DashboardMarkets.treasury.withdraw"
+          )}
         </Button>
       ) : null}
     </div>
   );
 }
 
-function HoldingsPositions({
+interface HoldingsPositionRows {
+  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
+  /** Each position's newest movement under way (`earnInFlightMovementByPosition`). */
+  inFlight: ReadonlyMap<string, EarnMovement>;
+  onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
+  walletById: ReadonlyMap<string, EarnFundingWallet>;
+}
+
+/**
+ * A positions table: Position (name and provider), Balance, Wallet, Status (the word and why) and
+ * the exits. Newest first until the reader sorts by balance: a balance that changes under an
+ * action must not move its row.
+ */
+function HoldingsPositionsTable({
   balanceOf,
-  deposits,
-  failed,
-  isLoading,
+  inFlight,
   onWithdraw,
   positions,
-  recoverableWithdrawalId,
-  unrecordedShareMints,
-  wallets,
-  withdrawals,
-}: {
-  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
-  deposits: readonly TrackedVaultDeposit[];
-  failed: boolean;
-  isLoading: boolean;
-  onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
-  positions: readonly EarnVaultPosition[] | undefined;
-  /** A withdrawal whose provider request holds a position's shares, so the list drops it. */
-  recoverableWithdrawalId?: string;
-  unrecordedShareMints: ReadonlySet<string> | undefined;
-  wallets: readonly EarnFundingWallet[];
-  withdrawals: readonly TrackedVaultWithdrawal[];
+  table,
+  walletById,
+}: HoldingsPositionRows & {
+  positions: readonly EarnVaultPosition[];
+  /** Names the table for tests and tooling. */
+  table: string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const href = useProjectHref();
-  // Newest first until the reader sorts: a balance that changes under an action must not move
-  // its row.
   const [balanceSort, setBalanceSort] = useState<NumericSortState>("none");
-  const activities = useMemo(() => vaultActivities(deposits, withdrawals), [deposits, withdrawals]);
-  const latestActivityByPositionId = useMemo(
-    () => latestVaultActivityByPosition(activities),
-    [activities]
-  );
-  const activePositions = useMemo(() => {
-    const listed = displayedVaultPositions(positions, deposits).filter(
-      (position) => isOpenVaultPosition(position) || balanceOf(position).syncing
-    );
-    return balanceSort === "none"
-      ? listed
+  const sorted =
+    balanceSort === "none"
+      ? positions
       : sortByOptionalDecimal(
-          listed,
+          positions,
           (position) => knownWireDecimal(balanceOf(position).value),
           balanceSort
         );
-  }, [balanceOf, balanceSort, deposits, positions]);
-  const walletById = useMemo(
-    () => new Map(wallets.map((wallet) => [wallet.id, wallet] as const)),
-    [wallets]
+  return (
+    <div className={EARN_TABLE_FRAME}>
+      <Table className={EARN_TABLE} data-holdings-table={table}>
+        <TableHeader>
+          <TableRow>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.position)}>
+              {t("DashboardMarkets.treasury.position")}
+            </TableHead>
+            <SortableNumericTableHead
+              className={HOLDINGS_POSITION_COLUMNS.balance}
+              direction={balanceSort}
+              onToggle={() =>
+                setBalanceSort((current) => (current === "descending" ? "ascending" : "descending"))
+              }
+            >
+              {t("DashboardMarkets.treasury.balance")}
+            </SortableNumericTableHead>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.wallet)}>
+              {t("DashboardMarkets.treasury.custodyWallet")}
+            </TableHead>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.status)}>
+              {t("DashboardMarkets.treasury.positionStatus")}
+            </TableHead>
+            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.actions)}>
+              <span className="sr-only">{t("DashboardMarkets.treasury.actions")}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sorted.map((position) => {
+            const asset = earnMintAsset(position.tokenMint);
+            const wallet = walletById.get(position.custodyWalletId);
+            const balance = balanceOf(position);
+            const movement = inFlight.get(position.id);
+            const status = positionStatusText(movement, t);
+            return (
+              <TableRow key={position.id}>
+                <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}>
+                  <EarnRowIdentity
+                    asset={asset}
+                    detail={earnDetailLine([earnProviderLabel(position.provider), asset.symbol])}
+                    name={positionDisplayName(position)}
+                  />
+                </TableCell>
+                <HoldingsPositionBalanceCell
+                  formattedBalance={formatTokenValue(balance.value, position.tokenMint, locale)}
+                  lastVerifiedAt={balance.lastVerifiedAt}
+                  parIntermediate={position.parIntermediate}
+                  status={status}
+                  syncing={balance.syncing}
+                />
+                <TableCell
+                  className={cn(
+                    PAYMENTS_TABLE_CELL,
+                    HOLDINGS_POSITION_COLUMNS.wallet,
+                    "truncate text-secondary"
+                  )}
+                >
+                  {wallet?.label?.trim() ||
+                    shortenMarketAddress(wallet?.publicKey ?? position.custodyWalletId)}
+                </TableCell>
+                <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
+                  <StatusText className="block truncate" tone={status.tone}>
+                    {status.word}
+                  </StatusText>
+                  {status.reason ? (
+                    <span className="block text-pretty text-tertiary">{status.reason}</span>
+                  ) : null}
+                </TableCell>
+                <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
+                  <HoldingsPositionActions
+                    onWithdraw={onWithdraw}
+                    position={position}
+                    withdrawing={movement?.kind === "earn.withdraw"}
+                  />
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
   );
+}
+
+/** Active positions: the open holdings the shelf still lists, or what stands in for them. */
+function HoldingsPositions({
+  failed,
+  isLoading,
+  positions,
+  recoverableWithdrawalId,
+  unrecordedShareMints,
+  ...rows
+}: HoldingsPositionRows & {
+  failed: boolean;
+  isLoading: boolean;
+  positions: readonly EarnVaultPosition[];
+  /** A withdrawal whose provider request holds a position's shares, so the list drops it. */
+  recoverableWithdrawalId?: string;
+  unrecordedShareMints: ReadonlySet<string> | undefined;
+}) {
+  const t = useTranslations();
+  const href = useProjectHref();
 
   // An empty or failed list sits in the middle of the rows' footprint.
-  const centered = !isLoading && activePositions.length === 0;
+  const centered = !isLoading && positions.length === 0;
   let body: ReactNode;
   if (isLoading) {
     body = <EarnTableSkeleton columns={HOLDINGS_POSITION_COLUMNS} rows={2} />;
-  } else if (failed && activePositions.length === 0) {
+  } else if (failed && positions.length === 0) {
     body = (
       <ListEmptyState
         description={t("DashboardMarkets.treasury.vaultPositionsErrorDescription")}
         message={t("DashboardMarkets.treasury.vaultPositionsErrorTitle")}
       />
     );
-  } else if (activePositions.length === 0) {
+  } else if (positions.length === 0) {
     // "No positions" is a claim of ABSENCE, so it needs the same witness every other surface
     // needs. Receipt tokens with no row behind them, or a witness that could not be built,
     // mean holdings may exist that this list cannot show.
@@ -609,83 +549,7 @@ function HoldingsPositions({
         />
       );
   } else {
-    body = (
-      <div className={EARN_TABLE_FRAME}>
-        <Table className={EARN_TABLE} data-holdings-table="positions">
-          <TableHeader>
-            <TableRow>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.position)}>
-                {t("DashboardMarkets.treasury.position")}
-              </TableHead>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.wallet)}>
-                {t("DashboardMarkets.treasury.custodyWallet")}
-              </TableHead>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.status)}>
-                {t("DashboardMarkets.treasury.positionStatus")}
-              </TableHead>
-              <SortableNumericTableHead
-                className={HOLDINGS_POSITION_COLUMNS.balance}
-                direction={balanceSort}
-                onToggle={() =>
-                  setBalanceSort((current) =>
-                    current === "descending" ? "ascending" : "descending"
-                  )
-                }
-              >
-                {t("DashboardMarkets.treasury.balance")}
-              </SortableNumericTableHead>
-              <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_POSITION_COLUMNS.actions)}>
-                <span className="sr-only">{t("DashboardMarkets.treasury.actions")}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {activePositions.map((position) => {
-              const asset = earnMintAsset(position.tokenMint);
-              const wallet = walletById.get(position.custodyWalletId);
-              const balance = balanceOf(position);
-              const status = vaultPositionStatus(latestActivityByPositionId.get(position.id));
-              return (
-                <TableRow key={position.id}>
-                  <TableCell
-                    className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}
-                  >
-                    <EarnRowIdentity
-                      asset={asset}
-                      detail={earnDetailLine([earnProviderLabel(position.provider), asset.symbol])}
-                      name={positionDisplayName(position)}
-                    />
-                  </TableCell>
-                  <TableCell
-                    className={cn(
-                      PAYMENTS_TABLE_CELL,
-                      HOLDINGS_POSITION_COLUMNS.wallet,
-                      "truncate text-secondary"
-                    )}
-                  >
-                    {wallet?.label?.trim() ||
-                      shortenMarketAddress(wallet?.publicKey ?? position.custodyWalletId)}
-                  </TableCell>
-                  <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.status)}>
-                    <HoldingsPositionStatus status={status} />
-                  </TableCell>
-                  <HoldingsPositionBalanceCell
-                    formattedBalance={formatTokenValue(balance.value, position.tokenMint, locale)}
-                    lastVerifiedAt={balance.lastVerifiedAt}
-                    parIntermediate={position.parIntermediate}
-                    status={status}
-                    syncing={balance.syncing}
-                  />
-                  <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
-                    <HoldingsPositionActions onWithdraw={onWithdraw} position={position} />
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
-    );
+    body = <HoldingsPositionsTable {...rows} positions={positions} table="positions" />;
   }
 
   return (
@@ -708,475 +572,149 @@ function HoldingsPositions({
 }
 
 /**
- * A strategy row's way in: Deposit where this project can fund it, otherwise the reason it
- * cannot, as words. A Sandbox project browses Mainnet vaults without funding them.
+ * No longer offered: holdings in strategies the shelf no longer lists, closed to deposits and
+ * left out of the readings, with their exits open. Drawn only when there are some.
  */
-function StrategyAction({
-  environment,
-  onDeposit,
-  providerAccess,
-  strategy,
-  hint = true,
-}: {
-  environment: SdpEnvironment;
-  onDeposit: (strategy: EarnStrategy) => void;
-  providerAccess: EarnProviderAccess | null;
-  strategy: EarnStrategy;
-  /** The table explains "Mainnet only" with an info hint; the details footer's words suffice. */
-  hint?: boolean;
-}) {
-  const t = useTranslations();
-  // A read-only member (`viewer`) sees the shelf but no way in, which the API refuses them.
-  const canWrite = useCanWrite();
-  if (!canWrite) return null;
-  const availability = earnVaultDepositAvailability(strategy, environment, providerAccess);
-  const sandboxMainnet = environment === "sandbox" && strategy.hostCluster === "mainnet-beta";
-  if (availability === "available" && !sandboxMainnet) {
-    return (
-      <Button onClick={() => onDeposit(strategy)} size="sm" type="button" variant="outline">
-        {t("DashboardMarkets.treasury.deposit")}
-      </Button>
-    );
-  }
-  const reason = sandboxMainnet
-    ? t("DashboardMarkets.treasury.clusterUnavailable", {
-        cluster: SOLANA_CLUSTER_LABELS["mainnet-beta"],
-      })
-    : earnDepositAvailabilityLabel(availability, HOLDINGS_AVAILABILITY_LABELS, strategy, t);
-  // The reason wraps rather than truncates: on a phone its column is too narrow for two words.
-  return (
-    <span className="inline-flex max-w-full items-center justify-end gap-1.5 text-tertiary">
-      <span className="min-w-0 whitespace-normal text-right" data-holdings-deposit-unavailable>
-        {reason}
-      </span>
-      {sandboxMainnet && hint ? (
-        <InfoHint
-          className="shrink-0"
-          text={t("DashboardMarkets.treasury.mainnetDepositUnavailable")}
-        />
-      ) : null}
-    </span>
-  );
-}
-
-function StrategyRate({ strategy }: { strategy: EarnStrategy }) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const timeZone = useTimeZone();
-  const timestamp = formatDateTime(locale, timeZone, strategy.rate?.observedAt);
-  const observation = timestamp
-    ? t("DashboardEarn.core.rateObserved", { timestamp })
-    : t("DashboardEarn.core.rateObservationUnknown");
-  const provenance = t("DashboardEarn.core.rateProviderReported", {
-    provider: earnProviderLabel(strategy.rate?.source.provider ?? strategy.provider),
-  });
-  return (
-    <span className="inline-flex items-center justify-end gap-1.5">
-      {formatProviderApy(earnStrategyRateValue(strategy), locale)}
-      <InfoHint text={`${provenance} ${observation}`} />
-    </span>
-  );
-}
-
-function StrategyTable({
-  environment,
-  onDeposit,
+function HoldingsRetiredPositions({
   positions,
-  providerAccess,
-  strategies,
-  unrecordedShareMints,
-}: {
-  environment: SdpEnvironment;
-  onDeposit: (strategy: EarnStrategy) => void;
-  positions: readonly EarnVaultPosition[] | undefined;
-  providerAccess: EarnProviderAccess | null;
-  strategies: readonly EarnStrategy[];
-  unrecordedShareMints: ReadonlySet<string> | undefined;
-}) {
+  ...rows
+}: HoldingsPositionRows & { positions: readonly EarnVaultPosition[] }) {
   const t = useTranslations();
-  const locale = useLocale();
-  const [strategySort, setStrategySort] = useState<{
-    direction: NumericSortDirection;
-    field: StrategySortField;
-  }>({ direction: "descending", field: "apy" });
-  const sortedStrategies = useMemo(() => {
-    const sortedByMetric = sortByOptionalDecimal(
-      strategies,
-      strategySort.field === "apy"
-        ? (strategy) => knownWireDecimal(earnStrategyRateValue(strategy))
-        : (strategy) => knownWireDecimal(strategyTvlUsd(strategy)),
-      strategySort.direction
-    );
-    return sortedByMetric.sort(
-      (left, right) => strategyNetworkRank(left) - strategyNetworkRank(right)
-    );
-  }, [strategies, strategySort]);
-  const toggleStrategySort = (field: StrategySortField) => {
-    setStrategySort((current) => ({
-      direction:
-        current.field === field && current.direction === "descending" ? "ascending" : "descending",
-      field,
-    }));
-  };
-  const canWrite = useCanWrite();
-
-  return (
-    <div className={EARN_TABLE_FRAME}>
-      <Table className={EARN_TABLE} data-holdings-table="strategies">
-        <TableHeader>
-          <TableRow>
-            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_STRATEGY_COLUMNS.strategy)}>
-              {t("DashboardMarkets.treasury.strategy")}
-            </TableHead>
-            <SortableNumericTableHead
-              className={HOLDINGS_STRATEGY_COLUMNS.apy}
-              direction={strategySort.field === "apy" ? strategySort.direction : "none"}
-              onToggle={() => toggleStrategySort("apy")}
-            >
-              {t("DashboardMarkets.treasury.apy")}
-            </SortableNumericTableHead>
-            <SortableNumericTableHead
-              className={HOLDINGS_STRATEGY_COLUMNS.tvl}
-              direction={strategySort.field === "tvl" ? strategySort.direction : "none"}
-              onToggle={() => toggleStrategySort("tvl")}
-            >
-              {t("DashboardMarkets.treasury.tvl")}
-            </SortableNumericTableHead>
-            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_STRATEGY_COLUMNS.position)}>
-              {t("DashboardMarkets.treasury.yourPosition")}
-            </TableHead>
-            <TableHead className={cn(PAYMENTS_TABLE_HEAD, HOLDINGS_STRATEGY_COLUMNS.actions)}>
-              <span className="sr-only">{t("DashboardMarkets.treasury.actions")}</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {sortedStrategies.map((strategy) => {
-            const asset = earnStrategyAsset(strategy);
-            const position = positions
-              ? strategyPositionValue(strategy, positions, unrecordedShareMints)
-              : null;
-            const positionUnavailable =
-              position === null ||
-              position.unrecorded === true ||
-              (position.count > 0 && position.value === undefined);
-            return (
-              <StrategyDetailsRow
-                key={strategy.id}
-                asset={asset}
-                name={strategy.name}
-                detail={earnDetailLine([
-                  earnProviderLabel(strategy.provider),
-                  ...(strategy.hostCluster === "devnet" ? [SOLANA_CLUSTER_LABELS.devnet] : []),
-                ])}
-                identityClassName={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.strategy)}
-                strategy={strategy}
-                // A read-only member's modal footer renders nothing: the same
-                // canWrite gate the actions cell applies.
-                action={
-                  canWrite
-                    ? (close) => (
-                        <StrategyAction
-                          environment={environment}
-                          providerAccess={providerAccess}
-                          strategy={strategy}
-                          onDeposit={(value) => {
-                            close();
-                            onDeposit(value);
-                          }}
-                          hint={false}
-                        />
-                      )
-                    : undefined
-                }
-              >
-                <TableCell
-                  className={cn(
-                    PAYMENTS_TABLE_CELL,
-                    HOLDINGS_STRATEGY_COLUMNS.apy,
-                    "text-primary tabular-nums"
-                  )}
-                >
-                  <StrategyRate strategy={strategy} />
-                </TableCell>
-                <TableCell
-                  className={cn(
-                    PAYMENTS_TABLE_CELL,
-                    HOLDINGS_STRATEGY_COLUMNS.tvl,
-                    "text-primary tabular-nums"
-                  )}
-                >
-                  {formatCompactUsd(strategyTvlUsd(strategy), locale)}
-                </TableCell>
-                <TableCell
-                  className={cn(
-                    PAYMENTS_TABLE_CELL,
-                    HOLDINGS_STRATEGY_COLUMNS.position,
-                    "text-primary tabular-nums"
-                  )}
-                >
-                  {position === null || position.unrecorded || position.count === 0
-                    ? "—"
-                    : asset
-                      ? formatTokenValue(position.value, asset.mint, locale)
-                      : formatProviderAmount(position.value, locale)}
-                  {positionUnavailable ? (
-                    <span className="block truncate text-tertiary">
-                      {t("DashboardMarkets.treasury.positionValueUnavailable")}
-                    </span>
-                  ) : null}
-                </TableCell>
-                <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.actions)}>
-                  <StrategyAction
-                    environment={environment}
-                    onDeposit={onDeposit}
-                    providerAccess={providerAccess}
-                    strategy={strategy}
-                  />
-                </TableCell>
-              </StrategyDetailsRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-
-type CatalogueShelf = "devnet" | "mainnet";
-
-/**
- * One Sandbox shelf that failed while the other still has rows: said above them, since either
- * shelf can fail on its own without taking the other's rows off the screen. A shelf still
- * loading only turns the Refresh mark; the rows already there stay put.
- */
-function CatalogueShelfError({ shelf }: { shelf: CatalogueShelf }) {
-  const t = useTranslations();
-  return (
-    <Callout live variant="warning">
-      {shelf === "devnet"
-        ? t("DashboardMarkets.treasury.devnetStrategiesUnavailable")
-        : t("DashboardMarkets.treasury.mainnetStrategiesUnavailable")}
-    </Callout>
-  );
-}
-
-interface HoldingsStrategiesProps {
-  devnetFailed: boolean;
-  devnetLoading: boolean;
-  environment: SdpEnvironment;
-  failed: boolean;
-  isLoading: boolean;
-  mainnetFailed: boolean;
-  mainnetLoading: boolean;
-  onDeposit: (strategy: EarnStrategy) => void;
-  positions: readonly EarnVaultPosition[] | undefined;
-  providerAccess: EarnProviderAccess | null;
-  strategies: readonly EarnStrategy[] | undefined;
-  unrecordedShareMints: ReadonlySet<string> | undefined;
-}
-
-/** The shelf's rows, or what stands in for them while they load, fail or come back empty. */
-function StrategiesBody({
-  devnetFailed,
-  environment,
-  failed,
-  isLoading,
-  mainnetFailed,
-  onDeposit,
-  positions,
-  providerAccess,
-  strategies,
-  unrecordedShareMints,
-}: Omit<HoldingsStrategiesProps, "devnetLoading" | "mainnetLoading">) {
-  const t = useTranslations();
-  if (isLoading) return <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />;
-  if (failed) {
-    return (
-      <ListEmptyState
-        description={t("DashboardMarkets.treasury.strategiesErrorDescription")}
-        message={t("DashboardMarkets.treasury.strategiesErrorTitle")}
-      />
-    );
-  }
-  if (strategies === undefined || strategies.length === 0) {
-    return (
-      <ListEmptyState
-        description={t("DashboardMarkets.treasury.strategiesEmptyDescription")}
-        message={t("DashboardMarkets.treasury.strategiesEmptyTitle")}
-      />
-    );
-  }
-  return (
-    <>
-      {mainnetFailed ? <CatalogueShelfError shelf="mainnet" /> : null}
-      {devnetFailed ? <CatalogueShelfError shelf="devnet" /> : null}
-      <StrategyTable
-        environment={environment}
-        onDeposit={onDeposit}
-        positions={positions}
-        providerAccess={providerAccess}
-        strategies={strategies}
-        unrecordedShareMints={unrecordedShareMints}
-      />
-    </>
-  );
-}
-
-/**
- * Says the shelf is re-reading behind rows already on screen, for a screen reader; the tab row's
- * read stamp is the refresh.
- */
-function StrategiesLoadingStatus({ mainnetLoading }: { mainnetLoading: boolean }) {
-  const t = useTranslations();
-  return (
-    <span className="sr-only" role="status">
-      {t(
-        mainnetLoading
-          ? "DashboardMarkets.treasury.mainnetStrategiesLoading"
-          : "DashboardMarkets.treasury.devnetStrategiesLoading"
-      )}
-    </span>
-  );
-}
-
-function HoldingsStrategies({
-  devnetFailed,
-  devnetLoading,
-  environment,
-  failed,
-  isLoading,
-  mainnetFailed,
-  mainnetLoading,
-  onDeposit,
-  positions,
-  providerAccess,
-  strategies,
-  unrecordedShareMints,
-}: HoldingsStrategiesProps) {
-  const t = useTranslations();
-  // The project's own shelf: devnet's lane in sandbox, the base shelf in production.
-  const shelfDeposits = holdingsShelfDeposits({
-    environment,
-    failed: environment === "sandbox" ? devnetFailed : failed,
-    loading: environment === "sandbox" ? devnetLoading : isLoading,
-    providerAccess,
-    strategies,
-  });
-  const hasRows = !isLoading && !failed && strategies !== undefined && strategies.length > 0;
-
+  if (positions.length === 0) return null;
   return (
     <RecordBlock
-      aside={
-        hasRows && (mainnetLoading || devnetLoading) ? (
-          <StrategiesLoadingStatus mainnetLoading={mainnetLoading} />
-        ) : undefined
-      }
-      hint={t(holdingsStrategiesDisclosureKey(shelfDeposits, providerAccess))}
-      title={t("DashboardMarkets.treasury.strategiesTitle")}
+      hint={t("DashboardMarkets.treasury.noLongerOfferedHint")}
+      title={t("DashboardMarkets.treasury.noLongerOfferedTitle")}
     >
-      {/* A failed or empty shelf sits in the middle of the four rows it replaces. */}
-      <div className={cn(HOLDINGS_STRATEGIES_BODY, !isLoading && !hasRows && "justify-center")}>
-        <StrategiesBody
-          devnetFailed={devnetFailed}
-          environment={environment}
-          failed={failed}
-          isLoading={isLoading}
-          mainnetFailed={mainnetFailed}
-          onDeposit={onDeposit}
-          positions={positions}
-          providerAccess={providerAccess}
-          strategies={strategies}
-          unrecordedShareMints={unrecordedShareMints}
-        />
-      </div>
+      <HoldingsPositionsTable {...rows} positions={positions} table="retired-positions" />
     </RecordBlock>
   );
 }
 
-interface EarnHoldingsWorkspaceContentProps {
+/**
+ * The positions each list shows, newest first as the API orders them: an open one, or one whose
+ * balance is still syncing, under No longer offered when its strategy left the shelf
+ * (`offShelfPositionIds`), otherwise under Active positions.
+ */
+function partitionListedPositions(
+  positions: readonly EarnVaultPosition[] | undefined,
+  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance,
+  offShelfPositionIds: ReadonlySet<string> | undefined
+) {
+  const active: EarnVaultPosition[] = [];
+  const retired: EarnVaultPosition[] = [];
+  for (const position of positions ?? []) {
+    if (!isOpenVaultPosition(position) && !balanceOf(position).syncing) continue;
+    (offShelfPositionIds?.has(position.id) ? retired : active).push(position);
+  }
+  return { active, retired };
+}
+
+interface EarnHoldingsWorkspaceContentProps
+  extends Pick<
+    HoldingsStrategiesProps,
+    "environment" | "onDeposit" | "providerAccess" | "strategies"
+  > {
   allocation: HoldingsAllocation;
+  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
+  balancesRefreshing: boolean;
   catalogueFailed: boolean;
   catalogueLoading: boolean;
-  catalogueStrategies: readonly EarnStrategy[] | undefined;
   devnetCatalogueFailed: boolean;
   devnetCatalogueLoading: boolean;
-  environment: SdpEnvironment;
+  /** Net return to date, signed; undefined while unknown. */
+  earned: string | undefined;
   mainnetCatalogueFailed: boolean;
   mainnetCatalogueLoading: boolean;
   /** What waits on the owner (Earn's Needs action), under the summary. */
   needsYou?: ReactNode;
-  onDeposit: (strategy: EarnStrategy) => void;
   onWithdrawPosition: (
     position: EarnVaultPosition,
     parSource?: EarnVaultParRedemptionSource
   ) => void;
+  /** The shared operations feed, for what each position has under way. */
+  operations: readonly Operation[] | undefined;
   portfolioApy: string | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   positionsFailed: boolean;
+  /**
+   * Until the positions and the project's own shelf both read: the shelf decides which list an
+   * open position belongs in, so one it no longer offers never shows under Active positions first.
+   */
   positionsLoading: boolean;
-  balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
-  providerAccess: EarnProviderAccess | null;
   /** A withdrawal waiting on its provider request for a position this tab no longer lists. */
   recoverableWithdrawalId?: string;
   summaryLoading: boolean;
-  balancesRefreshing: boolean;
-  vaultDeposits: readonly TrackedVaultDeposit[];
-  vaultWithdrawals: readonly TrackedVaultWithdrawal[];
   /** The custody wallets, to name each position's wallet. */
   wallets: readonly EarnFundingWallet[];
 }
 
 /**
- * Earn's Strategies tab, in the page column the shell titles: the summary, what waits on the
- * owner, open positions and the strategies available to deposit into.
+ * Earn's Strategies tab, in the page column the shell titles: the readings, what waits on the
+ * owner, active positions, the strategies available to deposit into, and holdings the shelf no
+ * longer offers.
  */
 export function EarnHoldingsWorkspaceContent({
   allocation,
+  balanceOf,
+  balancesRefreshing,
   catalogueFailed,
   catalogueLoading,
-  catalogueStrategies,
   devnetCatalogueFailed,
   devnetCatalogueLoading,
+  earned,
   environment,
   mainnetCatalogueFailed,
   mainnetCatalogueLoading,
   needsYou,
   onDeposit,
   onWithdrawPosition,
+  operations,
   portfolioApy,
   positions,
   positionsFailed,
   positionsLoading,
-  balanceOf,
   providerAccess,
   recoverableWithdrawalId,
+  strategies,
   summaryLoading,
-  balancesRefreshing,
-  vaultDeposits,
-  vaultWithdrawals,
   wallets,
 }: EarnHoldingsWorkspaceContentProps) {
+  const walletById = useMemo(
+    () => new Map(wallets.map((wallet) => [wallet.id, wallet] as const)),
+    [wallets]
+  );
+  const listed = useMemo(
+    () => partitionListedPositions(positions, balanceOf, allocation.offShelfPositionIds),
+    [allocation.offShelfPositionIds, balanceOf, positions]
+  );
+  const inFlight = useMemo(
+    () =>
+      earnInFlightMovementByPosition(
+        operations,
+        earnTopUpPosition([...listed.active, ...listed.retired], strategies)
+      ),
+    [listed, operations, strategies]
+  );
+  const positionRows = { balanceOf, inFlight, onWithdraw: onWithdrawPosition, walletById };
   return (
     <RecordStack>
       <HoldingsSummary
         allocation={allocation}
+        earned={earned}
+        environment={environment}
         estimatedApy={portfolioApy}
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
       />
       {needsYou}
       <HoldingsPositions
-        balanceOf={balanceOf}
-        deposits={vaultDeposits}
+        {...positionRows}
         failed={positionsFailed}
         isLoading={positionsLoading}
-        onWithdraw={onWithdrawPosition}
-        positions={positions}
+        positions={listed.active}
         recoverableWithdrawalId={recoverableWithdrawalId}
         unrecordedShareMints={allocation.unrecordedShareMints}
-        wallets={wallets}
-        withdrawals={vaultWithdrawals}
       />
       <HoldingsStrategies
         devnetFailed={devnetCatalogueFailed}
@@ -1189,9 +727,10 @@ export function EarnHoldingsWorkspaceContent({
         onDeposit={onDeposit}
         positions={positionsFailed ? undefined : positions}
         providerAccess={providerAccess}
-        strategies={catalogueStrategies}
+        strategies={strategies}
         unrecordedShareMints={allocation.unrecordedShareMints}
       />
+      <HoldingsRetiredPositions {...positionRows} positions={listed.retired} />
     </RecordStack>
   );
 }

@@ -10,7 +10,12 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { HOLDINGS_POSITIONS_BODY, HOLDINGS_STRATEGIES_BODY } from "./earn/holdings/holdings-layout";
+import {
+  HOLDINGS_POSITIONS_BODY,
+  HOLDINGS_STRATEGIES_BODY,
+  HOLDINGS_STRATEGIES_SEARCH,
+  HOLDINGS_STRATEGIES_TOOLBAR,
+} from "./earn/holdings/holdings-layout";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
@@ -88,8 +93,14 @@ describe("Earn tab skeletons", () => {
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(2);
     expect(html).toContain(HOLDINGS_POSITIONS_BODY);
     expect(html).toContain(HOLDINGS_STRATEGIES_BODY);
-    // The positions and strategies heads, five columns each: no Earn tab lists custody wallets.
-    expect(occurrences(html, "<th ")).toBe(10);
+    // Five position columns and six strategy columns: no Earn tab lists custody wallets.
+    expect(occurrences(html, "<th ")).toBe(11);
+    // The strategies list holds its toolbar's place, so the table does not drop when it loads.
+    // The markup escapes the toolbar class's `&` and `>`.
+    expect(html).toContain(
+      HOLDINGS_STRATEGIES_TOOLBAR.replaceAll("&", "&amp;").replaceAll(">", "&gt;")
+    );
+    expect(html).toContain(HOLDINGS_STRATEGIES_SEARCH);
     expect(html).not.toContain("max-w-[90rem]");
   });
 

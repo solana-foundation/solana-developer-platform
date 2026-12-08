@@ -135,6 +135,39 @@ const SHARE_MINT = "Share1111111111111111111111111111111111111";
 const CATALOGUE_SHARE_MINT = "ShareCatalogue11111111111111111111111111111";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
+// The real menu is a dropdown; render its sections flat so a test can press an option.
+vi.mock("@sdp/ui/filter-menu", () => ({
+  FilterMenu: ({ sections }: { sections: { id: string; content: ReactNode }[] }) => (
+    <div>
+      {sections.map((section) => (
+        <div data-filter-section={section.id} key={section.id}>
+          {section.content}
+        </div>
+      ))}
+    </div>
+  ),
+  FilterMenuOptions: ({
+    onChange,
+    options,
+  }: {
+    onChange: (value: string | undefined) => void;
+    options: { value: string; label: string }[];
+  }) => (
+    <>
+      <button data-filter-option="any" onClick={() => onChange(undefined)} type="button" />
+      {options.map((option) => (
+        <button
+          data-filter-option={option.value}
+          key={option.value}
+          onClick={() => onChange(option.value)}
+          type="button"
+        >
+          {option.label}
+        </button>
+      ))}
+    </>
+  ),
+}));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({ sdpEnvironment: mocks.environment }),
   useCanWrite: () => mocks.canWrite,
@@ -605,6 +638,22 @@ function escrowedExit(): Operation {
   };
 }
 
+/** A withdrawal of the whole live position, waiting on its provider request. */
+function liveExit(overrides: Partial<Operation> = {}): Operation {
+  return {
+    ...coreOperation("settling"),
+    id: "live-exit",
+    kind: "earn.withdraw",
+    intent: {
+      kind: "earn.withdraw",
+      positionId: "earn_vault_position_live",
+      amount: { kind: "all" },
+    },
+    resourceRef: { kind: "earn.withdrawal_request", id: "queued-request" },
+    ...overrides,
+  };
+}
+
 /** A deposit into the live strategy from the live wallet that failed: short of SOL for the fee. */
 function failedDeposit(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -691,10 +740,17 @@ function renderWorkspace(view?: EarnHoldingsView) {
   return render(workspaceElement(view));
 }
 
-/** The summary's hero figure: what is deposited across open positions. */
+/** The summary's hero figure: what is in strategies the shelf lists. */
 function summaryFigure(): string | undefined {
-  const label = within(document.body).getByRole("heading", { name: "Deposited" });
+  const label = within(document.body).getByRole("heading", { name: "In strategies" });
   return label.nextElementSibling?.textContent ?? undefined;
+}
+
+/** A block of the tab by its heading: Active positions, No longer offered, and so on. */
+function section(name: string): HTMLElement {
+  const block = screen.getByRole("heading", { name }).closest("section");
+  if (!block) throw new Error(`Expected the ${name} block`);
+  return block;
 }
 
 /** The Active positions row for the recorded live position. */
@@ -707,6 +763,33 @@ function livePositionRow(): HTMLTableRowElement {
     );
   if (!row) throw new Error("Expected position row");
   return row;
+}
+
+/** Each body row's first cell, as its text reads: the name with its detail line. */
+function firstColumn(table: HTMLTableElement): (string | null | undefined)[] {
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+}
+
+/** The Available strategies table. */
+function strategiesTable(): HTMLTableElement {
+  const table = section("Available strategies").querySelector("table");
+  if (!table) throw new Error("Expected the available strategies table");
+  return table;
+}
+
+/** The live position's row under Active positions. */
+function liveRow(): HTMLTableRowElement {
+  const row = within(section("Active positions")).getByText("Steakhouse USDC").closest("tr");
+  if (!row) throw new Error("Expected the live position row");
+  return row;
+}
+
+/** The live position's Status cell: the word and its reason. */
+function liveStatus(): string | null | undefined {
+  return within(liveRow()).getAllByRole("cell")[3]?.textContent;
 }
 
 // The devnet strategy rows carry the cluster badge, and a name can exist on
@@ -964,7 +1047,7 @@ describe("EarnHoldingsWorkspace", () => {
       within(activePositionsTable)
         .getAllByRole("columnheader")
         .map((header) => header.textContent)
-    ).toEqual(["Position", "Wallet", "Status", "Balance", "Actions"]);
+    ).toEqual(["Position", "Balance", "Wallet", "Status", "Actions"]);
     // Status reads as words in its tone, not a pill: in its column, and under the balance on a
     // phone, where the column drops out.
     const statusWords = within(vaultPositionRow).getAllByText("Active");
@@ -974,13 +1057,16 @@ describe("EarnHoldingsWorkspace", () => {
       statusWords.some((word) => word.closest("td")?.querySelector("[data-earn-vault-balance]"))
     ).toBe(true);
 
-    // PRO-1723: the allocation summary totals the float above the tables.
-    expect(screen.getByText("Deposited")).toBeTruthy();
+    // PRO-1723: the summary totals what is in strategies above the tables. The retired vault is
+    // off the shelf, so it is listed under No longer offered and left out of the figure.
     expect(screen.getByText("est. APY")).toBeTruthy();
-    expect(summaryFigure()).toBe("$130.50");
+    expect(summaryFigure()).toBe("$125.25");
     expect(screen.queryByText("kUSDC")).toBeNull();
     expect(screen.queryByText("119.5")).toBeNull();
-    expect(screen.getByText("Retired provider vault")).toBeTruthy();
+    expect(within(section("Active positions")).queryByText("Retired provider vault")).toBeNull();
+    const retired = section("No longer offered");
+    expect(within(retired).getByText("Retired provider vault")).toBeTruthy();
+    expect(within(retired).getByRole("button", { name: "Withdraw" })).toBeTruthy();
     expect(screen.queryByText("Exited provider vault")).toBeNull();
 
     // The exit verb is LIVE (PRO-1702) and takes no availability gate: money
@@ -1003,12 +1089,43 @@ describe("EarnHoldingsWorkspace", () => {
     const view = renderWorkspace();
 
     expect(screen.getAllByText("Steakhouse USDC").length).toBeGreaterThan(0);
-    expect(summaryFigure()).toBe("$130.50");
+    expect(screen.getByText("Retired provider vault")).toBeTruthy();
+    expect(summaryFigure()).toBe("$125.25");
     expect(screen.queryByRole("button", { name: "Deposit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
     view.rerender(workspaceElement("movements"));
     expect(coreFeed).toBeDefined();
     expect(coreFeed?.withdrawalRecovery).toBeUndefined();
+  });
+
+  it("reads each position's status from the feed, the reason in words", async () => {
+    renderWorkspace();
+    expect(liveStatus()).toBe("Active");
+
+    await publishFeed([liveExit()]);
+    expect(liveStatus()).toBe("WithdrawingWaiting for provider settlement");
+    // A second exit while the first is under way withdraws more.
+    expect(within(liveRow()).getByRole("button", { name: "Withdraw more" })).toBeTruthy();
+    expect(within(liveRow()).queryByRole("button", { name: "Withdraw" })).toBeNull();
+  });
+
+  it("reads a top-up on the position it adds to before SDP records it", async () => {
+    renderWorkspace();
+    const topUp = failedDeposit({
+      id: "unsigned-top-up",
+      status: "awaiting_signature",
+      nextAction: { type: "wait", reason: "Waiting for a signature" },
+      error: null,
+    });
+
+    // SDP names a deposit's position once it lands; until then its wallet and strategy do.
+    await publishFeed([topUp]);
+    expect(liveStatus()).toBe("DepositingWaiting for a signature");
+
+    // An exit started after it is the newer movement, so the row reads that one.
+    await publishFeed([topUp, liveExit({ createdAt: "2026-11-19T00:00:00Z" })]);
+    expect(liveStatus()).toBe("WithdrawingWaiting for provider settlement");
+    expect(within(liveRow()).getByRole("button", { name: "Withdraw more" })).toBeTruthy();
   });
 
   it("keeps a position its par intermediate still funds and offers only its par redemption", async () => {
@@ -1032,7 +1149,9 @@ describe("EarnHoldingsWorkspace", () => {
       "$2,000.00"
     );
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
-    expect(summaryFigure()).toBe("$2,130.50");
+    // Its vault is off the shelf: listed under No longer offered, out of In strategies.
+    expect(residualRow.closest("section")).toBe(section("No longer offered"));
+    expect(summaryFigure()).toBe("$125.25");
 
     await userEvent
       .setup()
@@ -1045,7 +1164,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(coreFeed?.withdrawalRecovery?.positions).toEqual([]);
   });
 
-  it("renders lean strategy columns with the provider under each strategy", () => {
+  it("renders strategy columns with the provider under each strategy and liquidity in words", () => {
     renderWorkspace();
 
     const instantRow = screen
@@ -1054,8 +1173,8 @@ describe("EarnHoldingsWorkspace", () => {
       .find((row) => row?.textContent?.includes("6.2%"));
     if (!instantRow) throw new Error("Expected the instant strategy row");
     expect(within(instantRow).getByText("Kamino · Devnet")).toBeTruthy();
-    expect(within(instantRow).queryByText("Instant")).toBeNull();
-    expect(within(instantRow).getAllByRole("cell")).toHaveLength(5);
+    expect(within(instantRow).getByText("Instant")).toBeTruthy();
+    expect(within(instantRow).getAllByRole("cell")).toHaveLength(6);
 
     const strategyTable = instantRow.closest("table");
     if (!strategyTable) throw new Error("Expected the available strategies table");
@@ -1063,15 +1182,19 @@ describe("EarnHoldingsWorkspace", () => {
       within(strategyTable)
         .getAllByRole("columnheader")
         .map((header) => header.textContent)
-    ).toEqual(["Strategy", "APY", "TVL", "Your position", "Actions"]);
+    ).toEqual(["Strategy", "Your position", "APY", "TVL", "Liquidity", "Actions"]);
     expect(within(instantRow).getByText("$12.3M")).toBeTruthy();
+    expect(within(instantRow).getAllByRole("cell")[1]?.textContent).toBe("$125.25");
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    expect(within(delayedRow).queryByText("Delayed · 7 days")).toBeNull();
-    // No observed APY renders the placeholder, never a fabricated rate.
-    expect(within(delayedRow).getAllByRole("cell")[1]?.textContent).toBe("\u2014");
+    // Liquidity names the redemption delay, never a capped instant amount.
+    expect(within(delayedRow).getByText("T+7 days")).toBeTruthy();
+    // No position and no observed APY render the placeholder, never a fabricated figure.
+    const cells = within(delayedRow).getAllByRole("cell");
+    expect(cells[1]?.textContent).toBe("\u2014");
+    expect(cells[2]?.textContent).toBe("\u2014");
     expect(delayedRow.textContent).not.toMatch(/\d%/);
   });
 
@@ -1232,102 +1355,134 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps positions newest first until sorted, and sorts balances, APYs and TVLs with unavailable values last", async () => {
+  it("keeps positions newest first until sorted by balance", async () => {
+    // Two holdings off the shelf: the retired vault and one its par intermediate still funds.
+    mocks.exitedPositionParIntermediate = {
+      mint: "wYLDS111111111111111111111111111111111111111",
+      amount: "2000",
+      withdrawableAmount: "2000",
+      tokenValue: "2000",
+    };
     const user = userEvent.setup();
     renderWorkspace();
 
-    const activeSection = screen
-      .getByRole("heading", { name: "Active positions" })
-      .closest("section");
-    const strategiesSection = screen
-      .getByRole("heading", { name: "Available strategies" })
-      .closest("section");
-    const activeTable = activeSection?.querySelector("table");
-    const strategiesTable = strategiesSection?.querySelector("table");
-    if (!activeTable || !strategiesTable) throw new Error("Expected both holdings tables");
-
-    const firstColumn = (table: HTMLTableElement) =>
-      within(table)
-        .getAllByRole("row")
-        .slice(1)
-        .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
-
-    const balanceHeader = within(activeTable).getByRole("columnheader", { name: "Balance" });
+    const table = section("No longer offered").querySelector("table");
+    if (!table) throw new Error("Expected the no longer offered table");
+    const balanceHeader = within(table).getByRole("columnheader", { name: "Balance" });
     // The API's order, newest first: a balance that changes under an action never moves its row.
     expect(balanceHeader.getAttribute("aria-sort")).toBe("none");
-    expect(firstColumn(activeTable)).toEqual([
-      "Steakhouse USDCKamino · USDC",
+    expect(firstColumn(table)).toEqual([
       "Retired provider vaultKamino · USDC",
+      "Exited provider vaultKamino · USDC",
     ]);
 
-    await user.click(within(activeTable).getByRole("button", { name: "Balance" }));
+    await user.click(within(table).getByRole("button", { name: "Balance" }));
     expect(balanceHeader.getAttribute("aria-sort")).toBe("descending");
-    expect(firstColumn(activeTable)).toEqual([
-      "Steakhouse USDCKamino · USDC",
+    expect(firstColumn(table)).toEqual([
+      "Exited provider vaultKamino · USDC",
       "Retired provider vaultKamino · USDC",
     ]);
 
-    await user.click(within(activeTable).getByRole("button", { name: "Balance" }));
+    await user.click(within(table).getByRole("button", { name: "Balance" }));
     expect(balanceHeader.getAttribute("aria-sort")).toBe("ascending");
-    expect(firstColumn(activeTable)).toEqual([
+    expect(firstColumn(table)).toEqual([
       "Retired provider vaultKamino · USDC",
-      "Steakhouse USDCKamino · USDC",
+      "Exited provider vaultKamino · USDC",
     ]);
+  });
 
-    const apyHeader = within(strategiesTable).getByRole("columnheader", { name: "APY" });
-    const tvlHeader = within(strategiesTable).getByRole("columnheader", { name: "TVL" });
-    expect(apyHeader.getAttribute("aria-sort")).toBe("descending");
-    expect(tvlHeader.getAttribute("aria-sort")).toBe("none");
-    expect(firstColumn(strategiesTable)).toEqual([
+  it("lists strategies held first, then by name, and sorts by APY or TVL with unavailable values last", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    const sortBy = async (name: string) => {
+      await user.click(screen.getByRole("combobox", { name: "Sort" }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    // Sandbox lists its own Devnet shelf first; the Mainnet preview stays below whatever the sort.
+    expect(firstColumn(strategiesTable())).toEqual([
+      "Steakhouse USDCKamino · Devnet",
+      "Allez USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
+      "Veda Treasury FundVeda · Devnet",
+      "Allez USDCKamino",
       "Kamino JLP VaultKamino",
       "Steakhouse USDCKamino",
-      "Allez USDCKamino",
+    ]);
+
+    await sortBy("APY");
+    expect(firstColumn(strategiesTable())).toEqual([
       "Steakhouse USDCKamino · Devnet",
       "Kamino Vault USDCKamino · Devnet",
       "RockawayX RWA USDCKamino · Devnet",
       "Allez USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
+      "Kamino JLP VaultKamino",
+      "Steakhouse USDCKamino",
+      "Allez USDCKamino",
     ]);
 
-    await user.click(within(strategiesTable).getByRole("button", { name: "APY" }));
-    expect(apyHeader.getAttribute("aria-sort")).toBe("ascending");
-    expect(firstColumn(strategiesTable)).toEqual([
-      "Allez USDCKamino",
-      "Steakhouse USDCKamino",
-      "Kamino JLP VaultKamino",
-      "Allez USDCKamino · Devnet",
-      "RockawayX RWA USDCKamino · Devnet",
-      "Kamino Vault USDCKamino · Devnet",
-      "Steakhouse USDCKamino · Devnet",
-      "Veda Treasury FundVeda · Devnet",
-    ]);
-
-    await user.click(within(strategiesTable).getByRole("button", { name: "TVL" }));
-    expect(apyHeader.getAttribute("aria-sort")).toBe("none");
-    expect(tvlHeader.getAttribute("aria-sort")).toBe("descending");
-    expect(firstColumn(strategiesTable)).toEqual([
-      "Steakhouse USDCKamino",
-      "Kamino JLP VaultKamino",
-      "Allez USDCKamino",
+    await sortBy("TVL");
+    expect(firstColumn(strategiesTable())).toEqual([
       "Allez USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
       "RockawayX RWA USDCKamino · Devnet",
       "Kamino Vault USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
+      "Steakhouse USDCKamino",
+      "Kamino JLP VaultKamino",
+      "Allez USDCKamino",
     ]);
 
-    await user.click(within(strategiesTable).getByRole("button", { name: "TVL" }));
-    expect(tvlHeader.getAttribute("aria-sort")).toBe("ascending");
-    expect(firstColumn(strategiesTable)).toEqual([
-      "Allez USDCKamino",
-      "Kamino JLP VaultKamino",
-      "Steakhouse USDCKamino",
+    await sortBy("Name");
+    expect(firstColumn(strategiesTable())).toEqual([
+      "Allez USDCKamino · Devnet",
       "Kamino Vault USDCKamino · Devnet",
       "RockawayX RWA USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
-      "Allez USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
+      "Allez USDCKamino",
+      "Kamino JLP VaultKamino",
+      "Steakhouse USDCKamino",
     ]);
+  });
+
+  it("composes filters and search in the same table, and clears them when nothing matches", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    const table = strategiesTable();
+    const toolbar = section("Available strategies");
+    const choose = (filter: string, value: string) => {
+      const option = toolbar.querySelector(
+        `[data-filter-section="${filter}"] [data-filter-option="${value}"]`
+      );
+      if (!(option instanceof HTMLElement)) throw new Error(`Expected ${filter}: ${value}`);
+      return user.click(option);
+    };
+    const names = () => firstColumn(strategiesTable());
+
+    await choose("asset-class", "rwa");
+    expect(names()).toEqual(["Veda Treasury FundVeda · Devnet"]);
+    await choose("asset-class", "any");
+    await choose("provider", "kamino");
+    expect(names()).not.toContain("Veda Treasury FundVeda · Devnet");
+    await choose("holding", "held");
+    expect(names()).toEqual(["Steakhouse USDCKamino · Devnet"]);
+    await choose("holding", "not_held");
+    await user.type(
+      screen.getByRole("searchbox", { name: "Search strategy or provider" }),
+      "allez"
+    );
+    expect(names()).toEqual(["Allez USDCKamino · Devnet", "Allez USDCKamino"]);
+    // A filter, a search or a sort only reorders the rows: the table stays the same element.
+    expect(strategiesTable()).toBe(table);
+
+    await choose("holding", "held");
+    expect(screen.getByText("No strategies match")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(names()).toHaveLength(8);
   });
 
   it("reads an unreadable wallet balance as unavailable across every figure, never zero", () => {
@@ -1349,7 +1504,9 @@ describe("EarnHoldingsWorkspace", () => {
   it("counts an SDP-issued stablecoin the static catalogue cannot know", () => {
     // The API prices what it treats as USD-stable at exactly 1, issued tokens
     // included. Dropping those understated the float, and a wallet holding
-    // only them read $0.00 with a confident 100% deployed.
+    // only them read $0.00 with a confident 100% deployed. On mainnet a swap
+    // funds a deposit from it, so it is a stablecoin to deposit.
+    mocks.environment = "production";
     mocks.walletBalances = [
       {
         token: "kUSDC",
@@ -1372,6 +1529,32 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getAllByText("$1,000.00").length).toBeGreaterThan(0);
     expect(screen.queryByText("$0.00")).toBeNull();
     expect(screen.queryByText("100.0%")).toBeNull();
+  });
+
+  it("counts on Sandbox only the stablecoins a Devnet strategy takes", () => {
+    // Swaps run on mainnet only, so a devnet deposit starts from a mint its strategy takes.
+    mocks.walletBalances = [
+      { token: "USDC", mint: USDC_MINT, amount: "40000000", uiAmount: "40", decimals: 6 },
+      {
+        token: "ACME",
+        mint: "Issued11111111111111111111111111111111111111",
+        amount: "1000000000",
+        uiAmount: "1000",
+        decimals: 6,
+        usdPrice: 1,
+      },
+    ];
+    renderWorkspace();
+
+    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+      "$40.00"
+    );
+    expect(
+      screen.getByLabelText(
+        "USD stablecoins in custody wallets that a Devnet strategy takes. Other stablecoins swap in only on Mainnet."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText("$1,040.00")).toBeNull();
   });
 
   it("never claims an empty positions list over a holding it has no record of", () => {
@@ -1436,7 +1619,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.corruptStableShareMint = true;
     renderWorkspace();
 
-    expect(summaryFigure()).toBe("$130.50");
+    expect(summaryFigure()).toBe("$125.25");
     expect(
       screen.queryByLabelText("A wallet holds vault shares with no matching position")
     ).toBeNull();
@@ -1454,9 +1637,10 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     expect(screen.queryByTestId("holdings-allocation-bar")).toBeNull();
-    expect(screen.getByText("Deposited")).toBeTruthy();
-    expect(screen.getByText("available cash")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "In strategies" })).toBeTruthy();
     expect(screen.getByText("est. APY")).toBeTruthy();
+    expect(screen.getByText("stablecoins to deposit")).toBeTruthy();
+    expect(screen.getByText("earned to date")).toBeTruthy();
   });
 
   it("treats a catalogue row with no share mint as an incomplete vocabulary", () => {
@@ -1481,7 +1665,8 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesStaleError = true;
     renderWorkspace();
 
-    expect(screen.getAllByText("$2,500.00").length).toBeGreaterThan(0);
+    // Stale rows cannot say which mints a Devnet strategy takes either.
+    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1549,13 +1734,13 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesUnavailable = true;
     renderWorkspace();
 
-    expect(screen.getAllByText("$2,500.00").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
     expect(screen.queryByText("5.0%")).toBeNull();
     expect(screen.queryByText("95.0%")).toBeNull();
-    expect(screen.queryByText("$130.50")).toBeNull();
+    expect(summaryFigure()).toBe("\u2014");
     // The wallet card must agree rather than showing a confident total.
     expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
   });
@@ -1908,6 +2093,21 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     expect(catalogue.getByText("Loading Devnet strategies.")).toBeTruthy();
   });
 
+  it("holds Active positions until the project's shelf reads, so a retired one never shows there", () => {
+    mocks.strategiesLoading = true;
+    const view = renderWorkspace();
+
+    expect(within(section("Active positions")).queryByText("Steakhouse USDC")).toBeNull();
+    expect(screen.queryByText("Retired provider vault")).toBeNull();
+
+    mocks.strategiesLoading = false;
+    view.rerender(workspaceElement("strategies"));
+
+    expect(within(section("Active positions")).getByText("Steakhouse USDC")).toBeTruthy();
+    expect(within(section("Active positions")).queryByText("Retired provider vault")).toBeNull();
+    expect(within(section("No longer offered")).getByText("Retired provider vault")).toBeTruthy();
+  });
+
   it("keeps mainnet strategies visible when the Devnet catalogue fails", () => {
     mocks.strategiesUnavailable = true;
     renderWorkspace();
@@ -2063,5 +2263,9 @@ describe("EarnHoldingsWorkspace: provider access", () => {
       )
     );
     expect(screen.getByLabelText(closed)).toBeTruthy();
+    // Each closed row says why in words.
+    const row = devnetStrategyRow("Steakhouse USDC");
+    if (!row) throw new Error("Expected the devnet Steakhouse row");
+    expect(within(row).getByText("Provider not set up")).toBeTruthy();
   });
 });

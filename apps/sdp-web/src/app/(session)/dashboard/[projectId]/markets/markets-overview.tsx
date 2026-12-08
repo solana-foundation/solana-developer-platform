@@ -56,6 +56,7 @@ import {
   formatProviderApy,
   formatTokenValue,
   formatUsd,
+  netReturnReading,
   tokenSymbol,
 } from "./earn/earn-format";
 import {
@@ -67,7 +68,11 @@ import {
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
 import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
-import { type HoldingsAllocation, holdingsSummaryHints } from "./earn/holdings/holdings-allocation";
+import {
+  type HoldingsAllocation,
+  holdingsSummaryHints,
+  onShelfPositions,
+} from "./earn/holdings/holdings-allocation";
 import { useHoldingsSummary } from "./earn/holdings/use-holdings-summary";
 import {
   heldStrategies,
@@ -204,12 +209,17 @@ function MarketsHero({
   const t = useTranslations();
   const locale = useLocale();
   const hints = holdingsSummaryHints(allocation);
-  const { unrecordedShareMints } = allocation;
+  const { offShelfPositionIds, unrecordedShareMints } = allocation;
   const held = useMemo(
-    () => heldStrategies(positions, strategies, unrecordedShareMints),
-    [positions, strategies, unrecordedShareMints]
+    () =>
+      heldStrategies(
+        onShelfPositions(positions, offShelfPositionIds),
+        strategies,
+        unrecordedShareMints
+      ),
+    [offShelfPositionIds, positions, strategies, unrecordedShareMints]
   );
-  const loss = earned?.startsWith("-") ?? false;
+  const net = netReturnReading(earned);
   return (
     <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
       <MarketsHeroFrame
@@ -226,9 +236,9 @@ function MarketsHero({
               {
                 id: "earned",
                 label: t(
-                  loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
+                  net.loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
                 ),
-                value: formatUsd(loss ? earned?.slice(1) : earned, locale),
+                value: formatUsd(net.amount, locale),
                 hint: t(
                   earned === undefined
                     ? "DashboardMarkets.overview.earnedUnavailable"

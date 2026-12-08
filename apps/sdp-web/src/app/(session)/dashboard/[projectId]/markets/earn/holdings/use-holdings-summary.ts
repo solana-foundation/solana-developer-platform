@@ -7,11 +7,14 @@ import { useCallback, useMemo, useRef } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { useEarnOperationStatusChanges } from "@/lib/earn-operation-status-changes";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
+import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import {
   estimatedHoldingsApy,
   type HoldingsAllocation,
   holdingsEarnedUsd,
+  holdingsShelfScope,
   isWellKnownUsdStableMint,
+  onShelfPositions,
   summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
 } from "./holdings-allocation";
@@ -72,7 +75,10 @@ function holdingsPortfolioApy(
   strategiesError: unknown
 ): string | undefined {
   if (allocation.deployedValue === undefined || positionsError || strategiesError) return undefined;
-  return estimatedHoldingsApy({ positions, strategies });
+  return estimatedHoldingsApy({
+    positions: onShelfPositions(positions, allocation.offShelfPositionIds),
+    strategies,
+  });
 }
 
 /** First-read stage shared by the holdings and Markets summaries. */
@@ -80,14 +86,12 @@ export type HoldingsReadStage = "loading" | "failed" | "ready";
 
 function holdingsReadStage(
   { positions, positionsError, wallets, walletsError }: ReturnType<typeof useHoldingsBalances>,
-  { strategies, error: strategiesError }: ReturnType<typeof useEarnStrategies>
+  shelfUnread: boolean
 ): HoldingsReadStage {
   const positionsUnread = positions === undefined;
   const walletsUnread = wallets === undefined;
   if ((positionsUnread && positionsError) || (walletsUnread && walletsError)) return "failed";
-  if (positionsUnread || walletsUnread || (strategies === undefined && !strategiesError)) {
-    return "loading";
-  }
+  if (positionsUnread || walletsUnread || shelfUnread) return "loading";
   return "ready";
 }
 
@@ -134,10 +138,12 @@ function useHoldingsSettlementRefresh({
  * Strategies tab and the Markets overview both call it, so they share every SWR key and the
  * overview's "In strategies" is the very figure Strategies shows, from the same read.
  *
- * Earnings use the API's custody summary. A failed read withholds its
+ * A holding in a strategy the shelf no longer lists stays out of every figure
+ * (`offShelfPositionIds`). Earnings use the API's custody summary. A failed read withholds its
  * affected figures. The shared feed refreshes holdings when work settles.
  */
 export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
+  const cluster = useSolanaCluster();
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
   const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
   const { positions, positionsError, positionSummary, wallets, walletsError } = balances;
@@ -146,14 +152,19 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     () => holdingsShareMints(positions, strategies, strategiesError),
     [positions, strategies, strategiesError]
   );
+  const shelfScope = useMemo(
+    () => holdingsShelfScope(cluster, strategies, Boolean(strategiesError)),
+    [cluster, strategies, strategiesError]
+  );
   const allocation = useMemo(
     () =>
       summarizeHoldingsAllocation({
         positions: availableValue(positionsError, positions),
         shareMints,
+        shelf: shelfScope,
         wallets: availableValue(walletsError, wallets),
       }),
-    [positions, positionsError, shareMints, wallets, walletsError]
+    [positions, positionsError, shareMints, shelfScope, wallets, walletsError]
   );
   const portfolioApy = useMemo(
     () =>
@@ -163,10 +174,13 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     [includePortfolioApy, allocation, positions, positionsError, strategies, strategiesError]
   );
   const earnedUsd = useMemo(
-    () => (positionsError ? undefined : holdingsEarnedUsd(positionSummary)),
-    [positionSummary, positionsError]
+    () =>
+      positionsError ? undefined : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
+    [positionSummary, positionsError, shelfScope]
   );
-  const readStage = holdingsReadStage(balances, shelf);
+  // The shelf decides what counts and where a holding is listed, so its first answer gates both.
+  const shelfUnread = strategies === undefined && !strategiesError;
+  const readStage = holdingsReadStage(balances, shelfUnread);
   const refreshSettledHoldings = useHoldingsSettlementRefresh(balances);
   useEarnOperationStatusChanges(refreshSettledHoldings);
   return {
@@ -177,6 +191,8 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     readStage,
     refreshSettledHoldings,
     shelf,
+    /** The project's shelf has neither rows nor an error yet. */
+    shelfUnread,
     retryFailedReads: async () => {
       await Promise.allSettled([
         balances.retryFailedReads(),

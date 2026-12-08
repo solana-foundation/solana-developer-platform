@@ -1,4 +1,5 @@
 import { cn } from "@sdp/ui/cn";
+import { ListToolbar } from "@sdp/ui/list-toolbar";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
@@ -21,6 +22,8 @@ import {
   HOLDINGS_POSITION_COLUMNS,
   HOLDINGS_POSITIONS_BODY,
   HOLDINGS_STRATEGIES_BODY,
+  HOLDINGS_STRATEGIES_SEARCH,
+  HOLDINGS_STRATEGIES_TOOLBAR,
   HOLDINGS_STRATEGY_COLUMNS,
 } from "./earn/holdings/holdings-layout";
 import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-frame";
@@ -151,8 +154,27 @@ function EarnSectionSkeleton({ children }: { children: ReactNode }) {
 }
 
 /**
+ * The available strategies while the shelf loads, in the list's own toolbar and table: Filter
+ * and the sort select, the search, then four rows.
+ */
+export function EarnStrategiesListSkeleton() {
+  return (
+    <>
+      <ListToolbar
+        className={HOLDINGS_STRATEGIES_TOOLBAR}
+        filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}
+      >
+        <SkeletonBlock className="h-control-sm w-48 shrink-0 rounded-control" />
+        <SkeletonBlock className={cn("h-control-sm rounded-control", HOLDINGS_STRATEGIES_SEARCH)} />
+      </ListToolbar>
+      <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />
+    </>
+  );
+}
+
+/**
  * Earn's Strategies tab while it loads: the read stamp's hold in the tab row, the summary, then
- * the positions and strategy tables.
+ * the positions table and the strategies list.
  */
 export function EarnStrategiesSkeleton() {
   return (
@@ -167,7 +189,7 @@ export function EarnStrategiesSkeleton() {
         </EarnSectionSkeleton>
         <EarnSectionSkeleton>
           <div className={HOLDINGS_STRATEGIES_BODY}>
-            <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />
+            <EarnStrategiesListSkeleton />
           </div>
         </EarnSectionSkeleton>
       </RecordStack>

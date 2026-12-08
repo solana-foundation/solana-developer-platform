@@ -7,8 +7,8 @@ naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
 Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
 Customers is Embedded Yield and Integration is the guide. No Earn tab lists
-custody wallets; the Strategies summary carries their stablecoin total, and the
-deposit dialog tells a project with none, offering Create wallet to a custody
+custody wallets; the Strategies summary carries their stablecoins to deposit, and
+the deposit dialog tells a project with none, offering Create wallet to a custody
 manager. The server renders the requested tab, so a page opened on Customers or
 Integration never mounts the holdings workspace or starts its RPC-backed reads.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
@@ -16,6 +16,29 @@ the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
+
+## Strategies tab
+
+`holdings-workspace-content.tsx` draws the readings, Needs action, Active
+positions, Available strategies and No longer offered. The project's own shelf
+(`holdingsShelfScope`) decides what counts: an open position in a strategy it no
+longer lists is withdraw only, listed under No longer offered and left out of In
+strategies, est. APY, earned to date and the overview's held rows
+(`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
+leaves it, and Active positions keeps its loading rows so an off-shelf holding
+never shows there first. Stablecoins to deposit is the available cash on
+mainnet, where a swap funds any deposit; elsewhere it counts only the mints a
+shelf strategy takes, and waits for that shelf. A position's status is its
+newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
+as a word and its reason; while that is a withdrawal, its exit reads Withdraw
+more. SDP names a deposit's position only once it lands, so a queued or unsigned
+top-up finds its row by wallet and strategy (`earnTopUpPosition`). Available
+strategies (`holdings-strategies.tsx`) works out each row once
+(`holdings-strategy-list.ts`). Filter (Holding, Asset class, Provider), the sort
+select and search only narrow and reorder those rows in the same table, 25 a
+page, the project's own shelf above a Sandbox mainnet preview whatever the sort.
+A filter offers only choices some row has, and Holding only while every row can
+say.
 
 ## Markets overview
 
@@ -31,7 +54,8 @@ panel replaces the hero only when a first positions or wallets read failed. With
 Earn off it draws DvP's tiles and reads nothing from Earn; with DvP off it names
 no trade. Earnings come from the API's custody position summary on the first
 positions page. A partial confirmation read withholds the figure until the
-next full read. A negative net return displays as a loss. Derivations live in
+next full read. A negative net return displays as a loss. A holding off the
+shelf is in none of its figures but keeps the hero off zero. Derivations live in
 `markets-overview.data.ts`, the tiles rule in
 `markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
 both shared with the route skeleton.
@@ -194,8 +218,8 @@ Strategy visibility, executability and wallet funding are separate decisions.
 Discovery returns the Earn shelf (`@sdp/types/earn-shelf`); the dashboard never asks for
 catalogue-only rows. Every surface lists the project's own shelf. The Strategies tab
 alone adds another cluster: a sandbox project shows the mainnet shelf as a preview
-(`cluster=mainnet-beta`), and neither shelf gets a client-side filter. Show
-returned rows even when deposits are unavailable
+(`cluster=mainnet-beta`) below its devnet shelf, and the dashboard curates
+neither shelf. Show returned rows even when deposits are unavailable
 (another cluster or adapter). The Strategies tab's rows
 carry their reason; the Embedded Yield picker lists every strategy as a plain
 option and says why the selected one can't be funded under it, code still
