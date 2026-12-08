@@ -5,6 +5,7 @@ import { isPaymentSubscriptionPreparedOperationAllowed } from "@sdp/types/paymen
 import {
   type Address,
   address,
+  bytesEqual,
   createNoopSigner,
   getBase64Encoder,
   getPublicKeyFromAddress,
@@ -135,6 +136,10 @@ export async function buildSubscriptionAuthorization(input: {
   });
   const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
   const feePayer = await sponsorFeePayer(env, subscription);
+  // The sponsor pays for the subscriber, so it can never be the subscriber.
+  if (feePayer === subscriber) {
+    throw badRequest("subscriberAddress cannot be SDP's fee payer");
+  }
   // The subscriber and the sponsor sign later: a build only names them as signers.
   const payer = createNoopSigner(feePayer);
   const subscriberSigner = createNoopSigner(subscriber);
@@ -207,7 +212,7 @@ export async function sponsorFeePayer(
  * The sponsor for a subscriber operation, scoped to the subscription so each has its own quota.
  * The subscriber signs; no custody wallet does.
  */
-export async function createSponsor(
+async function createSponsor(
   env: Env,
   subscription: PaymentSubscriptionRow,
   operation: PaymentSubscriptionPreparedOperation
@@ -315,15 +320,6 @@ async function saveAuthorizationAddresses(
   return updated;
 }
 
-/** Whether two byte strings are equal, byte for byte. */
-function sameBytes(left: ArrayLike<number>, right: ArrayLike<number>): boolean {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
-}
-
 /**
  * Checks a signed transaction is exactly the stored build with the subscriber's valid signature
  * added and the sponsor's slot left empty for SDP: the signer cannot change the fee payer,
@@ -350,7 +346,7 @@ export async function verifySubscriberSignedTransaction(
   const unsigned = getTransactionDecoder().decode(
     getBase64Encoder().encode(build.unsigned_transaction)
   );
-  if (!sameBytes(decoded.messageBytes, unsigned.messageBytes)) {
+  if (!bytesEqual(decoded.messageBytes, unsigned.messageBytes)) {
     throw badRequest(
       "signedTransaction does not match the built transaction; sign the exact bytes SDP returned"
     );

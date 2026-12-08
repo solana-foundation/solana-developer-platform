@@ -49,7 +49,10 @@ import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts
 import { getLogger } from "@/runtime/logger";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { parseU64String } from "@/services/payment-operation.service";
-import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
+import {
+  RECURRING_PAYMENT_ACCOUNT_USE,
+  resolveSolanaCounterpartyAccount,
+} from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint } from "@/services/payments/token-amount";
 import {
   createSponsorshipFeePayment,
@@ -742,6 +745,7 @@ export async function activateRecurringPayment(input: {
   );
   const admitActivation = async () => {
     await resolveSolanaCounterpartyAccount({
+      use: RECURRING_PAYMENT_ACCOUNT_USE,
       env: input.env,
       organizationId: input.organizationId,
       projectId: input.projectId,

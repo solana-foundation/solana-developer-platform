@@ -25729,6 +25729,10 @@ Takes no fields.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -27149,6 +27153,10 @@ Takes no fields: SDP derives every account.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -27799,6 +27807,10 @@ Takes no fields: SDP derives every account.
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -28114,6 +28126,10 @@ Takes no fields: SDP derives every account.
   Same fields as `400`.
 
 - **`409`** Conflict
+
+  Same fields as `400`.
+
+- **`429`** Too Many Requests
 
   Same fields as `400`.
 

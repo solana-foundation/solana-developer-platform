@@ -47,9 +47,8 @@ export const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
  * @param input.plan - The plan, loaded in the caller's project.
  * @param input.ownerWallet - The plan's owner wallet, resolved from the caller's wallet scope.
  * @returns The plan, `active`.
- * @throws AppError `CONFLICT` when the plan is archived, a recurring payment uses it, or its
- *   saved send has not settled yet; `BAD_REQUEST` when it has no destination, no puller, or a
- *   puller that is its owner wallet.
+ * @throws AppError `CONFLICT` when the plan is archived or its saved send has not settled yet;
+ *   `BAD_REQUEST` when it has no destination, no puller, or a puller that is its owner wallet.
  */
 export async function activateSubscriptionPlan(input: {
   env: Env;
@@ -64,7 +63,7 @@ export async function activateSubscriptionPlan(input: {
   if (plan.status === "active") {
     return plan;
   }
-  const terms = await activationTerms(repo, plan, ownerWallet, input.pullerWallet);
+  const terms = await activationTerms(plan, ownerWallet, input.pullerWallet);
   const rpc = createClusterRpc();
 
   // The row whose terms this activation reads back. A PATCH that lands after this read changes
@@ -148,16 +147,12 @@ type ActivationTerms = Awaited<ReturnType<typeof activationTerms>>;
 
 /** The draft's on-chain terms, after the checks that refuse it before anything is read. */
 async function activationTerms(
-  repo: PaymentSubscriptionsRepository,
   plan: PaymentSubscriptionPlanRow,
   ownerWallet: CustodyWallet,
   pullerWallet: CustodyWallet | null
 ) {
   if (plan.status !== "draft") {
     throw conflict("Only a draft subscription plan can be activated");
-  }
-  if (await repo.isRecurringPaymentPlan(planKey(plan))) {
-    throw conflict("A recurring payment uses this plan; it cannot be activated directly");
   }
   if (plan.destination_address === null) {
     throw badRequest("Set the plan's destination before activating it");
