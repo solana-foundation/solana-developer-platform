@@ -912,6 +912,11 @@ export const PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS = {
  * A plan left `activating` by an activation that died: the reconciler releases one with no saved
  * send, and settles one with a saved send from the chain.
  */
+/** The plan statuses nothing moves out of. */
+export const PAYMENT_SUBSCRIPTION_PLAN_TERMINAL_STATUSES = [
+  "archived",
+] as const satisfies readonly PaymentSubscriptionPlanStatus[];
+
 export const PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES = {
   activating: { owners: ["reconcile-subscriptions"], staleAfterMs: 15 * 60 * 1000 },
 } as const satisfies Partial<
@@ -969,6 +974,13 @@ export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS = {
  * A submit that died holding its claim: the next submit of the same bytes takes it over, and the
  * reconciler expires it once its blockhash has passed.
  */
+/** The prepared-transaction statuses nothing moves out of. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TERMINAL_STATUSES = [
+  "confirmed",
+  "failed",
+  "expired",
+] as const satisfies readonly PaymentSubscriptionPreparedTransactionStatus[];
+
 export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES = {
   submitting: { owners: ["reconcile-subscriptions"], staleAfterMs: 120_000 },
 } as const satisfies Partial<
@@ -1019,6 +1031,12 @@ export const PAYMENT_SUBSCRIPTION_TRANSITIONS = {
   expired: [],
 } as const satisfies Record<PaymentSubscriptionStatus, readonly PaymentSubscriptionStatus[]>;
 
+/** A subscription in these is over: nothing collects from, resumes or cancels it again. */
+export const PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES = [
+  "canceled",
+  "expired",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
 /**
  * A subscription whose authorize transaction is in flight: the reconciler settles it from the
  * chain, or returns it to `pending_authorization` once the transaction failed or expired.
@@ -1064,6 +1082,13 @@ export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS = {
  * Collection attempts a collector left unsettled: its collect job recovers one once it has not
  * changed for {@link RECURRING_PAYMENT_COLLECTION_CONFIG}'s `staleAfterMs`.
  */
+/** The collection-attempt statuses nothing moves out of. */
+export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES = [
+  "confirmed",
+  "failed",
+  "skipped",
+] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
+
 export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_IN_FLIGHT_STATUSES = {
   pending: {
     owners: ["collect-recurring-payments", "collect-direct-subscriptions"],
