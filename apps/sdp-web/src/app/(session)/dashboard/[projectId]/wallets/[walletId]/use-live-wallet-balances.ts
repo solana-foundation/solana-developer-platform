@@ -17,17 +17,7 @@ import type { WalletBalancesResult } from "./wallet-detail.shared";
  */
 export type LiveBalanceState = "connecting" | "live" | "polling";
 
-/** Harness switch: `localStorage["sdp:balance-watch"] = "poll"` skips the stream. */
-const WATCH_MODE_KEY = "sdp:balance-watch";
 const MAX_RECONNECT_DELAY_MS = 30_000;
-
-function watchMode(): "stream" | "poll" {
-  try {
-    return window.localStorage.getItem(WATCH_MODE_KEY) === "poll" ? "poll" : "stream";
-  } catch {
-    return "stream";
-  }
-}
 
 /** A promise `use()` reads without suspending: React honours a thenable's `status` field. */
 function fulfilled(value: WalletBalancesResult): Promise<WalletBalancesResult> {
@@ -179,13 +169,11 @@ export function useLiveWalletBalances(
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === "visible" && controller === null && watchMode() === "stream")
-        void connect();
+      if (document.visibilityState === "visible" && controller === null) void connect();
       if (document.visibilityState === "hidden") disconnect();
     };
 
-    if (watchMode() === "poll") setLive(false);
-    else void connect();
+    void connect();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopped = true;
