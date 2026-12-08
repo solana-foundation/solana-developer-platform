@@ -42,7 +42,7 @@ export const EARN_STRATEGY_EXAMPLE = {
   shareMint: EARN_EXAMPLE_VAULT.shareMint,
   apyType: "variable",
   liquidityTerm: "instant",
-  riskMetadata: { managementFeeBps: 0, performanceFeeBps: 500 },
+  riskMetadata: {},
   status: "active",
   // Kamino cannot enforce a deposit share floor on devnet
   // (`KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT`), so the policy publishes none.

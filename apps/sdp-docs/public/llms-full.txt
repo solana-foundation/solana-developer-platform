@@ -35585,10 +35585,7 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
         "apyType": "variable",
         "liquidityTerm": "instant",
-        "riskMetadata": {
-          "managementFeeBps": 0,
-          "performanceFeeBps": 500
-        },
+        "riskMetadata": {},
         "status": "active",
         "depositSlippage": null,
         "withdrawalSlippage": null,
