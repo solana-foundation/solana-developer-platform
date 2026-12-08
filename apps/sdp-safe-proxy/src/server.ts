@@ -5,8 +5,15 @@ import { SDP_RELEASE_CHANNEL_NAMES } from "@sdp/types/release-channels";
 import { importPKCS8 } from "jose";
 import { z } from "zod";
 import { createApp } from "./app";
+import { logger } from "./logger";
 import { googleCaller, localCaller } from "./middleware";
-import { inReleaseChannel, positiveInteger, readEnv } from "./utils";
+import {
+  inReleaseChannel,
+  positiveInteger,
+  readEnv,
+  STARTUP_RETRY_DELAYS_MS,
+  withRetries,
+} from "./utils";
 
 const IDENTITY_TOKEN_LIFETIME_SECONDS = 3600;
 
@@ -50,7 +57,21 @@ async function cloudRun() {
     throw new Error("invalid settings: SAFE_PROXY_CRON_CALLER");
   }
   const keys = createGoogleIdentityKeys();
-  await keys.reload();
+  // A new instance's VPC egress can take a few seconds to carry traffic, so the
+  // first fetch of Google's keys may time out (prod, 2026-12-08).
+  await withRetries(() => keys.reload(), {
+    delaysMs: STARTUP_RETRY_DELAYS_MS,
+    onRetry: (error, attempt) =>
+      logger.warn(
+        {
+          event: "sdp_safe_proxy_identity_keys_retry",
+          severity: "WARNING",
+          attempt,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "identity keys fetch failed, retrying"
+      ),
+  });
   return {
     caller: googleCaller({
       audience: cloud.SAFE_PROXY_AUDIENCE,

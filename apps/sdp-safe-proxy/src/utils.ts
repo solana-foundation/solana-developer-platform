@@ -30,3 +30,29 @@ export function inReleaseChannel(provider: SafeProxyProvider): boolean {
     "managed"
   );
 }
+
+// Cloud Run kills an instance whose startup probe has not passed after about 70s
+// (10s delay + 6 x 10s). Five attempts of up to 5s each (jose's fetch timeout)
+// plus these delays end within about 40s.
+export const STARTUP_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
+
+export async function withRetries<T>(
+  task: () => Promise<T>,
+  options: {
+    delaysMs: readonly number[];
+    onRetry: (error: unknown, attempt: number) => void;
+    sleep?: (ms: number) => Promise<void>;
+  }
+): Promise<T> {
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (const [attempt, delayMs] of options.delaysMs.entries()) {
+    try {
+      return await task();
+    } catch (error) {
+      options.onRetry(error, attempt + 1);
+      await sleep(delayMs);
+    }
+  }
+  return task();
+}
