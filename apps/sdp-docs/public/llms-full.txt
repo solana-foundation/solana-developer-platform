@@ -470,6 +470,8 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
 - `POST /v1/payments/recurring-payments/{id}/cancel`
 - `POST /v1/payments/recurring-payments/{id}/collect`
 - `POST /v1/payments/recurring-payments/{id}/resume`
+- `POST /v1/payments/subscription-plans/{planId}/activate`
+- `POST /v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit`
 
 **Accepted.** The key is optional, and honored when sent.
 
@@ -25281,9 +25283,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List subscription plans
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-subscription-plans
 
-> Lists recurring-payment subscription plans.
+> Lists the project's direct subscription plans.
 
 `GET /v1/payments/subscription-plans`
+
+A plan a recurring payment created is not listed.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -25838,9 +25842,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Get subscription plan
 Source: https://platform.solana.com/docs/reference/api/payments/get-payment-subscription-plan
 
-> Retrieves a recurring-payment subscription plan record.
+> Retrieves a direct subscription plan.
 
 `GET /v1/payments/subscription-plans/{planId}`
+
+A plan a recurring payment created answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -26093,7 +26099,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/update-payment-s
 
 `PATCH /v1/payments/subscription-plans/{planId}`
 
-An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`. A plan a recurring payment created answers 409.
+An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`. A plan being activated (`activating` or `activation_sent`) may still land on chain, so archiving it answers 409 until that activation settles. A plan a recurring payment created answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -26432,7 +26438,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Create subscription
 Source: https://platform.solana.com/docs/reference/api/payments/create-payment-subscription
 
-> Creates a recurring-payment subscription record tied to a counterparty.
+> Creates a direct subscription to an active plan, tied to a counterparty.
 
 `POST /v1/payments/subscriptions`
 
@@ -26710,9 +26716,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List subscriptions
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-subscriptions
 
-> Lists recurring-payment subscriptions.
+> Lists the project's direct subscriptions.
 
 `GET /v1/payments/subscriptions`
+
+A subscription a recurring payment owns is not listed.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -27071,7 +27079,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -27397,7 +27405,7 @@ A prepared transaction the subscriber signed.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -27725,7 +27733,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -28047,7 +28055,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -28253,7 +28261,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/cancel-payment-s
 
 `POST /v1/payments/subscriptions/{subscriptionId}/cancel`
 
-It signs nothing: the subscriber's delegation stays on chain until they cancel it, but SDP's wallet is the plan's only collector. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.
+It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -29176,9 +29184,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Get subscription
 Source: https://platform.solana.com/docs/reference/api/payments/get-payment-subscription
 
-> Retrieves a recurring-payment subscription record.
+> Retrieves a direct subscription.
 
 `GET /v1/payments/subscriptions/{subscriptionId}`
+
+A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -29398,9 +29408,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List subscription collection attempts
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-subscription-collection-attempts
 
-> Lists collection attempts for a recurring-payment subscription.
+> Lists a direct subscription's collection attempts.
 
 `GET /v1/payments/subscriptions/{subscriptionId}/collection-attempts`
+
+A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 

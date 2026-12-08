@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   touched: [] as string[],
   stalePlans: [] as Record<string, unknown>[],
   recovered: [] as string[],
+  recoveryChecked: [] as string[],
   staleSubmitting: [] as Record<string, unknown>[],
   expired: [] as string[],
   subscriptionWrites: [] as Record<string, unknown>[],
@@ -56,6 +57,9 @@ vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
     },
     listReconcilableDirectSubscriptions: async () => [],
     listStaleActivatingPlans: async () => state.stalePlans,
+    markPlanActivationRecoveryChecked: async ({ planId }: { planId: string }) => {
+      state.recoveryChecked.push(planId);
+    },
     listStaleSubmittingPreparedTransactions: async () => state.staleSubmitting,
     expirePreparedTransaction: async (input: { id: string }) => {
       state.expired.push(input.id);
@@ -112,6 +116,7 @@ describe("reconcileSubscriptions", () => {
     state.touched = [];
     state.stalePlans = [];
     state.recovered = [];
+    state.recoveryChecked = [];
     state.staleSubmitting = [];
     state.expired = [];
     state.subscriptionWrites = [];
@@ -214,6 +219,8 @@ describe("reconcileSubscriptions", () => {
       "psp_returned",
     ]);
     expect(result).toMatchObject({ plansRecovered: 3, errors: 0 });
+    // Only the plan the chain could not settle goes to the back of the queue.
+    expect(state.recoveryChecked).toEqual(["psp_pending"]);
   });
 
   it("expires a build a dead submit left submitting only once its blockhash passed", async () => {
