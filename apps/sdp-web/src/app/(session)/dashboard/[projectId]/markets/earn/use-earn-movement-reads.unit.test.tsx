@@ -13,6 +13,7 @@ import { useEarnMovementHistory } from "./use-earn-movement-reads";
 type OperationsPage = Awaited<ReturnType<typeof earnDashboardClient.operations>>;
 
 const FILTER: EarnMovementHistoryFilter = { status: "movement", strategyId: "treasury" };
+const RESERVE: EarnMovementHistoryFilter = { ...FILTER, strategyId: "reserve" };
 
 /** The newest page: more than a page of Activity's rows, with older ones behind it. */
 const NEWEST: OperationsPage = {
@@ -208,6 +209,48 @@ describe("useEarnMovementHistory paging", () => {
     expect(result.current.history.operations).toHaveLength(31);
   });
 
+  it("keeps paging a filter it returns to after paging another", async () => {
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(OLDER)
+      .mockResolvedValueOnce(OLDER);
+    const { result, rerender } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    rerender({ filter: RESERVE });
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+    await act(() => result.current.history.loadMore());
+    expect(result.current.history.operations).toHaveLength(31);
+
+    rerender({ filter: FILTER });
+    expect(result.current.history.operations).toHaveLength(30);
+    await act(() => result.current.history.loadMore());
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(result.current.history.operations).toHaveLength(31);
+    expect(result.current.history.hasMore).toBe(false);
+  });
+
+  it("keeps a filter's older pages across a switch to another and back", async () => {
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(OLDER)
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(OLDER);
+    const { result, rerender } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+    await act(() => result.current.history.loadMore());
+
+    rerender({ filter: RESERVE });
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+    await act(() => result.current.history.loadMore());
+
+    rerender({ filter: FILTER });
+    expect(result.current.history.operations).toHaveLength(31);
+    expect(result.current.history.hasMore).toBe(false);
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
   it("leaves the next filter's first read alone when the last one's older page lands", async () => {
     const older = Promise.withResolvers<OperationsPage>();
     const first = Promise.withResolvers<OperationsPage>();
@@ -222,7 +265,7 @@ describe("useEarnMovementHistory paging", () => {
     act(() => {
       loading = result.current.history.loadMore();
     });
-    rerender({ filter: { ...FILTER, strategyId: "reserve" } });
+    rerender({ filter: RESERVE });
     await act(async () => {
       older.resolve(OLDER);
       await loading;

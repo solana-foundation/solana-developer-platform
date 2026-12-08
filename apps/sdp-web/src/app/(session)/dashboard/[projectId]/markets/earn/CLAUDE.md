@@ -78,10 +78,10 @@ mutated. The feed keeps the last 100 operations it watched end (`ended`),
 which Activity lists, so a movement that ends past the feed's newest page keeps
 its row and final word under a filter. The read stamp re-reads the filtered
 reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
-(the feed's `refreshes`, `usePagedList`'s `restart`). Load more keeps its pages
-beside the read, never in its cache, and they belong to the read they follow,
-so a refresh clears a failed page, drops one still loading, and holds Load
-more until the newest page is read.
+(the feed's `refreshes`, `usePagedList`'s `restart`). Load more keeps each
+filter's pages beside its read, never in its cache, and they belong to the
+read they follow, so a refresh clears a failed page, drops one still loading,
+and holds Load more until the newest page is read.
 A row's word is the feed's projection, never the stored status a read matched.
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
