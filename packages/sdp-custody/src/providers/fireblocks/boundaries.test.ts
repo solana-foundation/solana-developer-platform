@@ -169,7 +169,7 @@ describe("Fireblocks provider boundaries", () => {
       await expect(
         listFireblocksVaults(
           testRuntime(async () => Response.json(page)),
-          { ...access(), assetId: "SOL" }
+          access()
         )
       ).rejects.toThrow("Invalid Fireblocks vault page");
     }

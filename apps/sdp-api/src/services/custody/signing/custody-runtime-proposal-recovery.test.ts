@@ -99,7 +99,6 @@ beforeEach(async () => {
         apiKey: "retained-tenant-key",
         apiSecretPem: privateKey,
         vaultAccountId: binding.vaultAccountId,
-        assetId: binding.assetId,
       },
     });
   await db.transaction(async (tx) => {

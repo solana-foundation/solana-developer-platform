@@ -259,7 +259,6 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(payload).toMatchObject({
       apiKey: fields.apiKey,
       vaultAccountId: "0",
-      assetId: "SOL_TEST",
       apiSecretPem: expect.stringContaining("BEGIN PRIVATE KEY"),
     });
     expect(payload).not.toHaveProperty("signingKeyId");
