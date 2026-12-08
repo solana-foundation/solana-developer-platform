@@ -365,6 +365,8 @@ export function useEarnOperations() {
     isLoadingMore: paging?.stage.kind === "loading",
     /** A refresh is reading the newest page, so Load more waits for it. */
     isRefreshingHistory: paging?.stage.kind === "refreshing",
+    /** How many refreshes have started: each takes every reader back to the newest page. */
+    refreshes: paging?.generation ?? 0,
     loadMore,
     retry: () => mutate(),
     refresh: async () => {

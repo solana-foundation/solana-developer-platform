@@ -411,6 +411,34 @@ it("drops an older page that lands after a refresh, so polls keep reading new hi
   expect(transport.mock.calls).toHaveLength(before + 2);
 });
 
+it("counts each refresh as it starts, and never a poll", async () => {
+  const refreshed = deferred<Response>();
+  let historyReads = 0;
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    historyReads += 1;
+    return historyReads === 3 ? refreshed.promise : page([historyOperation("recent")]);
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.operations).toBeDefined());
+  await act(() => result.current.poll());
+  expect(historyReads).toBe(2);
+  expect(result.current.list.refreshes).toBe(0);
+
+  let refreshing: Promise<unknown> | undefined;
+  act(() => {
+    refreshing = result.current.stamp.refresh();
+  });
+  await waitFor(() => expect(result.current.list.refreshes).toBe(1));
+  expect(result.current.list.isRefreshingHistory).toBe(true);
+  await act(async () => {
+    refreshed.resolve(page([historyOperation("recent")]));
+    await refreshing;
+  });
+  expect(result.current.list.refreshes).toBe(1);
+});
+
 it("holds Load more while a refresh reads the newest page, then pages from it", async () => {
   const refreshed = deferred<Response>();
   let historyReads = 0;

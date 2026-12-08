@@ -1,7 +1,7 @@
 "use client";
 
 import type { Operation } from "@sdp/types/operations";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { OPERATIONS_HISTORY_PAGE_SIZE, walkActiveOperations } from "@/lib/earn-operations";
@@ -28,8 +28,45 @@ interface EarnMovementHistoryPages {
   generation: number;
 }
 
+/** The older pages Load more read after one read of a filter, which they follow alone. */
+interface EarnMovementOlderPages {
+  /** The read they follow (`EarnMovementHistoryPages.generation`). */
+  generation: number;
+  operations: Operation[];
+  nextCursor: string | null;
+}
+
 /** Filtered history reads so far, so each snapshot names the read it came from. */
 let historyReads = 0;
+
+/**
+ * Adds an older page to the pages read after its read, unless another read owns them now.
+ *
+ * @param current - The older pages held, from whichever read.
+ * @param generation - The read the page followed.
+ * @param cursor - Where the page started.
+ * @param page - The page read.
+ * @returns The pages to hold.
+ */
+function appendOlderPage(
+  current: EarnMovementOlderPages | null,
+  generation: number,
+  cursor: string,
+  page: Omit<EarnMovementHistoryPages, "generation">
+): EarnMovementOlderPages | null {
+  // Reads only count up, so a later read's pages stay.
+  if (current !== null && current.generation > generation) return current;
+  const pages =
+    current?.generation === generation
+      ? current
+      : { generation, operations: [], nextCursor: cursor };
+  if (pages.nextCursor !== cursor) return current;
+  return {
+    generation,
+    operations: [...pages.operations, ...page.operations],
+    nextCursor: page.nextCursor,
+  };
+}
 
 /**
  * Reads pages until they hold a page of Activity's rows (or the history ends), within the budget.
@@ -79,14 +116,15 @@ const READ_ONCE = {
  * Activity's history for a filter, narrowed on the server and read a page at a time on request.
  * It never polls, and the feed and this read never write each other's cache: live work comes
  * from the feed, which watches it and keeps what it watched end (`ended`), and a feed refresh
- * re-reads this one's newest page (`isEarnFilteredMovementKey`).
+ * re-reads this one's newest page (`isEarnFilteredMovementKey`). Load more keeps its pages out
+ * of that cache too, since SWR drops a read in flight when its key is written.
  *
  * @param filter - The server filter, or null when the feed answers the query alone.
  * @returns The rows read so far (undefined until the first page lands), whether older ones
  *   remain, and the read and paging states.
  */
 export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null) {
-  const { data, error, mutate } = useSWR(
+  const { data, error, isValidating } = useSWR(
     filter === null ? null : earnQueryKeys.movementHistory(filter),
     async (): Promise<EarnMovementHistoryPages | undefined> => {
       if (filter === null) return undefined;
@@ -96,32 +134,34 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
     },
     READ_ONCE
   );
-  // Paging belongs to the read it started under: another filter, or a refresh that read the
-  // newest page again, leaves it behind with the page or failure it brings later.
+  // Older pages and paging belong to the read they follow: another filter, or a refresh that read
+  // the newest page again, leaves them behind with any page or failure still to land.
   const generation = data?.generation;
+  const [older, setOlder] = useState<EarnMovementOlderPages | null>(null);
   const [paging, setPaging] = useState<{
     generation: number;
     stage: "loading" | "failed";
   } | null>(null);
+  const tail = older !== null && older.generation === generation ? older : null;
   const stage = paging !== null && paging.generation === generation ? paging.stage : undefined;
+  const nextCursor = tail === null ? data?.nextCursor : tail.nextCursor;
+  // A refresh is reading the newest page these would follow.
+  const refreshing = data !== undefined && isValidating;
+  const operations = useMemo(
+    () =>
+      data === undefined || tail === null
+        ? data?.operations
+        : [...data.operations, ...tail.operations],
+    [data, tail]
+  );
   async function loadMore() {
-    const cursor = data?.nextCursor;
-    if (filter === null || generation === undefined || !cursor || stage === "loading") return;
+    const cursor = nextCursor;
+    if (filter === null || generation === undefined || !cursor || stage === "loading" || refreshing)
+      return;
     setPaging({ generation, stage: "loading" });
     try {
       const page = await readMovementHistory(filter, cursor);
-      // A refresh read the newest page since this one started: its rows follow another tail.
-      await mutate(
-        (current) =>
-          current?.generation === generation && current.nextCursor === cursor
-            ? {
-                ...current,
-                operations: [...current.operations, ...page.operations],
-                nextCursor: page.nextCursor,
-              }
-            : current,
-        { revalidate: false }
-      );
+      setOlder((current) => appendOlderPage(current, generation, cursor, page));
       setPaging((current) => (current?.generation === generation ? null : current));
     } catch {
       setPaging((current) =>
@@ -130,12 +170,14 @@ export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null)
     }
   }
   return {
-    operations: data?.operations,
+    operations,
     error: error instanceof Error ? error : undefined,
     isLoading: filter !== null && data === undefined && error === undefined,
-    hasMore: data?.nextCursor !== null && data?.nextCursor !== undefined,
+    hasMore: nextCursor !== null && nextCursor !== undefined,
     isLoadingMore: stage === "loading",
     olderFailed: stage === "failed",
+    /** A refresh is reading the newest page, so Load more waits for it. */
+    isRefreshing: refreshing,
     loadMore,
   };
 }

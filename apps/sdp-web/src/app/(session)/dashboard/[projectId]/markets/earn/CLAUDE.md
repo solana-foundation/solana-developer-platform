@@ -77,8 +77,11 @@ never write each other's caches: SWR drops a read in flight when its key is
 mutated. The feed keeps the last 100 operations it watched end (`ended`),
 which Activity lists, so a movement that ends past the feed's newest page keeps
 its row and final word under a filter. The read stamp re-reads the filtered
-reads (`isEarnFilteredMovementKey`), and Load more belongs to the read it
-started under, so a refresh clears a failed page and drops one still loading.
+reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
+(the feed's `refreshes`, `usePagedList`'s `restart`). Load more keeps its pages
+beside the read, never in its cache, and they belong to the read they follow,
+so a refresh clears a failed page, drops one still loading, and holds Load
+more until the newest page is read.
 A row's word is the feed's projection, never the stored status a read matched.
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it

@@ -38,6 +38,7 @@ const reads: {
     hasMore: false,
     isLoadingMore: false,
     olderFailed: false,
+    isRefreshing: false,
     loadMore: vi.fn(async () => undefined),
   },
   active: { ids: undefined, error: undefined },
@@ -256,6 +257,7 @@ beforeEach(() => {
     hasMore: false,
     isLoadingMore: false,
     isRefreshingHistory: false,
+    refreshes: 0,
   });
   Object.assign(reads.history, {
     operations: undefined,
@@ -264,6 +266,7 @@ beforeEach(() => {
     hasMore: false,
     isLoadingMore: false,
     olderFailed: false,
+    isRefreshing: false,
   });
   reads.active.ids = undefined;
   reads.active.error = undefined;
@@ -286,6 +289,7 @@ beforeEach(() => {
       hasMore: false,
       isLoadingMore: false,
       olderFailed: false,
+      isRefreshing: false,
       loadMore: reads.history.loadMore,
     };
   });
@@ -505,6 +509,28 @@ describe("Activity states", () => {
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(feed.loadMore).toHaveBeenCalledOnce();
+  });
+
+  it("goes back to the newest rows when a refresh starts, filtered or not", async () => {
+    feed.operations = Array.from({ length: 30 }, (_, index) =>
+      deposit(`deposit-${index}`, "completed", { createdAt: at(59 - index) })
+    );
+    const { rerender } = renderActivity();
+    const user = userEvent.setup();
+    const newest = Array.from({ length: 25 }, (_, index) => `deposit-${index}`);
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(rowIds()).toHaveLength(5);
+    feed.refreshes += 1;
+    rerender();
+    expect(rowIds()).toEqual(newest);
+
+    await choose(user, "Deposit");
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(rowIds()).toHaveLength(5);
+    feed.refreshes += 1;
+    rerender();
+    expect(rowIds()).toEqual(newest);
   });
 });
 

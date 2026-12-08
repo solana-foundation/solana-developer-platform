@@ -502,7 +502,7 @@ function earnActivityOlder(
     return {
       hasMore: history.hasMore,
       loading: history.isLoadingMore,
-      waiting: false,
+      waiting: history.isRefreshing,
       failed: history.olderFailed,
       load: () => void history.loadMore(),
     };
@@ -786,17 +786,21 @@ export function EarnMovements({
       )
       .map(({ operation }) => operation.id)
   );
-  // A link lands on its row's page once; paging away later is the reader's. Until the reset
-  // above applies, the list is still the old filter's, so the landing waits for it.
+  // A refresh goes back to the newest rows. A link lands on its row's page once; paging away
+  // later is the reader's. Until the reset above applies, the list is still the old filter's, so
+  // the landing waits for it.
   const { page, pageCount, visible, setPage, reset } = usePagedList(
     listed,
     EARN_MOVEMENTS_PAGE_SIZE,
     {
-      key: link.movementId,
-      index:
-        link.movementId === queriedFor
-          ? listed.findIndex(({ operation }) => linkedIds.has(operation.id))
-          : -1,
+      restart: feed.refreshes,
+      landing: {
+        key: link.movementId,
+        index:
+          link.movementId === queriedFor
+            ? listed.findIndex(({ operation }) => linkedIds.has(operation.id))
+            : -1,
+      },
     }
   );
 

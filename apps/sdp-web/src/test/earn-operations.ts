@@ -51,6 +51,7 @@ export function testEarnOperationsFeed(
     hasMore: false,
     isLoadingMore: false,
     isRefreshingHistory: false,
+    refreshes: 0,
     loadMore: async () => {},
     retry: async () => undefined,
     refresh: async () => undefined,
