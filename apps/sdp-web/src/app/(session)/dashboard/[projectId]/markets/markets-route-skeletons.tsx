@@ -280,36 +280,36 @@ export function EmbeddedYieldPortfolioSkeleton() {
 export function EarnIntegrationGuideSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="integrate">
-      <div className="@container">
-        <RecordStack>
-          <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
+      <div className="@container flex min-w-0 flex-col gap-8">
+        <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
+          <div className="flex min-w-0 flex-col gap-1.5 @3xl:pr-12">
+            <SkeletonBlock className="h-3 w-16" />
+            <SkeletonBlock className="h-[var(--input-height-lg)] w-full rounded-control" />
+          </div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <SkeletonBlock className="h-3 w-16" />
+            <SkeletonBlock className="h-9 w-60 max-w-full rounded-control" />
+          </div>
+        </div>
+        <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
+          <div className="flex min-w-0 flex-col gap-8 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
             <EarnSectionSkeleton>
-              <SkeletonBlock className="h-[var(--input-height-lg)] w-full rounded-control" />
+              <SkeletonBlock className="h-30 w-full rounded-card" />
             </EarnSectionSkeleton>
             <EarnSectionSkeleton>
-              <SkeletonBlock className="h-7 w-60 max-w-full rounded-control" />
+              <SkeletonBlock className="h-54 w-full rounded-card" />
             </EarnSectionSkeleton>
           </div>
-          <div className="grid gap-10 @3xl:grid-cols-2 @3xl:gap-x-12">
-            <div className="flex min-w-0 flex-col gap-10 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
-              <EarnSectionSkeleton>
-                <SkeletonBlock className="h-30 w-full rounded-card" />
-              </EarnSectionSkeleton>
-              <EarnSectionSkeleton>
-                <SkeletonBlock className="h-54 w-full rounded-card" />
-              </EarnSectionSkeleton>
-            </div>
-            <div className="flex min-w-0 flex-col gap-10">
-              <EarnSectionSkeleton>
-                <SkeletonBlock className="h-7 w-72 max-w-full rounded-control" />
-                <SkeletonBlock className="h-68 w-full rounded-card" />
-              </EarnSectionSkeleton>
-              <EarnSectionSkeleton>
-                <SkeletonBlock className="h-30 w-full rounded-card" />
-              </EarnSectionSkeleton>
-            </div>
+          <div className="flex min-w-0 flex-col gap-8">
+            <EarnSectionSkeleton>
+              <SkeletonBlock className="h-8 w-72 max-w-full rounded-control" />
+              <SkeletonBlock className="h-68 w-full rounded-lg @3xl:h-88" />
+            </EarnSectionSkeleton>
+            <EarnSectionSkeleton>
+              <SkeletonBlock className="h-30 w-full rounded-card" />
+            </EarnSectionSkeleton>
           </div>
-        </RecordStack>
+        </div>
       </div>
     </DashboardWorkspaceOverviewPanel>
   );

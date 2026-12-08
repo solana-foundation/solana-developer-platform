@@ -2009,9 +2009,9 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
-- **Your backend** holds the SDP API key and makes every Earn call. One key
-  covers the strategies your project can access. Never send the key to the
-  browser.
+- **Your backend** holds the SDP API key with Earn Execute access and makes
+  every Earn call. One key covers the strategies your project can access.
+  Never send the key to the browser.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
@@ -2049,10 +2049,12 @@ customer, see
 
 ## Server requests
 
-Set `SDP_API_KEY` on your backend and use the API URL for your project.
-For deposits, use your strategy ID, the customer's wallet address and a
-funding mint the strategy accepts. Use that same wallet address to read
-balances and take the withdrawal's position ID from that response.
+In your project's API Keys, grant **Execute** under **Earn** (`earn.execute`).
+It includes Earn Read access. Set `SDP_API_KEY` on your backend and use the API
+URL for your project. For deposits, use your strategy ID, the customer's
+wallet address and a funding mint the strategy accepts. Use that same wallet
+address to read balances and take the withdrawal's position ID from that
+response.
 Follow the [quickstart](/docs/earn/quickstart) to review, sign and submit
 the prepared operations.
 

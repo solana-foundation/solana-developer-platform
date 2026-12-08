@@ -1,3 +1,4 @@
+import { apiKeyMayPerform, isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES } from "@sdp/types/api-keys";
 import { z } from "zod";
 import { createSdpApiClient } from "@/lib/sdp-api";
@@ -12,13 +13,14 @@ const apiKeysSchema = z.object({
   apiKeys: z.array(
     z.object({
       status: z.enum(API_KEY_STATUSES),
+      grants: z.array(z.string()),
       expiresAt: z.iso.datetime({ offset: true }).nullable(),
       rotationDeadline: z.iso.datetime({ offset: true }).nullable(),
     })
   ),
 });
 
-async function hasActiveProjectApiKey(): Promise<boolean | null> {
+async function hasActiveEarnApiKey(): Promise<boolean | null> {
   try {
     const client = await createSdpApiClient();
     const { apiKeys } = apiKeysSchema.parse(
@@ -26,8 +28,10 @@ async function hasActiveProjectApiKey(): Promise<boolean | null> {
     );
     const now = Date.now();
     return apiKeys.some(
-      ({ status, expiresAt, rotationDeadline }) =>
+      ({ status, grants, expiresAt, rotationDeadline }) =>
         status === "active" &&
+        // Execute already covers Read under the API action policy.
+        apiKeyMayPerform(grants.filter(isAction), "earn.execute") &&
         (expiresAt === null || Date.parse(expiresAt) > now) &&
         (rotationDeadline === null || Date.parse(rotationDeadline) > now)
     );
@@ -39,9 +43,9 @@ async function hasActiveProjectApiKey(): Promise<boolean | null> {
 
 /** Resolve the shared server inputs once so the Earn tabs can switch in the browser. */
 export default async function EarnPage() {
-  const [providerAccess, hasActiveApiKey] = await Promise.all([
+  const [providerAccess, hasEarnApiKey] = await Promise.all([
     loadEarnProviderAccess(),
-    hasActiveProjectApiKey(),
+    hasActiveEarnApiKey(),
   ]);
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
   // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours (e.g.
@@ -53,7 +57,7 @@ export default async function EarnPage() {
   return (
     <EarnWorkspace
       apiBaseUrl={apiBaseUrl}
-      hasActiveApiKey={hasActiveApiKey}
+      hasEarnApiKey={hasEarnApiKey}
       providerAccess={providerAccess}
     />
   );

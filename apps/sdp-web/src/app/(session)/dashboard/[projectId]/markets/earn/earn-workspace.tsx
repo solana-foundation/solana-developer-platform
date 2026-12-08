@@ -18,16 +18,16 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
  * @param props.apiBaseUrl - The public API address the Embed tab's snippets name.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
- * @param props.hasActiveApiKey - Whether this project has an active key, or null when unread.
+ * @param props.hasEarnApiKey - Whether this project has an active key with Earn Execute access, or null when unread.
  * @returns The active tab's panel.
  */
 export function EarnWorkspace({
   apiBaseUrl,
-  hasActiveApiKey,
+  hasEarnApiKey,
   providerAccess,
 }: {
   apiBaseUrl: string | null;
-  hasActiveApiKey: boolean | null;
+  hasEarnApiKey: boolean | null;
   providerAccess: EarnProviderAccess | null;
 }) {
   const activeTab = useActiveEarnTab();
@@ -42,7 +42,7 @@ export function EarnWorkspace({
       return (
         <EarnIntegrationGuide
           apiBaseUrl={apiBaseUrl}
-          hasActiveApiKey={hasActiveApiKey}
+          hasEarnApiKey={hasEarnApiKey}
           providerAccess={providerAccess}
           strategyId={strategyId}
         />

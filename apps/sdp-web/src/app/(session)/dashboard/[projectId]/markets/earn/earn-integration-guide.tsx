@@ -6,18 +6,20 @@ import {
   multiplyDecimalAmounts,
 } from "@sdp/payments/decimal";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
 import { SDP_GITHUB_REPO_URL } from "@sdp/types/site";
 import { Button } from "@sdp/ui/button";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { CopyButton } from "@solana/design-system/copy-button";
-import { ArrowUpRight, Check, Copy } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { EarnIntegrationGuideSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
-import { RecordBlock, RecordLine, RecordStack } from "@/components/refresh-record";
+import { RecordBlock, RecordRow } from "@/components/refresh-record";
+import { TokenMark } from "@/components/token-mark";
 import { CodeBlock } from "@/components/ui/code-block";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -78,6 +80,15 @@ const CODE_TABS = [
   labelKey: MessageKey;
 }[];
 
+const RESPONSIBILITIES = [
+  [
+    "DashboardMarkets.embeddedYield.embedBackend",
+    "DashboardMarkets.embeddedYield.embedBackendDescription",
+  ],
+  ["DashboardMarkets.embeddedYield.embedApp", "DashboardMarkets.embeddedYield.embedAppDescription"],
+  ["DashboardMarkets.embeddedYield.embedSdp", "DashboardMarkets.embeddedYield.embedSdpDescription"],
+] as const satisfies readonly (readonly [MessageKey, MessageKey])[];
+
 const SAMPLE_DEPOSIT = "1000";
 const PREVIEW_DAYS = 30;
 
@@ -89,12 +100,12 @@ type StrategyOption = {
 /** The Embed tab uses the project's shelf and the public examples from the Embedded Yield docs. */
 export function EarnIntegrationGuide({
   apiBaseUrl,
-  hasActiveApiKey,
+  hasEarnApiKey,
   providerAccess,
   strategyId,
 }: {
   apiBaseUrl: string | null;
-  hasActiveApiKey: boolean | null;
+  hasEarnApiKey: boolean | null;
   providerAccess: EarnProviderAccess | null;
   strategyId: string | null;
 }) {
@@ -103,18 +114,16 @@ export function EarnIntegrationGuide({
 
   return (
     <DashboardWorkspaceOverviewPanel>
-      <div className="@container">
-        <RecordStack>
-          {hasActiveApiKey === false ? <ApiKeyNotice /> : null}
-          <EmbedCatalogue
-            apiBaseUrl={apiBaseUrl}
-            key={strategyId}
-            providerAccess={providerAccess}
-            readFailed={Boolean(error && !strategies)}
-            strategies={strategies ?? []}
-            strategyId={strategyId}
-          />
-        </RecordStack>
+      <div className="@container flex min-w-0 flex-col gap-8">
+        {hasEarnApiKey === false ? <ApiKeyNotice /> : null}
+        <EmbedCatalogue
+          apiBaseUrl={apiBaseUrl}
+          key={strategyId}
+          providerAccess={providerAccess}
+          readFailed={Boolean(error && !strategies)}
+          strategies={strategies ?? []}
+          strategyId={strategyId}
+        />
       </div>
     </DashboardWorkspaceOverviewPanel>
   );
@@ -125,12 +134,12 @@ function ApiKeyNotice() {
   const t = useTranslations();
   const href = useProjectHref();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border-subtle pb-5">
       <p className="text-body text-secondary">
         {t("DashboardMarkets.embeddedYield.embedNoApiKey")}
       </p>
       {dashboardAccess.capabilities.canManageApiKeys ? (
-        <Button asChild size="sm" variant="outline">
+        <Button asChild size="sm">
           <Link href={href(`${DASHBOARD_SIDE_NAV_HREFS.apiKeys}/new`)}>
             {t("DashboardMarkets.embeddedYield.embedCreateApiKey")}
           </Link>
@@ -153,7 +162,7 @@ function EmbedCatalogue({
   strategies: readonly EarnCoreStrategy[];
   strategyId: string | null;
 }) {
-  const { dashboardAccess, sdpEnvironment } = useDashboardWorkspace();
+  const { dashboardAccess, flags, sdpEnvironment } = useDashboardWorkspace();
   const t = useTranslations();
   const locale = useLocale();
   const href = useProjectHref();
@@ -189,7 +198,9 @@ function EmbedCatalogue({
   const selected = requestedId
     ? options.find(({ strategy }) => strategy.id === requestedId)
     : options[0];
-  const guideUrl = resolveDocsUrl(GUIDE_PATH);
+  const guideUrl = SDP_RELEASE_CHANNELS[flags.releaseChannel].includes("earn")
+    ? resolveDocsUrl(GUIDE_PATH)
+    : null;
 
   return (
     <>
@@ -225,11 +236,19 @@ function StrategyPicker({
   selected: StrategyOption | undefined;
 }) {
   const t = useTranslations();
+  const pickerId = useId();
+  const hintId = selected?.availability !== "available" ? `${pickerId}-hint` : undefined;
+  const strategyIdLabel = t("DashboardMarkets.embeddedYield.strategyId");
   return (
-    <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
-      <RecordBlock title={t("DashboardMarkets.embeddedYield.strategy")}>
+    <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
+      <div className="flex flex-col gap-1.5 @3xl:pr-12">
+        <label className="text-meta font-medium text-secondary" htmlFor={pickerId}>
+          {t("DashboardMarkets.embeddedYield.strategy")}
+        </label>
         <Select
-          ariaLabel={t("DashboardMarkets.embeddedYield.selectTitle")}
+          id={pickerId}
+          ariaDescribedBy={hintId}
+          textSize="body"
           onValueChange={onPick}
           placeholder={t("DashboardMarkets.embeddedYield.selectTitle")}
           value={selected?.strategy.id ?? null}
@@ -240,26 +259,24 @@ function StrategyPicker({
             </SelectItem>
           ))}
         </Select>
-        <StrategyHint option={selected} />
-      </RecordBlock>
+        {hintId ? <StrategyHint id={hintId} option={selected} /> : null}
+      </div>
       {selected ? (
-        <RecordBlock title={t("DashboardMarkets.embeddedYield.strategyId")}>
-          <fieldset className="min-w-0">
-            <legend className="sr-only">{t("DashboardMarkets.embeddedYield.strategyId")}</legend>
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 break-all text-body text-primary">
-                {selected.strategy.id}
-              </span>
-              <CopyButton
-                copiedLabel={t("Shared.SharedComponents.copied")}
-                key={selected.strategy.id}
-                size="md"
-                value={selected.strategy.id}
-                variant="icon"
-              />
-            </div>
-          </fieldset>
-        </RecordBlock>
+        <fieldset className="min-w-0">
+          <legend className="mb-1.5 text-meta font-medium text-secondary">{strategyIdLabel}</legend>
+          <div className="-mt-1 flex min-h-9 min-w-0 items-center gap-1.5">
+            <span className="min-w-0 break-all font-mono text-field text-primary">
+              {selected.strategy.id}
+            </span>
+            <CopyButton
+              copiedLabel={t("Shared.SharedComponents.copied")}
+              key={selected.strategy.id}
+              size="md"
+              value={selected.strategy.id}
+              variant="icon"
+            />
+          </div>
+        </fieldset>
       ) : null}
     </div>
   );
@@ -271,7 +288,7 @@ function StrategyReference({
   strategy,
 }: {
   apiBaseUrl: string | null;
-  guideUrl: string;
+  guideUrl: string | null;
   strategy: EarnCoreStrategy;
 }) {
   const t = useTranslations();
@@ -280,24 +297,24 @@ function StrategyReference({
   const apy = formatProviderApy(rate, locale);
 
   return (
-    <div className="grid gap-10 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
-      <div className="flex flex-col gap-10 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
+    <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
+      <div className="flex flex-col gap-8 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
         <StrategyTerms apy={apy} strategy={strategy} />
         <ExamplePreview apy={apy} rate={rate} strategy={strategy} />
       </div>
-      <div className="flex flex-col gap-10">
+      <div className="flex flex-col gap-8">
         <IntegrationCode apiBaseUrl={apiBaseUrl} guideUrl={guideUrl} strategy={strategy} />
         <RecordBlock title={t("DashboardMarkets.embeddedYield.embedResponsibilities")}>
           <dl>
-            <RecordLine label={t("DashboardMarkets.embeddedYield.embedBackend")}>
-              {t("DashboardMarkets.embeddedYield.embedBackendDescription")}
-            </RecordLine>
-            <RecordLine label={t("DashboardMarkets.embeddedYield.embedApp")}>
-              {t("DashboardMarkets.embeddedYield.embedAppDescription")}
-            </RecordLine>
-            <RecordLine label={t("DashboardMarkets.embeddedYield.embedSdp")}>
-              {t("DashboardMarkets.embeddedYield.embedSdpDescription")}
-            </RecordLine>
+            {RESPONSIBILITIES.map(([label, description]) => (
+              <div
+                className="flex flex-col gap-1 border-b border-border-subtle py-3 last:border-b-0"
+                key={label}
+              >
+                <dt className="text-body font-medium text-primary">{t(label)}</dt>
+                <dd className="max-w-prose text-meta text-secondary">{t(description)}</dd>
+              </div>
+            ))}
           </dl>
         </RecordBlock>
       </div>
@@ -305,11 +322,10 @@ function StrategyReference({
   );
 }
 
-function StrategyHint({ option }: { option: StrategyOption | undefined }) {
+function StrategyHint({ id, option }: { id: string; option: StrategyOption | undefined }) {
   const t = useTranslations();
-  if (option?.availability === "available") return null;
   return (
-    <p className="text-meta text-secondary">
+    <p className="text-meta text-tertiary" id={id}>
       {option
         ? earnDepositAvailabilityLabel(option.availability, AVAILABILITY_HINTS, option.strategy, t)
         : t("DashboardMarkets.embeddedYield.unknownStrategyDescription")}
@@ -325,21 +341,21 @@ function StrategyTerms({ apy, strategy }: { apy: string; strategy: EarnCoreStrat
   return (
     <RecordBlock title={t("DashboardMarkets.embeddedYield.terms")}>
       <dl>
-        <RecordLine label={t("DashboardMarkets.embeddedYield.apy")}>
+        <RecordRow label={t("DashboardMarkets.embeddedYield.apy")}>
           {apy}
           <span className="text-meta text-tertiary">
             {timestamp
               ? t("DashboardEarn.core.rateObserved", { timestamp })
               : t("DashboardEarn.core.rateObservationUnknown")}
           </span>
-        </RecordLine>
-        <RecordLine label={t("DashboardMarkets.embeddedYield.liquidity")}>
+        </RecordRow>
+        <RecordRow label={t("DashboardMarkets.embeddedYield.liquidity")}>
           {earnStrategyLiquidityLabel(strategy, t) ??
             t("DashboardMarkets.embeddedYield.valueUnavailable")}
-        </RecordLine>
-        <RecordLine label={t("DashboardMarkets.embeddedYield.embedSource")}>
+        </RecordRow>
+        <RecordRow label={t("DashboardMarkets.embeddedYield.embedSource")}>
           {earnProviderLabel(strategy.provider)}
-        </RecordLine>
+        </RecordRow>
       </dl>
     </RecordBlock>
   );
@@ -376,6 +392,7 @@ function ExamplePreview({
   const switcher = (
     <SegmentedControl
       ariaLabel={t("DashboardMarkets.embeddedYield.embedExample")}
+      optionClassName="px-2.5"
       options={[
         { value: "before", label: t("DashboardMarkets.embeddedYield.embedBefore") },
         { value: "after", label: t("DashboardMarkets.embeddedYield.embedAfter") },
@@ -387,9 +404,13 @@ function ExamplePreview({
 
   return (
     <RecordBlock aside={switcher} title={t("DashboardMarkets.embeddedYield.embedExample")}>
-      <div className="flex justify-center rounded-card bg-fill-subtle p-4 @md:p-6">
-        <div className="flex w-full max-w-sm flex-col gap-4 rounded-card border border-border-subtle bg-surface-raised p-5">
-          <p className="text-body font-medium text-primary">
+      <p className="-mt-3 text-body text-secondary">
+        {t("DashboardMarkets.embeddedYield.embedExampleHint")}
+      </p>
+      <div className="flex justify-center rounded-lg bg-surface-tile p-4 @md:p-6 dark:bg-surface-sunken">
+        <div className="flex w-full max-w-sm flex-col gap-4 rounded-lg border border-border-default bg-surface-sunken p-5 dark:bg-surface-tile">
+          <p className="flex items-center gap-2 text-body font-medium text-primary">
+            {asset ? <TokenMark mint={asset.mint} size="xs" symbol={asset.symbol} /> : null}
             {asset
               ? t("DashboardMarkets.embeddedYield.embedEarnOn", { asset: asset.symbol })
               : t("DashboardMarkets.embeddedYield.embedSavings")}
@@ -402,7 +423,7 @@ function ExamplePreview({
                   : "DashboardMarkets.embeddedYield.embedRate"
               )}
             </p>
-            <p className="text-2xl font-medium text-primary tabular-nums">
+            <p className="text-2xl text-primary tabular-nums">
               {afterDeposit
                 ? formatProviderAmount(balance, locale, asset?.symbol, 2, 2, "halfExpand")
                 : annualRate}
@@ -429,13 +450,15 @@ function ExamplePreview({
               </p>
             )}
           </div>
-          <p className="text-meta text-secondary">
-            {t("DashboardMarkets.embeddedYield.embedPoweredBy", {
-              provider: earnProviderLabel(strategy.provider),
-            })}
-          </p>
+          {afterDeposit ? null : (
+            <p className="text-meta text-secondary">
+              {t("DashboardMarkets.embeddedYield.embedPoweredBy", {
+                provider: earnProviderLabel(strategy.provider),
+              })}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button disabled size="sm" type="button">
+            <Button className="disabled:opacity-100" disabled size="sm" type="button">
               {t(
                 afterDeposit
                   ? "DashboardMarkets.embeddedYield.embedAddMore"
@@ -443,7 +466,13 @@ function ExamplePreview({
               )}
             </Button>
             {afterDeposit ? (
-              <Button disabled size="sm" type="button" variant="outline">
+              <Button
+                className="disabled:opacity-100"
+                disabled
+                size="sm"
+                type="button"
+                variant="outline"
+              >
                 {t("DashboardMarkets.treasury.withdraw")}
               </Button>
             ) : null}
@@ -460,47 +489,53 @@ function IntegrationCode({
   strategy,
 }: {
   apiBaseUrl: string | null;
-  guideUrl: string;
+  guideUrl: string | null;
   strategy: EarnCoreStrategy;
 }) {
-  const [tab, setTab] = useState<(typeof CODE_TABS)[number]>(CODE_TABS[0]);
-  const t = useTranslations();
-  const linkArrow = (
-    <ArrowUpRight aria-hidden="true" className="size-3 shrink-0 text-tertiary" strokeWidth={1.5} />
+  const [operation, setOperation] = useState<(typeof CODE_TABS)[number]["value"]>(
+    CODE_TABS[0].value
   );
+  const t = useTranslations();
+  const links = [
+    { href: guideUrl, label: t("DashboardMarkets.embeddedYield.embedReadDocs") },
+    { href: EXAMPLE_APP_URL, label: t("DashboardMarkets.embeddedYield.embedOpenExample") },
+  ];
 
   return (
     <RecordBlock title={t("DashboardMarkets.embeddedYield.embedCode")}>
-      <p className="text-body text-secondary">
-        {t("DashboardMarkets.embeddedYield.embedCodeHint")}
-      </p>
-      <SegmentedControl
-        ariaLabel={t("DashboardMarkets.embeddedYield.embedCode")}
-        className="w-full @2xl:w-fit"
-        options={CODE_TABS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
-        value={tab.value}
-        onChange={(value) => {
-          const selected = CODE_TABS.find((option) => option.value === value);
-          if (selected) setTab(selected);
-        }}
-      />
       <CodeBlock
-        code={earnIntegrationSnippet(tab.value, strategy, apiBaseUrl ?? undefined)}
-        key={tab.value}
+        className="@3xl:min-h-100"
+        code={earnIntegrationSnippet(operation, strategy, apiBaseUrl ?? undefined)}
+        controls={
+          <SegmentedControl
+            ariaLabel={t("DashboardMarkets.embeddedYield.embedCode")}
+            optionClassName="px-2"
+            options={CODE_TABS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
+            value={operation}
+            onChange={(value) => {
+              const selected = CODE_TABS.find((option) => option.value === value);
+              if (selected) setOperation(selected.value);
+            }}
+          />
+        }
         language="typescript"
-        title={t(tab.labelKey)}
+        viewportClassName="[&_pre]:min-w-0 [&_pre]:w-auto [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]"
       />
-      <div className="flex flex-wrap gap-2">
-        <Button asChild iconRight={linkArrow} size="sm" variant="outline">
-          <a href={guideUrl} rel="noreferrer" target="_blank">
-            {t("DashboardMarkets.embeddedYield.embedReadDocs")}
-          </a>
-        </Button>
-        <Button asChild iconRight={linkArrow} size="sm" variant="outline">
-          <a href={EXAMPLE_APP_URL} rel="noreferrer" target="_blank">
-            {t("DashboardMarkets.embeddedYield.embedOpenExample")}
-          </a>
-        </Button>
+      <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border-subtle pt-4">
+        {links.map(({ href, label }) =>
+          href ? (
+            <a
+              className="inline-flex min-h-6 items-center gap-1 text-body font-medium text-secondary underline-offset-4 hover:text-primary hover:underline focus-visible:underline"
+              href={href}
+              key={href}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {label}
+              <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.5} />
+            </a>
+          ) : null
+        )}
       </div>
     </RecordBlock>
   );
@@ -512,7 +547,7 @@ function DeveloperHandoff({
   options,
   selectedId,
 }: {
-  guideUrl: string;
+  guideUrl: string | null;
   inviteHref?: string;
   options: StrategyOption[];
   selectedId: string | undefined;
@@ -527,7 +562,7 @@ function DeveloperHandoff({
   const strategyLines = picked.map(({ id, name }) => `${name} (strategyId: ${id})`);
   const message = [
     ...strategyLines,
-    guideUrl,
+    ...(guideUrl ? [guideUrl] : []),
     t("DashboardMarkets.embeddedYield.embedApiKeyInstruction"),
   ].join("\n");
   const allPicked = picked.length === options.length;
@@ -547,7 +582,7 @@ function DeveloperHandoff({
       className="border-t border-border-subtle pt-8"
       title={t("DashboardMarkets.embeddedYield.embedDeveloper")}
     >
-      <p className="text-body text-secondary">
+      <p className="-mt-3 max-w-prose text-body text-secondary">
         {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}{" "}
         {inviteHref ? (
           <Link className="text-primary underline underline-offset-2" href={inviteHref}>
@@ -603,18 +638,16 @@ function DeveloperHandoff({
             </label>
           ))}
         </fieldset>
-        <div className="flex flex-col gap-3 self-start rounded-card bg-fill-subtle p-4 @md:p-5">
+        <div className="flex flex-col gap-3 self-start rounded-lg bg-surface-tile p-4 @md:p-5 dark:bg-surface-sunken">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-meta text-secondary">
               {t("DashboardMarkets.embeddedYield.embedMessage")}
             </h3>
             <Button
               disabled={picked.length === 0}
-              iconLeft={didCopy ? <Check /> : <Copy />}
               onClick={() => void copyMessage()}
               size="sm"
               type="button"
-              variant="outline"
             >
               {t(
                 didCopy
@@ -623,7 +656,7 @@ function DeveloperHandoff({
               )}
             </Button>
           </div>
-          <p className="whitespace-pre-line text-body text-secondary [overflow-wrap:anywhere]">
+          <p className="whitespace-pre-line text-body text-primary [overflow-wrap:anywhere]">
             {picked.length > 0 ? message : t("DashboardMarkets.embeddedYield.embedEmptyMessage")}
           </p>
           {copyError ? (

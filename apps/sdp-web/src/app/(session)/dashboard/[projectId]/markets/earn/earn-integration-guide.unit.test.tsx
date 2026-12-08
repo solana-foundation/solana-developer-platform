@@ -2,6 +2,7 @@
 
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import type { OrganizationRole } from "@sdp/types/roles";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -52,11 +53,15 @@ const strategies: EarnCoreStrategy[] = [
   { ...strategy, id: "strategy-core", name: "Core", rate: { ...strategy.rate, value: "0.081" } },
 ];
 
-const mocks = vi.hoisted<{ role: OrganizationRole }>(() => ({ role: "admin" }));
+const mocks = vi.hoisted<{ role: OrganizationRole; releaseChannel: SdpReleaseChannel }>(() => ({
+  role: "admin",
+  releaseChannel: "beta",
+}));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({
     sdpEnvironment: "sandbox",
+    flags: { releaseChannel: mocks.releaseChannel },
     dashboardAccess: resolveDashboardAccess(mocks.role),
   }),
 }));
@@ -64,12 +69,12 @@ vi.mock("./earn-data", () => ({
   useEarnStrategies: () => ({ strategies, error: undefined, isLoading: false }),
 }));
 
-function renderEmbed(strategyId: string | null = null, hasActiveApiKey: boolean | null = true) {
+function renderEmbed(strategyId: string | null = null, hasEarnApiKey: boolean | null = true) {
   const embed = (selectedId: string | null) => (
     <EnglishTestI18n>
       <EarnIntegrationGuide
         apiBaseUrl="https://api.example.test"
-        hasActiveApiKey={hasActiveApiKey}
+        hasEarnApiKey={hasEarnApiKey}
         providerAccess={{ kamino: { entitled: true, configured: true, enabled: true } }}
         strategyId={selectedId}
       />
@@ -82,6 +87,7 @@ function renderEmbed(strategyId: string | null = null, hasActiveApiKey: boolean 
 afterEach(() => {
   cleanup();
   mocks.role = "admin";
+  mocks.releaseChannel = "beta";
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -113,7 +119,7 @@ describe("Earn Embed", () => {
     const { rerenderForStrategy } = renderEmbed();
 
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(true);
-    await user.click(screen.getByRole("combobox", { name: "Choose a strategy" }));
+    await user.click(screen.getByRole("combobox", { name: "Strategy" }));
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Core",
       "Growth",
@@ -153,7 +159,7 @@ describe("Earn Embed", () => {
 
     expect(write).toHaveBeenCalledWith(
       "Core (strategyId: strategy-core)\nhttps://docs.example.test/docs/guides/embedded-yield\n" +
-        "Create a key in SDP → API Keys for this project."
+        "In this project’s API Keys, create a key with Earn Execute access."
     );
     expect(screen.getByRole("link", { name: "Read the full docs" }).getAttribute("href")).toBe(
       "https://docs.example.test/docs/guides/embedded-yield"
@@ -164,6 +170,20 @@ describe("Earn Embed", () => {
     expect(
       screen.getByRole("link", { name: "Invite your developer to SDP" }).getAttribute("href")
     ).toBe("/dashboard/prj_test_sandbox/settings?tab=members");
+  });
+
+  it("omits the unpublished guide from both the footer and copied message on stable", async () => {
+    mocks.releaseChannel = "stable";
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    renderEmbed("strategy-growth");
+
+    expect(screen.queryByRole("link", { name: "Read the full docs" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open the example app" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Copy message" }));
+    expect(write).toHaveBeenCalledWith(
+      "Growth (strategyId: strategy-growth)\nIn this project’s API Keys, create a key with Earn Execute access."
+    );
   });
 
   it("selects the whole shelf and clears the message from the same control", async () => {
@@ -178,7 +198,7 @@ describe("Earn Embed", () => {
     expect(screen.getByText("Tick a strategy to add it here.")).toBeTruthy();
   });
 
-  it("links key managers to project key creation when the project has no active key", () => {
+  it("links key managers to project key creation when the project has no active Earn key", () => {
     renderEmbed(null, false);
     expect(screen.getByRole("link", { name: "Create an API key" }).getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/api-keys/new"
@@ -190,7 +210,7 @@ describe("Earn Embed", () => {
     renderEmbed(null, false);
     expect(screen.queryByRole("link", { name: "Create an API key" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Invite your developer to SDP" })).toBeNull();
-    expect(screen.getByText(/Holds the SDP API key and makes every Earn call\./)).toBeTruthy();
+    expect(screen.getByText(/Holds the SDP API key with Earn Execute access/)).toBeTruthy();
     expect(
       screen.getByText(
         "Connects the customer’s wallet, shows the terms and asks the wallet to sign."
@@ -202,6 +222,7 @@ describe("Earn Embed", () => {
     const user = userEvent.setup();
     renderEmbed("strategy-growth");
     const code = within(screen.getByRole("group", { name: "Your server sends" }));
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     expect(code.getAllByRole("radio")).toHaveLength(3);
     for (const [tab, path] of [
       ["Deposits", "/v1/earn/deposit"],
@@ -210,6 +231,8 @@ describe("Earn Embed", () => {
     ] as const) {
       await user.click(code.getByRole("radio", { name: tab }));
       expect(screen.getByRole("figure").textContent).toContain(path);
+      await user.click(screen.getByRole("button", { name: "Copy Code" }));
+      expect(write).toHaveBeenLastCalledWith(expect.stringContaining(path));
     }
   });
 });

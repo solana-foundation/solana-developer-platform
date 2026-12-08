@@ -8,7 +8,9 @@ Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
 Customers shows external-wallet holdings. Embed (`?tab=integration`) uses
 this project's shelf and the same OpenAPI-generated request examples as the
-Embedded Yield guide. The server renders the requested tab. The holdings
+Embedded Yield guide. Link the guide only when the release channel publishes
+Earn. The key notice checks for an active project key with Earn Execute access.
+The server renders the requested tab. The holdings
 workspace starts its RPC-backed reads on Strategies and Movements.
 The Strategies summary carries the stablecoins available to deposit, and the
 deposit dialog offers Create wallet to custody managers on projects with none.

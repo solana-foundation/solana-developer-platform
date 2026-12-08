@@ -28,7 +28,7 @@ const EARN_URL = "/dashboard/prj_test_sandbox/markets/earn";
 
 function renderAt(search: string) {
   window.history.replaceState(null, "", `${EARN_URL}${search}`);
-  return render(<EarnWorkspace apiBaseUrl={null} hasActiveApiKey={null} providerAccess={null} />)
+  return render(<EarnWorkspace apiBaseUrl={null} hasEarnApiKey={null} providerAccess={null} />)
     .container;
 }
 
@@ -104,7 +104,7 @@ describe("EarnWorkspace", () => {
     setDashboardUrl(`${EARN_URL}${search}`, {});
     const element = (
       <DashboardUrlStateProvider>
-        <EarnWorkspace apiBaseUrl={null} hasActiveApiKey={null} providerAccess={null} />
+        <EarnWorkspace apiBaseUrl={null} hasEarnApiKey={null} providerAccess={null} />
       </DashboardUrlStateProvider>
     );
     const container = document.createElement("div");
