@@ -31,7 +31,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `manage` | Create and edit records reversibly: drafts, pausing, canceling |
 | `execute` | Anything irreversible or that leaves SDP: onchain transactions, provider calls, moving money, and changing where money goes, such as a payout destination or a recurring amount |
 
-`manage` and `execute` each include the same module's `read`. Nothing else implies another action: `execute` doesn't include `manage`, and a grant on one module gives nothing on another. Some modules add verbs of their own. These are the actions a key can be granted on this deployment:
+`manage` and `execute` each include the same module's `read`. Nothing else implies another action: `execute` doesn't include `manage`, and a grant on one module gives nothing on another. Not every module has every verb: `subscriptions` has no `manage`, so drafting a plan and stopping a subscription need `subscriptions.execute`. Some modules add verbs of their own. These are the actions a key can be granted on this deployment:
 
 <ApiKeyGrantsTable />
 
@@ -58,11 +58,15 @@ The scope narrows what a key may sign with, not what it may read. A `selected` k
 
 For recurring payments the scope also bounds writes that sign nothing. A `selected` key may create, change, cancel, activate, collect, or resume only a recurring payment whose source wallet it lists, and may move one only to another listed wallet, because whoever activates a pending payment signs the terms it was last given. Anything else is refused with `wallet_out_of_scope` before it is recorded. Reading and listing recurring payments still cover the whole project.
 
+For direct subscriptions the scope bounds the wallets that sign for them. A `selected` key may activate a subscription plan only when it lists both the plan's owner wallet and its collector wallet, and may collect or unpause a subscription only when it lists the plan's collector wallet. Anything else is refused with `wallet_out_of_scope` before anything is recorded or signed.
+
 The dashboard starts a key that holds any `execute` action on **Selected wallets**. Leave the selection empty when your app supplies owner-signed transactions: the key can request no SDP wallet signatures. Add specific wallets for provider signing, or choose **All wallets** to widen it.
 
-## Recurring payments outlive the key
+## Recurring payments and subscriptions outlive the key
 
 A recurring payment is collected on schedule as its own mandate, not as the key or member that activated it. SDP checks that the payment is active, that it pays from its own source wallet, that its counterparty and account are active in the project, and that the organization may move money. Revoking or narrowing the key that activated it doesn't stop it, so rotating a key never interrupts a customer's schedule.
+
+A direct subscription works the same way: SDP collects it on schedule with its plan's collector wallet, whichever key activated the plan or last collected it. Revoking that key doesn't stop its collections; to stop one, cancel the subscription.
 
 Archiving the counterparty archives its active accounts too, and new transfers
 and batches can't use them. Archival that commits before a new collection is
@@ -116,3 +120,5 @@ Rotation replaces the secret without downtime. The new key is a fresh record wit
 Open the key's **Actions** menu and click **Delete key**. Type the key's name to confirm, then click **Delete key**. The key stops working on its next request and can't be restored. Deleting a rotated key during its grace period ends the overlap early: the replacement keeps working.
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.
+
+This option cancels recurring payments only. Direct subscriptions keep collecting, so cancel each one with `POST /v1/payments/subscriptions/{subscriptionId}/cancel`.
