@@ -43948,10 +43948,22 @@ Periods run back to back from the moment the customer subscribed. A period that 
 is skipped, not charged later: the program never pulls more than one period's amount, in the period
 it is in.
 
-If five collections in a row fail, across periods, your custody policy refuses the collection, or the
-collecting wallet's custody keeps waiting for approval, SDP pauses the subscription and records why
-in `pausedReason`. Fix the cause, for example a customer with too
-little balance, then resume collections with `POST /v1/payments/subscriptions/{subscriptionId}/unpause`.
+SDP pauses a subscription and records why in `pausedReason`:
+
+- `failed_attempts`: five collections in a row failed, across periods.
+- `custody_approval_required`: the same limit, reached while the collector wallet's custody waited
+  for a person to approve.
+- `custody_policy_refused`: your custody policy refused the collection.
+- `destination_unavailable`: the plan's destination was archived. This one stays paused; archive
+  the plan and create a new one.
+
+Fix the cause, for example a customer with too little balance, then resume collections with
+`POST /v1/payments/subscriptions/{subscriptionId}/unpause`.
+
+Routes that sign or send answer `429` with a `Retry-After` header when a quota runs out. Plan
+activation, subscriber builds and submits, and collections each have a per-minute quota per caller
+and per organization. SDP also pays the fee for at most 10 submits per subscription per hour, across authorizations,
+cancels and resumes.
 
 </Step>
 
@@ -43967,7 +43979,7 @@ little balance, then resume collections with `POST /v1/payments/subscriptions/{s
   again.
 - **You stop it.** `POST /v1/payments/subscriptions/{subscriptionId}/cancel` stops SDP's
   collections at once and needs no signature. The delegation stays live on chain, though, and the
-  program still lets the plan's owner pull from it. SDP builds no transaction for a stopped
+  program still lets the plan's owner wallet or its collector wallet pull from it. SDP builds no transaction for a stopped
   subscription, so to end that authority your customer cancels the delegation from their own wallet.
 
 Your customer can also cancel from their own wallet without your app. SDP reads every subscription's
@@ -43985,7 +43997,7 @@ own.
 | `pending_authorization` | Created; waiting for the customer's signed authorization. |
 | `authorizing` | The signed authorization was submitted; SDP confirms it on chain, or returns the subscription to `pending_authorization` if it fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. |
 | `active` | Collecting every period. |
-| `paused` | SDP stopped collecting after repeated failures or a custody policy refusal. See `pausedReason`. |
+| `paused` | SDP stopped collecting. `pausedReason` is `failed_attempts`, `custody_approval_required`, `custody_policy_refused` or `destination_unavailable`. |
 | `canceling` | The customer canceled; it ends at the end of the current period. |
 | `canceled` | Ended by the customer's cancel or by you. Nothing collects from it again. |
 | `expired` | Legacy. SDP no longer sets it; older subscriptions may still show it. |
