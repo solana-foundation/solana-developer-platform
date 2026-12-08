@@ -660,17 +660,29 @@ type EarnedSummary = Pick<
 >;
 
 /**
- * The token totals earned to date counts. A strategy the shelf no longer lists stays out, as its
- * holdings stay out of In strategies. The API builds each strategy's totals from the same
- * holdings as the token totals, so with nothing off the shelf these are the token totals alone.
+ * The strategy totals earned to date counts: every one the shelf lists, all of them while it is
+ * unread. A strategy the shelf no longer lists stays out, as its holdings stay out of In strategies.
+ */
+function countedStrategyTotals(
+  summary: EarnedSummary,
+  strategyKeys: ReadonlySet<string> | undefined
+) {
+  if (strategyKeys === undefined) return summary.totalsByStrategy;
+  return summary.totalsByStrategy.filter((strategy) =>
+    strategyKeys.has(earnStrategyReferenceKey(strategy.provider, strategy.providerReference))
+  );
+}
+
+/**
+ * The token totals earned to date counts (`countedStrategyTotals`). The API builds each strategy's
+ * totals from the same holdings as the token totals, so with nothing off the shelf these are the
+ * token totals alone.
  */
 function countedTokenTotals(summary: EarnedSummary, strategyKeys: ReadonlySet<string> | undefined) {
-  const onShelf = (strategy: { provider: string; providerReference: string }) =>
-    strategyKeys === undefined ||
-    strategyKeys.has(earnStrategyReferenceKey(strategy.provider, strategy.providerReference));
-  return summary.totalsByStrategy.every(onShelf)
+  const counted = countedStrategyTotals(summary, strategyKeys);
+  return counted.length === summary.totalsByStrategy.length
     ? summary.totalsByToken
-    : summary.totalsByStrategy.filter(onShelf).flatMap((strategy) => strategy.totalsByToken);
+    : counted.flatMap((strategy) => strategy.totalsByToken);
 }
 
 /**
@@ -697,31 +709,46 @@ export function holdingsEarnedUsd(
 /**
  * Whether earned to date is on its way, so the reading shows as refreshing, not unavailable. The
  * API withholds `earned` for 30 seconds after a movement settles, and a total it withholds for
- * that alone still states its `costBasis` and `tokenValue`. A targeted read withholds the whole
- * summary until the next full read, and the last certified one predates the movement behind it,
- * so there a null `costBasis` (a movement settling then) waits too. A missing `tokenValue`,
- * unknown coverage or a mint not valued at par is lasting.
+ * that alone still states its `costBasis` and `tokenValue`. The ledger states no `costBasis` for a
+ * strategy while a movement in it is unsettled, so a null one waits where SDP moved money since
+ * the read, and everywhere while a targeted read withholds the summary, since the last certified
+ * one predates the movement behind it. A missing `tokenValue`, unknown coverage, a mint not valued
+ * at par, or a null `costBasis` anywhere else is lasting.
  *
- * @param summary - The latest read's summary, undefined while a targeted read withholds it.
- * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
- * @param lastCertified - The last summary a full read certified, while `summary` is withheld.
  * @returns True while every counted total withheld from `holdingsEarnedUsd` is only waiting.
  */
-export function holdingsEarnedPending(
-  summary: EarnedSummary | undefined,
-  strategyKeys: ReadonlySet<string> | undefined,
-  lastCertified?: EarnedSummary
-): boolean {
+export function holdingsEarnedPending({
+  summary,
+  lastCertified,
+  strategyKeys,
+  movingStrategyKeys,
+}: {
+  /** The latest read's summary, undefined while a targeted read withholds it. */
+  summary: EarnedSummary | undefined;
+  /** The last summary a full read certified, while `summary` is withheld. */
+  lastCertified?: EarnedSummary;
+  /** The shelf's strategies (`HoldingsShelfScope`), undefined while unknown. */
+  strategyKeys: ReadonlySet<string> | undefined;
+  /** Strategies SDP moved money in since `summary` was read, by `earnStrategyReferenceKey`. */
+  movingStrategyKeys?: ReadonlySet<string>;
+}): boolean {
   const withheld = summary === undefined;
   const read = summary ?? lastCertified;
   if (read?.costBasisCoverage !== "complete") return false;
   // A withheld summary waits on the next full read even where the last one stated every figure.
   let pending = withheld;
-  for (const total of countedTokenTotals(read, strategyKeys)) {
-    if (!isWellKnownUsdStableMint(total.tokenMint)) return false;
-    if (total.earned !== null) continue;
-    if (total.tokenValue === undefined || (total.costBasis === null && !withheld)) return false;
-    pending = true;
+  for (const strategy of countedStrategyTotals(read, strategyKeys)) {
+    const moving =
+      withheld ||
+      movingStrategyKeys?.has(
+        earnStrategyReferenceKey(strategy.provider, strategy.providerReference)
+      ) === true;
+    for (const total of strategy.totalsByToken) {
+      if (!isWellKnownUsdStableMint(total.tokenMint)) return false;
+      if (total.earned !== null) continue;
+      if (total.tokenValue === undefined || (total.costBasis === null && !moving)) return false;
+      pending = true;
+    }
   }
   return pending;
 }

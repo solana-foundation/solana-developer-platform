@@ -754,6 +754,13 @@ function summaryFigure(): string | undefined {
   return label.nextElementSibling?.textContent ?? undefined;
 }
 
+/** What earned to date shows: its figure, or its placeholder's words while it refreshes. */
+function earnedReading(): string | undefined {
+  const reading = screen.getByText("earned to date").closest("div");
+  if (!reading) throw new Error("Expected the earned to date reading");
+  return reading.firstElementChild?.textContent ?? undefined;
+}
+
 /** A block of the tab by its heading: Active positions, No longer offered, and so on. */
 function section(name: string): HTMLElement {
   const block = screen.getByRole("heading", { name }).closest("section");
@@ -1679,6 +1686,55 @@ describe("EarnHoldingsWorkspace", () => {
     if (!earned) throw new Error("Expected the earned to date reading");
     expect(within(earned).getByRole("status").textContent).toBe("Updating balance…");
     expect(summaryFigure()).toBe("$125.25");
+  });
+
+  it("holds earned to date from a read mid-deposit until a read after the deposit", async () => {
+    // A poll landed while SDP confirmed a deposit, so the read states no cost basis for its
+    // strategy. Unexplained, that reads as unavailable.
+    const midDeposit = liveStrategySummary(null, null);
+    mocks.positionSummary = midDeposit;
+    const view = renderWorkspace();
+    expect(earnedReading()).toBe("—");
+    const deposit: Operation = {
+      ...coreOperation("submitted"),
+      intent: {
+        kind: "earn.deposit",
+        strategyId: "earn_strategy_live",
+        source: { walletId: "cwlt_live" },
+        amount: { mint: USDC_MINT, value: "100" },
+      },
+    };
+    await observe(deposit);
+    expect(earnedReading()).toBe("Updating balance…");
+
+    // The feed reports the deposit done, and its settlement refresh lands without a summary
+    // change here: the read from before still waits on the deposit.
+    await observe({ ...deposit, status: "completed", nextAction: null });
+    expect(mocks.refreshPositions).toHaveBeenCalledWith(["core-movement"]);
+    expect(earnedReading()).toBe("Updating balance…");
+
+    // The targeted read withholds the summary, carrying the one read mid-deposit.
+    mocks.positionSummary = undefined;
+    mocks.positionLastCertifiedSummary = midDeposit;
+    view.rerender(workspaceElement());
+    expect(earnedReading()).toBe("Updating balance…");
+
+    // The next full read states the figure.
+    mocks.positionSummary = liveStrategySummary("0.25");
+    mocks.positionLastCertifiedSummary = undefined;
+    view.rerender(workspaceElement());
+    expect(earnedReading()).toBe("$0.25");
+  });
+
+  it("leaves earned to date unavailable once a withdrawal waits on its provider", async () => {
+    mocks.positionSummary = liveStrategySummary(null, null);
+    renderWorkspace();
+    await observe(liveExit({ status: "submitted" }));
+    expect(earnedReading()).toBe("Updating balance…");
+
+    // An open provider request keeps the ledger from stating the principal for days.
+    await observe(liveExit());
+    expect(earnedReading()).toBe("—");
   });
 
   it("treats a catalogue row with no share mint as an incomplete vocabulary", () => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import {
   type EarnMovement,
+  earnCustodyStrategiesInFlight,
   earnInFlightMovementByPosition,
   earnMovementHolding,
   earnMovementStatus,
@@ -10,6 +11,7 @@ import {
   isEarnMovement,
   isEarnMovementInFlight,
 } from "./earn-movement-status";
+import { earnStrategyReferenceKey } from "./earn-strategy";
 
 type Outcome = NonNullable<Operation["result"]>["settlementOutcome"];
 
@@ -252,5 +254,66 @@ describe("earnTopUpPosition", () => {
     expect(
       earnTopUpPosition(positions, undefined)(intent("strategy-kamino", { walletId: "wallet-1" }))
     ).toBeUndefined();
+  });
+});
+
+describe("earnCustodyStrategiesInFlight", () => {
+  const strategies = [
+    { id: "strategy-kamino", provider: "kamino", providerReference: "vault" },
+    { id: "strategy-veda", provider: "veda", providerReference: "fund" },
+  ];
+  const positions = [{ id: "position-veda", provider: "veda", providerReference: "fund" }];
+  const vault = earnStrategyReferenceKey("kamino", "vault");
+  const fund = earnStrategyReferenceKey("veda", "fund");
+  const deposit = (
+    status: Operation["status"],
+    source: { walletId: string } | { ownerAddress: string } = { walletId: "wallet-1" },
+    strategyId = "strategy-kamino"
+  ) =>
+    testEarnOperation({
+      status,
+      intent: { kind: "earn.deposit", strategyId, source, amount: { mint: "mint", value: "1" } },
+    });
+  const withdrawal = (status: Operation["status"], positionId = "position-veda") =>
+    testEarnOperation({
+      kind: "earn.withdraw",
+      status,
+      intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+    });
+  const inFlight = (...operations: Operation[]) => {
+    const { sdp, provider } = earnCustodyStrategiesInFlight(operations, strategies, positions);
+    return { sdp: [...sdp], provider: [...provider] };
+  };
+
+  it.each(["queued", "awaiting_signature", "submitted"] as const)(
+    "names the strategy of a custody deposit SDP has %s",
+    (status) => {
+      expect(inFlight(deposit(status))).toEqual({ sdp: [vault], provider: [] });
+    }
+  );
+
+  it("names a withdrawal's strategy by its position, apart once it waits on its provider", () => {
+    expect(inFlight(withdrawal("submitted"))).toEqual({ sdp: [fund], provider: [] });
+    expect(inFlight(withdrawal("settling"), deposit("settling"))).toEqual({
+      sdp: [],
+      provider: [fund, vault],
+    });
+  });
+
+  it("skips owner addresses, work not under way and holdings neither read names", () => {
+    expect(
+      inFlight(
+        deposit("submitted", { ownerAddress: "owner" }),
+        ...(["prepared", "completed", "failed", "cancelled"] as const).map((status) =>
+          deposit(status)
+        ),
+        deposit("submitted", { walletId: "wallet-1" }, "strategy-gone"),
+        withdrawal("submitted", "position-gone")
+      )
+    ).toEqual({ sdp: [], provider: [] });
+    expect(earnCustodyStrategiesInFlight(undefined, strategies, positions)).toEqual({
+      sdp: new Set(),
+      provider: new Set(),
+    });
   });
 });
