@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { lendingPda } from "@jup-ag/lend";
 import {
   currentMinimumRpcSlot,
   readFloor,
@@ -7,10 +6,7 @@ import {
   withRpcReadContextFetch,
 } from "@sdp/rpc/read-context";
 import { fetchWithReadSocketRetry } from "@sdp/rpc/socket-retry";
-import {
-  JUPITER_LEND_EARN_PROGRAM_IDS,
-  JUPITER_LEND_MARKETS,
-} from "@sdp/types/jupiter-lend-programs";
+import { JUPITER_LEND_EARN_PROGRAM_IDS } from "@sdp/types/jupiter-lend-programs";
 import {
   type Commitment,
   Connection,
@@ -19,6 +15,7 @@ import {
   PublicKey,
   type RpcResponseAndContext,
 } from "@solana/web3.js";
+import { LENDING_MARKETS } from "./markets";
 
 /** Reads whose identical in-flight requests may share one response. */
 const SHARED_READ_METHODS = new Set([
@@ -128,11 +125,6 @@ export function withJupiterLendReadSharing(send: typeof fetch): typeof fetch {
 }
 
 const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
-const LENDING_MARKETS = JUPITER_LEND_MARKETS.map((market) => ({
-  ...market,
-  share: new PublicKey(market.shareMint),
-  lending: lendingPda.getLending(new PublicKey(market.assetMint), "main"),
-}));
 const LENDING_DISCRIMINATOR_BASE58 = "PiDuNSLmEPr";
 const LENDING_DISCRIMINATOR = Buffer.from([135, 199, 82, 16, 249, 131, 182, 241]);
 const LENDING_SHARE_MINT_OFFSET = 40;
@@ -186,14 +178,10 @@ class JupiterLendConnection extends Connection {
     programId: PublicKey,
     configOrCommitment?: GetProgramAccountsConfig | Commitment
   ): Promise<GetProgramAccountsResponse | RpcResponseAndContext<GetProgramAccountsResponse>> {
-    const market =
-      typeof configOrCommitment === "object"
-        ? lendingLookup(programId, configOrCommitment)
-        : undefined;
-    if (market) {
-      const commitment =
-        typeof configOrCommitment === "object" ? configOrCommitment.commitment : undefined;
-      const account = await this.getAccountInfo(market.lending, commitment);
+    const config = typeof configOrCommitment === "object" ? configOrCommitment : undefined;
+    const market = config ? lendingLookup(programId, config) : undefined;
+    if (config && market) {
+      const account = await this.getAccountInfo(market.lending, config.commitment);
       if (
         account?.owner.equals(LENDING_PROGRAM) &&
         account.data.subarray(0, LENDING_DISCRIMINATOR.length).equals(LENDING_DISCRIMINATOR) &&

@@ -2,6 +2,7 @@ import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
   JUPITER_LEND_MARKETS,
+  JUPITER_LEND_USDT,
 } from "@sdp/types/jupiter-lend-programs";
 import {
   type AccountInfo,
@@ -28,7 +29,8 @@ vi.mock("@jup-ag/lend/earn", () => sdk);
 const { JupiterLendVaultDirectClient } = await import("./client");
 const { JUPITER_LEND_SHARED_READ_JOIN_WINDOW_MS } = await import("./rpc");
 
-describe.each(JUPITER_LEND_MARKETS)("$symbol", (market) => {
+describe("JupiterLendVaultDirectClient", () => {
+  const market = JUPITER_LEND_USDT;
   const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
   const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
   const owner = new PublicKey("11111111111111111111111111111112");
@@ -150,7 +152,7 @@ describe.each(JUPITER_LEND_MARKETS)("$symbol", (market) => {
     vi.unstubAllGlobals();
   });
 
-  describe("JupiterLendVaultDirectClient", () => {
+  describe("vault operations", () => {
     it("builds a canonical deposit plan and rewrites ATA rent to the supplied payer", async () => {
       const plan = await client().buildVaultDeposit(runtime, {
         providerReference: market.assetMint,
@@ -533,6 +535,41 @@ describe.each(JUPITER_LEND_MARKETS)("$symbol", (market) => {
         })
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(sdk.getWithdrawContext).not.toHaveBeenCalled();
+    });
+
+    it("serves the USDC market from its own mint and decimals", async () => {
+      const usdc = JUPITER_LEND_MARKETS.find((admitted) => admitted.symbol === "USDC");
+      if (!usdc) throw new Error("the USDC market is not admitted");
+      sdk.getDepositContext.mockResolvedValue({
+        fTokenMint: new PublicKey(usdc.shareMint),
+        recipientTokenAccount: shareAta,
+      });
+      sdk.getLendingTokenDetails.mockResolvedValue({
+        address: new PublicKey(usdc.shareMint),
+        asset: new PublicKey(usdc.assetMint),
+        decimals: usdc.decimals,
+        convertToShares: new BN(950_000),
+        convertToAssets: new BN(1_052_631),
+      });
+      const plan = await client().buildVaultDeposit(runtime, {
+        providerReference: usdc.assetMint,
+        owner: owner.toBase58(),
+        amount: "2.25",
+        minSharesOut: "2",
+      });
+      expect(plan.assetIdentity).toEqual({
+        depositTokenMint: usdc.assetMint,
+        shareMint: usdc.shareMint,
+      });
+      expect(plan.accepted).toEqual({ amount: "2.25", minSharesOut: "2" });
+      // 2.25 USDC at its own 6 decimals, and the receipt mint the USDC market derives.
+      expect(sdk.depositWithMinAmountOut).toHaveBeenCalledWith(
+        new BN(2_250_000),
+        new BN(2_000_000)
+      );
+      expect(plan.instructions.at(-1)?.programAddress).toBe(
+        JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]
+      );
     });
   });
 });

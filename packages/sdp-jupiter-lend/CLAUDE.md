@@ -44,6 +44,9 @@ Any mismatch runs the real scan.
 - The admitted market identities live in `JUPITER_LEND_MARKETS` in
   `@sdp/types/jupiter-lend-programs`; USDC was checked against Jupiter's
   public `/lend/v1/earn/tokens` catalogue on 2026-12-07.
+- Not yet observed on mainnet. Before launch, run the shim's exact query once,
+  read-only, for every admitted market and confirm each returns exactly its
+  own PDA above.
 - `sdk-coupling.test.ts` pins the SDK's query; an SDK bump that changes it
   falls back to the scan.
 
@@ -77,7 +80,8 @@ rules.
 | Deposit quote, withdrawal quote | 10, 10 + 1      | 6, 6 + 1       |
 | Deposit build, withdrawal build | 3 each          | 1 each         |
 
-Adding USDC preserves the per-market counts and sequential RPC rounds above
-(the real-SDK tests run against both markets). Full-market discovery reads both
-ATAs in one batched request; concurrent markets share the same in-flight REST
-catalogue response while retaining separate rates, balances and liquidity.
+Adding USDC preserves the per-market counts and sequential RPC rounds above;
+the SDK lookup-query and PDA-parity pins run against both markets. Full-market
+discovery reads both ATAs in one batched request; concurrent markets share the
+same in-flight REST catalogue response while retaining separate rates, balances
+and liquidity.

@@ -1,4 +1,3 @@
-import { lendingPda } from "@jup-ag/lend";
 import {
   getDepositContext,
   getLendingProgram,
@@ -30,7 +29,7 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
-import { JUPITER_LEND_MARKETS, type JupiterLendMarket } from "@sdp/types/jupiter-lend-programs";
+import type { JupiterLendMarket } from "@sdp/types/jupiter-lend-programs";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   type AccountInfo,
@@ -44,6 +43,7 @@ import BN from "bn.js";
 import { fromAtoms, toAtoms } from "./amounts";
 import { SdpJupiterLendError } from "./errors";
 import { assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./guards";
+import { type AdmittedMarket, LENDING_MARKETS } from "./markets";
 import { canJoinJupiterLendRead, jupiterLendConnection } from "./rpc";
 
 // biome-ignore lint/security/noSecrets: public Solana program address
@@ -51,16 +51,6 @@ const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 // biome-ignore lint/security/noSecrets: public Solana program address
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const U64_MAX = new BN(1).ushln(64).subn(1);
-const MARKETS = JUPITER_LEND_MARKETS.map((market) => {
-  const asset = new PublicKey(market.assetMint);
-  return {
-    ...market,
-    asset,
-    share: new PublicKey(market.shareMint),
-    derivedShare: lendingPda.getLendingToken(asset, "main"),
-  };
-});
-type AdmittedMarket = (typeof MARKETS)[number];
 const TOKEN_ACCOUNT_SIZE = 165;
 /** The admitted asset and receipt mints are classic SPL Token mints; the SDK reads only their owner. */
 const PINNED_MINT: AccountInfo<Buffer> = {
@@ -116,7 +106,11 @@ function withPinnedMintOwners(connection: Connection): Connection {
     get(target, property, receiver) {
       if (property !== "getAccountInfo") return Reflect.get(target, property, receiver);
       return async (address: PublicKey, config?: Commitment | GetAccountInfoConfig) => {
-        if (MARKETS.some((market) => address.equals(market.asset) || address.equals(market.share)))
+        if (
+          LENDING_MARKETS.some(
+            (market) => address.equals(market.asset) || address.equals(market.share)
+          )
+        )
           return PINNED_MINT;
         return target.getAccountInfo(address, config);
       };
@@ -198,7 +192,7 @@ export class JupiterLendVaultDirectClient
   }
 
   private market(reference: string): AdmittedMarket {
-    const market = MARKETS.find((market) => market.assetMint === reference);
+    const market = LENDING_MARKETS.find((market) => market.assetMint === reference);
     if (!market)
       throw badRequest("Jupiter Lend supports only the admitted USDT and USDC earn markets in SDP");
     return market;
@@ -530,7 +524,7 @@ export class JupiterLendVaultDirectClient
   ): Promise<EarnVaultPositionSnapshot[]> {
     const markets =
       input.providerReferences.length === 0
-        ? MARKETS
+        ? LENDING_MARKETS
         : [...new Set(input.providerReferences)].map((reference) => this.market(reference));
     const owner = publicKey("owner", input.owner);
     return this.withConnection(
@@ -539,10 +533,24 @@ export class JupiterLendVaultDirectClient
       async (connection, assertActive) => {
         const addresses = markets.map((market) => associatedTokenAddress(owner, market.share));
         const [firstAddress] = addresses;
-        const accounts =
-          addresses.length === 1 && firstAddress
-            ? [await connection.getAccountInfo(firstAddress)]
-            : await connection.getMultipleAccountsInfo(addresses);
+        // The batched share-account read is the one read every market in the
+        // request depends on: its RPC failure is an unreadable vault, while
+        // every other failure keeps its own identity.
+        let accounts: Array<AccountInfo<Buffer> | null>;
+        try {
+          accounts =
+            addresses.length === 1 && firstAddress
+              ? [await connection.getAccountInfo(firstAddress)]
+              : await connection.getMultipleAccountsInfo(addresses);
+        } catch (error) {
+          throw new SdpJupiterLendError(
+            "VAULT_UNREADABLE",
+            `Could not read the Jupiter Lend ${markets
+              .map((market) => market.symbol)
+              .join("/")} share accounts`,
+            { cause: error }
+          );
+        }
         return (
           await Promise.all(
             markets.map(async (market, index): Promise<EarnVaultPositionSnapshot[]> => {
@@ -605,13 +613,6 @@ export class JupiterLendVaultDirectClient
           )
         ).flat();
       }
-    ).catch((error) => {
-      if (error instanceof SdpJupiterLendError) throw error;
-      throw new SdpJupiterLendError(
-        "VAULT_UNREADABLE",
-        `Could not read the Jupiter Lend ${markets.map((market) => market.symbol).join("/")} position`,
-        { cause: error }
-      );
-    });
+    );
   }
 }
