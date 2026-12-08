@@ -2011,8 +2011,9 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
-- **Your backend** holds the SDP API key and makes every Earn call. Never send
-  the key to the browser.
+- **Your backend** holds the SDP API key with Earn Execute access and makes
+  every Earn call. One key covers the strategies your project can access.
+  Never send the key to the browser.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
@@ -2047,6 +2048,74 @@ handle retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details). To scope reads to each
 customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
+
+## Server requests
+
+In your project's API Keys, grant **Execute** under **Earn** (`earn.execute`).
+It includes Earn Read access. Set `SDP_API_KEY` on your backend and use the API
+URL for your project. For deposits, use your strategy ID, the customer's
+wallet address and a funding mint the strategy accepts. Use that same wallet
+address to read balances and take the withdrawal's position ID from that
+response.
+Follow the [quickstart](/docs/earn/quickstart) to review, sign and submit
+the prepared operations.
+
+### Deposits
+
+```typescript
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/earn/deposit", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
+    "Content-Type": "application/json"
+  },
+  body: JSON.stringify({
+    "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+    "source": {
+      "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+    },
+    "amount": {
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "value": "100"
+    }
+  })
+});
+```
+
+### Balances
+
+```typescript
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`
+  }
+});
+```
+
+### Withdrawals
+
+```typescript
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/earn/withdraw", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
+    "Content-Type": "application/json"
+  },
+  body: JSON.stringify({
+    "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+    "amount": {
+      "kind": "all"
+    }
+  })
+});
+```
 
 ---
 
@@ -35661,7 +35730,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   One SDP custody wallet's positions. Can't be combined with ownerAddress.
 
-- **`ownerAddress`** · `string`
+- **`ownerAddress`** · `string` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
   One owner address's positions, never a custody wallet's. Can't be combined with walletId.
 
@@ -36012,12 +36081,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/earn/positions' \
+curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36028,7 +36097,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/positions", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
