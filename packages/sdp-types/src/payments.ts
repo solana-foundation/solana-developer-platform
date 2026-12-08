@@ -1809,11 +1809,6 @@ export interface PaymentSubscriptionPreparedTransactionResponse {
   preparedTransaction: PaymentSubscriptionPreparedTransaction;
 }
 
-export interface PreparePaymentSubscriptionLifecycleResponse {
-  subscription: PaymentSubscription;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-}
-
 export interface ListPaymentSubscriptionsResponse {
   subscriptions: PaymentSubscription[];
   total: number;
