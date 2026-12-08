@@ -199,15 +199,19 @@ describe("WalletActionsMenu", () => {
       { wrapper: walletsWorkspace("admin") }
     );
     const user = userEvent.setup();
-    const triggers = () => screen.getAllByRole("button", { name: "Wallet actions for Ops" });
-    await waitFor(() => expect(triggers()[1]?.hasAttribute("disabled")).toBe(false));
+    const secondTrigger = () => {
+      const trigger = screen.getAllByRole("button", { name: "Wallet actions for Ops" })[1];
+      if (!trigger) throw new Error("The second menu's trigger is missing");
+      return trigger;
+    };
+    await waitFor(() => expect(secondTrigger().hasAttribute("disabled")).toBe(false));
 
-    await user.click(triggers()[1] as HTMLElement);
+    await user.click(secondTrigger());
     await user.click(await screen.findByRole("menuitem", { name: "Get test funds" }));
     const dialog = await screen.findByRole("dialog", { name: "Get test funds" });
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(triggers()[1]));
+    await waitFor(() => expect(document.activeElement).toBe(secondTrigger()));
   });
 });
