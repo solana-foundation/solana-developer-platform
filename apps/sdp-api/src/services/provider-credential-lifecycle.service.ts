@@ -521,7 +521,7 @@ export async function completeRotationCandidate(
     return reconcileCandidateSecretReadFailure(c, context, loaded.candidate.id, error, auditIntent);
   }
   const wallets =
-    authentication.account.provider === "fireblocks"
+    authentication.provider === "fireblocks"
       ? await context.store.listCredentialWalletReferences(
           context.organizationId,
           loaded.predecessor.id
@@ -684,7 +684,7 @@ export async function rollbackProviderCredential(
       throw error;
     }
     failureCode = "provider_response_unknown";
-    if (authentication.account.provider === "fireblocks") {
+    if (authentication.provider === "fireblocks") {
       wallets = await context.store.listCredentialWalletReferences(
         context.organizationId,
         current.credential.id
@@ -1589,22 +1589,50 @@ async function deactivationCommitIsVisible(
 }
 
 /**
- * The credential reference a lifecycle check sends under, and the provider-account fields its
- * fingerprint and checks need. Those fields are held only in the stored payload today, so it is
- * read for them and its secret dropped.
+ * The credential reference a lifecycle check sends under. A Fireblocks check reads the vault its
+ * Connections hold; a Privy app id is held only in the stored payload, which is read for it and
+ * its secret dropped.
  */
-interface ReplacementCredential {
-  credential: CustodyCredential;
-  account: ByokAccountFields;
+type ReplacementCredential =
+  | {
+      provider: "privy";
+      credential: CustodyCredential;
+      account: Extract<ByokAccountFields, { provider: "privy" }>;
+    }
+  | { provider: "fireblocks"; credential: CustodyCredential };
+
+/** The account a replacement is checked against; null when the Connections name no single one. */
+function replacementAccount(
+  replacement: ReplacementCredential,
+  references: readonly CredentialReferenceRow[]
+): ByokAccountFields | null {
+  switch (replacement.provider) {
+    case "privy":
+      return replacement.account;
+    case "fireblocks": {
+      const vaults = new Set(references.map((reference) => reference.fireblocks_vault_account_id));
+      const [vaultAccountId = null] = vaults;
+      return vaults.size === 1 && vaultAccountId !== null
+        ? { provider: "fireblocks", vaultAccountId }
+        : null;
+    }
+    default: {
+      const unhandled: never = replacement;
+      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+    }
+  }
 }
 
 /** One live address read per distinct vault, including the primary vault. */
 async function checkCredentialReplacement(
   env: Env,
-  { credential, account }: ReplacementCredential,
+  replacement: ReplacementCredential,
   references: readonly CredentialReferenceRow[],
   wallets: readonly CredentialWalletReferenceRow[]
 ): Promise<ProviderCredentialRotationResult["rotation"]> {
+  const { credential } = replacement;
+  const account = replacementAccount(replacement, references);
+  if (account === null) return { status: "failed", code: "provider_account_mismatch" };
   const primary = await checkByokCredential(env, credential, account);
   if (primary.status !== "success")
     return primary.status === "failed"
@@ -1777,6 +1805,16 @@ async function readByokCredential(
     storageBackend: row.storage_backend,
     secretVersionRef: row.secret_version_ref,
   });
+  switch (row.provider) {
+    case "fireblocks":
+      return { provider: "fireblocks", credential };
+    case "privy":
+      break;
+    default: {
+      const unhandled: never = row.provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
   let payload: CredentialSecretPayload;
   try {
     payload = await store.read({ orgId: context.organizationId, stored: storedSecret(row) });
@@ -1787,7 +1825,9 @@ async function readByokCredential(
     }
     throw internalError();
   }
-  return { credential, account: byokAccountFields(parseByokCredential(row.provider, payload)) };
+  const account = byokAccountFields(parseByokCredential(row.provider, payload));
+  if (account.provider !== "privy") throw internalError();
+  return { provider: "privy", credential, account };
 }
 
 function storedSecret(row: LifecycleCredentialWithSecretRow): StoredCredentialSecret {

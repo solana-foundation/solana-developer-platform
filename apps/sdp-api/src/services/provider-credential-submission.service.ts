@@ -706,6 +706,7 @@ async function persistConnection(
       provider: submission.input.provider,
       providerCredentialId: submission.providerCredentialId,
       providerCredentialScopeKey: providerCredential.scope_key,
+      fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
       requestDelayMs: submission.input.requestDelayMs,
       pendingWalletLabel: submission.input.walletLabel,
       pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
@@ -719,12 +720,29 @@ async function persistConnection(
     expectedProviderCredentialId: lockedPlan.currentCredential.id,
     providerCredentialId: submission.providerCredentialId,
     providerCredentialScopeKey: providerCredential.scope_key,
+    fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
     requestDelayMs: submission.input.requestDelayMs,
     pendingWalletLabel: submission.input.walletLabel,
     pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
   });
   if (!updated) {
     throw new SetupConflict(undefined, lockedPlan.connection.id);
+  }
+}
+
+/** The vault a Fireblocks Connection's credential is checked against; Privy names none. */
+function connectionVaultAccountId(input: SubmitByokCredentialInput): string | null {
+  switch (input.provider) {
+    case "privy":
+      return null;
+    case "fireblocks":
+      if (!("vaultAccountId" in input.fields))
+        throw internalError("Fireblocks credential fields are unavailable");
+      return input.fields.vaultAccountId;
+    default: {
+      const unhandled: never = input.provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
   }
 }
 

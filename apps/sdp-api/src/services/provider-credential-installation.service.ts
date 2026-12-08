@@ -702,8 +702,8 @@ function createPersistedSecretStore(
 
 /**
  * The credential reference an installation's requests go out under, and the provider-account
- * fields its fingerprint and checks need. Those fields are held only in the stored payload
- * today, so it is read for them and its secret dropped here.
+ * fields its fingerprint and checks need. A Fireblocks Connection holds its vault; a Privy app id
+ * is held only in the stored payload, which is read for it and its secret dropped here.
  */
 interface InstallationCredential {
   credential: CustodyCredential;
@@ -719,6 +719,20 @@ async function readByokCredential(
     storageBackend: row.credential_storage_backend,
     secretVersionRef: row.credential_secret_version_ref,
   });
+  switch (row.provider) {
+    case "fireblocks":
+      if (row.fireblocks_vault_account_id === null) throw internalError();
+      return {
+        credential,
+        account: { provider: "fireblocks", vaultAccountId: row.fireblocks_vault_account_id },
+      };
+    case "privy":
+      break;
+    default: {
+      const unhandled: never = row.provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
   let payload: CredentialSecretPayload;
   try {
     payload = await store.read({ orgId: organizationId, stored: toStoredCredentialSecret(row) });

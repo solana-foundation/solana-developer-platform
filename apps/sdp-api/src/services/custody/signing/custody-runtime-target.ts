@@ -272,9 +272,7 @@ interface ConnectionCredentialRow {
   request_delay_ms: number | null;
   credential_version: number;
   storage_backend: CredentialSecretStorageBackend;
-  secret_ref: string | null;
   secret_version_ref: string | null;
-  encrypted_secret_payload: string | null;
 }
 
 interface LockedConnectionWalletCreationRow {
@@ -1291,7 +1289,7 @@ export class CustodyRuntimeTargets {
               pc.id AS provider_credential_id,
               pc.status AS credential_status,
               pc.credential_version, pc.storage_backend,
-              pc.secret_ref, pc.secret_version_ref, pc.encrypted_secret_payload
+              pc.secret_version_ref
        FROM custody_connections c
        JOIN provider_credentials pc
          ON pc.id = c.provider_credential_id

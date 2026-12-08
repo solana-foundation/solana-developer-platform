@@ -84,7 +84,9 @@ export function assertSafeProxyConfigured(env: SafeProxyEnv): void {
 }
 
 /** The credential a request names; a managed request names none. */
-type CredentialHeaders = Partial<Record<typeof SAFE_PROXY_CREDENTIAL_REF_HEADER, string>>;
+interface CredentialHeaders {
+  readonly [SAFE_PROXY_CREDENTIAL_REF_HEADER]?: string;
+}
 
 function credentialHeaders(credential: CustodyCredential): CredentialHeaders {
   switch (credential.mode) {
