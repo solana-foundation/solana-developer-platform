@@ -147,7 +147,14 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const cluster = useSolanaCluster();
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
   const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
-  const { positions, positionsError, positionSummary, wallets, walletsError } = balances;
+  const {
+    lastCertifiedPositionSummary,
+    positions,
+    positionsError,
+    positionSummary,
+    wallets,
+    walletsError,
+  } = balances;
   const { strategies, error: strategiesError } = shelf;
   const shareMints = useMemo(
     () => holdingsShareMints(positions, strategies, strategiesError),
@@ -179,11 +186,13 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
       positionsError ? undefined : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
     [positionSummary, positionsError, shelfScope]
   );
-  // The API withholds earned for 30 s after a movement settles; the summaries show that wait on
-  // earned alone, so In strategies, APY and cash never wait on it.
+  // After a settlement earned waits on the API's 30 s window or the next full read; the summaries
+  // show that wait on earned alone, so In strategies, APY and cash never wait on it.
   const earnedPending = useMemo(
-    () => !positionsError && holdingsEarnedPending(positionSummary, shelfScope.strategyKeys),
-    [positionSummary, positionsError, shelfScope]
+    () =>
+      !positionsError &&
+      holdingsEarnedPending(positionSummary, shelfScope.strategyKeys, lastCertifiedPositionSummary),
+    [lastCertifiedPositionSummary, positionSummary, positionsError, shelfScope]
   );
   // The shelf decides what counts and where a holding is listed, so its first answer gates both.
   const shelfUnread = strategies === undefined && !strategiesError;

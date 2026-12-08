@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { useEarnVaultPositions } from "./earn-data";
 
@@ -42,36 +43,45 @@ const summary = {
   totalsByToken: [],
 };
 
-/** Each request stays open until the test answers it; a summary read gets `summary`. */
+/**
+ * Each request stays open until the test answers it, holding `position` unless the answer names
+ * other holdings; a summary read gets `summary`.
+ */
 function stubPositionReads() {
-  const requests: { url: string; answer: (status?: number) => void }[] = [];
+  const requests: {
+    url: string;
+    answer: (status?: number, holdings?: readonly EarnVaultPosition[]) => void;
+  }[] = [];
   const fetchMock = vi.fn(
     (input: RequestInfo | URL) =>
       new Promise<Response>((resolve) => {
         const url = String(input);
         const query = new URL(url, "https://sdp.test").searchParams;
         const ids = query.get("afterMovementIds")?.split(",") ?? [];
-        const page = {
-          positions: [
-            { ...position, source: { walletId: position.custodyWalletId }, costBasisKnown: true },
-          ],
-          hasMore: false,
-          nextCursor: null,
-          ...(query.get("includeSummary") === "true" && { summary }),
-        };
-        // A read naming movements answers with the context that proves them.
-        const data =
-          ids.length > 0
-            ? { ...page, balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 } }
-            : page;
         requests.push({
           url,
-          answer: (status = 200) =>
+          answer: (status = 200, holdings = [position]) => {
+            const page = {
+              positions: holdings.map((holding) => ({
+                ...holding,
+                source: { walletId: holding.custodyWalletId },
+                costBasisKnown: true,
+              })),
+              hasMore: false,
+              nextCursor: null,
+              ...(query.get("includeSummary") === "true" && { summary }),
+            };
+            // A read naming movements answers with the context that proves them.
+            const data =
+              ids.length > 0
+                ? { ...page, balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 } }
+                : page;
             resolve(
               status === 200
                 ? Response.json({ data })
                 : Response.json({ error: { message: "Provider unavailable" } }, { status })
-            ),
+            );
+          },
         });
       })
   );
@@ -81,6 +91,7 @@ function stubPositionReads() {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -193,38 +204,75 @@ it("refreshes only the affected position and retains unrelated holdings", async 
     await result.current.refresh(["deposit"], new Map([["deposit", "new-position"]]));
   });
   expect(detail).toHaveBeenCalledExactlyOnceWith("new-position", { afterMovementIds: "deposit" });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(result.current.positions?.map(({ id, tokenValue }) => [id, tokenValue])).toEqual([
     ["position", "10"],
     ["new-position", "20"],
   ]);
-  // The only other request is the one portfolio read that certifies the summary again.
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-  const certify = new URL(requests[1]?.url ?? "", "https://sdp.test").searchParams;
-  expect(certify.get("afterMovementIds")).toBe("deposit");
-  expect(certify.get("includeSummary")).toBe("true");
 });
 
-it("withholds the summary after a targeted read only until its full read lands", async () => {
+it("carries the last certified summary through targeted reads to the next full read", async () => {
   const { requests, fetchMock } = stubPositionReads();
-  vi.spyOn(earnDashboardClient, "position").mockResolvedValue(
-    corePosition("new-position", "20", "deposit", 110)
-  );
+  vi.spyOn(earnDashboardClient, "position")
+    .mockResolvedValueOnce(corePosition("new-position", "20", "deposit", 110))
+    .mockResolvedValueOnce(corePosition("position", "15", "top-up", 112));
   const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
   await waitFor(() => expect(requests).toHaveLength(1));
   await act(async () => requests[0]?.answer());
   expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+  expect(result.current.reads.at(-1)?.lastCertifiedSummary).toBeUndefined();
+  // A targeted read cannot certify the portfolio: it withholds the summary and carries the last
+  // certified one, through as many targeted reads as land, without a read of its own.
+  for (const [movementId, positionId] of [
+    ["deposit", "new-position"],
+    ["top-up", "position"],
+  ]) {
+    await act(async () => {
+      await result.current.refresh([movementId], new Map([[movementId, positionId]]));
+    });
+    expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+    expect(result.current.reads.at(-1)?.lastCertifiedSummary).toEqual(summary);
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  let full: Promise<unknown> | undefined;
+  act(() => {
+    full = result.current.refresh();
+  });
+  await act(async () => {
+    requests[1]?.answer();
+    await full;
+  });
+  expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+  expect(result.current.reads.at(-1)?.lastCertifiedSummary).toBeUndefined();
+});
+
+it("polls on the live cadence once a targeted read brings a project's first position", async () => {
+  vi.useFakeTimers();
+  const { requests } = stubPositionReads();
+  vi.spyOn(earnDashboardClient, "position").mockResolvedValue(
+    corePosition("new-position", "20", "deposit", 110)
+  );
+  const { result } = renderHook(() => useEarnVaultPositions(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+        {children}
+      </SWRConfig>
+    ),
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => requests[0]?.answer(200, []));
+  expect(result.current.positions).toEqual([]);
   await act(async () => {
     await result.current.refresh(["deposit"], new Map([["deposit", "new-position"]]));
   });
-  // A targeted read cannot certify the portfolio, so the summary is withheld and refreshing...
-  expect(result.current.reads.at(-1)?.summary).toBeUndefined();
-  expect(result.current.summaryRefreshing).toBe(true);
-  await waitFor(() => expect(requests).toHaveLength(2));
-  await act(async () => requests[1]?.answer());
-  // ...until the full read it started lands, without waiting for the next poll.
-  await waitFor(() => expect(result.current.reads.at(-1)?.summary).toEqual(summary));
-  expect(result.current.summaryRefreshing).toBe(false);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  // An empty project idles at two minutes. Its first position brings the full read, and with it
+  // the summary the targeted read withheld, within the live 15 s.
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(requests).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(requests).toHaveLength(2);
+  await act(async () => requests[1]?.answer(200, [{ ...position, id: "new-position" }]));
+  expect(result.current.reads.at(-1)?.summary).toEqual(summary);
 });
 
 it("retains a new deposit when an older collection request finishes last", async () => {
@@ -249,6 +297,9 @@ it("retains a new deposit when an older collection request finishes last", async
   });
   expect(result.current.positions?.find(({ id }) => id === "new-position")?.tokenValue).toBe("20");
   expect(detail).toHaveBeenCalledTimes(1);
+  // The older read cannot certify the deposit either, so it carries the last certified summary.
+  expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+  expect(result.current.reads.at(-1)?.lastCertifiedSummary).toEqual(summary);
 });
 
 it("preserves concurrent positions and the stronger slot when same-position responses reverse", async () => {
@@ -375,52 +426,18 @@ it("retains one strongest movement proof per position after many completed opera
   expect(
     detail.mock.calls.every(([, query]) => (query?.afterMovementIds?.split(",").length ?? 0) <= 2)
   ).toBe(true);
-  // The burst kept one summary read in flight instead of starting one per refresh.
-  await waitFor(() => expect(requests).toHaveLength(2));
   let full: Promise<unknown> | undefined;
   act(() => {
     full = result.current.refresh();
   });
-  expect(requests).toHaveLength(3);
+  expect(requests).toHaveLength(2);
   expect(
-    new URL(requests[2]?.url ?? "", "https://sdp.test").searchParams.get("afterMovementIds")
+    new URL(requests[1]?.url ?? "", "https://sdp.test").searchParams.get("afterMovementIds")
   ).toBe("movement-119");
   await act(async () => {
-    requests[2]?.answer();
+    requests[1]?.answer();
     await full;
   });
-});
-
-it("queues one more summary read for targeted reads that land while one is in flight", async () => {
-  const { requests } = stubPositionReads();
-  vi.spyOn(earnDashboardClient, "position").mockImplementation(async (_id, query) => {
-    const ids = query?.afterMovementIds?.split(",") ?? [];
-    const strongest = ids.at(-1) ?? "";
-    return {
-      ...corePosition("position", "20", strongest, 110),
-      balanceReadContext: {
-        afterMovementIds: ids,
-        minimumSlot: 110,
-        minimumSlotMovementId: strongest,
-      },
-    };
-  });
-  const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
-  await waitFor(() => expect(requests).toHaveLength(1));
-  await act(async () => requests[0]?.answer());
-  for (const id of ["first", "second", "third"]) {
-    await act(async () => {
-      await result.current.refresh([id], new Map([[id, "position"]]));
-    });
-  }
-  await waitFor(() => expect(requests).toHaveLength(2));
-  // The read the first refresh started began before the other two, so it cannot certify them...
-  await act(async () => requests[1]?.answer());
-  await waitFor(() => expect(requests).toHaveLength(3));
-  await act(async () => requests[2]?.answer());
-  // ...and the one trailing read does.
-  await waitFor(() => expect(result.current.reads.at(-1)?.summary).toEqual(summary));
-  expect(requests).toHaveLength(3);
 });
 
 it("stops starting position groups and proof batches after either reader fails", async () => {

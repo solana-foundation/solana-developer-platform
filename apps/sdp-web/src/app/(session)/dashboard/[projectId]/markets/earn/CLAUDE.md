@@ -208,16 +208,16 @@ movement reference. Pass `afterMovementIds` into positions and retain the
 returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
-and starts one full read at once, single flight (targeted reads that land
-meanwhile queue one more, never one each); `balancesRefreshing` covers it. The
-API still withholds `earned` for 30 s after a movement settles, and only then
-does a token total keep its `costBasis` and `tokenValue`, so
-`holdingsEarnedPending` reads that as a wait: earned alone shows refreshing
-until a later poll brings it. Any other withheld total reads as a dash. Retain
-one `minimumSlotMovementId` proof per position plus still-pending movements,
-never all completed movements. Keep polling single-flight and quiet. Missing
-shares or token value remain unavailable and cannot acknowledge a paired
-refresh.
+until the next poll (15 s once any position exists) and carries the last
+certified one as `lastCertifiedSummary`; it never adds a read. The API also
+withholds `earned` for 30 s after a movement settles, and only then does a
+token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
+reads both waits, the carried summary only if it stated earned or was itself
+waiting, so earned alone shows refreshing. Any other withheld total reads as a
+dash. Retain one `minimumSlotMovementId` proof per position plus still-pending
+movements, never all completed movements. Keep polling single-flight and quiet.
+Missing shares or token value remain unavailable and cannot acknowledge a
+paired refresh.
 Use decimal strings and exact decimal helpers, never `Number` for money.
 
 ## Catalogue and availability

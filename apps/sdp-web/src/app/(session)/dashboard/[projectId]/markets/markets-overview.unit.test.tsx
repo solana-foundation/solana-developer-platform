@@ -191,6 +191,7 @@ function summary(
       positionsLoading: false,
       positionsReadAt: undefined,
       positionSummary: undefined,
+      lastCertifiedPositionSummary: undefined,
       wallets: [
         {
           id: "cwlt_live",

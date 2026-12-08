@@ -695,20 +695,29 @@ export function holdingsEarnedUsd(
 }
 
 /**
- * Whether earned to date waits only on a movement that just settled. The API withholds `earned`
- * for 30 seconds after a movement settles, and a total it withholds for that alone still states
- * its `costBasis` and `tokenValue`; every lasting reason drops one of them. The next read past
- * that window brings the figure, so the reading shows as refreshing, not unavailable.
+ * Whether earned to date is on its way, so the reading shows as refreshing, not unavailable. The
+ * API withholds `earned` for 30 seconds after a movement settles, and a total it withholds for
+ * that alone still states its `costBasis` and `tokenValue`; every lasting reason drops one of
+ * them. A targeted read withholds the whole summary until the next full read, so then earned
+ * waits only if the last certified summary stated it or was itself waiting.
  *
- * @param summary - The API's position summary.
+ * @param summary - The latest read's summary, undefined while a targeted read withholds it.
  * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
+ * @param lastCertified - The last summary a full read certified, while `summary` is withheld.
  * @returns True while every counted total withheld from `holdingsEarnedUsd` is only settling.
  */
 export function holdingsEarnedPending(
   summary: EarnedSummary | undefined,
-  strategyKeys: ReadonlySet<string> | undefined
+  strategyKeys: ReadonlySet<string> | undefined,
+  lastCertified?: EarnedSummary
 ): boolean {
-  if (summary?.costBasisCoverage !== "complete") return false;
+  if (summary === undefined)
+    return (
+      lastCertified !== undefined &&
+      (holdingsEarnedUsd(lastCertified, strategyKeys) !== undefined ||
+        holdingsEarnedPending(lastCertified, strategyKeys))
+    );
+  if (summary.costBasisCoverage !== "complete") return false;
   let pending = false;
   for (const total of countedTokenTotals(summary, strategyKeys)) {
     if (!isWellKnownUsdStableMint(total.tokenMint)) return false;

@@ -162,6 +162,16 @@ describe("holdingsEarnedPending", () => {
     }
   });
 
+  it("waits through a withheld summary only while the last certified one stated earned", () => {
+    const stated = summary([known]);
+    expect(holdingsEarnedPending(undefined, undefined, stated)).toBe(true);
+    expect(holdingsEarnedPending(undefined, undefined, summary([settling()]))).toBe(true);
+    expect(holdingsEarnedPending(undefined, undefined, summary([unsettled]))).toBe(false);
+    expect(holdingsEarnedPending(undefined, undefined, summary([known], "unknown"))).toBe(false);
+    // A summary of its own decides, whatever the last certified one stated.
+    expect(holdingsEarnedPending(summary([unsettled]), undefined, stated)).toBe(false);
+  });
+
   it("counts only strategies the shelf lists", () => {
     const totals = summary([known, settling()]);
     const shelf = (reference: string) => new Set([earnStrategyReferenceKey("kamino", reference)]);
