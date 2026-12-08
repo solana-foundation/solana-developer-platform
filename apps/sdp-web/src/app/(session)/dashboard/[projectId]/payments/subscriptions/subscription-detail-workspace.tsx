@@ -224,15 +224,15 @@ function useSubscriptionAction(subscriptionId: string) {
 
 /** The merchant's actions, with Cancel set apart and asking first. */
 function SubscriptionActions({
-  subscriptionId,
   actions,
+  state,
 }: {
-  subscriptionId: string;
   actions: SubscriptionMerchantAction[];
+  /** The page's action state, which also holds the history's pages while one runs. */
+  state: ReturnType<typeof useSubscriptionAction>;
 }) {
   const t = useTranslations();
-  const { pendingAction, confirmingCancel, setConfirmingCancel, submit } =
-    useSubscriptionAction(subscriptionId);
+  const { pendingAction, confirmingCancel, setConfirmingCancel, submit } = state;
   return (
     <div className="flex flex-col gap-4 border-t border-border-default pt-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -361,6 +361,7 @@ function CollectionsBlock({
   collectionAttemptsPage,
   collectionAttemptsError,
   tokenLabelForMint,
+  held,
 }: {
   subscription: PaymentSubscription;
   collectionAttempts: PaymentSubscriptionCollectionAttempt[];
@@ -368,6 +369,8 @@ function CollectionsBlock({
   collectionAttemptsPage: number;
   collectionAttemptsError?: string;
   tokenLabelForMint: (mint: string) => string;
+  /** A merchant action is running, so the pages wait for it. */
+  held: boolean;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -408,7 +411,7 @@ function CollectionsBlock({
           page={collectionAttemptsPage}
           pageCount={pageCount}
           onPageChange={(next) => openPage(Math.min(next, pageCount))}
-          disabled={isPending}
+          disabled={held || isPending}
         />
       )}
     </RecordBlock>
@@ -512,6 +515,7 @@ export function SubscriptionDetailWorkspace({
   const locale = useLocale();
   const timeZone = useTimeZone();
   const canWrite = useCanWrite();
+  const actionState = useSubscriptionAction(subscription.id);
 
   const tokenLabelForMint = (mint: string) =>
     subscriptionTokenLabel(mint, issuedTokensByMint, wallets);
@@ -556,13 +560,12 @@ export function SubscriptionDetailWorkspace({
             collectionAttemptsPage={collectionAttemptsPage}
             collectionAttemptsError={collectionAttemptsError}
             tokenLabelForMint={tokenLabelForMint}
+            held={actionState.pendingAction !== null}
           />
           <SubscriptionRecordDetails subscription={subscription} />
         </RecordStack>
 
-        {actions.length > 0 ? (
-          <SubscriptionActions subscriptionId={subscription.id} actions={actions} />
-        ) : null}
+        {actions.length > 0 ? <SubscriptionActions actions={actions} state={actionState} /> : null}
       </div>
     </DashboardWorkspaceOverviewPanel>
   );
