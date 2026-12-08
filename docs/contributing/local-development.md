@@ -85,6 +85,8 @@ Some features need external vendor credentials and may not work in a clean local
 
 Keep real credentials in local environment files or the team secret manager. Do not commit secrets or provider-issued tokens.
 
+Locally, Safe Proxy (started by `pnpm dev` from `apps/sdp-safe-proxy/src/local.ts`) keeps the provider credentials a project connects (BYOK) in `.secrets/safe-proxy/credentials.json`, one file per worktree, readable only by your user. The file holds real provider credentials in plaintext: never commit, copy or share it. Deleting it forgets every locally connected credential.
+
 ## Self-Hosting Status
 
 The repository includes local development infrastructure and deployment-oriented helpers, but full self-hosting is not yet a polished public product path. Expect gaps around provider onboarding, production operations, secret management, compliance integrations, and mainnet readiness.

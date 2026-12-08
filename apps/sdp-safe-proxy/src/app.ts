@@ -1,25 +1,68 @@
-import { createHash, randomUUID } from "node:crypto";
+import type { CustodyMode } from "@sdp/types/custody";
 import { Hono, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
-import { SignJWT } from "jose";
+import { fromStore } from "./credentials/failures";
+import { credentialFromPayload } from "./credentials/payload";
+import { credentialRoutes } from "./credentials/routes";
+import type { CredentialStore } from "./credentials/store";
 import { matchEndpoint } from "./endpoints/match";
-import { FROM_PROVIDER_HEADER } from "./endpoints/protocol";
+import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "./endpoints/protocol";
 import type { SafeProxyProvider } from "./endpoints/providers";
 import { badGateway, forbidden, internal, notFound } from "./errors";
 import { type AppEnv, bodyWithinLimit, requestLog } from "./middleware";
+import {
+  authHeaders,
+  type FireblocksCredential,
+  type PrivyCredential,
+  type ProviderCredential,
+} from "./provider-auth";
 import { inReleaseChannel, providerTarget } from "./utils";
 
+/** The platform's own provider accounts, used when a request names no customer credential. */
 export interface ProviderCredentials {
-  fireblocks: { apiKey: string; privateKey: CryptoKey } | null;
-  privy: { appId: string; appSecret: string } | null;
+  fireblocks: FireblocksCredential | null;
+  privy: PrivyCredential | null;
 }
 
 export interface AppDependencies {
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
+  credentialStore: CredentialStore;
   providerTimeoutMs: number;
   build: { revision: string; commit: string };
+}
+
+function platformCredential(
+  provider: SafeProxyProvider,
+  credentials: ProviderCredentials
+): ProviderCredential {
+  switch (provider) {
+    case "fireblocks": {
+      if (credentials.fireblocks === null) throw new Error("Fireblocks credentials are not loaded");
+      return { provider, fireblocks: credentials.fireblocks };
+    }
+    case "privy": {
+      if (credentials.privy === null) throw new Error("Privy credentials are not loaded");
+      return { provider, privy: credentials.privy };
+    }
+    default: {
+      const unreachable: never = provider;
+      return unreachable;
+    }
+  }
+}
+
+/** Read on every request and dropped with it: a customer credential is never cached. */
+async function customerCredential(
+  provider: SafeProxyProvider,
+  store: CredentialStore,
+  ref: string
+): Promise<ProviderCredential> {
+  const payload = await fromStore("forward", store.read(ref));
+  const credential = await credentialFromPayload(provider, payload);
+  if (credential === null) throw forbidden("credential_payload_invalid");
+  return credential;
 }
 
 export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
@@ -39,6 +82,11 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
 
   app.use(requestLog);
 
+  app.route(
+    "/credentials",
+    credentialRoutes({ store: dependencies.credentialStore, caller: dependencies.caller })
+  );
+
   app.all("/:provider/:cluster/*", bodyWithinLimit, dependencies.caller, async (c) => {
     const line = c.get("line");
     const caller = c.get("caller");
@@ -56,8 +104,16 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     line.cluster = match.cluster;
     line.endpoint = `${endpoint.method} ${endpoint.path}`;
 
-    if (!inReleaseChannel(match.provider)) throw forbidden("provider_not_in_release_channel");
+    const credentialRef = c.req.header(CREDENTIAL_REF_HEADER);
+    const mode: CustodyMode = credentialRef === undefined ? "managed" : "byok";
+    if (!inReleaseChannel(match.provider, mode)) {
+      throw forbidden("provider_not_in_release_channel");
+    }
     if (!endpoint.callers.includes(caller)) throw forbidden("caller_not_allowed");
+    const credential =
+      credentialRef === undefined
+        ? platformCredential(match.provider, dependencies.credentials)
+        : await customerCredential(match.provider, dependencies.credentialStore, credentialRef);
 
     const headers = new Headers();
     for (const name of endpoint.requestHeaders) {
@@ -65,7 +121,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       if (value !== undefined) headers.set(name, value);
     }
     if (body !== "") headers.set("content-type", "application/json");
-    const auth = await authHeaders(match.provider, dependencies.credentials, target, body);
+    const auth = await authHeaders(credential, target, body);
     for (const [name, value] of Object.entries(auth)) headers.set(name, value);
 
     let answer: Response;
@@ -99,41 +155,4 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   });
 
   return app;
-}
-
-type FireblocksAuthHeaders = { Authorization: string; "X-API-Key": string };
-type PrivyAuthHeaders = { Authorization: string; "privy-app-id": string };
-
-async function authHeaders(
-  provider: SafeProxyProvider,
-  credentials: ProviderCredentials,
-  target: string,
-  body: string
-): Promise<FireblocksAuthHeaders | PrivyAuthHeaders> {
-  switch (provider) {
-    case "fireblocks": {
-      if (credentials.fireblocks === null) throw new Error("Fireblocks credentials are not loaded");
-      const { apiKey, privateKey } = credentials.fireblocks;
-      const tokenLifetimeSeconds = 30;
-      const bodyHash = createHash("sha256").update(body, "utf8").digest("hex");
-      const now = Math.floor(Date.now() / 1000);
-      const token = await new SignJWT({ bodyHash, nonce: randomUUID(), uri: target })
-        .setProtectedHeader({ alg: "RS256" })
-        .setSubject(apiKey)
-        .setIssuedAt(now)
-        .setExpirationTime(now + tokenLifetimeSeconds)
-        .sign(privateKey);
-      return { Authorization: `Bearer ${token}`, "X-API-Key": apiKey };
-    }
-    case "privy": {
-      if (credentials.privy === null) throw new Error("Privy credentials are not loaded");
-      const { appId, appSecret } = credentials.privy;
-      const basic = Buffer.from(`${appId}:${appSecret}`, "utf8").toString("base64");
-      return { Authorization: `Basic ${basic}`, "privy-app-id": appId };
-    }
-    default: {
-      const unreachable: never = provider;
-      return unreachable;
-    }
-  }
 }

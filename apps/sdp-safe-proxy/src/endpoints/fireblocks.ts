@@ -35,7 +35,7 @@ const listSupportedAssets: AllowedEndpoint = {
   path: "/v1/supported_assets",
   parameters: {},
   query: [],
-  callers: ["api"],
+  callers: ["api", "cron"],
   requestHeaders: [],
 };
 
@@ -121,8 +121,17 @@ const createTransfer: AllowedEndpoint = {
   parameters: {},
   query: [],
   callers: ["api"],
-  requestHeaders: [],
+  requestHeaders: ["idempotency-key"],
   body: z.looseObject({ operation: z.literal("TRANSFER") }),
+};
+
+const readActivePolicy: AllowedEndpoint = {
+  method: "GET",
+  path: "/v1/tap/active_policy",
+  parameters: {},
+  query: [],
+  callers: ["api", "cron"],
+  requestHeaders: [],
 };
 
 const endpoints: readonly AllowedEndpoint[] = [
@@ -139,9 +148,10 @@ const endpoints: readonly AllowedEndpoint[] = [
   cancelTransaction,
   signProgramCall,
   createTransfer,
+  readActivePolicy,
 ];
 
 export const FIREBLOCKS = {
-  hosts: { devnet: "sandbox-api.fireblocks.io", "mainnet-beta": null },
+  hosts: { devnet: "sandbox-api.fireblocks.io", "mainnet-beta": "api.fireblocks.io" },
   endpoints,
 } as const satisfies ProviderDeclaration;
