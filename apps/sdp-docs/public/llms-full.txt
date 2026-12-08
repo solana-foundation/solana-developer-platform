@@ -43885,11 +43885,17 @@ const unsigned = getTransactionDecoder().decode(
 );
 const signed = await partiallySignTransaction([customer.keyPair], unsigned);
 
+// Keep this key and resend it unchanged if you retry the same submission.
+const submitKey = crypto.randomUUID();
 await fetch(
   `https://sdp-api-devnet.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
   {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": submitKey,
+    },
     body: JSON.stringify({ signedTransaction: getBase64EncodedWireTransaction(signed) }),
   }
 );
