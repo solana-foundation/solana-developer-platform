@@ -202,7 +202,9 @@ export function buildSubscriptionsQuery(state: SubscriptionsListState): URLSearc
 
 /**
  * Activate is a draft's; archive is any plan's the plan table lets archive, so not one an
- * activation holds `activating` (the reconciler settles it) and not one already archived.
+ * activation holds (`activating`, `activation_sent`) and not one already archived. The
+ * reconciler settles a held plan, and returns one it cannot settle to `draft`, where activate is
+ * offered again.
  */
 export function subscriptionPlanActions(plan: Pick<PaymentSubscriptionPlan, "status">): {
   activate: boolean;

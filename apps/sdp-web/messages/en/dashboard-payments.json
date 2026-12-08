@@ -1689,6 +1689,7 @@
       "planStatus": {
         "draft": "Draft",
         "activating": "Activating",
+        "activationSent": "Activation sent",
         "active": "Active",
         "archived": "Archived"
       },

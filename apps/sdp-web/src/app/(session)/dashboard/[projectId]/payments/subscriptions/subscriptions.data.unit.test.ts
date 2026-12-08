@@ -175,6 +175,10 @@ describe("subscriptionPlanActions", () => {
       activate: false,
       archive: false,
     });
+    expect(subscriptionPlanActions({ status: "activation_sent" })).toEqual({
+      activate: false,
+      archive: false,
+    });
     expect(subscriptionPlanActions({ status: "active" })).toEqual({
       activate: false,
       archive: true,
