@@ -1,5 +1,6 @@
 import { isDecimalString } from "@sdp/solana/amount";
-import { isIdempotencyKeyOutcomeUnknown, normalizeDecimalString } from "@sdp/types/idempotency";
+import { isIdempotencyKeyOutcomeUnknown } from "@sdp/types/idempotency";
+import { normalizeDecimalString } from "@sdp/types/idempotency-decimal";
 import {
   isMoneyMovementInFlight,
   isMoneyMovementStatus,

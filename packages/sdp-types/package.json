@@ -119,6 +119,11 @@
       "import": "./src/idempotency.ts",
       "default": "./src/idempotency.ts"
     },
+    "./idempotency-decimal": {
+      "types": "./src/idempotency-decimal.ts",
+      "import": "./src/idempotency-decimal.ts",
+      "default": "./src/idempotency-decimal.ts"
+    },
     "./idempotency-required-routes": {
       "types": "./src/idempotency-required-routes.ts",
       "import": "./src/idempotency-required-routes.ts",
@@ -322,6 +327,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "lint": "biome check src/"
   },
   "dependencies": {
@@ -329,6 +335,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/node": "26.6.5",
+    "tsx": "4.23.15",
     "typescript": "6.0.3"
   }
 }

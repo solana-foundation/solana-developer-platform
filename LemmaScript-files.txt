@@ -1,0 +1,11 @@
+# Functions under LemmaScript formal verification (Dafny backend).
+#
+# One entry per verified TypeScript file: `<path> <timeout-seconds>`.
+# CI and local pre-verification run, for each entry:
+#
+#   lsc check --backend=dafny <path>
+#
+# which regenerates the `.dfy.gen`, enforces the additions-only diff against
+# the committed `.dfy` proof file, and must finish with "0 errors" inside the
+# listed timeout. See docs/testing/verified-decimal-canonicalization.md.
+packages/sdp-types/src/idempotency-decimal.ts 120

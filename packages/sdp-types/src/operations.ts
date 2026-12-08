@@ -2,7 +2,7 @@ import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
-import { normalizeDecimalString } from "./idempotency";
+import { normalizeDecimalString } from "./idempotency-decimal";
 
 /** Lifecycle of one economic intent, independent of its transaction attempts. */
 export const OPERATION_STATUSES = [

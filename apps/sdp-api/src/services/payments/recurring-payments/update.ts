@@ -7,7 +7,7 @@ import {
 import { createClusterRpc } from "@sdp/rpc/factory";
 import type { SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import { normalizeDecimalString } from "@sdp/types/idempotency";
+import { normalizeDecimalString } from "@sdp/types/idempotency-decimal";
 import type { MovementId } from "@sdp/types/movements";
 import {
   assertNever,
