@@ -130,7 +130,7 @@ const TILES = {
 >;
 
 /** The tiles that start each path, two to a row, named for assistive tech. */
-function MarketsTiles({ dvp, tiles }: { dvp: boolean; tiles: readonly MarketsTile[] }) {
+function MarketsTiles({ tiles }: { tiles: readonly MarketsTile[] }) {
   const t = useTranslations();
   const href = useProjectHref();
   if (tiles.length === 0) return null;
@@ -142,13 +142,10 @@ function MarketsTiles({ dvp, tiles }: { dvp: boolean; tiles: readonly MarketsTil
     >
       {tiles.map((tile) => {
         const { description, href: path, icon, label } = TILES[tile];
-        const unavailable = tile === "newTrade" && !dvp;
         return (
           <ActionTile
-            description={t(
-              unavailable ? "DashboardMarkets.overview.newTradeUnavailable" : description
-            )}
-            href={unavailable ? undefined : href(path)}
+            description={t(description)}
+            href={href(path)}
             icon={icon}
             key={tile}
             label={t(label)}
@@ -529,6 +526,7 @@ function EarnMarketsOverview({
   custody: boolean;
   dvp: boolean;
 }) {
+  const t = useTranslations();
   const { allocation, balances, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
   const { balancesRefreshing, positions } = balances;
@@ -569,7 +567,14 @@ function EarnMarketsOverview({
           {hero === "loading" ? (
             <MarketsTilesSkeleton count={tiles.length} />
           ) : (
-            <MarketsTiles dvp={dvp} tiles={tiles} />
+            <div className="min-w-0 space-y-3">
+              <MarketsTiles tiles={tiles} />
+              {!dvp && canWrite ? (
+                <p className="text-meta text-secondary">
+                  {t("DashboardMarkets.overview.tradingUnavailable")}
+                </p>
+              ) : null}
+            </div>
           )}
         </div>
         {feedAnswered ? (
@@ -600,7 +605,6 @@ export function MarketsOverview() {
   return (
     <DashboardWorkspaceOverviewPanel data-markets-overview="dvp">
       <MarketsTiles
-        dvp={flags.dvp}
         tiles={marketsOverviewTiles({ earn: false, dvp: flags.dvp, canWrite, zero: false })}
       />
     </DashboardWorkspaceOverviewPanel>

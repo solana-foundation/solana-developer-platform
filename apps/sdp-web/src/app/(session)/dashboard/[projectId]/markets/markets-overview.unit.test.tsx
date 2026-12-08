@@ -552,14 +552,14 @@ describe("MarketsOverview", () => {
         });
       },
     ],
-  ])("explains why New trade is disabled without DvP (%s)", (state, arrange) => {
+  ])("explains unavailable trading outside the actions without DvP (%s)", (state, arrange) => {
     mocks.flags = { ...dashboardFlagsAt("stable"), earn: true, markets: true };
     arrange();
     const { container } = renderOverview();
     expect(overviewState(container)).toBe(state);
-    const tile = screen.getByRole("button", { name: /New trade/ });
-    expect(tile.hasAttribute("disabled")).toBe(true);
-    expect(tile.textContent).toContain("Trading is unavailable in this environment.");
+    const notice = screen.getByText("Trading is unavailable in this environment.");
+    expect(notice.closest('[data-markets-section="tiles"]')).toBeNull();
+    expect(screen.queryByText("New trade")).toBeNull();
     expect(container.querySelector('a[href*="/markets/dvp"]')).toBeNull();
   });
 

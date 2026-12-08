@@ -543,10 +543,9 @@ export function DvpCreateSkeleton() {
       className="flex h-full min-h-0 w-full flex-col"
       data-loading-layout="dvp-trade-create"
     >
-      {/* WizardFrame at its default max-w-3xl: two step dots and the progress
-          label, one configuring stage, and the Back / Continue footer. */}
+      {/* Keep the stepper, stage and footer in WizardFrame's flow column. */}
       <div className="shrink-0 px-4 pt-8 pb-6 md:px-6">
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-4">
+        <div className="mx-auto flex w-full max-w-flow items-center gap-4">
           <div className="flex items-center gap-1.5">
             {DVP_CREATE_STEP_IDS.map((id, index) => (
               <span className="flex" data-loading-step key={id}>
@@ -563,7 +562,7 @@ export function DvpCreateSkeleton() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6">
-        <div className="mx-auto w-full max-w-3xl pb-8">
+        <div className="mx-auto w-full max-w-flow pb-8">
           <div className="mb-6 space-y-1">
             <div className="flex h-8 items-center">
               <SkeletonBlock className="h-6 w-72 max-w-full" />
@@ -605,7 +604,7 @@ export function DvpCreateSkeleton() {
       </div>
 
       <div className="shrink-0 border-t border-border-default px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
+        <div className="mx-auto flex w-full max-w-flow items-center justify-between gap-3">
           <SkeletonBlock className="h-10 w-[4.4375rem] rounded-[0.625rem]" />
           <SkeletonBlock className="h-10 w-[6.25rem] rounded-[0.625rem]" />
         </div>

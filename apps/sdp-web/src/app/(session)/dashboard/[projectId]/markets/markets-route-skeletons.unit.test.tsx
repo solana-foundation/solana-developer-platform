@@ -154,13 +154,13 @@ describe("DvP route skeletons", () => {
     expect(occurrences(html, "data-loading-create-leg")).toBe(2);
     expect(html).not.toContain("440px");
     // WizardFrame's default width, on the stepper, the stage and the footer alike.
-    expect(occurrences(html, "max-w-3xl")).toBe(3);
+    expect(occurrences(html, "max-w-flow")).toBe(3);
     expect(html).not.toContain("max-w-6xl");
   });
 
   it.each([
     [{ earn: true, dvp: true }, 1, 4],
-    [{ earn: true, dvp: false }, 1, 4],
+    [{ earn: true, dvp: false }, 1, 3],
     [{ earn: false, dvp: true }, 0, 2],
   ])(
     "draws the overview's hero and a tile per tile a writer gets for %o",
