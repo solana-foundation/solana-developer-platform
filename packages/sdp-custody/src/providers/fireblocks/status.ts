@@ -1,4 +1,5 @@
 import { AmountError, parseTokenAmount } from "@sdp/solana/amount";
+import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
 import {
   isFireblocksBroadcastStatus,
   isFireblocksPolicyRefusal,
@@ -8,7 +9,6 @@ import {
 } from "@sdp/types/fireblocks";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
-import { CUSTODY_CLUSTER_CONFIG } from "#/cluster-config";
 import { type Failed, type ProposalAnswer, ProviderCallError, type Transfer } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
