@@ -15,6 +15,17 @@ const testChainEnvSchema = z.object({
 
 const testChainEnv = testChainEnvSchema.parse(process.env);
 
+/**
+ * The Privy app a live run's Safe Proxy authenticates with. The harness checks it is set before a
+ * Privy-backed suite runs; the API never reads it.
+ */
+const privyAppEnvSchema = z.object({
+  PRIVY_APP_ID: z.string().optional(),
+  PRIVY_APP_SECRET: z.string().optional(),
+});
+
+const privyAppEnv = privyAppEnvSchema.parse(process.env);
+
 function readEnvFromProcess(): ApiTestEnv {
   const proc: Record<string, string | undefined> = { ...process.env };
   proc.DATABASE_URL = proc.TEST_DATABASE_URL;
@@ -40,6 +51,7 @@ if (!providedEnv.DATABASE_URL) {
 export const env = {
   ...providedEnv,
   ...testChainEnv,
+  ...privyAppEnv,
   db: getDb(providedEnv),
 };
 

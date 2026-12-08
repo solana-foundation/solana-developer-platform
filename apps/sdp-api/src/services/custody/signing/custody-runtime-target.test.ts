@@ -953,7 +953,7 @@ describe("CustodyRuntimeTargets", () => {
     });
   });
 
-  it("answers a Connection whose credential holds no secret version as unavailable", async () => {
+  it("fails a Connection whose credential holds no secret version as an internal error", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     await getDb(env).execute(
       `UPDATE provider_credentials
@@ -973,11 +973,7 @@ describe("CustodyRuntimeTargets", () => {
         },
         "payments.transfer"
       )
-    ).rejects.toMatchObject({
-      code: "PROVIDER_UNAVAILABLE",
-      statusCode: 503,
-      message: "Custody credential is temporarily unavailable",
-    });
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR", statusCode: 500 });
   });
 
   describe("signing a Privy wallet through the custody client", () => {

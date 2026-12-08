@@ -44,7 +44,6 @@ const walletSignerFactorySpy = vi
     };
   });
 const providerFetch = vi.fn<typeof fetch>();
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -506,8 +505,6 @@ describe("Private Channels — transfer access and routes", () => {
 
   afterAll(() => {
     walletSignerFactorySpy.mockRestore();
-    env.PRIVY_APP_ID = originalPrivy.appId;
-    env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
 
   beforeEach(async () => {
@@ -515,8 +512,6 @@ describe("Private Channels — transfer access and routes", () => {
     originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
     originalPrivateChannelsEnabled = env.PRIVATE_CHANNELS_ENABLED;
     env.PRIVATE_CHANNELS_ENABLED = "true";
-    env.PRIVY_APP_ID = "pc-transfer-app";
-    env.PRIVY_APP_SECRET = "pc-transfer-secret";
     await seedTestDatabase(env);
     await seedRouteState();
     CLERK_TOKEN = await signSeededClerkMember(env, getDb(env), ACTOR_USER_ID, ORGANIZATION_ID);

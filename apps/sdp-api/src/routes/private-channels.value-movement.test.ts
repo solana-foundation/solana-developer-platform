@@ -50,7 +50,6 @@ const walletSignerFactorySpy = vi
       return makeSigner(input);
     };
   });
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -507,16 +506,12 @@ describe("Private Channels — deposit and withdrawal access", () => {
 
   afterAll(() => {
     walletSignerFactorySpy.mockRestore();
-    env.PRIVY_APP_ID = originalPrivy.appId;
-    env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
     originalPrivateChannelsEnabled = env.PRIVATE_CHANNELS_ENABLED;
     originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
     env.PRIVATE_CHANNELS_ENABLED = "true";
-    env.PRIVY_APP_ID = "pc-value-app";
-    env.PRIVY_APP_SECRET = "pc-value-secret";
     providerSignerMock.mockReset();
     await seedTestDatabase(env);
     await seedRouteState();

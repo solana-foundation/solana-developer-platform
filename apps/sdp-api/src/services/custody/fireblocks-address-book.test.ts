@@ -42,8 +42,6 @@ const testEnv: Env = {
   SDP_DEPLOYMENT_MODE: "self_hosted",
   CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
   CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
-  FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
-  FIREBLOCKS_API_SECRET: "deployment-secret-must-not-be-used",
 };
 
 function request(

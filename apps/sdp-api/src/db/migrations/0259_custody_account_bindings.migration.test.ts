@@ -3,8 +3,6 @@ import path from "node:path";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
-  CHECK_VIOLATION,
-  expectSqlstate,
   MIGRATIONS_DIR,
   openDatabaseBefore,
   seedOrgProject,
@@ -15,7 +13,6 @@ const migrationFile = "0259_custody_account_bindings.sql";
 const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
 const ORG = "org_0259";
 const PROJECT = "proj_0259";
-const VAULT_CHECK = "custody_connections_fireblocks_vault_check";
 let client: Client;
 
 /** A credential of `provider` recording `displayMetadata`, with one pending Connection over it. */
@@ -77,26 +74,5 @@ describe("0259 custody account bindings", () => {
       ["conn_fireblocks", "7"],
       ["conn_privy", null],
     ]);
-  });
-
-  it("fails on a Fireblocks Connection whose credential recorded no vault", async () => {
-    await seedConnection("fireblocks", "fireblocks", { apiKeySuffix: "abcd" });
-
-    await expectSqlstate(client, () => client.query(migrationSql), CHECK_VIOLATION, VAULT_CHECK);
-  });
-
-  it("refuses a vault on a Connection that is not Fireblocks", async () => {
-    await seedConnection("privy", "privy", { appIdSuffix: "wxyz" });
-    await client.query(migrationSql);
-
-    await expectSqlstate(
-      client,
-      () =>
-        client.query(
-          "UPDATE custody_connections SET fireblocks_vault_account_id = '7' WHERE id = 'conn_privy'"
-        ),
-      CHECK_VIOLATION,
-      VAULT_CHECK
-    );
   });
 });

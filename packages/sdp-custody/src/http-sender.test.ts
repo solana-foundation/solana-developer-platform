@@ -8,7 +8,7 @@ const send = createHttpSender({
   origin: () => "https://provider.example",
   headers: async () => ({}),
   idempotencyKeyHeader: "Idempotency-Key",
-  refusal: () => null,
+  refusal: async () => null,
 });
 const REQUEST: ProviderRequest = { method: "GET", path: "/wallets/wallet-1" };
 /** A JSON string of 262,145 bytes, one past the default cap, in two chunks each under it. */
@@ -63,6 +63,22 @@ describe("createHttpSender", () => {
     await expect(
       send({ ...REQUEST, maxResponseBytes: 3 }, new AbortController().signal)
     ).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
+  });
+
+  it("ends a send whose headers never arrive when its signal aborts, sending nothing", async () => {
+    stubProviderFetch();
+    const headersHang = createHttpSender({
+      origin: () => "https://provider.example",
+      headers: () => new Promise<Record<string, string>>(() => {}),
+      idempotencyKeyHeader: "Idempotency-Key",
+      refusal: async () => null,
+    });
+    const controller = new AbortController();
+
+    const sending = headersHang(REQUEST, controller.signal);
+    controller.abort(new Error("deadline"));
+
+    await expect(sending).rejects.toThrow("deadline");
   });
 
   it("reads a body that is not JSON as null, keeping the status", async () => {

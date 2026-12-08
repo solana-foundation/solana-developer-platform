@@ -1,6 +1,6 @@
 import type { ProviderRequest } from "@sdp/custody/provider";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
-import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
+import type { SafeProxyErrorCode, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { env } from "@/test/helpers/env";
@@ -93,17 +93,61 @@ describe("custody provider requests through Safe Proxy", () => {
     await expect(sending).resolves.toEqual({ status: 401, body: { error: "unauthorized" } });
   });
 
-  it.each([401, 403, 404, 413])(
-    "reads Safe Proxy's own %i as refused before the provider",
-    async (status) => {
-      const { sending } = await sendByok(Response.json({ error: "refused" }, { status }));
+  it.each<[number, SafeProxyErrorCode]>([
+    [401, "sdp_safe_proxy_unauthorized"],
+    [403, "sdp_safe_proxy_caller_not_allowed"],
+    [404, "sdp_safe_proxy_credential_not_found"],
+    [413, "sdp_safe_proxy_payload_too_large"],
+  ])(
+    "reads Safe Proxy's own %i as refused before the provider, naming its code %s",
+    async (status, code) => {
+      const { sending } = await sendByok(Response.json({ error: code }, { status }));
 
       await expect(sending).rejects.toMatchObject({
-        fault: { kind: "refused_by_proxy" },
+        fault: { kind: "refused_by_proxy", proxyCode: code },
         httpStatus: status,
       });
     }
   );
+
+  it.each([
+    [
+      "a code Safe Proxy does not define",
+      () => Response.json({ error: "refused" }, { status: 404 }),
+    ],
+    ["a body that is not JSON", () => new Response("Not Found", { status: 404 })],
+  ])("reads a refusal naming %s as refused with no code", async (_case, answer) => {
+    const { sending } = await sendByok(answer());
+
+    await expect(sending).rejects.toHaveProperty("fault", { kind: "refused_by_proxy" });
+  });
+
+  it("leaves a refusal whose body passes 64 KiB unsettled, even when it names a code", async () => {
+    const { sending } = await sendByok(
+      Response.json(
+        { error: "sdp_safe_proxy_credential_unusable", padding: "x".repeat(64 * 1024) },
+        { status: 404 }
+      )
+    );
+
+    await expect(sending).rejects.toMatchObject({
+      fault: { kind: "unreadable_answer" },
+      httpStatus: 404,
+    });
+  });
+
+  it("leaves a refusal whose body breaks mid-read unsettled", async () => {
+    let pulls = 0;
+    const breaking = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls++ === 0) controller.enqueue(new TextEncoder().encode('{"error":'));
+        else controller.error(new Error("connection reset"));
+      },
+    });
+    const { sending } = await sendByok(new Response(breaking, { status: 404 }));
+
+    await expect(sending).rejects.toThrow("connection reset");
+  });
 
   it.each([200, 502, 504])(
     "reads any other answer of Safe Proxy's own, %i, as none",

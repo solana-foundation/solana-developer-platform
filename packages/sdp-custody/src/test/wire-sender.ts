@@ -16,7 +16,7 @@ export function wireSender(provider: SafeProxyProvider): Sender {
     origin: () => `${TEST_PROVIDER_ORIGIN}${wire.basePath}`,
     headers: async () => ({}),
     idempotencyKeyHeader: wire.idempotencyKeyHeader,
-    refusal: () => null,
+    refusal: async () => null,
   });
   return async (request, signal) => send(await wire.prepare(request), signal);
 }

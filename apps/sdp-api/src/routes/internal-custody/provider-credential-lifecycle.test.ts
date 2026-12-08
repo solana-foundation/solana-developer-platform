@@ -340,6 +340,29 @@ async function seedActiveGcpCredential(gcp: ReturnType<typeof mockGcpRotation>) 
   return secretRef;
 }
 
+/** Holds the first secret read of `credentialId` until `release`, so another request can run in between. */
+function holdFirstSecretRead(credentialId: string): {
+  started: Promise<void>;
+  release: () => void;
+} {
+  const findWithSecret = ProviderCredentialStore.prototype.findLifecycleCredentialWithSecret;
+  const started = deferred<void>();
+  const released = deferred<void>();
+  let held = false;
+  vi.spyOn(
+    ProviderCredentialStore.prototype,
+    "findLifecycleCredentialWithSecret"
+  ).mockImplementation(async function (this: ProviderCredentialStore, organizationId, id) {
+    if (!held && id === credentialId) {
+      held = true;
+      started.resolve();
+      await released.promise;
+    }
+    return findWithSecret.call(this, organizationId, id);
+  });
+  return { started: started.promise, release: () => released.resolve() };
+}
+
 async function activeConnectionCredentialIds() {
   return getDb(env).queryMany<{ provider_credential_id: string }>(
     "SELECT provider_credential_id FROM custody_connections WHERE status = 'active' ORDER BY id"
@@ -2549,36 +2572,16 @@ describe("provider credential lifecycle", () => {
     });
     const rotatedBody = credentialResponseSchema.parse(await rotated.json());
     const candidateId = rotatedBody.data.providerCredential.id;
-    const findWithSecret = ProviderCredentialStore.prototype.findLifecycleCredentialWithSecret;
-    let releaseSecretLookup: () => void = () => undefined;
-    let markSecretLookupStarted: () => void = () => undefined;
-    const secretLookupStarted = new Promise<void>((resolve) => {
-      markSecretLookupStarted = resolve;
-    });
-    const secretLookupReleased = new Promise<void>((resolve) => {
-      releaseSecretLookup = resolve;
-    });
-    let blocked = false;
-    vi.spyOn(
-      ProviderCredentialStore.prototype,
-      "findLifecycleCredentialWithSecret"
-    ).mockImplementation(async function (this: ProviderCredentialStore, organizationId, id) {
-      if (!blocked && id === candidateId) {
-        blocked = true;
-        markSecretLookupStarted();
-        await secretLookupReleased;
-      }
-      return findWithSecret.call(this, organizationId, id);
-    });
+    const held = holdFirstSecretRead(candidateId);
 
     const completion = lifecycleRequest(`/provider-credentials/${candidateId}/complete-rotation`, {
       method: "POST",
     });
-    await secretLookupStarted;
+    await held.started;
     const cancellation = await lifecycleRequest(`/provider-credentials/${candidateId}/deactivate`, {
       method: "POST",
     });
-    releaseSecretLookup();
+    held.release();
 
     expect(cancellation.status).toBe(200);
     expect((await completion).status).toBe(409);
@@ -2611,6 +2614,73 @@ describe("provider credential lifecycle", () => {
     ).toEqual({ status: "deactivated" });
     expect(await activeConnectionCredentialIds()).toEqual([
       { provider_credential_id: CREDENTIAL_ID },
+    ]);
+  });
+
+  it("answers a completion with the outcome a same-key retry committed while it read the candidate", async () => {
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE, PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
+    const rotateRequest = {
+      method: "POST" as const,
+      key: "rotate-retry-during-completion",
+      body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
+    };
+    const rotated = await lifecycleRequest(
+      `/provider-credentials/${CREDENTIAL_ID}/rotate`,
+      rotateRequest
+    );
+    const candidateId = credentialResponseSchema.parse(await rotated.json()).data.providerCredential
+      .id;
+    const held = holdFirstSecretRead(candidateId);
+
+    const completion = lifecycleRequest(`/provider-credentials/${candidateId}/complete-rotation`, {
+      method: "POST",
+    });
+    await held.started;
+    const retry = await lifecycleRequest(
+      `/provider-credentials/${CREDENTIAL_ID}/rotate`,
+      rotateRequest
+    );
+    held.release();
+
+    const committed = {
+      data: {
+        providerCredential: { id: candidateId, status: "active" },
+        rotation: { status: "success" },
+      },
+    };
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject(committed);
+    const answered = await completion;
+    expect(answered.status).toBe(200);
+    expect(await answered.json()).toMatchObject(committed);
+    expect(privy).toHaveBeenCalledTimes(3);
+    const attempt = {
+      intent_id: expect.any(String),
+      credential_id: candidateId,
+      user_id: USER_ID,
+      request_id: "req_provider_credential_lifecycle",
+      intent_event: "provider_credential_rotation_started",
+    };
+    expect(await lifecycleAuditAttempts("rotate")).toEqual([
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rotation_retry_unknown",
+        outcome_status: "failure",
+        failure_code: "provider_response_unknown",
+      },
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rotation_replayed",
+        outcome_status: "failure",
+        failure_code: null,
+      },
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rotated",
+        outcome_status: "success",
+        failure_code: null,
+      },
     ]);
   });
 
@@ -2839,33 +2909,13 @@ describe("provider credential lifecycle", () => {
       body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
     });
     const rotatedBody = credentialResponseSchema.parse(await rotated.json());
-    const findWithSecret = ProviderCredentialStore.prototype.findLifecycleCredentialWithSecret;
-    let releaseSecretLookup: () => void = () => undefined;
-    let markSecretLookupStarted: () => void = () => undefined;
-    const secretLookupStarted = new Promise<void>((resolve) => {
-      markSecretLookupStarted = resolve;
-    });
-    const secretLookupReleased = new Promise<void>((resolve) => {
-      releaseSecretLookup = resolve;
-    });
-    let blocked = false;
-    vi.spyOn(
-      ProviderCredentialStore.prototype,
-      "findLifecycleCredentialWithSecret"
-    ).mockImplementation(async function (this: ProviderCredentialStore, organizationId, id) {
-      if (!blocked && id === CREDENTIAL_ID) {
-        blocked = true;
-        markSecretLookupStarted();
-        await secretLookupReleased;
-      }
-      return findWithSecret.call(this, organizationId, id);
-    });
+    const held = holdFirstSecretRead(CREDENTIAL_ID);
 
     const rollback = lifecycleRequest(
       `/provider-credentials/${rotatedBody.data.providerCredential.id}/rollback-rotation`,
       { method: "POST" }
     );
-    await secretLookupStarted;
+    await held.started;
     await getDb(env)
       .prepare(
         `UPDATE provider_credentials
@@ -2874,7 +2924,7 @@ describe("provider credential lifecycle", () => {
       )
       .bind(CREDENTIAL_ID)
       .run();
-    releaseSecretLookup();
+    held.release();
 
     expect((await rollback).status).toBe(409);
     expect(await activeConnectionCredentialIds()).toEqual([
@@ -2882,41 +2932,29 @@ describe("provider credential lifecycle", () => {
     ]);
   });
 
-  it("returns a conflict without a provider call when another rollback wins while rollback reads its target", async () => {
-    const privy = privyAnswering(PRIVY_ACCEPTS);
-    await seedActiveGcpCredential(mockGcpRotation({ privy }));
-    const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
-      method: "POST",
-      key: "rotate-before-rollback-race",
-      body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
-    });
-    const currentId = credentialResponseSchema.parse(await rotated.json()).data.providerCredential
-      .id;
-    const findWithSecret = ProviderCredentialStore.prototype.findLifecycleCredentialWithSecret;
-    const lookupStarted = deferred<void>();
-    const lookupReleased = deferred<void>();
-    let blocked = false;
-    vi.spyOn(
-      ProviderCredentialStore.prototype,
-      "findLifecycleCredentialWithSecret"
-    ).mockImplementation(async function (this: ProviderCredentialStore, organizationId, id) {
-      if (!blocked && id === CREDENTIAL_ID) {
-        blocked = true;
-        lookupStarted.resolve();
-        await lookupReleased.promise;
-      }
-      return findWithSecret.call(this, organizationId, id);
-    });
-    const rollbackPath = `/provider-credentials/${currentId}/rollback-rotation`;
+  describe("when another rollback wins while rollback reads its target", () => {
+    /** Holds one rollback at its target's read while a second commits, then runs `afterWin`. */
+    async function raceRollbacks(afterWin: () => Promise<void>) {
+      const privy = privyAnswering(PRIVY_ACCEPTS);
+      await seedActiveGcpCredential(mockGcpRotation({ privy }));
+      const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
+        method: "POST",
+        key: "rotate-before-rollback-race",
+        body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
+      });
+      const currentId = credentialResponseSchema.parse(await rotated.json()).data.providerCredential
+        .id;
+      const held = holdFirstSecretRead(CREDENTIAL_ID);
+      const rollbackPath = `/provider-credentials/${currentId}/rollback-rotation`;
 
-    const losing = lifecycleRequest(rollbackPath, { method: "POST" });
-    await lookupStarted.promise;
-    const winning = await lifecycleRequest(rollbackPath, { method: "POST" });
-    lookupReleased.resolve();
+      const losing = lifecycleRequest(rollbackPath, { method: "POST" });
+      await held.started;
+      const winning = await lifecycleRequest(rollbackPath, { method: "POST" });
+      await afterWin();
+      held.release();
+      return { privy, winning, losing: await losing };
+    }
 
-    expect(winning.status).toBe(200);
-    expect((await losing).status).toBe(409);
-    expect(privy).toHaveBeenCalledTimes(3);
     const attempt = {
       intent_id: expect.any(String),
       credential_id: CREDENTIAL_ID,
@@ -2924,23 +2962,57 @@ describe("provider credential lifecycle", () => {
       request_id: "req_provider_credential_lifecycle",
       intent_event: "provider_credential_rollback_started",
     };
-    expect(await lifecycleAuditAttempts("rollback")).toEqual([
-      {
-        ...attempt,
-        outcome_event: "provider_credential_rollback_failed",
-        outcome_status: "failure",
-        failure_code: "rollback_target_changed",
-      },
-      {
-        ...attempt,
-        outcome_event: "provider_credential_rolled_back",
-        outcome_status: "success",
-        failure_code: null,
-      },
-    ]);
-    expect(await activeConnectionCredentialIds()).toEqual([
-      { provider_credential_id: CREDENTIAL_ID },
-    ]);
+    const rolledBack = {
+      ...attempt,
+      outcome_event: "provider_credential_rolled_back",
+      outcome_status: "success",
+      failure_code: null,
+    };
+
+    it("answers with the committed rollback without a provider call", async () => {
+      const { privy, winning, losing } = await raceRollbacks(async () => {});
+
+      expect(winning.status).toBe(200);
+      const won = credentialResponseSchema.parse(await winning.json()).data;
+      expect(won.providerCredential).toMatchObject({ id: CREDENTIAL_ID, status: "active" });
+      expect(losing.status).toBe(200);
+      expect(credentialResponseSchema.parse(await losing.json()).data).toEqual(won);
+      expect(privy).toHaveBeenCalledTimes(3);
+      expect(await lifecycleAuditAttempts("rollback")).toEqual([
+        {
+          ...attempt,
+          outcome_event: "provider_credential_rollback_replayed",
+          outcome_status: "failure",
+          failure_code: null,
+        },
+        rolledBack,
+      ]);
+      expect(await activeConnectionCredentialIds()).toEqual([
+        { provider_credential_id: CREDENTIAL_ID },
+      ]);
+    });
+
+    it("returns a conflict without a provider call when the target's Connections changed since", async () => {
+      const { privy, winning, losing } = await raceRollbacks(async () => {
+        await getDb(env).execute(
+          "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
+          [CONNECTION_A_ID]
+        );
+      });
+
+      expect(winning.status).toBe(200);
+      expect(losing.status).toBe(409);
+      expect(privy).toHaveBeenCalledTimes(3);
+      expect(await lifecycleAuditAttempts("rollback")).toEqual([
+        {
+          ...attempt,
+          outcome_event: "provider_credential_rollback_failed",
+          outcome_status: "failure",
+          failure_code: "rollback_target_changed",
+        },
+        rolledBack,
+      ]);
+    });
   });
 
   it("cancels an unreferenced pending candidate without a fallible post-commit read", async () => {

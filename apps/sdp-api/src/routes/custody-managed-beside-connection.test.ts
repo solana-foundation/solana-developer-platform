@@ -40,23 +40,15 @@ const CACHED_API_KEY: SeededApiKey = {
 };
 
 describe("a Managed wallet beside a BYOK Connection", () => {
-  const original = {
-    privyAppId: env.PRIVY_APP_ID,
-    privyAppSecret: env.PRIVY_APP_SECRET,
-    paraApiKey: env.PARA_API_KEY,
-  };
+  const original = { paraApiKey: env.PARA_API_KEY };
 
   beforeEach(async () => {
     await seedTestDatabase(env);
     await seedScope();
-    env.PRIVY_APP_ID = undefined;
-    env.PRIVY_APP_SECRET = undefined;
     env.PARA_API_KEY = "para_config_connection_compat";
   });
 
   afterEach(async () => {
-    env.PRIVY_APP_ID = original.privyAppId;
-    env.PRIVY_APP_SECRET = original.privyAppSecret;
     env.PARA_API_KEY = original.paraApiKey;
     await clearKVStores(env);
   });
