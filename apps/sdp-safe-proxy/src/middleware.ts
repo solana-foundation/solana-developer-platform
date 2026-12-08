@@ -10,17 +10,17 @@ import type { JWTVerifyGetKey } from "jose";
 import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "./endpoints/callers";
 import { LOCAL_CALLER_HEADER } from "./endpoints/protocol";
 import { forbidden, payloadTooLarge, serviceUnavailable, unauthorized } from "./errors";
-import { logRequest, type RequestLogLine } from "./logger";
+import { type RequestLogEntry, writeRequestLog } from "./logger";
 
 export type AppEnv = {
-  Variables: RequestIdVariables & { line: RequestLogLine; caller: SafeProxyCaller };
+  Variables: RequestIdVariables & { requestLogEntry: RequestLogEntry; caller: SafeProxyCaller };
 };
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
-export const requestLog: MiddlewareHandler<AppEnv> = async (c, next) => {
+export const logRequest: MiddlewareHandler<AppEnv> = async (c, next) => {
   const startedAt = Date.now();
-  const line: RequestLogLine = {
+  const requestLogEntry: RequestLogEntry = {
     request_id: c.get("requestId"),
     caller: null,
     provider: null,
@@ -31,12 +31,12 @@ export const requestLog: MiddlewareHandler<AppEnv> = async (c, next) => {
     status: 0,
     duration_ms: 0,
   };
-  c.set("line", line);
+  c.set("requestLogEntry", requestLogEntry);
   await next();
-  c.header("X-Request-Id", line.request_id);
-  line.status = c.res.status;
-  line.duration_ms = Date.now() - startedAt;
-  logRequest(line);
+  c.header("X-Request-Id", requestLogEntry.request_id);
+  requestLogEntry.status = c.res.status;
+  requestLogEntry.duration_ms = Date.now() - startedAt;
+  writeRequestLog(requestLogEntry);
 };
 
 export const bodyWithinLimit = bodyLimit({

@@ -19,9 +19,8 @@ export const forbidden = (name: string) => httpError(403, name);
 export const credentialNotFound = () => httpError(403, "credential_not_found");
 export const credentialUnusable = () => httpError(403, "credential_unusable");
 export const notFound = () => httpError(404, "not_found");
-export const conflict = (
-  name: "credential_exists" | "credential_version_destroyed" | "credential_transition_refused"
-) => httpError(409, name);
+export const conflict = (name: "credential_exists" | "credential_version_destroyed") =>
+  httpError(409, name);
 /** Names the version that already holds the API key, so a repeat learns the ref it lost. */
 export const apiKeyExists = (ref: string) =>
   answer(409, { error: "sdp_safe_proxy_credential_api_key_exists", ref });

@@ -10,7 +10,6 @@ import {
   type CredentialVersionTarget,
   storeRefusal,
   storeUnavailable,
-  versionChangeRefusal,
 } from "./store";
 
 // A developer's machine only: plaintext credentials in one owner-only file per worktree.
@@ -186,7 +185,8 @@ export function createLocalFileStore(options: {
           case "unchanged":
             return { ref: ref(credentialId, version), version, state: stored.state };
           case "refused":
-            throw versionChangeRefusal(stored.state);
+            // Only a destroyed version refuses being disabled or destroyed.
+            throw storeRefusal("version_destroyed");
           case "apply":
             secret.versions[version - 1] = withState(stored, to);
             await save(file);
