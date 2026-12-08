@@ -47,13 +47,14 @@ function formatDecimalString(
   value: string,
   locale: string,
   maximumFractionDigits: number,
-  minimumFractionDigits: number
+  minimumFractionDigits: number,
+  roundingMode: Intl.NumberFormatOptions["roundingMode"] = "trunc"
 ): string | undefined {
   if (!isIntlDecimalLiteral(value)) return undefined;
   return new Intl.NumberFormat(locale, {
     maximumFractionDigits,
     minimumFractionDigits,
-    roundingMode: "trunc",
+    roundingMode,
   }).format(value);
 }
 
@@ -63,10 +64,17 @@ export function formatProviderAmount(
   locale: string,
   symbol?: string,
   maximumFractionDigits = 6,
-  minimumFractionDigits = 0
+  minimumFractionDigits = 0,
+  roundingMode?: Intl.NumberFormatOptions["roundingMode"]
 ): string {
   if (value === undefined) return "—";
-  const amount = formatDecimalString(value, locale, maximumFractionDigits, minimumFractionDigits);
+  const amount = formatDecimalString(
+    value,
+    locale,
+    maximumFractionDigits,
+    minimumFractionDigits,
+    roundingMode
+  );
   if (amount === undefined) return "—";
   return symbol ? `${amount} ${symbol}` : amount;
 }
