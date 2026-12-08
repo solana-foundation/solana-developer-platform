@@ -1,0 +1,272 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import type {
+  ByokCustodyProvider,
+  CustodyConnectionLifecycle,
+  CustodyWalletStatus,
+  ProviderCredentialStatus,
+} from "@sdp/types/custody";
+import type { Client } from "pg";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  CHECK_VIOLATION,
+  expectSqlstate,
+  MIGRATIONS_DIR,
+  openDatabaseBefore,
+  RAISE_EXCEPTION,
+  seedOrgProject,
+  seedStoredProviderCredential,
+} from "@/test/helpers/migration-db";
+
+const migrationFile = "0260_deactivate_unfingerprinted_credentials.sql";
+const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
+const ORG = "org_0260";
+const SANDBOX = "proj_0260";
+const PRODUCTION = "proj_0260_production";
+const FINGERPRINT_CHECK = "provider_credentials_credential_fingerprint_check";
+let client: Client;
+
+/** A credential held in Secret Manager; a `creating` one has no version yet. */
+async function seedSecretManagerCredential(
+  id: string,
+  provider: ByokCustodyProvider,
+  status: Extract<ProviderCredentialStatus, "creating" | "pending">,
+  projectId: string
+): Promise<void> {
+  await client.query(
+    `INSERT INTO provider_credentials (
+       id, organization_id, project_id, provider, label, scope, source, storage_backend,
+       secret_ref, secret_version_ref, status, created_by
+     ) VALUES ($1, $2, $3, $4, $1, 'project', 'stored', 'gcp_secret_manager',
+               $5, $6, $7, 'user_0260')`,
+    [
+      id,
+      ORG,
+      projectId,
+      provider,
+      `projects/p/secrets/${id}`,
+      status === "creating" ? null : `projects/p/secrets/${id}/versions/1`,
+      status,
+    ]
+  );
+}
+
+async function seedStored(
+  id: string,
+  provider: ByokCustodyProvider | "helius_rings",
+  projectId: string
+): Promise<void> {
+  await seedStoredProviderCredential(client, {
+    id,
+    label: id,
+    organizationId: ORG,
+    projectId,
+    userId: "user_0260",
+    provider,
+  });
+}
+
+/** A Connection over `credentialId` in `status`, with what that status requires. */
+async function seedConnection(
+  id: string,
+  credentialId: string,
+  provider: ByokCustodyProvider,
+  projectId: string,
+  status: CustodyConnectionLifecycle,
+  accountFingerprint: string | null
+): Promise<void> {
+  await client.query(
+    `INSERT INTO custody_connections (
+       id, organization_id, project_id, provider, scope, provider_credential_id,
+       provider_credential_scope_key, fireblocks_vault_account_id, status,
+       provider_account_fingerprint, last_check_status, last_check_at, activated_at
+     ) VALUES ($1, $2, $3, $4, 'project', $5, $3, $6, $7, $8,
+               CASE $7 WHEN 'checking' THEN 'running' WHEN 'active' THEN 'success' END,
+               CASE WHEN $7 IN ('checking', 'active') THEN sdp_iso_now() END,
+               CASE WHEN $7 = 'active' THEN sdp_iso_now() END)`,
+    [
+      id,
+      ORG,
+      projectId,
+      provider,
+      credentialId,
+      provider === "fireblocks" ? "7" : null,
+      status,
+      accountFingerprint,
+    ]
+  );
+}
+
+async function seedWallet(id: string, connectionId: string, status: CustodyWalletStatus) {
+  await client.query(
+    `INSERT INTO custody_wallets
+       (id, custody_connection_id, wallet_id, public_key, status,
+        organization_id, project_id, provider, environment)
+     SELECT $1, connection.id, $1, $1, $3, connection.organization_id, connection.project_id,
+            connection.provider, project.environment
+       FROM custody_connections connection
+       JOIN projects project ON project.id = connection.project_id
+      WHERE connection.id = $2`,
+    [id, connectionId, status]
+  );
+}
+
+beforeAll(async () => {
+  client = await openDatabaseBefore(migrationFile);
+}, 60_000);
+
+afterAll(async () => {
+  await client.end();
+});
+
+beforeEach(async () => {
+  await client.query("BEGIN");
+  await seedOrgProject(client, "0260");
+});
+
+afterEach(async () => {
+  await client.query("ROLLBACK");
+});
+
+describe("0260 deactivate unfingerprinted credentials", () => {
+  beforeEach(async () => {
+    await seedStored("pcred_privy_active", "privy", SANDBOX);
+    await seedConnection(
+      "conn_privy_pending",
+      "pcred_privy_active",
+      "privy",
+      SANDBOX,
+      "pending",
+      null
+    );
+    await seedConnection(
+      "conn_privy_active",
+      "pcred_privy_active",
+      "privy",
+      SANDBOX,
+      "active",
+      null
+    );
+    await seedWallet("cw_inactive", "conn_privy_active", "inactive");
+    await seedSecretManagerCredential("pcred_fireblocks_pending", "fireblocks", "pending", SANDBOX);
+    await seedConnection(
+      "conn_fireblocks_checking",
+      "pcred_fireblocks_pending",
+      "fireblocks",
+      SANDBOX,
+      "checking",
+      null
+    );
+    await seedSecretManagerCredential("pcred_privy_creating", "privy", "creating", PRODUCTION);
+    await seedStored("pcred_privy_fingerprinted", "privy", PRODUCTION);
+    await client.query(
+      "UPDATE provider_credentials SET credential_fingerprint = 'sha256:app' WHERE id = $1",
+      ["pcred_privy_fingerprinted"]
+    );
+    await seedConnection(
+      "conn_privy_fingerprinted",
+      "pcred_privy_fingerprinted",
+      "privy",
+      PRODUCTION,
+      "pending",
+      null
+    );
+    for (const status of ["failed_validation", "retired"] as const) {
+      await seedStored(`pcred_privy_${status}`, "privy", PRODUCTION);
+      await client.query("UPDATE provider_credentials SET status = $1 WHERE id = $2", [
+        status,
+        `pcred_privy_${status}`,
+      ]);
+    }
+    await seedStored("pcred_rings", "helius_rings", PRODUCTION);
+  });
+
+  it("deactivates live Privy and Fireblocks credentials without a fingerprint, and their Connections, as the API does", async () => {
+    await client.query(migrationSql);
+
+    const credentials = await client.query({
+      text: `SELECT id, status, last_failure_code, encrypted_secret_payload IS NULL,
+                    secret_retention_expires_at IS NOT NULL, deactivated_at IS NOT NULL
+               FROM provider_credentials ORDER BY id`,
+      rowMode: "array",
+    });
+    expect(credentials.rows).toEqual([
+      ["pcred_fireblocks_pending", "deactivated", null, true, true, true],
+      ["pcred_privy_active", "deactivated", null, true, false, true],
+      ["pcred_privy_creating", "deactivated", "secret_creation_abandoned", true, true, true],
+      ["pcred_privy_failed_validation", "failed_validation", null, false, false, false],
+      ["pcred_privy_fingerprinted", "active", null, false, false, false],
+      ["pcred_privy_retired", "retired", null, false, false, false],
+      ["pcred_rings", "active", null, false, false, false],
+    ]);
+    const connections = await client.query({
+      text: `SELECT id, status, last_check_status, last_check_failure_code,
+                    deactivated_at IS NOT NULL
+               FROM custody_connections ORDER BY id`,
+      rowMode: "array",
+    });
+    expect(connections.rows).toEqual([
+      [
+        "conn_fireblocks_checking",
+        "deactivated",
+        "retry_unknown",
+        "provider_response_unknown",
+        true,
+      ],
+      ["conn_privy_active", "deactivated", "success", null, true],
+      ["conn_privy_fingerprinted", "pending", null, null, false],
+      ["conn_privy_pending", "deactivated", null, null, true],
+    ]);
+  });
+
+  it("leaves wallet rows as they are", async () => {
+    await client.query(migrationSql);
+
+    const { rows } = await client.query({
+      text: "SELECT id, custody_connection_id, status FROM custody_wallets",
+      rowMode: "array",
+    });
+    expect(rows).toEqual([["cw_inactive", "conn_privy_active", "inactive"]]);
+  });
+
+  it("then requires a fingerprint on a live Privy or Fireblocks credential, and none on another provider's", async () => {
+    await client.query(migrationSql);
+
+    await expectSqlstate(
+      client,
+      () => seedStored("pcred_privy_unfingerprinted", "privy", SANDBOX),
+      CHECK_VIOLATION,
+      FINGERPRINT_CHECK
+    );
+    await expectSqlstate(
+      client,
+      () =>
+        client.query(
+          "UPDATE provider_credentials SET credential_fingerprint = 'sha256:x' WHERE id = $1",
+          ["pcred_rings"]
+        ),
+      CHECK_VIOLATION,
+      FINGERPRINT_CHECK
+    );
+  });
+});
+
+describe("0260 on a Connection it cannot deactivate", () => {
+  it.each([
+    ["an active Connection with an active wallet", "active", null],
+    ["a pending Connection that reserved a provider account", "pending", "sha256:account"],
+  ] as const)("fails the migration for %s", async (_case, status, accountFingerprint) => {
+    await seedStored("pcred_privy_active", "privy", SANDBOX);
+    await seedConnection(
+      "conn_privy",
+      "pcred_privy_active",
+      "privy",
+      SANDBOX,
+      status,
+      accountFingerprint
+    );
+    if (status === "active") await seedWallet("cw_active", "conn_privy", "active");
+
+    await expectSqlstate(client, () => client.query(migrationSql), RAISE_EXCEPTION);
+  });
+});
