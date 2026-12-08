@@ -1,5 +1,9 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import {
+  isMovementOperationStatus,
+  type MovementOperationStatus,
+  type Operation,
+} from "@sdp/types/operations";
 import type { StatusTone } from "@sdp/ui/status-text";
 import { EARN_OPERATION_STATUS_TONE, positionDisplayName } from "./earn-format";
 import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
@@ -20,7 +24,7 @@ type EarnMovementWord =
   | "cancelled";
 
 /** A movement's word and the tone it reads in, for its `StatusText`. */
-export interface EarnMovementStatusText {
+interface EarnMovementStatusText {
   word: EarnMovementWord;
   tone: StatusTone;
 }
@@ -33,12 +37,12 @@ export interface EarnMovementStatusText {
 export function isEarnMovement<T extends Pick<Operation, "status">>(
   operation: T
 ): operation is EarnMovement<T> {
-  return operation.status !== "prepared";
+  return isMovementOperationStatus(operation.status);
 }
 
 /** An operation that moved, or set out to move, anything (`isEarnMovement`). */
 export type EarnMovement<T extends Pick<Operation, "status"> = Operation> = T & {
-  status: Exclude<Operation["status"], "prepared">;
+  status: MovementOperationStatus;
 };
 
 /**

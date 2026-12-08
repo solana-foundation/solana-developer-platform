@@ -174,6 +174,6 @@ describe("DvP route skeletons", () => {
 
   it("holds three strategy rows in the hero, whatever the page lists", () => {
     const html = renderToStaticMarkup(<MarketsOverviewSkeleton dvp earn />);
-    expect(occurrences(html, "h-13")).toBe(3);
+    expect(occurrences(html, 'data-markets-loading="strategy"')).toBe(3);
   });
 });

@@ -1,5 +1,7 @@
 "use client";
 
+import type { EarnVaultPosition } from "@sdp/types/earn";
+
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -21,8 +23,8 @@ import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
-  PAYMENTS_TABLE_ROW_LINK,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import {
   DashboardWorkspaceOverviewPanel,
   dashboardOverviewColumnsClassName,
@@ -47,7 +49,6 @@ import {
 } from "@/lib/earn-operations";
 import { earnMovementHref, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import type { EarnCustodyPosition } from "./earn/earn-data";
 import {
   earnDetailLine,
   earnProviderLabel,
@@ -69,7 +70,6 @@ import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
 import { type HoldingsAllocation, holdingsSummaryHints } from "./earn/holdings/holdings-allocation";
 import { useHoldingsSummary } from "./earn/holdings/use-holdings-summary";
 import {
-  earnedUsdTotal,
   heldStrategies,
   type MarketsHeldStrategies,
   type MarketsHeldStrategy,
@@ -154,12 +154,6 @@ function MarketsTiles({ tiles }: { tiles: readonly MarketsTile[] }) {
   );
 }
 
-/** What open positions earned, signed: a loss reads with a minus. */
-function formatEarnedUsd(value: string | undefined, locale: string): string {
-  if (value?.startsWith("-")) return `−${formatUsd(value.slice(1), locale)}`;
-  return formatUsd(value, locale);
-}
-
 /** A held strategy: its token, its name over its provider and rate, and what it holds. */
 function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
   const t = useTranslations();
@@ -206,6 +200,7 @@ function MarketsHero({
   const t = useTranslations();
   const locale = useLocale();
   const hints = holdingsSummaryHints(allocation);
+  const loss = earned?.startsWith("-") ?? false;
   return (
     <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
       <MarketsHeroFrame
@@ -221,8 +216,10 @@ function MarketsHero({
               },
               {
                 id: "earned",
-                label: t("DashboardMarkets.overview.earned"),
-                value: formatEarnedUsd(earned, locale),
+                label: t(
+                  loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
+                ),
+                value: formatUsd(loss ? earned?.slice(1) : earned, locale),
                 hint: t(
                   earned === undefined
                     ? "DashboardMarkets.overview.earnedUnavailable"
@@ -308,7 +305,7 @@ function RecentMovementRow({
   strategies,
 }: {
   operation: EarnMovement;
-  positions: readonly EarnCustodyPosition[] | undefined;
+  positions: readonly EarnVaultPosition[] | undefined;
   strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
 }) {
   const t = useTranslations();
@@ -325,13 +322,13 @@ function RecentMovementRow({
   const amount = token
     ? `${movementAmountSign(operation)}${formatTokenValue(token.value, token.mint, locale)}`
     : formatIntentAmount(operation.intent, locale, t);
-  const time = formatDateTime(locale, timeZone, operation.createdAt) ?? "";
+  const time = formatDateTime(locale, timeZone, operation.createdAt);
   return (
-    <TableRow className={PAYMENTS_TABLE_ROW_LINK.row}>
+    <TableRow className={DASHBOARD_TABLE_ROW_LINK.row}>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.time, "text-primary")}>
         {/* The row opens the movement: the link stretches over it, and names it whole. */}
         <Link
-          className={PAYMENTS_TABLE_ROW_LINK.link}
+          className={DASHBOARD_TABLE_ROW_LINK.link}
           href={href(earnMovementHref(operation.id))}
           prefetch={false}
         >
@@ -378,7 +375,7 @@ function RecentMovements({
   strategies,
 }: {
   movements: readonly EarnMovement[] | undefined;
-  positions: readonly EarnCustodyPosition[] | undefined;
+  positions: readonly EarnVaultPosition[] | undefined;
   strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
 }) {
   const t = useTranslations();
@@ -473,23 +470,6 @@ function MarketsHeroBlock({
   }
 }
 
-/** Failed first reads replace the hero. Refresh errors only withhold affected figures. */
-function holdingsReadState({
-  balances: { positions, positionsError, wallets, walletsError },
-  shelf,
-}: Pick<ReturnType<typeof useHoldingsSummary>, "balances" | "shelf">) {
-  const positionsUnread = positions === undefined;
-  const walletsUnread = wallets === undefined;
-  return {
-    failed:
-      (positionsUnread && Boolean(positionsError)) || (walletsUnread && Boolean(walletsError)),
-    loading:
-      (positionsUnread && !positionsError) ||
-      (walletsUnread && !walletsError) ||
-      (shelf.strategies === undefined && !shelf.error),
-  };
-}
-
 /** The activity sections share one feed and wait for its first answer. */
 function MarketsActivity({
   historyExpanded,
@@ -510,10 +490,11 @@ function MarketsActivity({
     () => recentEarnMovements(historyExpanded && latest === undefined ? undefined : activity),
     [activity, historyExpanded, latest]
   );
+  if (isLoading) return null;
   return (
     <>
       <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={strategies} />
-      {isLoading || recent?.length === 0 ? null : (
+      {recent?.length === 0 ? null : (
         <RecentMovements movements={recent} positions={positions} strategies={strategies} />
       )}
     </>
@@ -534,18 +515,18 @@ function EarnMarketsOverview({
   custody: boolean;
   dvp: boolean;
 }) {
-  const summary = useHoldingsSummary();
-  const { allocation, balances, shelf } = summary;
-  const { balancesRefreshing, positions, positionsError } = balances;
+  const { allocation, balances, earnedUsd, readStage, shelf, retryFailedReads } =
+    useHoldingsSummary();
+  const { balancesRefreshing, positions } = balances;
   const {
     error: feedError,
     historyExpanded,
     operations,
-    refresh: refreshOperations,
+    retry: retryOperations,
   } = useEarnOperations();
 
   const hero = resolveMarketsHeroState({
-    ...holdingsReadState(summary),
+    readStage,
     allocation,
     movements: { operations, failed: Boolean(feedError) },
   });
@@ -554,18 +535,11 @@ function EarnMarketsOverview({
     () => heldStrategies(positions, shelf.strategies, allocation.unrecordedShareMints),
     [allocation.unrecordedShareMints, positions, shelf.strategies]
   );
-  const earned = useMemo(
-    () => earnedUsdTotal(positionsError ? undefined : positions),
-    [positions, positionsError]
-  );
   const retry = () => {
-    void Promise.allSettled([balances.refresh(), shelf.refresh(), refreshOperations()]);
+    void retryFailedReads();
+    if (operations === undefined && feedError) void retryOperations();
   };
-
-  // What sits under the hero arrives in one piece once the hero has settled and the feed has
-  // answered, so nothing on screen moves for it.
   const feedAnswered = operations !== undefined || Boolean(feedError);
-  const lower = (hero === "ready" || hero === "zero") && feedAnswered;
 
   return (
     <DashboardWorkspaceOverviewPanel data-markets-overview={hero}>
@@ -575,7 +549,7 @@ function EarnMarketsOverview({
             allocation={allocation}
             custody={custody}
             dvp={dvp}
-            earned={earned}
+            earned={earnedUsd}
             held={held}
             hero={hero}
             onRetry={retry}
@@ -587,7 +561,7 @@ function EarnMarketsOverview({
             <MarketsTiles tiles={tiles} />
           )}
         </div>
-        {lower ? (
+        {feedAnswered ? (
           <MarketsActivity
             historyExpanded={historyExpanded}
             operations={operations}
@@ -605,8 +579,6 @@ function EarnMarketsOverview({
  * (`EarnMarketsOverview`); with only DvP, on DvP's own tiles, reading nothing. Markets runs when
  * either does, and each part uses the signed-in organization’s module access snapshot,
  * which comes from the same gates as the segment layouts.
- *
- * @returns The overview.
  */
 export function MarketsOverview() {
   const { flags } = useDashboardWorkspace();

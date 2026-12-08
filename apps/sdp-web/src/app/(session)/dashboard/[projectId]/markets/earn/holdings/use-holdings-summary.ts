@@ -10,6 +10,7 @@ import { isEarnOperationTerminal } from "@/lib/earn-operations";
 import {
   estimatedHoldingsApy,
   type HoldingsAllocation,
+  holdingsEarnedUsd,
   isWellKnownUsdStableMint,
   summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
@@ -74,24 +75,20 @@ function holdingsPortfolioApy(
   return estimatedHoldingsApy({ positions, strategies });
 }
 
-function holdingsSummaryLoading(input: {
-  positionsError: unknown;
-  positionsLoading: boolean;
-  strategiesError: unknown;
-  strategiesLoading: boolean;
-  walletsError: unknown;
-  walletsLoading: boolean;
-}): boolean {
-  const {
-    positionsError,
-    positionsLoading,
-    strategiesError,
-    strategiesLoading,
-    walletsError,
-    walletsLoading,
-  } = input;
-  if (walletsError || positionsError || strategiesError) return false;
-  return walletsLoading || positionsLoading || strategiesLoading;
+/** First-read stage shared by the holdings and Markets summaries. */
+export type HoldingsReadStage = "loading" | "failed" | "ready";
+
+function holdingsReadStage(
+  { positions, positionsError, wallets, walletsError }: ReturnType<typeof useHoldingsBalances>,
+  { strategies, error: strategiesError }: ReturnType<typeof useEarnStrategies>
+): HoldingsReadStage {
+  const positionsUnread = positions === undefined;
+  const walletsUnread = wallets === undefined;
+  if ((positionsUnread && positionsError) || (walletsUnread && walletsError)) return "failed";
+  if (positionsUnread || walletsUnread || (strategies === undefined && !strategiesError)) {
+    return "loading";
+  }
+  return "ready";
 }
 
 /**
@@ -137,20 +134,14 @@ function useHoldingsSettlementRefresh({
  * Strategies tab and the Markets overview both call it, so they share every SWR key and the
  * overview's "In strategies" is the very figure Strategies shows, from the same read.
  *
- * Each figure comes from `summarizeHoldingsAllocation`, so no two surfaces can compute the same
- * thing differently. A failed read leaves its figures unavailable rather than stale. It watches
- * the shared feed too, so whichever surface calls it refreshes the holdings a settlement changed.
- *
- * @returns The balance reads, the own shelf read, the allocation, the estimated APY, whether the
- *   summary is still waiting on a first read, and the settlement refresh, for an operation a
- *   dialog reports before the feed does.
+ * Earnings use the API's custody summary. A failed read withholds its
+ * affected figures. The shared feed refreshes holdings when work settles.
  */
 export function useHoldingsSummary() {
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
   const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
-  const { positions, positionsError, positionsLoading, wallets, walletsError, walletsLoading } =
-    balances;
-  const { strategies, error: strategiesError, isLoading: strategiesLoading } = shelf;
+  const { positions, positionsError, positionSummary, wallets, walletsError } = balances;
+  const { strategies, error: strategiesError } = shelf;
   const shareMints = useMemo(
     () => holdingsShareMints(positions, strategies, strategiesError),
     [positions, strategies, strategiesError]
@@ -168,15 +159,26 @@ export function useHoldingsSummary() {
     () => holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError),
     [allocation, positions, positionsError, strategies, strategiesError]
   );
-  const summaryLoading = holdingsSummaryLoading({
-    positionsError,
-    positionsLoading,
-    strategiesError,
-    strategiesLoading,
-    walletsError,
-    walletsLoading,
-  });
+  const earnedUsd = useMemo(
+    () => (positionsError ? undefined : holdingsEarnedUsd(positionSummary)),
+    [positionSummary, positionsError]
+  );
+  const readStage = holdingsReadStage(balances, shelf);
   const refreshSettledHoldings = useHoldingsSettlementRefresh(balances);
   useEarnOperationStatusChanges(refreshSettledHoldings);
-  return { allocation, balances, portfolioApy, refreshSettledHoldings, shelf, summaryLoading };
+  return {
+    allocation,
+    balances,
+    earnedUsd,
+    portfolioApy,
+    readStage,
+    refreshSettledHoldings,
+    shelf,
+    retryFailedReads: async () => {
+      await Promise.allSettled([
+        balances.retryFailedReads(),
+        strategiesError ? shelf.refresh() : undefined,
+      ]);
+    },
+  };
 }

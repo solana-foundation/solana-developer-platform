@@ -1,11 +1,10 @@
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
-import type { EarnCustodyPosition } from "./earn/earn-data";
 import {
-  earnedUsdTotal,
   heldStrategies,
   movementAmountSign,
   movementTokenAmount,
@@ -18,7 +17,7 @@ const UNKNOWN_MINT = "UnknownMint111111111111111111111111111111111";
 /** The allocation's witness when every wallet's shares have a position behind them. */
 const NOTHING_UNRECORDED: ReadonlySet<string> = new Set();
 
-function position(overrides: Partial<EarnCustodyPosition> = {}): EarnCustodyPosition {
+function position(overrides: Partial<EarnVaultPosition> = {}): EarnVaultPosition {
   return {
     id: "position-kamino",
     provider: "kamino",
@@ -32,7 +31,7 @@ function position(overrides: Partial<EarnCustodyPosition> = {}): EarnCustodyPosi
     feeSponsored: true,
     shares: "100",
     tokenValue: "2515.66",
-    earned: "15.66",
+
     ...overrides,
   };
 }
@@ -78,16 +77,17 @@ describe("resolveMarketsHeroState", () => {
     input: Partial<Parameters<typeof resolveMarketsHeroState>[0]> = {}
   ): ReturnType<typeof resolveMarketsHeroState> =>
     resolveMarketsHeroState({
-      failed: false,
-      loading: false,
+      readStage: "ready",
       allocation: allocation("0", "0"),
       movements: read(),
       ...input,
     });
 
   it("waits for the first reads, and fails when one never read", () => {
-    expect(hero({ loading: true, allocation: allocation(undefined, undefined) })).toBe("loading");
-    expect(hero({ failed: true, loading: true, allocation: allocation("10", "5") })).toBe("failed");
+    expect(hero({ readStage: "loading", allocation: allocation(undefined, undefined) })).toBe(
+      "loading"
+    );
+    expect(hero({ readStage: "failed", allocation: allocation("10", "5") })).toBe("failed");
   });
 
   it("is zero only with nothing in strategies and no stablecoin to deposit", () => {
@@ -254,46 +254,11 @@ describe("heldStrategies", () => {
   });
 });
 
-describe("earnedUsdTotal", () => {
-  it("sums what the open positions earned, a loss included", () => {
-    expect(
-      earnedUsdTotal([
-        position({ earned: "19.58" }),
-        position({ id: "loss", providerReference: "vault-loss", earned: "-0.08" }),
-        position({
-          id: "closed",
-          providerReference: "vault-c",
-          closedAt: "2026-11-02T00:00:00Z",
-          earned: "500",
-        }),
-      ])
-    ).toBe("19.5");
-    expect(earnedUsdTotal([position({ earned: "-2.25" })])).toBe("-2.25");
-  });
-
-  it("is zero with nothing open and unknown before the read", () => {
-    expect(earnedUsdTotal([])).toBe("0");
-    expect(earnedUsdTotal(undefined)).toBeUndefined();
-  });
-
-  it.each<[string, EarnCustodyPosition[]]>([
-    ["a figure is null", [position({ earned: null })]],
-    ["a figure is malformed", [position({ earned: "1e3" })]],
-    ["a deposit token is not a USD stablecoin", [position({ tokenMint: UNKNOWN_MINT })]],
-    [
-      "two positions share one wallet's balance in a strategy",
-      [position({ earned: "10" }), position({ id: "twin", earned: "4" })],
-    ],
-  ])("is unknown when %s", (_case, positions) => {
-    expect(earnedUsdTotal(positions)).toBeUndefined();
-  });
-});
-
 describe("recentEarnMovements", () => {
   it("lists the five newest movements, leaving out preparations nobody submitted", () => {
     const operations = [
       testEarnOperation({ id: "prepared", status: "prepared", createdAt: "2026-11-20T00:00:00Z" }),
-      ...["11", "12", "13", "14", "15", "16"].map((day) =>
+      ...["16", "15", "14", "13", "12", "11"].map((day) =>
         testEarnOperation({ id: `op-${day}`, createdAt: `2026-11-${day}T00:00:00Z` })
       ),
     ];

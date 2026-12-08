@@ -1,3 +1,4 @@
+import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
 import {
   decimalScale,
   formatDecimalAmount,
@@ -5,6 +6,7 @@ import {
   parseDecimalAmount,
 } from "@sdp/solana/amount";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
@@ -492,19 +494,40 @@ export function summarizeHoldingsAllocation({
   const deployedValue = certified ? deployedVaultValue(positions) : undefined;
 
   const readFailed = positions === undefined || wallets === undefined || someWalletUnreadable;
-  return {
-    availableCash,
-    deployedValue,
-    deployedAbsence:
-      deployedValue !== undefined
-        ? undefined
-        : // Certified but still absent means the position VALUES are unusable,
-          // which is a failed read however the reads themselves resolved.
-          certified || readFailed
-          ? "unreadable"
-          : "unreconciled",
-    unrecordedShareMints,
-  };
+  let deployedAbsence: DeployedAbsence | undefined;
+  if (deployedValue === undefined) {
+    // A certified total can still be absent when a position value could not be read.
+    deployedAbsence = certified || readFailed ? "unreadable" : "unreconciled";
+  }
+  return { availableCash, deployedValue, deployedAbsence, unrecordedShareMints };
+}
+
+function deployedSummaryHint(absence: DeployedAbsence | undefined) {
+  switch (absence) {
+    case undefined:
+      return undefined;
+    case "unreadable":
+      return "DashboardMarkets.treasury.summaryDeployedUnavailable" as const;
+    case "unreconciled":
+      return "DashboardMarkets.treasury.summaryDeployedUnreconciled" as const;
+    default: {
+      const exhaustive: never = absence;
+      throw new Error(`Unhandled deployed value absence: ${String(exhaustive)}`);
+    }
+  }
+}
+
+/** Combine authoritative per-token earnings only when all tokens are USD stablecoins. */
+export function holdingsEarnedUsd(
+  summary: Pick<EarnCorePositionSummary, "costBasisCoverage" | "totalsByToken"> | undefined
+): string | undefined {
+  if (summary?.costBasisCoverage !== "complete") return undefined;
+  const amounts: string[] = [];
+  for (const { earned, tokenMint } of summary.totalsByToken) {
+    if (earned === null || !isWellKnownUsdStableMint(tokenMint)) return undefined;
+    amounts.push(earned);
+  }
+  return amounts.length === 0 ? "0" : sumSignedDecimalAmounts(amounts);
 }
 
 /**
@@ -516,15 +539,10 @@ export function summarizeHoldingsAllocation({
  * @returns The deployed figure's hint, undefined while it shows, and the cash figure's.
  */
 export function holdingsSummaryHints(
-  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedAbsence" | "deployedValue">
+  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedAbsence">
 ) {
   return {
-    deployed:
-      allocation.deployedValue !== undefined
-        ? undefined
-        : allocation.deployedAbsence === "unreconciled"
-          ? ("DashboardMarkets.treasury.summaryDeployedUnreconciled" as const)
-          : ("DashboardMarkets.treasury.summaryDeployedUnavailable" as const),
+    deployed: deployedSummaryHint(allocation.deployedAbsence),
     cash:
       allocation.availableCash === undefined
         ? ("DashboardMarkets.treasury.summaryCashUnavailable" as const)

@@ -18,13 +18,6 @@ import { MARKETS_HELD_ROW, MARKETS_HELD_ROW_SLOT_IDS } from "./markets-overview-
  * it holds, so loading, ready, zero and failure share one height and nothing under the hero moves
  * when the reads land. The facts line is the exception: figures wider than the column wrap it to
  * a second row, 28px taller, as a six-figure balance does in the 319px column at 1024 wide.
- *
- * @param props - The frame's parts.
- * @param props.label - The label line's content.
- * @param props.figure - The figure.
- * @param props.facts - The facts line's content.
- * @param props.children - The strategy rows, as `li` elements.
- * @returns The hero frame.
  */
 export function MarketsHeroFrame({
   children,
@@ -53,10 +46,6 @@ export function MarketsHeroFrame({
 /**
  * Holds the hero's footprint for a state drawn in its place (zero, failure): the empty frame sits
  * invisibly under the content, so the two take the taller height of the pair.
- *
- * @param props - The hold's props.
- * @param props.children - What the hero shows instead.
- * @returns The content in the hero's footprint.
  */
 export function MarketsHeroHold({ children }: { children: ReactNode }) {
   return (
@@ -79,7 +68,7 @@ export function MarketsHeroSkeleton() {
         label={<SkeletonBlock className="h-3 w-20" />}
       >
         {MARKETS_HELD_ROW_SLOT_IDS.map((id) => (
-          <li className={MARKETS_HELD_ROW} key={id}>
+          <li className={MARKETS_HELD_ROW} data-markets-loading="strategy" key={id}>
             <SkeletonBlock className="size-9 shrink-0 rounded-full" />
             <span className="flex min-w-0 flex-1 flex-col gap-1.5">
               <SkeletonBlock className="h-3.5 w-36 max-w-full" />
@@ -97,10 +86,6 @@ const TILE_SKELETON_IDS = ["one", "two", "three", "four"] as const;
 
 /**
  * A tile placeholder per tile the page will draw, each at the ActionTile's 120px minimum height.
- *
- * @param props - The placeholders' props.
- * @param props.count - How many tiles to hold.
- * @returns The tile grid's placeholders.
  */
 export function MarketsTilesSkeleton({ count }: { count: number }) {
   return (

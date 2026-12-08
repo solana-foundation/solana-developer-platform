@@ -287,6 +287,7 @@ export function useHoldingsBalances(activities: readonly VaultActivity[]) {
     positionsLoading: vaults.isLoading,
     /** When the latest positions read landed, in epoch milliseconds. */
     positionsReadAt: latestRead?.landedAt,
+    positionSummary: latestRead?.summary,
     wallets: funding.wallets,
     walletsError: funding.error || refreshError,
     walletsLoading: funding.isLoading,
@@ -306,5 +307,12 @@ export function useHoldingsBalances(activities: readonly VaultActivity[]) {
     beginSubmission,
     refresh,
     refreshOperation,
+    retryFailedReads: () => {
+      if (refreshError) return refresh();
+      return Promise.allSettled([
+        vaults.error ? vaults.refresh() : undefined,
+        funding.error ? funding.refresh() : undefined,
+      ]);
+    },
   };
 }

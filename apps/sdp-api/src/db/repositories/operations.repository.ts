@@ -3,6 +3,7 @@ import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
   isTerminalOperationStatus,
+  NON_MOVEMENT_OPERATION_STATUSES,
   OPERATION_STATUSES,
   OPERATION_TRANSITIONS,
   type Operation,
@@ -632,7 +633,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       if (input.status === "active") {
         filters.push(`status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`);
       } else if (input.status === "movement") {
-        filters.push("status <> 'prepared'");
+        filters.push(`status NOT IN (${sqlLiteralList(NON_MOVEMENT_OPERATION_STATUSES)})`);
       } else if (input.status !== undefined) {
         filters.push("status = ?");
         values.push(input.status);

@@ -1427,23 +1427,24 @@ describe("durable operations repository", () => {
     ).toBeNull();
   });
 
-  it("paginates old active actions independently of newer terminal and foreign history", async () => {
-    async function seed(
-      requestKey: string,
-      status: OperationStatus,
-      day: number,
-      overrides: Partial<CreateOperationInput> = {}
-    ) {
-      const { record } = await repository().createOrReplay(input({ requestKey, ...overrides }));
-      await getDb(env).execute(
-        "UPDATE operations SET status = ?, next_action = NULL, created_at = ? WHERE id = ?",
-        [status, `2026-11-${String(day).padStart(2, "0")}T12:00:00.000Z`, record.operation.id]
-      );
-      return record.operation.id;
-    }
-    const older = await seed("older-active", "awaiting_signature", 1);
-    const newer = await seed("newer-active", "prepared", 2);
-    const completed = await seed("completed-history", "completed", 3);
+  async function seedHistoryOperation(
+    requestKey: string,
+    status: OperationStatus,
+    day: number,
+    overrides: Partial<CreateOperationInput> = {}
+  ) {
+    const { record } = await repository().createOrReplay(input({ requestKey, ...overrides }));
+    await getDb(env).execute(
+      "UPDATE operations SET status = ?, next_action = NULL, created_at = ? WHERE id = ?",
+      [status, `2026-11-${String(day).padStart(2, "0")}T12:00:00.000Z`, record.operation.id]
+    );
+    return record.operation.id;
+  }
+
+  it("filters preparations before cursor pagination in movement history", async () => {
+    const older = await seedHistoryOperation("older-movement", "awaiting_signature", 1);
+    await seedHistoryOperation("preparation", "prepared", 2);
+    const completed = await seedHistoryOperation("newer-movement", "completed", 3);
     const service = new OperationsService(repository());
     const movementFilters = { ownerAddress: "owner", status: "movement", limit: 1 } as const;
     const firstMovement = await service.list(scope, movementFilters);
@@ -1455,7 +1456,13 @@ describe("durable operations repository", () => {
     });
     expect(secondMovement.operations.map(({ id }) => id)).toEqual([older]);
     expect(secondMovement.nextCursor).toBeNull();
+  });
 
+  it("paginates old active actions independently of newer terminal and foreign history", async () => {
+    const older = await seedHistoryOperation("older-active", "awaiting_signature", 1);
+    const newer = await seedHistoryOperation("newer-active", "prepared", 2);
+    const completed = await seedHistoryOperation("completed-history", "completed", 3);
+    const service = new OperationsService(repository());
     await getDb(env).execute(
       `INSERT INTO operations
          (id, organization_id, project_id, environment, kind, status, intent, source,
@@ -1470,9 +1477,9 @@ describe("durable operations repository", () => {
         WHERE operation.id = ?`,
       [completed]
     );
-    await seed("failed-history", "failed", 4);
-    await seed("cancelled-history", "cancelled", 5);
-    await seed("other-owner", "settling", 6, {
+    await seedHistoryOperation("failed-history", "failed", 4);
+    await seedHistoryOperation("cancelled-history", "cancelled", 5);
+    await seedHistoryOperation("other-owner", "settling", 6, {
       source: { ownerAddress: "other-owner" },
       intent: {
         kind: "earn.deposit",
@@ -1481,7 +1488,7 @@ describe("durable operations repository", () => {
         amount: { mint: "mint", value: "1" },
       },
     });
-    await seed("other-project", "queued", 7, { projectId: "sibling-project" });
+    await seedHistoryOperation("other-project", "queued", 7, { projectId: "sibling-project" });
     const first = await service.list(scope, { ownerAddress: "owner", status: "active", limit: 1 });
     expect(first.operations.map((operation) => operation.id)).toEqual([newer]);
     expect(first.nextCursor).not.toBeNull();

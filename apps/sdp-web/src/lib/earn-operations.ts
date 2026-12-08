@@ -76,10 +76,6 @@ function currentObservation(
 
 /**
  * The feed's order: newest first, then by id, so two made in the same millisecond keep one order.
- *
- * @param left - One operation.
- * @param right - The other.
- * @returns Negative when `left` lists first.
  */
 export function compareOperationsNewestFirst(
   left: Pick<Operation, "createdAt" | "id">,
@@ -93,9 +89,6 @@ export function compareOperationsNewestFirst(
 /**
  * Operations from several reads as the feed lists them: one row per id, the strongest
  * observation of each, newest first.
- *
- * @param groups - The reads' operations.
- * @returns The merged rows.
  */
 export function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
   const byId = new Map<string, Operation>();
@@ -302,6 +295,7 @@ export function useEarnOperations() {
     /** A refresh is reading the newest page, so Load more waits for it. */
     isRefreshingHistory: paging?.stage.kind === "refreshing",
     loadMore,
+    retry: () => mutate(),
     refresh: async () => {
       // Every reader goes back to the newest page: a page still loading is dropped when it
       // lands, and Load more waits until the newest page is read.

@@ -106,7 +106,7 @@ it("draws a finished row without the review it no longer needs", () => {
   feed.operations = [operation("current", "completed")];
   render(<EarnMovements onUpdated={vi.fn()} />);
   expect(screen.queryByText("Waiting for settlement")).toBeNull();
-  expect(screen.getByText("completed")).toBeDefined();
+  expect(screen.getByText("withdrawn")).toBeDefined();
 });
 
 it("says there are no movements yet, and loads in rows until the first read", () => {
@@ -207,8 +207,8 @@ it("says why a finished operation failed, and nothing for one that completed", (
   ];
   render(<EarnMovements onUpdated={vi.fn()} />);
   expect(screen.getByText("The transaction expired before signing")).toBeDefined();
-  expect(screen.getByText("failed")).toBeDefined();
-  expect(screen.getByText("completed")).toBeDefined();
+  expect(screen.getByText("withdrawalFailed")).toBeDefined();
+  expect(screen.getByText("withdrawn")).toBeDefined();
 });
 
 it("explains a sponsor refusal without offering recovery for the refused transaction", () => {

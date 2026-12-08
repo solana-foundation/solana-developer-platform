@@ -1,5 +1,7 @@
 import "server-only";
 
+import { z } from "zod";
+
 import {
   coreOperationSchema,
   type EarnOperation,
@@ -18,6 +20,24 @@ interface Page {
   hasMore: boolean;
   nextCursor: string | null;
 }
+
+const strategyNetReturnSchema = z.object({
+  totalsByStrategy: z.array(
+    z.object({
+      provider: z.string(),
+      providerReference: z.string(),
+      totalsByToken: z.array(
+        z.object({
+          tokenMint: z.string(),
+          earned: z
+            .string()
+            .regex(/^-?\d+(?:\.\d+)?$/)
+            .nullable(),
+        })
+      ),
+    })
+  ),
+});
 
 export class SdpApiError extends Error {
   readonly status: number;
@@ -91,7 +111,17 @@ export class EmbeddedYieldClient {
 
   /** Read positions belonging to the configured owner address. */
   async listPositions(ownerAddress: string): Promise<YieldPosition[]> {
+    return (await this.readPositions(ownerAddress, false)).positions;
+  }
+
+  /** Read the portfolio summary on the first page of the dashboard's position read. */
+  listPositionsWithSummary(ownerAddress: string) {
+    return this.readPositions(ownerAddress, true);
+  }
+
+  private async readPositions(ownerAddress: string, includeSummary: boolean) {
     const positions: YieldPosition[] = [];
+    let summary: z.infer<typeof strategyNetReturnSchema> | undefined;
     const seen = new Set<string>();
     let before: string | undefined;
     for (let page = 0; page < 100; page += 1) {
@@ -102,8 +132,10 @@ export class EmbeddedYieldClient {
         limit: "100",
       });
       if (before) query.set("before", before);
+      if (includeSummary && page === 0) query.set("includeSummary", "true");
       const data = await this.request<
         Page & {
+          summary?: unknown;
           positions: Array<
             Omit<YieldPosition, "ownerAddress"> & {
               source: { ownerAddress?: string };
@@ -116,7 +148,11 @@ export class EmbeddedYieldClient {
           throw new Error("Invalid position owner");
         positions.push({ ...position, ownerAddress });
       }
-      if (!data.hasMore) return positions;
+      if (includeSummary && page === 0) {
+        const parsed = strategyNetReturnSchema.safeParse(data.summary);
+        if (parsed.success) summary = parsed.data;
+      }
+      if (!data.hasMore) return { positions, summary };
       if (!data.nextCursor || seen.has(data.nextCursor))
         throw new Error("SDP position cursor did not advance");
       seen.add(data.nextCursor);

@@ -34,7 +34,7 @@ import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { TabRowReadStamp } from "@/components/read-stamp";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
-import { type EarnOperationsFeed, useEarnOperations } from "@/lib/earn-operations";
+import { type EarnOperationsFeed, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import { isOpenVaultPosition } from "./holdings-allocation";
 import type { VaultMovementBalanceState } from "./holdings-vault-balance";
@@ -208,7 +208,7 @@ export function EarnHoldingsWorkspace({
 }) {
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
-  const { allocation, balances, portfolioApy, refreshSettledHoldings, shelf, summaryLoading } =
+  const { allocation, balances, portfolioApy, readStage, refreshSettledHoldings, shelf } =
     useHoldingsSummary();
   const {
     catalogueCluster,
@@ -263,11 +263,7 @@ export function EarnHoldingsWorkspace({
           activeIds: current?.activeIds ?? [],
           nextCursor: current?.nextCursor ?? null,
           expanded: current?.expanded ?? false,
-          operations: current?.operations.some((candidate) => candidate.id === operation.id)
-            ? current.operations.map((candidate) =>
-                candidate.id === operation.id ? operation : candidate
-              )
-            : [operation, ...(current?.operations ?? [])],
+          operations: mergeOperations(current?.operations ?? [], [operation]),
         }),
         { revalidate: false }
       );
@@ -363,7 +359,7 @@ export function EarnHoldingsWorkspace({
           balanceOf={balanceOf}
           providerAccess={providerAccess}
           recoverableWithdrawalId={recoveryLinkId}
-          summaryLoading={summaryLoading}
+          summaryLoading={readStage === "loading"}
           balancesRefreshing={balancesRefreshing}
           vaultDeposits={[]}
           vaultWithdrawals={[]}

@@ -4,9 +4,8 @@ import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
-/** Lifecycle of one economic intent, independent of its transaction attempts. */
-export const OPERATION_STATUSES = [
-  "prepared",
+/** Lifecycle states included in movement history. */
+export const MOVEMENT_OPERATION_STATUSES = [
   "queued",
   "awaiting_signature",
   "submitted",
@@ -15,6 +14,26 @@ export const OPERATION_STATUSES = [
   "failed",
   "cancelled",
 ] as const;
+
+/** Lifecycle of one economic intent, independent of its transaction attempts. */
+export const OPERATION_STATUSES = ["prepared", ...MOVEMENT_OPERATION_STATUSES] as const;
+
+/** A lifecycle state included in movement history. */
+export type MovementOperationStatus = (typeof MOVEMENT_OPERATION_STATUSES)[number];
+
+const MOVEMENT_STATUS_SET = new Set<OperationStatus>(MOVEMENT_OPERATION_STATUSES);
+
+/** Whether an operation belongs in movement history. */
+export function isMovementOperationStatus(
+  status: OperationStatus
+): status is MovementOperationStatus {
+  return MOVEMENT_STATUS_SET.has(status);
+}
+
+/** The complement keeps the SQL query compatible with the partial movement-history index. */
+export const NON_MOVEMENT_OPERATION_STATUSES = OPERATION_STATUSES.filter(
+  (status) => !isMovementOperationStatus(status)
+);
 
 /** Terminal observations never regress to an executable state. */
 export const TERMINAL_OPERATION_STATUSES = ["completed", "failed", "cancelled"] as const;

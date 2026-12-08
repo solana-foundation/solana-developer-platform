@@ -32,15 +32,7 @@ export function isPositiveDecimal(value: string): boolean {
 
 /** Add provider decimal strings without routing money through a JavaScript float. */
 export function sumDecimalStrings(values: readonly string[]): string | undefined {
-  return values.every(isDecimalString) ? sumSignedDecimalStrings(values) : undefined;
-}
-
-/**
- * `sumDecimalStrings` over figures that may be negative ("-1.5"), as earnings beside a loss
- * are. The total keeps its sign; a malformed figure or an empty list answers undefined.
- */
-export function sumSignedDecimalStrings(values: readonly string[]): string | undefined {
-  return sumSignedDecimalAmounts(values);
+  return values.every(isDecimalString) ? sumSignedDecimalAmounts(values) : undefined;
 }
 
 /**

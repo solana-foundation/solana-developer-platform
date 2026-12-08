@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  compareUnsignedDecimals,
-  sumDecimalStrings,
-  sumSignedDecimalStrings,
-} from "./earn-decimal";
+import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
 
 describe("Earn unsigned decimal utilities", () => {
   it("compares equivalent and arbitrary-magnitude decimals exactly", () => {
@@ -27,12 +23,5 @@ describe("Earn unsigned decimal utilities", () => {
     expect(sumDecimalStrings(["1", "1,5"])).toBeUndefined();
     expect(sumDecimalStrings([])).toBeUndefined();
     expect(sumDecimalStrings(["1", "-0.5"])).toBeUndefined();
-  });
-
-  it("sums signed figures exactly, keeping the total's sign", () => {
-    expect(sumSignedDecimalStrings(["10", "-2.345", "0.005"])).toBe("7.66");
-    expect(sumSignedDecimalStrings(["1.5", "-4"])).toBe("-2.5");
-    expect(sumSignedDecimalStrings(["-", "1"])).toBeUndefined();
-    expect(sumSignedDecimalStrings([])).toBeUndefined();
   });
 });

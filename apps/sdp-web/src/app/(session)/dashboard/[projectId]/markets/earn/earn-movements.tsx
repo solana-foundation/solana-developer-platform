@@ -18,8 +18,13 @@ import {
   useEarnOperations,
 } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
-import { EARN_OPERATION_STATUS_TONE, formatIntentAmount, formatTokenValue } from "./earn-format";
-import { earnMovementHolding, earnMovementKindKey } from "./earn-movement-status";
+import { formatIntentAmount, formatTokenValue } from "./earn-format";
+import {
+  earnMovementHolding,
+  earnMovementKindKey,
+  earnMovementStatus,
+  isEarnMovement,
+} from "./earn-movement-status";
 import { EarnOperationReview } from "./earn-transaction-modal";
 import {
   awaitsProviderRequest,
@@ -168,6 +173,7 @@ function EarnMovementRow({
   const settled = operation.result?.settledAmount;
   const requested = formatIntentAmount(operation.intent, locale, t);
   const title = t(earnMovementKindKey(operation));
+  const status = isEarnMovement(operation) ? earnMovementStatus(operation) : undefined;
   return (
     <article
       ref={rowRef}
@@ -188,12 +194,9 @@ function EarnMovementRow({
           {title}
           {`: ${requested}`}
         </h3>
-        {terminal ? (
-          <StatusText
-            tone={EARN_OPERATION_STATUS_TONE[operation.status] ?? "neutral"}
-            className="text-body"
-          >
-            {t(`DashboardEarn.core.status.${operation.status}` as const)}
+        {status ? (
+          <StatusText tone={status.tone} className="text-body">
+            {t(`DashboardEarn.movementStatus.${status.word}` as const)}
           </StatusText>
         ) : null}
         {!terminal && onRecover ? (

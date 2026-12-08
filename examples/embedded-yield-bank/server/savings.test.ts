@@ -94,7 +94,7 @@ describe("savings summary", () => {
     });
   });
 
-  it("adds the live position value to checking and earns from the ledger", () => {
+  it("uses the API net figure instead of deriving it from the demo ledger", () => {
     expect(
       summarizeSavings(
         { amount: "19.35" },
@@ -102,11 +102,13 @@ describe("savings summary", () => {
           shares: "0.65",
           tokenValue: "0.66",
         }),
-        [entry("deposit", "completed", "0.65")]
+        [entry("deposit", "completed", "0.65")],
+        false,
+        "-0.000001"
       )
     ).toEqual({
       balance: "0.66",
-      earned: "0.01",
+      earned: "-0.000001",
       total: "20.01",
     });
   });
@@ -130,6 +132,18 @@ describe("savings summary", () => {
       expect(summary.earned).toBeUndefined();
     }
   );
+
+  it("keeps explicitly unknown API earnings unavailable despite completed movements", () => {
+    expect(
+      summarizeSavings(
+        { amount: "19" },
+        position({ tokenValue: "1.1" }),
+        [entry("deposit", "completed", "1")],
+        false,
+        null
+      ).earned
+    ).toBeUndefined();
+  });
 
   it("leaves totals undefined while the valuation is unavailable", () => {
     expect(summarizeSavings({ amount: "19.35" }, position({}), [])).toEqual({

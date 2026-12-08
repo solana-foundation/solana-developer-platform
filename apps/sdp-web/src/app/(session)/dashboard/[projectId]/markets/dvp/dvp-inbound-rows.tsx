@@ -18,7 +18,7 @@ import { TableCell } from "@sdp/ui/table";
 import { TableRow } from "@solana/design-system/table";
 import Link from "next/link";
 import { formatTimestamp } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { PAYMENTS_TABLE_ROW_LINK } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -133,10 +133,10 @@ export function InboundRows({ trades }: { trades: DvpInboundTrade[] }) {
       yours.observedAmount !== null && BigInt(yours.observedAmount) >= BigInt(yours.amount);
 
     return (
-      <TableRow className={PAYMENTS_TABLE_ROW_LINK.row} key={trade.id}>
+      <TableRow className={DASHBOARD_TABLE_ROW_LINK.row} key={trade.id}>
         <TableCell>
           <Link
-            className={PAYMENTS_TABLE_ROW_LINK.link}
+            className={DASHBOARD_TABLE_ROW_LINK.link}
             href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${trade.id}`)}
           >
             <Badge variant={funded ? "success" : "warning"}>

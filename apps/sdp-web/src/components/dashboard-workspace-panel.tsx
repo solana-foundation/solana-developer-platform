@@ -34,10 +34,7 @@ export function DashboardWorkspaceOverviewPanel({ className, ...props }: Compone
   return <div className={cn(dashboardWorkspaceOverviewPanelClassName, className)} {...props} />;
 }
 
-/**
- * An overview's top band, shared by Home, Payments and Markets and their skeletons: the hero
- * beside the action tiles from a laptop up, stacked on a phone.
- */
+/** Overview hero and actions stack on mobile and sit side by side on larger screens. */
 export const dashboardOverviewColumnsClassName = "grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12";
 
 /** An overview's action tiles, two to a row from the top of their column: 2x2 on a phone. */

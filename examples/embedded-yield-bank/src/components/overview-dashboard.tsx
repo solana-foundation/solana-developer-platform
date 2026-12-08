@@ -30,9 +30,9 @@ import {
   formatAmount,
   formatApy,
   formatDate,
+  formatSavingsReturn,
   formatTime,
   formatTokenAmount,
-  roundsToZero,
   shortAddress,
 } from "@/lib/format";
 import { canDeposit, strategyApy } from "@/lib/strategy";
@@ -403,11 +403,7 @@ function savingsDetail(
         : "Earnings unavailable",
     };
   }
-  if (roundsToZero(savings.earned)) return { detail: "Nothing earned yet" };
-  return {
-    detail: `${formatAmount(savings.earned, symbol, { signed: true })} earned`,
-    positive: !savings.earned.startsWith("-"),
-  };
+  return formatSavingsReturn(savings.earned, symbol);
 }
 
 function AccountCard({

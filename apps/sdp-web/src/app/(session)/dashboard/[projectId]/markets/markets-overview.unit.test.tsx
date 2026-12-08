@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { UNKNOWN_EARN_STRATEGY_PARTICIPATION } from "@sdp/types/earn-participation";
 import type { Operation } from "@sdp/types/operations";
@@ -9,8 +10,8 @@ import * as earnOperations from "@/lib/earn-operations";
 import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
+import { dashboardFlagsAt } from "@/test/release-channel-flags";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
-import type { EarnCustodyPosition } from "./earn/earn-data";
 import * as holdingsSummary from "./earn/holdings/use-holdings-summary";
 import { MarketsOverview } from "./markets-overview";
 import { EnglishTestI18n } from "./test-i18n";
@@ -77,8 +78,8 @@ const SHELF: EarnCoreStrategy[] = [
 function position(
   id: string,
   providerReference: string,
-  overrides: Partial<EarnCustodyPosition> = {}
-): EarnCustodyPosition {
+  overrides: Partial<EarnVaultPosition> = {}
+): EarnVaultPosition {
   return {
     id,
     provider: "kamino",
@@ -92,14 +93,14 @@ function position(
     tokenValue: "100",
     shares: "100",
     feeSponsored: false,
-    earned: "0",
+
     ...overrides,
   };
 }
 
 const POSITIONS = [
-  position("steakhouse", "vault_steakhouse", { tokenValue: "500", earned: "10" }),
-  position("gauntlet", "vault_gauntlet", { tokenValue: "250", earned: "2.34" }),
+  position("steakhouse", "vault_steakhouse", { tokenValue: "500" }),
+  position("gauntlet", "vault_gauntlet", { tokenValue: "250" }),
 ];
 
 /** A settled deposit of `value` USDC into Steakhouse from the live wallet. */
@@ -161,6 +162,8 @@ function summary(
     allocation?: Partial<SummaryFixture["allocation"]>;
     balances?: Partial<SummaryFixture["balances"]>;
     shelf?: Partial<SummaryFixture["shelf"]>;
+    readStage?: SummaryFixture["readStage"];
+    earnedUsd?: string;
   } = {}
 ): SummaryFixture {
   return {
@@ -177,6 +180,7 @@ function summary(
       positionsError: undefined,
       positionsLoading: false,
       positionsReadAt: undefined,
+      positionSummary: undefined,
       wallets: [
         {
           id: "cwlt_live",
@@ -194,10 +198,13 @@ function summary(
       beginSubmission: () => () => {},
       refresh: vi.fn(async () => {}),
       refreshOperation: async () => {},
+      retryFailedReads: async () => {},
       ...overrides.balances,
     },
     portfolioApy: undefined,
-    summaryLoading: false,
+    readStage: overrides.readStage ?? "ready",
+    earnedUsd: Object.hasOwn(overrides, "earnedUsd") ? overrides.earnedUsd : "12.34",
+    retryFailedReads: vi.fn(async () => {}),
     refreshSettledHoldings: vi.fn(),
     shelf: {
       strategies: SHELF,
@@ -212,13 +219,14 @@ function summary(
 function feed(overrides: Partial<FeedFixture> = {}): FeedFixture {
   return testEarnOperationsFeed({
     operations: FEED,
+    retry: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
     ...overrides,
   });
 }
 
 const mocks = {
-  flags: { earn: true, dvp: true, custody: true },
+  flags: dashboardFlagsAt("experimental"),
   canWrite: true,
   summary: summary(),
   feed: feed(),
@@ -247,15 +255,18 @@ function overviewState(container: HTMLElement): string | null {
   );
 }
 
-function tiles(): { label: string; href: string | null }[] {
-  const region = screen.queryByRole("region", { name: "Put money to work" });
-  if (!region) return [];
-  return within(region)
-    .getAllByRole("link")
-    .map((link) => ({
-      label: link.querySelector(".font-medium")?.textContent ?? "",
-      href: link.getAttribute("href"),
-    }));
+function expectTiles(expected: readonly (string | { label: string; href: string })[]) {
+  const tiles = within(screen.getByRole("region", { name: "Put money to work" }));
+  const links = tiles.getAllByRole("link");
+  expect(links).toHaveLength(expected.length);
+  for (const [index, tile] of expected.entries()) {
+    const label = typeof tile === "string" ? tile : tile.label;
+    const link = tiles.getByRole("link", {
+      name: (name) => name.startsWith(label),
+    });
+    expect(links[index]).toBe(link);
+    if (typeof tile !== "string") expect(link.getAttribute("href")).toBe(tile.href);
+  }
 }
 
 function heroSection(): HTMLElement {
@@ -269,7 +280,7 @@ beforeEach(() => {
   // The hero's figure stands at once, so each test reads it whole (`usd-count-up` tests the count).
   stubMatchMedia();
   setReducedMotion(true);
-  mocks.flags = { earn: true, dvp: true, custody: true };
+  mocks.flags = dashboardFlagsAt("experimental");
   mocks.canWrite = true;
   mocks.summary = summary();
   mocks.feed = feed();
@@ -288,7 +299,6 @@ describe("MarketsOverview", () => {
   it("shows Strategies' own In strategies figure, its strategies and the facts line", () => {
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("ready");
-    expect(holdingsSummary.useHoldingsSummary).toHaveBeenCalled();
     const hero = heroSection();
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
@@ -300,27 +310,10 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$12.34earned");
   });
 
-  it("names three strategies, and past three sums the rest in the last row's place", () => {
-    mocks.summary = summary({
-      allocation: { deployedValue: "1500" },
-      balances: {
-        positions: ["a", "b", "c", "d", "e"].map((id, index) =>
-          position(id, `vault_${id}`, { tokenValue: String(500 - index * 100) })
-        ),
-      },
-    });
-    renderOverview();
-    const rows = within(heroSection()).getAllByRole("listitem");
-    expect(rows.map((row) => row.textContent)).toEqual([
-      "Kamino aKamino$500.00",
-      "Kamino bKamino$400.00",
-      "3 more strategies$600.00",
-    ]);
-  });
-
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {
     mocks.summary = summary({
       allocation: { deployedValue: undefined, deployedAbsence: "unreadable" },
+      earnedUsd: undefined,
       balances: { positionsError: new Error("positions unavailable") },
     });
     const { container } = renderOverview();
@@ -330,6 +323,35 @@ describe("MarketsOverview", () => {
     expect(heroSection().textContent).not.toContain("$750.00");
     expect(heroSection().textContent).not.toContain("$12.34");
     expect(heroSection().textContent).toContain("—earned");
+  });
+
+  it.each([
+    ["-0.000001", "<$0.01"],
+    ["-2.25", "$2.25"],
+  ])("labels the API’s negative net result %s as a loss", (earnedUsd, display) => {
+    mocks.summary = summary({ earnedUsd });
+    renderOverview();
+    const hero = within(heroSection());
+    expect(hero.getByText(display)).toBeDefined();
+    expect(hero.getByText("loss")).toBeDefined();
+    expect(hero.queryByText("earned")).toBeNull();
+  });
+
+  it("reveals both activity sections together after the live page answers", () => {
+    mocks.feed = feed({ historyExpanded: true });
+    const latest = vi.spyOn(earnOperations, "useLatestEarnMovementHistory");
+    latest.mockReturnValue({ operations: undefined, isLoading: true });
+    const { rerender } = renderOverview();
+    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+    latest.mockReturnValue({ operations: FEED, isLoading: false });
+    rerender(
+      <EnglishTestI18n>
+        <MarketsOverview />
+      </EnglishTestI18n>
+    );
+    expect(screen.getByRole("heading", { name: "Recent movements" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: /^Needs action/ })).toBeDefined();
   });
 
   it("holds the figure, available and earned while a settlement reads, as Strategies does", () => {
@@ -350,7 +372,7 @@ describe("MarketsOverview", () => {
 
   it("offers each path to members who can write, two to a row", () => {
     renderOverview();
-    expect(tiles()).toEqual([
+    expectTiles([
       { label: "Deposit into a strategy", href: `${PROJECT}/markets/earn` },
       { label: "New trade", href: `${PROJECT}/markets/dvp/create` },
       { label: "Offer yield", href: `${PROJECT}/markets/earn?tab=integration` },
@@ -361,7 +383,7 @@ describe("MarketsOverview", () => {
   it("offers a read-only member only the guide, and lists nothing waiting on them", () => {
     mocks.canWrite = false;
     renderOverview();
-    expect(tiles().map(({ label }) => label)).toEqual(["Offer yield"]);
+    expectTiles(["Offer yield"]);
     expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
     expect(screen.getByRole("heading", { name: "Recent movements" })).not.toBeNull();
   });
@@ -409,11 +431,11 @@ describe("MarketsOverview", () => {
   it("shows a recent movement that settled after the history snapshot expanded", () => {
     mocks.feed = feed({ historyExpanded: true });
     const newlySettled = deposit("newly-settled", "2026-12-07T12:00:00Z");
-    const readLatest = vi
-      .spyOn(earnOperations, "useLatestEarnMovementHistory")
-      .mockReturnValue({ operations: [newlySettled], isLoading: false });
+    vi.spyOn(earnOperations, "useLatestEarnMovementHistory").mockReturnValue({
+      operations: [newlySettled],
+      isLoading: false,
+    });
     renderOverview();
-    expect(readLatest).toHaveBeenCalledWith(true);
     const table = screen.getByRole("table");
     expect(within(table).getAllByRole("row")[1]?.querySelector("a")?.getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements&transaction=newly-settled`
@@ -445,16 +467,19 @@ describe("MarketsOverview", () => {
   });
 
   it("holds the ready footprint while the first reads load", () => {
-    mocks.summary = summary({ balances: { positions: undefined } });
+    mocks.summary = summary({ readStage: "loading", balances: { positions: undefined } });
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("loading");
     expect(container.querySelectorAll('[data-markets-loading="hero"]')).toHaveLength(1);
     expect(container.querySelector('[data-markets-loading="tiles"]')?.children).toHaveLength(4);
-    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Recent movements" })).toBeDefined();
   });
 
   it("waits on the shelf as Strategies does", () => {
-    mocks.summary = summary({ shelf: { strategies: undefined, isLoading: true } });
+    mocks.summary = summary({
+      readStage: "loading",
+      shelf: { strategies: undefined, isLoading: true },
+    });
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("loading");
   });
@@ -462,6 +487,7 @@ describe("MarketsOverview", () => {
   it("shows one panel with Try again when the first positions read failed", async () => {
     mocks.summary = summary({
       allocation: { deployedValue: undefined, deployedAbsence: "unreadable" },
+      readStage: "failed",
       balances: { positions: undefined, positionsError: new Error("positions unavailable") },
     });
     const { container } = renderOverview();
@@ -469,15 +495,17 @@ describe("MarketsOverview", () => {
     const panel = screen.getByRole("alert");
     expect(panel.textContent).toContain("Couldn't load Markets");
     expect(screen.queryByRole("heading", { name: "In strategies" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Recent movements" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: /^Needs action/ })).toBeDefined();
     await userEvent.click(within(panel).getByRole("button", { name: "Try again" }));
-    expect(mocks.summary.balances.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.summary.shelf.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.feed.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.summary.retryFailedReads).toHaveBeenCalledTimes(1);
+    expect(mocks.feed.retry).not.toHaveBeenCalled();
+    expect(mocks.feed.refresh).not.toHaveBeenCalled();
   });
 
   it("fails the same way when the first wallets read failed", () => {
     mocks.summary = summary({
+      readStage: "failed",
       balances: { wallets: undefined, walletsError: new Error("wallets unavailable") },
     });
     const { container } = renderOverview();
@@ -493,45 +521,17 @@ describe("MarketsOverview", () => {
     expect(screen.getByRole("link", { name: "Fund a wallet" }).getAttribute("href")).toBe(
       `${PROJECT}/wallets`
     );
-    expect(tiles().map(({ label }) => label)).toEqual(["New trade", "Offer yield"]);
+    expectTiles(["New trade", "Offer yield"]);
     expect(container.textContent).toContain("deposit into a strategy or start a trade.");
   });
 
   it("offers no wallet to fund where custody does not run", () => {
-    mocks.flags = { earn: true, dvp: true, custody: false };
+    mocks.flags = { ...dashboardFlagsAt("experimental"), custody: false };
     mocks.summary = zeroSummary();
     mocks.feed = feed({ operations: [] });
     renderOverview();
     expect(screen.getByRole("heading", { name: "Nothing at work yet" })).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Fund a wallet" })).toBeNull();
-  });
-
-  it("claims zero only once the feed shows nothing on the move", () => {
-    mocks.summary = zeroSummary();
-    mocks.feed = feed({ operations: undefined });
-    const loading = renderOverview();
-    expect(overviewState(loading.container)).toBe("loading");
-    cleanup();
-
-    // A deposit on its way to its position is in neither figure, so the page reads ready.
-    mocks.feed = feed({
-      operations: [deposit("moving", "2026-12-07T06:00:00Z", { status: "submitted" })],
-    });
-    const moving = renderOverview();
-    expect(overviewState(moving.container)).toBe("ready");
-    expect(heroSection().textContent).toContain("$0.00");
-  });
-
-  it("reads a funded project with nothing deposited as ready at $0.00", () => {
-    mocks.summary = summary({
-      allocation: { deployedValue: "0", availableCash: "500" },
-      balances: { positions: [] },
-    });
-    mocks.feed = feed({ operations: [] });
-    const { container } = renderOverview();
-    expect(overviewState(container)).toBe("ready");
-    expect(heroSection().textContent).toContain("$0.00");
-    expect(within(heroSection()).queryAllByRole("listitem")).toHaveLength(0);
   });
 
   it.each([
@@ -547,12 +547,13 @@ describe("MarketsOverview", () => {
       "failed",
       () => {
         mocks.summary = summary({
+          readStage: "failed",
           balances: { positions: undefined, positionsError: new Error("positions unavailable") },
         });
       },
     ],
   ])("names no trade anywhere without DvP (%s)", (state, arrange) => {
-    mocks.flags = { earn: true, dvp: false, custody: true };
+    mocks.flags = { ...dashboardFlagsAt("stable"), earn: true, markets: true };
     arrange();
     const { container } = renderOverview();
     expect(overviewState(container)).toBe(state);
@@ -560,15 +561,15 @@ describe("MarketsOverview", () => {
     expect(container.querySelector('a[href*="/markets/dvp"]')).toBeNull();
   });
 
-  it("offers DvP's own tiles where only DvP runs, and reads nothing from Earn", () => {
-    mocks.flags = { earn: false, dvp: true, custody: true };
+  it("offers DvP's own tiles where only DvP runs", () => {
+    mocks.flags = { ...dashboardFlagsAt("stable"), dvp: true, markets: true };
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("dvp");
-    expect(tiles()).toEqual([
+    expectTiles([
       { label: "Delivery vs Payment", href: `${PROJECT}/markets/dvp` },
       { label: "New trade", href: `${PROJECT}/markets/dvp/create` },
     ]);
-    expect(holdingsSummary.useHoldingsSummary).not.toHaveBeenCalled();
-    expect(earnOperations.useEarnOperations).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "In strategies" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
   });
 });

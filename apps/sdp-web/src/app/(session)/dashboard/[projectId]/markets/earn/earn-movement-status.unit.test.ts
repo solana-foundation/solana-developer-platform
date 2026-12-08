@@ -2,7 +2,6 @@ import { OPERATION_STATUSES, type Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import {
   type EarnMovement,
-  type EarnMovementStatusText,
   earnMovementHolding,
   earnMovementStatus,
   isEarnMovement,
@@ -34,7 +33,7 @@ function movement(
 }
 
 describe("earnMovementStatus", () => {
-  it.each<[Operation["kind"], MovementStatus, Outcome, EarnMovementStatusText]>([
+  it.each<[Operation["kind"], MovementStatus, Outcome, ReturnType<typeof earnMovementStatus>]>([
     ["earn.deposit", "queued", null, { word: "depositing", tone: "progress" }],
     ["earn.deposit", "awaiting_signature", null, { word: "depositing", tone: "progress" }],
     ["earn.deposit", "submitted", null, { word: "depositing", tone: "progress" }],
@@ -114,8 +113,15 @@ describe("earnMovementHolding", () => {
 
 describe("isEarnMovement", () => {
   it("leaves out a preparation nobody submitted and keeps everything after it", () => {
-    for (const status of OPERATION_STATUSES) {
-      expect(isEarnMovement({ status })).toBe(status !== "prepared");
-    }
+    expect(OPERATION_STATUSES.filter((status) => isEarnMovement({ status }))).toEqual([
+      "queued",
+      "awaiting_signature",
+      "submitted",
+      "settling",
+      "completed",
+      "failed",
+      "cancelled",
+    ]);
+    expect(isEarnMovement({ status: "prepared" })).toBe(false);
   });
 });

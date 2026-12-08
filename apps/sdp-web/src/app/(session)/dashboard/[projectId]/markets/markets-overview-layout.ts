@@ -2,7 +2,7 @@ import { EARN_WIDE_ONLY_COLUMN } from "./earn/earn-table-layout";
 
 /**
  * The Markets overview's layout rules, shared by the page and its route skeleton so the two draw
- * the same footprint by construction: which tiles a project gets and how many rows the hero holds.
+ * the same layout rules. The finished tile count depends on access and holdings.
  * `markets-overview-frame.tsx` draws them. No "use client" directive and no data imports: the
  * shell's loading boundary renders these, so whatever this module imports ships on every
  * dashboard page.
@@ -16,9 +16,6 @@ export type MarketsTile = "deposit" | "newTrade" | "offerYield" | "withdraw" | "
  * Offer yield beside Withdraw). Writes are offered only to members who can write, and a trade only
  * where DvP runs. With nothing in Earn there is nothing to deposit from or withdraw, so those two
  * go. A project without Earn gets DvP's own tiles: its trades, and a new one.
- *
- * @param input - Which modules run, whether the member can write, and whether Earn holds nothing.
- * @returns The tiles to draw.
  */
 export function marketsOverviewTiles(input: {
   earn: boolean;

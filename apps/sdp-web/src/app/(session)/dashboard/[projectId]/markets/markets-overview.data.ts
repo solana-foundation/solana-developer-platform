@@ -5,14 +5,7 @@ import {
   isUnsuccessfulOperationStatus,
   type Operation,
 } from "@sdp/types/operations";
-import { compareOperationsNewestFirst } from "@/lib/earn-operations";
-import type { EarnCustodyPosition } from "./earn/earn-data";
-import {
-  isPositiveDecimal,
-  sortByOptionalDecimal,
-  sumDecimalStrings,
-  sumSignedDecimalStrings,
-} from "./earn/earn-decimal";
+import { isPositiveDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn/earn-decimal";
 import { positionDisplayName } from "./earn/earn-format";
 import { type EarnMovement, isEarnMovement } from "./earn/earn-movement-status";
 import { earnStrategyRateValue, earnStrategyReferenceKey } from "./earn/earn-strategy";
@@ -22,6 +15,7 @@ import {
   isWellKnownUsdStableMint,
   strategyPositionValue,
 } from "./earn/holdings/holdings-allocation";
+import type { HoldingsReadStage } from "./earn/holdings/use-holdings-summary";
 import { MARKETS_HELD_STRATEGY_LIMIT } from "./markets-overview-layout";
 
 /** The movements Recent movements lists. */
@@ -44,19 +38,23 @@ function isMovementInFlight(operation: Operation): boolean {
 
 /**
  * The hero's state, from the same summary Strategies reads and the shared movements feed.
- *
- * @param input - The summary's first-read flags, its allocation, and the feed's operations
- *   (undefined until its first read) with whether that read failed.
- * @returns Which hero the overview draws.
  */
 export function resolveMarketsHeroState(input: {
-  failed: boolean;
-  loading: boolean;
+  readStage: HoldingsReadStage;
   allocation: Pick<HoldingsAllocation, "availableCash" | "deployedValue">;
   movements: { operations: readonly Operation[] | undefined; failed: boolean };
 }): MarketsHeroState {
-  if (input.failed) return "failed";
-  if (input.loading) return "loading";
+  switch (input.readStage) {
+    case "failed":
+    case "loading":
+      return input.readStage;
+    case "ready":
+      break;
+    default: {
+      const exhaustive: never = input.readStage;
+      throw new Error(`Unhandled holdings read stage: ${String(exhaustive)}`);
+    }
+  }
   const { availableCash, deployedValue } = input.allocation;
   // Zero needs both figures known and empty: an unknown one may hide money, so it reads ready.
   const empty = (value: string | undefined) => value !== undefined && !isPositiveDecimal(value);
@@ -121,11 +119,6 @@ function knownSum(values: readonly (string | undefined)[]): string | undefined {
  * The hero holds `MARKETS_HELD_STRATEGY_LIMIT` rows whatever it lists, so its height never
  * changes with what loads. Past that many strategies the last row sums the rest, so the rows
  * always add up to the figure.
- *
- * @param positions - The custody-wallet positions read.
- * @param strategies - The project's own shelf.
- * @param unrecordedShareMints - The allocation's witness of holdings no position records.
- * @returns The named rows and a summary of the rest.
  */
 export function heldStrategies(
   positions: readonly HeldPosition[] | undefined,
@@ -189,50 +182,19 @@ export function heldStrategies(
 }
 
 /**
- * What the open positions have earned, in dollars: their `earned` figures summed exactly,
- * a loss included. Unknown, never zero, when any figure is unknown, any deposit token is not a
- * USD stablecoin, or two open positions share a wallet and strategy: each of those subtracts its
- * own cost basis from the one balance they share, so their figures do not add up (the API's
- * `earned` note). With nothing open there is nothing earning, so it is zero.
- *
- * @param positions - The custody-wallet positions read.
- * @returns The signed decimal total, or undefined when it cannot be stated exactly.
- */
-export function earnedUsdTotal(
-  positions: readonly (HeldPosition & Pick<EarnCustodyPosition, "earned">)[] | undefined
-): string | undefined {
-  if (positions === undefined) return undefined;
-  const open = positions.filter(isOpenVaultPosition);
-  if (open.length === 0) return "0";
-  const holdings = new Set(
-    open.map(({ custodyWalletId, provider, providerReference }) =>
-      JSON.stringify([custodyWalletId, provider, providerReference])
-    )
-  );
-  if (holdings.size < open.length) return undefined;
-  const figures: string[] = [];
-  for (const { earned, tokenMint } of open) {
-    if (earned === null || !isWellKnownUsdStableMint(tokenMint)) return undefined;
-    figures.push(earned);
-  }
-  return sumSignedDecimalStrings(figures);
-}
-
-/**
  * The newest movements in the shared feed, newest first. A preparation nobody submitted moved
  * nothing, so it is left out (`isEarnMovement`).
- *
- * @param operations - The shared feed's operations, or undefined before its first read.
- * @returns The movements to list, or undefined before the feed's first read.
  */
 export function recentEarnMovements(
   operations: readonly Operation[] | undefined
 ): EarnMovement[] | undefined {
   if (operations === undefined) return undefined;
-  return operations
-    .filter(isEarnMovement)
-    .sort(compareOperationsNewestFirst)
-    .slice(0, RECENT_MOVEMENT_LIMIT);
+  const recent: EarnMovement[] = [];
+  for (const operation of operations) {
+    if (isEarnMovement(operation)) recent.push(operation);
+    if (recent.length === RECENT_MOVEMENT_LIMIT) break;
+  }
+  return recent;
 }
 
 /**
@@ -240,9 +202,6 @@ export function recentEarnMovements(
  * amount asked. Only a delivery counts, since a recovery's settled amount is the shares it
  * returned. A withdrawal asked in shares or as everything has none until it delivers, so its row
  * reads as asked (`formatIntentAmount`).
- *
- * @param operation - The movement.
- * @returns The mint and decimal value, or undefined when the movement names no token amount.
  */
 export function movementTokenAmount(
   operation: Pick<Operation, "intent" | "result">
@@ -261,9 +220,6 @@ export function movementTokenAmount(
  * The sign a movement row's token amount carries: where the money went (a deposit leaves the
  * wallet, a withdrawal comes back to it) once it moved, or while it moves. A movement that moved
  * nothing (it failed, was cancelled, or returned what was held) reads unsigned.
- *
- * @param operation - The movement.
- * @returns "−", "+", or "" for an amount that moved nothing.
  */
 export function movementAmountSign(
   operation: Pick<Operation, "intent" | "result" | "status">

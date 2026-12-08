@@ -47,7 +47,7 @@ const GUIDE_INTRO_LINES = [
 /**
  * The Markets overview while it loads, in the page's own frame (`markets-overview-frame.tsx`):
  * with Earn, the hero beside a placeholder per tile a writer gets; with DvP alone, its tiles.
- * Markets runs when either sub-module does, so it draws only the modules this deployment runs.
+ * The final tile count depends on member access and the loaded holdings.
  */
 export function MarketsOverviewSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
   const tiles = marketsOverviewTiles({ earn, dvp, canWrite: true, zero: false }).length;

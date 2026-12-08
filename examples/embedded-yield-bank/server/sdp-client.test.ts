@@ -139,6 +139,38 @@ describe("EmbeddedYieldClient", () => {
     );
   });
 
+  it("reads the owner-scoped net result only on the first position page", async () => {
+    const summary = {
+      totalsByStrategy: [
+        {
+          provider: "veda",
+          providerReference: "vault",
+          totalsByToken: [{ tokenMint: "USDC", earned: "-0.000001" }],
+        },
+      ],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          data: { positions: [], hasMore: true, nextCursor: "next", summary },
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          data: { positions: [], hasMore: false, nextCursor: null },
+        })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      new EmbeddedYieldClient(config).listPositionsWithSummary("owner")
+    ).resolves.toEqual({ positions: [], summary });
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("ownerAddress=owner");
+    expect(fetchMock.mock.calls[0]?.[0]).toContain("includeSummary=true");
+    expect(fetchMock.mock.calls[1]?.[0]).toContain("before=next");
+    expect(fetchMock.mock.calls[1]?.[0]).not.toContain("includeSummary");
+  });
+
   it("rejects cycling position and operation cursors", async () => {
     const client = new EmbeddedYieldClient(config);
     for (const kind of ["positions", "operations"] as const) {

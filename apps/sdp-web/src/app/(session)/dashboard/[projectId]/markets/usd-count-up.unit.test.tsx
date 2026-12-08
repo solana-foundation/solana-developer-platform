@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { EnglishTestI18n } from "./test-i18n";
@@ -40,7 +40,7 @@ describe("UsdCountUp", () => {
     const { container, rerender } = render(figure("1250.5"));
     expect(shown(container)).toBe("$0.00");
     // Assistive tech hears the figure, once, from the start.
-    expect(container.querySelector(".sr-only")?.textContent).toBe("$1,250.50");
+    expect(screen.getByText("$1,250.50")).toBeDefined();
 
     act(() => vi.advanceTimersByTime(400));
     const midway = dollars(shown(container));

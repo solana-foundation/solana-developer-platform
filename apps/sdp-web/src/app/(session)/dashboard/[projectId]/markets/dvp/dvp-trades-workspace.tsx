@@ -36,7 +36,7 @@ import {
   formatTimestamp,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { PAYMENTS_TABLE_ROW_LINK } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
@@ -236,10 +236,10 @@ function OwnTradeRow({ trade }: { trade: DvpTrade }) {
   const closed = isDvpTradeClosed(trade);
 
   return (
-    <TableRow className={PAYMENTS_TABLE_ROW_LINK.row}>
+    <TableRow className={DASHBOARD_TABLE_ROW_LINK.row}>
       <TableCell>
         <Link
-          className={cn("inline-flex items-center gap-1.5", PAYMENTS_TABLE_ROW_LINK.link)}
+          className={cn("inline-flex items-center gap-1.5", DASHBOARD_TABLE_ROW_LINK.link)}
           href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${trade.id}`)}
         >
           <DvpStatusBadge
