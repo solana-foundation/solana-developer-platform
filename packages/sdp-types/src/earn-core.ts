@@ -27,6 +27,13 @@ export interface EarnCoreStrategy extends EarnStrategy {
     deposit: boolean;
     withdraw: boolean;
     /**
+     * The provider gates MONEY-IN on a live issuer check of the receiving
+     * wallet (`supportsDepositEligibility`), so a dashboard runs that preflight
+     * before review and a deposit fails closed on it. A provider without the
+     * capability is simply not eligibility-gated.
+     */
+    depositEligibilityGate: boolean;
+    /**
      * Why `deposit` is false: `region_unavailable` means the organization's
      * declared jurisdiction is outside what the strategy's provider terms admit.
      */

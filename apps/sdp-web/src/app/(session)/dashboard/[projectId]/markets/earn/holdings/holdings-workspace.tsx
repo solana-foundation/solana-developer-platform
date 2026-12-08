@@ -84,7 +84,7 @@ const EarnOperationReviewModal = dynamic(
 
 /** The one dialog the workspace has open: a new deposit, an exit, or a movement's review. */
 type EarnHoldingsDialog =
-  | { kind: "deposit"; strategy: EarnStrategy }
+  | { kind: "deposit"; strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> }
   | {
       kind: "withdraw";
       position: EarnVaultPosition;
@@ -216,7 +216,8 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
   }
   const closeDialog = useCallback(() => setDialog(null), []);
   const openDeposit = useCallback(
-    (strategy: EarnStrategy) => setDialog({ kind: "deposit", strategy }),
+    (strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities">) =>
+      setDialog({ kind: "deposit", strategy }),
     []
   );
   const openVaultExit = useCallback(

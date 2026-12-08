@@ -7,6 +7,7 @@ import type {
 import { type DatabaseBindings, getDb } from "@/db/client";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest } from "@/lib/errors";
+import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 
 /**
  * The provider-side eligibility gate for vault MONEY-IN, capability-dispatched
@@ -68,7 +69,15 @@ export async function readVaultDepositEligibility(
     if (row === null || row.organization_guid === null) return { eligible: false, reason };
     customer = { moderatorReference: row.moderator_guid, customerReference: row.organization_guid };
   }
-  return customer === undefined
-    ? await client.checkDepositEligibility(runtime, input)
-    : await client.checkDepositEligibility(runtime, { ...input, customer });
+  try {
+    return customer === undefined
+      ? await client.checkDepositEligibility(runtime, input)
+      : await client.checkDepositEligibility(runtime, { ...input, customer });
+  } catch (error) {
+    // A verdict reads live issuer state, so an unreadable compliance config is
+    // an outage with the documented retryable 503 — not an internal 500. All
+    // three callers (admission, preparation, the advisory read) share this
+    // translation, so they answer the same failure in the same words.
+    rethrowVaultProviderFailure(error);
+  }
 }

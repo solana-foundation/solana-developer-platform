@@ -5,6 +5,7 @@ import {
   type EarnStrategy,
   type EarnVaultPosition,
 } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import {
   type EarnWithdrawalExitRouteId,
   earnWithdrawalRouteOf,
@@ -167,7 +168,8 @@ type ActionProps = {
 } & (
   | {
       kind: "deposit";
-      strategy: EarnStrategy;
+      /** A discovery row, whose capabilities carry the eligibility preflight flag. */
+      strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
     }
   | {
       kind: "withdraw";

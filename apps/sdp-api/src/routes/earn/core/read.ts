@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isEarnProviderId } from "@sdp/earn";
 import {
+  supportsDepositEligibility,
   supportsVaultDirect,
   supportsVaultParRedemption,
   supportsVaultQueuedWithdraw,
@@ -144,6 +145,10 @@ export async function readEarnDiscovery(
               supportsVaultWithdraw(client)) ||
               supportsVaultQueuedWithdraw(client) ||
               supportsVaultParRedemption(client)),
+          // Capability-dispatched from the same client, so a second provider
+          // implementing the eligibility contract is gated here without
+          // another change: the dashboard preflight reads this flag.
+          depositEligibilityGate: client !== null && supportsDepositEligibility(client),
         };
         capabilities.set(row.provider, capability);
       }

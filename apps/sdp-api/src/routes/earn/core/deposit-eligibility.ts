@@ -8,7 +8,11 @@ import { readVaultDepositEligibility } from "@/services/earn/deposit-eligibility
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
-import { earnOperationActor, resolveStrategySource } from "./prepare";
+import {
+  assertCustodyWalletExecutable,
+  earnOperationActor,
+  resolveStrategySource,
+} from "./prepare";
 
 /** Authenticated, metered advisory read. It never prepares or authorizes a transfer. */
 export async function getEarnDepositEligibility(c: AppContext) {
@@ -16,6 +20,11 @@ export async function getEarnDepositEligibility(c: AppContext) {
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, query.strategyId);
   const source = await resolveStrategySource(c, actor, { walletId: query.walletId });
+  // The wallet lookup above returns every active wallet, including one whose
+  // custody provider was disabled. Share preparation's runtime check before
+  // the issuer is called, so this read never approves a wallet that
+  // preparation immediately rejects.
+  assertCustodyWalletExecutable(source);
   const provider = await assertVaultDepositAdmissible(c, strategy);
   const client = resolveEarnExecutionClient(c.env, provider, createVaultDeadline());
   if (client === null) throw serviceUnavailable("This deposit provider is unavailable");

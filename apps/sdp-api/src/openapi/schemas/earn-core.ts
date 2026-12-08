@@ -38,6 +38,10 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
                 "Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.",
             }),
             withdraw: z.boolean(),
+            depositEligibilityGate: z.boolean().openapi({
+              description:
+                "Whether the provider gates money-in on a live issuer check of the receiving wallet. GET /v1/earn/deposit-eligibility reads that verdict, and POST /v1/earn/deposit refuses an unverified wallet. false means the provider applies no eligibility gate of its own.",
+            }),
             depositUnavailableReason: z
               .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
               .optional()

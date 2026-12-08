@@ -35545,6 +35545,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`withdraw`** · `boolean` · required
 
+        - **`depositEligibilityGate`** · `boolean` · required
+
+          Whether the provider gates money-in on a live issuer check of the receiving wallet. GET /v1/earn/deposit-eligibility reads that verdict, and POST /v1/earn/deposit refuses an unverified wallet. false means the provider applies no eligibility gate of its own.
+
         - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
 
           Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
@@ -35682,7 +35686,8 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         },
         "capabilities": {
           "deposit": true,
-          "withdraw": true
+          "withdraw": true,
+          "depositEligibilityGate": true
         }
       }
     ],

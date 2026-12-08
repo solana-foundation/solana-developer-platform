@@ -33,7 +33,7 @@ const strategy: EarnCoreStrategy = {
   feeSponsored: false,
   createdAt: "2026-12-01T00:00:00Z",
   updatedAt: "2026-12-01T00:00:00Z",
-  capabilities: { deposit: true, withdraw: true },
+  capabilities: { deposit: true, withdraw: true, depositEligibilityGate: false },
   rate: {
     value: "0.062",
     observedAt: "2026-12-08T12:00:00.000Z",
@@ -48,7 +48,7 @@ const strategies: EarnCoreStrategy[] = [
     ...strategy,
     id: "strategy-closed",
     name: "Always first",
-    capabilities: { deposit: false, withdraw: true },
+    capabilities: { deposit: false, withdraw: true, depositEligibilityGate: false },
   },
   strategy,
   { ...strategy, id: "strategy-core", name: "Core", rate: { ...strategy.rate, value: "0.081" } },

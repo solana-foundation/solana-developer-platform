@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
@@ -115,7 +116,7 @@ function operation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 // A vault reporting holdings, so the deposit dialog offers its details.
-const strategy: StrategyForDetails = {
+const strategy: StrategyForDetails & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("provider"),
   id: "strategy",
   name: "Strategy",
@@ -133,6 +134,7 @@ const strategy: StrategyForDetails = {
   feeSponsored: false,
   createdAt: "2026-11-18T12:00:00Z",
   updatedAt: "2026-11-18T12:00:00Z",
+  capabilities: { deposit: true, withdraw: true, depositEligibilityGate: false },
   composition: {
     asOf: "2026-11-18T12:00:00Z",
     fetchedAt: "2026-11-18T12:00:00Z",
@@ -212,7 +214,13 @@ describe("Earn operation review", () => {
       <SWRConfig value={{ provider: () => cache }}>
         <EarnTransactionModal
           kind="deposit"
-          strategy={{ ...strategy, provider: "wisdomtree" }}
+          // The preflight runs because discovery reported the capability, not
+          // because of the provider's name.
+          strategy={{
+            ...strategy,
+            provider: "wisdomtree",
+            capabilities: { deposit: true, withdraw: true, depositEligibilityGate: true },
+          }}
           onClose={vi.fn()}
         />
       </SWRConfig>

@@ -1,18 +1,25 @@
 "use client";
 
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import useSWR from "swr";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnQueryKeys } from "./earn-query-key";
 
+/** A strategy row as discovery serves it: with the adapter capabilities. */
+type GatedStrategy = EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
+
 /** Only money-in needs issuer whitelisting. Never carry the previous wallet's approval. */
 export function useEarnDepositEligibility(
-  strategy: EarnStrategy | undefined,
+  strategy: GatedStrategy | undefined,
   walletId: string | undefined
 ) {
   const workspace = useOptionalDashboardWorkspace();
-  const required = strategy?.provider === "wisdomtree";
+  // The API's own capability dispatch (`supportsDepositEligibility`), carried
+  // on the strategy row: a second gated provider turns this on without the
+  // dashboard ever naming it.
+  const required = strategy?.capabilities.depositEligibilityGate === true;
   const { data, error, isValidating, mutate } = useSWR(
     required && walletId
       ? earnQueryKeys.depositEligibility(workspace?.selectedProjectId, strategy.id, walletId)

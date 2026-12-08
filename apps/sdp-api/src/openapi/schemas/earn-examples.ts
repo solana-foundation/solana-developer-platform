@@ -141,7 +141,7 @@ export const EARN_DISCOVERY_EXAMPLE = {
           providerReference: EARN_STRATEGY_EXAMPLE.providerReference,
         },
       },
-      capabilities: { deposit: true, withdraw: true },
+      capabilities: { deposit: true, withdraw: true, depositEligibilityGate: true },
     },
   ],
   total: 1,

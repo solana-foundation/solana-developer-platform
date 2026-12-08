@@ -92,6 +92,7 @@ import {
 } from "@/test/helpers/earn";
 import { adminDatabaseUrl, env } from "@/test/helpers/env";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
+import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
@@ -640,6 +641,22 @@ describe("Earn core operation HTTP flow", () => {
     expect(response.status).toBe(503);
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("refuses a wallet the runtime cannot execute before calling the issuer", async () => {
+    const walletId = await seedOperationCustodyWallet("eligibility_disabled_provider");
+    // The wallet lookup still returns the active row after its custody
+    // provider was disabled; the shared runtime check is what keeps this read
+    // from approving a wallet that preparation immediately rejects.
+    await setOrganizationProviderOverrides(getDb(env), tenant.org.id, {
+      custody: { privy: false },
+    });
+    const check = vi.spyOn(depositEligibility, "readVaultDepositEligibility");
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    );
+    expect(response.status, await response.clone().text()).toBe(400);
+    expect(check).not.toHaveBeenCalled();
   });
 
   it("meters wallet eligibility reads before querying the provider", async () => {
