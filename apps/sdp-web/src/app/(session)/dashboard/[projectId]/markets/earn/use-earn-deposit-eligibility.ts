@@ -17,11 +17,8 @@ export function useEarnDepositEligibility(
     required && walletId
       ? earnQueryKeys.depositEligibility(workspace?.selectedProjectId, strategy.id, walletId)
       : null,
-    () =>
-      earnDashboardClient.depositEligibility({
-        strategyId: strategy?.id ?? "",
-        walletId: walletId ?? "",
-      }),
+    ([, , strategyId, walletId]) =>
+      earnDashboardClient.depositEligibility({ strategyId, walletId }),
     {
       keepPreviousData: false,
       revalidateOnMount: true,

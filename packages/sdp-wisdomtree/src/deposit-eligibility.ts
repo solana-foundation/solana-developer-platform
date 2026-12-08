@@ -11,6 +11,8 @@ import {
 import { AccountState, findAssociatedTokenPda, getTokenDecoder } from "@solana-program/token-2022";
 import type { WisdomTreeChainReader } from "./chain";
 import { SdpWisdomTreeError } from "./errors";
+import type { ParsedFundMint } from "./mint";
+import { parseFundMint } from "./mint";
 
 const CONFIG_DISCRIMINATOR = createHash("sha256")
   .update("account:ComplianceConfigPDA")
@@ -60,14 +62,25 @@ export async function hasWisdomTreeDepositCredential(
   // These depend only on the config, so read both in one round trip. Nothing is cached:
   // mint changes, a burn, closure or freeze must stop the next new send.
   const [mint, credential] = await reader.getAccounts([credentialMint, credentialAddress]);
-  if (
-    mint === null ||
-    mint === undefined ||
-    mint.owner !== tokenProgram ||
-    mint.data.length < 82 ||
-    mint.data[45] !== 1 ||
-    mint.data[44] !== 0
-  ) {
+  if (mint === null || mint === undefined || mint.owner !== tokenProgram) {
+    throw new SdpWisdomTreeError(
+      "VAULT_UNREADABLE",
+      "WisdomTree wallet eligibility is unavailable."
+    );
+  }
+  let mintInfo: ParsedFundMint;
+  try {
+    // The package's mint parser: it reads the named base fields and the TLV
+    // extensions the stock token-2022 decoder cannot parse, and fails closed
+    // on anything structurally surprising.
+    mintInfo = parseFundMint(mint.data);
+  } catch {
+    throw new SdpWisdomTreeError(
+      "VAULT_UNREADABLE",
+      "WisdomTree wallet eligibility is unavailable."
+    );
+  }
+  if (!mintInfo.initialized || mintInfo.decimals !== 0) {
     throw new SdpWisdomTreeError(
       "VAULT_UNREADABLE",
       "WisdomTree wallet eligibility is unavailable."

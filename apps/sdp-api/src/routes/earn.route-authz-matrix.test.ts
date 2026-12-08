@@ -12,6 +12,7 @@ import { clearKVStores } from "@/test/mocks/kv";
 /** Every mounted Earn route declares its one action. */
 const EARN_ROUTE_ACTIONS = {
   "GET /discovery": "earn.read",
+  "GET /deposit-eligibility": "earn.read",
   "GET /positions": "earn.read",
   "GET /positions/:positionId": "earn.read",
   "POST /deposit": "earn.execute",
