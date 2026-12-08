@@ -15,7 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useMemo } from "react";
+import { type ComponentProps, useMemo } from "react";
 import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import {
   PAYMENTS_TABLE_CELL,
@@ -75,13 +75,15 @@ import {
   resolveMarketsHeroState,
 } from "./markets-overview.data";
 import {
-  MARKETS_HELD_ROW,
-  MARKETS_MOVEMENT_COLUMNS,
   MarketsHeroFrame,
   MarketsHeroHold,
   MarketsHeroSkeleton,
-  type MarketsTile,
   MarketsTilesSkeleton,
+} from "./markets-overview-frame";
+import {
+  MARKETS_HELD_ROW,
+  MARKETS_MOVEMENT_COLUMNS,
+  type MarketsTile,
   marketsOverviewTiles,
 } from "./markets-overview-layout";
 import { UsdCountUp } from "./usd-count-up";
@@ -425,6 +427,57 @@ function RecentMovements({
   );
 }
 
+/** A read that has neither answered nor failed yet. */
+function unread(data: unknown, error: unknown): boolean {
+  return data === undefined && !error;
+}
+
+/** A read whose first attempt failed, so it has nothing to show. */
+function neverRead(data: unknown, error: unknown): boolean {
+  return data === undefined && Boolean(error);
+}
+
+/**
+ * The hero in its state: placeholders while the first reads load, the failure panel in the
+ * hero's footprint, the zero state, or the figures.
+ */
+function MarketsHeroBlock({
+  custody,
+  dvp,
+  hero,
+  onRetry,
+  ...ready
+}: ComponentProps<typeof MarketsHero> & {
+  custody: boolean;
+  dvp: boolean;
+  hero: MarketsHeroState;
+  onRetry: () => void;
+}) {
+  const t = useTranslations();
+  switch (hero) {
+    case "loading":
+      return <MarketsHeroSkeleton />;
+    case "failed":
+      return (
+        <MarketsHeroHold>
+          <RecordLoadError
+            description={t("DashboardMarkets.overview.loadFailedDescription")}
+            onRetry={onRetry}
+            title={t("DashboardMarkets.overview.loadFailedTitle")}
+          />
+        </MarketsHeroHold>
+      );
+    case "zero":
+      return <MarketsZero custody={custody} dvp={dvp} />;
+    case "ready":
+      return <MarketsHero {...ready} />;
+    default: {
+      const exhaustive: never = hero;
+      throw new Error(`Unhandled Markets hero: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /**
  * Markets with Earn running: what the project has at work, from the reads Strategies makes
  * (`useHoldingsSummary`), the tiles that put more to work, then what waits on someone and the
@@ -439,15 +492,12 @@ function EarnMarketsOverview({
   custody: boolean;
   dvp: boolean;
 }) {
-  const t = useTranslations();
   const { allocation, balances, shelf } = useHoldingsSummary();
   const { balancesRefreshing, positions, positionsError, wallets, walletsError } = balances;
   const { error: feedError, operations, refresh: refreshOperations } = useEarnOperations();
 
   // Each read's first answer decides the hero; a later failure keeps what it showed, withheld
   // where a figure needs the failed read (Strategies' rule), rather than replacing the page.
-  const unread = (data: unknown, error: unknown) => data === undefined && !error;
-  const neverRead = (data: unknown, error: unknown) => data === undefined && Boolean(error);
   const hero: MarketsHeroState = resolveMarketsHeroState({
     failed: neverRead(positions, positionsError) || neverRead(wallets, walletsError),
     loading:
@@ -474,46 +524,20 @@ function EarnMarketsOverview({
   const feedAnswered = operations !== undefined || Boolean(feedError);
   const lower = (hero === "ready" || hero === "zero") && feedAnswered;
 
-  let heroBlock: ReactNode;
-  switch (hero) {
-    case "loading":
-      heroBlock = <MarketsHeroSkeleton />;
-      break;
-    case "failed":
-      heroBlock = (
-        <MarketsHeroHold>
-          <RecordLoadError
-            description={t("DashboardMarkets.overview.loadFailedDescription")}
-            onRetry={retry}
-            title={t("DashboardMarkets.overview.loadFailedTitle")}
-          />
-        </MarketsHeroHold>
-      );
-      break;
-    case "zero":
-      heroBlock = <MarketsZero custody={custody} dvp={dvp} />;
-      break;
-    case "ready":
-      heroBlock = (
-        <MarketsHero
-          allocation={allocation}
-          earned={earned}
-          held={held}
-          refreshing={balancesRefreshing}
-        />
-      );
-      break;
-    default: {
-      const exhaustive: never = hero;
-      throw new Error(`Unhandled Markets hero: ${String(exhaustive)}`);
-    }
-  }
-
   return (
     <DashboardWorkspaceOverviewPanel data-markets-overview={hero}>
       <RecordStack>
         <div className={dashboardOverviewColumnsClassName}>
-          {heroBlock}
+          <MarketsHeroBlock
+            allocation={allocation}
+            custody={custody}
+            dvp={dvp}
+            earned={earned}
+            held={held}
+            hero={hero}
+            onRetry={retry}
+            refreshing={balancesRefreshing}
+          />
           {hero === "loading" ? (
             <MarketsTilesSkeleton count={tiles.length} />
           ) : (

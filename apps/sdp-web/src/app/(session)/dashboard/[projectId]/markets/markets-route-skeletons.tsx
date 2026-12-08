@@ -23,11 +23,8 @@ import {
   HOLDINGS_STRATEGIES_BODY,
   HOLDINGS_STRATEGY_COLUMNS,
 } from "./earn/holdings/holdings-layout";
-import {
-  MarketsHeroSkeleton,
-  MarketsTilesSkeleton,
-  marketsOverviewTiles,
-} from "./markets-overview-layout";
+import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-frame";
+import { marketsOverviewTiles } from "./markets-overview-layout";
 
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
@@ -48,7 +45,7 @@ const GUIDE_INTRO_LINES = [
 ] as const satisfies readonly { id: string; hidden: string | undefined }[];
 
 /**
- * The Markets overview while it loads, in the page's own frame (`markets-overview-layout.tsx`):
+ * The Markets overview while it loads, in the page's own frame (`markets-overview-frame.tsx`):
  * with Earn, the hero beside a placeholder per tile a writer gets; with DvP alone, its tiles.
  * Markets runs when either sub-module does, so it draws only the modules this deployment runs.
  */

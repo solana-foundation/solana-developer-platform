@@ -29,8 +29,9 @@ strategies stay plain rows until the strategy record exists (PRO-2678). "Nothing
 at work yet" shows only once the feed has nothing on the move, and the failure
 panel replaces the hero only when a first positions or wallets read failed. With
 Earn off it draws DvP's tiles and reads nothing from Earn; with DvP off it names
-no trade. Derivations live in `markets-overview.data.ts`, and the tiles rule and
-the footprint in `markets-overview-layout.tsx`, which the route skeleton shares.
+no trade. Derivations live in `markets-overview.data.ts`, the tiles rule in
+`markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
+both shared with the route skeleton.
 
 ## Data and action seams
 
