@@ -105,9 +105,13 @@ export type Transfer =
 export const PROVIDER_CALL_OUTCOMES = ["refused", "unknown"] as const;
 export type ProviderCallOutcome = (typeof PROVIDER_CALL_OUTCOMES)[number];
 
-/** Why a provider call ended without a verdict, and what that settled. */
+/**
+ * Why a provider call ended without a verdict, and what that settled. `refused_by_proxy`: the
+ * service SDP sends provider requests through refused the request before it reached the provider.
+ */
 export const PROVIDER_CALL_FAILURES = {
   no_answer: { outcome: "unknown" },
+  refused_by_proxy: { outcome: "refused" },
   provider_fault: { outcome: "unknown" },
   unreadable_answer: { outcome: "unknown" },
   invalid_signature: { outcome: "unknown" },

@@ -82,6 +82,14 @@ export interface Env extends ManagedRpcEnv {
   // deployment whose docs site is not the canonical one.
   CORS_EXTRA_ORIGIN?: string;
 
+  // Safe Proxy: every Privy and Fireblocks request leaves through it. On Cloud Run (K_SERVICE set)
+  // both of the first two are required and the caller sends an identity token for the audience;
+  // anywhere else the API reaches the local Safe Proxy on 127.0.0.1 at SDP_SAFE_PROXY_PORT.
+  // Start-up fails without the settings its runtime needs.
+  SAFE_PROXY_URL?: string;
+  SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
+  SDP_SAFE_PROXY_PORT?: string;
+
   // Credential secret store selection for BYO custody credentials.
   // Managed SDP should use GCP Secret Manager. Self-hosted deployments default
   // to encrypted DB storage.

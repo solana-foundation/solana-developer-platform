@@ -53,6 +53,11 @@ const PROVIDER_CALL_ERROR_RESPONSES = {
     code: "CUSTODY_ERROR",
     message: (label) => `${label} did not answer. Check provider status and try again.`,
   },
+  // Nothing reached the provider, so this says nothing about the caller's credential.
+  refused_by_proxy: {
+    code: "CUSTODY_ERROR",
+    message: (label) => `SDP could not send the request to ${label}. Try again shortly.`,
+  },
   provider_fault: {
     code: "CUSTODY_ERROR",
     message: (label) =>

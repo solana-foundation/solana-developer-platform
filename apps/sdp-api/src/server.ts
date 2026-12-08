@@ -35,6 +35,7 @@ import { installOutboundDispatcher } from "@/runtime/outbound-dispatcher";
 import { installRpcTelemetrySink } from "@/runtime/rpc-telemetry";
 import { shutdown } from "@/runtime/shutdown-node";
 import { assertSigningProviderAllowed } from "@/services/adapters/signing";
+import { assertSafeProxyConfigured } from "@/services/custody/signing/safe-proxy-sender";
 import { warnIfCustodySigningBudgetCapped } from "@/services/custody/signing/signing-timeout";
 import { assertCustodyEncryptionScheme } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
@@ -141,6 +142,8 @@ export function assertRequiredEnv(env: Env): void {
   parseDatabaseEnv(env);
   assertCustodyEncryptionScheme(env);
   assertSigningProviderAllowed(env);
+  // Every Privy and Fireblocks request leaves through Safe Proxy; there is no other path to them.
+  assertSafeProxyConfigured(env);
   assertSdpReleaseChannelConfigured(env);
   assertProjectEnvironmentsConfig(env);
   // Stage and prod run ENVIRONMENT=production on Cloud Run, where Kora admits only IAM

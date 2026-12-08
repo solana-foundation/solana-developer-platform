@@ -86,7 +86,7 @@ function assertAccount(access: ProposalAccess, binding: OperationProposalBinding
   if (
     access.connectionId !== binding.connectionId ||
     access.accountFingerprint !== binding.accountFingerprint ||
-    !isV1BoundAccount(access.credential.provider, binding.vaultAccountId, access.wallet.walletId) ||
+    !isV1BoundAccount(access.route.provider, binding.vaultAccountId, access.wallet.walletId) ||
     access.publicKey !== binding.sourceAddress ||
     !isFireblocksNativeAsset(binding.assetId)
   )

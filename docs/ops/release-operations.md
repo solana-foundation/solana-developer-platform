@@ -391,6 +391,19 @@ sdp-infra sets these on the service. The deployed start (`src/server.ts`, the on
 
 Safe Proxy's service account needs to create secrets and add, read, disable and destroy their versions under that prefix in that project. Locally, `pnpm dev` starts `src/local.ts`, which keeps customer credentials in a file under the worktree's `.secrets` folder; that entry refuses to start on Cloud Run.
 
+### How sdp-api reaches Safe Proxy
+
+Every Privy and Fireblocks request from sdp-api and the cron service, managed and BYOK, leaves through Safe Proxy; sdp-api builds no provider auth. On Cloud Run the API and the worker read two settings, which sdp-infra sets in each environment, and refuse to start without either:
+
+- `SAFE_PROXY_URL`: the Safe Proxy service URL (https)
+- `SAFE_PROXY_CLOUD_RUN_AUDIENCE`: the audience of the identity token each request carries; same origin as the URL
+
+Each request names its provider and cluster in the path. A BYOK request also names the exact credential version to use; a managed one names none. Off Cloud Run (`pnpm dev`), the API and the worker call the local Safe Proxy on `127.0.0.1:$SDP_SAFE_PROXY_PORT`, the port `pnpm dev` picks for the run's slot.
+
+A request Safe Proxy refuses itself answers `CUSTODY_ERROR`, never a credential rejection. Any other failure of Safe Proxy's own leaves the provider's outcome unknown, so a create is looked up by its SDP id, never sent again.
+
+Deploy order: Safe Proxy serves in an environment before an sdp-api revision that sends through it.
+
 ### Safe Proxy rollback
 
 Rolling back Safe Proxy alone is one command: send traffic back to the revision that served before. Each deploy run's summary names it ("Serving before this deploy").

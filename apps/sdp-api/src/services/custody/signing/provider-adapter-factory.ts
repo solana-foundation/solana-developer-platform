@@ -36,11 +36,7 @@ import { assertCustodyProviderAvailable } from "@/services/provider-availability
 import type { Env } from "@/types/env";
 import { type WalletSignerFactory, walletSignerFactory } from "./admitted-signer";
 import { keychainSigner } from "./keychain-signer";
-import {
-  managedFireblocksCredential,
-  managedLocalCredential,
-  managedPrivyCredential,
-} from "./provider-config";
+import { managedLocalCredential } from "./provider-config";
 
 type AdapterFactory = (env: Env) => Promise<SigningPort>;
 
@@ -110,7 +106,8 @@ const providerAdapterFactories = {
 const walletSignerFactories = {
   fireblocks: async (env) => {
     return walletSignerFactory({
-      credential: managedFireblocksCredential(env),
+      env,
+      access: { provider: "fireblocks", credential: { mode: "managed" } },
       custodyMode: "managed",
       requestDelayMs: 0,
       // A Managed wallet's proposals are waited on without a record.
@@ -118,10 +115,11 @@ const walletSignerFactories = {
     });
   },
   local: async (env) => {
-    const credential = managedLocalCredential(env);
-    const keyAddress = await localKeyAddress(credential.privateKeyBase58);
+    const access = managedLocalCredential(env);
+    const keyAddress = await localKeyAddress(access.privateKeyBase58);
     const makeSigner = walletSignerFactory({
-      credential,
+      env,
+      access,
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,
@@ -139,7 +137,8 @@ const walletSignerFactories = {
   },
   privy: async (env) => {
     return walletSignerFactory({
-      credential: managedPrivyCredential(env),
+      env,
+      access: { provider: "privy", credential: { mode: "managed" } },
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,

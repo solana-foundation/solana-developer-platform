@@ -176,14 +176,59 @@ export const CAPABILITIES = [
     why: "Holds a provider credential and carries requests to the provider; only the sender choice may build one.",
     symbols: [
       { file: "packages/sdp-custody/src/providers/local/sender.ts", name: "createLocalSender" },
-      { file: "packages/sdp-custody/src/providers/privy/sender.ts", name: "createPrivySender" },
-      {
-        file: "packages/sdp-custody/src/providers/fireblocks/sender.ts",
-        name: "createFireblocksSender",
-      },
     ],
     owners: [CUSTODY_PACKAGE],
     allow: [`${API}/services/custody/signing/custody-sender.ts`],
+  },
+  {
+    id: "safe-proxy-sender",
+    why: "Carries provider requests through Safe Proxy under a credential reference; only the sender choice may build one.",
+    symbols: [
+      {
+        file: `${API}/services/custody/signing/safe-proxy-sender.ts`,
+        name: "createSafeProxySender",
+      },
+    ],
+    owners: [`${API}/services/custody/signing/safe-proxy-sender.ts`],
+    allow: [`${API}/services/custody/signing/custody-sender.ts`],
+  },
+  {
+    id: "http-sender",
+    why: "Sends provider requests over HTTP with whatever auth its target adds; only the Safe Proxy sender and the unstored-candidate sender may build one.",
+    symbols: [{ file: "packages/sdp-custody/src/http-sender.ts", name: "createHttpSender" }],
+    owners: [CUSTODY_PACKAGE],
+    allow: [
+      `${API}/services/custody/signing/safe-proxy-sender.ts`,
+      `${API}/services/custody/signing/unstored-candidate-sender.ts`,
+    ],
+  },
+  {
+    id: "unstored-candidate-sender",
+    why: "Reaches a provider from the API with a credential not yet stored; only the Privy submission check and Fireblocks vault discovery may, until both read a stored credential through Safe Proxy.",
+    symbols: [
+      {
+        file: `${API}/services/custody/signing/unstored-candidate-sender.ts`,
+        name: "createUnstoredCandidateSender",
+      },
+    ],
+    owners: [`${API}/services/custody/signing/unstored-candidate-sender.ts`],
+    allow: [
+      `${API}/services/custody/privy-credential.ts`,
+      `${API}/services/custody/fireblocks-registration.service.ts`,
+    ],
+  },
+  {
+    id: "provider-check-sender",
+    why: "Builds a sender under a Connection's credential outside the custody client; only the credential checks, the policy read and installation's vault reads may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "providerCheckSender" },
+    ],
+    owners: [`${API}/services/custody/signing/admitted-signer.ts`],
+    allow: [
+      `${API}/services/custody/byok-credential.ts`,
+      `${API}/services/custody/provider-policy.ts`,
+      `${API}/services/provider-credential-installation.service.ts`,
+    ],
   },
   {
     id: "custody-sender-choice",

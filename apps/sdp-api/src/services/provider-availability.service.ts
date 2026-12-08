@@ -191,13 +191,15 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
       label: "Local",
       isConfigured: (env) => isSelfHostedDeployment(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY"),
     },
+    // Safe Proxy holds the deployment's Fireblocks and Privy credentials, and refuses to start
+    // without one for a provider the release channel serves.
     fireblocks: {
       label: "Fireblocks",
-      isConfigured: (env) => hasAllEnv(env, ["FIREBLOCKS_API_KEY", "FIREBLOCKS_API_SECRET"]),
+      isConfigured: () => true,
     },
     privy: {
       label: "Privy",
-      isConfigured: (env) => hasAllEnv(env, ["PRIVY_APP_ID", "PRIVY_APP_SECRET"]),
+      isConfigured: () => true,
     },
     coinbase_cdp: {
       label: "Coinbase CDP",

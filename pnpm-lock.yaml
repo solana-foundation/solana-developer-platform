@@ -158,6 +158,9 @@ importers:
       '@sdp/kamino':
         specifier: workspace:*
         version: link:../../packages/sdp-kamino
+      '@sdp/metadata-server':
+        specifier: workspace:*
+        version: link:../../packages/sdp-metadata-server
       '@sdp/ondo':
         specifier: workspace:*
         version: link:../../packages/sdp-ondo

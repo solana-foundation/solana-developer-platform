@@ -12,7 +12,6 @@ import {
   worstPolicyResult,
 } from "@sdp/custody/providers/fireblocks/policy";
 import { readPrivyWalletPolicy } from "@sdp/custody/providers/privy/policy";
-import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
@@ -21,21 +20,16 @@ import { getDb } from "@/db/client";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { createSystemAuditService } from "@/services/audit.service";
-import { createCredentialSecretStore } from "@/services/credential-secret-store";
+import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 import { connectionTransferAsset } from "@/services/custody/signing/admitted-transfer-proposer";
+import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import {
   CustodyPolicyStore,
   type PolicyCheckScope,
   type PolicyCheckTarget,
 } from "@/services/stores/custody-policy.store";
 import type { Env } from "@/types/env";
-import { parseByokCredential } from "./byok-credential";
-
-const policyRuntime: CustodyProvisioningRuntime = {
-  fetch: (input, init) => globalThis.fetch(input, init),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  now: () => Date.now(),
-};
+import { byokCredentialRef } from "./byok-credential";
 
 /** A batch claims up to 25 wallets; at most this many provider reads run at once. */
 const PROVIDER_READ_CONCURRENCY = 5;
@@ -51,27 +45,14 @@ async function inspectBatch(
   env: Env,
   targets: PolicyCheckTarget[]
 ): Promise<Array<{ target: PolicyCheckTarget } & WalletPolicyResult>> {
-  const credentials = new Map<string, ReturnType<typeof loadCredential>>();
   const policies = new Map<string, ReturnType<typeof readFireblocksPolicy>>();
   const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
-  async function loadCredential(target: PolicyCheckTarget) {
-    const payload = await createCredentialSecretStore(env, target.storage_backend).read({
-      orgId: target.organization_id,
-      stored: {
-        storageBackend: target.storage_backend,
-        secretRef: target.secret_ref ?? undefined,
-        secretVersionRef: target.secret_version_ref ?? undefined,
-        encryptedSecretPayload: target.encrypted_secret_payload ?? undefined,
-      },
-    });
-    return parseByokCredential(target.provider, payload);
-  }
   /** The Transfer verdict, with the USDC asset resolved only when a rule needs it. */
   const transferVerdict = async (
     policy: FireblocksPolicyEnvelope,
     vaultId: string,
     target: PolicyCheckTarget,
-    credential: Extract<Awaited<ReturnType<typeof loadCredential>>, { provider: "fireblocks" }>
+    credential: CustodyCredential
   ): Promise<PolicyResult> => {
     // Rules naming the native asset (or any asset) decide the result on their
     // own; the USDC asset id only matters when a rule names some other asset,
@@ -98,11 +79,7 @@ async function inspectBatch(
         connectionId: target.custody_connection_id,
         providerCredentialId: target.provider_credential_id,
         credentialVersion: target.credential_version,
-        credential: {
-          provider: credential.provider,
-          apiKey: credential.apiKey,
-          apiSecretPem: credential.apiSecretPem,
-        },
+        route: { env, provider: "fireblocks", credential },
       },
       address(mint)
     );
@@ -114,18 +91,19 @@ async function inspectBatch(
   };
   const inspect = async (target: PolicyCheckTarget): Promise<WalletPolicyResult> => {
     try {
-      let credentialRead = credentials.get(target.provider_credential_id);
-      if (!credentialRead) {
-        credentialRead = loadCredential(target);
-        credentials.set(target.provider_credential_id, credentialRead);
-      }
-      const credential = await credentialRead;
-      if (credential.provider === "privy") {
-        return { result: await readPrivyWalletPolicy(credential, target.wallet_id) };
+      const credential = byokCredentialRef({
+        storageBackend: target.storage_backend,
+        secretVersionRef: target.secret_version_ref,
+      });
+      if (target.provider === "privy") {
+        const sender = await providerCheckSender(env, { provider: "privy", credential });
+        return { result: await readPrivyWalletPolicy(sender, target.wallet_id) };
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {
-        policyRead = readFireblocksPolicy(policyRuntime, credential);
+        policyRead = providerCheckSender(env, { provider: "fireblocks", credential }).then(
+          readFireblocksPolicy
+        );
         policies.set(target.provider_credential_id, policyRead);
       }
       const policy = await policyRead;

@@ -27,9 +27,11 @@ import {
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
 import {
-  type ByokCredentialAuthentication,
+  type ByokAccountFields,
   type ByokCredentialFields,
   type ByokRegistration,
+  byokAccountFields,
+  byokCredentialRef,
   checkByokCredential,
   credentialDisplayMetadata,
   parseByokCredential,
@@ -39,6 +41,7 @@ import {
   retireFireblocksCsr,
 } from "@/services/custody/fireblocks-registration.service";
 import { assertPrivyCredentialAccepted } from "@/services/custody/privy-credential";
+import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import {
   assertCredentialCreationSettled,
@@ -509,7 +512,7 @@ export async function completeRotationCandidate(
     },
   });
   let candidateSecret: LifecycleCredentialWithSecretRow;
-  let authentication: ByokCredentialAuthentication;
+  let authentication: ReplacementCredential;
   try {
     candidateSecret = await requireLifecycleCredentialSecret(context, loaded.candidate.id);
     const secretStore = createPersistedSecretStore(c, candidateSecret.storage_backend, candidateId);
@@ -518,13 +521,18 @@ export async function completeRotationCandidate(
     return reconcileCandidateSecretReadFailure(c, context, loaded.candidate.id, error, auditIntent);
   }
   const wallets =
-    authentication.provider === "fireblocks"
+    authentication.account.provider === "fireblocks"
       ? await context.store.listCredentialWalletReferences(
           context.organizationId,
           loaded.predecessor.id
         )
       : [];
-  const checked = await checkCredentialReplacement(authentication, loaded.references, wallets);
+  const checked = await checkCredentialReplacement(
+    c.env,
+    authentication,
+    loaded.references,
+    wallets
+  );
   const check = checked.status;
   if (check === "retry_unknown") {
     const race = await settleCandidateOutcome(context, loaded, "retry_unknown", auditIntent);
@@ -651,7 +659,7 @@ export async function rollbackProviderCredential(
   let failureCode = "credential_storage_unavailable";
   let wallets: CredentialWalletReferenceRow[] = [];
   try {
-    let authentication: ByokCredentialAuthentication;
+    let authentication: ReplacementCredential;
     try {
       const predecessorSecret = await requireLifecycleCredentialSecret(context, predecessor.id);
       const secretStore = createPersistedSecretStore(
@@ -676,13 +684,18 @@ export async function rollbackProviderCredential(
       throw error;
     }
     failureCode = "provider_response_unknown";
-    if (authentication.provider === "fireblocks") {
+    if (authentication.account.provider === "fireblocks") {
       wallets = await context.store.listCredentialWalletReferences(
         context.organizationId,
         current.credential.id
       );
     }
-    const checked = await checkCredentialReplacement(authentication, current.references, wallets);
+    const checked = await checkCredentialReplacement(
+      c.env,
+      authentication,
+      current.references,
+      wallets
+    );
     const check = checked.status;
     if (check === "retry_unknown") {
       throw providerUnavailable("Credential provider is temporarily unavailable");
@@ -1575,30 +1588,41 @@ async function deactivationCommitIsVisible(
   }
 }
 
-/** One live keychain address read per distinct vault, including the primary vault. */
+/**
+ * The credential reference a lifecycle check sends under, and the provider-account fields its
+ * fingerprint and checks need. Those fields are held only in the stored payload today, so it is
+ * read for them and its secret dropped.
+ */
+interface ReplacementCredential {
+  credential: CustodyCredential;
+  account: ByokAccountFields;
+}
+
+/** One live address read per distinct vault, including the primary vault. */
 async function checkCredentialReplacement(
-  authentication: ByokCredentialAuthentication,
+  env: Env,
+  { credential, account }: ReplacementCredential,
   references: readonly CredentialReferenceRow[],
   wallets: readonly CredentialWalletReferenceRow[]
 ): Promise<ProviderCredentialRotationResult["rotation"]> {
-  const primary = await checkByokCredential(authentication);
+  const primary = await checkByokCredential(env, credential, account);
   if (primary.status !== "success")
     return primary.status === "failed"
       ? { status: "failed", code: "invalid_credentials" }
       : { status: "retry_unknown", code: "provider_response_unknown" };
   if (primary.fingerprint !== uniqueReferenceFingerprint(references))
     return { status: "failed", code: "provider_account_mismatch" };
-  if (authentication.provider !== "fireblocks") return { status: "success" };
+  if (account.provider !== "fireblocks") return { status: "success" };
   if (!primary.wallet) return { status: "retry_unknown", code: "provider_response_unknown" };
-  const addresses = new Map([[authentication.vaultAccountId, primary.wallet.address]]);
+  const addresses = new Map([[account.vaultAccountId, primary.wallet.address]]);
   for (const wallet of wallets) {
     const vaultId = denormalizeFireblocksWalletId(wallet.wallet_id);
     if (!/^\d{1,100}$/.test(vaultId))
       return { status: "failed", code: "provider_account_mismatch" };
     let address = addresses.get(vaultId);
     if (address === undefined) {
-      const checked = await checkByokCredential({
-        ...authentication,
+      const checked = await checkByokCredential(env, credential, {
+        ...account,
         vaultAccountId: vaultId,
       });
       if (checked.status === "failed") return { status: "failed", code: "invalid_credentials" };
@@ -1748,7 +1772,11 @@ async function readByokCredential(
   store: CredentialSecretStore,
   context: LifecycleContext,
   row: LifecycleCredentialWithSecretRow
-): Promise<ByokCredentialAuthentication> {
+): Promise<ReplacementCredential> {
+  const credential = byokCredentialRef({
+    storageBackend: row.storage_backend,
+    secretVersionRef: row.secret_version_ref,
+  });
   let payload: CredentialSecretPayload;
   try {
     payload = await store.read({ orgId: context.organizationId, stored: storedSecret(row) });
@@ -1759,7 +1787,7 @@ async function readByokCredential(
     }
     throw internalError();
   }
-  return parseByokCredential(row.provider, payload);
+  return { credential, account: byokAccountFields(parseByokCredential(row.provider, payload)) };
 }
 
 function storedSecret(row: LifecycleCredentialWithSecretRow): StoredCredentialSecret {
