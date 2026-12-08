@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { it, type TestContext } from "node:test";
+import type { SdpReleaseChannel } from "@sdp/types/release-channels";
+import { z } from "zod";
+import {
+  CREDENTIAL_ID,
+  CUSTOMER_FIREBLOCKS,
+  CUSTOMER_PRIVY,
+  localFileStore,
+  OTHER_CREDENTIAL_ID,
+  storeAnswer,
+  VERSION_1,
+  VERSION_2,
+} from "@/test/helpers/credential-store";
+import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
+import { channelOfferingOnlyManaged } from "@/test/helpers/release-channels";
+
+const CREDENTIAL = `/credentials/${CREDENTIAL_ID}`;
+const PRIVY_WRITE = { provider: "privy", payload: CUSTOMER_PRIVY };
+const FIREBLOCKS_WRITE = { provider: "fireblocks", payload: CUSTOMER_FIREBLOCKS };
+const KEY_ONLY = JSON.stringify({ apiSecretPem: CUSTOMER_FIREBLOCKS.apiSecretPem });
+
+const PEM = {
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+} as const;
+const rsaPem = (bits: number) =>
+  generateKeyPairSync("rsa", { modulusLength: bits, ...PEM }).privateKey;
+const EC_PEM = generateKeyPairSync("ec", { namedCurve: "P-256", ...PEM }).privateKey;
+
+async function credentialsApp(t: TestContext, releaseChannel?: SdpReleaseChannel) {
+  const { store } = await localFileStore(t);
+  const app = createForwardApp(t, { releaseChannel, credentialStore: store });
+  const request = async (path: string, init: ForwardRequest) => {
+    const response = await app.send(path, init);
+    return { status: response.status, body: z.json().parse(await response.json()) };
+  };
+  const post = (path: string, body: Record<string, unknown>, token?: "cron") =>
+    request(path, { method: "POST", body: JSON.stringify(body), token });
+  const get = (path: string, token?: "cron") => request(path, { token });
+  const postText = (path: string, body: string) => request(path, { method: "POST", body });
+  return { store, post, postText, get, logged: app.logged };
+}
+
+const error = (name: string) => ({ error: `sdp_safe_proxy_${name}` });
+
+it("admits the cron caller only to listing and destroying versions", async (t) => {
+  const { store, post, get } = await credentialsApp(t);
+  await store.create(CREDENTIAL_ID, "privy", JSON.stringify(CUSTOMER_PRIVY));
+  const refused = { status: 403, body: error("caller_not_allowed") };
+
+  assert.deepEqual(
+    [
+      await post(CREDENTIAL, PRIVY_WRITE, "cron"),
+      await post(`${CREDENTIAL}/versions`, PRIVY_WRITE, "cron"),
+      await post(`${CREDENTIAL}/fireblocks-csr`, {}, "cron"),
+      await post(`${CREDENTIAL}/fireblocks-api-key`, { apiKey: "cust-r8m" }, "cron"),
+      await post(`${CREDENTIAL}/versions/1/disable`, {}, "cron"),
+      await get(`${CREDENTIAL}/versions`, "cron"),
+      await post(`${CREDENTIAL}/versions/1/destroy`, {}, "cron"),
+    ],
+    [
+      refused,
+      refused,
+      refused,
+      refused,
+      refused,
+      { status: 200, body: { versions: [{ ref: VERSION_1, state: "enabled" }] } },
+      { status: 200, body: { ref: VERSION_1, state: "destroyed" } },
+    ]
+  );
+  assert.equal((await store.listVersions(CREDENTIAL_ID)).length, 1);
+});
+
+it("refuses a write that is not exactly its provider's authentication, and stores nothing", async (t) => {
+  const { store, post, postText } = await credentialsApp(t);
+  const fireblocks = (apiSecretPem: string) => ({
+    provider: "fireblocks",
+    payload: { ...CUSTOMER_FIREBLOCKS, apiSecretPem },
+  });
+  const writes = [
+    [CREDENTIAL, { provider: "coinbase_cdp", payload: CUSTOMER_PRIVY }, "invalid_request"],
+    [CREDENTIAL, { provider: "privy", payload: { appId: "cust_app_r8m" } }, "invalid_request"],
+    [
+      CREDENTIAL,
+      { ...PRIVY_WRITE, payload: { ...CUSTOMER_PRIVY, env: "devnet" } },
+      "invalid_request",
+    ],
+    [CREDENTIAL, { ...PRIVY_WRITE, label: "treasury" }, "invalid_request"],
+    [CREDENTIAL, fireblocks(rsaPem(1024)), "credential_payload_invalid"],
+    [CREDENTIAL, fireblocks(EC_PEM), "credential_payload_invalid"],
+    [CREDENTIAL, fireblocks("-----BEGIN PRIVATE KEY-----\nAAAA\n"), "credential_payload_invalid"],
+    [`${CREDENTIAL}/versions`, fireblocks(rsaPem(1024)), "credential_payload_invalid"],
+  ] as const;
+
+  for (const [path, body, refusal] of writes) {
+    assert.deepEqual(await post(path, body), { status: 400, body: error(refusal) }, refusal);
+  }
+  assert.deepEqual(await postText(CREDENTIAL, '{"provider":"privy"'), {
+    status: 400,
+    body: error("invalid_request"),
+  });
+  assert.equal(await storeAnswer(store.listVersions(CREDENTIAL_ID)), "not_found");
+});
+
+it("stores a Privy or Fireblocks credential as its first version, and refuses a second create", async (t) => {
+  const { store, post } = await credentialsApp(t);
+  const other = `/credentials/${OTHER_CREDENTIAL_ID}`;
+  const otherRef = `projects/sdp-test-project/secrets/sdp-provider-credentials-${OTHER_CREDENTIAL_ID}/versions/1`;
+
+  assert.deepEqual(
+    [
+      await post(CREDENTIAL, PRIVY_WRITE),
+      await post(other, FIREBLOCKS_WRITE),
+      await post(CREDENTIAL, { ...PRIVY_WRITE, payload: { appId: "a", appSecret: "b" } }),
+    ],
+    [
+      { status: 201, body: { ref: VERSION_1 } },
+      { status: 201, body: { ref: otherRef } },
+      { status: 409, body: error("credential_exists") },
+    ]
+  );
+  assert.deepEqual(JSON.parse(await store.read(VERSION_1)), CUSTOMER_PRIVY);
+  assert.deepEqual(JSON.parse(await store.read(otherRef)), CUSTOMER_FIREBLOCKS);
+});
+
+it("adds, lists, disables and destroys versions by their refs", async (t) => {
+  const { store, post, get } = await credentialsApp(t);
+  await store.create(CREDENTIAL_ID, "privy", JSON.stringify(CUSTOMER_PRIVY));
+  const second = { appId: "cust_app_r8m", appSecret: "rotated-r8m" };
+
+  assert.deepEqual(
+    [
+      await post(`${CREDENTIAL}/versions`, { provider: "privy", payload: second }),
+      await post(`${CREDENTIAL}/versions/1/disable`, {}),
+      await get(`${CREDENTIAL}/versions`),
+      await post(`${CREDENTIAL}/versions/1/destroy`, {}),
+      await post(`${CREDENTIAL}/versions/1/disable`, {}),
+      await post(`${CREDENTIAL}/versions/latest/disable`, {}),
+      await post(`/credentials/${OTHER_CREDENTIAL_ID}/versions`, PRIVY_WRITE),
+      await get(`/credentials/${OTHER_CREDENTIAL_ID}/versions`),
+    ],
+    [
+      { status: 201, body: { ref: VERSION_2 } },
+      { status: 200, body: { ref: VERSION_1, state: "disabled" } },
+      {
+        status: 200,
+        body: {
+          versions: [
+            { ref: VERSION_1, state: "disabled" },
+            { ref: VERSION_2, state: "enabled" },
+          ],
+        },
+      },
+      { status: 200, body: { ref: VERSION_1, state: "destroyed" } },
+      { status: 409, body: error("credential_version_destroyed") },
+      { status: 404, body: error("not_found") },
+      { status: 404, body: error("not_found") },
+      { status: 404, body: error("not_found") },
+    ]
+  );
+  assert.deepEqual(JSON.parse(await store.read(VERSION_2)), second);
+});
+
+function derElement(bytes: Buffer, at: number) {
+  const first = bytes[at + 1];
+  const lengthBytes = first & 0x80 ? first & 0x7f : 0;
+  const length = lengthBytes === 0 ? first : bytes.readUIntBE(at + 2, lengthBytes);
+  const start = at + 2 + lengthBytes;
+  return {
+    element: bytes.subarray(at, start + length),
+    content: bytes.subarray(start, start + length),
+  };
+}
+
+function derChildren(element: Buffer): Buffer[] {
+  const { content } = derElement(element, 0);
+  const children: Buffer[] = [];
+  for (let at = 0; at < content.length; ) {
+    const { element: child } = derElement(content, at);
+    children.push(child);
+    at += child.length;
+  }
+  return children;
+}
+
+it("issues a CSR for a 4096-bit key it keeps as the first version, and refuses a second", async (t) => {
+  const { store, post } = await credentialsApp(t);
+  const issued = await post(`${CREDENTIAL}/fireblocks-csr`, {});
+  assert.equal(issued.status, 201);
+  const { ref, csrPem } = z
+    .strictObject({ ref: z.string(), csrPem: z.string() })
+    .parse(issued.body);
+  assert.equal(ref, VERSION_1);
+
+  const csr = Buffer.from(csrPem.replace(/-----[A-Z ]+-----|\s/g, ""), "base64");
+  const [info, , signature] = derChildren(csr);
+  const [, subject, publicKeyInfo] = derChildren(info);
+  const publicKey = createPublicKey({ key: publicKeyInfo, format: "der", type: "spki" });
+  assert.ok(verify("sha256", info, publicKey, derElement(signature, 0).content.subarray(1)));
+  assert.deepEqual(publicKey.asymmetricKeyDetails, {
+    modulusLength: 4096,
+    publicExponent: 65537n,
+  });
+  assert.ok(subject.includes(`SDP Fireblocks ${CREDENTIAL_ID}`));
+
+  const stored = z
+    .strictObject({ apiSecretPem: z.string() })
+    .parse(JSON.parse(await store.read(ref)));
+  const storedPublicKey = createPublicKey(stored.apiSecretPem).export({
+    type: "spki",
+    format: "der",
+  });
+  assert.ok(storedPublicKey.equals(publicKeyInfo), "the CSR names the stored key");
+  assert.deepEqual(await post(`${CREDENTIAL}/fireblocks-csr`, {}), {
+    status: 409,
+    body: error("credential_exists"),
+  });
+});
+
+it("joins the API key to the CSR key in a new version, disables the key-only one, and refuses a repeat", async (t) => {
+  const { store, post, get } = await credentialsApp(t);
+  await store.create(CREDENTIAL_ID, "fireblocks", KEY_ONLY);
+  const apiKey = { apiKey: CUSTOMER_FIREBLOCKS.apiKey };
+
+  assert.deepEqual(
+    [
+      await post(`${CREDENTIAL}/fireblocks-api-key`, { ...apiKey, label: "ops" }),
+      await post(`${CREDENTIAL}/fireblocks-api-key`, apiKey),
+      await post(`${CREDENTIAL}/fireblocks-api-key`, { apiKey: "cust-other-r8m" }),
+      await post(`/credentials/${OTHER_CREDENTIAL_ID}/fireblocks-api-key`, apiKey),
+      await get(`${CREDENTIAL}/versions`),
+    ],
+    [
+      { status: 400, body: error("invalid_request") },
+      { status: 201, body: { ref: VERSION_2 } },
+      { status: 409, body: error("credential_api_key_exists") },
+      { status: 404, body: error("not_found") },
+      {
+        status: 200,
+        body: {
+          versions: [
+            { ref: VERSION_1, state: "disabled" },
+            { ref: VERSION_2, state: "enabled" },
+          ],
+        },
+      },
+    ]
+  );
+  assert.deepEqual(JSON.parse(await store.read(VERSION_2)), CUSTOMER_FIREBLOCKS);
+});
+
+it("stores only credentials of providers whose customer credentials are in the release channel", async (t) => {
+  const { releaseChannel, provider } = channelOfferingOnlyManaged();
+  const { store, post } = await credentialsApp(t, releaseChannel);
+  const write = { privy: PRIVY_WRITE, fireblocks: FIREBLOCKS_WRITE }[provider];
+  assert.deepEqual(await post(CREDENTIAL, write), {
+    status: 403,
+    body: error("provider_not_in_release_channel"),
+  });
+  assert.equal(await storeAnswer(store.listVersions(CREDENTIAL_ID)), "not_found");
+});
+
+it("logs a credential call by its endpoint pattern and outcome, never its payload or credential id", async (t) => {
+  const { store, post, logged } = await credentialsApp(t);
+  await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY);
+  await post(CREDENTIAL, PRIVY_WRITE);
+  await post(`/credentials/${OTHER_CREDENTIAL_ID}`, FIREBLOCKS_WRITE);
+  await post(`/credentials/${OTHER_CREDENTIAL_ID}/fireblocks-api-key`, { apiKey: "cust-r8m" });
+
+  // The mock parses every line strictly, so these are all the fields that could carry a value.
+  const fields = logged.map(({ level, caller, provider, endpoint, error, status }) => [
+    level,
+    caller,
+    provider,
+    endpoint,
+    error,
+    status,
+  ]);
+  const create = "POST /credentials/{credentialId}";
+  assert.deepEqual(fields, [
+    ["info", "api", "privy", create, null, 201],
+    ["warn", "api", "fireblocks", create, "sdp_safe_proxy_credential_exists", 409],
+    ["info", "api", "fireblocks", `${create}/fireblocks-api-key`, null, 201],
+  ]);
+});
