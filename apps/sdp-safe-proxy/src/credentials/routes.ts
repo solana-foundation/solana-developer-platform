@@ -1,15 +1,12 @@
-import {
-  type CredentialSecretVersionState,
-  isCredentialSecretVersionReadable,
-} from "@sdp/types/custody";
+import { isCredentialSecretVersionReadable } from "@sdp/types/custody";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import type { SafeProxyCaller } from "@/endpoints/callers";
 import type { SafeProxyProvider } from "@/endpoints/providers";
-import { badRequest, conflict, forbidden, notFound } from "@/errors";
+import { apiKeyExists, badRequest, forbidden, notFound } from "@/errors";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { inReleaseChannel } from "@/utils";
-import { fromStore } from "./failures";
+import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "./failures";
 import { generateFireblocksCsr } from "./fireblocks-csr";
 import {
   type CredentialWrite,
@@ -19,7 +16,7 @@ import {
   storedFireblocksVersion,
 } from "./payload";
 import { credentialIdSchema, versionNumberSchema } from "./ref";
-import type { CredentialStore, CredentialVersion } from "./store";
+import type { CredentialStore, CredentialVersion, CredentialVersionTarget } from "./store";
 
 const jsonSchema = z.json();
 
@@ -35,7 +32,16 @@ type Callers = readonly [SafeProxyCaller, ...SafeProxyCaller[]];
 const VERSION_CHANGES = {
   disable: { state: "disabled", callers: ["api"] },
   destroy: { state: "destroyed", callers: ["api", "cron"] },
-} as const satisfies Record<string, { state: CredentialSecretVersionState; callers: Callers }>;
+} as const satisfies Record<string, { state: CredentialVersionTarget; callers: Callers }>;
+
+/** Every store call of one request, under that request's single deadline. */
+type StoreCall = <T>(operation: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+
+function storeCall(c: Context<AppEnv>): StoreCall {
+  const signal = AbortSignal.timeout(CREDENTIAL_REQUEST_DEADLINE_MS);
+  const line = c.get("line");
+  return (operation) => fromStore("credentials", line, operation(signal));
+}
 
 function callers(allowed: Callers): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -85,6 +91,13 @@ async function credentialWrite(
   return { write, payload };
 }
 
+/** Readable versions, newest first. */
+function readableNewestFirst(versions: readonly CredentialVersion[]): CredentialVersion[] {
+  return versions
+    .filter((version) => isCredentialSecretVersionReadable(version.state))
+    .sort((left, right) => right.version - left.version);
+}
+
 /** Safe Proxy's own credential store endpoints. Payloads never appear in an answer or a log line. */
 export function credentialRoutes(options: {
   store: CredentialStore;
@@ -100,9 +113,10 @@ export function credentialRoutes(options: {
 
   app.post("/:credentialId", callers(["api"]), async (c) => {
     c.get("line").endpoint = "POST /credentials/{credentialId}";
+    const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     const { write, payload } = await credentialWrite(c);
-    const ref = await fromStore("credentials", store.create(credentialId, write.provider, payload));
+    const ref = await call((signal) => store.create(credentialId, write.provider, payload, signal));
     return c.json({ ref }, 201);
   });
 
@@ -110,33 +124,43 @@ export function credentialRoutes(options: {
   // it cannot authenticate a forwarded call until a version carrying the customer's API key is added.
   app.post("/:credentialId/fireblocks-csr", callers(["api"]), async (c) => {
     c.get("line").endpoint = "POST /credentials/{credentialId}/fireblocks-csr";
+    const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     admitProvider(c, "fireblocks");
     const { csrPem, privateKeyPem } = await generateFireblocksCsr(credentialId);
-    const ref = await fromStore(
-      "credentials",
-      store.create(credentialId, "fireblocks", JSON.stringify({ apiSecretPem: privateKeyPem }))
-    );
+    const keyOnly = JSON.stringify({ apiSecretPem: privateKeyPem });
+    const ref = await call((signal) => store.create(credentialId, "fireblocks", keyOnly, signal));
     return c.json({ ref, csrPem }, 201);
   });
 
   // Finishes a Fireblocks registration without the key leaving Safe Proxy: the customer's API key
-  // joins the CSR key in a new version, and the key-only version is disabled.
+  // joins the CSR key in a new version, and the key-only version is disabled. A repeat whose first
+  // call landed settles any key-only version still enabled and answers 409 with the landed ref.
   app.post("/:credentialId/fireblocks-api-key", callers(["api"]), async (c) => {
     c.get("line").endpoint = "POST /credentials/{credentialId}/fireblocks-api-key";
+    const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     admitProvider(c, "fireblocks");
     const body = fireblocksApiKeySchema.safeParse(await jsonBody(c));
     if (!body.success) throw badRequest("invalid_request");
-    const versions = await fromStore("credentials", store.listVersions(credentialId));
-    const latest = versions
-      .filter((version) => isCredentialSecretVersionReadable(version.state))
-      .at(-1);
+    const [latest, ...older] = readableNewestFirst(
+      await call((signal) => store.listVersions(credentialId, signal))
+    );
     if (latest === undefined) throw notFound();
-    const stored = storedFireblocksVersion(await fromStore("credentials", store.read(latest.ref)));
+    const stored = storedFireblocksVersion(await call((signal) => store.read(latest.ref, signal)));
     switch (stored.holds) {
-      case "api_key":
-        throw conflict("credential_api_key_exists");
+      case "api_key": {
+        for (const version of older) {
+          const held = storedFireblocksVersion(
+            await call((signal) => store.read(version.ref, signal))
+          );
+          if (held.holds !== "key_only") continue;
+          await call((signal) =>
+            store.changeVersionState(credentialId, version.version, "disabled", signal)
+          );
+        }
+        throw apiKeyExists(latest.ref);
+      }
       case "other":
         throw badRequest("credential_payload_invalid");
       case "key_only": {
@@ -145,10 +169,9 @@ export function credentialRoutes(options: {
           payload: { apiKey: body.data.apiKey, apiSecretPem: stored.apiSecretPem },
         });
         if (payload === null) throw badRequest("credential_payload_invalid");
-        const ref = await fromStore("credentials", store.addVersion(credentialId, payload));
-        await fromStore(
-          "credentials",
-          store.changeVersionState(credentialId, latest.version, "disabled")
+        const ref = await call((signal) => store.addVersion(credentialId, payload, signal));
+        await call((signal) =>
+          store.changeVersionState(credentialId, latest.version, "disabled", signal)
         );
         return c.json({ ref }, 201);
       }
@@ -161,26 +184,28 @@ export function credentialRoutes(options: {
 
   app.post("/:credentialId/versions", callers(["api"]), async (c) => {
     c.get("line").endpoint = "POST /credentials/{credentialId}/versions";
+    const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     const { payload } = await credentialWrite(c);
-    const ref = await fromStore("credentials", store.addVersion(credentialId, payload));
+    const ref = await call((signal) => store.addVersion(credentialId, payload, signal));
     return c.json({ ref }, 201);
   });
 
   app.get("/:credentialId/versions", callers(["api", "cron"]), async (c) => {
     c.get("line").endpoint = "GET /credentials/{credentialId}/versions";
+    const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
-    const versions = await fromStore("credentials", store.listVersions(credentialId));
+    const versions = await call((signal) => store.listVersions(credentialId, signal));
     return c.json({ versions: versions.map(answered) });
   });
 
   for (const [action, change] of Object.entries(VERSION_CHANGES)) {
     app.post(`/:credentialId/versions/:version/${action}`, callers(change.callers), async (c) => {
       c.get("line").endpoint = `POST /credentials/{credentialId}/versions/{n}/${action}`;
+      const call = storeCall(c);
       const { credentialId, version } = params(c, versionParams);
-      const changed = await fromStore(
-        "credentials",
-        store.changeVersionState(credentialId, version, change.state)
+      const changed = await call((signal) =>
+        store.changeVersionState(credentialId, version, change.state, signal)
       );
       return c.json(answered(changed));
     });

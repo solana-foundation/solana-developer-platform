@@ -11,6 +11,8 @@ export interface RequestLogLine {
   cluster: SolanaCluster | null;
   endpoint: string | null;
   error: string | null;
+  // Why the credential store could not answer; never a body or a payload.
+  store_cause: string | null;
   status: number;
   duration_ms: number;
 }

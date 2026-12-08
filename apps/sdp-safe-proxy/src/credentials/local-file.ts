@@ -1,13 +1,17 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import {
-  type CredentialSecretVersionState,
-  credentialSecretVersionChange,
-} from "@sdp/types/custody";
+import { credentialSecretVersionChange } from "@sdp/types/custody";
 import { z } from "zod";
 import { providerSchema } from "@/endpoints/match";
 import { parseVersionRef, type SecretLocation, secretId, versionName } from "./ref";
-import { type CredentialStore, CredentialStoreError, type CredentialVersion } from "./store";
+import {
+  type CredentialStore,
+  type CredentialVersion,
+  type CredentialVersionTarget,
+  storeRefusal,
+  storeUnavailable,
+  versionChangeRefusal,
+} from "./store";
 
 // A developer's machine only: plaintext credentials in one owner-only file per worktree.
 // Never bundled into the deployed image (scripts/build-node.mjs refuses it).
@@ -30,13 +34,12 @@ const fileSchema = z.strictObject({
 });
 type StoreFile = z.infer<typeof fileSchema>;
 
-function withState(stored: StoredVersion, to: CredentialSecretVersionState): StoredVersion {
+function withState(stored: StoredVersion, to: CredentialVersionTarget): StoredVersion {
   switch (to) {
     case "destroyed":
       return { state: "destroyed" };
-    case "enabled":
     case "disabled":
-      if (stored.state === "destroyed") throw new CredentialStoreError("transition_refused");
+      if (stored.state === "destroyed") throw storeRefusal("version_destroyed");
       return { state: to, payload: stored.payload };
     default: {
       const unreachable: never = to;
@@ -62,11 +65,15 @@ export function createLocalFileStore(options: {
   location: SecretLocation;
 }): CredentialStore {
   const { path, location } = options;
-  // One operation at a time, so a read-modify-write never loses a concurrent one.
+  // One operation at a time, so a read-modify-write never loses a concurrent one. That also
+  // means two creates never race here, unlike in Secret Manager.
   let queue: Promise<unknown> = Promise.resolve();
 
-  function exclusive<T>(operation: () => Promise<T>): Promise<T> {
-    const run = queue.then(operation);
+  function exclusive<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+    const run = queue.then(() => {
+      if (signal.aborted) throw storeUnavailable("file deadline");
+      return operation();
+    });
     // The caller receives the failure through `run`; the queue only waits for it to settle.
     queue = run.then(
       () => undefined,
@@ -80,16 +87,16 @@ export function createLocalFileStore(options: {
     try {
       text = await readFile(path, "utf8");
     } catch {
-      throw new CredentialStoreError("unavailable");
+      throw storeUnavailable("file read");
     }
     let json: unknown;
     try {
       json = JSON.parse(text);
     } catch {
-      throw new CredentialStoreError("unavailable");
+      throw storeUnavailable("file parse");
     }
     const parsed = fileSchema.safeParse(json);
-    if (!parsed.success) throw new CredentialStoreError("unavailable");
+    if (!parsed.success) throw storeUnavailable("file parse");
     return parsed.data;
   }
 
@@ -99,7 +106,7 @@ export function createLocalFileStore(options: {
       await writeFile(staged, JSON.stringify(file, null, 2), { mode: FILE_MODE });
       await rename(staged, path);
     } catch {
-      throw new CredentialStoreError("unavailable");
+      throw storeUnavailable("file write");
     }
   }
 
@@ -108,36 +115,35 @@ export function createLocalFileStore(options: {
   }
 
   return {
-    create(credentialId, provider, payload) {
-      return exclusive(async () => {
+    create(credentialId, provider, payload, signal) {
+      return exclusive(signal, async () => {
         const file = await load();
         const id = secretId(location, credentialId);
         // Retry contract, as in Secret Manager: a secret with no version is completed.
         const existing = file.secrets[id];
-        if (existing !== undefined && existing.versions.length > 0) {
-          throw new CredentialStoreError("exists");
-        }
+        if (existing !== undefined && existing.versions.length > 0) throw storeRefusal("exists");
         file.secrets[id] = { provider, versions: [{ state: "enabled", payload }] };
         await save(file);
         return ref(credentialId, 1);
       });
     },
 
-    addVersion(credentialId, payload) {
-      return exclusive(async () => {
+    addVersion(credentialId, payload, signal) {
+      return exclusive(signal, async () => {
         const file = await load();
         const secret = file.secrets[secretId(location, credentialId)];
-        if (secret === undefined) throw new CredentialStoreError("not_found");
+        if (secret === undefined) throw storeRefusal("not_found");
         secret.versions.push({ state: "enabled", payload });
         await save(file);
         return ref(credentialId, secret.versions.length);
       });
     },
 
-    listVersions(credentialId) {
-      return exclusive(async () => {
+    listVersions(credentialId, signal) {
+      return exclusive(signal, async () => {
         const secret = (await load()).secrets[secretId(location, credentialId)];
-        if (secret === undefined) throw new CredentialStoreError("not_found");
+        if (secret === undefined) throw storeRefusal("not_found");
+        // Stored in version order, which is oldest first.
         return secret.versions.map(
           (version, index): CredentialVersion => ({
             ref: ref(credentialId, index + 1),
@@ -148,19 +154,19 @@ export function createLocalFileStore(options: {
       });
     },
 
-    read(versionRef) {
-      return exclusive(async () => {
+    read(versionRef, signal) {
+      return exclusive(signal, async () => {
         const id = parseVersionRef(versionRef, location, [location.projectId]);
-        if (id === null) throw new CredentialStoreError("invalid_ref");
+        if (id === null) throw storeRefusal("invalid_ref");
         const secret = (await load()).secrets[secretId(location, id.credentialId)];
         const version = secret?.versions[id.version - 1];
-        if (version === undefined) throw new CredentialStoreError("not_found");
+        if (version === undefined) throw storeRefusal("not_found");
         switch (version.state) {
           case "enabled":
             return version.payload;
           case "disabled":
           case "destroyed":
-            throw new CredentialStoreError("not_found");
+            throw storeRefusal("not_found");
           default: {
             const unreachable: never = version;
             return unreachable;
@@ -169,20 +175,18 @@ export function createLocalFileStore(options: {
       });
     },
 
-    changeVersionState(credentialId, version, to) {
-      return exclusive(async () => {
+    changeVersionState(credentialId, version, to, signal) {
+      return exclusive(signal, async () => {
         const file = await load();
         const secret = file.secrets[secretId(location, credentialId)];
         const stored = secret?.versions[version - 1];
-        if (secret === undefined || stored === undefined) {
-          throw new CredentialStoreError("not_found");
-        }
+        if (secret === undefined || stored === undefined) throw storeRefusal("not_found");
         const change = credentialSecretVersionChange(stored.state, to);
         switch (change) {
           case "unchanged":
             return { ref: ref(credentialId, version), version, state: stored.state };
           case "refused":
-            throw new CredentialStoreError("transition_refused");
+            throw versionChangeRefusal(stored.state);
           case "apply":
             secret.versions[version - 1] = withState(stored, to);
             await save(file);

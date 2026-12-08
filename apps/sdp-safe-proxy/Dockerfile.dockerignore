@@ -22,6 +22,9 @@ skills
 
 .env
 .env.*
+# Local secrets, including the plaintext credential file the local entry keeps.
+.secrets
+**/.secrets
 
 .git
 .gitignore
