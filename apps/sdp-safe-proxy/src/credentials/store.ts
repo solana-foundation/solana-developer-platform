@@ -1,5 +1,5 @@
 import type { CredentialSecretVersionState } from "@sdp/types/custody";
-import type { SafeProxyProvider } from "@/endpoints/providers";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 
 export interface CredentialVersion {
   ref: string;

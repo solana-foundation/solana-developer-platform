@@ -1,6 +1,6 @@
+import type { SafeProxyCaller } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import type { SafeProxyCaller } from "./callers";
 
 export const digits = z.string().regex(/^[0-9]{1,100}$/);
 export const token = z.string().regex(/^[A-Za-z0-9_-]{1,255}$/);

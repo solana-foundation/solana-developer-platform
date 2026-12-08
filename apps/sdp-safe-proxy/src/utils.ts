@@ -3,8 +3,8 @@ import {
   isCustodyProviderInReleaseChannel,
   resolveSdpReleaseChannel,
 } from "@sdp/types/release-channels";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { z } from "zod";
-import type { SafeProxyProvider } from "./endpoints/providers";
 
 export const positiveInteger = z.coerce.number().int().positive();
 

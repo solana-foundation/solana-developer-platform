@@ -1,8 +1,7 @@
 import { isCredentialSecretVersionReadable } from "@sdp/types/custody";
+import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import type { SafeProxyCaller } from "@/endpoints/callers";
-import type { SafeProxyProvider } from "@/endpoints/providers";
 import { apiKeyExists, badRequest, forbidden, notFound } from "@/errors";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { inReleaseChannel } from "@/utils";

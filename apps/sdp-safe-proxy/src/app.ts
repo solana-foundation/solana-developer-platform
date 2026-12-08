@@ -1,4 +1,9 @@
 import type { CustodyMode } from "@sdp/types/custody";
+import {
+  SAFE_PROXY_CREDENTIAL_REF_HEADER,
+  SAFE_PROXY_FROM_PROVIDER_HEADER,
+  type SafeProxyProvider,
+} from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Hono, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -8,8 +13,6 @@ import { credentialFromPayload } from "./credentials/payload";
 import { credentialRoutes } from "./credentials/routes";
 import type { CredentialStore } from "./credentials/store";
 import { matchEndpoint } from "./endpoints/match";
-import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "./endpoints/protocol";
-import type { SafeProxyProvider } from "./endpoints/providers";
 import { badGateway, credentialUnusable, forbidden, internal, notFound } from "./errors";
 import type { RequestLogEntry } from "./logger";
 import { type AppEnv, bodyWithinLimit, logRequest } from "./middleware";
@@ -112,7 +115,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     requestLogEntry.cluster = match.cluster;
     requestLogEntry.endpoint = `${endpoint.method} ${endpoint.path}`;
 
-    const credentialRef = c.req.header(CREDENTIAL_REF_HEADER);
+    const credentialRef = c.req.header(SAFE_PROXY_CREDENTIAL_REF_HEADER);
     const mode: CustodyMode = credentialRef === undefined ? "managed" : "byok";
     if (!inReleaseChannel(match.provider, mode)) {
       throw forbidden("provider_not_in_release_channel");
@@ -151,7 +154,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       throw badGateway();
     }
 
-    const answerHeaders = new Headers({ [FROM_PROVIDER_HEADER]: "1" });
+    const answerHeaders = new Headers({ [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" });
     const contentType = answer.headers.get("content-type");
     if (contentType !== null) answerHeaders.set("content-type", contentType);
     return new Response(answer.body, { status: answer.status, headers: answerHeaders });
