@@ -772,6 +772,11 @@ export const CREDENTIAL_SECRET_VERSION_TRANSITIONS = {
   destroyed: ["enabled", "disabled"],
 } as const satisfies Record<CredentialSecretVersionState, readonly CredentialSecretVersionState[]>;
 
+/** Only an enabled version can be read. */
+export function isCredentialSecretVersionReadable(state: CredentialSecretVersionState): boolean {
+  return state === "enabled";
+}
+
 export type CredentialSecretVersionChange = "apply" | "unchanged" | "refused";
 
 /** What a store does when asked to move a version from `from` to `to`. Repeating a change is `unchanged`. */

@@ -112,7 +112,11 @@ export function createLocalFileStore(options: {
       return exclusive(async () => {
         const file = await load();
         const id = secretId(location, credentialId);
-        if (file.secrets[id] !== undefined) throw new CredentialStoreError("exists");
+        // Retry contract, as in Secret Manager: a secret with no version is completed.
+        const existing = file.secrets[id];
+        if (existing !== undefined && existing.versions.length > 0) {
+          throw new CredentialStoreError("exists");
+        }
         file.secrets[id] = { provider, versions: [{ state: "enabled", payload }] };
         await save(file);
         return ref(credentialId, 1);
@@ -137,6 +141,7 @@ export function createLocalFileStore(options: {
         return secret.versions.map(
           (version, index): CredentialVersion => ({
             ref: ref(credentialId, index + 1),
+            version: index + 1,
             state: version.state,
           })
         );
@@ -175,13 +180,13 @@ export function createLocalFileStore(options: {
         const change = credentialSecretVersionChange(stored.state, to);
         switch (change) {
           case "unchanged":
-            return { ref: ref(credentialId, version), state: stored.state };
+            return { ref: ref(credentialId, version), version, state: stored.state };
           case "refused":
             throw new CredentialStoreError("transition_refused");
           case "apply":
             secret.versions[version - 1] = withState(stored, to);
             await save(file);
-            return { ref: ref(credentialId, version), state: to };
+            return { ref: ref(credentialId, version), version, state: to };
           default: {
             const unreachable: never = change;
             return unreachable;
