@@ -440,6 +440,18 @@ export interface PaymentSubscriptionsRepository {
     input: CreatePreparedTransactionInput
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /**
+   * An authorization build's writes, in one database transaction: the subscription's derived
+   * addresses (when they changed) and the build. Null, with nothing written, when the subscription
+   * update matched nothing; `transaction` is null when another build holds the live slot.
+   */
+  saveAuthorizationBuild(input: {
+    subscriptionUpdate: UpdatePaymentSubscriptionInput | null;
+    preparedTransaction: CreatePreparedTransactionInput;
+  }): Promise<{
+    subscription: PaymentSubscriptionRow | null;
+    transaction: PaymentSubscriptionPreparedTransactionRow | null;
+  } | null>;
+  /**
    * Stamps a `submitted` build the reconciler read without a verdict, so it takes its turn at the
    * back of the queue instead of holding its head.
    */

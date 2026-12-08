@@ -11,7 +11,7 @@ import {
   paymentSubscriptionCollectionAttemptMetadataSchema,
 } from "@sdp/types/payments";
 import { z } from "zod";
-import type { DatabaseExecutor } from "@/db/client";
+import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { internalError } from "@/lib/errors";
 import type {
   CreatePaymentSubscriptionCollectionAttemptInput,
@@ -499,6 +499,21 @@ export function createPostgresPaymentSubscriptionsRepository(
         [params.id, params.organizationId, params.projectId, params.subscriptionId]
       );
       return row === null ? null : mapPreparedTransactionRow(row);
+    },
+
+    saveAuthorizationBuild({ subscriptionUpdate, preparedTransaction }) {
+      const run = async (executor: DatabaseExecutor) => {
+        const repo = createPostgresPaymentSubscriptionsRepository(executor);
+        let subscription: PaymentSubscriptionRow | null = null;
+        if (subscriptionUpdate !== null) {
+          subscription = await repo.updateSubscription(subscriptionUpdate);
+          if (subscription === null) return null;
+        }
+        const transaction = await repo.createPreparedTransaction(preparedTransaction);
+        return { subscription, transaction };
+      };
+      // Already inside a transaction when built over one, which has no nested BEGIN.
+      return "transaction" in db ? (db as DatabaseClient).transaction(run) : run(db);
     },
 
     async createPreparedTransaction(input) {

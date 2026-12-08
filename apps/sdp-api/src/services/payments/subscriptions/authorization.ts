@@ -28,6 +28,7 @@ import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import type {
+  CreatePreparedTransactionInput,
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionPreparedOperation,
   PaymentSubscriptionPreparedTransactionRow,
@@ -113,7 +114,7 @@ export async function buildSubscriptionAuthorization(input: {
   initiatedByKeyId: string | null;
 }): Promise<PreparedSubscriptionOperation> {
   const { env, repo, plan } = input;
-  let subscription = input.subscription;
+  const subscription = input.subscription;
   const terms = requireActivePlanTerms(plan);
   if (subscription.status !== "pending_authorization") {
     throw conflict("Only a subscription pending authorization can be authorized");
@@ -177,13 +178,8 @@ export async function buildSubscriptionAuthorization(input: {
     })
   );
 
-  subscription = await saveAuthorizationAddresses(repo, subscription, {
-    subscriberTokenAccount,
-    subscriptionPda,
-    subscriptionAuthorityAddress: authorityAddress,
-  });
-  return storeBuild({
-    repo,
+  // The bytes are built before anything is written, and both writes commit together.
+  const preparedTransaction = await preparedBuildInput({
     subscription,
     operation: "authorize",
     feePayer,
@@ -191,6 +187,34 @@ export async function buildSubscriptionAuthorization(input: {
     createdBy: input.createdBy,
     initiatedByKeyId: input.initiatedByKeyId,
   });
+  const addresses = {
+    subscriberTokenAccount,
+    subscriptionPda,
+    subscriptionAuthorityAddress: authorityAddress,
+  };
+  const unchanged =
+    subscription.subscriber_token_account === addresses.subscriberTokenAccount &&
+    subscription.subscription_pda === addresses.subscriptionPda &&
+    subscription.subscription_authority_address === addresses.subscriptionAuthorityAddress;
+  const saved = await repo.saveAuthorizationBuild({
+    subscriptionUpdate: unchanged
+      ? null
+      : {
+          subscriptionId: subscription.id,
+          ...tenantOf(subscription),
+          ...addresses,
+          expectedStatus: "pending_authorization",
+          updatedAt: new Date().toISOString(),
+        },
+    preparedTransaction,
+  });
+  if (saved === null) throw conflict("Subscription changed concurrently");
+  return answerStoredBuild(
+    repo,
+    saved.subscription ?? subscription,
+    "authorize",
+    saved.transaction
+  );
 }
 
 function sponsorshipScope(env: Env, subscription: PaymentSubscriptionRow) {
@@ -226,16 +250,16 @@ async function createSponsor(
 }
 
 /** Compiles a subscriber build with the sponsor as fee payer and stores it as the live one. */
-export async function storeBuild(input: {
-  repo: PaymentSubscriptionsRepository;
+/** The stored row for a subscriber build, from bytes built before anything is written. */
+async function preparedBuildInput(input: {
   subscription: PaymentSubscriptionRow;
   operation: PaymentSubscriptionPreparedOperation;
   feePayer: Address;
   instructions: Instruction[];
   createdBy: string | null;
   initiatedByKeyId: string | null;
-}): Promise<PreparedSubscriptionOperation> {
-  const { repo, subscription, operation } = input;
+}): Promise<CreatePreparedTransactionInput> {
+  const { subscription, operation } = input;
   const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
   const prepared = await buildPreparedSubscriptionTransaction(input.feePayer, input.instructions, [
     subscriber,
@@ -243,7 +267,7 @@ export async function storeBuild(input: {
   if (prepared.lastValidBlockHeight === undefined) {
     throw internalError("A subscriber build has no blockhash window");
   }
-  const created = await repo.createPreparedTransaction({
+  return {
     id: `pspt_${crypto.randomUUID()}`,
     ...tenantOf(subscription),
     subscriptionId: subscription.id,
@@ -255,9 +279,17 @@ export async function storeBuild(input: {
     createdBy: input.createdBy,
     initiatedByKeyId: input.initiatedByKeyId,
     createdAt: new Date().toISOString(),
-  });
+  };
+}
+
+/** The saved build, or the one a concurrent build saved in the live slot first. */
+async function answerStoredBuild(
+  repo: PaymentSubscriptionsRepository,
+  subscription: PaymentSubscriptionRow,
+  operation: PaymentSubscriptionPreparedOperation,
+  created: PaymentSubscriptionPreparedTransactionRow | null
+): Promise<PreparedSubscriptionOperation> {
   if (created) return { subscription, transaction: created };
-  // A concurrent build won the live slot: answer with it.
   const winner = await repo.getLivePreparedTransaction({
     ...tenantOf(subscription),
     subscriptionId: subscription.id,
@@ -265,6 +297,20 @@ export async function storeBuild(input: {
   });
   if (!winner) throw conflict("Subscription changed concurrently");
   return { subscription, transaction: winner };
+}
+
+/** Builds and saves a subscriber build that writes nothing else. */
+export async function storeBuild(input: {
+  repo: PaymentSubscriptionsRepository;
+  subscription: PaymentSubscriptionRow;
+  operation: PaymentSubscriptionPreparedOperation;
+  feePayer: Address;
+  instructions: Instruction[];
+  createdBy: string | null;
+  initiatedByKeyId: string | null;
+}): Promise<PreparedSubscriptionOperation> {
+  const created = await input.repo.createPreparedTransaction(await preparedBuildInput(input));
+  return answerStoredBuild(input.repo, input.subscription, input.operation, created);
 }
 
 /**
@@ -291,33 +337,6 @@ export async function answerLiveBuild(
     updatedAt: new Date().toISOString(),
   });
   return null;
-}
-
-async function saveAuthorizationAddresses(
-  repo: PaymentSubscriptionsRepository,
-  subscription: PaymentSubscriptionRow,
-  addresses: {
-    subscriberTokenAccount: Address;
-    subscriptionPda: Address;
-    subscriptionAuthorityAddress: Address;
-  }
-): Promise<PaymentSubscriptionRow> {
-  if (
-    subscription.subscriber_token_account === addresses.subscriberTokenAccount &&
-    subscription.subscription_pda === addresses.subscriptionPda &&
-    subscription.subscription_authority_address === addresses.subscriptionAuthorityAddress
-  ) {
-    return subscription;
-  }
-  const updated = await repo.updateSubscription({
-    subscriptionId: subscription.id,
-    ...tenantOf(subscription),
-    ...addresses,
-    expectedStatus: "pending_authorization",
-    updatedAt: new Date().toISOString(),
-  });
-  if (!updated) throw conflict("Subscription changed concurrently");
-  return updated;
 }
 
 /**
