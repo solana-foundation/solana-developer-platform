@@ -362,10 +362,6 @@ export interface PaymentSubscriptionsRepository {
     projectId: string;
   }): Promise<PaymentSubscriptionRow | null>;
   /**
-   * Whether a recurring payment owns the subscription: it names it, or an update attempt created
-   * or replaced it. SDP signs for those; the standalone routes do not.
-   */
-  /**
    * Direct plans (PRO-2493). Every write below is a compare-and-swap on the plan's state and
    * refuses a plan a recurring payment uses, returning null when it matched nothing.
    */
@@ -558,6 +554,10 @@ export interface PaymentSubscriptionsRepository {
     expectedStatus: PaymentSubscriptionStatus;
     canceledAt: string;
   }): Promise<PaymentSubscriptionRow | null>;
+  /**
+   * Whether a recurring payment owns the subscription: it names it, or an update attempt created
+   * or replaced it. SDP signs for those; the standalone routes do not.
+   */
   isRecurringPaymentSubscription(params: {
     subscriptionId: string;
     organizationId: string;

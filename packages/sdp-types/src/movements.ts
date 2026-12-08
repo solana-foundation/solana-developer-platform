@@ -148,7 +148,10 @@ export const MOVEMENTS = {
     kind: "start",
     actions: ["subscriptions.execute"],
   },
-  /** The fee sponsor's signature on a subscriber's resume of a canceled direct subscription. */
+  /**
+   * The fee sponsor's signature on a subscriber's resume of a direct subscription that is
+   * `canceling`, before its cancel takes effect.
+   */
   "subscriptions.resume": {
     module: "subscriptions",
     kind: "start",
