@@ -109,9 +109,110 @@ async function consumeBalanceStream(
 }
 
 /**
- * The wallet page's balances, kept current: the server's read first, then each balance the
- * API's stream pushes, or a 30 s re-read while the stream is not live. Only while the tab is
- * visible. Each new read also refreshes the page's other wallet data (activity, the card).
+ * Keep one wallet's balances coming: the API's push stream while the tab is visible,
+ * reconnecting when it ends, and a 30 s re-read whenever the stream is not live.
+ *
+ * @param walletId - The wallet to watch.
+ * @param handlers - `balances` receives each read; `live` reports whether pushes are flowing.
+ * @returns A stop function that aborts the stream and clears every timer and listener.
+ */
+export function watchWalletBalances(
+  walletId: string,
+  handlers: {
+    balances: (balances: CustodyWalletTokenBalance[]) => void;
+    live: (live: boolean) => void;
+  }
+): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  /** Every pending timer (poll, reconnect), so `stop` clears them all. */
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  let polling = false;
+  let reconnectDelay = 1_000;
+  let live = false;
+
+  const later = (delay: number, run: () => void) => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      run();
+    }, delay);
+    timers.add(timer);
+  };
+
+  const schedulePoll = () => {
+    if (polling || stopped) return;
+    polling = true;
+    later(BALANCE_REFRESH_INTERVAL_MS, async () => {
+      polling = false;
+      if (stopped || live) return;
+      if (document.visibilityState === "visible") {
+        await fetchWalletBalance(walletId)
+          .then(handlers.balances)
+          .catch(() => {});
+      }
+      schedulePoll();
+    });
+  };
+
+  const setLive = (next: boolean) => {
+    live = next;
+    handlers.live(next);
+    if (!next) schedulePoll();
+  };
+
+  const connect = async () => {
+    // One stream at a time: a reconnect timer and a tab coming back can both call this.
+    if (stopped || controller !== null || document.visibilityState !== "visible") return;
+    const own = new AbortController();
+    controller = own;
+    try {
+      const response = await dashboardRequest(
+        `/api/dashboard/wallets/${encodeURIComponent(walletId)}/balance-stream`,
+        { method: "GET", cache: "no-store", signal: own.signal }
+      );
+      if (!response.ok || response.body === null) {
+        // A refused stream (no access, module off) will not start working on retry.
+        setLive(false);
+        if (response.status >= 400 && response.status < 500) return;
+        throw new Error(`balance stream ${response.status}`);
+      }
+      reconnectDelay = 1_000;
+      await consumeBalanceStream(response.body, { status: setLive, balances: handlers.balances });
+    } catch {
+      if (stopped) return;
+      setLive(false);
+      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    }
+    if (controller === own) controller = null;
+    // The API ends each stream every few minutes; reconnect, and its first read catches up.
+    if (!stopped) later(reconnectDelay, () => void connect());
+  };
+
+  const disconnect = () => {
+    controller?.abort();
+    controller = null;
+  };
+
+  const onVisibility = () => {
+    if (document.visibilityState === "visible") void connect();
+    if (document.visibilityState === "hidden") disconnect();
+  };
+
+  void connect();
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    stopped = true;
+    disconnect();
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}
+
+/**
+ * The wallet page's balances, kept current: the server's read first, then each balance
+ * `watchWalletBalances` delivers. Each new read also refreshes the page's other wallet data
+ * (activity, the card).
  *
  * @param walletId - The wallet on the page.
  * @param serverBalances - The page's server read; a new one (router.refresh) replaces the state.
@@ -127,98 +228,18 @@ export function useLiveWalletBalances(
   const promise = current.server === serverBalances ? current.promise : serverBalances;
 
   useEffect(() => {
-    let stopped = false;
-    let controller: AbortController | null = null;
-    /** Every pending timer (poll, reconnect), so the cleanup below clears them all. */
-    const timers = new Set<ReturnType<typeof setTimeout>>();
-    let polling = false;
-    const later = (delay: number, run: () => void) => {
-      const timer = setTimeout(() => {
-        timers.delete(timer);
-        run();
-      }, delay);
-      timers.add(timer);
-    };
-    let reconnectDelay = 1_000;
-    let live = false;
-
-    const apply = (balances: CustodyWalletTokenBalance[]) => {
-      setCurrent({ server: serverBalances, promise: fulfilled({ balances, error: null }) });
-      void mutate((key) =>
-        Array.isArray(key) && key[0] === custodyQueryKeys.walletActivity({ walletId })[0]
-          ? key[1] === walletId
-          : key === custodyQueryKeys.walletCardBalances()
-      );
-    };
-
-    const schedulePoll = () => {
-      if (polling || stopped) return;
-      polling = true;
-      later(BALANCE_REFRESH_INTERVAL_MS, async () => {
-        polling = false;
-        if (stopped || live) return;
-        if (document.visibilityState === "visible") {
-          await fetchWalletBalance(walletId)
-            .then(apply)
-            .catch(() => {});
-        }
-        schedulePoll();
-      });
-    };
-
-    const setLive = (next: boolean) => {
-      live = next;
-      setState(next ? "live" : "polling");
-      if (!next) schedulePoll();
-    };
-
-    const connect = async () => {
-      // One stream at a time: a reconnect timer and a tab coming back can both call this.
-      if (stopped || controller !== null || document.visibilityState !== "visible") return;
-      const own = new AbortController();
-      controller = own;
-      try {
-        const response = await dashboardRequest(
-          `/api/dashboard/wallets/${encodeURIComponent(walletId)}/balance-stream`,
-          { method: "GET", cache: "no-store", signal: own.signal }
+    const stop = watchWalletBalances(walletId, {
+      balances(balances) {
+        setCurrent({ server: serverBalances, promise: fulfilled({ balances, error: null }) });
+        void mutate((key) =>
+          Array.isArray(key) && key[0] === custodyQueryKeys.walletActivity({ walletId })[0]
+            ? key[1] === walletId
+            : key === custodyQueryKeys.walletCardBalances()
         );
-        if (!response.ok || response.body === null) {
-          // A refused stream (no access, module off) will not start working on retry.
-          setLive(false);
-          if (response.status >= 400 && response.status < 500) return;
-          throw new Error(`balance stream ${response.status}`);
-        }
-        reconnectDelay = 1_000;
-        await consumeBalanceStream(response.body, { status: setLive, balances: apply });
-      } catch {
-        if (stopped) return;
-        setLive(false);
-        reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
-      }
-      if (controller === own) controller = null;
-      // The API ends each stream every few minutes; reconnect, and its first read catches up.
-      if (!stopped) later(reconnectDelay, () => void connect());
-    };
-
-    const disconnect = () => {
-      controller?.abort();
-      controller = null;
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void connect();
-      if (document.visibilityState === "hidden") disconnect();
-    };
-
-    void connect();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      stopped = true;
-      disconnect();
-      for (const timer of timers) clearTimeout(timer);
-      timers.clear();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
+      },
+      live: (live) => setState(live ? "live" : "polling"),
+    });
+    return stop;
   }, [walletId, serverBalances, mutate]);
 
   return { balancesPromise: promise, state };
