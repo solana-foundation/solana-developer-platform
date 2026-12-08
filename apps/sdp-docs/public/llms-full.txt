@@ -345,7 +345,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `counterparties` | `counterparties.read`, `counterparties.manage`, `counterparties.execute` | Counterparties, their accounts, and provider requirements |
 | `transactions` | `transactions.read` | The unified transaction list; each row also needs the read of its own module |
 | `recurring` | `recurring.read`, `recurring.manage`, `recurring.execute` | Recurring payments and their collection attempts |
-| `subscriptions` | `subscriptions.read`, `subscriptions.manage`, `subscriptions.execute` | Subscription plans, subscriptions and their collection attempts |
+| `subscriptions` | `subscriptions.read`, `subscriptions.execute` | Subscription plans, subscriptions and their collection attempts |
 | `wallets` | `wallets.read`, `wallets.manage`, `wallets.execute` | Custody wallets and their balances |
 | `compliance` | `compliance.execute` | Address screening |
 | `projects` | `projects.read` | Projects and provider availability |
@@ -25198,7 +25198,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-s
 
 This stores SDP backend state and Solana subscriptions program identifiers; it does not by itself create the on-chain plan.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Headers
 
@@ -25376,7 +25376,7 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -25505,9 +25505,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -25764,7 +25764,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 This derives and stores the plan PDA but does not submit the transaction.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -25942,7 +25942,7 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26059,9 +26059,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans/psp
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -26597,7 +26597,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-s
 
 The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Headers
 
@@ -26747,7 +26747,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26851,9 +26851,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -27425,7 +27425,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 The transaction must still be signed and submitted by the client.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -27583,7 +27583,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -27672,9 +27672,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {

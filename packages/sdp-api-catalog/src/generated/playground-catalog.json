@@ -8640,9 +8640,6 @@
     "subscriptions.read": {
       "module": "subscriptions"
     },
-    "subscriptions.manage": {
-      "module": "subscriptions"
-    },
     "subscriptions.execute": {
       "module": "subscriptions"
     },

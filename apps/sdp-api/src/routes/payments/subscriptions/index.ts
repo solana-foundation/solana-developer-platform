@@ -26,7 +26,7 @@ export const subscriptions = new Hono<{ Bindings: Env }>();
 
 subscriptions.post(
   "/",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(createSubscriptionSchema),
   authorize(authorizeSubscriptionCreate),
   idempotent({ key: "accepted", serverErrors: "store" }),
@@ -41,7 +41,7 @@ subscriptions.post(
 );
 subscriptions.post(
   "/:subscriptionId/cancel/build-unsigned-transaction",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(prepareSubscriptionLifecycleSchema),
   prepareCancelSubscription
 );

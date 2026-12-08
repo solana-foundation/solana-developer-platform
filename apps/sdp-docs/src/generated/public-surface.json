@@ -75,7 +75,7 @@
     },
     {
       "module": "subscriptions",
-      "verbs": ["read", "manage", "execute"]
+      "verbs": ["read", "execute"]
     },
     {
       "module": "wallets",
