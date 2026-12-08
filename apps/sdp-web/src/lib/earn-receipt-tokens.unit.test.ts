@@ -34,13 +34,22 @@ describe("withReceiptTokenNames", () => {
   });
 });
 
-const holding = (shareMint: string, shares?: string, tokenValue?: string) => ({
-  label: "Steakhouse USDC",
-  shareMint,
-  tokenMint: "UsdcMint",
-  ...(shares === undefined ? {} : { shares }),
-  ...(tokenValue === undefined ? {} : { tokenValue }),
-});
+function holding(shareMint: string, shares?: string, tokenValue?: string) {
+  const position: {
+    label: string;
+    shareMint: string;
+    tokenMint: string;
+    shares?: string;
+    tokenValue?: string;
+  } = {
+    label: "Steakhouse USDC",
+    shareMint,
+    tokenMint: "UsdcMint",
+  };
+  if (shares !== undefined) position.shares = shares;
+  if (tokenValue !== undefined) position.tokenValue = tokenValue;
+  return position;
+}
 
 describe("receiptHoldingsFromPositions", () => {
   it("keys each holding by its share mint", () => {

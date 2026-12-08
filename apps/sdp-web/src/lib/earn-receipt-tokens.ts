@@ -115,12 +115,10 @@ export function receiptHoldingsFromPositions(
       holdings.set(position.shareMint, { label: first.label, tokenMint: first.tokenMint });
       continue;
     }
-    holdings.set(position.shareMint, {
-      label: position.label,
-      tokenMint: position.tokenMint,
-      ...(position.shares === undefined ? {} : { shares: position.shares }),
-      ...(position.tokenValue === undefined ? {} : { tokenValue: position.tokenValue }),
-    });
+    const holding: EarnReceiptHolding = { label: position.label, tokenMint: position.tokenMint };
+    if (position.shares !== undefined) holding.shares = position.shares;
+    if (position.tokenValue !== undefined) holding.tokenValue = position.tokenValue;
+    holdings.set(position.shareMint, holding);
   }
   return holdings;
 }
