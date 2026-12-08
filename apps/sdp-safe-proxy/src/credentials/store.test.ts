@@ -11,6 +11,7 @@ import { z } from "zod";
 import {
   CREDENTIAL_ID,
   localFileStore,
+  NO_DEADLINE,
   OTHER_CREDENTIAL_ID,
   STORE_LOCATION,
   storeAnswer,
@@ -19,7 +20,24 @@ import {
 } from "@/test/helpers/credential-store";
 import { fakeSecretManager } from "@/test/helpers/secret-manager";
 import { createSecretManagerStore } from "./secret-manager";
-import type { CredentialStore, CredentialStoreFailure, CredentialVersion } from "./store";
+import type {
+  CredentialStore,
+  CredentialStoreFailure,
+  CredentialVersion,
+  CredentialVersionTarget,
+} from "./store";
+
+const signal = NO_DEADLINE;
+
+function secretManager() {
+  const google = fakeSecretManager(STORE_LOCATION);
+  const store = createSecretManagerStore({
+    location: STORE_LOCATION,
+    fetch: google.fetch,
+    now: Date.now,
+  });
+  return { google, store };
+}
 
 interface Backend {
   store: CredentialStore;
@@ -45,12 +63,7 @@ const BACKENDS = {
     };
   },
   "Secret Manager": async () => {
-    const google = fakeSecretManager(STORE_LOCATION);
-    const store = createSecretManagerStore({
-      location: STORE_LOCATION,
-      fetch: google.fetch,
-      now: Date.now,
-    });
+    const { google, store } = secretManager();
     return {
       store,
       leaveWithoutVersion: async (credentialId) => google.leaveWithoutVersion(credentialId),
@@ -60,7 +73,7 @@ const BACKENDS = {
 } as const satisfies Record<string, (t: TestContext) => Promise<Backend>>;
 
 interface Step {
-  to: CredentialSecretVersionState;
+  to: CredentialVersionTarget;
   answer: CredentialVersion | CredentialStoreFailure;
   read: string;
 }
@@ -72,39 +85,41 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
   describe(`${backend} credential store`, () => {
     it("creates a credential's first version and reads it by the ref it answers", async (t) => {
       const { store } = await open(t);
-      const ref = await store.create(CREDENTIAL_ID, "privy", FIRST);
+      const ref = await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       assert.equal(ref, VERSION_1);
-      assert.equal(await store.read(ref), FIRST);
+      assert.equal(await store.read(ref, signal), FIRST);
     });
 
     it("completes a create whose secret holds no version, and refuses one holding a version", async (t) => {
       const { store, leaveWithoutVersion } = await open(t);
       await leaveWithoutVersion(CREDENTIAL_ID);
-      assert.equal(await store.create(CREDENTIAL_ID, "privy", FIRST), VERSION_1);
-      assert.equal(await storeAnswer(store.create(CREDENTIAL_ID, "privy", SECOND)), "exists");
-      assert.equal(await store.read(VERSION_1), FIRST);
-    });
-
-    it("adds versions to a credential it holds and lists each with its state", async (t) => {
-      const { store } = await open(t);
-      await store.create(CREDENTIAL_ID, "privy", FIRST);
-      assert.equal(await store.addVersion(CREDENTIAL_ID, SECOND), VERSION_2);
-      assert.equal(await store.read(VERSION_2), SECOND);
-      const listed = await store.listVersions(CREDENTIAL_ID);
-      assert.deepEqual(
-        listed.sort((a, b) => a.version - b.version),
-        [
-          { ref: VERSION_1, version: 1, state: "enabled" },
-          { ref: VERSION_2, version: 2, state: "enabled" },
-        ]
+      assert.equal(await store.create(CREDENTIAL_ID, "privy", FIRST, signal), VERSION_1);
+      assert.equal(
+        await storeAnswer(store.create(CREDENTIAL_ID, "privy", SECOND, signal)),
+        "exists"
       );
-      assert.equal(await storeAnswer(store.addVersion(OTHER_CREDENTIAL_ID, SECOND)), "not_found");
-      assert.equal(await storeAnswer(store.listVersions(OTHER_CREDENTIAL_ID)), "not_found");
+      assert.equal(await store.read(VERSION_1, signal), FIRST);
     });
 
-    it("moves a version only along the shared transitions and reads only an enabled one", async (t) => {
+    it("adds versions to a credential it holds and lists each with its state, oldest first", async (t) => {
       const { store } = await open(t);
-      await store.create(CREDENTIAL_ID, "privy", FIRST);
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+      assert.equal(await store.addVersion(CREDENTIAL_ID, SECOND, signal), VERSION_2);
+      assert.equal(await store.read(VERSION_2, signal), SECOND);
+      assert.deepEqual(await store.listVersions(CREDENTIAL_ID, signal), [
+        { ref: VERSION_1, version: 1, state: "enabled" },
+        { ref: VERSION_2, version: 2, state: "enabled" },
+      ]);
+      assert.equal(
+        await storeAnswer(store.addVersion(OTHER_CREDENTIAL_ID, SECOND, signal)),
+        "not_found"
+      );
+      assert.equal(await storeAnswer(store.listVersions(OTHER_CREDENTIAL_ID, signal)), "not_found");
+    });
+
+    it("disables a version, destroys it, refuses to move it out of destroyed, and reads only an enabled one", async (t) => {
+      const { store } = await open(t);
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       const version1 = (state: CredentialSecretVersionState) => ({
         ref: VERSION_1,
         version: 1,
@@ -112,26 +127,26 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
       });
       const expected: Step[] = [
         { to: "disabled", answer: version1("disabled"), read: "not_found" },
-        { to: "enabled", answer: "transition_refused", read: "not_found" },
+        { to: "disabled", answer: version1("disabled"), read: "not_found" },
         { to: "destroyed", answer: version1("destroyed"), read: "not_found" },
-        { to: "disabled", answer: "transition_refused", read: "not_found" },
+        { to: "disabled", answer: "version_destroyed", read: "not_found" },
         { to: "destroyed", answer: version1("destroyed"), read: "not_found" },
       ];
       const steps: Step[] = [];
       for (const { to } of expected) {
-        const answer = await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 1, to));
-        steps.push({ to, answer, read: await storeAnswer(store.read(VERSION_1)) });
+        const answer = await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 1, to, signal));
+        steps.push({ to, answer, read: await storeAnswer(store.read(VERSION_1, signal)) });
       }
       assert.deepEqual(steps, expected);
       assert.equal(
-        await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 2, "disabled")),
+        await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 2, "disabled", signal)),
         "not_found"
       );
     });
 
     it("refuses a ref outside its project, prefix or exact-version form", async (t) => {
       const { store } = await open(t);
-      await store.create(CREDENTIAL_ID, "privy", FIRST);
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       const refs = [
         `projects/other-project/secrets/sdp-provider-credentials-${CREDENTIAL_ID}/versions/1`,
         `projects/sdp-test-project/secrets/other-prefix-${CREDENTIAL_ID}/versions/1`,
@@ -140,18 +155,18 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
         "projects/sdp-test-project/secrets/sdp-provider-credentials-cred_42/versions/1",
         `projects/sdp-test-project/secrets/sdp-provider-credentials-${CREDENTIAL_ID}`,
       ];
-      const outcomes = await Promise.all(refs.map((ref) => storeAnswer(store.read(ref))));
+      const outcomes = await Promise.all(refs.map((ref) => storeAnswer(store.read(ref, signal))));
       assert.deepEqual(outcomes, Array(refs.length).fill("invalid_ref"));
     });
 
     it("answers unavailable while its backing store cannot be reached", async (t) => {
       const { store, goDown } = await open(t);
-      await store.create(CREDENTIAL_ID, "privy", FIRST);
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       await goDown();
       assert.deepEqual(
         [
-          await storeAnswer(store.read(VERSION_1)),
-          await storeAnswer(store.create(OTHER_CREDENTIAL_ID, "privy", FIRST)),
+          await storeAnswer(store.read(VERSION_1, signal)),
+          await storeAnswer(store.create(OTHER_CREDENTIAL_ID, "privy", FIRST, signal)),
         ],
         ["unavailable", "unavailable"]
       );
@@ -159,29 +174,51 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
   });
 }
 
-it("moves a version from enabled to disabled or destroyed, from disabled only to destroyed, and never out of destroyed", () => {
-  assert.deepEqual([...CREDENTIAL_SECRET_VERSION_STATES].sort(), [
-    "destroyed",
-    "disabled",
-    "enabled",
+it("keeps the first of two racing creates and destroys the version the second added", async () => {
+  const { google, store } = secretManager();
+  google.raceNextAdd(FIRST);
+  assert.equal(await storeAnswer(store.create(CREDENTIAL_ID, "privy", SECOND, signal)), "exists");
+  assert.deepEqual(await store.listVersions(CREDENTIAL_ID, signal), [
+    { ref: VERSION_1, version: 1, state: "enabled" },
+    { ref: VERSION_2, version: 2, state: "destroyed" },
   ]);
-  const table: [
-    CredentialSecretVersionState,
-    CredentialSecretVersionState,
-    CredentialSecretVersionChange,
-  ][] = [
-    ["enabled", "enabled", "unchanged"],
-    ["enabled", "disabled", "apply"],
-    ["enabled", "destroyed", "apply"],
-    ["disabled", "enabled", "refused"],
-    ["disabled", "disabled", "unchanged"],
-    ["disabled", "destroyed", "apply"],
-    ["destroyed", "enabled", "refused"],
-    ["destroyed", "disabled", "refused"],
-    ["destroyed", "destroyed", "unchanged"],
-  ];
+  assert.equal(await store.read(VERSION_1, signal), FIRST);
+});
+
+it("decides a disable again when a destroy lands first, and answers that the version is destroyed", async () => {
+  const { google, store } = secretManager();
+  await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+  google.raceNextStateChange("DESTROYED");
   assert.deepEqual(
-    table.map(([from, to]) => [from, to, credentialSecretVersionChange(from, to)]),
-    table
+    [
+      await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 1, "disabled", signal)),
+      await store.listVersions(CREDENTIAL_ID, signal),
+    ],
+    ["version_destroyed", [{ ref: VERSION_1, version: 1, state: "destroyed" }]]
   );
+});
+
+const CHANGES = {
+  "enabled->enabled": "unchanged",
+  "enabled->disabled": "apply",
+  "enabled->destroyed": "apply",
+  "disabled->enabled": "refused",
+  "disabled->disabled": "unchanged",
+  "disabled->destroyed": "apply",
+  "destroyed->enabled": "refused",
+  "destroyed->disabled": "refused",
+  "destroyed->destroyed": "unchanged",
+} as const satisfies Record<
+  `${CredentialSecretVersionState}->${CredentialSecretVersionState}`,
+  CredentialSecretVersionChange
+>;
+
+it("moves a version from enabled to disabled or destroyed, from disabled only to destroyed, and never out of destroyed", () => {
+  const decided = CREDENTIAL_SECRET_VERSION_STATES.flatMap((from) =>
+    CREDENTIAL_SECRET_VERSION_STATES.map((to) => [
+      `${from}->${to}`,
+      credentialSecretVersionChange(from, to),
+    ])
+  );
+  assert.deepEqual(Object.fromEntries(decided), CHANGES);
 });

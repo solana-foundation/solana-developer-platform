@@ -31,6 +31,9 @@ export const CUSTOMER_FIREBLOCKS = {
 } as const;
 export const CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM = customerKeys.publicKey;
 
+/** For a store call whose request deadline is not what the test is about. */
+export const NO_DEADLINE: AbortSignal = new AbortController().signal;
+
 /** A real local file store in a directory removed after the test. */
 export async function localFileStore(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "sdp-safe-proxy-credentials-"));
