@@ -7,7 +7,7 @@ import type {
   EarnWalletTokenTotal,
 } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCorePosition, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +18,13 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
+
+/**
+ * A custody-wallet position as the dashboard reads it: the vault fields plus what it has earned in
+ * the deposit token (`EarnCorePosition.earned`), which every positions read carries. Null reads as
+ * unknown, never as zero.
+ */
+export type EarnCustodyPosition = EarnVaultPosition & Pick<EarnCorePosition, "earned">;
 
 /** Strategy discovery and live positions shared by every Earn product. */
 async function requestJson<T>(path: string): Promise<{ status: number; body: T | undefined }> {
@@ -227,7 +234,7 @@ async function fetchAllPositionPages<Position>(
 export async function fetchEarnVaultPositions(
   afterMovementIds: readonly string[] = [],
   observeMinimumSlot?: (slot: number) => void
-): Promise<EarnVaultPosition[]> {
+): Promise<EarnCustodyPosition[]> {
   const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
     (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
     "Vault positions",
@@ -247,7 +254,7 @@ export async function fetchEarnVaultPositions(
 
 /** A positions snapshot and client read times, used to refresh after confirmation. */
 export interface EarnVaultPositionsRead {
-  positions: EarnVaultPosition[];
+  positions: EarnCustodyPosition[];
   startedAt: number;
   landedAt: number;
   afterMovementIds?: readonly string[];
@@ -292,7 +299,7 @@ function vaultBalanceReadBatches(
 
 /** At most two portfolio reads at once, even after a prolonged outage. */
 async function readVaultBalanceBatches(batches: readonly string[][]) {
-  const results: { batch: string[]; positions: EarnVaultPosition[]; minimumSlot?: number }[] = [];
+  const results: { batch: string[]; positions: EarnCustodyPosition[]; minimumSlot?: number }[] = [];
   let next = 0;
   let stopped = false;
   async function readNext(): Promise<void> {
@@ -322,8 +329,8 @@ export async function readEarnVaultPositions(
 ): Promise<EarnVaultPositionsRead> {
   const startedAt = Date.now();
   const batches = vaultBalanceReadBatches(afterMovementIds, positionIds);
-  const verified = new Map<string, { position: EarnVaultPosition | undefined; slot: number }>();
-  let positions: EarnVaultPosition[] = [];
+  const verified = new Map<string, { position: EarnCustodyPosition | undefined; slot: number }>();
+  let positions: EarnCustodyPosition[] = [];
   let minimumSlot: number | undefined;
   const reads = await readVaultBalanceBatches(batches);
   for (const { batch, positions: batchPositions, minimumSlot: batchSlot } of reads) {
@@ -368,7 +375,7 @@ async function readTargetedVaultPositions(
     groups.set(positionId, ids);
   }
   const pending = [...groups];
-  const positions: EarnVaultPosition[] = [];
+  const positions: EarnCustodyPosition[] = [];
   const minimumSlotsByPositionId = new Map<string, number>();
   const minimumSlotMovementIdsByPositionId = new Map<string, string>();
   let minimumSlot: number | undefined;

@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
-import type { EarnVaultPosition } from "@sdp/types/earn";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EarnVaultPositionsRead } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import type {
+  EarnCustodyPosition,
+  EarnVaultPositionsRead,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { VaultActivity } from "./holdings-vault-balance";
 import { holdingsRefreshRetryDelay, useHoldingsBalances } from "./use-holdings-balances";
 
 const mocks = vi.hoisted(() => ({
   reads: [] as EarnVaultPositionsRead[],
-  positions: [] as EarnVaultPosition[],
+  positions: [] as EarnCustodyPosition[],
   refreshPositions: vi.fn(),
   refreshWallets: vi.fn(),
   error: undefined as Error | undefined,
@@ -29,7 +31,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets
     isLoading: false,
   }),
 }));
-const position: EarnVaultPosition = {
+const position: EarnCustodyPosition = {
   id: "position",
   provider: "kamino",
   providerReference: "vault",
@@ -42,6 +44,7 @@ const position: EarnVaultPosition = {
   tokenValue: "10",
   shares: "10",
   feeSponsored: false,
+  earned: null,
 };
 const movement = (status: string): VaultActivity => ({
   kind: "deposit",

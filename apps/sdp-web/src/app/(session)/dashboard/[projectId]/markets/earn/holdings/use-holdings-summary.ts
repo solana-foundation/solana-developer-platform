@@ -1,0 +1,182 @@
+"use client";
+
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
+import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import type { Operation } from "@sdp/types/operations";
+import { useCallback, useMemo, useRef } from "react";
+import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { useEarnOperationStatusChanges } from "@/lib/earn-operation-status-changes";
+import { isEarnOperationTerminal } from "@/lib/earn-operations";
+import {
+  estimatedHoldingsApy,
+  type HoldingsAllocation,
+  isWellKnownUsdStableMint,
+  summarizeHoldingsAllocation,
+  type VaultShareMintVocabulary,
+} from "./holdings-allocation";
+import { useHoldingsBalances } from "./use-holdings-balances";
+
+const EMPTY_HOLDINGS_ACTIVITIES = [] as const;
+
+// The shelf polls at the composition worker's own cadence: each row carries the vault composition
+// snapshot the worker rewrites every EARN_COMPOSITION_REFRESH_MINUTES, so an open page tracks it
+// without a reload or a manual refresh, at the cadence the snapshot can actually change.
+export const HOLDINGS_SHELF_REFRESH_MS = EARN_COMPOSITION_REFRESH_MINUTES * 60_000;
+
+/**
+ * Every share mint the page knows about, from positions AND the shelf: a wallet can hold receipt
+ * tokens for a strategy it has no recorded position in (deposited outside SDP), and those are still
+ * vault shares. A USD-stable mint can never be a share mint; a corrupt shelf row claiming one must
+ * not make held cash read as unrecorded shares.
+ *
+ * The known set is best-effort. `complete` is the stricter claim a certified deployed total needs:
+ * the shelf landed at all (it is the only witness for a holding with no position row), the read is
+ * not stale behind a failed revalidation, and every row named its share mint.
+ */
+function holdingsShareMints(
+  positions: readonly EarnVaultPosition[] | undefined,
+  strategies: readonly EarnStrategy[] | undefined,
+  strategiesError: unknown
+): VaultShareMintVocabulary {
+  const known = new Set<string>();
+  for (const position of positions ?? []) {
+    if (!isWellKnownUsdStableMint(position.shareMint)) {
+      known.add(position.shareMint);
+    }
+  }
+  for (const strategy of strategies ?? []) {
+    const shareMint = strategy.shareMint;
+    if (shareMint && !isWellKnownUsdStableMint(shareMint)) {
+      known.add(shareMint);
+    }
+  }
+  return {
+    known,
+    complete:
+      strategies !== undefined &&
+      !strategiesError &&
+      strategies.every((strategy) => strategy.shareMint !== undefined),
+  };
+}
+
+function availableValue<Value>(error: unknown, value: Value | undefined): Value | undefined {
+  return error ? undefined : value;
+}
+
+function holdingsPortfolioApy(
+  allocation: HoldingsAllocation,
+  positions: readonly EarnVaultPosition[] | undefined,
+  positionsError: unknown,
+  strategies: readonly EarnStrategy[] | undefined,
+  strategiesError: unknown
+): string | undefined {
+  if (allocation.deployedValue === undefined || positionsError || strategiesError) return undefined;
+  return estimatedHoldingsApy({ positions, strategies });
+}
+
+function holdingsSummaryLoading(input: {
+  positionsError: unknown;
+  positionsLoading: boolean;
+  strategiesError: unknown;
+  strategiesLoading: boolean;
+  walletsError: unknown;
+  walletsLoading: boolean;
+}): boolean {
+  const {
+    positionsError,
+    positionsLoading,
+    strategiesError,
+    strategiesLoading,
+    walletsError,
+    walletsLoading,
+  } = input;
+  if (walletsError || positionsError || strategiesError) return false;
+  return walletsLoading || positionsLoading || strategiesLoading;
+}
+
+/**
+ * Refreshes the holdings an operation's settlement changed, the one rule every surface that shows
+ * them follows: a movement that completed refreshes its position and wallet as a pair, past that
+ * movement; a queued request that opened or ended, or a recovery that returned its shares,
+ * refreshes every holding. Provider heartbeats can change `updatedAt` without changing any
+ * holding, so it acts only when the status, resource or result changes.
+ *
+ * @param balances - The holdings reads to refresh.
+ * @returns A callback taking each operation as the feed now has it.
+ */
+function useHoldingsSettlementRefresh({
+  refresh,
+  refreshOperation,
+}: Pick<ReturnType<typeof useHoldingsBalances>, "refresh" | "refreshOperation">) {
+  const settled = useRef(new Map<string, string>());
+  return useCallback(
+    (operation: Operation) => {
+      const balance = JSON.stringify([operation.status, operation.resourceRef, operation.result]);
+      if (settled.current.get(operation.id) === balance) return;
+      settled.current.set(operation.id, balance);
+      const result = operation.result;
+      if (!result || !("walletId" in result.source)) return;
+      if (operation.status === "completed" && operation.resourceRef?.kind === "earn.movement") {
+        void refreshOperation(operation.resourceRef.id, result.positionId, result.source.walletId);
+      } else if (
+        (operation.resourceRef?.kind === "earn.withdrawal_request" &&
+          (operation.status === "settling" || isEarnOperationTerminal(operation))) ||
+        (operation.resourceRef?.kind === "earn.withdrawal_recovery" &&
+          operation.status === "completed")
+      ) {
+        void refresh();
+      }
+    },
+    [refresh, refreshOperation]
+  );
+}
+
+/**
+ * The project's custody-wallet holdings and the figures summed from them, over one set of reads:
+ * the positions and funding wallets (`useHoldingsBalances`) and the project's own shelf. Earn's
+ * Strategies tab and the Markets overview both call it, so they share every SWR key and the
+ * overview's "In strategies" is the very figure Strategies shows, from the same read.
+ *
+ * Each figure comes from `summarizeHoldingsAllocation`, so no two surfaces can compute the same
+ * thing differently. A failed read leaves its figures unavailable rather than stale. It watches
+ * the shared feed too, so whichever surface calls it refreshes the holdings a settlement changed.
+ *
+ * @returns The balance reads, the own shelf read, the allocation, the estimated APY, whether the
+ *   summary is still waiting on a first read, and the settlement refresh, for an operation a
+ *   dialog reports before the feed does.
+ */
+export function useHoldingsSummary() {
+  const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
+  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
+  const { positions, positionsError, positionsLoading, wallets, walletsError, walletsLoading } =
+    balances;
+  const { strategies, error: strategiesError, isLoading: strategiesLoading } = shelf;
+  const shareMints = useMemo(
+    () => holdingsShareMints(positions, strategies, strategiesError),
+    [positions, strategies, strategiesError]
+  );
+  const allocation = useMemo(
+    () =>
+      summarizeHoldingsAllocation({
+        positions: availableValue(positionsError, positions),
+        shareMints,
+        wallets: availableValue(walletsError, wallets),
+      }),
+    [positions, positionsError, shareMints, wallets, walletsError]
+  );
+  const portfolioApy = useMemo(
+    () => holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError),
+    [allocation, positions, positionsError, strategies, strategiesError]
+  );
+  const summaryLoading = holdingsSummaryLoading({
+    positionsError,
+    positionsLoading,
+    strategiesError,
+    strategiesLoading,
+    walletsError,
+    walletsLoading,
+  });
+  const refreshSettledHoldings = useHoldingsSettlementRefresh(balances);
+  useEarnOperationStatusChanges(refreshSettledHoldings);
+  return { allocation, balances, portfolioApy, refreshSettledHoldings, shelf, summaryLoading };
+}

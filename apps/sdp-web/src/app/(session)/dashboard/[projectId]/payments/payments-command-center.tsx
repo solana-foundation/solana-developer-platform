@@ -13,6 +13,10 @@ import Link from "next/link";
 import { Fragment, Suspense } from "react";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
 import { BalanceTokenName } from "@/components/balance-token-name";
+import {
+  dashboardOverviewColumnsClassName,
+  dashboardOverviewTilesClassName,
+} from "@/components/dashboard-workspace-panel";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
@@ -100,7 +104,7 @@ async function MoveMoneyActions() {
   const complianceInChannel = isModuleInDeploymentReleaseChannel("compliance");
   return (
     <section
-      className="grid min-w-0 grid-cols-2 content-start gap-2"
+      className={dashboardOverviewTilesClassName}
       aria-label={t("DashboardPayments.commandCenter.moveMoney")}
       data-payments-overview-section="actions"
     >
@@ -638,7 +642,7 @@ export function PaymentsCommandCenter({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-16" data-payments-command-center>
-      <div className="grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12">
+      <div className={dashboardOverviewColumnsClassName}>
         <div className="min-w-0">
           <Suspense fallback={<PaymentsBalanceSkeleton />}>
             <AvailableBalance apiClientPromise={apiClientPromise} />

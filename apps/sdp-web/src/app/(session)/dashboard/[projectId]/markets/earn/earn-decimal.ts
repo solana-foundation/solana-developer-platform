@@ -1,5 +1,6 @@
 import {
   compareDecimalAmounts,
+  decimalScale,
   formatDecimalAmount,
   isDecimalString,
   parseDecimalAmount,
@@ -36,12 +37,26 @@ export function isPositiveDecimal(value: string): boolean {
 
 /** Add provider decimal strings without routing money through a JavaScript float. */
 export function sumDecimalStrings(values: readonly string[]): string | undefined {
-  if (values.length === 0 || values.some((value) => !isDecimalString(value))) return undefined;
-  const scale = values.reduce((largest, value) => {
-    const fraction = value.split(".")[1]?.length ?? 0;
-    return Math.max(largest, fraction);
-  }, 0);
-  const total = values.reduce((sum, value) => sum + parseDecimalAmount(value, scale), 0n);
+  return values.every(isDecimalString) ? sumSignedDecimalStrings(values) : undefined;
+}
+
+/**
+ * `sumDecimalStrings` over figures that may be negative ("-1.5"), as earnings beside a loss
+ * are. The total keeps its sign; a malformed figure or an empty list answers undefined.
+ */
+export function sumSignedDecimalStrings(values: readonly string[]): string | undefined {
+  const terms = values.map((value) => {
+    const negative = value.startsWith("-");
+    return { negative, magnitude: negative ? value.slice(1) : value };
+  });
+  if (terms.length === 0 || terms.some(({ magnitude }) => !isDecimalString(magnitude))) {
+    return undefined;
+  }
+  const scale = terms.reduce((largest, term) => Math.max(largest, decimalScale(term.magnitude)), 0);
+  const total = terms.reduce((sum, { negative, magnitude }) => {
+    const amount = parseDecimalAmount(magnitude, scale);
+    return negative ? sum - amount : sum + amount;
+  }, 0n);
   return formatDecimalAmount(total, scale);
 }
 

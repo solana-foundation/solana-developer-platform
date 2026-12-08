@@ -35,6 +35,15 @@ export function DashboardWorkspaceOverviewPanel({ className, ...props }: Compone
 }
 
 /**
+ * An overview's top band, shared by Home, Payments and Markets and their skeletons: the hero
+ * beside the action tiles from a laptop up, stacked on a phone.
+ */
+export const dashboardOverviewColumnsClassName = "grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12";
+
+/** An overview's action tiles, two to a row from the top of their column: 2x2 on a phone. */
+export const dashboardOverviewTilesClassName = "grid min-w-0 grid-cols-2 content-start gap-2";
+
+/**
  * Full-height bordered card that list pages render inside a
  * DashboardWorkspaceOverviewPanel: filter header, rows, and paginated footer
  * stack in a column that stretches to the panel's height when short and grows

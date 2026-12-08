@@ -10,3 +10,13 @@ export const PAYMENTS_TABLE_CELL = "text-meta leading-5";
  * `--font-weight-medium`, so the head re-points that variable rather than fight the class.
  */
 export const PAYMENTS_TABLE_HEAD = "text-meta [--font-weight-medium:var(--font-weight-regular)]";
+
+/**
+ * A row that opens a record: the row takes `row`, and the link in its first cell takes `link`,
+ * which stretches over the whole row, so a pointer opens it anywhere and a keyboard reaches it
+ * once.
+ */
+export const PAYMENTS_TABLE_ROW_LINK = {
+  row: "relative hover:bg-fill-subtle",
+  link: "after:absolute after:inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
+} as const;

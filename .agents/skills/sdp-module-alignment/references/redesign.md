@@ -31,7 +31,7 @@ is in production's release channel.
   `web/components/dashboard-header.tsx` (`get<Area>RoutePageConfig`; a Markets
   sub-module such as DvP is a set of branches in `getMarketsRoutePageConfig`,
   shared with Earn, and shares `markets-route-skeletons.tsx`,
-  `markets-landing.tsx` and the `DashboardMarkets.*` copy). A comment that
+  `markets-overview.tsx` and the `DashboardMarkets.*` copy). A comment that
   justifies a centred title on a detail page predates the design: revisit it.
   - top-level pages: `titlePosition: "left"`, `contentWidthClass: PAGE_WIDTH`
     (`max-w-page`, 852 px; forms and settings use `max-w-flow`, 660 px);

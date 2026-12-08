@@ -1,0 +1,555 @@
+"use client";
+
+import { Button } from "@sdp/ui/button";
+import { cn } from "@sdp/ui/cn";
+import { InfoHint } from "@sdp/ui/info-hint";
+import { StatusText } from "@sdp/ui/status-text";
+import { TableCell } from "@sdp/ui/table";
+import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import {
+  ArrowDownIcon,
+  ArrowLeftRightIcon,
+  CodeIcon,
+  LandmarkIcon,
+  ListIcon,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { type ReactNode, useMemo } from "react";
+import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
+import {
+  PAYMENTS_TABLE_CELL,
+  PAYMENTS_TABLE_HEAD,
+  PAYMENTS_TABLE_ROW_LINK,
+} from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import {
+  DashboardWorkspaceOverviewPanel,
+  dashboardOverviewColumnsClassName,
+  dashboardOverviewTilesClassName,
+} from "@/components/dashboard-workspace-panel";
+import { RecordBlock, RecordStack } from "@/components/refresh-record";
+import { TokenMark } from "@/components/token-mark";
+import { ActionTile } from "@/components/ui/action-tile";
+import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { MessageKey } from "@/i18n/messages";
+import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import {
+  DASHBOARD_MARKETS_SUBNAV_HREFS,
+  DASHBOARD_SIDE_NAV_HREFS,
+} from "@/lib/dashboard-navigation-loading";
+import { formatDateTime } from "@/lib/date-format";
+import { useEarnOperations } from "@/lib/earn-operations";
+import { earnMovementHref, earnTabHref } from "@/lib/earn-routes";
+import { useProjectHref } from "@/lib/use-dashboard-project";
+import type { EarnCustodyPosition } from "./earn/earn-data";
+import {
+  earnDetailLine,
+  earnProviderLabel,
+  formatIntentAmount,
+  formatProviderApy,
+  formatTokenValue,
+  formatUsd,
+  tokenSymbol,
+} from "./earn/earn-format";
+import {
+  type EarnMovement,
+  earnMovementHolding,
+  earnMovementKindKey,
+  earnMovementStatus,
+} from "./earn/earn-movement-status";
+import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
+import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
+import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
+import { type HoldingsAllocation, holdingsSummaryHints } from "./earn/holdings/holdings-allocation";
+import { useHoldingsSummary } from "./earn/holdings/use-holdings-summary";
+import {
+  earnedUsdTotal,
+  heldStrategies,
+  type MarketsHeldStrategies,
+  type MarketsHeldStrategy,
+  type MarketsHeroState,
+  movementAmountSign,
+  movementTokenAmount,
+  recentEarnMovements,
+  resolveMarketsHeroState,
+} from "./markets-overview.data";
+import {
+  MARKETS_HELD_ROW,
+  MARKETS_MOVEMENT_COLUMNS,
+  MarketsHeroFrame,
+  MarketsHeroHold,
+  MarketsHeroSkeleton,
+  type MarketsTile,
+  MarketsTilesSkeleton,
+  marketsOverviewTiles,
+} from "./markets-overview-layout";
+import { UsdCountUp } from "./usd-count-up";
+
+/** Where each tile goes and what it says. Withdraw opens Strategies, where each position's is. */
+const TILES = {
+  deposit: {
+    href: earnTabHref("strategies"),
+    icon: LandmarkIcon,
+    label: "DashboardMarkets.overview.depositTile",
+    description: "DashboardMarkets.overview.depositTileBody",
+  },
+  newTrade: {
+    href: `${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/create`,
+    icon: ArrowLeftRightIcon,
+    label: "DashboardMarkets.overview.newTradeTile",
+    description: "DashboardMarkets.overview.newTradeTileBody",
+  },
+  offerYield: {
+    href: earnTabHref("integration"),
+    icon: CodeIcon,
+    label: "DashboardMarkets.overview.offerYieldTile",
+    description: "DashboardMarkets.overview.offerYieldTileBody",
+  },
+  withdraw: {
+    href: earnTabHref("strategies"),
+    icon: ArrowDownIcon,
+    label: "DashboardMarkets.overview.withdrawTile",
+    description: "DashboardMarkets.overview.withdrawTileBody",
+  },
+  trades: {
+    href: DASHBOARD_MARKETS_SUBNAV_HREFS.dvp,
+    icon: ListIcon,
+    label: "DashboardMarkets.dvp.navLabel",
+    description: "DashboardMarkets.dvp.landingTileDescription",
+  },
+} as const satisfies Record<
+  MarketsTile,
+  { href: string; icon: LucideIcon; label: MessageKey; description: MessageKey }
+>;
+
+/** The tiles that start each path, two to a row, named for assistive tech. */
+function MarketsTiles({ tiles }: { tiles: readonly MarketsTile[] }) {
+  const t = useTranslations();
+  const href = useProjectHref();
+  if (tiles.length === 0) return null;
+  return (
+    <section
+      aria-label={t("DashboardMarkets.overview.actionsLabel")}
+      className={dashboardOverviewTilesClassName}
+      data-markets-section="tiles"
+    >
+      {tiles.map((tile) => (
+        <ActionTile
+          description={t(TILES[tile].description)}
+          href={href(TILES[tile].href)}
+          icon={TILES[tile].icon}
+          key={tile}
+          label={t(TILES[tile].label)}
+        />
+      ))}
+    </section>
+  );
+}
+
+/** What open positions earned, signed: a loss reads with a minus. */
+function formatEarnedUsd(value: string | undefined, locale: string): string {
+  if (value?.startsWith("-")) return `−${formatUsd(value.slice(1), locale)}`;
+  return formatUsd(value, locale);
+}
+
+/** A held strategy: its token, its name over its provider and rate, and what it holds. */
+function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const detail = earnDetailLine([
+    earnProviderLabel(row.provider),
+    ...(row.rate === undefined
+      ? []
+      : [
+          t("DashboardMarkets.embeddedYield.apyFact", { apy: formatProviderApy(row.rate, locale) }),
+        ]),
+  ]);
+  return (
+    <li className={MARKETS_HELD_ROW}>
+      <TokenMark mint={row.tokenMint} size="lg" symbol={tokenSymbol(row.tokenMint)} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-field text-primary" title={row.name}>
+          {row.name}
+        </span>
+        <span className="block truncate text-body text-secondary">{detail}</span>
+      </span>
+      <span className="shrink-0 whitespace-nowrap text-field text-primary tabular-nums">
+        {formatTokenValue(row.value, row.tokenMint, locale)}
+      </span>
+    </li>
+  );
+}
+
+/**
+ * The hero with its figures: what is in strategies, counted up once, the strategies holding it,
+ * and what is available and earned. A withheld figure says why, as on Strategies.
+ */
+function MarketsHero({
+  allocation,
+  earned,
+  held,
+  refreshing,
+}: {
+  allocation: HoldingsAllocation;
+  earned: string | undefined;
+  held: MarketsHeldStrategies;
+  refreshing: boolean;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const hints = holdingsSummaryHints(allocation);
+  return (
+    <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
+      <MarketsHeroFrame
+        facts={
+          <EarnSummaryStatLine
+            stats={[
+              {
+                id: "available",
+                label: t("DashboardMarkets.overview.available"),
+                value: formatUsd(allocation.availableCash, locale),
+                hint: t(hints.cash),
+                refreshing,
+              },
+              {
+                id: "earned",
+                label: t("DashboardMarkets.overview.earned"),
+                value: formatEarnedUsd(earned, locale),
+                hint: t(
+                  earned === undefined
+                    ? "DashboardMarkets.overview.earnedUnavailable"
+                    : "DashboardMarkets.overview.earnedCaption"
+                ),
+                refreshing,
+              },
+            ]}
+          />
+        }
+        figure={
+          <>
+            {/* Hidden, not swapped out, while a settlement refreshes, so it counts up once. */}
+            <span className={refreshing ? "hidden" : undefined}>
+              <UsdCountUp value={allocation.deployedValue} />
+            </span>
+            {refreshing ? <BalanceRefreshing className="h-11 w-40" /> : null}
+          </>
+        }
+        label={
+          <h2 className="flex items-center gap-1.5" id="markets-in-strategies">
+            {t("DashboardMarkets.overview.inStrategies")}
+            {hints.deployed ? <InfoHint text={t(hints.deployed)} /> : null}
+          </h2>
+        }
+      >
+        {held.rows.map((row) => (
+          <HeldStrategyRow key={row.key} row={row} />
+        ))}
+        {held.more ? (
+          <li className={MARKETS_HELD_ROW}>
+            <span aria-hidden="true" className="size-9 shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-field text-secondary">
+              {t("DashboardMarkets.overview.heldMore", { count: held.more.count })}
+            </span>
+            <span className="shrink-0 whitespace-nowrap text-field text-primary tabular-nums">
+              {formatUsd(held.more.value, locale)}
+            </span>
+          </li>
+        ) : null}
+      </MarketsHeroFrame>
+    </section>
+  );
+}
+
+/** Nothing in strategies and no stablecoin to put there: one way in, funding a wallet. */
+function MarketsZero({ custody, dvp }: { custody: boolean; dvp: boolean }) {
+  const t = useTranslations();
+  const href = useProjectHref();
+  return (
+    <MarketsHeroHold>
+      <section
+        aria-labelledby="markets-zero-title"
+        className="flex flex-col items-start gap-1"
+        data-markets-section="zero"
+      >
+        <h2 className="text-subheading font-medium text-primary" id="markets-zero-title">
+          {t("DashboardMarkets.overview.zeroTitle")}
+        </h2>
+        <p className="max-w-md text-nav text-secondary">
+          {t(
+            dvp
+              ? "DashboardMarkets.overview.zeroBodyWithTrades"
+              : "DashboardMarkets.overview.zeroBody"
+          )}
+        </p>
+        {custody ? (
+          <Button asChild className="mt-1.5" size="sm" variant="outline">
+            <Link href={href(DASHBOARD_SIDE_NAV_HREFS.wallets)}>
+              {t("DashboardMarkets.overview.fundWallet")}
+            </Link>
+          </Button>
+        ) : null}
+      </section>
+    </MarketsHeroHold>
+  );
+}
+
+/** One recent movement, opening its row on Movements. */
+function RecentMovementRow({
+  operation,
+  positions,
+  strategies,
+}: {
+  operation: EarnMovement;
+  positions: readonly EarnCustodyPosition[] | undefined;
+  strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
+  const href = useProjectHref();
+  const status = earnMovementStatus(operation);
+  const word = t(`DashboardEarn.movementStatus.${status.word}` as const);
+  const holding = earnMovementHolding(operation, strategies, positions);
+  const name = holding.name ?? t(earnMovementKindKey(operation));
+  // Signed by where the money went; a withdrawal with no token amount yet reads as asked.
+  const token = movementTokenAmount(operation);
+  const mint = token?.mint ?? holding.position?.tokenMint;
+  const amount = token
+    ? `${movementAmountSign(operation)}${formatTokenValue(token.value, token.mint, locale)}`
+    : formatIntentAmount(operation.intent, locale, t);
+  const time = formatDateTime(locale, timeZone, operation.createdAt) ?? "";
+  return (
+    <TableRow className={PAYMENTS_TABLE_ROW_LINK.row}>
+      <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.time, "text-primary")}>
+        {/* The row opens the movement: the link stretches over it, and names it whole. */}
+        <Link
+          className={PAYMENTS_TABLE_ROW_LINK.link}
+          href={href(earnMovementHref(operation.id))}
+          prefetch={false}
+        >
+          <time dateTime={operation.createdAt}>{time}</time>
+          <span className="sr-only">{`, ${word}, ${name}, ${amount}`}</span>
+        </Link>
+      </TableCell>
+      <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.status)}>
+        <StatusText className="block truncate" tone={status.tone}>
+          {word}
+        </StatusText>
+      </TableCell>
+      <TableCell className={cn(PAYMENTS_TABLE_CELL, MARKETS_MOVEMENT_COLUMNS.strategy)}>
+        <span className="flex min-w-0 items-center gap-2">
+          {mint ? <TokenMark mint={mint} size="xs" symbol={tokenSymbol(mint)} /> : null}
+          <span className="min-w-0">
+            <span className="block truncate text-primary" title={name}>
+              {name}
+            </span>
+            {/* On a phone the status column drops out, so the word reads here. */}
+            <StatusText className="block truncate @2xl:hidden" tone={status.tone}>
+              {word}
+            </StatusText>
+          </span>
+        </span>
+      </TableCell>
+      <TableCell
+        className={cn(
+          PAYMENTS_TABLE_CELL,
+          MARKETS_MOVEMENT_COLUMNS.amount,
+          "whitespace-nowrap text-primary tabular-nums"
+        )}
+      >
+        {amount}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** The newest movements, each opening its Movements row, and the way to all of them. */
+function RecentMovements({
+  movements,
+  positions,
+  strategies,
+}: {
+  movements: readonly EarnMovement[] | undefined;
+  positions: readonly EarnCustodyPosition[] | undefined;
+  strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
+}) {
+  const t = useTranslations();
+  const href = useProjectHref();
+  return (
+    <RecordBlock
+      aside={
+        <Button asChild size="sm" variant="outline">
+          <Link href={href(earnTabHref("movements"))}>
+            {t("DashboardMarkets.overview.allMovements")}
+          </Link>
+        </Button>
+      }
+      title={t("DashboardMarkets.overview.recentMovements")}
+    >
+      {movements === undefined ? (
+        <p className="text-body text-secondary">{t("DashboardMarkets.overview.movementsFailed")}</p>
+      ) : (
+        <div className={EARN_TABLE_FRAME}>
+          <Table className={EARN_TABLE}>
+            <TableHeader>
+              <TableRow>
+                <TableHead className={cn(PAYMENTS_TABLE_HEAD, MARKETS_MOVEMENT_COLUMNS.time)}>
+                  {t("DashboardMarkets.overview.movementTime")}
+                </TableHead>
+                <TableHead className={cn(PAYMENTS_TABLE_HEAD, MARKETS_MOVEMENT_COLUMNS.status)}>
+                  {t("DashboardMarkets.overview.movementStatus")}
+                </TableHead>
+                <TableHead className={cn(PAYMENTS_TABLE_HEAD, MARKETS_MOVEMENT_COLUMNS.strategy)}>
+                  {t("DashboardMarkets.overview.movementStrategy")}
+                </TableHead>
+                <TableHead className={cn(PAYMENTS_TABLE_HEAD, MARKETS_MOVEMENT_COLUMNS.amount)}>
+                  {t("DashboardMarkets.overview.movementAmount")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {movements.map((operation) => (
+                <RecentMovementRow
+                  key={operation.id}
+                  operation={operation}
+                  positions={positions}
+                  strategies={strategies}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </RecordBlock>
+  );
+}
+
+/**
+ * Markets with Earn running: what the project has at work, from the reads Strategies makes
+ * (`useHoldingsSummary`), the tiles that put more to work, then what waits on someone and the
+ * newest movements from the shared feed.
+ */
+function EarnMarketsOverview({
+  canWrite,
+  custody,
+  dvp,
+}: {
+  canWrite: boolean;
+  custody: boolean;
+  dvp: boolean;
+}) {
+  const t = useTranslations();
+  const { allocation, balances, shelf } = useHoldingsSummary();
+  const { balancesRefreshing, positions, positionsError, wallets, walletsError } = balances;
+  const { error: feedError, operations, refresh: refreshOperations } = useEarnOperations();
+
+  // Each read's first answer decides the hero; a later failure keeps what it showed, withheld
+  // where a figure needs the failed read (Strategies' rule), rather than replacing the page.
+  const unread = (data: unknown, error: unknown) => data === undefined && !error;
+  const neverRead = (data: unknown, error: unknown) => data === undefined && Boolean(error);
+  const hero: MarketsHeroState = resolveMarketsHeroState({
+    failed: neverRead(positions, positionsError) || neverRead(wallets, walletsError),
+    loading:
+      unread(positions, positionsError) ||
+      unread(wallets, walletsError) ||
+      unread(shelf.strategies, shelf.error),
+    allocation,
+    movements: { operations, failed: Boolean(feedError) },
+  });
+  const tiles = marketsOverviewTiles({ earn: true, dvp, canWrite, zero: hero === "zero" });
+  const held = useMemo(
+    () => heldStrategies(positions, shelf.strategies, allocation.unrecordedShareMints),
+    [allocation.unrecordedShareMints, positions, shelf.strategies]
+  );
+  const earned = useMemo(() => earnedUsdTotal(positions), [positions]);
+  const needsYou = useEarnNeedsYouItems(operations);
+  const recent = useMemo(() => recentEarnMovements(operations), [operations]);
+  const retry = () => {
+    void Promise.allSettled([balances.refresh(), shelf.refresh(), refreshOperations()]);
+  };
+
+  // What sits under the hero arrives in one piece once the hero has settled and the feed has
+  // answered, so nothing on screen moves for it.
+  const feedAnswered = operations !== undefined || Boolean(feedError);
+  const lower = (hero === "ready" || hero === "zero") && feedAnswered;
+
+  let heroBlock: ReactNode;
+  switch (hero) {
+    case "loading":
+      heroBlock = <MarketsHeroSkeleton />;
+      break;
+    case "failed":
+      heroBlock = (
+        <MarketsHeroHold>
+          <RecordLoadError
+            description={t("DashboardMarkets.overview.loadFailedDescription")}
+            onRetry={retry}
+            title={t("DashboardMarkets.overview.loadFailedTitle")}
+          />
+        </MarketsHeroHold>
+      );
+      break;
+    case "zero":
+      heroBlock = <MarketsZero custody={custody} dvp={dvp} />;
+      break;
+    case "ready":
+      heroBlock = (
+        <MarketsHero
+          allocation={allocation}
+          earned={earned}
+          held={held}
+          refreshing={balancesRefreshing}
+        />
+      );
+      break;
+    default: {
+      const exhaustive: never = hero;
+      throw new Error(`Unhandled Markets hero: ${String(exhaustive)}`);
+    }
+  }
+
+  return (
+    <DashboardWorkspaceOverviewPanel data-markets-overview={hero}>
+      <RecordStack>
+        <div className={dashboardOverviewColumnsClassName}>
+          {heroBlock}
+          {hero === "loading" ? (
+            <MarketsTilesSkeleton count={tiles.length} />
+          ) : (
+            <MarketsTiles tiles={tiles} />
+          )}
+        </div>
+        {lower ? (
+          <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={shelf.strategies} />
+        ) : null}
+        {lower && (recent === undefined || recent.length > 0) ? (
+          <RecentMovements movements={recent} positions={positions} strategies={shelf.strategies} />
+        ) : null}
+      </RecordStack>
+    </DashboardWorkspaceOverviewPanel>
+  );
+}
+
+/**
+ * The Markets overview. With Earn running it opens on what the project has at work
+ * (`EarnMarketsOverview`); with only DvP, on DvP's own tiles, reading nothing. Markets runs when
+ * either does, and each part shows only where its flag (capped at the release channel) is on: the
+ * same check its segment layout 404s on, so a page without DvP names no trade.
+ *
+ * @returns The overview.
+ */
+export function MarketsOverview() {
+  const { flags } = useDashboardWorkspace();
+  const canWrite = useCanWrite();
+  if (flags.earn) {
+    return <EarnMarketsOverview canWrite={canWrite} custody={flags.custody} dvp={flags.dvp} />;
+  }
+  return (
+    <DashboardWorkspaceOverviewPanel data-markets-overview="dvp">
+      <MarketsTiles
+        tiles={marketsOverviewTiles({ earn: false, dvp: flags.dvp, canWrite, zero: false })}
+      />
+    </DashboardWorkspaceOverviewPanel>
+  );
+}

@@ -66,6 +66,22 @@ function currentObservation(
 }
 
 /**
+ * The feed's order: newest first, then by id, so two made in the same millisecond keep one order.
+ *
+ * @param left - One operation.
+ * @param right - The other.
+ * @returns Negative when `left` lists first.
+ */
+export function compareOperationsNewestFirst(
+  left: Pick<Operation, "createdAt" | "id">,
+  right: Pick<Operation, "createdAt" | "id">
+): number {
+  return (
+    Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)
+  );
+}
+
+/**
  * Operations from several reads as the feed lists them: one row per id, the strongest
  * observation of each, newest first.
  *
@@ -78,10 +94,7 @@ export function mergeOperations(...groups: readonly (readonly Operation[])[]): O
     for (const operation of group)
       byId.set(operation.id, preferredObservation(byId.get(operation.id), operation));
   }
-  return [...byId.values()].sort(
-    (left, right) =>
-      Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)
-  );
+  return [...byId.values()].sort(compareOperationsNewestFirst);
 }
 
 /** Walk only active work; terminal history is one explicit page at a time. */

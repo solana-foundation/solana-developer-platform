@@ -36,6 +36,7 @@ import {
   formatTimestamp,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { PAYMENTS_TABLE_ROW_LINK } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
@@ -235,10 +236,10 @@ function OwnTradeRow({ trade }: { trade: DvpTrade }) {
   const closed = isDvpTradeClosed(trade);
 
   return (
-    <TableRow className="relative hover:bg-fill-subtle">
+    <TableRow className={PAYMENTS_TABLE_ROW_LINK.row}>
       <TableCell>
         <Link
-          className="inline-flex items-center gap-1.5 after:absolute after:inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
+          className={cn("inline-flex items-center gap-1.5", PAYMENTS_TABLE_ROW_LINK.link)}
           href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${trade.id}`)}
         >
           <DvpStatusBadge

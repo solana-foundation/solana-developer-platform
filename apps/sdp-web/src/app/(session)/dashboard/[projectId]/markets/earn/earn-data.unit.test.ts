@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setWindowPathname } from "@/test/window-location";
 import {
   appendVaultPositionsRead,
+  type EarnCustodyPosition,
   type EarnVaultPositionsRead,
   earnVaultPositionsRefreshInterval,
   earnWalletSummaryRefreshInterval,
@@ -19,7 +20,7 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 describe("last verified vault values", () => {
   it("retains a value through repeated partial reads without retaining unbounded history", () => {
-    const position: EarnVaultPosition = {
+    const position: EarnCustodyPosition = {
       id: "position",
       provider: "veda",
       providerReference: "vault",
@@ -32,6 +33,7 @@ describe("last verified vault values", () => {
       shares: "10",
       tokenValue: "9.98",
       feeSponsored: false,
+      earned: null,
     };
     let history: readonly EarnVaultPositionsRead[] = [
       { positions: [position], startedAt: 1, landedAt: 2 },
@@ -546,7 +548,7 @@ describe("wallet position reads", () => {
  * without this block the rule has zero automated coverage anywhere.
  */
 describe("earnVaultPositionsRefreshInterval", () => {
-  const position: EarnVaultPosition = {
+  const position: EarnCustodyPosition = {
     id: "position",
     provider: "kamino",
     providerReference: "vault",
@@ -559,8 +561,9 @@ describe("earnVaultPositionsRefreshInterval", () => {
     tokenValue: "10",
     shares: "10",
     feeSponsored: false,
+    earned: null,
   };
-  const read = (positions: EarnVaultPosition[]) => ({ positions, startedAt: 0, landedAt: 0 });
+  const read = (positions: EarnCustodyPosition[]) => ({ positions, startedAt: 0, landedAt: 0 });
 
   it("polls live values while any position exists", () => {
     expect(earnVaultPositionsRefreshInterval(read([position]))).toBe(15_000);

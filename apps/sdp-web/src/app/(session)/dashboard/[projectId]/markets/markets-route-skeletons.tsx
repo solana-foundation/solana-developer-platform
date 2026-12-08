@@ -10,6 +10,7 @@ import {
 import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
+  dashboardOverviewColumnsClassName,
 } from "@/components/dashboard-workspace-panel";
 import { TabRowReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
@@ -22,11 +23,14 @@ import {
   HOLDINGS_STRATEGIES_BODY,
   HOLDINGS_STRATEGY_COLUMNS,
 } from "./earn/holdings/holdings-layout";
+import {
+  MarketsHeroSkeleton,
+  MarketsTilesSkeleton,
+  marketsOverviewTiles,
+} from "./markets-overview-layout";
 
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
-const EARN_PATH_SKELETON_IDS = ["strategies", "customers"];
-const DVP_PATH_SKELETON_IDS = ["dvp"];
 
 /**
  * The guide intro's lines, each hidden from the paragraph width where the English copy rewraps
@@ -43,41 +47,32 @@ const GUIDE_INTRO_LINES = [
   { id: "six", hidden: "@min-[20.5625rem]:hidden" },
 ] as const satisfies readonly { id: string; hidden: string | undefined }[];
 
-/** A landing group: its 24px heading line, then a tile per path, two to a row. */
-function MarketsPathGroupSkeleton({ paths }: { paths: readonly string[] }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-4">
-      <div className="flex h-6 items-center">
-        <SkeletonBlock className="h-4 w-24" />
-      </div>
-      <div className="grid min-w-0 grid-cols-2 gap-2">
-        {paths.map((id) => (
-          <SkeletonBlock className="h-30 w-full rounded-control" key={id} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
 /**
- * The landing's groups and a tile per path it renders: Earn's two, then DvP's. Markets runs
- * when either sub-module does, so drawing both showed a DvP tile on stage (Earn `beta`, DvP
- * `experimental`) that the page leaves out.
+ * The Markets overview while it loads, in the page's own frame (`markets-overview-layout.tsx`):
+ * with Earn, the hero beside a placeholder per tile a writer gets; with DvP alone, its tiles.
+ * Markets runs when either sub-module does, so it draws only the modules this deployment runs.
  */
-export function MarketsLandingSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
+export function MarketsOverviewSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
+  const tiles = marketsOverviewTiles({ earn, dvp, canWrite: true, zero: false }).length;
   return (
-    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="markets-landing">
-      <RecordStack>
-        {earn ? <MarketsPathGroupSkeleton paths={EARN_PATH_SKELETON_IDS} /> : null}
-        {dvp ? <MarketsPathGroupSkeleton paths={DVP_PATH_SKELETON_IDS} /> : null}
-      </RecordStack>
+    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="markets-overview">
+      {earn ? (
+        <RecordStack>
+          <div className={dashboardOverviewColumnsClassName}>
+            <MarketsHeroSkeleton />
+            <MarketsTilesSkeleton count={tiles} />
+          </div>
+        </RecordStack>
+      ) : (
+        <MarketsTilesSkeleton count={tiles} />
+      )}
     </DashboardWorkspaceOverviewPanel>
   );
 }
 
 /** The client loading path: the shell's flag snapshot, already capped at the channel. */
-export function MarketsLandingFlagsSkeleton({ flags }: { flags?: DashboardFlags }) {
-  return <MarketsLandingSkeleton earn={flags?.earn ?? false} dvp={flags?.dvp ?? false} />;
+export function MarketsOverviewFlagsSkeleton({ flags }: { flags?: DashboardFlags }) {
+  return <MarketsOverviewSkeleton earn={flags?.earn ?? false} dvp={flags?.dvp ?? false} />;
 }
 
 /**

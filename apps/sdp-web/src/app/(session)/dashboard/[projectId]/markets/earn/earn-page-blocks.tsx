@@ -1,13 +1,41 @@
+import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
+import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { Fragment, type ReactNode } from "react";
 import { TokenMark } from "@/components/token-mark";
+import { useTranslations } from "@/i18n/provider";
+import { EARN_SUMMARY_FIGURE, EARN_SUMMARY_LABEL } from "./earn-summary-layout";
 
-/** One figure in a summary's stat line: the value, what it is, and what it means behind an (i). */
+/**
+ * One figure in a summary's stat line: the value, what it is, and what it means behind an (i).
+ * `refreshing` swaps the value for a placeholder while a settlement re-reads it.
+ */
 export interface EarnSummaryStat {
   id: string;
   label: string;
   value: ReactNode;
   hint?: string;
+  refreshing?: boolean;
+}
+
+/**
+ * A figure whose read is in flight: a placeholder the figure's own size, so the row keeps its
+ * height, named for assistive tech. Affected amounts wait for a verified read rather than
+ * showing the one before the movement.
+ *
+ * @param props - The placeholder's props.
+ * @param props.className - The figure's size.
+ * @returns The placeholder.
+ */
+export function BalanceRefreshing({ className }: { className: string }) {
+  const t = useTranslations();
+  const label = t("DashboardMarkets.treasury.positionBalanceSyncing");
+  return (
+    <div aria-label={label} className="flex items-center" role="status">
+      <span className="sr-only">{label}</span>
+      <SkeletonBlock className={className} />
+    </div>
+  );
 }
 
 /**
@@ -28,32 +56,57 @@ export function EarnSummary({
 }) {
   return (
     <section className="min-w-0" data-earn-summary="">
-      <h2 className="flex h-4 items-center gap-1.5 text-meta text-secondary">
+      <h2 className={EARN_SUMMARY_LABEL}>
         {label}
         {hint ? <InfoHint text={hint} /> : null}
       </h2>
-      <div className="mt-1.5 flex h-11 items-center text-amount font-medium text-primary tabular-nums">
-        {figure}
-      </div>
-      <div className="mt-10 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-default pt-6 text-meta text-secondary">
-        {stats.map((stat, index) => (
-          <Fragment key={stat.id}>
-            {index > 0 ? (
-              <span aria-hidden="true" className="text-tertiary">
-                ·
-              </span>
-            ) : null}
-            {/* The figure reads at 16px over its 13px words, on one baseline, as Payments sets
-                its counts. */}
-            <div className="flex h-6 items-baseline gap-1">
-              <div className="text-field font-medium text-primary tabular-nums">{stat.value}</div>
-              <span>{stat.label}</span>
-              {stat.hint ? <InfoHint className="self-center" text={stat.hint} /> : null}
-            </div>
-          </Fragment>
-        ))}
-      </div>
+      <div className={EARN_SUMMARY_FIGURE}>{figure}</div>
+      <EarnSummaryStatLine className="mt-10 border-t border-border-default pt-6" stats={stats} />
     </section>
+  );
+}
+
+/**
+ * A summary's stat line: each figure at 16px over its 13px words, on one baseline as Payments
+ * sets its counts, a middle dot between them and an (i) after one that says what it means.
+ * `EarnSummary` closes with it, and the Markets overview's hero with its facts.
+ *
+ * @param props - The line's props.
+ * @param props.stats - The figures, in order.
+ * @param props.className - Where the line sits (a rule above it, its margin).
+ * @returns The stat line.
+ */
+export function EarnSummaryStatLine({
+  className,
+  stats,
+}: {
+  className?: string;
+  stats: readonly EarnSummaryStat[];
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-meta text-secondary",
+        className
+      )}
+    >
+      {stats.map((stat, index) => (
+        <Fragment key={stat.id}>
+          {index > 0 ? (
+            <span aria-hidden="true" className="text-tertiary">
+              ·
+            </span>
+          ) : null}
+          <div className="flex h-6 items-baseline gap-1">
+            <div className="whitespace-nowrap text-field font-medium text-primary tabular-nums">
+              {stat.refreshing ? <BalanceRefreshing className="h-4 w-12" /> : stat.value}
+            </div>
+            <span>{stat.label}</span>
+            {stat.hint ? <InfoHint className="self-center" text={stat.hint} /> : null}
+          </div>
+        </Fragment>
+      ))}
+    </div>
   );
 }
 

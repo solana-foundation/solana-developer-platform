@@ -789,7 +789,7 @@ describe("EarnHoldingsWorkspace", () => {
   });
 
   it("refreshes holdings when work finishes on a tab that does not list it", async () => {
-    // Strategies draws no activity rows, so the workspace's own watch must refresh.
+    // Strategies draws no activity rows, so the summary's own watch must refresh.
     renderWorkspace("strategies");
     expect(coreFeed).toBeUndefined();
     await observe(coreOperation("submitted"));
