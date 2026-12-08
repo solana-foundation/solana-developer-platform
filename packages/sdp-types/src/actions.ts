@@ -63,7 +63,7 @@ export const ACTION_MODULES = {
   // Recurring payments (V1)
   recurring: { owner: "recurring_payments", verbs: ["read", "manage", "execute"] },
   // Direct subscription plans and subscriptions (an external subscriber wallet)
-  subscriptions: { owner: "subscriptions", verbs: ["read", "manage", "execute"] },
+  subscriptions: { owner: "subscriptions", verbs: ["read", "execute"] },
   // Custody (V1)
   wallets: { owner: "custody", verbs: ["read", "manage", "execute", "configure"] },
   // Compliance (V1)

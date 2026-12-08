@@ -345,7 +345,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `counterparties` | `counterparties.read`, `counterparties.manage`, `counterparties.execute` | Counterparties, their accounts, and provider requirements |
 | `transactions` | `transactions.read` | The unified transaction list; each row also needs the read of its own module |
 | `recurring` | `recurring.read`, `recurring.manage`, `recurring.execute` | Recurring payments and their collection attempts |
-| `subscriptions` | `subscriptions.read`, `subscriptions.manage`, `subscriptions.execute` | Subscription plans, subscriptions and their collection attempts |
+| `subscriptions` | `subscriptions.read`, `subscriptions.execute` | Subscription plans, subscriptions and their collection attempts |
 | `wallets` | `wallets.read`, `wallets.manage`, `wallets.execute` | Custody wallets and their balances |
 | `compliance` | `compliance.execute` | Address screening |
 | `projects` | `projects.read` | Projects and provider availability |
@@ -15643,7 +15643,6 @@ Source: https://platform.solana.com/docs/reference/api/payments
 | `GET` | `/v1/payments/subscriptions` | [List subscriptions](/docs/reference/api/payments/list-payment-subscriptions.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/authorize/build-unsigned-transaction` | [Build unsigned subscription authorization transaction](/docs/reference/api/payments/build-payment-subscription-authorization-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit` | [Submit subscriber transaction](/docs/reference/api/payments/submit-payment-subscription-transaction.md) |
-| `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit` | [Submit subscriber cancel transaction](/docs/reference/api/payments/submit-payment-subscription-cancel-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction` | [Build unsigned subscription cancel transaction](/docs/reference/api/payments/build-payment-subscription-cancel-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` | [Build unsigned subscription resume transaction](/docs/reference/api/payments/build-payment-subscription-resume-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel` | [Cancel subscription](/docs/reference/api/payments/cancel-payment-subscription.md) |
@@ -25224,7 +25223,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-s
 
 A draft changes nothing on chain. Activate it to create it on chain.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Headers
 
@@ -25432,7 +25431,7 @@ Creates a `draft` subscription plan. It changes nothing on chain until you activ
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -25569,9 +25568,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -26397,7 +26396,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/update-payment-s
 
 An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`. A plan a recurring payment created answers 409.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -26599,7 +26598,7 @@ A `draft` plan may change its destination, puller and metadata. Any plan that is
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26714,9 +26713,9 @@ r = requests.patch("https://sdp-api.solana.com/v1/payments/subscription-plans/ps
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -26740,7 +26739,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-s
 
 The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Headers
 
@@ -26894,7 +26893,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26999,9 +26998,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -27920,343 +27919,6 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 
 ---
 
-### Submit subscriber cancel transaction
-Source: https://platform.solana.com/docs/reference/api/payments/submit-payment-subscription-cancel-transaction
-
-> Submits a cancel the subscriber signed, exactly as the prepared-transaction submit does, for a key that may manage subscriptions without executing them: a cancel is an exit, so it never needs more than the cancel build did.
-
-`POST /v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit`
-
-Any build other than a cancel answers 404 here.
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
-
-## Path parameters
-
-- **`subscriptionId`** · `string` · required · example `psub_example`
-
-- **`transactionId`** · `string` · required · example `pspt_example`
-
-## Headers
-
-- **`Idempotency-Key`** · `string`
-
-  Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
-
-## Request body
-
-`application/json` · required
-
-A prepared transaction the subscriber signed.
-
-- **`signedTransaction`** · `string` · required · min length 1 · max length 1700
-
-  The prepared `transaction`, base64, signed by the subscriber and nobody else. SDP refuses any other bytes.
-
-## Responses
-
-- **`200`** Cancel submitted
-
-  - **`data`** · `object` · required
-
-    A subscription and the transaction prepared for its subscriber.
-
-    - **`subscription`** · `object` · required
-
-      Recurring payment subscription record.
-
-      - **`id`** · `string` · required · example `psub_example`
-
-        SDP subscription ID.
-
-      - **`organizationId`** · `string` · required · min length 1 · example `org_example`
-
-        Organization identifier.
-
-      - **`projectId`** · `string` · required · min length 1 · example `prj_example`
-
-        Project identifier.
-
-      - **`planId`** · `string` · required
-
-        SDP subscription plan ID.
-
-      - **`counterpartyId`** · `string` · required
-
-        Counterparty ID.
-
-      - **`subscriberAddress`** · `string` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
-
-        Base58-encoded Solana address.
-
-      - **`subscriberTokenAccount`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
-
-        Subscriber token account address.
-
-      - **`subscriptionPda`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
-
-        On-chain subscription PDA.
-
-      - **`subscriptionAuthorityAddress`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
-
-        On-chain subscription authority address.
-
-      - **`authorizationSignature`** · `string | null` · required
-
-        Customer authorization transaction signature.
-
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
-
-        Subscription status.
-
-      - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`cancelAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
-
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
-
-      - **`createdBy`** · `string | null` · required
-
-      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-    - **`preparedTransaction`** · `object` · required
-
-      A transaction SDP built for the subscriber to sign. SDP pays its fee and any rent.
-
-      - **`id`** · `string` · required · example `pspt_example`
-
-      - **`subscriptionId`** · `string` · required
-
-      - **`operation`** · `string` · required · one of `authorize`, `cancel`, `resume`
-
-      - **`status`** · `string` · required · one of `built`, `submitted`, `confirmed`, `failed`, `expired`
-
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
-
-      - **`transaction`** · `string` · required
-
-        Base64 wire transaction with empty signature slots. Sign it as it is.
-
-      - **`lastValidBlockHeight`** · `string` · required
-
-        The block height after which the transaction can no longer land.
-
-      - **`requiredSigners`** · `string[]` · required · each min length 32 · each max length 44 · each example `So11111111111111111111111111111111111111112`
-
-        The subscriber, who signs, and SDP's fee payer, who signs at submit.
-
-      - **`signature`** · `string | null` · required
-
-      - **`error`** · `string | null` · required
-
-      - **`submittedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`finishedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        ISO 8601 timestamp.
-
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`400`** Bad Request
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `400`.
-
-- **`404`** Not Found
-
-  Same fields as `400`.
-
-- **`409`** Conflict
-
-  Same fields as `400`.
-
-- **`429`** Too Many Requests
-
-  Same fields as `400`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `400`.
-
-- **`503`** Service Unavailable
-
-  Same fields as `400`.
-
-## Example request
-
-```bash tab="cURL"
-IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/prepared-transactions/pspt_example/submit' \
-  -H "Authorization: Bearer $SDP_API_KEY" \
-  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "signedTransaction": "example"
-  }'
-```
-
-```ts tab="TypeScript"
-// Reuse this key when you retry this request.
-const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/prepared-transactions/pspt_example/submit", {
-  method: "POST",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
-    "Idempotency-Key": idempotencyKey,
-    "Content-Type": "application/json"
-  },
-  body: JSON.stringify({
-    "signedTransaction": "example"
-  })
-});
-```
-
-```python tab="Python"
-import os, requests, uuid
-
-# Reuse this key when you retry this request.
-idempotency_key = str(uuid.uuid4())
-r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/prepared-transactions/pspt_example/submit",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
-  json={
-    "signedTransaction": "example"
-  })
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "subscription": {
-      "id": "psub_example",
-      "organizationId": "org_example",
-      "projectId": "prj_example",
-      "planId": "plan_example",
-      "counterpartyId": "counterparty_example",
-      "subscriberAddress": "So11111111111111111111111111111111111111112",
-      "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
-      "subscriptionPda": "So11111111111111111111111111111111111111112",
-      "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
-      "authorizationSignature": "example",
-      "status": "active",
-      "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
-      "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
-      "cancelAt": "2025-01-01T00:00:00.000Z",
-      "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
-      "createdBy": "example",
-      "createdAt": "2025-01-01T00:00:00.000Z",
-      "updatedAt": "2025-01-01T00:00:00.000Z"
-    },
-    "preparedTransaction": {
-      "id": "pspt_example",
-      "subscriptionId": "subscription_example",
-      "operation": "authorize",
-      "status": "built",
-      "transaction": "example",
-      "lastValidBlockHeight": "example",
-      "requiredSigners": [
-        "So11111111111111111111111111111111111111112"
-      ],
-      "signature": "example",
-      "error": "example",
-      "submittedAt": "2025-01-01T00:00:00.000Z",
-      "finishedAt": "2025-01-01T00:00:00.000Z",
-      "createdAt": "2025-01-01T00:00:00.000Z"
-    }
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
-    "details": {
-      "action": "subscriptions.manage"
-    }
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
-
 ### Build unsigned subscription cancel transaction
 Source: https://platform.solana.com/docs/reference/api/payments/build-payment-subscription-cancel-unsigned-transaction
 
@@ -28266,7 +27928,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 409.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -28456,7 +28118,7 @@ Takes no fields: SDP derives every account.
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -28565,9 +28227,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -28912,7 +28574,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/cancel-payment-s
 
 It signs nothing: the subscriber's delegation stays on chain until they cancel it, but SDP's wallet is the plan's only collector. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -29060,7 +28722,7 @@ Takes no fields.
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -29149,9 +28811,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "subscriptions.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -44408,7 +44070,8 @@ wallet at any time.
   `crypto_wallet` account.
 - An API key holding `subscriptions.execute`, whose
   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the owner and
-  collector wallets. Creating and editing plans and subscriptions needs only `subscriptions.manage`.
+  collector wallets. Every subscriptions change needs `subscriptions.execute`; `subscriptions.read`
+  lists and reads them.
 - A wallet in your app that can sign a Solana transaction for your customer.
 
 ## Set up the collecting wallet
@@ -44549,9 +44212,7 @@ little balance, then resume collections with `POST /v1/payments/subscriptions/{s
 
 - **Your customer cancels.** Build the cancel with `POST
   /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`, have your customer sign it and
-  submit it to `POST
-  /v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit`,
-  which needs only `subscriptions.manage`. The subscription is `canceling` until the end of the current period: SDP may still
+  submit it like the authorization. The subscription is `canceling` until the end of the current period: SDP may still
   collect that period, and your customer may change their mind.
 - **Your customer resumes.** Before the period ends, build the resume with `POST
   /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` and submit it the same way. After

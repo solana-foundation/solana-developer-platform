@@ -40,7 +40,6 @@ const PUBLISHED_ACTIONS = [
   "recurring.manage",
   "recurring.execute",
   "subscriptions.read",
-  "subscriptions.manage",
   "subscriptions.execute",
   "wallets.read",
   "wallets.manage",

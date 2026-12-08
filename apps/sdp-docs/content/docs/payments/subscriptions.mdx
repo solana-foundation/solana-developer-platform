@@ -30,7 +30,8 @@ wallet at any time.
   `crypto_wallet` account.
 - An API key holding `subscriptions.execute`, whose
   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the owner and
-  collector wallets. Creating and editing plans and subscriptions needs only `subscriptions.manage`.
+  collector wallets. Every subscriptions change needs `subscriptions.execute`; `subscriptions.read`
+  lists and reads them.
 - A wallet in your app that can sign a Solana transaction for your customer.
 
 ## Set up the collecting wallet
@@ -171,9 +172,7 @@ little balance, then resume collections with `POST /v1/payments/subscriptions/{s
 
 - **Your customer cancels.** Build the cancel with `POST
   /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`, have your customer sign it and
-  submit it to `POST
-  /v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit`,
-  which needs only `subscriptions.manage`. The subscription is `canceling` until the end of the current period: SDP may still
+  submit it like the authorization. The subscription is `canceling` until the end of the current period: SDP may still
   collect that period, and your customer may change their mind.
 - **Your customer resumes.** Before the period ends, build the resume with `POST
   /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` and submit it the same way. After

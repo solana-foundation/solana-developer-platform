@@ -22,7 +22,6 @@ import {
   getSubscription,
   listSubscriptionCollectionAttempts,
   listSubscriptions,
-  submitSubscriptionCancelTransaction,
   submitSubscriptionTransaction,
   unpauseSubscriptionRoute,
 } from "./handlers";
@@ -51,7 +50,7 @@ export const subscriptions = new Hono<{ Bindings: Env }>();
 
 subscriptions.post(
   "/",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(createSubscriptionSchema),
   authorize(authorizeSubscriptionCreate),
   idempotent({ key: "accepted", serverErrors: "store" }),
@@ -80,21 +79,9 @@ subscriptions.post(
   meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
   submitSubscriptionTransaction
 );
-// An exit takes `manage`, so a key that can no longer execute can still finish a cancel it built.
-subscriptions.post(
-  "/:subscriptionId/cancel/prepared-transactions/:transactionId/submit",
-  requireAction("subscriptions.manage"),
-  validateParams(preparedTransactionParamsSchema),
-  validateBody(submitSubscriptionTransactionSchema),
-  authorize(authorizeExistingSubscription),
-  // A submitted build answers as it stands for the same signed bytes, so a 5xx re-runs safely.
-  idempotent({ key: "accepted", serverErrors: "rerun" }),
-  meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
-  submitSubscriptionCancelTransaction
-);
 subscriptions.post(
   "/:subscriptionId/cancel/build-unsigned-transaction",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateParams(subscriptionIdParamsSchema),
   validateBody(buildSubscriptionTransactionSchema),
   authorize(authorizeExistingSubscription),
@@ -114,7 +101,7 @@ subscriptions.post(
 );
 subscriptions.post(
   "/:subscriptionId/cancel",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateParams(subscriptionIdParamsSchema),
   validateBody(cancelSubscriptionSchema),
   authorize(authorizeExistingSubscription),
