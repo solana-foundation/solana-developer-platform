@@ -1,8 +1,9 @@
 import {
-  COLLECTION_ATTEMPT_STATUS_SOURCES,
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
   COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
   DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES,
+  IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES,
+  isPaymentSubscriptionCollectionAttemptTransition,
   isPaymentSubscriptionPlanTransition,
   isPaymentSubscriptionPreparedTransactionTransition,
   isPaymentSubscriptionTransition,
@@ -15,10 +16,12 @@ import {
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   PAYMENT_SUBSCRIPTION_RUNNING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
+  type PaymentSubscriptionCollectionAttemptStatus,
   type PaymentSubscriptionPlanStatus,
   type PaymentSubscriptionPreparedTransactionStatus,
   type PaymentSubscriptionStatus,
   paymentSubscriptionCollectionAttemptMetadataSchema,
+  paymentSubscriptionCollectionAttemptSourcesOf,
   paymentSubscriptionPlanSourcesOf,
   paymentSubscriptionPreparedTransactionSourcesOf,
   paymentSubscriptionSourcesOf,
@@ -268,6 +271,21 @@ function assertSubscriptionMove(from: PaymentSubscriptionStatus, to: PaymentSubs
   if (from !== to && !isPaymentSubscriptionTransition(from, to)) {
     throw internalError(`A subscription cannot move from ${from} to ${to}`);
   }
+}
+
+/**
+ * The statuses an attempt update may write `to` over: `expected` when the caller names the status
+ * it read, which must be a listed move, else every listed source plus `to` itself.
+ */
+function collectionAttemptWritableFrom(
+  to: PaymentSubscriptionCollectionAttemptStatus,
+  expected: PaymentSubscriptionCollectionAttemptStatus | undefined
+): PaymentSubscriptionCollectionAttemptStatus[] {
+  if (expected === undefined) return [...paymentSubscriptionCollectionAttemptSourcesOf(to), to];
+  if (expected !== to && !isPaymentSubscriptionCollectionAttemptTransition(expected, to)) {
+    throw internalError(`A collection attempt cannot move from ${expected} to ${to}`);
+  }
+  return [expected];
 }
 
 /** Runs `run` in one database transaction; already in one when built over a transaction. */
@@ -908,12 +926,18 @@ export function createPostgresPaymentSubscriptionsRepository(
                      WHERE owner.subscription_id = s.id
                        AND owner.organization_id = s.organization_id
                        AND owner.project_id = s.project_id)
-              AND ((held.status = 'processing' AND held.updated_at <= ?)
+              AND ((held.status = ANY(?::text[]) AND held.updated_at <= ?)
                    OR held.status = 'confirmed')
             ORDER BY held.updated_at ASC, s.id ASC
             LIMIT ?`
         )
-        .bind(environment, [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES], staleBefore, limit)
+        .bind(
+          environment,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          [...IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES],
+          staleBefore,
+          limit
+        )
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
     },
@@ -931,7 +955,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND plan.project_id = s.project_id
             WHERE p.environment = ?
               AND (held.metadata ->> 'direct') = 'true'
-              AND held.status = 'processing'
+              AND held.status = ANY(?::text[])
               AND held.updated_at <= ?
               AND NOT (s.status = ANY(?::text[])
                        AND plan.status = 'active'
@@ -939,7 +963,13 @@ export function createPostgresPaymentSubscriptionsRepository(
             ORDER BY held.updated_at ASC, held.id ASC
             LIMIT ?`
         )
-        .bind(environment, staleBefore, [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES], limit)
+        .bind(
+          environment,
+          [...IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES],
+          staleBefore,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          limit
+        )
         .all<AttemptQueryRow>();
       return result.rows.map(mapAttemptRow);
     },
@@ -1066,8 +1096,8 @@ export function createPostgresPaymentSubscriptionsRepository(
       return updateDirectPlan(
         db,
         params,
-        "status = 'activating', activation_claimed_at = ?, updated_at = ?",
-        [params.claimedAt, params.claimedAt],
+        "status = 'activating', activation_claimed_at = ?, puller_custody_wallet_id = ?, updated_at = ?",
+        [params.claimedAt, params.pullerCustodyWalletId, params.claimedAt],
         `plan.updated_at = ? AND (${guard.sql}
          OR (plan.status = 'activating' AND plan.activation_signature IS NULL
              AND plan.activation_claimed_at < ?))`,
@@ -1525,7 +1555,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       projectId,
       idempotencyKey,
     }) {
-      // Every status answers: migration 0266 keeps one direct attempt per key.
+      // Every status answers: migration 0271 keeps one direct attempt per key.
       const row = await db
         .prepare(
           `SELECT ${ATTEMPT_COLUMNS}
@@ -1564,6 +1594,13 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async updateCollectionAttempt(input: UpdatePaymentSubscriptionCollectionAttemptInput) {
+      // A status write is a move the table lists; a write that keeps the status may still name it.
+      const guardedFrom =
+        input.status !== undefined
+          ? collectionAttemptWritableFrom(input.status, input.expectedStatus)
+          : input.expectedStatus !== undefined
+            ? [input.expectedStatus]
+            : null;
       const row = await db
         .prepare(
           `UPDATE payment_subscription_collection_attempts attempt
@@ -1580,7 +1617,7 @@ export function createPostgresPaymentSubscriptionsRepository(
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
-              AND (?::text IS NULL OR status = ANY(?::text[]))
+              AND (?::text[] IS NULL OR status = ANY(?::text[]))
               AND (
                     ?::text IS NULL
                     OR ?::text = attempt.due_at
@@ -1615,8 +1652,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.attemptId,
           input.organizationId,
           input.projectId,
-          input.status ?? null,
-          input.status === undefined ? [] : [...COLLECTION_ATTEMPT_STATUS_SOURCES[input.status]],
+          guardedFrom,
+          guardedFrom,
           input.dueAt ?? null,
           input.dueAt ?? null,
           input.dueAt ?? null,
@@ -1628,16 +1665,23 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async recordDirectCollectionSend(params) {
+      const guard = statusMoveGuard(
+        "collection attempt",
+        isPaymentSubscriptionCollectionAttemptTransition,
+        paymentSubscriptionCollectionAttemptSourcesOf("sent"),
+        "sent",
+        "attempt.status"
+      );
       const row = await db
         .prepare(
           `UPDATE payment_subscription_collection_attempts attempt
-              SET signature = ?, last_valid_block_height = ?::numeric, updated_at = ?
+              SET status = 'sent', signature = ?, last_valid_block_height = ?::numeric,
+                  updated_at = ?
             WHERE attempt.id = ?
               AND attempt.organization_id = ?
               AND attempt.project_id = ?
               AND attempt.subscription_id = ?
-              AND attempt.status = 'processing'
-              AND attempt.signature IS NULL
+              AND ${guard.sql}
               AND EXISTS (
                     SELECT 1 FROM payment_subscriptions s
                       JOIN payment_subscription_plans plan
@@ -1659,6 +1703,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           params.organizationId,
           params.projectId,
           params.subscriptionId,
+          ...guard.values,
           [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES]
         )
         .first<AttemptQueryRow>();

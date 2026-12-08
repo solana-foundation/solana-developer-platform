@@ -141,14 +141,23 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
   const repo = {
     isDirectPlanDestinationLive: async () => destination.live,
     getPlanById: async () => row,
-    claimPlanActivation: async (input: { claimedAt: string; staleBefore: string }) => {
+    claimPlanActivation: async (input: {
+      claimedAt: string;
+      staleBefore: string;
+      pullerCustodyWalletId: string;
+    }) => {
       const staleClaim =
         row.status === "activating" &&
         row.activation_signature === null &&
         row.activation_claimed_at !== null &&
         row.activation_claimed_at < input.staleBefore;
       if (row.status !== "draft" && !staleClaim) return null;
-      row = { ...row, status: "activating", activation_claimed_at: input.claimedAt };
+      row = {
+        ...row,
+        status: "activating",
+        activation_claimed_at: input.claimedAt,
+        puller_custody_wallet_id: input.pullerCustodyWalletId,
+      };
       return row;
     },
     releasePlanActivationClaim: async (input: { claimedAt: string }) => {
@@ -187,6 +196,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
     markPlanActive: async (input: {
       planPda: string;
       programPlanCreatedAt: string;
+      pullerCustodyWalletId: string;
       activatedAt: string;
     }) => {
       if (row.status !== "draft" && row.status !== "activating") return null;
@@ -195,6 +205,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
         status: "active",
         plan_pda: input.planPda,
         program_plan_created_at: input.programPlanCreatedAt,
+        puller_custody_wallet_id: input.pullerCustodyWalletId,
         activated_at: input.activatedAt,
       };
       return row;
@@ -489,6 +500,7 @@ describe("recoverStaleActivation", () => {
     draftPlan({
       status: "activating",
       activation_claimed_at: "2026-11-17T00:00:00.000Z",
+      puller_custody_wallet_id: "cwlt_puller",
       ...overrides,
     });
   const withSend = {
@@ -533,8 +545,16 @@ describe("recoverStaleActivation", () => {
       status: "active",
       plan_pda: PLAN_PDA,
       program_plan_created_at: "1770000000",
+      puller_custody_wallet_id: "cwlt_puller",
     });
     expect(chain.sends).toEqual([]);
+  });
+
+  it("leaves a plan whose claim saved no collector for a person's activate retry", async () => {
+    chain.plan = onChainPlan();
+    const { repo, current } = repoFor(stale({ ...withSend, puller_custody_wallet_id: null }));
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
+    expect(current().status).toBe("activating");
   });
 
   it("never adopts a plan account with other terms", async () => {

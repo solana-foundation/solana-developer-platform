@@ -102,7 +102,7 @@ export function directCollectionTransaction(db: DatabaseClient): DirectCollectio
 const PERIOD_UNITS = 3600n;
 
 /**
- * An attempt still `processing` this long after its last write belongs to a run that died: past
+ * An attempt still in flight this long after its last write belongs to a run that died: past
  * the custody signing bound and any send's blockhash, as a recurring payment's recovery waits.
  */
 const STALE_ATTEMPT_AFTER_MS = RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs;
@@ -135,8 +135,9 @@ const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
  *
  * An attempt that still holds the subscription's due period is resolved first, from the chain,
  * instead of signing again: a run that died, or a confirmed pull whose due time never moved on.
- * A send whose outcome is unknown stays `processing` for that recovery; only a pull known to have
- * failed, or never sent, counts as a failed period.
+ * The attempt is `sent` from the moment its signed pull is saved; one whose outcome is unknown
+ * stays `sent` for that recovery. Only a pull known to have failed, or never sent, counts as a
+ * failed period.
  *
  * @param input.admitStart - Money admission for this collection, run before the signer is asked.
  * @returns What happened, with the subscription and its attempt as written.
@@ -332,8 +333,11 @@ export async function collectDirectSubscription(input: {
         markStarted: async () => {},
         hasStarted: async () => false,
         clearSigned: async () => {
+          // The RPC refused the send before broadcasting it: back to `processing`, never sent.
           const cleared = await repo.updateCollectionAttempt({
             ...attemptKey,
+            status: "processing",
+            expectedStatus: "sent",
             signature: null,
             lastValidBlockHeight: null,
             updatedAt: new Date().toISOString(),
@@ -423,9 +427,10 @@ export async function recoverHeldDirectCollection(input: {
 
 /**
  * Resolves the attempt holding a subscription's due period instead of signing again. A confirmed
- * one moves the due time on. A `processing` one is left alone until it is stale; then one never
- * sent is a failed period, and a sent one is read from the chain: landed moves the due time on,
- * failed or expired is a failed period, and a pull that may still land stays open.
+ * one moves the due time on. An in-flight one is left alone until it is stale; then a `pending` or
+ * `processing` one never sent anything and is a failed period, and a `sent` one is read from the
+ * chain: landed moves the due time on, failed or expired is a failed period, and a pull that may
+ * still land stays open.
  */
 async function recoverHeldAttempt(input: {
   repo: DirectCollectionRepository;
@@ -483,6 +488,7 @@ async function recoverHeldAttempt(input: {
       };
     case "pending":
     case "processing":
+    case "sent":
       break;
     case "failed":
     case "skipped":
@@ -495,12 +501,11 @@ async function recoverHeldAttempt(input: {
   if (Date.parse(attempt.updated_at) > Date.now() - STALE_ATTEMPT_AFTER_MS) {
     throw conflict("A collection for this period is already in flight");
   }
-  if (attempt.signature === null) {
-    // The signature is saved before the send, so this run never sent anything.
+  if (attempt.status !== "sent") {
+    // The send is saved, moving the attempt `sent`, before it leaves: this run never sent anything.
     return fail(conflict("The collection was interrupted before it was sent"));
   }
-  assertIsSignature(attempt.signature);
-  const signature = attempt.signature;
+  const signature = sentSignature(attempt);
   // A read with no verdict, or one that failed, stamps the attempt: the recovery queue takes the
   // oldest first, so an attempt left as it was would hold its head.
   const outcome = await readSavedSend(input.rpc, {
@@ -567,13 +572,13 @@ export async function settleOrphanedDirectCollectionSend(input: {
     }
     return written;
   };
-  if (attempt.signature === null) {
-    // The send is saved before it leaves, so a stale attempt with none never sent anything: its
-    // failure write lost to a cancel or a crash, and nothing else will settle it.
+  if (attempt.status !== "sent") {
+    // The send is saved, moving the attempt `sent`, before it leaves, so a stale attempt that is
+    // not `sent` never sent anything: its failure write lost to a cancel or a crash, and nothing
+    // else will settle it.
     return write("failed", "The collection was interrupted before it was sent");
   }
-  assertIsSignature(attempt.signature);
-  const signature = attempt.signature;
+  const signature = sentSignature(attempt);
   const outcome = await readSavedSend(input.rpc, {
     signature,
     lastValidBlockHeight:
@@ -614,9 +619,24 @@ export async function touchOrphanedDirectCollectionSend(
     attemptId: attempt.id,
     organizationId: attempt.organization_id,
     projectId: attempt.project_id,
+    expectedStatus: attempt.status,
     updatedAt: new Date().toISOString(),
   });
   return touched ?? attempt;
+}
+
+/**
+ * The signature a `sent` attempt saved with its move to `sent`.
+ *
+ * @throws AppError `INTERNAL_ERROR` when it carries none, which `recordDirectCollectionSend` never
+ *   writes.
+ */
+function sentSignature(attempt: PaymentSubscriptionCollectionAttemptRow): Signature {
+  if (attempt.signature === null) {
+    throw internalError("A sent collection attempt has no saved signature");
+  }
+  assertIsSignature(attempt.signature);
+  return attempt.signature;
 }
 
 /**

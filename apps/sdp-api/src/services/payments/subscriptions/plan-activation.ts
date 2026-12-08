@@ -263,6 +263,9 @@ export async function recoverStaleActivation(input: {
   if (plan.destination_address === null) {
     throw internalError(`Subscription plan ${plan.id} is activating without a destination`);
   }
+  // Saved by the claim. A claim made before it was saved has none: a person's activate retry
+  // resolves the collector and settles the plan, so the reconciler leaves it.
+  if (plan.puller_custody_wallet_id === null) return "pending";
   const runtime = await resolvePlanRuntime(plan);
   try {
     assertOnChainPlanMatches(onChain.data, {
@@ -289,6 +292,7 @@ export async function recoverStaleActivation(input: {
     expectedUpdatedAt: plan.updated_at,
     planPda,
     programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    pullerCustodyWalletId: plan.puller_custody_wallet_id,
     activatedAt: new Date().toISOString(),
   });
   return activated === null ? "changed" : "activated";
@@ -366,6 +370,7 @@ async function sendCreatePlan(input: {
     expectedUpdatedAt: input.expectedUpdatedAt,
     claimedAt: claimToken,
     staleBefore: new Date(claimedAt.getTime() - ACTIVATION_CLAIM_TTL_MS).toISOString(),
+    pullerCustodyWalletId: terms.pullerWallet.id,
   });
   if (claimed === null) {
     throw conflict(ACTIVATION_CLAIMED);

@@ -1111,13 +1111,14 @@ export function paymentSubscriptionSourcesOf(
  * The moves a collection attempt's status makes, for direct subscriptions and recurring
  * payments' alike. A `pending` attempt is claimed `processing` while its transfer is signed, and
  * is `sent` once the signed transfer is saved and broadcast. It settles `confirmed` or `failed`,
- * or `skipped` when the period is passed over before anything is sent. Nothing leaves
- * `confirmed`, `failed` or `skipped`. Rewriting a row's current status is not a move.
+ * or `skipped` when the period is passed over before anything is sent. A send the RPC refused
+ * before broadcasting it is cleared back to `processing`. Nothing leaves `confirmed`, `failed` or
+ * `skipped`. Rewriting a row's current status is not a move.
  */
 export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS = {
   pending: ["processing", "confirmed", "failed", "skipped"],
   processing: ["sent", "confirmed", "failed", "skipped"],
-  sent: ["confirmed", "failed"],
+  sent: ["processing", "confirmed", "failed"],
   confirmed: [],
   failed: [],
   skipped: [],
@@ -1380,7 +1381,7 @@ export const COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE = [
 ] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
 /**
  * The collection attempts that answer a keyed collect (HOO-1918): a live one,
- * as migration 0135's unique index covers. A failed or skipped attempt answers
+ * as migration 0273's unique index covers. A failed or skipped attempt answers
  * nothing, so the same key runs again.
  */
 export const COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY =
@@ -1411,22 +1412,6 @@ export const COLLECTION_ATTEMPT_STATUSES_SETTLING_TO = {
   confirmed: ["pending", "processing", "sent", "confirmed"],
   failed: ["pending", "processing", "sent", "failed"],
 } as const satisfies Record<string, readonly PaymentSubscriptionCollectionAttemptStatus[]>;
-/**
- * The statuses each collection-attempt status may be written from: the compare-and-swap
- * `updateCollectionAttempt` applies. Every status rewrites itself; nothing leaves `confirmed`,
- * `failed` or `skipped` for another status. A direct subscription's collect records a period money
- * admission refused as `skipped` from its `processing` attempt (PRO-2493).
- */
-export const COLLECTION_ATTEMPT_STATUS_SOURCES = {
-  pending: ["pending"],
-  processing: ["pending", "processing"],
-  confirmed: ["pending", "processing", "confirmed"],
-  failed: ["pending", "processing", "failed"],
-  skipped: ["pending", "processing", "skipped"],
-} as const satisfies Record<
-  PaymentSubscriptionCollectionAttemptStatus,
-  readonly PaymentSubscriptionCollectionAttemptStatus[]
->;
 /** A direct subscription SDP collects from: running, or canceled by its subscriber but not ended. */
 export const DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES = [
   "active",

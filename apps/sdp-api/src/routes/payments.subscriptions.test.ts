@@ -334,6 +334,7 @@ describe("Payments routes — subscriptions", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt: new Date().toISOString(),
         staleBefore: "2026-01-01T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
 
