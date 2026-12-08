@@ -745,6 +745,16 @@ describe("collectDirectSubscription", () => {
   describe("an attempt holding the due period", () => {
     const stale = iso(ANCHOR - HOUR);
 
+    it("drops a stale failure when a collection has moved the due time on since it read", async () => {
+      store.attempts = [heldAttempt({ updated_at: stale })];
+      const read = subscription();
+      // Another run collected meanwhile: the due time moved on and the count was reset.
+      store.subscription = subscription({ next_collection_due_at: iso(ANCHOR + HOUR) });
+      await expect(collect(read)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
+      expect(store.subscription.failed_collection_attempts).toBe(0);
+    });
+
     it("fails a stale one that was never sent, and counts it", async () => {
       store.attempts = [heldAttempt({ updated_at: stale })];
       const result = await collect();

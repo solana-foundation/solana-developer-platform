@@ -955,6 +955,9 @@ function failureInput(
     ...tenantOf(subscription),
     failedCollectionAttempts: failures,
     expectedStatus: subscription.status,
+    // A collection that landed since moved the due time on and reset the count: this stale
+    // failure then matches nothing and the transaction rolls back.
+    expectedNextCollectionDueAt: subscription.next_collection_due_at,
     updatedAt: new Date().toISOString(),
   };
   return pausedReason === null ? counted : { ...counted, status: "paused", pausedReason };
