@@ -147,10 +147,26 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     }
   }
 
-  async function issuedRef(name: string, credentialId: string): Promise<string> {
+  async function issuedId(name: string, credentialId: string): Promise<CredentialVersionId> {
     const id = parseVersionRef(name, location, await projectSpellings());
     if (id === null || id.credentialId !== credentialId) throw unavailable();
-    return versionName(location, id);
+    return id;
+  }
+
+  async function issuedRef(name: string, credentialId: string): Promise<string> {
+    return versionName(location, await issuedId(name, credentialId));
+  }
+
+  async function issuedVersion(
+    answered: z.infer<typeof versionSchema>,
+    credentialId: string
+  ): Promise<CredentialVersion> {
+    const id = await issuedId(answered.name, credentialId);
+    return {
+      ref: versionName(location, id),
+      version: id.version,
+      state: GCP_STATE[answered.state],
+    };
   }
 
   async function addVersion(credentialId: string, payload: string): Promise<string> {
@@ -166,7 +182,27 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     const response = await call("GET", versionName(location, id));
     if (response.status === 404) throw new CredentialStoreError("not_found");
     const version = await json(response, versionSchema);
-    return { ref: await issuedRef(version.name, id.credentialId), state: GCP_STATE[version.state] };
+    return issuedVersion(version, id.credentialId);
+  }
+
+  async function listVersions(credentialId: string): Promise<CredentialVersion[]> {
+    const versions: CredentialVersion[] = [];
+    let pageToken: string | undefined;
+    do {
+      const query = new URLSearchParams({ pageSize: String(VERSION_PAGE_SIZE) });
+      if (pageToken !== undefined) query.set("pageToken", pageToken);
+      const response = await call("GET", `${secretName(location, credentialId)}/versions?${query}`);
+      // Only a first page can say the secret is absent; a later one going missing is a failure.
+      if (response.status === 404 && pageToken === undefined) {
+        throw new CredentialStoreError("not_found");
+      }
+      const page = await json(response, versionPageSchema);
+      for (const version of page.versions) {
+        versions.push(await issuedVersion(version, credentialId));
+      }
+      pageToken = page.nextPageToken;
+    } while (pageToken !== undefined);
+    return versions;
   }
 
   return {
@@ -179,38 +215,19 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
           replication: { automatic: {} },
         }
       );
-      if (response.status === 409) throw new CredentialStoreError("exists");
+      // Retry contract: a create whose answer was lost can leave the secret with no version; the
+      // repeat completes it. Only a secret holding a version is `exists`.
+      if (response.status === 409) {
+        if ((await listVersions(credentialId)).length > 0) throw new CredentialStoreError("exists");
+        return addVersion(credentialId, payload);
+      }
       await json(response, z.object({ name: z.string() }));
       return addVersion(credentialId, payload);
     },
 
     addVersion,
 
-    async listVersions(credentialId) {
-      const versions: CredentialVersion[] = [];
-      let pageToken: string | undefined;
-      do {
-        const query = new URLSearchParams({ pageSize: String(VERSION_PAGE_SIZE) });
-        if (pageToken !== undefined) query.set("pageToken", pageToken);
-        const response = await call(
-          "GET",
-          `${secretName(location, credentialId)}/versions?${query}`
-        );
-        // Only a first page can say the secret is absent; a later one going missing is a failure.
-        if (response.status === 404 && pageToken === undefined) {
-          throw new CredentialStoreError("not_found");
-        }
-        const page = await json(response, versionPageSchema);
-        for (const version of page.versions) {
-          versions.push({
-            ref: await issuedRef(version.name, credentialId),
-            state: GCP_STATE[version.state],
-          });
-        }
-        pageToken = page.nextPageToken;
-      } while (pageToken !== undefined);
-      return versions;
-    },
+    listVersions,
 
     async read(ref) {
       const id = parseVersionRef(ref, location, await projectSpellings());
@@ -245,10 +262,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
           );
           if (response.status === 404) throw new CredentialStoreError("not_found");
           const changed = await json(response, versionSchema);
-          return {
-            ref: await issuedRef(changed.name, credentialId),
-            state: GCP_STATE[changed.state],
-          };
+          return issuedVersion(changed, credentialId);
         }
         default: {
           const unreachable: never = change;

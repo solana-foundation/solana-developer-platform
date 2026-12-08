@@ -3,6 +3,7 @@ import type { SafeProxyProvider } from "@/endpoints/providers";
 
 export interface CredentialVersion {
   ref: string;
+  version: number;
   state: CredentialSecretVersionState;
 }
 
@@ -12,7 +13,10 @@ export interface CredentialVersion {
  * the backing store on every call: nothing here caches a payload.
  */
 export interface CredentialStore {
-  /** Refuses with `exists` when the credential's secret already exists. Returns the first version's ref. */
+  /**
+   * Returns the first version's ref. Retry contract: a secret that exists with no version (a create
+   * whose answer was lost) is completed; one holding a version refuses with `exists`.
+   */
   create(credentialId: string, provider: SafeProxyProvider, payload: string): Promise<string>;
   addVersion(credentialId: string, payload: string): Promise<string>;
   listVersions(credentialId: string): Promise<CredentialVersion[]>;
