@@ -1,19 +1,23 @@
 import {
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_IN_FLIGHT_STATUSES,
+  PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_RESTING_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS,
   PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PLAN_RESTING_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_RESTING_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS,
+  PAYMENT_SUBSCRIPTION_RESTING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_TRANSITIONS,
@@ -29,7 +33,8 @@ import { env } from "@/test/helpers/env";
 /**
  * Each subscription lifecycle's status tuple, transition table and in-flight map in
  * `@sdp/types` against the status CHECK on its table (0266 and 0263): the three agree, terminal
- * statuses allow no moves, and an in-flight status always has a way out.
+ * statuses allow no moves, an in-flight status always has a way out, and every other status is
+ * named as one that rests until an API call or the chain moves it.
  */
 const LIFECYCLES = [
   {
@@ -38,6 +43,7 @@ const LIFECYCLES = [
     transitions: PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
     terminal: PAYMENT_SUBSCRIPTION_PLAN_TERMINAL_STATUSES,
+    resting: PAYMENT_SUBSCRIPTION_PLAN_RESTING_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_PLAN_STATUSES.map(
       (target) => [target, paymentSubscriptionPlanSourcesOf(target)] as const
     ),
@@ -48,6 +54,7 @@ const LIFECYCLES = [
     transitions: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
     terminal: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TERMINAL_STATUSES,
+    resting: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_RESTING_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES.map(
       (target) => [target, paymentSubscriptionPreparedTransactionSourcesOf(target)] as const
     ),
@@ -58,6 +65,7 @@ const LIFECYCLES = [
     transitions: PAYMENT_SUBSCRIPTION_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES,
     terminal: PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES,
+    resting: PAYMENT_SUBSCRIPTION_RESTING_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_STATUSES.map(
       (target) => [target, paymentSubscriptionSourcesOf(target)] as const
     ),
@@ -68,6 +76,7 @@ const LIFECYCLES = [
     transitions: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS,
     inFlight: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_IN_FLIGHT_STATUSES,
     terminal: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES,
+    resting: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_RESTING_STATUSES,
     sourcesByTarget: PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES.map(
       (target) => [target, paymentSubscriptionCollectionAttemptSourcesOf(target)] as const
     ),
@@ -132,6 +141,19 @@ describe.each(LIFECYCLES)("$table lifecycle", (lifecycle) => {
       expect(owner.owners.length).toBeGreaterThan(0);
       expect(owner.staleAfterMs).toBeGreaterThan(0);
     }
+  });
+
+  it("names every status not terminal as in flight or resting, never both", () => {
+    const inFlight = Object.keys(lifecycle.inFlight);
+    const resting: readonly string[] = lifecycle.resting;
+    for (const status of resting) {
+      expect(inFlight).not.toContain(status);
+      expect(lifecycle.terminal).not.toContain(status);
+    }
+    const open = lifecycle.statuses.filter(
+      (status) => !(lifecycle.terminal as readonly string[]).includes(status)
+    );
+    expect([...inFlight, ...resting].sort()).toEqual([...open].sort());
   });
 
   it("derives each target's sources from the table", () => {
