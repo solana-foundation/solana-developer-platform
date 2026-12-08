@@ -160,7 +160,7 @@ describe("DvP route skeletons", () => {
 
   it.each([
     [{ earn: true, dvp: true }, 1, 4],
-    [{ earn: true, dvp: false }, 1, 3],
+    [{ earn: true, dvp: false }, 1, 4],
     [{ earn: false, dvp: true }, 0, 2],
   ])(
     "draws the overview's hero and a tile per tile a writer gets for %o",

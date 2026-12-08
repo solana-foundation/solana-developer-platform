@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { marketsOverviewTiles } from "./markets-overview-layout";
 
 describe("marketsOverviewTiles", () => {
-  it("offers the design's four with DvP on, and names no trade with it off", () => {
+  it("keeps the four Earn tile slots regardless of DvP availability", () => {
     expect(marketsOverviewTiles({ earn: true, dvp: true, canWrite: true, zero: false })).toEqual([
       "deposit",
       "newTrade",
@@ -11,6 +11,7 @@ describe("marketsOverviewTiles", () => {
     ]);
     expect(marketsOverviewTiles({ earn: true, dvp: false, canWrite: true, zero: false })).toEqual([
       "deposit",
+      "newTrade",
       "offerYield",
       "withdraw",
     ]);

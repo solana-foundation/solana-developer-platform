@@ -824,7 +824,7 @@ function getMarketsRoutePageConfig(
     return {
       title: t("Shared.dashboardShell.markets"),
       titlePosition: "center",
-      contentWidthClass: "max-w-none",
+      contentWidthClass: PAGE_WIDTH,
     };
   }
   return null;

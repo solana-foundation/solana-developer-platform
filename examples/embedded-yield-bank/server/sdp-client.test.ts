@@ -139,7 +139,7 @@ describe("EmbeddedYieldClient", () => {
     );
   });
 
-  it("reads the owner-scoped net result only on the first position page", async () => {
+  it("reads the tracked owner summary once without wallet discovery", async () => {
     const summary = {
       totalsByStrategy: [
         {
@@ -149,26 +149,18 @@ describe("EmbeddedYieldClient", () => {
         },
       ],
     };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          data: { positions: [], hasMore: true, nextCursor: "next", summary },
-        })
-      )
-      .mockResolvedValueOnce(
-        Response.json({
-          data: { positions: [], hasMore: false, nextCursor: null },
-        })
-      );
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      Response.json({
+        data: { positions: [], hasMore: true, nextCursor: "next", summary },
+      })
+    );
     vi.stubGlobal("fetch", fetchMock);
     await expect(
-      new EmbeddedYieldClient(config).listPositionsWithSummary("owner")
-    ).resolves.toEqual({ positions: [], summary });
-    expect(fetchMock.mock.calls[0]?.[0]).toContain("ownerAddress=owner");
-    expect(fetchMock.mock.calls[0]?.[0]).toContain("includeSummary=true");
-    expect(fetchMock.mock.calls[1]?.[0]).toContain("before=next");
-    expect(fetchMock.mock.calls[1]?.[0]).not.toContain("includeSummary");
+      new EmbeddedYieldClient(config).readPositionSummary("owner")
+    ).resolves.toEqual(summary);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "http://127.0.0.1:8787/v1/earn/positions?sourceType=address&ownerAddress=owner&includeSummary=true&limit=1",
+    ]);
   });
 
   it("rejects cycling position and operation cursors", async () => {

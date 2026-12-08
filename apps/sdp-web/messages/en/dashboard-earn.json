@@ -67,6 +67,7 @@
       "depositTileBody": "From a custody wallet.",
       "newTradeTile": "New trade",
       "newTradeTileBody": "Both legs move, or neither.",
+      "newTradeUnavailable": "Trading is unavailable in this environment.",
       "offerYieldTile": "Offer yield",
       "offerYieldTileBody": "To your own customers.",
       "withdrawTile": "Withdraw",

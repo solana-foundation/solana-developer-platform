@@ -13,9 +13,8 @@ export type MarketsTile = "deposit" | "newTrade" | "offerYield" | "withdraw" | "
 
 /**
  * The tiles the overview offers, in the design's order (two to a row: Deposit beside New trade,
- * Offer yield beside Withdraw). Writes are offered only to members who can write, and a trade only
- * where DvP runs. With nothing in Earn there is nothing to deposit from or withdraw, so those two
- * go. A project without Earn gets DvP's own tiles: its trades, and a new one.
+ * Offer yield beside Withdraw). Write tiles are for writers. Earn keeps the New trade tile in its
+ * grid when DvP is unavailable. A project without Earn gets DvP's tiles only where it runs.
  */
 export function marketsOverviewTiles(input: {
   earn: boolean;
@@ -24,7 +23,7 @@ export function marketsOverviewTiles(input: {
   zero: boolean;
 }): MarketsTile[] {
   const { canWrite, dvp, earn, zero } = input;
-  const newTrade: MarketsTile[] = dvp && canWrite ? ["newTrade"] : [];
+  const newTrade: MarketsTile[] = canWrite ? ["newTrade"] : [];
   if (!earn) return dvp ? ["trades", ...newTrade] : [];
   if (zero) return [...newTrade, "offerYield"];
   return [

@@ -109,6 +109,13 @@ it("draws a finished row without the review it no longer needs", () => {
   expect(screen.getByText("withdrawn")).toBeDefined();
 });
 
+it("shows the review status once while a movement is in flight", () => {
+  feed.operations = [operation("pending", "settling")];
+  render(<EarnMovements onUpdated={vi.fn()} />);
+  expect(screen.getByText("Waiting for settlement")).toBeDefined();
+  expect(screen.queryByText("withdrawing")).toBeNull();
+});
+
 it("says there are no movements yet, and loads in rows until the first read", () => {
   const view = render(<EarnMovements onUpdated={vi.fn()} />);
   expect(screen.getByText("noOperationsTitle")).toBeDefined();

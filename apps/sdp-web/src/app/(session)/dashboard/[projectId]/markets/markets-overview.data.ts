@@ -137,7 +137,8 @@ export function heldStrategies(
     ])
   );
   const groups = new Map<string, HeldPosition[]>();
-  for (const position of (positions ?? []).filter(isOpenVaultPosition)) {
+  for (const position of positions ?? []) {
+    if (!isOpenVaultPosition(position)) continue;
     const key = JSON.stringify([position.provider, position.providerReference, position.tokenMint]);
     const group = groups.get(key);
     if (group) group.push(position);

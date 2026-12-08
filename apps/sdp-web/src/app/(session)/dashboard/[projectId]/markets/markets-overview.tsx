@@ -71,7 +71,6 @@ import { type HoldingsAllocation, holdingsSummaryHints } from "./earn/holdings/h
 import { useHoldingsSummary } from "./earn/holdings/use-holdings-summary";
 import {
   heldStrategies,
-  type MarketsHeldStrategies,
   type MarketsHeldStrategy,
   type MarketsHeroState,
   movementAmountSign,
@@ -131,7 +130,7 @@ const TILES = {
 >;
 
 /** The tiles that start each path, two to a row, named for assistive tech. */
-function MarketsTiles({ tiles }: { tiles: readonly MarketsTile[] }) {
+function MarketsTiles({ dvp, tiles }: { dvp: boolean; tiles: readonly MarketsTile[] }) {
   const t = useTranslations();
   const href = useProjectHref();
   if (tiles.length === 0) return null;
@@ -141,15 +140,21 @@ function MarketsTiles({ tiles }: { tiles: readonly MarketsTile[] }) {
       className={dashboardOverviewTilesClassName}
       data-markets-section="tiles"
     >
-      {tiles.map((tile) => (
-        <ActionTile
-          description={t(TILES[tile].description)}
-          href={href(TILES[tile].href)}
-          icon={TILES[tile].icon}
-          key={tile}
-          label={t(TILES[tile].label)}
-        />
-      ))}
+      {tiles.map((tile) => {
+        const { description, href: path, icon, label } = TILES[tile];
+        const unavailable = tile === "newTrade" && !dvp;
+        return (
+          <ActionTile
+            description={t(
+              unavailable ? "DashboardMarkets.overview.newTradeUnavailable" : description
+            )}
+            href={unavailable ? undefined : href(path)}
+            icon={icon}
+            key={tile}
+            label={t(label)}
+          />
+        );
+      })}
     </section>
   );
 }
@@ -189,17 +194,24 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
 function MarketsHero({
   allocation,
   earned,
-  held,
+  positions,
   refreshing,
+  strategies,
 }: {
   allocation: HoldingsAllocation;
   earned: string | undefined;
-  held: MarketsHeldStrategies;
+  positions: readonly EarnVaultPosition[] | undefined;
   refreshing: boolean;
+  strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const hints = holdingsSummaryHints(allocation);
+  const { unrecordedShareMints } = allocation;
+  const held = useMemo(
+    () => heldStrategies(positions, strategies, unrecordedShareMints),
+    [positions, strategies, unrecordedShareMints]
+  );
   const loss = earned?.startsWith("-") ?? false;
   return (
     <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
@@ -493,7 +505,9 @@ function MarketsActivity({
   if (isLoading) return null;
   return (
     <>
-      <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={strategies} />
+      {needsYou.length > 0 ? (
+        <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={strategies} />
+      ) : null}
       {recent?.length === 0 ? null : (
         <RecentMovements movements={recent} positions={positions} strategies={strategies} />
       )}
@@ -531,10 +545,6 @@ function EarnMarketsOverview({
     movements: { operations, failed: Boolean(feedError) },
   });
   const tiles = marketsOverviewTiles({ earn: true, dvp, canWrite, zero: hero === "zero" });
-  const held = useMemo(
-    () => heldStrategies(positions, shelf.strategies, allocation.unrecordedShareMints),
-    [allocation.unrecordedShareMints, positions, shelf.strategies]
-  );
   const retry = () => {
     void retryFailedReads();
     if (operations === undefined && feedError) void retryOperations();
@@ -550,15 +560,16 @@ function EarnMarketsOverview({
             custody={custody}
             dvp={dvp}
             earned={earnedUsd}
-            held={held}
             hero={hero}
             onRetry={retry}
+            positions={positions}
             refreshing={balancesRefreshing}
+            strategies={shelf.strategies}
           />
           {hero === "loading" ? (
             <MarketsTilesSkeleton count={tiles.length} />
           ) : (
-            <MarketsTiles tiles={tiles} />
+            <MarketsTiles dvp={dvp} tiles={tiles} />
           )}
         </div>
         {feedAnswered ? (
@@ -589,6 +600,7 @@ export function MarketsOverview() {
   return (
     <DashboardWorkspaceOverviewPanel data-markets-overview="dvp">
       <MarketsTiles
+        dvp={flags.dvp}
         tiles={marketsOverviewTiles({ earn: false, dvp: flags.dvp, canWrite, zero: false })}
       />
     </DashboardWorkspaceOverviewPanel>

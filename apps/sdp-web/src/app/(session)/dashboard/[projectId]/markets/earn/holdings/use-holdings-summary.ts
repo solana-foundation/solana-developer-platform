@@ -137,7 +137,7 @@ function useHoldingsSettlementRefresh({
  * Earnings use the API's custody summary. A failed read withholds its
  * affected figures. The shared feed refreshes holdings when work settles.
  */
-export function useHoldingsSummary() {
+export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
   const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
   const { positions, positionsError, positionSummary, wallets, walletsError } = balances;
@@ -156,8 +156,11 @@ export function useHoldingsSummary() {
     [positions, positionsError, shareMints, wallets, walletsError]
   );
   const portfolioApy = useMemo(
-    () => holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError),
-    [allocation, positions, positionsError, strategies, strategiesError]
+    () =>
+      includePortfolioApy
+        ? holdingsPortfolioApy(allocation, positions, positionsError, strategies, strategiesError)
+        : undefined,
+    [includePortfolioApy, allocation, positions, positionsError, strategies, strategiesError]
   );
   const earnedUsd = useMemo(
     () => (positionsError ? undefined : holdingsEarnedUsd(positionSummary)),

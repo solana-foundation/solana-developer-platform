@@ -209,7 +209,7 @@ export function EarnHoldingsWorkspace({
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
   const { allocation, balances, portfolioApy, readStage, refreshSettledHoldings, shelf } =
-    useHoldingsSummary();
+    useHoldingsSummary({ includePortfolioApy: view === "strategies" });
   const {
     catalogueCluster,
     catalogueStrategies,

@@ -5,6 +5,7 @@ import { screen, within } from "@testing-library/react";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DvpLoading from "@/app/(session)/dashboard/[projectId]/markets/dvp/loading";
 import ProjectNotFound from "@/app/(session)/dashboard/[projectId]/not-found";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import * as quickStart from "@/components/dashboard-quick-start";
@@ -161,6 +162,22 @@ afterEach(async () => {
 });
 
 describe("dashboard shell page frame", () => {
+  it("keeps Trades and its route loader in the Markets page column", async () => {
+    await renderAt(`${PROJECT}/markets`);
+    const marketsColumn = container.querySelector("[data-dashboard-page-content]");
+    expect(marketsColumn?.classList.contains("max-w-page")).toBe(true);
+
+    await renderAt(`${PROJECT}/markets/dvp`, <DvpLoading />);
+    const skeleton = container.querySelector('[data-loading-layout="dvp-trades"]');
+    expect(skeleton?.closest("[data-dashboard-page-content]")?.className).toBe(
+      marketsColumn?.className
+    );
+
+    await renderAt(`${PROJECT}/markets/dvp`, <div>Trades list</div>);
+    const tradesColumn = screen.getByText("Trades list").closest("[data-dashboard-page-content]");
+    expect(tradesColumn?.className).toBe(marketsColumn?.className);
+  });
+
   // A header that changes height between two routes would otherwise move the kept frame.
   it("replaces the header and content frame on a route change", async () => {
     await renderAt(`${PROJECT}/payments`);

@@ -173,7 +173,7 @@ function EarnMovementRow({
   const settled = operation.result?.settledAmount;
   const requested = formatIntentAmount(operation.intent, locale, t);
   const title = t(earnMovementKindKey(operation));
-  const status = isEarnMovement(operation) ? earnMovementStatus(operation) : undefined;
+  const status = terminal && isEarnMovement(operation) ? earnMovementStatus(operation) : undefined;
   return (
     <article
       ref={rowRef}
