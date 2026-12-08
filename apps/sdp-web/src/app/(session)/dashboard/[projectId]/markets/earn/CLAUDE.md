@@ -6,17 +6,25 @@ them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
 Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
-Customers is Embedded Yield and Integration is the guide. No Earn tab lists
-custody wallets; the Strategies summary carries their stablecoins to deposit,
-and the deposit dialog tells a project with none, offering Create wallet to a
-custody manager. The server renders the requested tab, so a page opened on
-Customers or Integration never mounts the holdings workspace or starts its
-RPC-backed reads.
+Customers shows external-wallet holdings and Integration is the guide.
+No Earn tab lists custody wallets; the Strategies summary carries their
+stablecoins to deposit, and the deposit dialog offers Create wallet to a
+custody manager on projects without one. The server renders the requested
+tab. The holdings workspace starts its RPC-backed reads on Strategies and
+Movements.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
+
+## Customers tab
+
+Customers refreshes one project-scoped position summary from the tab row's
+read stamp. The wallet table groups the summary's
+`totalsByStrategy[].positions` by `ownerAddress`. Unread positions still count,
+and their value totals stay hidden. Breakdown allocates shares across strategies
+with readable values. The accordion opens the shared strategy details modal.
 
 ## Strategies tab
 

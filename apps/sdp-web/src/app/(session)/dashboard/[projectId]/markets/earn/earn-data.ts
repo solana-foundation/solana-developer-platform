@@ -1,18 +1,12 @@
 "use client";
 
-import type {
-  EarnVaultPosition,
-  EarnWalletPosition,
-  EarnWalletPositionSummary,
-  EarnWalletTokenTotal,
-} from "@sdp/types/earn";
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
-import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
@@ -713,70 +707,7 @@ export function useEarnVaultPositions() {
   return { positions: data?.positions, reads, error, isLoading, refresh };
 }
 
-/** One per-token aggregate; `tokenValue` is absent when any position is unavailable. */
-const earnWalletTokenTotalSchema: z.ZodType<EarnWalletTokenTotal> = z.object({
-  tokenMint: z.string(),
-  walletCount: z.number().int().nonnegative(),
-  positionCount: z.number().int().nonnegative(),
-  unavailablePositionCount: z.number().int().nonnegative(),
-  /** Sum of the positions' `tokenValue` in `tokenMint`, a dollar figure at par; absent when any position is unavailable. */
-  tokenValue: z.string().optional(),
-});
-
-const earnWalletPositionRecordSchema: z.ZodType<EarnWalletPosition> = z.object({
-  id: z.string(),
-  ownerAddress: z.string(),
-  provider: z.string(),
-  providerReference: z.string(),
-  label: z.string(),
-  tokenMint: z.string(),
-  shareMint: z.string(),
-  createdAt: z.string(),
-  closedAt: z.string().nullable(),
-  /** Absent when the live provider read failed; unavailable is never encoded as zero. */
-  shares: z.string().optional(),
-  withdrawableShares: z.string().optional(),
-  unlockTimestamp: z.string().nullable().optional(),
-  /** Provider-reported value in `tokenMint` (rate or exit quote), a dollar figure at par; never a share count. */
-  tokenValue: z.string().optional(),
-  parIntermediate: z
-    .object({
-      mint: z.string(),
-      amount: z.string(),
-      withdrawableAmount: z.string(),
-      tokenValue: z.string(),
-    })
-    .optional(),
-});
-
-/**
- * The per-customer portfolio summary, checked at the boundary like every other
- * seam in this file — the type assert this replaced declared a shape it never
- * looked at, so a malformed envelope (an older API, a drifted contract) would
- * reach the Embedded Yield dashboard's render path and crash it on a
- * non-array `totalsByStrategy` or mis-derive the onboarding/portfolio split
- * from unvalidated counts.
- */
-const earnWalletPositionSummarySchema: z.ZodType<EarnWalletPositionSummary> = z.object({
-  walletCount: z.number().int().nonnegative(),
-  positionCount: z.number().int().nonnegative(),
-  unavailablePositionCount: z.number().int().nonnegative(),
-  totalsByStrategy: z.array(
-    z.object({
-      provider: z.string(),
-      providerReference: z.string(),
-      label: z.string(),
-      ownerAddresses: z.array(z.string()).optional(),
-      positions: z.array(earnWalletPositionRecordSchema).optional(),
-      walletCount: z.number().int().nonnegative(),
-      positionCount: z.number().int().nonnegative(),
-      totalsByToken: z.array(earnWalletTokenTotalSchema),
-    })
-  ),
-  totalsByToken: z.array(earnWalletTokenTotalSchema),
-});
-
-export async function fetchEarnWalletPositionSummary(): Promise<EarnWalletPositionSummary> {
+export async function fetchEarnWalletPositionSummary(): Promise<EarnCorePositionSummary> {
   const response = await earnDashboardClient.positions({
     sourceType: "address",
     includeSummary: true,
@@ -785,7 +716,7 @@ export async function fetchEarnWalletPositionSummary(): Promise<EarnWalletPositi
     limit: 1,
   });
   if (!response.summary) throw new Error("Missing wallet position summary");
-  return earnWalletPositionSummarySchema.parse(response.summary);
+  return response.summary;
 }
 
 export function earnWalletSummaryRefreshInterval(
@@ -796,23 +727,32 @@ export function earnWalletSummaryRefreshInterval(
   return detailsVisible ? 15_000 : 60_000;
 }
 
-/** Live customer portfolio totals refresh while the Embedded Yield dashboard is mounted. */
+/** Read time moves only when a new customer snapshot lands. */
+async function readCustomerPositions() {
+  const summary = await fetchEarnWalletPositionSummary();
+  return { summary, readAt: Date.now() };
+}
+
+/** Live customer portfolio totals refresh while the Customers tab is mounted. */
 export function useEarnWalletPositionSummary({
   detailsVisible = false,
 }: {
   detailsVisible?: boolean;
 } = {}) {
-  const { data, error, isLoading, mutate } = useSWR(
-    "dashboard-earn-wallet-position-summary",
-    () => fetchEarnWalletPositionSummary(),
+  const { data, error, isLoading, isValidating, mutate } = useSWR(
+    earnQueryKeys.customerPositions(),
+    readCustomerPositions,
     {
       refreshInterval: earnWalletSummaryRefreshInterval(detailsVisible),
     }
   );
   return {
-    summary: data,
+    summary: data?.summary,
+    readAt: data?.readAt,
     error,
     isInitialLoading: isLoading && data === undefined,
-    refresh: () => void mutate(),
+    refresh: async () => {
+      if (!isValidating) await mutate();
+    },
   };
 }

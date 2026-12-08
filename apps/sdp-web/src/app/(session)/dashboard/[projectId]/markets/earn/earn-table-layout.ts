@@ -1,4 +1,4 @@
-import type { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./embedded-yield-layout";
+import type { CUSTOMER_WALLET_COLUMNS } from "./embedded-yield-layout";
 import type { HoldingsTableColumns } from "./holdings/holdings-layout";
 
 /**
@@ -13,7 +13,7 @@ import type { HoldingsTableColumns } from "./holdings/holdings-layout";
  */
 
 /** Any Earn table's columns: the holdings tables and Embedded Yield's. */
-export type EarnTableColumns = HoldingsTableColumns | typeof EMBEDDED_YIELD_STRATEGY_COLUMNS;
+export type EarnTableColumns = HoldingsTableColumns | typeof CUSTOMER_WALLET_COLUMNS;
 
 /** Hidden until the work area is 672px wide (`@2xl`). */
 export const EARN_WIDE_ONLY_COLUMN = "hidden @2xl:table-cell";
