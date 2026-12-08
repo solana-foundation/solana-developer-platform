@@ -334,12 +334,12 @@ function TokensBlock({
   issuanceEnabled: boolean;
 }) {
   const t = useTranslations();
-  const { offersDevnetSol, canRequestDevnetSol } = useWalletActions({
+  const { offersTestFunds, canRequestTestFunds } = useWalletActions({
     walletId: wallet.walletId,
   });
   const [isTestFundsOpen, setTestFundsOpen] = useState(false);
   // Offered to a wallet that can sign, and to an admin: funding is wallets.execute.
-  const offersFaucet = offersDevnetSol && wallet.isRuntimeExecutionAllowed && canRequestDevnetSol;
+  const offersFaucet = offersTestFunds && wallet.isRuntimeExecutionAllowed && canRequestTestFunds;
   return (
     <RecordBlock
       title={t("DashboardCustody.walletTokens")}
