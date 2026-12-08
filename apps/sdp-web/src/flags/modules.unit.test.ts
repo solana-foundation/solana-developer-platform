@@ -1,19 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-const open = vi.hoisted(() => vi.fn(async (_module: string) => true));
-vi.mock("./organization-preview", () => ({ isModuleOpenToSignedInOrganization: open }));
-
 import { heliusRings, issuance, privateChannels } from "./modules";
 
+// `beta` and `experimental` deployments have no private preview, so no gate here reads the
+// organization's allowlist: the release channel and the deployment switches alone decide.
 describe("module gates", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
-    open.mockClear();
   });
 
-  it("opens Issuance on the organization's module access alone", async () => {
+  it("opens Issuance where the release channel runs it", async () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "experimental");
     expect(await issuance()).toBe(true);
-    expect(open).toHaveBeenCalledWith("issuance");
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
+    expect(await issuance()).toBe(false);
   });
 
   it.each([
@@ -22,13 +21,14 @@ describe("module gates", () => {
   ] as const)(
     "opens %s only when the API's deployment switch is on too",
     async (_, gate, envVar) => {
+      vi.stubEnv("SDP_RELEASE_CHANNEL", "experimental");
       vi.stubEnv(envVar, "");
       expect(await gate()).toBe(false);
       vi.stubEnv(envVar, "nope");
       expect(await gate()).toBe(false);
       vi.stubEnv(envVar, " On ");
       expect(await gate()).toBe(true);
-      open.mockResolvedValueOnce(false);
+      vi.stubEnv("SDP_RELEASE_CHANNEL", "beta");
       expect(await gate()).toBe(false);
     }
   );

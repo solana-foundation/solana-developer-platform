@@ -1,55 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const mocks = vi.hoisted(() => ({
-  auth: vi.fn(async () => ({ userId: "user_1", orgId: "org_1" })),
-  onboardingStatus: vi.fn(async () => ({}) as unknown),
-}));
-
-// `dedupe` reads the request's headers; each call here stands for a request of its own.
-vi.mock("flags/next", () => ({ dedupe: <T>(fn: T) => fn }));
-vi.mock("@/lib/sdp-auth", () => ({ getSdpAuth: mocks.auth }));
-vi.mock("@/lib/sdp-api", () => ({ requestOnboardingStatus: mocks.onboardingStatus }));
-
+import type { SdpPreviewableModule } from "@sdp/types/release-channels";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isModuleOpenToSignedInOrganization } from "./organization-preview";
 
-function allowlist(previewModules: string[]) {
-  mocks.onboardingStatus.mockResolvedValue({ organization: { settings: { previewModules } } });
+/** An allowlist reader that counts its reads, standing in for the API's onboarding status. */
+function allowlist(modules: readonly SdpPreviewableModule[]) {
+  const read = vi.fn<() => Promise<readonly SdpPreviewableModule[]>>(async () => modules);
+  return read;
 }
 
 describe("isModuleOpenToSignedInOrganization", () => {
-  beforeEach(() => {
+  afterEach(() => {
     vi.unstubAllEnvs();
-    mocks.onboardingStatus.mockReset();
   });
 
   it("opens Earn and Markets on stable only to an organization allowlisted for Earn", async () => {
     vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
 
-    allowlist(["earn"]);
-    expect(await isModuleOpenToSignedInOrganization("earn")).toBe(true);
-    expect(await isModuleOpenToSignedInOrganization("markets")).toBe(true);
+    const earn = allowlist(["earn"]);
+    expect(await isModuleOpenToSignedInOrganization("earn", earn)).toBe(true);
+    expect(await isModuleOpenToSignedInOrganization("markets", earn)).toBe(true);
     // An experimental module is never a preview, whatever the allowlist names.
-    expect(await isModuleOpenToSignedInOrganization("dvp")).toBe(false);
+    expect(await isModuleOpenToSignedInOrganization("dvp", allowlist(["earn", "dvp"]))).toBe(false);
 
-    allowlist(["dvp"]);
-    expect(await isModuleOpenToSignedInOrganization("earn")).toBe(false);
-    expect(await isModuleOpenToSignedInOrganization("markets")).toBe(false);
-  });
-
-  it("keeps a preview module closed when the allowlist cannot be read", async () => {
-    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
-    mocks.onboardingStatus.mockRejectedValue(new Error("timeout"));
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-    expect(await isModuleOpenToSignedInOrganization("earn")).toBe(false);
+    const none = allowlist([]);
+    expect(await isModuleOpenToSignedInOrganization("earn", none)).toBe(false);
+    expect(await isModuleOpenToSignedInOrganization("markets", none)).toBe(false);
   });
 
   it("opens every module the channel runs without asking for the allowlist", async () => {
     vi.stubEnv("SDP_RELEASE_CHANNEL", "experimental");
+    const read = allowlist([]);
 
-    expect(await isModuleOpenToSignedInOrganization("earn")).toBe(true);
-    expect(await isModuleOpenToSignedInOrganization("markets")).toBe(true);
-    expect(await isModuleOpenToSignedInOrganization("dvp")).toBe(true);
-    expect(mocks.onboardingStatus).not.toHaveBeenCalled();
+    for (const module of ["earn", "markets", "dvp", "issuance"] as const) {
+      expect(await isModuleOpenToSignedInOrganization(module, read), module).toBe(true);
+    }
+    expect(read).not.toHaveBeenCalled();
   });
 });
