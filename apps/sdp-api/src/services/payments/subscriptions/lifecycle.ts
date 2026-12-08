@@ -1,5 +1,5 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { getSignatureStatuses, type SolanaRpc } from "@sdp/rpc/solana";
+import { getSignatureStatuses, getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import { isRunningPaymentSubscriptionStatus } from "@sdp/types/payments";
 import { type Address, createNoopSigner, type MaybeAccount, signature } from "@solana/kit";
@@ -192,11 +192,13 @@ export function statusFromDelegation(
 }
 
 /**
- * Re-reads a delegation from a node at least as far as the latest lifecycle transaction SDP saw
- * land for the subscription (its authorization, and any confirmed cancel or resume): a lagging
- * node can answer "no account" for a live delegation, or an old `expiresAtTs` after a resume.
- * Null when one of those transactions has no status on the node asked, so no read can be shown
- * to be recent; a node behind the slot throws, and the caller retries on its next run.
+ * Re-reads a delegation from a node at least as far as the latest lifecycle transaction known for
+ * it: the authorization and any confirmed cancel or resume SDP saw land, and the latest
+ * transaction touching the delegation account itself, which covers a build the subscriber
+ * broadcast from their own wallet and a cancel or resume made outside SDP. A lagging node can
+ * answer "no account" for a live delegation, or an old `expiresAtTs` after a resume. Null when
+ * there is no such transaction, or one SDP saw has no status on the node asked, so no read can be
+ * shown to be recent; a node behind the slot throws, and the caller retries on its next run.
  */
 async function readDelegationPastLifecycle(
   rpc: SolanaRpc,
@@ -213,15 +215,18 @@ async function readDelegationPastLifecycle(
   const signatures = [subscription.authorization_signature, ...builds].filter(
     (sent): sent is string => sent !== null
   );
-  if (signatures.length === 0) return null;
-  const landed = await getSignatureStatuses(rpc, signatures.map(signature), {
-    searchTransactionHistory: true,
-  });
-  let floor = 0n;
+  const [landed, [latest]] = await Promise.all([
+    signatures.length === 0
+      ? Promise.resolve([])
+      : getSignatureStatuses(rpc, signatures.map(signature), { searchTransactionHistory: true }),
+    getSignaturesForAddress(rpc, subscriptionPda, { limit: 1 }),
+  ]);
+  let floor = latest?.slot ?? null;
   for (const status of landed) {
     if (status === null) return null;
-    if (status.slot > floor) floor = status.slot;
+    if (floor === null || status.slot > floor) floor = status.slot;
   }
+  if (floor === null) return null;
   return fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
     commitment: "confirmed",
     minContextSlot: floor,

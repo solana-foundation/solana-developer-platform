@@ -19,6 +19,8 @@ const chain = vi.hoisted(() => ({
   built: [] as string[],
   /** The slot the subscription's authorization landed in, or null when no node has it. */
   authorizationSlot: null as null | bigint,
+  /** The slot of the delegation account's latest transaction, or null when it has none. */
+  accountSlot: null as null | bigint,
 }));
 
 vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
@@ -26,6 +28,9 @@ vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
   getSignatureStatuses: async () => [
     chain.authorizationSlot === null ? null : { slot: chain.authorizationSlot },
   ],
+  // The delegation account's own latest transaction, which a wallet-made change leaves.
+  getSignaturesForAddress: async () =>
+    chain.accountSlot === null ? [] : [{ signature: "sig_account", slot: chain.accountSlot }],
 }));
 
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
@@ -128,6 +133,7 @@ beforeEach(() => {
   chain.delegation = { expiresAtTs: 0n };
   chain.built = [];
   chain.authorizationSlot = 4_200n;
+  chain.accountSlot = null;
   updates = [];
   expired = [];
   liveBuilds = {};
@@ -200,6 +206,18 @@ describe("reconcileDirectSubscription", () => {
       plan,
     });
     expect(updates[0]).toMatchObject({ status: "canceled", nextCollectionDueAt: null });
+  });
+
+  it("records a cancel made from the wallet when SDP holds no signature for the subscription", async () => {
+    chain.delegation = { expiresAtTs: NOW_S + 3600n };
+    chain.accountSlot = 5_000n;
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: { ...subscription("active"), authorization_signature: null },
+      plan,
+    });
+    expect(updates[0]).toMatchObject({ status: "canceling" });
   });
 
   it("never reopens a subscription the merchant canceled", async () => {
