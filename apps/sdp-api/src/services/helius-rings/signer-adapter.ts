@@ -25,7 +25,7 @@ import {
 import { getDb } from "@/db/client";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import type { SigningProviderType } from "@/services/adapters/signing";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 import { RingsAdapterError } from "./adapter-error";
@@ -354,11 +354,13 @@ async function resolveOwnerSigner(input: OwnerSignerInput): Promise<TransactionS
     );
   }
 
-  const signer = await createOrgSignerForCustodyWallet<"helius_rings">(
-    input.env,
-    input.organizationId,
-    input.projectId,
-    wallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+  const signer = await custody.signer<"helius_rings">(
+    {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      custodyWalletId: wallet.id,
+    },
     input.movement
   );
 

@@ -1,3 +1,4 @@
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /**
  * Pulling a funded leg back out of an open trade, to the party that funded it.
  *
@@ -34,7 +35,6 @@ import { createPostgresDvpLegFundingClaimRepository } from "@/db/repositories/dv
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import { badRequest, conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -117,11 +117,13 @@ export async function reclaimDvpTradeLeg(
   const claims = createPostgresDvpLegFundingClaimRepository(getDb(env));
   const receipt = await takeoverableReceipt(claims, rpc, trade.id, side);
 
-  const signer = await createOrgSignerForCustodyWallet<"dvp">(
-    env,
-    params.organizationId,
-    params.projectId,
-    params.custodyWalletId,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const signer = await custody.signer<"dvp">(
+    {
+      organizationId: params.organizationId,
+      projectId: params.projectId,
+      custodyWalletId: params.custodyWalletId,
+    },
     "dvp.reclaim"
   );
   // The handler matched this wallet to the party address from the database.

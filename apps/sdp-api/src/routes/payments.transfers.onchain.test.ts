@@ -25,7 +25,7 @@ import { env } from "@/test/helpers/env";
 import {
   confirmTransactionMock,
   createKoraAdapterMock,
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   DEVNET_USDC_MINT,
   enableMainnetSponsorship,
   installPaymentsRouteTestHooks,
@@ -106,6 +106,7 @@ async function seedOfframpDeposit(deposit: {
     initiatedByKeyId: TEST_API_KEY.id,
     idempotencyKey: null,
     idempotencyFingerprint: null,
+    custodyProposal: null,
   });
 }
 
@@ -167,7 +168,7 @@ describe("Payments routes — on-chain transfers", () => {
     expect(res.status).toBe(400);
     const body = await readErrorResponse(res);
     expect(body.error.code).toBe("BAD_REQUEST");
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(sendTransactionMock).not.toHaveBeenCalled();
     expect(await countTransferRows()).toBe(0);
   });
@@ -291,7 +292,7 @@ describe("Payments routes — on-chain transfers", () => {
       code: "NOT_FOUND",
       message: "Counterparty account cpacct_other_project not found",
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countTransferRows()).toBe(0);
   });
 
@@ -389,7 +390,7 @@ describe("Payments routes — on-chain transfers", () => {
   });
 
   it("fails a transfer whose execution breaks before submission with a 502 and a failure audit outcome", async () => {
-    createOrgSignerForCustodyWalletMock.mockRejectedValueOnce(new Error("signer unavailable"));
+    custodySignerMock.mockRejectedValueOnce(new Error("signer unavailable"));
 
     const res = await postTransfer(SOL_TRANSFER, {});
 
@@ -534,7 +535,7 @@ describe("Payments routes — on-chain transfers", () => {
 
   it("funds a Production off-ramp with the mainnet USDC mint its quote recorded", async () => {
     const productionSigner = await generateKeyPairSigner();
-    createOrgSignerForCustodyWalletMock.mockResolvedValue(productionSigner);
+    custodySignerMock.mockResolvedValue(productionSigner);
     const productionWalletId = await seedProductionPrivyWallet({
       custodyWalletId: "cwlt_payments_production",
       publicKey: productionSigner.address,
@@ -627,7 +628,7 @@ describe("Payments routes — on-chain transfers", () => {
       signature: null,
       destination_address: null,
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(sendTransactionMock).not.toHaveBeenCalled();
   });
 
@@ -649,7 +650,7 @@ describe("Payments routes — on-chain transfers", () => {
 
   it("builds a Production project's USDC transfer on mainnet-beta with the mainnet mint", async () => {
     const productionSigner = await generateKeyPairSigner();
-    createOrgSignerForCustodyWalletMock.mockResolvedValue(productionSigner);
+    custodySignerMock.mockResolvedValue(productionSigner);
     await seedProductionPrivyWallet({
       custodyWalletId: "cwlt_payments_production",
       publicKey: productionSigner.address,

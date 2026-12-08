@@ -263,6 +263,7 @@ async function recordInboundTransferFixture(id: string, recordedSignature: Signa
       signature: recordedSignature,
       slot: 1,
       initiatedByKeyId: null,
+      custodyProposal: null,
     })
   );
 }

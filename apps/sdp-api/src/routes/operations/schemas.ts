@@ -50,6 +50,14 @@ export const operationsListQuerySchema = z
       .max(1024)
       .describe("Only this position's deposits and withdrawals.")
       .optional(),
+    movementId: z
+      .string()
+      .min(1)
+      .max(1024)
+      .describe(
+        "Only the operation behind this Earn movement, such as an Earn transaction's moduleId. A queued withdrawal's payout names the withdrawal that requested it."
+      )
+      .optional(),
     operationIds: z
       .string()
       .min(1)

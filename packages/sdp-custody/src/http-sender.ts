@@ -1,26 +1,14 @@
 import { ProviderCallError } from "#/outcome";
 import type { ProviderResponse, Sender } from "#/provider";
 
-const MAX_RESPONSE_BYTES = 256 * 1024;
+const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024;
 
 export interface HttpSenderTarget {
-  /** The provider's API origin, fixed in code. Read per request, so it follows the call's cluster. */
   origin: () => string;
-  /**
-   * The provider's auth and any other headers a request carries. `body` is the exact text sent,
-   * empty for a request without one, for a provider whose auth covers the body.
-   */
   headers: (sent: { path: string; body: string }) => Promise<Record<string, string>>;
-  /** The header the provider reads a request's idempotency key from. */
   idempotencyKeyHeader: string;
 }
 
-/**
- * Sends provider requests over HTTPS from this process. A redirect is refused rather than
- * followed, the caller's signal bounds the whole exchange including the body read, and a body
- * past the size cap is refused. The answer is the status and the parsed JSON body; a body that is
- * not JSON reads as null, so provider text never travels further.
- */
 export function createHttpSender(target: HttpSenderTarget): Sender {
   return async (request, signal) => {
     const body = request.body === undefined ? "" : JSON.stringify(request.body);
@@ -35,11 +23,17 @@ export function createHttpSender(target: HttpSenderTarget): Sender {
       redirect: "error",
       signal,
     });
-    return { status: response.status, body: await readJsonBody(response) };
+    return {
+      status: response.status,
+      body: await readJsonBody(response, request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES),
+    };
   };
 }
 
-async function readJsonBody(response: Response): Promise<ProviderResponse["body"]> {
+async function readJsonBody(
+  response: Response,
+  maxBytes: number
+): Promise<ProviderResponse["body"]> {
   if (!response.body) return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -48,7 +42,7 @@ async function readJsonBody(response: Response): Promise<ProviderResponse["body"
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new ProviderCallError("unreadable_answer", response.status);
     }

@@ -1,4 +1,5 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { address, createNoopSigner } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -7,6 +8,7 @@ import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/reposi
 import { buildEarnVaultParRedemptionFingerprint } from "@/lib/idempotency";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -17,7 +19,6 @@ const buildParRedemptionRequest = vi.hoisted(() => vi.fn());
 const simulateVaultPlan = vi.hoisted(() => vi.fn());
 const broadcastVaultTransaction = vi.hoisted(() => vi.fn());
 const compileUnsignedVaultTransaction = vi.hoisted(() => vi.fn());
-const createOrgSignerForCustodyWallet = vi.hoisted(() => vi.fn());
 const resolveVaultSponsorship = vi.hoisted(() => vi.fn());
 const verifySignedWalletTransaction = vi.hoisted(() => vi.fn());
 const readConfirmedBlockHeight = vi.hoisted(() => vi.fn());
@@ -31,10 +32,6 @@ vi.mock("./vault-execution.service", async (importOriginal) => ({
   simulateVaultPlan,
   broadcastVaultTransaction,
   compileUnsignedVaultTransaction,
-}));
-vi.mock("@/services/solana/signer", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/services/solana/signer")>()),
-  createOrgSignerForCustodyWallet,
 }));
 vi.mock("./vault-sponsorship", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./vault-sponsorship")>()),
@@ -79,6 +76,7 @@ const PROJECT = "prj_par_intermediate";
 const USER = "usr_par_intermediate";
 const WALLET_ROW_ID = "cwlt_par_intermediate";
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+const custodySigner = spyOnCustodySigner();
 const OWNER_ADDRESS = "C4XGF8r1gQP7p2PeKcRAFNwGAU1gCxiinRufqddY1m98";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PRIME_MINT = "3b8X44fLF9ooXaUm3hhSgjpmVs6rZZ3pPoGnGahc3Uu7";
@@ -180,7 +178,7 @@ beforeEach(async () => {
   });
   resolveVaultSponsorship.mockResolvedValue({ kind: "wallet-pays" });
   simulateVaultPlan.mockResolvedValue({ ok: true, prepared: {} });
-  createOrgSignerForCustodyWallet.mockResolvedValue({ address: WALLET_ADDRESS });
+  custodySigner.mockResolvedValue(createNoopSigner(address(WALLET_ADDRESS)));
   broadcastVaultTransaction.mockResolvedValue(undefined);
   compileUnsignedVaultTransaction.mockReturnValue({
     bytes: new Uint8Array([9, 9]),
@@ -338,7 +336,7 @@ describe("a par request over held intermediate", () => {
           .prepare("SELECT COUNT(*)::int AS count FROM earn_movements WHERE direction = 'deposit'")
           .first()
       ).toEqual({ count: 0 });
-      expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+      expect(custodySigner).not.toHaveBeenCalled();
       expect(broadcastVaultTransaction).not.toHaveBeenCalled();
     }
   );
@@ -352,7 +350,7 @@ describe("a par request over held intermediate", () => {
       custodyWalletId: WALLET_ROW_ID,
       terms,
     });
-    expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+    expect(custodySigner).not.toHaveBeenCalled();
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
     const result = await inProjectScope(submitPreparedQueuedStrategyAction)(env, {
       actor,
@@ -394,7 +392,7 @@ describe("a par request over held intermediate", () => {
         terms,
       })
     ).rejects.toThrow(/changed the position asset identity or the requested amount/);
-    expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+    expect(custodySigner).not.toHaveBeenCalled();
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 

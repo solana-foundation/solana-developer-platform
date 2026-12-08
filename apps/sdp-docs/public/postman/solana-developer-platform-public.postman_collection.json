@@ -133,45 +133,12 @@
           }
         },
         {
-          "name": "Delete wallet",
-          "request": {
-            "method": "DELETE",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text"
-              }
-            ],
-            "url": "{{baseUrl}}/v1/wallets",
-            "description": "Deletes the wallet from its exact owning provider account when that Provider supports wallet deletion. Provider, when supplied, is a consistency assertion.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"provider\": \"privy\",\n  \"walletId\": \"privy_wallet_123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
           "name": "Aggregate wallet balances",
           "request": {
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/wallets/balances/aggregate",
             "description": "Aggregates tracked balances for active wallets under the same owner-aware inclusion rules as the wallet list, without exposing one aggregate-level owner or runtime-admission value. Returns 503 if any included wallet balance cannot be read, rather than returning an incomplete total."
-          }
-        },
-        {
-          "name": "Get wallet public key",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/wallets/public-key",
-            "description": "Returns the persisted public key for an exact active walletId. walletId is required (400 without it); an API key with selected wallets gets 404 for a wallet it does not list. Resolution is DB-backed only."
           }
         },
         {
@@ -1957,7 +1924,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/operations",
-            "description": "Lists deposits and withdrawals in the authenticated project and environment, newest first. Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution."
+            "description": "Lists deposits and withdrawals in the authenticated project and environment, newest first. Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution."
           }
         },
         {

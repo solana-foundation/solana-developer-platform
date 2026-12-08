@@ -16,7 +16,7 @@ import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { countStoredIdempotencyKeys } from "@/test/helpers/idempotency-records";
 import {
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   getRecentBlockhashMock,
   installPaymentsRouteTestHooks,
   seedCachedKey,
@@ -107,7 +107,7 @@ describe("Payments routes — transfer idempotency", () => {
 
     expect(response.status).toBe(400);
     expect((await readErrorResponse(response)).error.code).toBe("IDEMPOTENCY_KEY_REQUIRED");
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countTransferRows()).toBe(0);
   });
 
@@ -304,7 +304,7 @@ describe("Payments routes — transfer idempotency", () => {
       code: "FORBIDDEN",
       details: { reason: "wallet_out_of_scope" },
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countTransferRows()).toBe(0);
     expect(await countStoredIdempotencyKeys("xfer-out-of-scope")).toBe(0);
 
