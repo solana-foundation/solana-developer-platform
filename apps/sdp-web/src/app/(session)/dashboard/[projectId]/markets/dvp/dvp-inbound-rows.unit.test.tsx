@@ -184,6 +184,37 @@ describe("InboundRows", () => {
     expect(html).not.toContain("Fund your leg");
   });
 
+  // A malformed amount is unobservable, not zero — and BigInt on it would take
+  // the whole table down. The row keeps waiting, action attached, and the
+  // detail page, which fails soft on the same read, is one click away.
+  it("keeps waiting when the observed amount cannot be read", () => {
+    const html = render([
+      trade({
+        legs: {
+          a: leg(THEIR_ESCROW, { symbol: "ATD" }),
+          b: leg(YOUR_ESCROW, { observedAmount: "1e9" }),
+        },
+      }),
+    ]);
+
+    expect(html).toContain("Awaiting your funds");
+    expect(html).toContain("Fund your leg");
+  });
+
+  it("keeps waiting when the target amount cannot be read", () => {
+    const html = render([
+      trade({
+        legs: {
+          a: leg(THEIR_ESCROW, { symbol: "ATD" }),
+          b: leg(YOUR_ESCROW, { amount: "1e9", observedAmount: "250000000" }),
+        },
+      }),
+    ]);
+
+    expect(html).toContain("Awaiting your funds");
+    expect(html).toContain("Fund your leg");
+  });
+
   // A transfer into a frozen escrow bounces, so the button must not invite one.
   it("disables funding into a frozen escrow", () => {
     const html = render([

@@ -26,7 +26,7 @@ import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loadi
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { AddressWithCopy } from "./dvp-party-cell";
-import { type DvpPartyRef, dvpTimestampToIso, formatLegAmount } from "./dvp-trade";
+import { type DvpPartyRef, dvpTimestampToIso, formatLegAmount, u64WireAmount } from "./dvp-trade";
 import type { DvpInboundLeg, DvpInboundTrade } from "./dvp-trades.data";
 import { useDvpTradeActions } from "./use-dvp-trade-actions";
 
@@ -129,8 +129,11 @@ export function InboundRows({ trades }: { trades: DvpInboundTrade[] }) {
     const yours = trade.yourSide === "a" ? trade.legs.a : trade.legs.b;
     // Funded from this reader's side once their escrow holds the target. The
     // trade's own status describes both legs at once and cannot answer this.
-    const funded =
-      yours.observedAmount !== null && BigInt(yours.observedAmount) >= BigInt(yours.amount);
+    // An amount that cannot be read funds nothing here: the badge stays
+    // waiting and links to the detail page, which fails soft on the same read.
+    const observed = yours.observedAmount === null ? null : u64WireAmount(yours.observedAmount);
+    const target = u64WireAmount(yours.amount);
+    const funded = observed !== null && target !== null && observed >= target;
 
     return (
       <TableRow className={DASHBOARD_TABLE_ROW_LINK.row} key={trade.id}>

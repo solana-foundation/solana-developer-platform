@@ -55,6 +55,7 @@ import {
   legFundingRatio,
   legTransfers,
   overFundedLegs,
+  u64WireAmount,
 } from "./dvp-trade";
 import { useDvpTradeActions } from "./use-dvp-trade-actions";
 
@@ -464,7 +465,7 @@ function LegFundingFooter({
   return (
     <LegFooterFrame caption={t("DashboardMarkets.dvp.txFunding")} trailing={reclaim}>
       <span className="py-1 text-secondary text-xs">
-        {leg.funding !== null && BigInt(leg.funding.observedAmount) > 0n
+        {leg.funding !== null && (u64WireAmount(leg.funding.observedAmount) ?? 0n) > 0n
           ? t("DashboardMarkets.dvp.txFundingExternal")
           : t("DashboardMarkets.dvp.txFundingNone")}
       </span>
@@ -937,14 +938,14 @@ function TradeWarnings({ trade }: { trade: DvpTrade }) {
  * Only the leg's own party can sign a reclaim, so it is offered on a leg the
  * caller custodies, while the trade's escrows still exist and hold something.
  * No expiry check: reclaim has none on chain, and an expired trade is where it
- * matters most.
+ * matters most. An amount that cannot be read is not evidence of an empty
+ * escrow, so it hides the button and leaves the API's own answer to a press
+ * that never comes.
  */
 function canReclaimLeg(leg: DvpTradeLeg, status: DvpTrade["status"]): boolean {
+  const observed = leg.funding === null ? null : u64WireAmount(leg.funding.observedAmount);
   return (
-    leg.party.wallet !== null &&
-    isDvpTradeOpen({ status }) &&
-    leg.funding !== null &&
-    BigInt(leg.funding.observedAmount) > 0n
+    leg.party.wallet !== null && isDvpTradeOpen({ status }) && observed !== null && observed > 0n
   );
 }
 

@@ -343,6 +343,16 @@ describe("DvpTradeDetailWorkspace", () => {
       ],
       ["the counterparty's leg", "funded", testParty(), held("1000"), "funded", false],
       ["an empty escrow", "created", ownParty(), held("0"), "awaiting", false],
+      // A malformed held figure is not an empty escrow: BigInt on it would
+      // throw the render away, so the action hides instead.
+      [
+        "a leg whose held amount cannot be read",
+        "funded",
+        ownParty(),
+        held("1e9"),
+        "funded",
+        false,
+      ],
       // The escrows are closed: no observed balance, and the leg was delivered.
       ["a settled trade", "settled", ownParty(), null, "delivered", false],
     ] as const)("on %s: offered=%s", (_label, status, party, funding, outcome, offered) => {

@@ -234,7 +234,22 @@ export function frozenLegs(trade: DvpTrade): DvpTradeLeg[] {
 }
 
 /**
- * Funding progress as a 0..1 fraction, or null when nothing has been observed.
+ * The u64 a wire amount names, or null when it is not one.
+ *
+ * Every BigInt site reads wire figures the renderability gate does not pin
+ * (`leg.amount`, `funding.observedAmount`), so a malformed 200 — the dashboard
+ * and the API deploy separately — must never reach `BigInt`, whose SyntaxError
+ * would take the trade view down. Each site decides what unknown means there:
+ * a ratio reads unobserved and an action that needs a held escrow stays
+ * hidden, but no site reads a malformed amount as a value.
+ */
+export function u64WireAmount(value: string): bigint | null {
+  return /^\d+$/.test(value) ? BigInt(value) : null;
+}
+
+/**
+ * Funding progress as a 0..1 fraction, or null when nothing has been observed
+ * or a figure cannot be read.
  *
  * Capped at 1 rather than allowed to exceed it: an over-funded leg is fully
  * funded plus a separate warning, and a bar running past its track would read
@@ -244,11 +259,17 @@ export function legFundingRatio(leg: DvpTradeLeg): number | null {
   if (!leg.funding) {
     return null;
   }
-  const target = BigInt(leg.amount);
+  const target = u64WireAmount(leg.amount);
+  if (target === null) {
+    return null;
+  }
   if (target === 0n) {
     return 1;
   }
-  const observed = BigInt(leg.funding.observedAmount);
+  const observed = u64WireAmount(leg.funding.observedAmount);
+  if (observed === null) {
+    return null;
+  }
   if (observed >= target) {
     return 1;
   }

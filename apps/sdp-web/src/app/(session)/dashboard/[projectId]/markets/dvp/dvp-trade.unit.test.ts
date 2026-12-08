@@ -7,6 +7,7 @@ import {
   legFundingRatio,
   matchesAddressQuery,
   overFundedLegs,
+  u64WireAmount,
 } from "./dvp-trade";
 import { isNotFound } from "./dvp-trades.data";
 
@@ -62,6 +63,43 @@ describe("legFundingRatio", () => {
       })
     );
     expect(ratio).toBeCloseTo(0.5, 3);
+  });
+
+  // A malformed figure is unobservable, not zero: the dashboard and the API
+  // deploy separately, and these two reads are the ones the renderability gate
+  // does not pin. Null keeps the bar honest and the view up.
+  it.each(["1e9", "1.5", "", " 1", "-1"])("is null when the target %j is not a u64", (amount) => {
+    expect(
+      legFundingRatio(
+        testLeg({
+          amount,
+          funding: { observedAmount: "0", funded: false, surplus: null, frozen: false },
+        })
+      )
+    ).toBeNull();
+  });
+
+  it("is null when the observed amount is not a u64", () => {
+    expect(
+      legFundingRatio(
+        testLeg({
+          funding: { observedAmount: "1e9", funded: false, surplus: null, frozen: false },
+        })
+      )
+    ).toBeNull();
+  });
+});
+
+// The one door every wire BigInt read goes through: digits only, any u64 size.
+describe("u64WireAmount", () => {
+  it("reads plain digits at any size", () => {
+    expect(u64WireAmount("0")).toBe(0n);
+    expect(u64WireAmount("007")).toBe(7n);
+    expect(u64WireAmount("18446744073709551615")).toBe(18446744073709551615n);
+  });
+
+  it.each(["", "1e9", "1.5", "-1", "+1", " 1", "1 ", "0x10"])("is null for %j", (value) => {
+    expect(u64WireAmount(value)).toBeNull();
   });
 });
 
