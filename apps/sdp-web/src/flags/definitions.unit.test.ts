@@ -23,10 +23,7 @@ const FLAG_CAPS = {
   homepageOpenSignup: "uncapped",
   sandboxOnBeta: "uncapped",
   betaLabel: "uncapped",
-  issuance: { module: "issuance" },
   assetProfiles: { module: "issuance" },
-  privateChannels: { module: "private_channels" },
-  heliusRings: { module: "helius_rings" },
   rampProviderMoonpay: { rampProvider: "moonpay" },
   rampProviderStripe: { rampProvider: "stripe" },
 } as const satisfies Record<keyof DashboardFlags, FlagCap>;
@@ -103,7 +100,7 @@ describe("defineDashboardFlags", () => {
     const allowlisted = await decideAll(
       defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY, ["earn", "issuance"])
     );
-    expect(allowlisted.issuance).toBe(false);
+    expect(allowlisted.assetProfiles).toBe(false);
   });
 
   it("never asks for the allowlist where nothing is a private preview", async () => {

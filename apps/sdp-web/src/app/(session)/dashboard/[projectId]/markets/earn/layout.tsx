@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { isModuleOpenToSignedInOrganization } from "@/flags/organization-preview";
+import { earn } from "@/flags/modules";
 
 /**
  * The Earn sub-module gate: the release channel, or a private preview the organization is
@@ -8,7 +8,7 @@ import { isModuleOpenToSignedInOrganization } from "@/flags/organization-preview
  * like DvP is not hidden by it.
  */
 export default async function EarnLayout({ children }: { children: ReactNode }) {
-  if (!(await isModuleOpenToSignedInOrganization("earn"))) {
+  if (!(await earn())) {
     notFound();
   }
 

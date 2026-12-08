@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { RecordStack } from "@/components/refresh-record";
 import { ActionTile } from "@/components/ui/action-tile";
-import { isModuleOpenToSignedInOrganization } from "@/flags/organization-preview";
+import { dvp, earn } from "@/flags/modules";
 import { getTranslations } from "@/i18n/server";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { earnTabHref } from "@/lib/earn-routes";
@@ -41,8 +41,8 @@ function MarketsPathGroup({
 export async function MarketsLanding() {
   const [t, earnEnabled, dvpEnabled, strategiesHref, customersHref, dvpHref] = await Promise.all([
     getTranslations(),
-    isModuleOpenToSignedInOrganization("earn"),
-    isModuleOpenToSignedInOrganization("dvp"),
+    earn(),
+    dvp(),
     requestProjectHref(earnTabHref("strategies")),
     requestProjectHref(earnTabHref("customers")),
     requestProjectHref(DASHBOARD_MARKETS_SUBNAV_HREFS.dvp),

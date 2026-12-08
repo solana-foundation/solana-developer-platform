@@ -48,10 +48,7 @@ export const {
   homepageOpenSignup,
   sandboxOnBeta,
   betaLabel,
-  issuance,
   assetProfiles,
-  privateChannels,
-  heliusRings,
   rampProviderMoonpay,
   rampProviderStripe,
 } = flags;

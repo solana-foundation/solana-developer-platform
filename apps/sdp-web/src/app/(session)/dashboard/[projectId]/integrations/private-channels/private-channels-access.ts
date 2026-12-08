@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
-import { privateChannels } from "@/flags";
+import { privateChannels } from "@/flags/modules";
 
 /**
  * Flag + auth gate shared by every Private Channels page.
