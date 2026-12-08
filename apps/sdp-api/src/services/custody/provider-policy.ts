@@ -1,3 +1,4 @@
+import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import { denormalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import {
   type FireblocksOperationResults,
@@ -52,6 +53,7 @@ async function inspectBatch(
 ): Promise<Array<{ target: PolicyCheckTarget } & WalletPolicyResult>> {
   const credentials = new Map<string, ReturnType<typeof loadCredential>>();
   const policies = new Map<string, ReturnType<typeof readFireblocksPolicy>>();
+  const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
   async function loadCredential(target: PolicyCheckTarget) {
     const payload = await createCredentialSecretStore(env, target.storage_backend).read({
       orgId: target.organization_id,
@@ -74,8 +76,8 @@ async function inspectBatch(
     // Rules naming the native asset (or any asset) decide the result on their
     // own; the USDC asset id only matters when a rule names some other asset,
     // which may be the USDC rule the wallet's coverage question turns on.
-    const native = inspectFireblocksPolicy(policy, vaultId, [credential.assetId]);
-    const scope = fireblocksRuleScope(policy, vaultId, [credential.assetId]);
+    const native = inspectFireblocksPolicy(policy, vaultId, [nativeAsset]);
+    const scope = fireblocksRuleScope(policy, vaultId, [nativeAsset]);
     if (scope === "native") return native;
     if (scope === "unknown") {
       // A rule the asset list cannot name may still let the credential move
@@ -88,7 +90,7 @@ async function inspectBatch(
     // can revise that finding, so report it before the optional USDC
     // resolution can fail. A missing reading with no rule judged — an
     // unrelated asset's allow rule — waits for the combined check.
-    if (fireblocksUngatedRuleJudged(policy, vaultId, [credential.assetId])) return native;
+    if (fireblocksUngatedRuleJudged(policy, vaultId, [nativeAsset])) return native;
     const mint = wellKnownMint("USDC", currentClusterScope().cluster);
     if (!mint) throw new Error("No canonical USDC mint for this cluster");
     const usdc = await connectionTransferAsset(
@@ -108,7 +110,7 @@ async function inspectBatch(
     // The native and USDC rules must be judged together: an allow rule without
     // limits on either asset means the credential can move funds alone, and a
     // gated rule on one asset must not hide an ungated rule on the other.
-    return inspectFireblocksPolicy(policy, vaultId, [credential.assetId, usdc.assetId]);
+    return inspectFireblocksPolicy(policy, vaultId, [nativeAsset, usdc.assetId]);
   };
   const inspect = async (target: PolicyCheckTarget): Promise<WalletPolicyResult> => {
     try {
@@ -136,7 +138,7 @@ async function inspectBatch(
       // which is judged because a bare RAW allow lets the credential sign alone. Their verdicts
       // read only the policy already in hand, so a failed USDC catalogue read
       // leaves Transfer unknown without hiding missing signing coverage.
-      const signing = inspectFireblocksSigningPolicy(policy.value, vaultId, [credential.assetId]);
+      const signing = inspectFireblocksSigningPolicy(policy.value, vaultId, [nativeAsset]);
       let transfer: PolicyResult;
       try {
         transfer = await transferVerdict(policy.value, vaultId, target, credential);
