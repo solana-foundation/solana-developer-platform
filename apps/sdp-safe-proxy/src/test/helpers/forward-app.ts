@@ -6,6 +6,7 @@ import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { createLocalJWKSet, importPKCS8, type JWTVerifyGetKey, SignJWT } from "jose";
 import { z } from "zod";
 import { type AppDependencies, createApp, type ProviderCredentials } from "@/app";
+import type { CredentialStore } from "@/credentials/store";
 import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@/endpoints/callers";
 import { providerSchema } from "@/endpoints/match";
 import { logger, type RequestLogLine } from "@/logger";
@@ -88,7 +89,17 @@ export interface ForwardAppOptions {
   keys?: JWTVerifyGetKey;
   releaseChannel?: SdpReleaseChannel;
   credentials?: ProviderCredentials;
+  credentialStore?: CredentialStore;
 }
+
+const unusedStore = (): never => assert.fail("this test app was given no credential store");
+const NO_CREDENTIAL_STORE: CredentialStore = {
+  create: unusedStore,
+  addVersion: unusedStore,
+  listVersions: unusedStore,
+  read: unusedStore,
+  changeVersionState: unusedStore,
+};
 
 async function identityToken(token: IdentityToken): Promise<string> {
   const issuedAt = Math.floor(Date.now() / 1000) - 42;
@@ -142,6 +153,7 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
         callerEmails: CALLER_EMAILS,
       }),
     credentials: options.credentials ?? PLATFORM_CREDENTIALS,
+    credentialStore: options.credentialStore ?? NO_CREDENTIAL_STORE,
     providerTimeoutMs: 10_000,
     build: {
       revision: "sdp-safe-proxy-00042-q7z",

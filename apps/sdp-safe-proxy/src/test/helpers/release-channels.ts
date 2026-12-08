@@ -21,3 +21,16 @@ export function channelOfferingOne() {
   }
   assert.fail("no release channel offers one provider without the other");
 }
+
+/** A release channel offering a provider with the platform's credentials but not a customer's. */
+export function channelOfferingOnlyManaged() {
+  for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
+    const provider = (["fireblocks", "privy"] as const).find(
+      (candidate) =>
+        isCustodyProviderInReleaseChannel(releaseChannel, candidate, "managed") &&
+        !isCustodyProviderInReleaseChannel(releaseChannel, candidate, "byok")
+    );
+    if (provider !== undefined) return { releaseChannel, provider };
+  }
+  assert.fail("no release channel offers a provider's platform credentials without its customers'");
+}
