@@ -6,7 +6,6 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
-import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
@@ -355,7 +354,8 @@ describe("Custody setup by project environment", () => {
       project_id: PROJECT_IDS.production,
       provider: "privy",
       status: "active",
-      provider_account_fingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+      provider_account_fingerprint:
+        "sha256:2a43dcef3d3d5995d489a4a8d2c2e09a4da1f065fd122875861c6959f43420b1",
     });
   });
 

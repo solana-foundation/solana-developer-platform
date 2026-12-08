@@ -14,7 +14,7 @@ import {
   createCredentialSecretStore,
   prepareGcpCredentialSecret,
 } from "@/services/credential-secret-store";
-import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
+import { credentialFingerprint } from "@/services/custody/byok-credential";
 import { cleanupRetiredProviderCredentialSecrets } from "@/services/jobs/cleanup-provider-credential-secrets";
 import { scanGcpCredentialContainers } from "@/services/jobs/provider-credential-container-cleanup";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
@@ -44,6 +44,8 @@ const CREDENTIAL_ID = "pcred_provider_credential_lifecycle";
 const CONNECTION_A_ID = "cconn_provider_credential_lifecycle_a";
 const APP_ID = "privy-lifecycle-app";
 const APP_SECRET = "privy-lifecycle-secret";
+const appFingerprint = () =>
+  credentialFingerprint({ provider: "privy", fields: { appId: APP_ID, appSecret: APP_SECRET } });
 const ORIGINAL_SECRET_BACKEND = env.CREDENTIAL_SECRET_STORE_BACKEND;
 const ORIGINAL_ENCRYPTION_KEY = env.CUSTODY_ENCRYPTION_KEY;
 const ORIGINAL_GCP_PROJECT_ID = env.GCP_SECRET_MANAGER_PROJECT_ID;
@@ -86,7 +88,7 @@ async function seedActiveProjectCredential(): Promise<void> {
     providerCredentialId: CREDENTIAL_ID,
     payload: { appId: APP_ID, appSecret: APP_SECRET },
   });
-  const fingerprint = await getPrivyProviderAccountFingerprint(APP_ID);
+  const fingerprint = await appFingerprint();
   const db = getDb(env);
   const credential: TestStoredProviderCredential = {
     id: CREDENTIAL_ID,
@@ -516,7 +518,7 @@ describe("provider credential lifecycle", () => {
       scope: "project",
       source: "stored",
       stored,
-      credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+      credentialFingerprint: await appFingerprint(),
       displayMetadata: {},
       version: 1,
       rotatedFromId: null,
@@ -1201,7 +1203,7 @@ describe("provider credential lifecycle", () => {
       provider: "privy",
       label: "Foreign Privy",
       stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "foreign-ciphertext" },
-      credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+      credentialFingerprint: await appFingerprint(),
       displayMetadata: {},
       status: "active",
       credentialVersion: 1,
@@ -2537,8 +2539,9 @@ describe("provider credential lifecycle", () => {
     expect(privy).toHaveBeenCalledTimes(3);
   });
 
-  it("returns a conflict when cancellation wins while completion reads the candidate", async () => {
-    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE) });
+  it("returns a conflict without a provider call when cancellation wins while completion reads the candidate", async () => {
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE);
+    mockGcpRotation({ privy });
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-secret-access-cancel",
@@ -2579,6 +2582,28 @@ describe("provider credential lifecycle", () => {
 
     expect(cancellation.status).toBe(200);
     expect((await completion).status).toBe(409);
+    expect(privy).toHaveBeenCalledTimes(2);
+    const attempt = {
+      intent_id: expect.any(String),
+      credential_id: candidateId,
+      user_id: USER_ID,
+      request_id: "req_provider_credential_lifecycle",
+      intent_event: "provider_credential_rotation_started",
+    };
+    expect(await lifecycleAuditAttempts("rotate")).toEqual([
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rotation_retry_unknown",
+        outcome_status: "failure",
+        failure_code: "provider_response_unknown",
+      },
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rotation_not_committed",
+        outcome_status: "failure",
+        failure_code: null,
+      },
+    ]);
     expect(
       await getDb(env).queryOne("SELECT status FROM provider_credentials WHERE id = ?", [
         candidateId,
@@ -2854,6 +2879,67 @@ describe("provider credential lifecycle", () => {
     expect((await rollback).status).toBe(409);
     expect(await activeConnectionCredentialIds()).toEqual([
       { provider_credential_id: rotatedBody.data.providerCredential.id },
+    ]);
+  });
+
+  it("returns a conflict without a provider call when another rollback wins while rollback reads its target", async () => {
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    await seedActiveGcpCredential(mockGcpRotation({ privy }));
+    const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
+      method: "POST",
+      key: "rotate-before-rollback-race",
+      body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
+    });
+    const currentId = credentialResponseSchema.parse(await rotated.json()).data.providerCredential
+      .id;
+    const findWithSecret = ProviderCredentialStore.prototype.findLifecycleCredentialWithSecret;
+    const lookupStarted = deferred<void>();
+    const lookupReleased = deferred<void>();
+    let blocked = false;
+    vi.spyOn(
+      ProviderCredentialStore.prototype,
+      "findLifecycleCredentialWithSecret"
+    ).mockImplementation(async function (this: ProviderCredentialStore, organizationId, id) {
+      if (!blocked && id === CREDENTIAL_ID) {
+        blocked = true;
+        lookupStarted.resolve();
+        await lookupReleased.promise;
+      }
+      return findWithSecret.call(this, organizationId, id);
+    });
+    const rollbackPath = `/provider-credentials/${currentId}/rollback-rotation`;
+
+    const losing = lifecycleRequest(rollbackPath, { method: "POST" });
+    await lookupStarted.promise;
+    const winning = await lifecycleRequest(rollbackPath, { method: "POST" });
+    lookupReleased.resolve();
+
+    expect(winning.status).toBe(200);
+    expect((await losing).status).toBe(409);
+    expect(privy).toHaveBeenCalledTimes(3);
+    const attempt = {
+      intent_id: expect.any(String),
+      credential_id: CREDENTIAL_ID,
+      user_id: USER_ID,
+      request_id: "req_provider_credential_lifecycle",
+      intent_event: "provider_credential_rollback_started",
+    };
+    expect(await lifecycleAuditAttempts("rollback")).toEqual([
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rollback_failed",
+        outcome_status: "failure",
+        failure_code: "rollback_target_changed",
+      },
+      {
+        ...attempt,
+        outcome_event: "provider_credential_rolled_back",
+        outcome_status: "success",
+        failure_code: null,
+      },
+    ]);
+    expect(await activeConnectionCredentialIds()).toEqual([
+      { provider_credential_id: CREDENTIAL_ID },
     ]);
   });
 
@@ -3233,7 +3319,7 @@ describe("provider credential lifecycle", () => {
       if (fault === "the retired credential names another Privy app than its Connections") {
         await db.execute(
           "UPDATE custody_connections SET provider_account_fingerprint = ? WHERE provider_credential_id = ?",
-          [await getPrivyProviderAccountFingerprint("other-privy-account"), currentId]
+          ["sha256:other-privy-account", currentId]
         );
       } else if (fault === "the retired credential records no Privy app") {
         await db.execute(

@@ -1,5 +1,4 @@
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
-import { hashString } from "@sdp/payments/hash";
 import { badRequest } from "@/lib/errors";
 import { createUnstoredCandidateSender } from "@/services/custody/signing/unstored-candidate-sender";
 
@@ -11,10 +10,6 @@ const PRIVY_CREDENTIALS_UNCONFIRMED_MESSAGE =
 export interface PrivyCredentialAuthentication {
   appId: string;
   appSecret: string;
-}
-
-export async function getPrivyProviderAccountFingerprint(appId: string): Promise<string> {
-  return `sha256:${await hashString(appId.trim())}`;
 }
 
 /** Checks a Privy credential before it is stored, so nothing is saved for one Privy refuses. */

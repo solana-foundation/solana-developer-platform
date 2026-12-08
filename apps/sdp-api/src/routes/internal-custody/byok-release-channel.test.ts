@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
-import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
+import { credentialFingerprint } from "@/services/custody/byok-credential";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
@@ -37,6 +37,8 @@ const CUSTODY_WALLET_ID = "cwlt_byok_release_channel_installed";
 const SEEDED_AT = "2026-01-01T00:00:00.000Z";
 const APP_ID = "privy-app-1234";
 const APP_SECRET = "exact secret";
+const appFingerprint = () =>
+  credentialFingerprint({ provider: "privy", fields: { appId: APP_ID, appSecret: APP_SECRET } });
 const CHANNEL_REFUSAL = {
   code: "FORBIDDEN",
   message: "The privy custody provider is not available in this release channel for byok custody.",
@@ -65,7 +67,7 @@ async function storedCredential(
     provider: "privy",
     label: "Treasury Privy",
     stored,
-    credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+    credentialFingerprint: await appFingerprint(),
     displayMetadata: { appIdSuffix: "1234" },
     status,
     credentialVersion: 1,
@@ -101,7 +103,7 @@ async function seedPendingInstallation(providerAccountFingerprint: string | null
 }
 
 async function seedActiveConnection(): Promise<void> {
-  const providerAccountFingerprint = await getPrivyProviderAccountFingerprint(APP_ID);
+  const providerAccountFingerprint = await appFingerprint();
   await getDb(env).transaction(async (tx) => {
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,
@@ -143,7 +145,7 @@ async function seedTornDownConnection(): Promise<void> {
     fireblocksVaultAccountId: null,
     status: "deactivated",
     setupMetadata: {},
-    providerAccountFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+    providerAccountFingerprint: await appFingerprint(),
     lastCheckStatus: "success",
     lastCheckAt: SEEDED_AT,
     lastCheckFailureCode: null,
@@ -164,7 +166,7 @@ async function seedSuccessor(
     provider: "privy",
     label: "Privy",
     stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "byok-channel-successor" },
-    credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+    credentialFingerprint: await appFingerprint(),
     displayMetadata: {},
     status: lifecycle.status,
     credentialVersion: 2,
@@ -338,7 +340,7 @@ describe("BYOK Privy outside the release channel", () => {
   });
 
   it("reconciles a pinned installation by Provider GET only", async () => {
-    await seedPendingInstallation(await getPrivyProviderAccountFingerprint(APP_ID));
+    await seedPendingInstallation(await appFingerprint());
     providerFetch.mockResolvedValueOnce(
       fromProvider({
         id: "wallet-byok-release-channel",

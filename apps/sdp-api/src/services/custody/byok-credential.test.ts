@@ -24,24 +24,25 @@ describe("credentialFingerprint", () => {
   it.each([
     [
       "the Privy app",
-      "privy",
-      { appId: " app-1 ", appSecret: "secret" },
+      { provider: "privy", fields: { appId: " app-1 ", appSecret: "secret" } },
       "sha256:5eb7e725e6bac43f2a906437aa7be080081de786a7d12f7b9649be47b69d6ca0",
     ],
     [
       "the Fireblocks API user",
-      "fireblocks",
       {
-        apiKey: " key-1 ",
-        vaultAccountId: "0",
-        signingKeyId: "fbcsr_6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
+        provider: "fireblocks",
+        fields: {
+          apiKey: " key-1 ",
+          vaultAccountId: "0",
+          signingKeyId: "fbcsr_6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
+        },
       },
       "sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44",
     ],
   ] as const)(
     "names %s the submitted fields authenticate as",
-    async (_case, provider, submitted, fingerprint) => {
-      await expect(credentialFingerprint(provider, submitted)).resolves.toBe(fingerprint);
+    async (_case, registration, fingerprint) => {
+      await expect(credentialFingerprint(registration)).resolves.toBe(fingerprint);
     }
   );
 });
