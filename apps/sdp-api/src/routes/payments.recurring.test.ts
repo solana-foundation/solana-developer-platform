@@ -4059,7 +4059,7 @@ describe("Payments routes — recurring", () => {
     ["cancel", {}],
     ["collect", {}],
   ] as const)(
-    "refuses the standalone %s route for a recurring payment's subscription",
+    "answers 404 on the standalone %s route for a recurring payment's subscription",
     async (route, body) => {
       const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
 
@@ -4074,15 +4074,7 @@ describe("Payments routes — recurring", () => {
         env
       );
 
-      expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({
-        error: {
-          code: "CONFLICT",
-          message:
-            "This subscription belongs to a recurring payment. Manage it through /v1/payments/recurring-payments instead.",
-        },
-        meta: { requestId: expect.stringMatching(/^req_/) },
-      });
+      expect(res.status).toBe(404);
     }
   );
 

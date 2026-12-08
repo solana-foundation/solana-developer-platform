@@ -1231,6 +1231,7 @@ async function getOrCreateReplacementPlan(input: {
 
   const now = new Date().toISOString();
   const plan = await input.subscriptionsRepo.createPlan({
+    recurringOwned: true,
     id: `psp_${crypto.randomUUID()}`,
     organizationId: input.organizationId,
     projectId: input.projectId,
@@ -1280,6 +1281,7 @@ async function getOrCreateReplacementSubscription(input: {
 
   const now = new Date().toISOString();
   const subscription = await input.subscriptionsRepo.createSubscription({
+    recurringOwned: true,
     id: `psub_${crypto.randomUUID()}`,
     organizationId: input.organizationId,
     projectId: input.projectId,

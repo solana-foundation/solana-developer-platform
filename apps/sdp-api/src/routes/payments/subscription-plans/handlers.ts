@@ -140,6 +140,7 @@ export const createSubscriptionPlan = async (
   const createdBy = await resolveCreatorUserId(c);
 
   const plan = await getPaymentSubscriptionsRepository(c).createPlan({
+    recurringOwned: false,
     id: `psp_${crypto.randomUUID()}`,
     organizationId: scope.auth.organizationId,
     projectId,
