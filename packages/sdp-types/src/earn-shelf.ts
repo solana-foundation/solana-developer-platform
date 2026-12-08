@@ -62,9 +62,6 @@ const EARN_SHELF = {
       // Steakhouse USDC: Steakhouse, USDC, $19M. The conservative USDC pick.
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E",
-      // Steakhouse High Yield USDC: Steakhouse, USDC, $3.6M.
-      // biome-ignore lint/security/noSecrets: vault address constant, not a secret
-      "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2",
       // Kamino Institutional Commodity Yield: Kamino, USDC, $32M (not its USDG twin).
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "B5pjfZAiKjyUEuqB2694NHrsjcaM67uuJaWqjzTVtzR6",
