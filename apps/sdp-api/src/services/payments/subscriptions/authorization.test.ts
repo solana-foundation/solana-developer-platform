@@ -42,7 +42,7 @@ vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
 vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
   getChainHeight: async () => ({ blockHeight: 900n, absoluteSlot: 900n }),
-  confirmTransaction: async () => ({ err: chain.confirmError }),
+  confirmTransaction: async () => ({ confirmationStatus: "confirmed", err: chain.confirmError }),
 }));
 vi.mock("@/middleware/rate-limit", () => ({ enforceRateLimit: async () => {} }));
 vi.mock("@/db/client", () => ({ getDb: () => ({}) }));
@@ -99,8 +99,10 @@ vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) 
 });
 
 const {
+  preparedTransactionFinish,
   settleSubscriptionAuthorization,
   submitSubscriptionPreparedTransaction,
+  timeOutUnsettledAuthorization,
   verifySubscriberSignedTransaction,
 } = await import("./authorization");
 
@@ -517,5 +519,104 @@ describe("submitSubscriptionPreparedTransaction (authorize)", () => {
       code: "CONFLICT",
       message: "Only a subscription pending authorization can be authorized",
     });
+  });
+});
+
+describe("preparedTransactionFinish", () => {
+  it.each([
+    ["succeeded", "authorize", { status: "confirmed", error: null, subscriptionMove: null }],
+    [
+      "failed",
+      "authorize",
+      {
+        status: "failed",
+        error: "The transaction failed on chain",
+        subscriptionMove: { from: "authorizing", to: "pending_authorization" },
+      },
+    ],
+    [
+      "expired",
+      "authorize",
+      {
+        status: "failed",
+        error: "The transaction expired without landing",
+        subscriptionMove: { from: "authorizing", to: "pending_authorization" },
+      },
+    ],
+    [
+      "failed",
+      "cancel",
+      { status: "failed", error: "The transaction failed on chain", subscriptionMove: null },
+    ],
+    ["pending", "authorize", null],
+  ] as const)("finishes a %s %s send as the one mapping says", (outcome, operation, expected) => {
+    expect(preparedTransactionFinish(outcome, operation)).toEqual(expected);
+  });
+});
+
+describe("timeOutUnsettledAuthorization", () => {
+  const now = new Date("2026-12-08T12:00:00.000Z");
+  const longAgo = "2026-12-08T11:40:00.000Z";
+  const recently = "2026-12-08T11:55:00.000Z";
+  let writes: Record<string, unknown>[];
+
+  function run(build: Record<string, unknown> | null) {
+    writes = [];
+    const subscription = {
+      id: "psub_test",
+      organization_id: "org_test",
+      project_id: "prj_test",
+      status: "authorizing",
+    } as unknown as PaymentSubscriptionRow;
+    const repo = {
+      getLatestSentPreparedTransaction: async () => build,
+      updateSubscription: async (input: Record<string, unknown>) => {
+        writes.push(input);
+        return { ...subscription, status: input.status } as PaymentSubscriptionRow;
+      },
+    } as unknown as PaymentSubscriptionsRepository;
+    return timeOutUnsettledAuthorization({ repo, subscription, now });
+  }
+
+  it("returns a landed authorize whose delegation does not settle it, past the timeout", async () => {
+    const result = await run({
+      operation: "authorize",
+      status: "confirmed",
+      submitted_at: longAgo,
+    });
+    expect(result.status).toBe("pending_authorization");
+    expect(writes).toEqual([
+      expect.objectContaining({
+        status: "pending_authorization",
+        expectedStatus: "authorizing",
+      }),
+    ]);
+  });
+
+  it("leaves a landed authorize inside the timeout, for the next delegation read", async () => {
+    const result = await run({
+      operation: "authorize",
+      status: "confirmed",
+      submitted_at: recently,
+    });
+    expect(result.status).toBe("authorizing");
+    expect(writes).toEqual([]);
+  });
+
+  it("leaves a submitted authorize to the submitted pass, which reads its send", async () => {
+    const result = await run({
+      operation: "authorize",
+      status: "submitted",
+      submitted_at: longAgo,
+    });
+    expect(result.status).toBe("authorizing");
+    expect(writes).toEqual([]);
+  });
+
+  it("returns an authorizing subscription whose authorize never recorded a live send", async () => {
+    expect((await run(null)).status).toBe("pending_authorization");
+    expect(
+      (await run({ operation: "authorize", status: "failed", submitted_at: recently })).status
+    ).toBe("pending_authorization");
   });
 });

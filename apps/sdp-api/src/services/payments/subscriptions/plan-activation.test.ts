@@ -148,7 +148,6 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
     }) => {
       const staleClaim =
         row.status === "activating" &&
-        row.activation_signature === null &&
         row.activation_claimed_at !== null &&
         row.activation_claimed_at < input.staleBefore;
       if (row.status !== "draft" && !staleClaim) return null;
@@ -161,7 +160,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
       return row;
     },
     releasePlanActivationClaim: async (input: { claimedAt: string }) => {
-      if (row.status !== "activating" || row.activation_signature !== null) return null;
+      if (row.status !== "activating") return null;
       if (row.activation_claimed_at !== input.claimedAt) return null;
       row = { ...row, status: "draft", activation_claimed_at: null };
       return row;
@@ -171,17 +170,18 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
       lastValidBlockHeight: string;
       claimedAt: string;
     }) => {
-      if (row.status !== "activating" || row.activation_signature !== null) return null;
+      if (row.status !== "activating") return null;
       if (row.activation_claimed_at !== input.claimedAt || !destination.live) return null;
       row = {
         ...row,
+        status: "activation_sent",
         activation_signature: input.signature,
         activation_last_valid_block_height: input.lastValidBlockHeight,
       };
       return row;
     },
     clearPlanActivationSend: async (input: { signature: string }) => {
-      if (row.status !== "activating" || row.activation_signature !== input.signature) {
+      if (row.status !== "activation_sent" || row.activation_signature !== input.signature) {
         return null;
       }
       row = {
@@ -199,7 +199,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
       pullerCustodyWalletId: string;
       activatedAt: string;
     }) => {
-      if (row.status !== "draft" && row.status !== "activating") return null;
+      if (!["draft", "activating", "activation_sent"].includes(row.status)) return null;
       row = {
         ...row,
         status: "active",
@@ -287,6 +287,33 @@ describe("activateSubscriptionPlan", () => {
     await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet });
     expect(chain.sends).toEqual(["sig_1"]);
     expect(current()).toMatchObject({ status: "active", activation_signature: "sig_1" });
+  });
+
+  it("holds the plan activation_sent once its send is saved, until the plan reads back", async () => {
+    // The send lands nothing this node can read yet.
+    chain.landed = null;
+    const { repo, current } = repoFor(draftPlan());
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
+    ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(chain.sends).toEqual(["sig_1"]);
+    expect(current()).toMatchObject({ status: "activation_sent", activation_signature: "sig_1" });
+  });
+
+  it("never takes over an activation_sent plan, however old its claim", async () => {
+    const { repo, current } = repoFor(
+      draftPlan({
+        status: "activation_sent",
+        activation_signature: LOST_SIGNATURE,
+        activation_last_valid_block_height: "150",
+        activation_claimed_at: "2026-11-17T00:00:00.000Z",
+      })
+    );
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toEqual([]);
+    expect(current().status).toBe("activation_sent");
   });
 
   it("frees its claim when custody refuses before a send is saved", async () => {
@@ -399,7 +426,7 @@ describe("activateSubscriptionPlan", () => {
     chain.plan = onChainPlan();
     const { repo, current } = repoFor(
       draftPlan({
-        status: "activating",
+        status: "activation_sent",
         activation_signature: LOST_SIGNATURE,
         activation_last_valid_block_height: "150",
         activation_claimed_at: "2026-11-17T00:00:00.000Z",
@@ -419,7 +446,7 @@ describe("activateSubscriptionPlan", () => {
   it("waits while a saved send's blockhash is live, then clears it and sends again once it expired", async () => {
     const { repo, current } = repoFor(
       draftPlan({
-        status: "activating",
+        status: "activation_sent",
         activation_signature: LOST_SIGNATURE,
         activation_last_valid_block_height: "150",
         activation_claimed_at: "2026-11-17T00:00:00.000Z",
@@ -504,9 +531,10 @@ describe("recoverStaleActivation", () => {
       ...overrides,
     });
   const withSend = {
+    status: "activation_sent",
     activation_signature: LOST_SIGNATURE,
     activation_last_valid_block_height: "150",
-  };
+  } as const;
 
   beforeEach(() => {
     chain.plan = null;
@@ -523,7 +551,10 @@ describe("recoverStaleActivation", () => {
   it("leaves a saved send whose blockhash is still live", async () => {
     const { repo, current } = repoFor(stale(withSend));
     expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
-    expect(current()).toMatchObject({ status: "activating", activation_signature: LOST_SIGNATURE });
+    expect(current()).toMatchObject({
+      status: "activation_sent",
+      activation_signature: LOST_SIGNATURE,
+    });
   });
 
   it("clears a saved send that provably never landed back to draft", async () => {
@@ -550,17 +581,36 @@ describe("recoverStaleActivation", () => {
     expect(chain.sends).toEqual([]);
   });
 
-  it("leaves a plan whose claim saved no collector for a person's activate retry", async () => {
+  it("returns a plan whose claim saved no collector to draft, for a person's activate retry", async () => {
     chain.plan = onChainPlan();
     const { repo, current } = repoFor(stale({ ...withSend, puller_custody_wallet_id: null }));
-    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
-    expect(current().status).toBe("activating");
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("returned");
+    expect(current()).toMatchObject({
+      status: "draft",
+      activation_signature: null,
+      activation_claimed_at: null,
+    });
+    expect(chain.sends).toEqual([]);
   });
 
-  it("never adopts a plan account with other terms", async () => {
+  it("never adopts a plan account with other terms: it returns the plan to draft for a person", async () => {
     chain.plan = onChainPlan({ owner: DESTINATION });
     const { repo, current } = repoFor(stale(withSend));
-    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
-    expect(current().status).toBe("activating");
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("returned");
+    expect(current()).toMatchObject({
+      status: "draft",
+      plan_pda: null,
+      activation_signature: null,
+      activation_last_valid_block_height: null,
+      activation_claimed_at: null,
+    });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("refuses a plan that is not in flight", async () => {
+    const { repo, current } = repoFor(draftPlan());
+    await expect(recoverStaleActivation({ repo, rpc, plan: current() })).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+    });
   });
 });

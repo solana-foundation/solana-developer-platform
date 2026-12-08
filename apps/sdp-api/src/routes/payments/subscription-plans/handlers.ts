@@ -243,7 +243,8 @@ export const updateSubscriptionPlan = async (
     if (existing.status === "archived") {
       return success(c, { subscriptionPlan: mapPlan(existing) });
     }
-    // An `activating` plan may still land on chain, so it is archived only once that settles.
+    // A plan in flight (`activating`, `activation_sent`) may still land on chain, so it is archived
+    // only once that settles.
     if (!isPaymentSubscriptionPlanTransition(existing.status, "archived")) {
       throw conflict("This plan is being activated. Retry once that activation settles.");
     }
