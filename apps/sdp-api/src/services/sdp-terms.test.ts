@@ -20,10 +20,12 @@ function textHash(): string {
 
 describe("SDP Terms and Conditions", () => {
   it("pins the current version to its text", () => {
-    expect({ version: SDP_TERMS.version, hash: textHash() }).toEqual({
-      version: SDP_TERMS.version,
-      hash: new Map<string, string>(Object.entries(TERMS_TEXT_BY_VERSION)).get(SDP_TERMS.version),
-    });
+    const ledger = new Map<string, string>(Object.entries(TERMS_TEXT_BY_VERSION));
+    expect(
+      ledger.has(SDP_TERMS.version),
+      `Terms version ${SDP_TERMS.version} has no entry in TERMS_TEXT_BY_VERSION`
+    ).toBe(true);
+    expect(textHash(), SDP_TERMS.version).toBe(ledger.get(SDP_TERMS.version));
   });
 
   it("reads every line of the source text into a section", () => {

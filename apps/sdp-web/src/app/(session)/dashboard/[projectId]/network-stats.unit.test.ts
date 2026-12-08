@@ -38,6 +38,9 @@ describe("niceNetworkTicks", () => {
 
   it("never returns more ticks than asked and keeps float noise out", () => {
     const ticks = niceNetworkTicks(0.1, 0.7, 4);
+    // A positive range always yields ticks: an empty axis would pass the two
+    // property assertions below vacuously.
+    expect(ticks.length).toBeGreaterThanOrEqual(2);
     expect(ticks.length).toBeLessThanOrEqual(4);
     expect(ticks.every((tick) => String(tick).length < 8)).toBe(true);
   });

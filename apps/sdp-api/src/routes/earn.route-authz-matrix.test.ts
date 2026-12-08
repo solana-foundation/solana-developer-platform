@@ -217,6 +217,17 @@ describe("Clerk callers are membership-checked, per route (EARN-027)", () => {
   it("a member project header is honored (never the membership 403)", async () => {
     for (const route of ROUTES) {
       const res = await requestAsClerk(route, tenant.token, tenant.project.id);
+      // The probe must get past authentication for the membership assertion below to
+      // mean anything: a session that no longer authenticates would answer 401 on
+      // every route and pass this test without checking a thing.
+      expect(res.status, route).not.toBe(401);
+      // The header names a project the member belongs to, so the plain reads must
+      // serve it end to end (session auth, membership check, handler): anything else
+      // means the header never reached the membership check.
+      if (route === "GET /discovery" || route === "GET /positions") {
+        expect(res.status, route).toBe(200);
+        continue;
+      }
       if (res.status !== 403) continue;
       const body = errorBodySchema.parse(await res.json());
       expect(
