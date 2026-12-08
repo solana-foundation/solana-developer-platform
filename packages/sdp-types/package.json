@@ -49,6 +49,11 @@
       "import": "./src/custody.ts",
       "default": "./src/custody.ts"
     },
+    "./custody-clusters": {
+      "types": "./src/custody-clusters.ts",
+      "import": "./src/custody-clusters.ts",
+      "default": "./src/custody-clusters.ts"
+    },
     "./custody-proposals": {
       "types": "./src/custody-proposals.ts",
       "import": "./src/custody-proposals.ts",
