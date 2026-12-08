@@ -133,11 +133,10 @@ function draftPlan(
 }
 
 /** A repository over one plan row that applies the same guards as the Postgres one. */
-function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
+function repoFor(initial: PaymentSubscriptionPlanRow) {
   let row = initial;
   const destination = { live: true };
   const repo = {
-    isRecurringPaymentPlan: async () => recurringOwned,
     isDirectPlanDestinationLive: async () => destination.live,
     claimPlanActivation: async (input: { claimedAt: string; staleBefore: string }) => {
       if (row.status !== "draft" || row.activation_signature !== null) return null;
@@ -298,7 +297,7 @@ describe("activateSubscriptionPlan", () => {
     expect(chain.sends).toEqual([]);
   });
 
-  it("refuses an archived plan, a plan with no destination, and a recurring payment's plan", async () => {
+  it("refuses an archived plan and a plan with no destination", async () => {
     const archived = repoFor(draftPlan({ status: "archived" }));
     await expect(
       activateSubscriptionPlan({
@@ -319,16 +318,6 @@ describe("activateSubscriptionPlan", () => {
         pullerWallet: null,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    const recurring = repoFor(draftPlan(), true);
-    await expect(
-      activateSubscriptionPlan({
-        env,
-        repo: recurring.repo,
-        plan: recurring.current(),
-        ownerWallet,
-        pullerWallet: null,
-      })
-    ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(chain.sends).toEqual([]);
   });
 

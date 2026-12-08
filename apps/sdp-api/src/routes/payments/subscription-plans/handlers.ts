@@ -232,16 +232,14 @@ export const updateSubscriptionPlan = async (
 ) => {
   const body = c.req.valid("json");
   const repo = getPaymentSubscriptionsRepository(c);
-  // Loaded in the project, its wallets' access checked, by the route's authorize step.
+  // Loaded in the project, its wallets' access checked, and a recurring payment's plan refused
+  // with a 404, by the route's authorize step.
   const existing = getAuthorized<PaymentSubscriptionPlanRow>(c);
   const key = {
     planId: existing.id,
     organizationId: existing.organization_id,
     projectId: existing.project_id,
   };
-  if (await repo.isRecurringPaymentPlan(key)) {
-    throw conflict("A recurring payment uses this plan; change it through the recurring payment");
-  }
 
   if (body.status === "archived") {
     if (existing.status === "archived") {
