@@ -19,11 +19,11 @@ import type {
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { resolveCreatorUserId } from "@/lib/creator";
 import {
-  AppError,
   badRequest,
   badRequestParams,
   badRequestQuery,
   conflict,
+  idempotencyKeyReused,
   internalError,
   notFound,
 } from "@/lib/errors";
@@ -540,7 +540,7 @@ export async function findSubscriptionCollectReplay(
     attempt.subscription_id !== subscription.id
   ) {
     markIdempotencyRecordMismatch(c);
-    throw new AppError("IDEMPOTENCY_KEY_REUSED");
+    throw idempotencyKeyReused();
   }
   const outcome =
     attempt.status === "skipped" && attempt.metadata.alreadyCollected === true
@@ -593,6 +593,14 @@ export const unpauseSubscriptionRoute = async (
     throw conflict("Only a paused subscription can be unpaused");
   }
   const repo = getPaymentSubscriptionsRepository(c);
+  const plan = await repo.getPlanById({
+    planId: subscription.plan_id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+  });
+  if (plan?.status !== "active") {
+    throw conflict("The subscription's plan must be active");
+  }
   // A subscription paused for its destination stays paused until the plan pays somewhere live.
   const destinationLive = await repo.isDirectPlanDestinationLive({
     planId: subscription.plan_id,
@@ -605,7 +613,8 @@ export const unpauseSubscriptionRoute = async (
     subscriptionId: subscription.id,
     organizationId: subscription.organization_id,
     projectId: subscription.project_id,
-    status: "active",
+    // A cancel the subscriber made while it was paused still ends it at the period's end.
+    status: subscription.cancel_at === null ? "active" : "canceling",
     pausedReason: null,
     failedCollectionAttempts: 0,
     nextCollectionDueAt: now,

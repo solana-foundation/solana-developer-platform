@@ -532,7 +532,8 @@ async function recoverHeldAttempt(input: {
  * Settles, from the chain, a collection send whose attempt no longer holds its subscription's due
  * period (the subscription ended or moved on while the send was unresolved). Only the attempt is
  * written: a landed pull is recorded `confirmed` on the period its transfer event charged, a failed
- * or expired one `failed`, and nothing reopens or advances the subscription. A pull that may still
+ * or expired one `failed`, one that never sent `failed`, and nothing reopens or advances the
+ * subscription. A pull that may still
  * land, or whose event is not readable yet, stays open.
  *
  * @returns The attempt as written, or as it was while its outcome is unknown.
@@ -546,16 +547,6 @@ export async function settleOrphanedDirectCollectionSend(input: {
   attempt: PaymentSubscriptionCollectionAttemptRow;
 }): Promise<PaymentSubscriptionCollectionAttemptRow> {
   const { repo, attempt } = input;
-  if (attempt.signature === null) {
-    throw internalError(`Collection attempt ${attempt.id} saved no send`);
-  }
-  assertIsSignature(attempt.signature);
-  const signature = attempt.signature;
-  const outcome = await readSavedSend(input.rpc, {
-    signature,
-    lastValidBlockHeight:
-      attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
-  });
   const write = async (
     status: "confirmed" | "failed",
     error: string | null,
@@ -567,7 +558,7 @@ export async function settleOrphanedDirectCollectionSend(input: {
       projectId: attempt.project_id,
       status,
       error,
-      ...(dueAt === undefined ? {} : { dueAt }),
+      dueAt,
       updatedAt: new Date().toISOString(),
     });
     if (!written) {
@@ -576,6 +567,18 @@ export async function settleOrphanedDirectCollectionSend(input: {
     }
     return written;
   };
+  if (attempt.signature === null) {
+    // The send is saved before it leaves, so a stale attempt with none never sent anything: its
+    // failure write lost to a cancel or a crash, and nothing else will settle it.
+    return write("failed", "The collection was interrupted before it was sent");
+  }
+  assertIsSignature(attempt.signature);
+  const signature = attempt.signature;
+  const outcome = await readSavedSend(input.rpc, {
+    signature,
+    lastValidBlockHeight:
+      attempt.last_valid_block_height === null ? null : BigInt(attempt.last_valid_block_height),
+  });
   switch (outcome) {
     case "succeeded": {
       const charged = await readOrphanChargedPeriod(input.rpc, repo, attempt, signature);
@@ -921,8 +924,6 @@ async function alignDuePeriod(
     ...tenantOf(subscription),
     currentPeriodStartAt: dueAt,
     nextCollectionDueAt: dueAt,
-    failedCollectionAttempts:
-      subscription.current_period_start_at === dueAt ? subscription.failed_collection_attempts : 0,
     expectedNextCollectionDueAt: subscription.next_collection_due_at,
     updatedAt: new Date().toISOString(),
   });

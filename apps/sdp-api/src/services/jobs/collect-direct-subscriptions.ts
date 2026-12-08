@@ -153,7 +153,8 @@ async function collectRow(
           custodyWalletId: pullerCustodyWalletId,
         })
       : null;
-  const pullerAddress = plan ? (plan.puller_address ?? plan.owner_address) : null;
+  // Activation requires a puller distinct from the owner, so only the puller address counts.
+  const pullerAddress = plan?.puller_address ?? null;
   if (!plan || !pullerWallet || pullerWallet.publicKey !== pullerAddress) {
     // A pull sent before the collector became unusable is still resolved: that signs nothing.
     const recovered = plan

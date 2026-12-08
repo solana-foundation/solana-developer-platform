@@ -175,8 +175,8 @@ function mapAttemptRow(row: AttemptQueryRow): PaymentSubscriptionCollectionAttem
  */
 /**
  * Whether a direct plan's destination is still live in its project (alias `plan`): an active
- * counterparty and account, as recurring payments require, or an active wallet still at the
- * plan's address. Collection checks it before signing and again as the saved send's guard, so an
+ * counterparty and account still at the plan's address, or an active wallet still at the plan's
+ * address. Collection checks it before signing and again as the saved send's guard, so an
  * archive that commits while custody signs stops the pull.
  */
 const DIRECT_PLAN_DESTINATION_LIVE = `(
@@ -190,7 +190,8 @@ const DIRECT_PLAN_DESTINATION_LIVE = `(
         AND account.organization_id = plan.organization_id
         AND account.project_id = plan.project_id
         AND account.status = 'active'
-        AND counterparty.status = 'active'))
+        AND counterparty.status = 'active'
+        AND COALESCE(account.address, account.details ->> 'address') = plan.destination_address))
   OR (plan.destination_wallet_id IS NOT NULL AND EXISTS (
      SELECT 1 FROM custody_wallets destination_wallet
       WHERE destination_wallet.wallet_id = plan.destination_wallet_id
@@ -675,7 +676,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND w.status = 'active'
                        AND w.organization_id = s.organization_id
                        AND w.project_id = s.project_id
-                       AND w.public_key = COALESCE(plan.puller_address, plan.owner_address)
+                       AND w.public_key = plan.puller_address
                        -- A Managed wallet has no Connection; a wallet on a Connection needs it active.
                        AND (w.custody_connection_id IS NULL OR conn.status = 'active'))
               AND NOT EXISTS (
@@ -756,7 +757,6 @@ export function createPostgresPaymentSubscriptionsRepository(
             WHERE p.environment = ?
               AND (held.metadata ->> 'direct') = 'true'
               AND held.status = 'processing'
-              AND held.signature IS NOT NULL
               AND held.updated_at <= ?
               AND NOT (s.status = ANY(?::text[])
                        AND plan.status = 'active'

@@ -658,6 +658,18 @@ describe("collectDirectSubscription", () => {
       expect(store.subscription).toMatchObject({ failed_collection_attempts: 2, status: "active" });
     });
 
+    it("keeps counting failures across periods, so a short plan still pauses", async () => {
+      // The last failure was an earlier period's; this one is the fifth in a row.
+      chain.errorBeforeSave = new AppError("TRANSACTION_FAILED", "failed");
+      at(ANCHOR + 2n * HOUR + 30n);
+      await collectSeeded({ failed_collection_attempts: 4, current_period_start_at: iso(ANCHOR) });
+      expect(store.subscription).toMatchObject({
+        failed_collection_attempts: 5,
+        status: "paused",
+        paused_reason: "failed_attempts",
+      });
+    });
+
     it("pauses with custody_approval_required when the puller's signing keeps timing out", async () => {
       chain.errorBeforeSave = new SigningDeadlineError("Custody signing timed out after 75000ms");
       await collectSeeded({ failed_collection_attempts: 1 });
@@ -722,28 +734,16 @@ describe("collectDirectSubscription", () => {
       });
     });
 
-    it("starts a new period's failure count over after a missed period", async () => {
-      at(ANCHOR + 2n * HOUR + 30n);
-      chain.errorBeforeSave = new AppError("TRANSACTION_FAILED", "failed");
-      await collectSeeded({ failed_collection_attempts: 4 });
-      expect(store.subscription).toMatchObject({
-        next_collection_due_at: iso(ANCHOR + 2n * HOUR),
-        current_period_start_at: iso(ANCHOR + 2n * HOUR),
-        failed_collection_attempts: 1,
-        status: "active",
-      });
-    });
-  });
-
-  describe("an attempt holding the due period", () => {
-    const stale = iso(ANCHOR - HOUR);
-
     it("is left alone while its run may still be working", async () => {
       store.attempts = [heldAttempt({ updated_at: iso(ANCHOR) })];
       await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
       expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
       expect(chain.sends).toBe(0);
     });
+  });
+
+  describe("an attempt holding the due period", () => {
+    const stale = iso(ANCHOR - HOUR);
 
     it("fails a stale one that was never sent, and counts it", async () => {
       store.attempts = [heldAttempt({ updated_at: stale })];
@@ -899,6 +899,23 @@ describe("settleOrphanedDirectCollectionSend", () => {
     expect(store.subscription).toEqual(before);
     // A read without a verdict takes its turn: the attempt is stamped, nothing else changes.
     if (outcome === "pending") expect(settled.updated_at).not.toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("fails a stale attempt that never sent, writing only the attempt", async () => {
+    store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
+    const attempt = heldAttempt({ signature: null, updated_at: "2026-01-01T00:00:00.000Z" });
+    store.attempts = [attempt];
+    const before = { ...store.subscription };
+    const settled = await settleOrphanedDirectCollectionSend({
+      repo: orphanRepo(),
+      rpc: {} as never,
+      attempt,
+    });
+    expect(settled).toMatchObject({
+      status: "failed",
+      error: "The collection was interrupted before it was sent",
+    });
+    expect(store.subscription).toEqual(before);
   });
 
   it("records a landed send on the period the chain charged", async () => {
