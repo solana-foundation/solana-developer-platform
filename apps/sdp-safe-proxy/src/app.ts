@@ -1,4 +1,3 @@
-import type { CustodyMode } from "@sdp/types/custody";
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
@@ -29,6 +28,9 @@ export interface ProviderCredentials {
   fireblocks: FireblocksCredential | null;
   privy: PrivyCredential | null;
 }
+
+/** Which account a forwarded request signs with: the platform's own, or the customer's stored credential. */
+type CredentialSource = { mode: "managed" } | { mode: "byok"; ref: string };
 
 export interface AppDependencies {
   caller: MiddlewareHandler<AppEnv>;
@@ -116,21 +118,31 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     requestLogEntry.endpoint = `${endpoint.method} ${endpoint.path}`;
 
     const credentialRef = c.req.header(SAFE_PROXY_CREDENTIAL_REF_HEADER);
-    const mode: CustodyMode = credentialRef === undefined ? "managed" : "byok";
-    if (!inReleaseChannel(match.provider, mode)) {
+    const source: CredentialSource =
+      credentialRef === undefined ? { mode: "managed" } : { mode: "byok", ref: credentialRef };
+    if (!inReleaseChannel(match.provider, source.mode)) {
       throw forbidden("provider_not_in_release_channel");
     }
     if (!endpoint.callers.includes(caller)) throw forbidden("caller_not_allowed");
-    const credential =
-      credentialRef === undefined
-        ? platformCredential(match.provider, dependencies.credentials)
-        : await customerCredential(
-            match.provider,
-            match.cluster,
-            dependencies.credentialStore,
-            credentialRef,
-            requestLogEntry
-          );
+    let credential: ProviderCredential;
+    switch (source.mode) {
+      case "managed":
+        credential = platformCredential(match.provider, dependencies.credentials);
+        break;
+      case "byok":
+        credential = await customerCredential(
+          match.provider,
+          match.cluster,
+          dependencies.credentialStore,
+          source.ref,
+          requestLogEntry
+        );
+        break;
+      default: {
+        const unreachable: never = source;
+        return unreachable;
+      }
+    }
 
     const headers = new Headers();
     for (const name of endpoint.requestHeaders) {
