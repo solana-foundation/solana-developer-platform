@@ -121,6 +121,21 @@ describe("withReceiptHoldingValues", () => {
     ).toBeUndefined();
   });
 
+  // 100 USDC at $0.90 plus shares worth 100 USDC is $180, not $190.
+  it("values a receipt token at the deposit token's quoted price", () => {
+    const usdcRow = {
+      token: "USDC",
+      mint: usdc,
+      amount: "100000000",
+      uiAmount: "100",
+      decimals: 6,
+      usdPrice: 0.9,
+      usdValue: 90,
+    };
+    const valued = withReceiptHoldingValues([usdcRow, shares("15")], holdingIn(usdc));
+    expect(valued[1]?.usdValue).toBeCloseTo(15.02 * 0.9, 6);
+  });
+
   it("keeps a price the API already set", () => {
     const priced = { ...shares("15"), usdValue: 16 };
     expect(withReceiptHoldingValues([priced], holdingIn(usdc))[0]?.usdValue).toBe(16);

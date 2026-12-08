@@ -2,12 +2,12 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import { fetchEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { compareUnsignedDecimals } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import { resolveUsdUnitPrice } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
@@ -145,11 +145,12 @@ export function receiptHoldingValue(
 }
 
 /**
- * A wallet's balances with each receipt token valued at its holding's deposit-token value, for
- * dollar totals. Only where `receiptHoldingValue` states one and the deposit token is a
- * well-known USD stablecoin, matched by mint, so a dollar figure is the deposit-token amount. A
- * balance the API already priced keeps that price, and any other receipt token stays unpriced,
- * out of the total.
+ * A wallet's balances with each receipt token valued in dollars, for totals: its holding's
+ * deposit-token value (where `receiptHoldingValue` states one) times the deposit token's USD
+ * price, as `resolveUsdUnitPrice` reads it from the same balances: the quoted market price when
+ * the wallet's read carries one, else a dollar for a well-known USD stablecoin, matched by mint.
+ * A balance the API already priced keeps that price, and any other receipt token stays
+ * unpriced, out of the total.
  *
  * @param balances - The wallet's balances.
  * @param holdings - From {@link useWalletEarnHoldings}.
@@ -164,8 +165,11 @@ export function withReceiptHoldingValues(
     const holding = holdings.get(balance.mint);
     const value = receiptHoldingValue(holding, balance.uiAmount);
     if (value === undefined || holding === undefined) return balance;
-    if (WELL_KNOWN_TOKEN_BY_MINT.get(holding.tokenMint)?.isUsdStable !== true) return balance;
-    const usdValue = Number(value);
+    // The deposit token's quoted price when the read carries one (USDC at $0.90 counts as
+    // such), else a dollar for a well-known USD stablecoin; anything else stays out.
+    const unitPrice = resolveUsdUnitPrice(holding.tokenMint, balances);
+    if (unitPrice === null) return balance;
+    const usdValue = Number(value) * unitPrice;
     return Number.isFinite(usdValue) ? { ...balance, usdValue } : balance;
   });
 }
