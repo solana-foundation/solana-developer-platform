@@ -779,6 +779,27 @@ describe("Payments routes — subscriptions", () => {
     });
   });
 
+  it("unpauses a subscription with a pending cancel to canceling, and answers a retry as it is", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await markAuthorized(subscription.id);
+    await getDb(env)
+      .prepare(
+        "UPDATE payment_subscriptions SET status = 'paused', paused_reason = 'failed_attempts', cancel_at = ? WHERE id = ?"
+      )
+      .bind(new Date(Date.now() + 86_400_000).toISOString(), subscription.id)
+      .run();
+    const unpause = () => send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+
+    const first = await unpause();
+    const retry = await unpause();
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    expect((await getSubscription(subscription.id)).status).toBe("canceling");
+  });
+
   it("refuses unpause by a key that may only read subscriptions", async () => {
     const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
     await activatePlan(plan.id);

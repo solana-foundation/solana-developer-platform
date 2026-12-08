@@ -582,7 +582,9 @@ export const unpauseSubscriptionRoute = async (
 ) => {
   const subscription = getAuthorized<PaymentSubscriptionRow>(c);
   await assertStandaloneSubscription(c, subscription);
-  if (subscription.status === "active") {
+  // Running already answers as it is: a retry of an unpause that landed finds it `active`, or
+  // `canceling` when the subscriber's cancel was pending.
+  if (subscription.status === "active" || subscription.status === "canceling") {
     return success(c, { subscription: mapSubscription(subscription) });
   }
   if (subscription.status !== "paused") {
