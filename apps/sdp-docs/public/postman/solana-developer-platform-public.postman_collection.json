@@ -1533,7 +1533,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/unpause",
-            "description": "Resumes collections on a subscription SDP paused, after five failed collections of one period or a custody policy refusal. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
+            "description": "Resumes collections on a subscription SDP paused, after five failed collections in a row (across periods, until one succeeds) or a custody policy refusal. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
             "body": {
               "mode": "raw",
               "raw": "{}",

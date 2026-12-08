@@ -538,9 +538,19 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     await getDb(env).execute(
       // A direct plan pays a live destination: the saved send's guard checks it.
       `UPDATE payment_subscription_plans
-          SET puller_custody_wallet_id = ?, destination_counterparty_account_id = ?
+          SET puller_custody_wallet_id = ?, destination_counterparty_account_id = ?,
+              puller_address = (SELECT public_key FROM custody_wallets WHERE id = ?),
+              destination_address = (
+                SELECT COALESCE(address, details ->> 'address')
+                  FROM counterparty_accounts WHERE id = ?)
         WHERE id = (SELECT plan_id FROM payment_subscriptions WHERE id = ?)`,
-      [tenant.custodyWalletId, tenant.counterpartyAccountId, subscriptionId]
+      [
+        tenant.custodyWalletId,
+        tenant.counterpartyAccountId,
+        tenant.custodyWalletId,
+        tenant.counterpartyAccountId,
+        subscriptionId,
+      ]
     );
     await getDb(env).execute(
       "UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?",

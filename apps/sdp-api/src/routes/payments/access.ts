@@ -212,7 +212,12 @@ export async function authorizeSubscriptionCollect(c: AppContext, input: Authori
     organizationId: subscription.organization_id,
     projectId: subscription.project_id,
   });
-  if (plan?.puller_custody_wallet_id) {
+  if (!plan) {
+    throw notFound("Subscription plan");
+  }
+  // A plan with no collector was never activated (or is a recurring payment's): the handler
+  // refuses it before anything signs, so there is no wallet to check here.
+  if (plan.puller_custody_wallet_id !== null) {
     assertCallerWalletInScope(getAuth(c), plan.puller_custody_wallet_id);
   }
   return subscription;

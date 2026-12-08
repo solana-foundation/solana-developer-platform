@@ -93,7 +93,7 @@ describe("collectDueDirectSubscriptions", () => {
         {
           id: "psp_ok",
           puller_custody_wallet_id: "cwlt_collector",
-          puller_address: null,
+          puller_address: "Owner1",
           owner_address: "Owner1",
         },
       ],
@@ -102,7 +102,7 @@ describe("collectDueDirectSubscriptions", () => {
         {
           id: "psp_moved",
           puller_custody_wallet_id: "cwlt_moved",
-          puller_address: null,
+          puller_address: "Owner1",
           owner_address: "Owner1",
         },
       ],

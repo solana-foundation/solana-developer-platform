@@ -29241,7 +29241,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Unpause subscription
 Source: https://platform.solana.com/docs/reference/api/payments/unpause-payment-subscription
 
-> Resumes collections on a subscription SDP paused, after five failed collections of one period or a custody policy refusal.
+> Resumes collections on a subscription SDP paused, after five failed collections in a row (across periods, until one succeeds) or a custody policy refusal.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/unpause`
 
@@ -29404,6 +29404,14 @@ Takes no fields.
   Same fields as `400`.
 
 - **`409`** Conflict
+
+  Same fields as `400`.
+
+- **`422`** Unprocessable Entity
+
+  Same fields as `400`.
+
+- **`429`** Too Many Requests
 
   Same fields as `400`.
 

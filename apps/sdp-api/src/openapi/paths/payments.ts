@@ -1014,10 +1014,10 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Unpause subscription",
     operationId: "unpausePaymentSubscription",
     description:
-      "Resumes collections on a subscription SDP paused, after five failed collections of one period or a custody policy refusal. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
+      "Resumes collections on a subscription SDP paused, after five failed collections in a row (across periods, until one succeeds) or a custody policy refusal. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyAcceptedHeaders,
+      headers: keyAcceptedRerunHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
@@ -1029,7 +1029,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription active",
         content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 429, 500]),
     },
   });
 
