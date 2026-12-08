@@ -1,8 +1,7 @@
 import { scrubTelemetry } from "@sdp/redaction/scrub";
+import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import pino from "pino";
-import type { SafeProxyCaller } from "./endpoints/callers";
-import type { SafeProxyProvider } from "./endpoints/providers";
 
 export interface RequestLogEntry {
   request_id: string;

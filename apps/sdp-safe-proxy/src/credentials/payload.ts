@@ -1,8 +1,8 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import type { SafeProxyProvider } from "@/endpoints/providers";
 import type { ProviderCredential } from "@/provider-auth";
 
 const MIN_FIREBLOCKS_KEY_BITS = 2048;
