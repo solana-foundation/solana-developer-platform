@@ -4,6 +4,10 @@ import type {
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
 import {
+  type earnDepositEligibilityQuerySchema,
+  earnDepositEligibilitySchema,
+} from "@sdp/types/earn-deposit-eligibility";
+import {
   type Operation,
   type OperationIntent,
   type OperationStatusFilter,
@@ -149,6 +153,11 @@ export function createEarnClient(transport: EarnTransport) {
   }
 
   return {
+    async depositEligibility(query: z.infer<typeof earnDepositEligibilityQuerySchema>) {
+      return earnDepositEligibilitySchema.parse(
+        await read(queryPath("/v1/earn/deposit-eligibility", query), { cache: "no-store" })
+      );
+    },
     async discovery(
       query: EarnDiscoveryQuery = {},
       signal?: AbortSignal

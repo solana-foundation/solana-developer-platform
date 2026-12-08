@@ -1,7 +1,12 @@
 import { badRequest } from "@sdp/earn/errors";
 import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
-import { getWisdomTreeOnReceiptWallet } from "@sdp/earn/providers/wisdomtree/connect";
+import {
+  getWisdomTreeOnReceiptWallet,
+  WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
+} from "@sdp/earn/providers/wisdomtree/connect";
 import type {
+  EarnDepositEligibility,
+  EarnDepositEligibilityInput,
   EarnProvenRpcResolver,
   EarnProviderSettlementCandidate,
   EarnProviderSettlementInput,
@@ -30,6 +35,7 @@ import {
 } from "@sdp/types/wisdomtree-programs";
 import { address, createNoopSigner } from "@solana/kit";
 import { createWisdomTreeChainReader, type WisdomTreeChainReader } from "./chain";
+import { hasWisdomTreeDepositCredential } from "./deposit-eligibility";
 import { SdpWisdomTreeError } from "./errors";
 import { permittedPlanPrograms } from "./guards";
 import { buildWisdomTreeDepositPlan, buildWisdomTreeRedemptionPlan } from "./plan";
@@ -102,6 +108,31 @@ export class WisdomTreeVaultDirectClient
       );
     }
     return { cluster, rpcUrl };
+  }
+
+  /** Connect approval alone cannot prove that the issuer can deliver shares on Solana. */
+  override async checkDepositEligibility(
+    ctx: EarnRuntimeContext,
+    input: EarnDepositEligibilityInput
+  ): Promise<EarnDepositEligibility> {
+    const verdict = await super.checkDepositEligibility(ctx, input);
+    if (!verdict.eligible) return verdict;
+    return this.withRuntime(
+      ctx,
+      "Checking WisdomTree wallet eligibility",
+      async (runtime, assertActive) => {
+        const fund = this.fundFor(input.providerReference, runtime.cluster);
+        const eligible = await hasWisdomTreeDepositCredential(
+          this.createReader(runtime.rpcUrl),
+          fund,
+          input.owner
+        );
+        assertActive();
+        return eligible
+          ? { eligible: true }
+          : { eligible: false, reason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON };
+      }
+    );
   }
 
   private async withRuntime<T>(

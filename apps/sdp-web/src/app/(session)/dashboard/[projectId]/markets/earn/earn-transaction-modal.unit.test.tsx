@@ -10,8 +10,10 @@ import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
 import * as fundingWallets from "./earn-funding-wallets";
@@ -24,6 +26,7 @@ import type { StrategyForDetails } from "./strategy-details-sections";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
+  depositEligibility: vi.fn(),
   withdraw: vi.fn(),
   submit: vi.fn(),
   cancel: vi.fn(),
@@ -46,7 +49,6 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
-vi.mock("@/lib/earn-dashboard-client", () => ({ earnDashboardClient: mocks }));
 vi.mock("@/lib/earn-operations", () => ({
   isEarnOperationTerminal: (operation: Operation) =>
     ["completed", "failed", "cancelled"].includes(operation.status),
@@ -178,6 +180,12 @@ const escrowedPosition: EarnVaultPosition = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(earnDashboardClient, "deposit").mockImplementation(mocks.deposit);
+  vi.spyOn(earnDashboardClient, "depositEligibility").mockImplementation(mocks.depositEligibility);
+  vi.spyOn(earnDashboardClient, "withdraw").mockImplementation(mocks.withdraw);
+  vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
+  vi.spyOn(earnDashboardClient, "cancel").mockImplementation(mocks.cancel);
+  vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
   sessionStorage.clear();
   workspace.dashboardAccess.capabilities.canManageCustody = true;
   resetIdempotencyKeyStoresForTests();
@@ -198,6 +206,70 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  function renderWisdomTree() {
+    const cache = new Map();
+    return render(
+      <SWRConfig value={{ provider: () => cache }}>
+        <EarnTransactionModal
+          kind="deposit"
+          strategy={{ ...strategy, provider: "wisdomtree" }}
+          onClose={vi.fn()}
+        />
+      </SWRConfig>
+    );
+  }
+
+  it("blocks WisdomTree preparation while checking and when unapproved, and allows an explicit recheck", async () => {
+    const pending = Promise.withResolvers<{ eligible: boolean }>();
+    mocks.depositEligibility.mockReturnValueOnce(pending.promise);
+    renderWisdomTree();
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("eligibilityChecking");
+    const form = screen.getByLabelText("amount").closest("form");
+    if (!form) throw new Error("Expected deposit form");
+    await act(async () => fireEvent.submit(form));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ eligible: false }));
+    expect(screen.getByRole("status").textContent).toBe("eligibilityNotApproved");
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "eligibilityRetry" }))
+    );
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(false);
+    mocks.deposit.mockResolvedValueOnce(operation());
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+  });
+
+  it("drops the first wallet's approval immediately on switching and fails closed on an outage", async () => {
+    const user = userEvent.setup();
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    renderWisdomTree();
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(false);
+    const pending = Promise.withResolvers<{ eligible: boolean }>();
+    mocks.depositEligibility.mockReturnValueOnce(pending.promise);
+    await user.click(screen.getByRole("combobox", { name: "wallet" }));
+    await user.click(await screen.findByRole("option", { name: "Reserve" }));
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    expect(mocks.depositEligibility).toHaveBeenLastCalledWith({
+      strategyId: strategy.id,
+      walletId: "reserve",
+    });
+    await act(async () => pending.reject(new Error("RPC unavailable")));
+    expect(screen.getByRole("status").textContent).toBe("eligibilityUnavailable");
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    mocks.depositEligibility.mockRejectedValueOnce(new Error("Still unavailable"));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "eligibilityRetry" }))
+    );
+    expect(screen.getByRole("status").textContent).toBe("eligibilityUnavailable");
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    expect(mocks.deposit).not.toHaveBeenCalled();
+  });
+
   it("visits vault details in the same dialog and keeps the deposit draft when returning", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -1188,8 +1260,17 @@ describe("Earn operation review", () => {
   );
 
   it("blocks preparation when its retry key cannot be saved", async () => {
-    vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage denied");
+    // Replace the storage boundary itself: Storage's prototype can belong to a
+    // different jsdom realm under the current Node runtime.
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue({
+      length: 0,
+      key: () => null,
+      clear: () => {},
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new Error("Storage denied");
+      },
     });
     render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });

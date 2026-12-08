@@ -10,6 +10,7 @@ import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
 import { createEarnOnboardingRoutes } from "@/routes/earn-onboarding";
 import type { Env } from "@/types/env";
+import { getEarnDepositEligibility } from "./core/deposit-eligibility";
 import { getEarnPosition } from "./core/position-detail";
 import {
   authorizeEarnDeposit,
@@ -36,6 +37,12 @@ earn.use("*", unifiedAuthMiddleware());
 earn.use("*", requireModuleForOrganization("earn"));
 earn.use("*", projectContextMiddleware(earnProjectContextOptions));
 earn.get("/discovery", requireAction("earn.read"), listEarnDiscovery);
+earn.get(
+  "/deposit-eligibility",
+  requireAction("earn.read"),
+  meteredQuota({ name: "earn-deposit-eligibility", actorMax: 30, orgMax: 120 }),
+  getEarnDepositEligibility
+);
 earn.get(
   "/positions",
   requireAction("earn.read"),

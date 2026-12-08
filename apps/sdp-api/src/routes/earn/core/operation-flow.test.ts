@@ -55,6 +55,7 @@ import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
 import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
+import * as depositEligibility from "@/services/earn/deposit-eligibility";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
@@ -568,6 +569,97 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
 }
 
 describe("Earn core operation HTTP flow", () => {
+  it("reads wallet deposit eligibility without preparing, signing or broadcasting", async () => {
+    const walletId = await seedOperationCustodyWallet("eligibility");
+    const check = vi
+      .spyOn(depositEligibility, "readVaultDepositEligibility")
+      .mockResolvedValue({ eligible: false, reason: "Unavailable for this wallet and fund" });
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    );
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({
+      data: { eligible: false, reason: "Unavailable for this wallet and fund" },
+    });
+    expect(check).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ environment: "sandbox" }),
+      { providerReference: VAULT, owner },
+      { organizationId: tenant.org.id, projectId: tenant.project.id, database: expect.anything() }
+    );
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("does not inspect another project's wallet for eligibility", async () => {
+    const other = await seedEarnAuthzTenant(env, "eligibility_other", { environment: "sandbox" });
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: other.org.id,
+      projectId: other.project.id,
+      provider: "privy",
+      id: "cwlt_other_eligibility",
+      walletId: "privy_other_eligibility",
+      publicKey: owner,
+    });
+    const check = vi.spyOn(depositEligibility, "readVaultDepositEligibility");
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=cwlt_other_eligibility`
+    );
+    expect(response.status).toBe(404);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("requires earn.read before revealing wallet eligibility", async () => {
+    const key = await seedEarnApiKey(env, tenant, {
+      id: "eligibility_no_read",
+      grants: ["wallets.read"],
+      environment: "sandbox",
+    });
+    const check = vi.spyOn(depositEligibility, "readVaultDepositEligibility");
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=missing`,
+      "GET",
+      undefined,
+      undefined,
+      key
+    );
+    expect(response.status).toBe(403);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("fails the eligibility read closed on an upstream outage", async () => {
+    const walletId = await seedOperationCustodyWallet("eligibility_outage");
+    vi.spyOn(depositEligibility, "readVaultDepositEligibility").mockRejectedValue(
+      new AppError("SERVICE_UNAVAILABLE", "Eligibility unavailable")
+    );
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    );
+    expect(response.status).toBe(503);
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("meters wallet eligibility reads before querying the provider", async () => {
+    const walletId = await seedOperationCustodyWallet("eligibility_quota");
+    const check = vi
+      .spyOn(depositEligibility, "readVaultDepositEligibility")
+      .mockResolvedValue({ eligible: true });
+    for (let count = 0; count < 30; count += 1) {
+      const response = await request(
+        `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+    }
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    );
+    expect(response.status).toBe(429);
+    expect(check).toHaveBeenCalledTimes(30);
+  });
+
   it("hides Ondo and refuses deposits while a disabled, delisted holding can still withdraw", async () => {
     await seedOperationScope("production");
     expect(earnShelf.isEarnProviderOnShelf("ondo")).toBe(false);

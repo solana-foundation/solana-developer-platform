@@ -1,5 +1,9 @@
 import { supportsDepositEligibility } from "@sdp/earn/capabilities";
-import type { EarnRuntimeContext, EarnVaultProvider } from "@sdp/earn/types";
+import type {
+  EarnDepositEligibility,
+  EarnRuntimeContext,
+  EarnVaultProvider,
+} from "@sdp/earn/types";
 import { type DatabaseBindings, getDb } from "@/db/client";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest } from "@/lib/errors";
@@ -25,15 +29,30 @@ export async function assertVaultDepositEligible(
   input: { providerReference: string; owner: string },
   customerScope?: { organizationId: string; projectId: string; database: DatabaseBindings }
 ): Promise<void> {
+  const verdict = await readVaultDepositEligibility(client, runtime, input, customerScope);
+  if (!verdict.eligible) {
+    throw badRequest(
+      verdict.reason ??
+        `${client.provider} reports this wallet as ineligible to receive the instrument.`,
+      { provider: client.provider, owner: input.owner, reason: verdict.reason }
+    );
+  }
+}
+
+/** The dashboard's advisory read and money-in admission use the same live verdict. */
+export async function readVaultDepositEligibility(
+  client: EarnVaultProvider,
+  runtime: EarnRuntimeContext,
+  input: { providerReference: string; owner: string },
+  customerScope?: { organizationId: string; projectId: string; database: DatabaseBindings }
+): Promise<EarnDepositEligibility> {
   if (!supportsDepositEligibility(client)) {
-    return;
+    return { eligible: true };
   }
   let customer: { moderatorReference: string; customerReference: string } | undefined;
   if (client.depositEligibilityCustomerScope !== undefined) {
     const reason = client.depositEligibilityCustomerScope.ineligibleReason;
-    const unavailable = () =>
-      badRequest(reason, { provider: client.provider, owner: input.owner, reason });
-    if (customerScope === undefined) throw unavailable();
+    if (customerScope === undefined) return { eligible: false, reason };
     const row = await createPostgresEarnOnboardingRepository(
       getDb(customerScope.database)
     ).findByWallet(
@@ -46,18 +65,10 @@ export async function assertVaultDepositEligible(
       },
       input.owner
     );
-    if (row === null || row.organization_guid === null) throw unavailable();
+    if (row === null || row.organization_guid === null) return { eligible: false, reason };
     customer = { moderatorReference: row.moderator_guid, customerReference: row.organization_guid };
   }
-  const verdict =
-    customer === undefined
-      ? await client.checkDepositEligibility(runtime, input)
-      : await client.checkDepositEligibility(runtime, { ...input, customer });
-  if (!verdict.eligible) {
-    throw badRequest(
-      verdict.reason ??
-        `${client.provider} reports this wallet as ineligible to receive the instrument.`,
-      { provider: client.provider, owner: input.owner, reason: verdict.reason }
-    );
-  }
+  return customer === undefined
+    ? await client.checkDepositEligibility(runtime, input)
+    : await client.checkDepositEligibility(runtime, { ...input, customer });
 }
