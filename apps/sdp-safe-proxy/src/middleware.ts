@@ -3,12 +3,15 @@ import {
   CallerIdentityError,
   createCallerIdentityVerifier,
 } from "@sdp/metadata-server/receiver";
+import {
+  SAFE_PROXY_CALLERS,
+  SAFE_PROXY_LOCAL_CALLER_HEADER,
+  type SafeProxyCaller,
+} from "@sdp/types/safe-proxy";
 import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { RequestIdVariables } from "hono/request-id";
 import type { JWTVerifyGetKey } from "jose";
-import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "./endpoints/callers";
-import { LOCAL_CALLER_HEADER } from "./endpoints/protocol";
 import { forbidden, payloadTooLarge, serviceUnavailable, unauthorized } from "./errors";
 import { type RequestLogEntry, writeRequestLog } from "./logger";
 
@@ -79,7 +82,7 @@ export function localCaller(listensOn: {
 }): MiddlewareHandler<AppEnv> {
   const host = `${listensOn.hostname}:${listensOn.port}`;
   return async (c, next) => {
-    const named = c.req.header(LOCAL_CALLER_HEADER);
+    const named = c.req.header(SAFE_PROXY_LOCAL_CALLER_HEADER);
     const caller = SAFE_PROXY_CALLERS.find((name) => name === named);
     if (c.req.header("host") !== host || caller === undefined) throw unauthorized();
     c.set("caller", caller);
