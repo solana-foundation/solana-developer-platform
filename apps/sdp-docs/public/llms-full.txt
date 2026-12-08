@@ -44921,6 +44921,9 @@ Source: https://platform.solana.com/docs/wallet-operations/fireblocks
 Use your Fireblocks wallets in SDP. Your workspace keeps the signing keys and
 controls approvals.
 
+Fireblocks connections are available on beta and experimental SDP deployments.
+Your organization must have Fireblocks access enabled.
+
 ## Connection setup
 
 Sign in as an SDP **organization admin**. Have a Fireblocks **workspace owner**
