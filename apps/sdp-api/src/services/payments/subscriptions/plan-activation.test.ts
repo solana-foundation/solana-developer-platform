@@ -29,7 +29,10 @@ const chain = vi.hoisted(() => ({
   refuse: false,
 }));
 
-vi.mock("@sdp/rpc/factory", () => ({ createClusterRpc: () => ({}) }));
+vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/factory")>()),
+  createClusterRpc: () => ({}),
+}));
 vi.mock("@solana/subscriptions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@solana/subscriptions")>();
   return {
