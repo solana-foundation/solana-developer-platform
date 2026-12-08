@@ -27,6 +27,8 @@ const chain = vi.hoisted(() => ({
   sends: [] as string[],
   /** Custody refuses the next signing before anything is saved. */
   refuse: false,
+  /** Runs while custody signs, before the send is saved. */
+  whileSigning: null as null | (() => void),
 }));
 
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
@@ -64,6 +66,7 @@ vi.mock("@/services/payments/recurring-payments/shared", () => ({
     };
   }) => {
     if (chain.refuse) throw new Error("custody refused");
+    chain.whileSigning?.();
     const signature = `sig_${chain.sends.length + 1}`;
     await input.submissionStore.persistSigned({
       signature,
@@ -134,8 +137,10 @@ function draftPlan(
 /** A repository over one plan row that applies the same guards as the Postgres one. */
 function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
   let row = initial;
+  const destination = { live: true };
   const repo = {
     isRecurringPaymentPlan: async () => recurringOwned,
+    isDirectPlanDestinationLive: async () => destination.live,
     claimPlanActivation: async (input: { claimedAt: string; staleBefore: string }) => {
       if (row.status !== "draft" || row.activation_signature !== null) return null;
       if (row.activation_claimed_at !== null && row.activation_claimed_at >= input.staleBefore) {
@@ -155,7 +160,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
       claimedAt: string;
     }) => {
       if (row.status !== "draft" || row.activation_signature !== null) return null;
-      if (row.activation_claimed_at !== input.claimedAt) return null;
+      if (row.activation_claimed_at !== input.claimedAt || !destination.live) return null;
       row = {
         ...row,
         activation_signature: input.signature,
@@ -185,7 +190,11 @@ function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
       return row;
     },
   };
-  return { repo: repo as unknown as PaymentSubscriptionsRepository, current: () => row };
+  return {
+    repo: repo as unknown as PaymentSubscriptionsRepository,
+    current: () => row,
+    destination,
+  };
 }
 
 const ownerWallet = {
@@ -209,6 +218,29 @@ describe("activateSubscriptionPlan", () => {
     chain.blockHeight = 100n;
     chain.sends = [];
     chain.refuse = false;
+    chain.whileSigning = null;
+  });
+
+  it("refuses a plan whose destination is no longer live, before custody signs", async () => {
+    const { repo, current, destination } = repoFor(draftPlan());
+    destination.live = false;
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("destination") });
+    expect(chain.sends).toEqual([]);
+    expect(current().activation_claimed_at).toBeNull();
+  });
+
+  it("saves no send when the destination is archived while custody signs", async () => {
+    const { repo, current, destination } = repoFor(draftPlan());
+    chain.whileSigning = () => {
+      destination.live = false;
+    };
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("destination") });
+    expect(chain.sends).toEqual([]);
+    expect(current()).toMatchObject({ activation_signature: null, activation_claimed_at: null });
   });
 
   it("refuses while another activation holds a live claim, so custody signs once", async () => {
@@ -300,6 +332,15 @@ describe("activateSubscriptionPlan", () => {
         pullerWallet,
       })
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("refuses a plan whose collector wallet no longer holds its collector address", async () => {
+    const { repo, current } = repoFor(draftPlan());
+    const moved = { ...pullerWallet, publicKey: DESTINATION } as CustodyWallet;
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet: moved })
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("collector") });
     expect(chain.sends).toEqual([]);
   });
 

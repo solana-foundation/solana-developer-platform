@@ -76,8 +76,9 @@ subscriptions.post(
   validateParams(preparedTransactionParamsSchema),
   validateBody(submitSubscriptionTransactionSchema),
   authorize(authorizeSubscriptionPreparedTransaction),
-  // A submitted build answers as it stands for the same signed bytes, so a 5xx re-runs safely.
-  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  // It broadcasts, so a retry needs the key. A submitted build answers as it stands for the same
+  // signed bytes, so a 5xx re-runs safely.
+  idempotent({ key: "required", serverErrors: "rerun" }),
   meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
   submitSubscriptionTransaction
 );

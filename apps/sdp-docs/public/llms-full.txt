@@ -25559,7 +25559,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 ## Headers
 
-- **`Idempotency-Key`** · `string`
+- **`Idempotency-Key`** · `string` · required
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
 
@@ -27279,7 +27279,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 ## Headers
 
-- **`Idempotency-Key`** · `string`
+- **`Idempotency-Key`** · `string` · required
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
 

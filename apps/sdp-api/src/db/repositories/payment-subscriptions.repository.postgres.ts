@@ -854,9 +854,21 @@ export function createPostgresPaymentSubscriptionsRepository(
         params,
         "status = 'archived', updated_at = ?",
         [params.updatedAt],
-        "status = ANY(?::text[])",
-        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES]]
+        // A draft whose activation is saved or claimed may still land on chain: it stays.
+        `status = ANY(?::text[]) AND (status <> 'draft' OR (activation_signature IS NULL
+         AND (activation_claimed_at IS NULL OR activation_claimed_at < ?)))`,
+        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES], params.claimStaleBefore]
       );
+    },
+
+    async isDirectPlanDestinationLive(params) {
+      const row = await db.queryOne<{ live: boolean }>(
+        `SELECT ${DIRECT_PLAN_DESTINATION_LIVE} AS live
+           FROM payment_subscription_plans plan
+          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
+        [params.planId, params.organizationId, params.projectId]
+      );
+      return row?.live === true;
     },
 
     claimPlanActivation(params) {
@@ -889,8 +901,9 @@ export function createPostgresPaymentSubscriptionsRepository(
         `activation_signature = ?, activation_last_valid_block_height = ?::numeric,
          activation_claimed_at = NULL, updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
+        // The destination is checked again here, so one archived while custody signed stops it.
         `status = 'draft' AND activation_signature IS NULL AND activation_claimed_at = ?
-         AND updated_at = ?`,
+         AND updated_at = ? AND ${DIRECT_PLAN_DESTINATION_LIVE}`,
         [params.claimedAt, params.expectedUpdatedAt]
       );
     },
@@ -1387,16 +1400,6 @@ export function createPostgresPaymentSubscriptionsRepository(
         .first<AttemptQueryRow>();
 
       return row ? mapAttemptRow(row) : null;
-    },
-
-    async isDirectPlanDestinationLive(params) {
-      const row = await db.queryOne<{ live: boolean }>(
-        `SELECT ${DIRECT_PLAN_DESTINATION_LIVE} AS live
-           FROM payment_subscription_plans plan
-          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
-        [params.planId, params.organizationId, params.projectId]
-      );
-      return row?.live === true;
     },
 
     async recordDirectCollectionSend(params) {

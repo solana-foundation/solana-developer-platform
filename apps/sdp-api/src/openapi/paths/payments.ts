@@ -100,6 +100,12 @@ const keyAcceptedRerunHeaders = declaredIdempotencyHeaders({
   serverErrors: "rerun",
 });
 
+// Plan activation and subscriber submit recover from their own row, so a retry reruns them.
+const keyRequiredRowRerunHeaders = declaredIdempotencyHeaders({
+  key: "required",
+  serverErrors: "rerun",
+});
+
 export function registerPaymentsPaths(registry: OpenAPIRegistry) {
   // ═══════════════════════════════════════════════════════════════════════════
   // Wallet Controls (custody-backed)
@@ -730,7 +736,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Creates the draft plan on chain, signed by its owner wallet with SDP sponsoring the fee, and makes it `active` once SDP reads the plan back with the same terms, destination and collector. The plan needs a destination first. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyAcceptedHeaders,
+      headers: keyRequiredRowRerunHeaders,
       params: paymentSubscriptionPlanIdParamsSchema,
       body: {
         required: false,
@@ -879,7 +885,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Submits a prepared transaction the subscriber signed. SDP checks it is exactly the built transaction with a valid subscriber signature, adds its fee-payer signature, broadcasts it and waits briefly for it to confirm. Once an authorization confirms and SDP reads the subscription back from chain, the subscription is `active` and its first collection is due. A transaction still landing when the wait ends stays `submitted`, and SDP finishes it in the background. Resubmitting the same signed bytes answers the build as it stands. A build whose blockhash passed answers 409: build again.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: keyAcceptedHeaders,
+      headers: keyRequiredRowRerunHeaders,
       params: z.object({
         subscriptionId: z.string().openapi({ example: "psub_example" }),
         transactionId: z.string().openapi({ example: "pspt_example" }),
