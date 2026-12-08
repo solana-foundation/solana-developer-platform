@@ -186,8 +186,8 @@ little balance, then resume collections with `POST /v1/payments/subscriptions/{s
   again.
 - **You stop it.** `POST /v1/payments/subscriptions/{subscriptionId}/cancel` stops SDP's
   collections at once and needs no signature. The delegation stays live on chain, though, and the
-  program still lets the plan's owner pull from it. To end that authority, your customer cancels it
-  on chain as above.
+  program still lets the plan's owner pull from it. SDP builds no transaction for a stopped
+  subscription, so to end that authority your customer cancels the delegation from their own wallet.
 
 Your customer can also cancel from their own wallet without your app. SDP reads every subscription's
 state from chain every few minutes, so the subscription shows `canceling` and then `canceled` on its
