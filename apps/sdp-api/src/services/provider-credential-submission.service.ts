@@ -21,8 +21,8 @@ import {
 } from "@/services/credential-secret-store";
 import {
   type ByokCredentialFields,
-  credentialAccountFingerprint,
   credentialDisplayMetadata,
+  credentialFingerprint,
 } from "@/services/custody/byok-credential";
 import {
   resolveRegistrationPayload,
@@ -680,10 +680,7 @@ async function insertSubmissionCredential(
     source: "stored",
     stored: submission.stored,
     displayMetadata: credentialDisplayMetadata(submission.input.provider, fields),
-    providerAccountFingerprint: await credentialAccountFingerprint(
-      submission.input.provider,
-      fields
-    ),
+    credentialFingerprint: await credentialFingerprint(submission.input.provider, fields),
     version:
       plan.kind === "replacement"
         ? await store.nextCredentialVersion(submission.organizationId, plan.currentCredential.id)

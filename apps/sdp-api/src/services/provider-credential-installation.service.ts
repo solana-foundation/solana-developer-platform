@@ -698,12 +698,12 @@ function installationCredential(row: InstallationConnectionState): InstallationC
         account: { provider: "fireblocks", vaultAccountId: row.fireblocks_vault_account_id },
       };
     case "privy":
-      if (row.credential_provider_account_fingerprint === null) throw internalError();
+      if (row.credential_fingerprint === null) throw internalError();
       return {
         credential,
         account: {
           provider: "privy",
-          accountFingerprint: row.credential_provider_account_fingerprint,
+          credentialFingerprint: row.credential_fingerprint,
         },
       };
     default: {
@@ -828,7 +828,7 @@ async function executeCompletionMode(
   if (account.provider === "fireblocks")
     return completeFireblocksInstallation(context, target, credential, account, leaseToken);
   const externalId = `sdp_${target.id}`;
-  const fingerprint = account.accountFingerprint;
+  const fingerprint = account.credentialFingerprint;
   if (target.provider_account_fingerprint && target.provider_account_fingerprint !== fingerprint) {
     return { kind: "failed", code: "wallet_conflict" };
   }

@@ -128,27 +128,29 @@ export const byokCredentialCheckSchema = z.discriminatedUnion("status", [
 export type ByokCredentialCheck = z.infer<typeof byokCredentialCheckSchema>;
 
 /**
- * The provider account a stored credential is checked against, without its secret: the Privy
- * account fingerprint its credential row records, or the vault its Fireblocks Connection holds.
+ * The provider account a stored credential is checked against, without its secret: the Privy app
+ * its credential row's fingerprint names, or the vault its Fireblocks Connection holds.
  */
 export type ByokAccountFields =
-  | { provider: "privy"; accountFingerprint: string }
+  | { provider: "privy"; credentialFingerprint: string }
   | { provider: "fireblocks"; vaultAccountId: string };
 
 /**
- * The account fingerprint a credential row records, computed from the submitted fields before
- * they are stored. Fireblocks binds its account to the vault address a check returns instead.
+ * What a credential authenticates as, computed from the submitted fields before they are stored:
+ * the Privy app, or the Fireblocks API user. Never computed from a stored payload.
  */
-export async function credentialAccountFingerprint(
+export async function credentialFingerprint(
   provider: ByokCustodyProvider,
   fields: ByokCredentialFields
-): Promise<string | null> {
+): Promise<string> {
   switch (provider) {
     case "privy":
       if (!("appId" in fields)) throw internalError("Privy credential fields are unavailable");
       return getPrivyProviderAccountFingerprint(fields.appId);
     case "fireblocks":
-      return null;
+      if (!("apiKey" in fields))
+        throw internalError("Fireblocks credential fields are unavailable");
+      return `sha256:${await hashString(fields.apiKey.trim())}`;
     default: {
       const unhandled: never = provider;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
@@ -196,7 +198,7 @@ async function checkPrivyByokCredential(
   account: Extract<ByokAccountFields, { provider: "privy" }>
 ): Promise<ByokCredentialCheck> {
   const status = await checkPrivyCredential(sender);
-  return status === "success" ? { status, fingerprint: account.accountFingerprint } : { status };
+  return status === "success" ? { status, fingerprint: account.credentialFingerprint } : { status };
 }
 
 async function checkFireblocksByokCredential(

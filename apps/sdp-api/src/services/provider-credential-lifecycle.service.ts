@@ -31,8 +31,8 @@ import {
   type ByokRegistration,
   byokCredentialRef,
   checkByokCredential,
-  credentialAccountFingerprint,
   credentialDisplayMetadata,
+  credentialFingerprint,
 } from "@/services/custody/byok-credential";
 import {
   resolveRegistrationPayload,
@@ -295,10 +295,7 @@ async function submitRotationCandidate(
         source: "stored",
         stored,
         displayMetadata: credentialDisplayMetadata(current.credential.provider, fields),
-        providerAccountFingerprint: await credentialAccountFingerprint(
-          current.credential.provider,
-          fields
-        ),
+        credentialFingerprint: await credentialFingerprint(current.credential.provider, fields),
         version: await store.nextCredentialVersion(context.organizationId, current.credential.id),
         rotatedFromId: current.credential.id,
         idempotencyKey,
@@ -1592,7 +1589,7 @@ async function deactivationCommitIsVisible(
  * Connections hold; a Privy check compares the account fingerprint the credential row recorded.
  */
 type ReplacementCredential =
-  | { provider: "privy"; credential: CustodyCredential; accountFingerprint: string | null }
+  | { provider: "privy"; credential: CustodyCredential; credentialFingerprint: string | null }
   | { provider: "fireblocks"; credential: CustodyCredential };
 
 /**
@@ -1605,9 +1602,9 @@ function replacementAccount(
 ): ByokAccountFields | null {
   switch (replacement.provider) {
     case "privy":
-      return replacement.accountFingerprint === null
+      return replacement.credentialFingerprint === null
         ? null
-        : { provider: "privy", accountFingerprint: replacement.accountFingerprint };
+        : { provider: "privy", credentialFingerprint: replacement.credentialFingerprint };
     case "fireblocks": {
       const vaultAccountId = connectionsVaultAccountId(references);
       return vaultAccountId === null ? null : { provider: "fireblocks", vaultAccountId };
@@ -1664,6 +1661,9 @@ async function checkCredentialReplacement(
     return primary.status === "failed"
       ? { status: "failed", code: "invalid_credentials" }
       : { status: "retry_unknown", code: "provider_response_unknown" };
+  // Privy: the candidate's credential fingerprint must name the same app its Connections hold.
+  // Fireblocks never compares credential fingerprints, since a rotation is a new API key by
+  // design; its account fingerprint binds the vault address instead.
   if (primary.fingerprint !== uniqueReferenceFingerprint(references))
     return { status: "failed", code: "provider_account_mismatch" };
   if (account.provider !== "fireblocks") return { status: "success" };
@@ -1834,7 +1834,7 @@ function replacementCredential(row: LifecycleCredentialWithSecretRow): Replaceme
       return {
         provider: "privy",
         credential,
-        accountFingerprint: row.provider_account_fingerprint,
+        credentialFingerprint: row.credential_fingerprint,
       };
     default: {
       const unhandled: never = row.provider;
