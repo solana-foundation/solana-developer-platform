@@ -212,19 +212,25 @@ describe("heldStrategies", () => {
     expect(held.more).toEqual({ count: 3, value: "6" });
   });
 
-  it("leaves the rest's total unknown when one of them is not in dollars", () => {
-    const held = heldStrategies(
-      ["4", "3", "2", "1"].map((value) =>
-        position({
-          id: `position-${value}`,
-          providerReference: `vault-${value}`,
-          tokenValue: value,
-          tokenMint: value === "1" ? UNKNOWN_MINT : USDC,
-        })
-      ),
-      [],
-      NOTHING_UNRECORDED
+  it("ranks only known USD values and keeps unpriced assets in the folded count", () => {
+    const positions = ["900", "4", "3", "2"].map((value) =>
+      position({
+        id: `position-${value}`,
+        providerReference: `vault-${value}`,
+        label: `Vault ${value}`,
+        tokenValue: value,
+        tokenMint: value === "900" ? UNKNOWN_MINT : USDC,
+      })
     );
+    const visible = heldStrategies(positions.slice(0, 3), [], NOTHING_UNRECORDED);
+    expect(visible.rows.map(({ tokenMint, value }) => [tokenMint, value])).toEqual([
+      [USDC, "4"],
+      [USDC, "3"],
+      [UNKNOWN_MINT, "900"],
+    ]);
+
+    const held = heldStrategies(positions, [], NOTHING_UNRECORDED);
+    expect(held.rows.map(({ name }) => name)).toEqual(["Vault 4", "Vault 3"]);
     expect(held.more).toEqual({ count: 2, value: undefined });
   });
 

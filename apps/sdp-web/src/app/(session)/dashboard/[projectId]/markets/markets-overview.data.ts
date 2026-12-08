@@ -79,7 +79,7 @@ export interface MarketsHeldStrategy {
   value: string | undefined;
 }
 
-/** The strategies the hero names, largest first, and what the rest hold together. */
+/** The strategies the hero names, ranked by USD value, and what the rest hold together. */
 export interface MarketsHeldStrategies {
   rows: MarketsHeldStrategy[];
   /**
@@ -109,16 +109,20 @@ function knownSum(values: readonly (string | undefined)[]): string | undefined {
   return known.length === values.length ? sumDecimalStrings(known) : undefined;
 }
 
+/** Use the same USD-at-par rule as the holdings total. */
+function heldStrategyUsdValue(row: MarketsHeldStrategy): string | undefined {
+  return isWellKnownUsdStableMint(row.tokenMint) ? row.value : undefined;
+}
+
 /**
  * The strategies the project holds through its open positions (the set "In strategies" sums),
- * one row per strategy and deposit token, largest first; an unknown value sorts last. Each row's
- * value follows Strategies' own row (`strategyPositionValue`), withheld where Strategies withholds
- * it. A strategy is named from the shelf, else by its position's own label, and its rate comes
- * from its shelf row, so a strategy off the shelf shows none.
+ * one row per strategy and deposit token. Known USD values rank first, largest first, followed by
+ * unpriced rows in their original order. Each row displays the value Strategies reports in its own
+ * deposit token. The shelf supplies the strategy name and rate, with the position label as fallback.
  *
  * The hero holds `MARKETS_HELD_STRATEGY_LIMIT` rows whatever it lists, so its height never
- * changes with what loads. Past that many strategies the last row sums the rest, so the rows
- * always add up to the figure.
+ * changes with what loads. Past that many strategies the last row sums the rest when all have a
+ * known USD value.
  */
 export function heldStrategies(
   positions: readonly HeldPosition[] | undefined,
@@ -168,16 +172,14 @@ export function heldStrategies(
       },
     ];
   });
-  const sorted = sortByOptionalDecimal(held, (row) => row.value, "descending");
+  const sorted = sortByOptionalDecimal(held, heldStrategyUsdValue, "descending");
   if (sorted.length <= MARKETS_HELD_STRATEGY_LIMIT) return { rows: sorted, more: undefined };
   const rest = sorted.slice(MARKETS_HELD_STRATEGY_LIMIT - 1);
   return {
     rows: sorted.slice(0, MARKETS_HELD_STRATEGY_LIMIT - 1),
     more: {
       count: rest.length,
-      value: rest.every((row) => isWellKnownUsdStableMint(row.tokenMint))
-        ? knownSum(rest.map((row) => row.value))
-        : undefined,
+      value: knownSum(rest.map(heldStrategyUsdValue)),
     },
   };
 }
