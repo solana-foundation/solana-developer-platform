@@ -66,6 +66,8 @@ const CREDENTIAL_DEACTIVATION_UNAVAILABLE =
 const CREDENTIAL_IN_USE = "Credential cannot be deactivated while it is in use";
 
 type RotationFailureCode = "invalid_credentials" | "provider_account_mismatch";
+const ROTATION_VAULT_MISMATCH =
+  "These credentials name a different Fireblocks vault than the Connections they replace.";
 
 export interface ProviderCredentialLifecycle {
   providerCredential: LifecycleProviderCredential;
@@ -189,6 +191,7 @@ export async function rotateProviderCredential(
     throw conflict(ROTATION_UNAVAILABLE);
   }
 
+  assertRotationKeepsAccount(registration, current.references);
   if ("appId" in fields) {
     await assertPrivyCredentialAccepted(fields);
   }
@@ -1606,14 +1609,41 @@ function replacementAccount(
         ? null
         : { provider: "privy", accountFingerprint: replacement.accountFingerprint };
     case "fireblocks": {
-      const vaults = new Set(references.map((reference) => reference.fireblocks_vault_account_id));
-      const [vaultAccountId = null] = vaults;
-      return vaults.size === 1 && vaultAccountId !== null
-        ? { provider: "fireblocks", vaultAccountId }
-        : null;
+      const vaultAccountId = connectionsVaultAccountId(references);
+      return vaultAccountId === null ? null : { provider: "fireblocks", vaultAccountId };
     }
     default: {
       const unhandled: never = replacement;
+      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+/** The one vault a credential's Fireblocks Connections hold; null when they name no single one. */
+function connectionsVaultAccountId(references: readonly CredentialReferenceRow[]): string | null {
+  const vaults = new Set(references.map((reference) => reference.fireblocks_vault_account_id));
+  const [vaultAccountId = null] = vaults;
+  return vaults.size === 1 ? vaultAccountId : null;
+}
+
+/**
+ * A rotation replaces the credential, never the provider account: a Fireblocks rotation must name
+ * the vault its Connections hold. Refused before any candidate row or secret is written.
+ */
+function assertRotationKeepsAccount(
+  registration: ByokRegistration,
+  references: readonly CredentialReferenceRow[]
+): void {
+  switch (registration.provider) {
+    case "privy":
+      return;
+    case "fireblocks":
+      if (registration.fields.vaultAccountId !== connectionsVaultAccountId(references)) {
+        throw badRequest(ROTATION_VAULT_MISMATCH, { reason: "provider_account_mismatch" });
+      }
+      return;
+    default: {
+      const unhandled: never = registration;
       throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
     }
   }
