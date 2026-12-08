@@ -19,6 +19,7 @@
   "GET /internal/dashboard/custody/providers": "wallets.configure",
   "GET /internal/dashboard/fireblocks/destination-eligibility": "wallets.read",
   "GET /internal/dashboard/helius-rings/connections": "helius_rings.configure",
+  "GET /internal/dashboard/wallets/:_/balance-stream": "wallets.read",
   "GET /internal/dashboard/wallets/faucet": "wallets.read",
   "GET /v1/api-keys": "api_keys.read",
   "GET /v1/api-keys/:_": "api_keys.read",
