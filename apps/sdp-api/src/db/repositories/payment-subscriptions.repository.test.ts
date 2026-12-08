@@ -237,6 +237,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     const now = "2026-11-17T00:00:00.000Z";
     return required(
       await repo.createPlan({
+        recurringOwned: false,
         id,
         organizationId: TEST_ORG.id,
         projectId: PLAN_PROJECT_ID,

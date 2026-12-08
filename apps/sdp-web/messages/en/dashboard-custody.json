@@ -723,7 +723,7 @@
       },
       "subscriptions": {
         "label": "Subscriptions",
-        "description": "Subscription plans and subscriptions paid from a customer's wallet. Execute authorizes, resumes and collects."
+        "description": "Subscription plans and subscriptions paid from a customer's wallet. Execute creates, edits and cancels plans and subscriptions, and authorizes, resumes and collects them."
       },
       "wallets": {
         "label": "Wallets",

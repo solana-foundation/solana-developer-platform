@@ -5,3 +5,5 @@ ALTER TABLE payment_subscription_plans
 ALTER TABLE payment_subscription_plans
     VALIDATE CONSTRAINT payment_subscription_plans_destination_counterparty_account_fk;
 ALTER TABLE payment_subscriptions VALIDATE CONSTRAINT payment_subscriptions_paused_reason_check;
+ALTER TABLE payment_subscriptions
+    VALIDATE CONSTRAINT payment_subscriptions_paused_reason_status_check;

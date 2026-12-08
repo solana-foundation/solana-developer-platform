@@ -94,15 +94,12 @@ async function getSubscriptionWithPlan(
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
   const repo = getPaymentSubscriptionsRepository(c);
-  const subscription = await repo.getSubscriptionById({
+  // A recurring payment's subscription is a 404 here, so no build ever serves one.
+  const subscription = await getDirectSubscription(c, {
     subscriptionId,
     organizationId: auth.organizationId,
     projectId,
   });
-
-  if (!subscription) {
-    throw notFound("Subscription");
-  }
 
   const plan = await repo.getPlanById({
     planId: subscription.plan_id,
@@ -173,6 +170,7 @@ export const createSubscription = async (
   const createdBy = await resolveCreatorUserId(c);
 
   const subscription = await repo.createSubscription({
+    recurringOwned: false,
     id: `psub_${crypto.randomUUID()}`,
     organizationId: auth.organizationId,
     projectId,
@@ -327,7 +325,7 @@ export const listSubscriptions = async (c: AppContext) => {
 
 /**
  * A subscription the direct routes may read: one a recurring payment owns is a 404 here, as the
- * list leaves it out, so its record and history need `recurring_payments.read`.
+ * list leaves it out, so its record and history need `recurring.read`.
  */
 async function getDirectSubscription(
   c: AppContext,

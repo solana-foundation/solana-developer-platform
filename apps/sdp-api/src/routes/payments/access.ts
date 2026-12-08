@@ -180,12 +180,18 @@ export async function authorizeSubscriptionPlanActivate(c: AppContext, input: Au
 export async function authorizeExistingSubscription(c: AppContext, input: AuthorizeInput) {
   // SAFETY: mounted after validateParams with a schema that has `subscriptionId`.
   const { subscriptionId } = input.params as { subscriptionId: string };
-  const subscription = await getPaymentSubscriptionsRepository(c).getSubscriptionById({
+  const key = {
     subscriptionId,
     organizationId: getAuth(c).organizationId,
     projectId: requireProjectId(c),
-  });
-  if (!subscription) {
+  };
+  const repo = getPaymentSubscriptionsRepository(c);
+  const [subscription, owned] = await Promise.all([
+    repo.getSubscriptionById(key),
+    repo.isRecurringPaymentSubscription(key),
+  ]);
+  // A recurring payment's subscription is not the direct routes': a 404, as the reads answer.
+  if (!subscription || owned) {
     throw notFound("Subscription");
   }
   return subscription;

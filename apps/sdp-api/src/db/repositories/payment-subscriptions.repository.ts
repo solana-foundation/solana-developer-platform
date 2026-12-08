@@ -147,6 +147,8 @@ export interface CreatePaymentSubscriptionPlanInput {
   /** Direct plans only: the address-book entry `destinationAddress` came from. */
   destinationCounterpartyAccountId?: string | null;
   destinationWalletId?: string | null;
+  /** A recurring payment creates it: the direct routes never show or change it. */
+  recurringOwned: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -213,6 +215,8 @@ export interface CreatePaymentSubscriptionInput {
   status: PaymentSubscriptionStatus;
   currentPeriodStartAt: string | null;
   nextCollectionDueAt: string | null;
+  /** A recurring payment creates it: the direct routes never show or change it. */
+  recurringOwned: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

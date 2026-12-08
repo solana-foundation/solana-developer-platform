@@ -118,6 +118,7 @@ async function getOrCreateActivationPlan(input: {
 
   const createdAt = new Date().toISOString();
   const plan = await input.subscriptionsRepo.createPlan({
+    recurringOwned: true,
     id: `psp_${crypto.randomUUID()}`,
     organizationId: input.organizationId,
     projectId: input.projectId,
@@ -168,6 +169,7 @@ async function getOrCreateActivationSubscription(input: {
 
   const createdAt = new Date().toISOString();
   const created = await input.subscriptionsRepo.createSubscription({
+    recurringOwned: true,
     id: `psub_${crypto.randomUUID()}`,
     organizationId: input.organizationId,
     projectId: input.projectId,
