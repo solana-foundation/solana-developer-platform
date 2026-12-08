@@ -31,8 +31,7 @@ behind its (i). A strategy in another currency gets no slice and states its
 amount. Only an unread dollar position withholds Held, and then Breakdown
 draws no ring, since a share of what was read is a share of a short total:
 every strategy states its amount. Rows sort largest first, unread last, and a
-wallet lists its
-strategies by its own holding in each. By wallet groups
+wallet lists its strategies by its own holding in each. By wallet groups
 `totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
 wallet that holds the strategy at all. Unread positions still count, and a
 total that includes one reads Could not read, never a short sum. An open
@@ -300,7 +299,9 @@ Use `@sdp/design-tokens`, shared UI primitives and the established row, summary
 and table blocks. Keep Inter, status as words and `tabular-nums` for numbers;
 monospace is only for code. Use `EARN_TRANSACTION_MODAL_FRAME` for action
 modals. Input steps are forms; money execution requires its own button and
-never submits on Enter.
+never submits on Enter. A `TableCell` reads in the secondary ink unless it
+names its own (the theme maps its default `text-text-high` there), and the
+design sets names and amounts in full ink, so those cells say `text-primary`.
 
 Every strategy, DeFi vault or RWA fund, opens one details view
 (`EarnStrategyDetails` in the `StrategyDetailsModal` frame). Providers differ
