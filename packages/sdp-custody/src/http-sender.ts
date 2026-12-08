@@ -4,23 +4,11 @@ import type { ProviderResponse, Sender } from "#/provider";
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 export interface HttpSenderTarget {
-  /** The provider's API origin, fixed in code. Read per request, so it follows the call's cluster. */
   origin: () => string;
-  /**
-   * The provider's auth and any other headers a request carries. `body` is the exact text sent,
-   * empty for a request without one, for a provider whose auth covers the body.
-   */
   headers: (sent: { path: string; body: string }) => Promise<Record<string, string>>;
-  /** The header the provider reads a request's idempotency key from. */
   idempotencyKeyHeader: string;
 }
 
-/**
- * Sends provider requests over HTTPS from this process. A redirect is refused rather than
- * followed, the caller's signal bounds the whole exchange including the body read, and a body
- * past the size cap is refused. The answer is the status and the parsed JSON body; a body that is
- * not JSON reads as null, so provider text never travels further.
- */
 export function createHttpSender(target: HttpSenderTarget): Sender {
   return async (request, signal) => {
     const body = request.body === undefined ? "" : JSON.stringify(request.body);

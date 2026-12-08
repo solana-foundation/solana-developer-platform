@@ -53,6 +53,7 @@ import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
+import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
@@ -74,10 +75,13 @@ import type {
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
-import * as signers from "@/services/solana/signer";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
+import {
+  spyOnCustodySigner,
+  spyOnCustodyTransactionHandle,
+} from "@/test/helpers/custody-runtime-targets";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import {
   type EarnAuthzTenant,
@@ -311,10 +315,8 @@ function spyOnFlowBoundaries() {
     partial: true,
     deep: true,
   }).mockImplementation(mocks.queuedBuild);
-  vi.spyOn(signers, "createOrgSignerForCustodyWallet").mockImplementation(mocks.sign);
-  vi.spyOn(signers, "createOrgTransactionHandleForCustodyWallet").mockImplementation(
-    mocks.transactionHandle
-  );
+  spyOnCustodySigner().mockImplementation(mocks.sign);
+  spyOnCustodyTransactionHandle().mockImplementation(mocks.transactionHandle);
   vi.spyOn(admission, "assertVaultDepositAdmissible").mockResolvedValue("kamino");
   vi.spyOn(admission, "assertRecordedStrategyDepositAdmitted").mockResolvedValue(undefined);
   vi.spyOn(catalogue, "isStrategyRowOnShelf").mockReturnValue(true);
@@ -754,10 +756,7 @@ describe("Earn core operation HTTP flow", () => {
       // only the provider's signing port uses the generated test key.
       mocks.sign.mockImplementation(
         async (
-          binding: Env,
-          organizationId: string,
-          projectId: string,
-          custodyWalletId: string,
+          { organizationId, projectId, custodyWalletId }: CustodyWalletRef,
           movement: MovementId
         ) => {
           const scope = { organizationId, projectId };
@@ -769,7 +768,7 @@ describe("Earn core operation HTTP flow", () => {
               async () =>
                 decideMovement(
                   movement,
-                  await readMoneyAdmissionFacts(binding, scope, movement, subject),
+                  await readMoneyAdmissionFacts(requestEnv, scope, movement, subject),
                   subject
                 ),
               { ...scope, ...subject, movement, provider: "privy", credential: null }
@@ -2279,10 +2278,7 @@ describe("Earn core operation HTTP flow", () => {
       });
       mocks.sign.mockImplementation(
         async (
-          binding: Env,
-          organizationId: string,
-          projectId: string,
-          custodyWalletId: string,
+          { organizationId, projectId, custodyWalletId }: CustodyWalletRef,
           movement: MovementId
         ) => {
           const scope = { organizationId, projectId };
@@ -2294,7 +2290,7 @@ describe("Earn core operation HTTP flow", () => {
               async () =>
                 decideMovement(
                   movement,
-                  await readMoneyAdmissionFacts(binding, scope, movement, subject),
+                  await readMoneyAdmissionFacts(requestEnv, scope, movement, subject),
                   subject
                 ),
               { ...scope, ...subject, movement, provider: "privy", credential: null }
@@ -2734,6 +2730,51 @@ describe("Earn core operation HTTP flow", () => {
       ).status
     ).toBe(404);
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("finds the operation behind its Earn movement for its own tenant only", async () => {
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "execute-movement"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    const submitted = await readOperation(await request(`operations/${operation.id}`));
+    expect(submitted.resourceRef?.kind).toBe("earn.movement");
+    const movementId = encodeURIComponent(submitted.resourceRef?.id ?? "");
+    const found = await request(`operations?ownerAddress=${owner}&movementId=${movementId}`);
+    expect(await found.json()).toMatchObject({
+      data: { operations: [{ id: operation.id }], nextCursor: null },
+    });
+    const missing = await request(`operations?ownerAddress=${owner}&movementId=movement_missing`);
+    expect(await missing.json()).toMatchObject({ data: { operations: [] } });
+    const other = await seedEarnAuthzTenant(env, "core_movement_other", {
+      environment: "sandbox",
+    });
+    const otherKey = await seedEarnApiKey(env, other, {
+      id: "core_movement_other",
+      grants: ["earn.read"],
+      environment: "sandbox",
+    });
+    const foreign = await request(
+      `operations?ownerAddress=${owner}&movementId=${movementId}`,
+      "GET",
+      undefined,
+      undefined,
+      otherKey
+    );
+    expect(await foreign.json()).toMatchObject({ data: { operations: [] } });
+  });
+
+  it.each(["", "a".repeat(1025)])("rejects an invalid movement ID (%#)", async (movementId) => {
+    expect((await request(`operations?movementId=${encodeURIComponent(movementId)}`)).status).toBe(
+      400
+    );
   });
 
   it.each([

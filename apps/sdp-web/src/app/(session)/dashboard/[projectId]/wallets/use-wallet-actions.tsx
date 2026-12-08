@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useSWRConfig } from "swr";
 import {
   checkWalletSignerMemoAction,
-  requestDevnetSolanaFaucetAction,
+  requestDevnetFaucetAction,
 } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -95,13 +95,13 @@ export function useWalletActions({
 
     startTransition(() => {
       void (async () => {
-        const result = await requestDevnetSolanaFaucetAction(walletId).catch((error) => ({
+        const result = await requestDevnetFaucetAction(walletId, "sol").catch((error) => ({
           status: "error" as const,
           message:
             error instanceof Error ? error.message : t("DashboardCustody.devnetFaucetFailed"),
         }));
 
-        if (result.status === "success") {
+        if (result.status === "success" && result.asset === "sol") {
           const explorerUrl = explorerTxUrl(result.signature, ACTION_EXPLORER_CLUSTER);
           // The funded wallet's cards read cached balances; refresh them now.
           void mutate(custodyQueryKeys.isWalletLiveDataKey);
@@ -128,7 +128,7 @@ export function useWalletActions({
 
         toast.error(t("DashboardCustody.devnetFaucetFailed"), {
           id: toastId,
-          description: result.message,
+          description: result.status === "error" ? result.message : undefined,
           position: "bottom-right",
         });
       })();

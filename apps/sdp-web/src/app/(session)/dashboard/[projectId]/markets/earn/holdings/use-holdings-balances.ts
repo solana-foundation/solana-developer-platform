@@ -285,6 +285,8 @@ export function useHoldingsBalances(activities: readonly VaultActivity[]) {
     positions: vaults.positions,
     positionsError: vaults.error,
     positionsLoading: vaults.isLoading,
+    /** When the latest positions read landed, in epoch milliseconds. */
+    positionsReadAt: latestRead?.landedAt,
     wallets: funding.wallets,
     walletsError: funding.error || refreshError,
     walletsLoading: funding.isLoading,

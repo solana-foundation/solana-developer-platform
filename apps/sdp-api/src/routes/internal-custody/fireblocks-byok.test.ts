@@ -322,7 +322,43 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
-  it("reports missing coverage when a gated Transfer rule has no RAW or program-call rule beside it", async () => {
+  it("reports missing coverage when a bare program-call ALLOW sits beside a gated Transfer rule", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/v1/tap/active_policy")
+        return Response.json({
+          policy: {
+            rules: [
+              {
+                type: "TRANSFER",
+                asset: "SOL_TEST",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "2-TIER",
+              },
+              {
+                type: "TRANSFER",
+                transactionType: "PROGRAM_CALL",
+                asset: "*",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "ALLOW",
+              },
+            ],
+          },
+        });
+      return Response.json({ addresses: [{ address: ADDRESS }] });
+    });
+    const connected = await connect();
+    await inSandboxScope(() => checkDueProviderPolicies(testEnv));
+    const detail = await request(`/connections/${connected.connectionId}`);
+    // Recurring payments, batches and Earn sign as program calls, so a gated
+    // transfer rule does not cover an ungated program-call rule.
+    expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
+      status: "missing",
+      reason: "no_policy",
+    });
+  });
+
+  it("detects coverage from a gated Transfer rule alone when no RAW or program-call rule exists", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
       if (path === "/v1/tap/active_policy")
@@ -343,11 +379,11 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
     const detail = await request(`/connections/${connected.connectionId}`);
-    // Recurring payments, batches and Earn sign as RAW or program calls, so a
-    // transfer rule alone does not cover the wallet.
+    // Fireblocks blocks RAW and program-call requests no rule matches, so their
+    // absence is covered and the gated Transfer rule decides.
     expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
-      status: "missing",
-      reason: "no_policy",
+      status: "present",
+      reason: "policy_detected",
     });
   });
 
@@ -436,6 +472,13 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
                 src: { ids: [["*", "VAULT", "*"]] },
                 action: "2-TIER",
               },
+              {
+                type: "TRANSFER",
+                transactionType: "RAW",
+                asset: "*",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "ALLOW",
+              },
             ],
           },
         });
@@ -445,8 +488,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
     const detail = await request(`/connections/${connected.connectionId}`);
-    // The Transfer verdict is unknown without the catalogue, but no RAW or
-    // Program Call rule exists, which no catalogue read can revise.
+    // The Transfer verdict is unknown without the catalogue, but the bare RAW
+    // ALLOW is proven, which no catalogue read can revise.
     expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
       status: "missing",
       reason: "no_policy",
@@ -611,23 +654,19 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const managedAdapter = vi.fn();
-      const signer = await resolver.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        wallet.id,
-        "payments.transfer",
-        managedAdapter
+      const signer = await resolver.signer<"payments">(
+        { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: wallet.id },
+        "payments.transfer"
       );
       expect(signer.address).toBe(ADDRESS);
-      expect(managedAdapter).not.toHaveBeenCalled();
       await expect(
-        resolver.getTransactionSignerForWalletRecord(
-          ORGANIZATION_ID,
-          `${PROJECT_ID}_production`,
-          wallet.id,
-          "payments.transfer",
-          managedAdapter
+        resolver.signer<"payments">(
+          {
+            organizationId: ORGANIZATION_ID,
+            projectId: `${PROJECT_ID}_production`,
+            custodyWalletId: wallet.id,
+          },
+          "payments.transfer"
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
       expect(fetch).not.toHaveBeenCalled();
@@ -643,10 +682,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     if (wallet === null) throw new Error("Missing connected wallet");
     await inSandboxScope(async () => {
       const targets = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const handle = await targets.getTransactionHandleForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        wallet.id,
+      const handle = await targets.transactionHandle(
+        { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: wallet.id },
         "earn.deposit"
       );
       if (handle.kind !== "transaction_proposer")

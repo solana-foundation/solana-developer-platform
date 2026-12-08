@@ -8,7 +8,6 @@ import { CUSTODY_MODE_GATE } from "@/openapi/release-channel-values";
 import {
   connectionWalletOwnerSchema as connectionWalletOwnerSchemaBase,
   createManagedWalletSchema as createManagedWalletSchemaBase,
-  deleteWalletSchema as deleteWalletSchemaBase,
   managedWalletOwnerSchema as managedWalletOwnerSchemaBase,
   signerCheckSchema as signerCheckSchemaBase,
   updateWalletSchema as updateWalletSchemaBase,
@@ -75,19 +74,6 @@ export const createCustodyWalletRequestSchema = z
       purpose: "transfer",
     },
   });
-
-export const deleteWalletRequestSchema = deleteWalletSchemaBase
-  .extend({
-    provider: orgCustodyProviderSchema.optional().openapi({
-      description: "Optional consistency assertion for the Provider of the wallet being deleted.",
-      example: "privy",
-    }),
-    walletId: walletIdParamSchema.openapi({
-      description: "Provider wallet ID to delete from its exact owning target.",
-      example: "privy_wallet_123",
-    }),
-  })
-  .openapi({ description: "Delete wallet request body." });
 
 export const updateCustodyWalletRequestSchema = updateWalletSchemaBase
   .extend({
@@ -282,25 +268,6 @@ export const custodyWalletByIdResponseSchema = z
       }),
   })
   .openapi({ description: "Wallet details by ID response payload." });
-
-export const deleteWalletResponseSchema = z
-  .object({
-    walletId: walletIdParamSchema.openapi({
-      description: "Wallet ID that was deleted.",
-      example: "privy_wallet_123",
-    }),
-    deleted: z.literal(true).openapi({
-      description: "Deletion confirmation flag.",
-      example: true,
-    }),
-  })
-  .openapi({ description: "Delete wallet response payload." });
-
-export const custodyPublicKeyResponseSchema = z
-  .object({
-    publicKey: solanaAddressSchema,
-  })
-  .openapi({ description: "Wallet public key response payload." });
 
 export const signerCheckResponseSchema = z
   .object({

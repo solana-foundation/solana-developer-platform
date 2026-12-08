@@ -22,14 +22,26 @@ import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[project
 import {
   EarnMovements,
   useEarnOperationStatusChanges,
-  useRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
+import { earnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
+import { EarnNeedsYouBlock } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import {
+  earnWithdrawalPositionIds,
+  firstRecoverableWithdrawal,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
+import { useHeaderTabCount } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import { shownNeedsYouRows } from "@/components/needs-you-rows";
+import { TabRowReadStamp } from "@/components/read-stamp";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
-import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-operations";
+import {
+  type EarnOperationsFeed,
+  isEarnOperationTerminal,
+  useEarnOperations,
+} from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import {
   estimatedHoldingsApy,
@@ -281,6 +293,7 @@ export function EarnHoldingsWorkspace({
   providerAccess: EarnProviderAccess | null;
   view: EarnHoldingsView;
 }) {
+  const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
   const {
     catalogueCluster,
@@ -319,6 +332,7 @@ export function EarnHoldingsWorkspace({
     positions,
     positionsError,
     positionsLoading,
+    positionsReadAt,
     wallets,
     walletsError,
     walletsLoading,
@@ -387,9 +401,37 @@ export function EarnHoldingsWorkspace({
         : undefined,
     [canWrite, openWithdrawalRecovery, positions]
   );
+  // One read of the feed the activity list reads: what waits on the owner, and the escrowed
+  // exit Strategies links to. Every item waits on an action, so a viewer gets none.
+  const { operations, refresh: refreshOperations } = useEarnOperations();
+  const needsYou = useMemo(
+    () => (operations === undefined || !canWrite ? [] : earnNeedsYouItems(operations)),
+    [canWrite, operations]
+  );
+  // The Strategies tab counts what Needs action lists, on Strategies and Movements alike: the
+  // other tabs never read the feed, so they show no count.
+  useHeaderTabCount(
+    "strategies" satisfies EarnTabId,
+    needsYou.length,
+    t(
+      needsYou.length === 1
+        ? "DashboardEarn.needsYou.tabCountOne"
+        : "DashboardEarn.needsYou.tabCount"
+    )
+  );
   // Strategies no longer lists an escrowed position, so it links to the Movements row that
-  // offers its recovery.
-  const recoverableWithdrawal = useRecoverableWithdrawal(withdrawalRecovery);
+  // offers its recovery, skipping a position whose recovery Needs action shows a row for.
+  const recoveryLinkId = useMemo(() => {
+    const covered = new Set(
+      shownNeedsYouRows(needsYou).flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
+    );
+    return firstRecoverableWithdrawal(
+      operations?.filter(
+        (operation) => !earnWithdrawalPositionIds(operation).some((id) => covered.has(id))
+      ),
+      withdrawalRecovery
+    )?.id;
+  }, [needsYou, operations, withdrawalRecovery]);
 
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
   // Every share mint the page knows about, from positions AND the catalogue:
@@ -434,10 +476,16 @@ export function EarnHoldingsWorkspace({
     walletsError,
     walletsLoading,
   });
-  const refreshHoldings = () => {
-    void refreshHoldingsBalances();
-    refreshStrategies();
-    if (catalogueCluster !== undefined) refreshCatalogue();
+  // The read stamp is the one refresh on Strategies and Movements: positions and wallets once
+  // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
+  // newest page. The stamp spins until every read has settled.
+  const refreshHoldings = async () => {
+    await Promise.allSettled([
+      refreshHoldingsBalances(),
+      refreshStrategies(),
+      catalogueCluster === undefined ? undefined : refreshCatalogue(),
+      refreshOperations(),
+    ]);
   };
   let panel: ReactNode;
   switch (view) {
@@ -453,8 +501,14 @@ export function EarnHoldingsWorkspace({
           environment={sdpEnvironment}
           mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
           mainnetCatalogueLoading={mainnetCatalogueLoading}
+          needsYou={
+            <EarnNeedsYouBlock
+              items={needsYou}
+              positions={positions}
+              strategies={catalogueStrategies}
+            />
+          }
           onDeposit={setDepositStrategy}
-          onRefresh={refreshHoldings}
           onWithdrawPosition={openVaultExit}
           portfolioApy={portfolioApy}
           positions={positions}
@@ -462,7 +516,7 @@ export function EarnHoldingsWorkspace({
           positionsLoading={positionsLoading}
           balanceOf={balanceOf}
           providerAccess={providerAccess}
-          recoverableWithdrawalId={recoverableWithdrawal?.id}
+          recoverableWithdrawalId={recoveryLinkId}
           summaryLoading={summaryLoading}
           balancesRefreshing={balancesRefreshing}
           vaultDeposits={[]}
@@ -488,6 +542,11 @@ export function EarnHoldingsWorkspace({
   }
   return (
     <DashboardWorkspaceOverviewPanel>
+      <TabRowReadStamp
+        label={t("DashboardEarn.refreshHoldings")}
+        onRefresh={refreshHoldings}
+        readAt={positionsReadAt}
+      />
       {panel}
 
       {depositStrategy ? (

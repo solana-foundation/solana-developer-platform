@@ -12,7 +12,8 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import {
   type PreparedStrategySigningTarget,
@@ -20,10 +21,7 @@ import {
 } from "./strategy-transactions.service";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
-const resolveSigner = vi.hoisted(() => vi.fn());
-vi.mock("@/services/solana/signer", () => ({
-  createOrgSignerForCustodyWallet: resolveSigner,
-}));
+const resolveSigner = spyOnCustodySigner();
 
 const scope = {
   organizationId: "org_signing",
@@ -68,7 +66,9 @@ async function preparedProviderTransaction(owner: string): Promise<PreparedStrat
   };
 }
 
-beforeEach(() => resolveSigner.mockReset());
+beforeEach(() => {
+  resolveSigner.mockReset();
+});
 
 describe("prepared strategy custody signing", () => {
   it("signs the exact prepared message while preserving every provider signature", async () => {
@@ -89,13 +89,7 @@ describe("prepared strategy custody signing", () => {
     await expect(verifySignedWalletTransaction(built, signed)).resolves.toMatchObject({
       signedTransactionBase64: signed,
     });
-    expect(resolveSigner).toHaveBeenCalledWith(
-      env,
-      scope.organizationId,
-      scope.projectId,
-      scope.custodyWalletId,
-      "earn.withdraw"
-    );
+    expect(resolveSigner).toHaveBeenCalledWith(scope, "earn.withdraw");
   });
 
   it("refuses a custody wallet whose resolved owner no longer matches preparation", async () => {

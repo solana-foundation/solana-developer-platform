@@ -2,7 +2,6 @@ import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import {
   CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES,
   createCustodyProposalState,
-  custodyProposalStateSchema,
 } from "@sdp/types/custody-proposals";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
@@ -14,8 +13,6 @@ import {
   custodyProposalStateColumnsSchema,
   persistCustodyProposalTransition,
   proposalStateFromColumns,
-  STATE_COLUMNS,
-  stateValues,
 } from "./custody-proposal-lifecycle";
 import type {
   CustodyProposalIdentity,
@@ -23,10 +20,7 @@ import type {
   CustodyProposalRow,
   CustodyProposalsRepository,
 } from "./custody-proposals.repository";
-import {
-  adoptLegacyCustodyProposals,
-  CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS,
-} from "./proposal-recovery.repository";
+import { CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS } from "./proposal-recovery.repository";
 
 const timestampSchema = z.string().datetime();
 const nullableTimestampSchema = timestampSchema.nullable();
@@ -70,12 +64,16 @@ function mapProposal(value: Record<string, unknown>): CustodyProposalRow {
 }
 
 const INITIAL_STATE = createCustodyProposalState();
+
+export function generateCustodyProposalId(): string {
+  return `cproposal_${crypto.randomUUID()}`;
+}
 const UNALERTED_STATES_SQL = CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES.map(
   (state) => `'${state}'`
 ).join(", ");
 const WORKER_INTERVAL_MS = 60_000;
-// A status read or authority wake may adopt a payment before its creator has
-// claimed submission. Only recovery waits; the create transition stays immediate.
+// A payment's proposal exists from creation, unsent until its creator claims submission.
+// Recovery leaves it alone for the grace so it never observes a submission still in flight.
 const SUBMISSION_GRACE_SQL = `(cp.provider_phase <> '${INITIAL_STATE.providerPhase}' OR pt.created_at <= ?)`;
 
 function recoveryScopeWhere(input: CustodyProposalRecoveryScope): {
@@ -104,7 +102,7 @@ export function createPostgresCustodyProposalsRepository(
   db: DatabaseExecutor,
   tenantScope?: TenantScope
 ): CustodyProposalsRepository {
-  const assertScope = (identity: CustodyProposalIdentity): void => {
+  const assertScope = (identity: Pick<CustodyProposalIdentity, "organizationId" | "projectId">) => {
     if (tenantScope) assertTenantClaim(tenantScope, identity, "CustodyProposalsRepository");
   };
   const assertSystem = (operation: string): void => {
@@ -125,92 +123,23 @@ export function createPostgresCustodyProposalsRepository(
   };
   return {
     getForTransfer,
-    async ensureForTransfer(input) {
-      const identity = {
-        transferId: input.transfer.id,
-        organizationId: input.transfer.organization_id,
-        projectId: input.transfer.project_id,
-      };
-      assertScope(identity);
-      const state = custodyProposalStateSchema.parse(input.state);
-      const binding = z.record(z.string(), z.unknown()).parse(input.binding);
-      const provider = z.enum(CUSTODY_PROVIDERS).parse(input.provider);
-      const now = timestampSchema.parse(input.now);
-      const inserted = await db.queryOne(
-        `INSERT INTO custody_proposals
-           (id, organization_id, project_id, custody_wallet_id, payment_transfer_id, provider,
-            binding, ${STATE_COLUMNS.join(", ")}, next_check_at, created_at, updated_at)
-         SELECT ?, pt.organization_id, pt.project_id, pt.custody_wallet_id, pt.id, ?, ?::jsonb,
-                ${STATE_COLUMNS.map(() => "?").join(", ")}, ?, pt.created_at, ?
-           FROM payment_transfers pt
-          WHERE pt.id = ? AND pt.organization_id = ? AND pt.project_id = ?
-            AND pt.custody_wallet_id IS NOT DISTINCT FROM ?
-         ON CONFLICT (payment_transfer_id) DO NOTHING
-         RETURNING *`,
-        [
-          `cproposal_${crypto.randomUUID()}`,
-          provider,
-          JSON.stringify(binding),
-          ...stateValues(state),
-          now,
-          now,
-          identity.transferId,
-          identity.organizationId,
-          identity.projectId,
-          input.transfer.custody_wallet_id,
-        ]
-      );
-      if (inserted) return mapProposal(inserted);
-      const existing = await db.queryOne(
+    async listForWallet(input) {
+      assertScope(input);
+      const rows = await db.queryMany(
         `SELECT * FROM custody_proposals
-          WHERE payment_transfer_id = ? AND organization_id = ? AND project_id = ?
-            AND custody_wallet_id IS NOT DISTINCT FROM ? AND provider = ? AND binding = ?::jsonb`,
+          WHERE organization_id = ? AND project_id = ? AND custody_wallet_id = ?
+            AND kind = 'transfer' AND provider = ? AND status = 'active'
+          ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
         [
-          identity.transferId,
-          identity.organizationId,
-          identity.projectId,
-          input.transfer.custody_wallet_id,
-          provider,
-          JSON.stringify(binding),
+          input.organizationId,
+          input.projectId,
+          input.custodyWalletId,
+          z.enum(CUSTODY_PROVIDERS).parse(input.provider),
+          z.number().int().positive().max(1000).parse(input.limit),
+          z.number().int().nonnegative().parse(input.offset),
         ]
       );
-      if (!existing)
-        throw new Error("Custody proposal payment or immutable binding does not match");
-      const current = mapProposal(existing);
-      // During rolling deployment an older image may claim submission after
-      // this image adopted the unsent intent. Absorb only that forward fact;
-      // never replace a canonical refusal, observed state or terminal outcome.
-      if (
-        current.state.providerPhase === "unsent" &&
-        current.state.authorizationState === "authorized" &&
-        state.providerPhase !== "unsent"
-      ) {
-        const synchronized = await db.queryOne(
-          `UPDATE custody_proposals cp
-              SET ${STATE_COLUMNS.map((column) => `${column} = ?`).join(", ")},
-                  version = version + 1, updated_at = ?
-            WHERE cp.payment_transfer_id = ? AND cp.organization_id = ? AND cp.project_id = ?
-              AND cp.version = ? AND cp.status = 'active'
-              AND cp.provider_phase = '${INITIAL_STATE.providerPhase}' AND cp.authorization_state = '${INITIAL_STATE.authorizationState}'
-              AND EXISTS (SELECT 1 FROM payment_transfers pt WHERE pt.id = cp.payment_transfer_id
-                AND (pt.provider_reference IS NOT NULL
-                  OR pt.provider_data->>'fireblocksSubmissionStartedAt' IS NOT NULL
-                  OR pt.status <> 'processing'))
-            RETURNING cp.*`,
-          [
-            ...stateValues(state),
-            now,
-            identity.transferId,
-            identity.organizationId,
-            identity.projectId,
-            current.version,
-          ]
-        );
-        if (synchronized) return mapProposal(synchronized);
-        const fresh = await getForTransfer(identity);
-        if (fresh) return fresh;
-      }
-      return current;
+      return rows.map(mapProposal);
     },
     async transition(input) {
       assertScope(input);
@@ -348,10 +277,6 @@ export function createPostgresCustodyProposalsRepository(
         ]
       );
       return rows.map(mapProposal);
-    },
-    async adoptLegacyTransfers(input) {
-      assertSystem("adoptLegacyTransfers");
-      return adoptLegacyCustodyProposals(db, input);
     },
   };
 }

@@ -1,12 +1,10 @@
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import type { Address } from "@solana/kit";
 import { type Failed, ProviderCallError, parseAnswer, type Signed } from "#/outcome";
-import type { CredentialCheck, CustodyProviderDefinition, WalletRecord } from "#/provider";
+import type { CredentialCheck, CustodyProviderDefinition } from "#/provider";
 import {
   isPrivyCredentialRefusal,
   PRIVY_WALLETS_PATH,
-  privyCreateWalletBody,
-  privyExternalWalletPath,
   privyRpcPath,
   privySignTransactionAnswerSchema,
   privySignTransactionBody,
@@ -14,9 +12,9 @@ import {
   privyWalletListAnswerSchema,
   privyWalletPath,
   privyWalletPolicyAnswerSchema,
-  privyWalletRecordSchema,
   signatureFromSignedTransaction,
 } from "./api";
+import { createPrivyWallet } from "./provisioning";
 import { privySignRefusal } from "./status";
 
 /** Privy server wallets. Direct Signing only: one request, a signature or a policy refusal. */
@@ -46,24 +44,7 @@ export const privyProvider = {
     if (!signature) throw new ProviderCallError("unreadable_answer", response.status);
     return { phase: "signed", signature, providerStatus: "signed" };
   },
-  wallets: {
-    async create(send, { externalId, idempotencyKey }): Promise<WalletRecord> {
-      return parseAnswer(
-        privyWalletRecordSchema,
-        await send({
-          method: "POST",
-          path: PRIVY_WALLETS_PATH,
-          body: privyCreateWalletBody(externalId),
-          idempotencyKey,
-        })
-      );
-    },
-    async find(send, externalId): Promise<WalletRecord | null> {
-      const response = await send({ method: "GET", path: privyExternalWalletPath(externalId) });
-      if (response.status === 404) return null;
-      return parseAnswer(privyWalletRecordSchema, response);
-    },
-  },
+  createWallet: createPrivyWallet,
   credential: {
     async check(send): Promise<CredentialCheck> {
       // Privy can return 500 for an empty app with limit=1; use its default first page.

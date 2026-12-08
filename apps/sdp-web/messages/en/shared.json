@@ -115,7 +115,7 @@
   },
   "organizationAlertEmails": {
     "title": "Email alerts",
-    "description": "Email organization admins when money moves or members, API keys, custody or mainnet access change.",
+    "description": "Email organization admins when money moves, a custody provider's policy blocks a payment, or members, API keys, custody or mainnet access change.",
     "switchLabel": "Send alert emails",
     "onHelper": "Every admin gets these emails. Admins still get an email when alerts are turned off and when mainnet access changes.",
     "offHelper": "Admins only get an email when this setting or mainnet access changes.",
@@ -796,5 +796,10 @@
       "passwordWeak": "That password is too easy to guess. Make it longer.",
       "passwordTooLong": "That password is too long."
     }
+  },
+  "readStamp": {
+    "justNow": "Just now",
+    "minutesAgo": "{count} min ago",
+    "hoursAgo": "{count} h ago"
   }
 }

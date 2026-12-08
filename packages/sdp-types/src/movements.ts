@@ -284,7 +284,7 @@ export type MovementOf<Module extends SdpModule> = {
 /**
  * The movement a signing waist takes (HOO-2098). Each waist is generic over
  * the calling module, with no inference and a `never` default, so every call
- * names its module (`createOrgSignerForCustodyWallet<"dvp">(…)`) and another
+ * names its module (`custody.signer<"dvp">(…)`) and another
  * module's id does not compile: an exit is never refused for the
  * organization, so passing one module's exit from another would skip
  * admission. `SdpModule` admits every movement, for code that serves no single

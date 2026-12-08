@@ -12,6 +12,7 @@ import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { internalCustody } from "@/routes/internal-custody";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -291,6 +292,24 @@ describe("Fireblocks read-only address book", () => {
     expect((await response.json()).error).toMatchObject({
       code: "CONFLICT",
       message: "Custody Connection is unavailable",
+    });
+    expect(calls).toEqual([]);
+  });
+  it("refuses the advisory for a Managed wallet, which signs instead of proposing", async () => {
+    await ready();
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "fireblocks",
+      id: "cwlt_book_managed",
+      walletId: "fireblocks_wallet_book_managed",
+      purpose: "transfer",
+    });
+    const response = await bookRequest({ walletId: "cwlt_book_managed" });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatchObject({
+      code: "BAD_REQUEST",
+      message: "An active Fireblocks BYOK wallet is required",
     });
     expect(calls).toEqual([]);
   });

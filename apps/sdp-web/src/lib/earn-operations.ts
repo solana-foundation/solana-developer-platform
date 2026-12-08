@@ -1,7 +1,7 @@
 "use client";
 
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { earnDashboardClient } from "./earn-dashboard-client";
@@ -21,6 +21,29 @@ export interface EarnOperationsFeed {
   nextCursor: string | null;
   expanded: boolean;
 }
+
+/**
+ * Where history paging stands: `refreshing` while a refresh reads the newest page (Load more
+ * waits, so that page is kept), `loading` while an older page is read, and `failed` with that
+ * page's error until the next page or refresh.
+ */
+type EarnOperationsPagingStage =
+  | { kind: "idle" }
+  | { kind: "refreshing" }
+  | { kind: "loading" }
+  | { kind: "failed"; error: Error };
+
+/**
+ * History paging that every reader of the feed shares, so a refresh from any of them resets it:
+ * the tab row's read stamp refreshes the workspace's reader while Movements pages its own.
+ */
+interface EarnOperationsPaging {
+  /** Bumped by each refresh; an older page requested before the bump is dropped when it lands. */
+  generation: number;
+  stage: EarnOperationsPagingStage;
+}
+
+const IDLE_PAGING: EarnOperationsPaging = { generation: 0, stage: { kind: "idle" } };
 
 /** Keep the strongest server observation when list and detail reads overlap. */
 function preferredObservation(previous: Operation | undefined, incoming: Operation): Operation {
@@ -42,7 +65,14 @@ function currentObservation(
   return observed && observed.id === id ? preferredObservation(fallback, observed) : fallback;
 }
 
-function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
+/**
+ * Operations from several reads as the feed lists them: one row per id, the strongest
+ * observation of each, newest first.
+ *
+ * @param groups - The reads' operations.
+ * @returns The merged rows.
+ */
+export function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
   const byId = new Map<string, Operation>();
   for (const group of groups) {
     for (const operation of group)
@@ -131,10 +161,19 @@ export function useEarnOperations() {
     null
   );
   const key = earnQueryKeys.operations();
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState<Error>();
-  // This private key is written only with the typed feed below or the action callback.
+  const pagingKey = earnQueryKeys.operationsPaging();
+  const { data: paging } = useSWR<EarnOperationsPaging>(pagingKey, null);
+  // SAFETY: `key` is private to the feed: this hook's fetcher and mutations and the action
+  // callback write it, always with an EarnOperationsFeed.
   const currentFeed = () => cache.get(key)?.data as EarnOperationsFeed | undefined;
+  // SAFETY: `pagingKey` is private to this hook and written only through `updatePaging`, which
+  // stores an EarnOperationsPaging.
+  const currentPaging = () =>
+    (cache.get(pagingKey)?.data as EarnOperationsPaging | undefined) ?? IDLE_PAGING;
+  const updatePaging = (next: (current: EarnOperationsPaging) => EarnOperationsPaging) =>
+    config.mutate<EarnOperationsPaging>(pagingKey, (current) => next(current ?? IDLE_PAGING), {
+      revalidate: false,
+    });
   async function readFeed(): Promise<EarnOperationsFeed> {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
@@ -182,15 +221,25 @@ export function useEarnOperations() {
       expanded,
     };
   }
-  const { data, error, isLoading, isValidating, mutate } = useSWR(key, () => readFeed(), {
+  const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
     refreshInterval: 15_000,
     revalidateOnFocus: true,
   });
   async function loadMore(): Promise<void> {
     const cursor = currentFeed()?.nextCursor;
-    if (cursor === null || cursor === undefined || isLoadingMore) return;
-    setIsLoadingMore(true);
-    setLoadMoreError(undefined);
+    const { generation, stage } = currentPaging();
+    // One page at a time, and none while a refresh reads the newest page it would follow.
+    if (
+      cursor === null ||
+      cursor === undefined ||
+      stage.kind === "loading" ||
+      stage.kind === "refreshing"
+    )
+      return;
+    // A refresh since this page was requested took the list back to its newest page.
+    const outrun = () => currentPaging().generation !== generation;
+    await updatePaging((current) => ({ ...current, stage: { kind: "loading" } }));
+    let next: EarnOperationsPagingStage = { kind: "idle" };
     try {
       // Freeze the cursor before the request; an older poll must not replace this snapshot.
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
@@ -200,6 +249,7 @@ export function useEarnOperations() {
         cursor,
         limit: OPERATIONS_HISTORY_PAGE_SIZE,
       });
+      if (outrun()) return;
       if (page.nextCursor === cursor) throw new Error("Earn operation pagination did not advance");
       await mutate(
         (current) =>
@@ -214,30 +264,72 @@ export function useEarnOperations() {
         { revalidate: false }
       );
     } catch (caught) {
-      setLoadMoreError(
-        caught instanceof Error ? caught : new Error("Operation history unavailable")
-      );
-    } finally {
-      setIsLoadingMore(false);
+      next = {
+        kind: "failed",
+        error: caught instanceof Error ? caught : new Error("Operation history unavailable"),
+      };
     }
+    if (!outrun()) await updatePaging((current) => ({ ...current, stage: next }));
   }
   return {
     operations: data?.operations,
     activeIds: data?.activeIds,
-    error: error ?? loadMoreError ?? progress?.error,
+    error:
+      error ??
+      (paging?.stage.kind === "failed" ? paging.stage.error : undefined) ??
+      progress?.error,
     isLoading,
-    isRefreshing: isValidating,
     hasMore: data?.nextCursor !== null && data?.nextCursor !== undefined,
-    isLoadingMore,
+    isLoadingMore: paging?.stage.kind === "loading",
+    /** A refresh is reading the newest page, so Load more waits for it. */
+    isRefreshingHistory: paging?.stage.kind === "refreshing",
     loadMore,
     refresh: async () => {
-      setLoadMoreError(undefined);
-      await mutate((current) => (current ? { ...current, expanded: false } : current), {
-        revalidate: false,
-      });
-      return mutate();
+      // Every reader goes back to the newest page: a page still loading is dropped when it
+      // lands, and Load more waits until the newest page is read.
+      const generation = currentPaging().generation + 1;
+      await updatePaging(() => ({ generation, stage: { kind: "refreshing" } }));
+      try {
+        await mutate((current) => (current ? { ...current, expanded: false } : current), {
+          revalidate: false,
+        });
+        return await mutate();
+      } finally {
+        // A later refresh owns the stage from here.
+        await updatePaging((current) =>
+          current.generation === generation ? { ...current, stage: { kind: "idle" } } : current
+        );
+      }
     },
   };
+}
+
+/**
+ * The operation behind one Earn movement, for a "View in Earn" link whose row the feed has not
+ * loaded. It is one read per movement: never retried, revalidated or written into the feed's
+ * cache, so Needs action and the status watch see only the feed. A failed read names nothing.
+ *
+ * @param movementId - The linked movement, or null when there is nothing to look up.
+ * @returns The operation; null when none is behind the movement or the read failed; undefined
+ *   while it reads or with nothing to look up.
+ */
+export function useEarnLinkedOperation(movementId: string | null): Operation | null | undefined {
+  const { data, error } = useSWR(
+    movementId === null ? null : earnQueryKeys.linkedOperation(movementId),
+    async ([, id]: readonly [string, string]) =>
+      (await earnDashboardClient.operations({ movementId: id, limit: 1 })).operations[0] ?? null,
+    {
+      // The dashboard keeps a key's data while the next key reads, which would mark the last
+      // link's row while a new one loads.
+      keepPreviousData: false,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
+  );
+  if (movementId === null) return undefined;
+  return error ? null : data;
 }
 
 /**

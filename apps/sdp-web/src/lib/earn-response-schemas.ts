@@ -34,12 +34,16 @@ const positionFields = {
   parIntermediate: intermediate.optional(),
 };
 
+const ledgerFigure = z.string().nullable();
+
 const tokenTotal = z.object({
   tokenMint: z.string(),
   walletCount: z.number().int().nonnegative(),
   positionCount: z.number().int().nonnegative(),
   unavailablePositionCount: z.number().int().nonnegative(),
   tokenValue: z.string().optional(),
+  costBasis: ledgerFigure,
+  earned: ledgerFigure,
 });
 
 /** Explicit address opt-in preserves the existing project-summary privacy boundary. */
@@ -74,6 +78,8 @@ export const earnCorePositionSchema: z.ZodType<EarnCorePosition> = z.looseObject
   strategyId: z.string().optional(),
   discovered: z.boolean().optional(),
   costBasisKnown: z.boolean(),
+  costBasis: ledgerFigure,
+  earned: ledgerFigure,
   balanceReadContext: earnBalanceReadContextSchema.optional(),
   feeSponsored: z.boolean(),
 });

@@ -54,8 +54,8 @@ import {
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import * as executionAudit from "@/services/operation-execution-audit.service";
 import * as operationServices from "@/services/operations.service";
-import * as signers from "@/services/solana/signer";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { spyOnCustodyTransactionHandle } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
 import type { Env } from "@/types/env";
@@ -128,7 +128,7 @@ function spyOnCollaborators() {
     committed: vi.spyOn(idempotency, "markIdempotencyCommitted"),
     sign: vi.spyOn(strategyTransactions, "signPreparedStrategyTransaction"),
     sponsor: vi.spyOn(strategyTransactions, "sponsorPreparedStrategyTransaction"),
-    transactionHandle: vi.spyOn(signers, "createOrgTransactionHandleForCustodyWallet"),
+    transactionHandle: spyOnCustodyTransactionHandle(),
     strategy: vi.mocked(vi.spyOn(strategies, "getStrategyById"), { partial: true }),
     shelf: vi.spyOn(catalogue, "isStrategyRowOnShelf"),
     depositAdmission: vi.spyOn(depositAdmission, "assertRecordedStrategyDepositAdmitted"),

@@ -167,54 +167,44 @@ export function isStagedProviderRefusalReason(
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
   supportsAdditionalWalletCreation: boolean;
-  supportsWalletDeletion: boolean;
 }
 
 export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProviderCapabilities> = {
   local: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: false,
-    supportsWalletDeletion: false,
   },
   fireblocks: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   privy: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   coinbase_cdp: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   para: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   turnkey: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   dfns: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   ibm_haven: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
   utila: {
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: false,
   },
 };
 
@@ -598,11 +588,6 @@ export interface CustodyWalletMetadataResponse {
   wallet: CustodyWalletMetadata;
 }
 
-export interface DeleteWalletResponse {
-  walletId: string;
-  deleted: true;
-}
-
 export interface SignerCheckResponse {
   walletId: string;
   walletAddress: string;
@@ -623,12 +608,77 @@ export interface SignerCheckResponse {
 /** Where a devnet faucet airdrop stood when the endpoint stopped waiting for it. */
 export const WALLET_FAUCET_STATUSES = ["confirmed", "failed", "timeout"] as const;
 export type WalletFaucetStatus = (typeof WALLET_FAUCET_STATUSES)[number];
+/** A stablecoin drip's only status: the issuer took it and sends on its own schedule. */
+export const WALLET_STABLECOIN_FAUCET_STATUSES = ["requested"] as const;
+export type WalletStablecoinFaucetStatus = (typeof WALLET_STABLECOIN_FAUCET_STATUSES)[number];
 
-export interface WalletFaucetResponse {
+/**
+ * `error.details.reason` on a failed stablecoin drip. `outcomeUnknown`: SDP cannot tell whether
+ * the issuer sent it (no answer, a cut connection, an issuer 5xx), so the tokens may still arrive
+ * and the wallet's hour stays spent. `notSent`: the issuer refused (a 4xx) or was never called,
+ * so the hour is given back.
+ */
+export const WALLET_FAUCET_FAILURE_REASONS = {
+  outcomeUnknown: "issuer_outcome_unknown",
+  notSent: "issuer_not_sent",
+} as const;
+
+/**
+ * What the devnet faucet can send a sandbox wallet. SOL is the cluster's own airdrop; the
+ * stablecoins come from their issuer's faucet (Circle for USDC and EURC, Paxos for PYUSD and
+ * USDG), so SDP never holds or signs for them.
+ */
+export const WALLET_STABLECOIN_FAUCET_ASSETS = ["usdc", "eurc", "pyusd", "usdg"] as const;
+export type WalletStablecoinFaucetAsset = (typeof WALLET_STABLECOIN_FAUCET_ASSETS)[number];
+export const WALLET_FAUCET_ASSETS = ["sol", ...WALLET_STABLECOIN_FAUCET_ASSETS] as const;
+export type WalletFaucetAsset = (typeof WALLET_FAUCET_ASSETS)[number];
+
+/** The issuer whose faucet sends each stablecoin, and the token name that faucet takes. */
+export type WalletStablecoinFaucetIssuer =
+  | { name: "circle"; token: "USDC" | "EURC" }
+  | { name: "paxos"; token: "PYUSD" | "USDG" };
+export const WALLET_STABLECOIN_FAUCET_ISSUERS = {
+  usdc: { name: "circle", token: "USDC" },
+  eurc: { name: "circle", token: "EURC" },
+  pyusd: { name: "paxos", token: "PYUSD" },
+  usdg: { name: "paxos", token: "USDG" },
+} as const satisfies Record<WalletStablecoinFaucetAsset, WalletStablecoinFaucetIssuer>;
+
+/**
+ * Each issuer's own faucet site, where a person requests by hand when SDP does not. Beside the
+ * issuer map, so the dashboard links each token to the issuer the API asks.
+ */
+export const WALLET_STABLECOIN_FAUCET_SITES = {
+  circle: "https://faucet.circle.com",
+  paxos: "https://faucet.paxos.com",
+} as const satisfies Record<WalletStablecoinFaucetIssuer["name"], string>;
+
+/** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */
+export interface WalletSolFaucetResponse {
+  asset: "sol";
   signature: string;
   status: WalletFaucetStatus;
   /** The airdropped amount in lamports, as a decimal string. */
   lamports: string;
+}
+
+/**
+ * A stablecoin drip the issuer's faucet accepted. The issuer sends it on its own schedule and
+ * names no transaction, so there is no signature to wait on.
+ */
+export interface WalletStablecoinFaucetResponse {
+  asset: WalletStablecoinFaucetAsset;
+  status: WalletStablecoinFaucetStatus;
+}
+
+export type WalletFaucetResponse = WalletSolFaucetResponse | WalletStablecoinFaucetResponse;
+
+/**
+ * The assets this deployment requests itself. The rest (Circle's, without its key) are left to
+ * the token's own faucet site.
+ */
+export interface WalletFaucetAssetsResponse {
+  requestable: WalletFaucetAsset[];
 }
 
 /**

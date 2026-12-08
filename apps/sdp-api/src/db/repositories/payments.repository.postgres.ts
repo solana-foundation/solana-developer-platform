@@ -1,4 +1,9 @@
 import { SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
+import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import {
+  CUSTODY_PROPOSAL_PROVIDER_PHASES,
+  createCustodyProposalState,
+} from "@sdp/types/custody-proposals";
 import {
   type PaymentTransferStatus,
   PROVIDER_OBSERVABLE_RAMP_TRANSFER_STATUSES,
@@ -17,6 +22,8 @@ import type { DatabaseExecutor } from "@/db/client";
 import { buildInClause, escapeLikePattern } from "@/db/postgres-utils";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
+import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
+import { generateCustodyProposalId } from "./custody-proposals.repository.postgres";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
 import { PAYMENT_TRANSACTION_KIND_SQL } from "./payments.kind";
 import type {
@@ -196,6 +203,41 @@ type PaymentTransferProjectionRow = Record<string, unknown> & {
   kind: PaymentTransactionKind;
 };
 
+/**
+ * The projection every statement returning transfer rows selects from `pt`, with the
+ * join that columns list reads. The mapper rejects a row missing the proposal columns.
+ */
+const TRANSFER_ROW_SQL = {
+  columns: `pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind,
+    cp.provider AS proposal_provider,
+    cp.provider_phase AS proposal_provider_phase,
+    cp.provider_status AS proposal_provider_status,
+    cp.provider_sub_status AS proposal_provider_sub_status`,
+  proposalJoin: "LEFT JOIN custody_proposals cp ON cp.payment_transfer_id = pt.id",
+};
+
+// Both NOT NULL in custody_proposals, so the LEFT JOIN yields both or neither.
+const transferProposalColumnsSchema = z.discriminatedUnion("proposal_provider", [
+  z.object({
+    proposal_provider: z.enum(CUSTODY_PROVIDERS),
+    proposal_provider_phase: z.enum(CUSTODY_PROPOSAL_PROVIDER_PHASES),
+    proposal_provider_status: z.string().nullable(),
+    proposal_provider_sub_status: z.string().nullable(),
+  }),
+  z.object({ proposal_provider: z.null(), proposal_provider_phase: z.null() }),
+]);
+
+function mapTransferProposal(row: PaymentTransferProjectionRow): PaymentTransferRow["proposal"] {
+  const columns = transferProposalColumnsSchema.parse(row);
+  if (columns.proposal_provider === null) return null;
+  return {
+    provider: columns.proposal_provider,
+    phase: columns.proposal_provider_phase,
+    providerStatus: columns.proposal_provider_status,
+    providerSubStatus: columns.proposal_provider_sub_status,
+  };
+}
+
 // A retired provider's id still parses; an id this deployment does not know throws.
 const storedTransferProviderSchema = z.enum(PERSISTED_RAMP_PROVIDERS).nullable();
 
@@ -248,6 +290,7 @@ function mapTransferRow(row: PaymentTransferProjectionRow): PaymentTransferRow {
       .parse(row.audit_intent_id ?? null),
     created_at: row.created_at as string,
     updated_at: row.updated_at as string,
+    proposal: mapTransferProposal(row),
   };
 }
 
@@ -425,7 +468,7 @@ export function createPostgresPaymentsRepository(
          WHERE ${scope.where}
          RETURNING *
          )
-         SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+         SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
       )
       .bind(...assignmentValues, ...scope.values)
       .first<PaymentTransferProjectionRow>();
@@ -481,8 +524,19 @@ export function createPostgresPaymentsRepository(
              updated_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, CASE WHEN ?::boolean THEN sdp_iso_now() END, sdp_iso_now(), sdp_iso_now())
            RETURNING *
+           ),
+           cp AS (
+             INSERT INTO custody_proposals
+               (id, organization_id, project_id, custody_wallet_id, payment_transfer_id, provider,
+                binding, ${STATE_COLUMNS.join(", ")}, next_check_at, created_at, updated_at)
+             SELECT ?, pt.organization_id, pt.project_id, pt.custody_wallet_id, pt.id, ?, ?::jsonb,
+                    ${STATE_COLUMNS.map(() => "?").join(", ")}, pt.created_at, pt.created_at,
+                    pt.created_at
+               FROM pt
+              WHERE ?::boolean
+             RETURNING provider, provider_phase, provider_status, provider_sub_status
            )
-           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+           SELECT ${TRANSFER_ROW_SQL.columns} FROM pt LEFT JOIN cp ON true`
         )
         .bind(
           input.id,
@@ -516,7 +570,14 @@ export function createPostgresPaymentsRepository(
             : JSON.stringify(moneyPrincipalSchema.parse(input.initiatedByPrincipal)),
           input.idempotencyKey ?? null,
           input.idempotencyFingerprint ?? null,
-          input.status === "confirmed"
+          input.status === "confirmed",
+          generateCustodyProposalId(),
+          input.custodyProposal === null
+            ? null
+            : z.enum(CUSTODY_PROVIDERS).parse(input.custodyProposal.provider),
+          JSON.stringify(input.custodyProposal === null ? {} : input.custodyProposal.binding),
+          ...stateValues(createCustodyProposalState()),
+          input.custodyProposal !== null
         )
         .first<PaymentTransferProjectionRow>();
 
@@ -527,8 +588,8 @@ export function createPostgresPaymentsRepository(
       assertScope({ organizationId, projectId });
       const row = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            WHERE pt.organization_id = ?
              AND COALESCE(pt.project_id, '') = COALESCE(?, '')
              AND pt.idempotency_key = ?`
@@ -580,7 +641,7 @@ export function createPostgresPaymentsRepository(
            WHERE ${clauses.join(" AND ")}
            RETURNING *
            )
-           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+           SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
         .bind(
           input.status ?? null,
@@ -643,7 +704,7 @@ export function createPostgresPaymentsRepository(
            WHERE ${scope.where}
            RETURNING *
            )
-           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+           SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
         .bind(
           input.signature,
@@ -806,7 +867,7 @@ export function createPostgresPaymentsRepository(
            WHERE ${scope.where}
            RETURNING *
            )
-           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+           SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
         .bind(input.startedAt, input.startedAt, ...scope.values)
         .first<PaymentTransferProjectionRow>();
@@ -829,8 +890,8 @@ export function createPostgresPaymentsRepository(
       }
       const rows = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE p.environment = ? AND pt.status = 'settling'
              AND pt.type = ANY(?)
@@ -938,9 +999,8 @@ export function createPostgresPaymentsRepository(
              WHERE payment_transfers.id = next.id
              RETURNING payment_transfers.*
            )
-           SELECT pt.*, p.environment AS project_environment,
-                  ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM pt JOIN projects p ON p.id = pt.project_id`
+           SELECT ${TRANSFER_ROW_SQL.columns}, p.environment AS project_environment
+           FROM pt ${TRANSFER_ROW_SQL.proposalJoin} JOIN projects p ON p.id = pt.project_id`
         )
         .bind(
           params.provider,
@@ -974,8 +1034,8 @@ export function createPostgresPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt WHERE ${scope.where}`
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin} WHERE ${scope.where}`
         )
         .bind(...scope.values)
         .first<PaymentTransferProjectionRow>();
@@ -996,8 +1056,8 @@ export function createPostgresPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt WHERE ${scope.where}`
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin} WHERE ${scope.where}`
         )
         .bind(...scope.values)
         .first<PaymentTransferProjectionRow>();
@@ -1022,8 +1082,8 @@ export function createPostgresPaymentsRepository(
 
       const rows = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt WHERE ${scope.where}`
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin} WHERE ${scope.where}`
         )
         .bind(...scope.values)
         .all<PaymentTransferProjectionRow>();
@@ -1056,8 +1116,8 @@ export function createPostgresPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            WHERE ${scope.where}`
         )
         .bind(...scope.values)
@@ -1095,9 +1155,8 @@ export function createPostgresPaymentsRepository(
       if (tenantScope) throw new Error("MoonPay transfer locking requires system scope");
       const row = await db
         .prepare(
-          `SELECT pt.*, p.environment AS project_environment,
-                  ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}, p.environment AS project_environment
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE pt.id = ? AND pt.provider = ?
            FOR UPDATE OF pt`
@@ -1188,7 +1247,7 @@ export function createPostgresPaymentsRepository(
              )
            RETURNING *
            )
-           SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`
+           SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
         .bind(
           input.providerReference,
@@ -1240,8 +1299,8 @@ export function createPostgresPaymentsRepository(
 
       const rows = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind, c.display_name AS counterparty_display_name
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}, c.display_name AS counterparty_display_name
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            LEFT JOIN counterparties c
              ON c.id = pt.counterparty_id
             AND c.organization_id = pt.organization_id
@@ -1275,7 +1334,7 @@ export function createPostgresPaymentsRepository(
       const [rows, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind, c.display_name AS counterparty_display_name
+            `SELECT ${TRANSFER_ROW_SQL.columns}, c.display_name AS counterparty_display_name
              FROM (
                SELECT pt.id
                FROM payment_transfers pt
@@ -1285,6 +1344,7 @@ export function createPostgresPaymentsRepository(
                OFFSET ?
              ) page
              JOIN payment_transfers pt ON pt.id = page.id
+             ${TRANSFER_ROW_SQL.proposalJoin}
              LEFT JOIN counterparties c
                ON c.id = pt.counterparty_id
               AND c.organization_id = pt.organization_id
@@ -1307,35 +1367,6 @@ export function createPostgresPaymentsRepository(
         rows: rows.results.map(mapTransferRow),
         total: countRow?.count ?? 0,
       };
-    },
-
-    async claimFireblocksTransferSubmission(input) {
-      assertScope(input);
-      const scope = buildTransferScopeWhere({
-        organizationId: input.organizationId,
-        projectId: input.projectId,
-        includeAllOrganizationProjects: canAccessAllOrganizationProjects,
-        extraClauses: [
-          "id = ?",
-          "status = 'processing'",
-          "provider_data->'fireblocksTransfer' IS NOT NULL",
-          // biome-ignore lint/security/noSecrets: SQL JSON field name, not a credential.
-          "provider_data->>'fireblocksSubmissionStartedAt' IS NULL",
-        ],
-        extraValues: [input.transferId],
-      });
-      const row = await db
-        .prepare(`WITH pt AS (
-        UPDATE payment_transfers SET provider_data = provider_data || ?::jsonb, updated_at = ?
-        WHERE ${scope.where} RETURNING *
-      ) SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind FROM pt`)
-        .bind(
-          JSON.stringify({ fireblocksSubmissionStartedAt: input.now }),
-          input.now,
-          ...scope.values
-        )
-        .first<PaymentTransferProjectionRow>();
-      return row ? mapTransferRow(row) : null;
     },
 
     async listTransfersByStatus({
@@ -1363,9 +1394,7 @@ export function createPostgresPaymentsRepository(
 
       if (fireblocks !== undefined) {
         clauses.push(
-          fireblocks
-            ? "pt.provider_data->'fireblocksTransfer' IS NOT NULL"
-            : "pt.provider_data->'fireblocksTransfer' IS NULL"
+          fireblocks ? "cp.provider = 'fireblocks'" : "cp.provider IS DISTINCT FROM 'fireblocks'"
         );
       }
 
@@ -1387,8 +1416,8 @@ export function createPostgresPaymentsRepository(
 
       const rows = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE ${clauses.join(" AND ")}
            ORDER BY pt.updated_at ASC, pt.id ASC
@@ -1409,13 +1438,13 @@ export function createPostgresPaymentsRepository(
       }
       const rows = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE p.environment = ?
              AND pt.status = ?
              AND pt.type = ANY(?)
-             AND pt.provider_data->'fireblocksTransfer' IS NULL
+             AND cp.provider IS DISTINCT FROM 'fireblocks'
              AND pt.signature IS NOT NULL
              AND pt.signed_transaction IS NOT NULL
              AND pt.last_valid_block_height IS NOT NULL
@@ -1445,8 +1474,8 @@ export function createPostgresPaymentsRepository(
       const pollableStatus: PaymentTransferStatus = "confirmed";
       const rows = await db
         .prepare(
-          `SELECT pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind
-           FROM payment_transfers pt
+          `SELECT ${TRANSFER_ROW_SQL.columns}
+           FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE p.environment = ?
              AND pt.status = ?

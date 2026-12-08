@@ -5,6 +5,21 @@ next to the routes that consume it, which means they are easy to miss from
 here — this file exists to point at the ones that will break money movement if
 you don't know them.
 
+## SQL text
+
+`replacePositionalPlaceholders` (`../client.ts`) skips quoted strings but not
+`--` comments. An apostrophe in a SQL comment opens a phantom string, so every
+`?` after it stays unbound (`syntax error at or near "THEN"`). Keep apostrophes
+out of SQL comments.
+
+Every tenant table forces RLS, so a predicate becomes an index condition only
+when each function in it is leakproof. Plain column comparisons are; jsonb
+operators (`->>`, `@>`, jsonb `=`) are not, so an index on a jsonb expression
+never narrows an API read, and filtering on one visits every row the plain
+columns leave. Reach rows through plain columns instead: `list`'s `movementId`
+goes movement, attempt, operation, each by key. `EXPLAIN` a new plan as the
+runtime role (the test database's), never as a superuser, which skips RLS.
+
 ## Earn: one movement ledger
 
 `earn_movements` is the single authoritative record of every Earn money
@@ -114,6 +129,11 @@ Things that will bite:
   by oldest attempt with 15-minute spacing; missing receipts remain retryable.
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.
+- **Earnings read the ledger by position, never by project or owner.**
+  `aggregatePositionLedgers` keys on position IDs the route already
+  authorized. Custody rows carry no owner address and can carry a null or
+  sibling project stamp, so either filter drops deposits, and a dropped
+  deposit reads as yield.
 - **Kamino creation claims never authorize rent refunds.** The position's
   `share_ata_rent_funder` is cleared by new Kamino writes; historical claims are
   ignored by the builder. Other providers retain the legacy projection. Kamino

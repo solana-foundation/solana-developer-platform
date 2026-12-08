@@ -16,11 +16,22 @@ export const CLERK_ORGANIZATION_ACTIVATION_TIMEOUT_MS = 30_000;
  * state shares one Clerk client, so a session left in the wrong organization
  * also leaks into later specs.
  *
- * @param page - A page Clerk has just signed in.
+ * @param page - A page Clerk has signed in, or one restored from the saved auth state.
  * @param organizationId - The Clerk organization the test expects.
  * @throws When the page has no Clerk session, or the organization never becomes active.
  */
 export async function activateClerkOrganization(page: Page, organizationId: string): Promise<void> {
+  // A page restored from the saved auth state has its session only once Clerk has loaded the
+  // client, which can be well after the load event; a navigation in between fails the read.
+  await expect
+    .poll(
+      () =>
+        page
+          .evaluate(() => Boolean(window.Clerk?.loaded && window.Clerk.session?.id))
+          .catch(() => false),
+      { timeout: CLERK_ORGANIZATION_ACTIVATION_TIMEOUT_MS }
+    )
+    .toBe(true);
   await page.evaluate(
     async ({ organizationId }) => {
       const sessionId = window.Clerk.session?.id;

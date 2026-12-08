@@ -18,7 +18,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import {
   compareUnsignedDecimals,
@@ -1032,7 +1032,6 @@ interface HoldingsStrategiesProps {
   mainnetFailed: boolean;
   mainnetLoading: boolean;
   onDeposit: (strategy: EarnStrategy) => void;
-  onRefresh: () => void;
   positions: readonly EarnVaultPosition[] | undefined;
   providerAccess: EarnProviderAccess | null;
   strategies: readonly EarnStrategy[] | undefined;
@@ -1051,7 +1050,7 @@ function StrategiesBody({
   providerAccess,
   strategies,
   unrecordedShareMints,
-}: Omit<HoldingsStrategiesProps, "devnetLoading" | "mainnetLoading" | "onRefresh">) {
+}: Omit<HoldingsStrategiesProps, "devnetLoading" | "mainnetLoading">) {
   const t = useTranslations();
   if (isLoading) return <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />;
   if (failed) {
@@ -1086,43 +1085,20 @@ function StrategiesBody({
   );
 }
 
-/** The shelf's refresh, and while a second shelf still loads, a quiet status naming which. */
-function StrategiesRefresh({
-  mainnetLoading,
-  onRefresh,
-  shelfLoading,
-}: {
-  mainnetLoading: boolean;
-  onRefresh: () => void;
-  shelfLoading: boolean;
-}) {
+/**
+ * Says the shelf is re-reading behind rows already on screen, for a screen reader; the tab row's
+ * read stamp is the refresh.
+ */
+function StrategiesLoadingStatus({ mainnetLoading }: { mainnetLoading: boolean }) {
   const t = useTranslations();
   return (
-    <>
-      {shelfLoading ? (
-        <span className="sr-only" role="status">
-          {t(
-            mainnetLoading
-              ? "DashboardMarkets.treasury.mainnetStrategiesLoading"
-              : "DashboardMarkets.treasury.devnetStrategiesLoading"
-          )}
-        </span>
-      ) : null}
-      <Button
-        iconLeft={
-          <RefreshCwIcon
-            aria-hidden="true"
-            className={cn("size-4", shelfLoading && "motion-safe:animate-spin")}
-          />
-        }
-        onClick={onRefresh}
-        size="sm"
-        type="button"
-        variant="ghost"
-      >
-        {t("DashboardMarkets.treasury.refresh")}
-      </Button>
-    </>
+    <span className="sr-only" role="status">
+      {t(
+        mainnetLoading
+          ? "DashboardMarkets.treasury.mainnetStrategiesLoading"
+          : "DashboardMarkets.treasury.devnetStrategiesLoading"
+      )}
+    </span>
   );
 }
 
@@ -1135,7 +1111,6 @@ function HoldingsStrategies({
   mainnetFailed,
   mainnetLoading,
   onDeposit,
-  onRefresh,
   positions,
   providerAccess,
   strategies,
@@ -1155,11 +1130,9 @@ function HoldingsStrategies({
   return (
     <RecordBlock
       aside={
-        <StrategiesRefresh
-          mainnetLoading={mainnetLoading}
-          onRefresh={onRefresh}
-          shelfLoading={hasRows && (mainnetLoading || devnetLoading)}
-        />
+        hasRows && (mainnetLoading || devnetLoading) ? (
+          <StrategiesLoadingStatus mainnetLoading={mainnetLoading} />
+        ) : undefined
       }
       hint={t(holdingsStrategiesDisclosureKey(shelfDeposits, providerAccess))}
       title={t("DashboardMarkets.treasury.strategiesTitle")}
@@ -1193,8 +1166,9 @@ interface EarnHoldingsWorkspaceContentProps {
   environment: SdpEnvironment;
   mainnetCatalogueFailed: boolean;
   mainnetCatalogueLoading: boolean;
+  /** What waits on the owner (Earn's Needs action), under the summary. */
+  needsYou?: ReactNode;
   onDeposit: (strategy: EarnStrategy) => void;
-  onRefresh: () => void;
   onWithdrawPosition: (
     position: EarnVaultPosition,
     parSource?: EarnVaultParRedemptionSource
@@ -1216,8 +1190,8 @@ interface EarnHoldingsWorkspaceContentProps {
 }
 
 /**
- * Earn's Strategies tab, in the page column the shell titles: the summary, open positions and
- * the strategies available to deposit into.
+ * Earn's Strategies tab, in the page column the shell titles: the summary, what waits on the
+ * owner, open positions and the strategies available to deposit into.
  */
 export function EarnHoldingsWorkspaceContent({
   allocation,
@@ -1229,8 +1203,8 @@ export function EarnHoldingsWorkspaceContent({
   environment,
   mainnetCatalogueFailed,
   mainnetCatalogueLoading,
+  needsYou,
   onDeposit,
-  onRefresh,
   onWithdrawPosition,
   portfolioApy,
   positions,
@@ -1253,6 +1227,7 @@ export function EarnHoldingsWorkspaceContent({
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
       />
+      {needsYou}
       <HoldingsPositions
         balanceOf={balanceOf}
         deposits={vaultDeposits}
@@ -1274,7 +1249,6 @@ export function EarnHoldingsWorkspaceContent({
         mainnetFailed={mainnetCatalogueFailed}
         mainnetLoading={mainnetCatalogueLoading}
         onDeposit={onDeposit}
-        onRefresh={onRefresh}
         positions={positionsFailed ? undefined : positions}
         providerAccess={providerAccess}
         strategies={catalogueStrategies}

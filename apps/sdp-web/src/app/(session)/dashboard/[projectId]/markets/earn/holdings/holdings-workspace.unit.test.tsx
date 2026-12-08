@@ -16,6 +16,11 @@ import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/m
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import {
+  type DashboardHeaderTabCount,
+  DashboardHeaderTabsCountContext,
+  DashboardHeaderTabsTrailingContext,
+} from "@/components/dashboard-header-tabs-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
   isEarnOperationTerminal,
@@ -528,6 +533,15 @@ const feed: { active: Operation[]; recent: Operation[] } = { active: [], recent:
 /** Each test's SWR cache, so no feed read or operation observer carries into the next test. */
 let swrCache = new Map();
 
+/** The header tab row's trailing slot, where the read stamp renders. */
+let tabRow: HTMLDivElement;
+
+/** The counts the workspace last set beside header tabs, by tab id (null: cleared). */
+let tabCounts = new Map<string, DashboardHeaderTabCount | null>();
+const setTabCount = (tabId: string, count: DashboardHeaderTabCount | null) => {
+  tabCounts.set(tabId, count);
+};
+
 /** The test cache's `mutate`, as the feed's own pollers revalidate with it. */
 let mutateCache: ReturnType<typeof useSWRConfig>["mutate"] | undefined;
 
@@ -591,6 +605,36 @@ function escrowedExit(): Operation {
   };
 }
 
+/** A deposit into the live strategy from the live wallet that failed: short of SOL for the fee. */
+function failedDeposit(overrides: Partial<Operation> = {}): Operation {
+  return {
+    ...coreOperation("failed"),
+    id: "failed-deposit",
+    intent: {
+      kind: "earn.deposit",
+      strategyId: "earn_strategy_live",
+      source: { walletId: "cwlt_live" },
+      amount: { mint: USDC_MINT, value: "400" },
+    },
+    nextAction: null,
+    resourceRef: null,
+    result: null,
+    error: { code: "FEE_BALANCE", message: "The wallet was short of SOL for the fee." },
+    ...overrides,
+  };
+}
+
+/** Publishes `operations` as the feed's history, active while not terminal, and has it read. */
+async function publishFeed(operations: Operation[]) {
+  feed.active = operations.filter((operation) => !isEarnOperationTerminal(operation));
+  feed.recent = operations;
+  const revalidate = mutateCache;
+  if (revalidate === undefined) throw new Error("Render the workspace before publishing the feed");
+  await act(async () => {
+    await revalidate(earnQueryKeys.operations());
+  });
+}
+
 // A fresh element per call: React bails out of re-rendering a subtree handed
 // the identical element instance, which would leave the mocked hooks unread.
 // Rerendering with another view is a tab switch: the same workspace stays mounted.
@@ -598,12 +642,16 @@ const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactN
   <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
     <CaptureMutate />
     <EnglishTestI18n>
-      <EarnHoldingsWorkspace
-        providerAccess={{
-          kamino: { entitled: true, configured: true, enabled: true },
-        }}
-        view={view}
-      />
+      <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
+        <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
+          <EarnHoldingsWorkspace
+            providerAccess={{
+              kamino: { entitled: true, configured: true, enabled: true },
+            }}
+            view={view}
+          />
+        </DashboardHeaderTabsCountContext.Provider>
+      </DashboardHeaderTabsTrailingContext.Provider>
     </EnglishTestI18n>
     {beside}
   </SWRConfig>
@@ -672,6 +720,9 @@ const devnetStrategyRow = (name: string) =>
 
 beforeEach(() => {
   swrCache = new Map();
+  tabRow = document.createElement("div");
+  document.body.append(tabRow);
+  tabCounts = new Map();
   mutateCache = undefined;
   coreFeed = undefined;
   feed.active = [];
@@ -719,6 +770,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  tabRow.remove();
 });
 
 describe("EarnHoldingsWorkspace", () => {
@@ -1551,6 +1603,135 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Steakhouse USDC");
   });
 
+  it("lists a failed deposit under Needs action until a newer attempt replaces it", async () => {
+    renderWorkspace();
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+
+    await publishFeed([failedDeposit()]);
+    const block = screen
+      .getByRole("heading", { name: "Needs action 1 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
+    const row = within(block).getByRole("link");
+    expect(row.getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=failed-deposit"
+    );
+    expect(row.textContent).toContain(
+      "Steakhouse USDCThe wallet was short of SOL for the fee.$400.00"
+    );
+
+    // The next read carries the retry, so the failure leaves without a reload.
+    await publishFeed([
+      failedDeposit({
+        id: "retried-deposit",
+        status: "completed",
+        error: null,
+        createdAt: "2026-11-19T00:00:00Z",
+      }),
+      failedDeposit(),
+    ]);
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+  });
+
+  it("shows a viewer no Needs action, since each item waits on an action", async () => {
+    mocks.canWrite = false;
+    renderWorkspace();
+    await publishFeed([failedDeposit()]);
+    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+    expect(tabCounts.get("strategies")).toBeNull();
+  });
+
+  it("counts Needs action beside the Strategies tab on Strategies and Movements alike", async () => {
+    const view = renderWorkspace();
+    expect(tabCounts.get("strategies")).toBeNull();
+
+    await publishFeed([failedDeposit()]);
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
+    // Movements is the same workspace, so the count stays while it is open.
+    view.rerender(workspaceElement("movements"));
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
+
+    // The retry resolves the only item, so the count goes with it.
+    await publishFeed([
+      failedDeposit({
+        id: "retried-deposit",
+        status: "completed",
+        error: null,
+        createdAt: "2026-11-19T00:00:00Z",
+      }),
+      failedDeposit(),
+    ]);
+    expect(tabCounts.get("strategies")).toBeNull();
+
+    // Customers and Integration never mount the workspace, so leaving clears the count.
+    await publishFeed([failedDeposit()]);
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
+    view.unmount();
+    expect(tabCounts.get("strategies")).toBeNull();
+  });
+
+  it("gives the escrowed exit's link up to a recovery Needs action already lists", async () => {
+    renderWorkspace();
+    const recovery: Operation = {
+      ...escrowedExit(),
+      id: "chosen-recovery",
+      status: "prepared",
+      nextAction: { type: "select_option" },
+      resourceRef: null,
+      createdAt: "2026-11-20T00:00:00Z",
+    };
+    await publishFeed([recovery, escrowedExit()]);
+    const block = screen
+      .getByRole("heading", { name: "Needs action 1 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
+    expect(within(block).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+    );
+    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  });
+
+  it("keeps the escrowed exit's link when its recovery sits past the rows Needs action shows", async () => {
+    renderWorkspace();
+    // Five older failures fill Needs action, so the recovery is its sixth item and has no row.
+    const failures = Array.from({ length: 5 }, (_, index) =>
+      failedDeposit({
+        id: `failed-deposit-${index}`,
+        intent: {
+          kind: "earn.deposit",
+          strategyId: `earn_strategy_${index}`,
+          source: { walletId: "cwlt_live" },
+          amount: { mint: USDC_MINT, value: "400" },
+        },
+      })
+    );
+    const recovery: Operation = {
+      ...escrowedExit(),
+      id: "chosen-recovery",
+      status: "prepared",
+      nextAction: { type: "select_option" },
+      resourceRef: null,
+      createdAt: "2026-11-20T00:00:00Z",
+    };
+    await publishFeed([recovery, ...failures, escrowedExit()]);
+    const block = screen
+      .getByRole("heading", { name: "Needs action 6 waiting" })
+      .closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
+    // The tab counts every item, as the block's title does, not only the rows it shows.
+    expect(tabCounts.get("strategies")).toEqual({ count: 6, label: "need action" });
+    expect(
+      within(block)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+    ).not.toContain(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+    );
+    expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
+    );
+  });
+
   it("links Strategies to the Movements row of an exit its provider request holds", async () => {
     renderWorkspace();
     // The exited fixture is off the table, but nothing waits on its provider yet.
@@ -1795,12 +1976,40 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     ).toBeNull();
   });
 
-  it("refreshes the environment and mainnet shelves once each", async () => {
+  it("reads positions and wallets once each, both shelves and the feed, from the tab row's read stamp", async () => {
     const user = userEvent.setup();
     renderWorkspace();
+    vi.clearAllMocks();
 
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await user.click(
+      within(tabRow).getByRole("button", { name: "Refresh positions, balances and activity" })
+    );
+    await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalledOnce());
+    expect(mocks.refreshPositions).toHaveBeenCalledOnce();
     expect(mocks.refreshStrategies).toHaveBeenCalledTimes(2);
+    // The activity feed reads again too, so Movements needs no Refresh of its own.
+    await waitFor(() => expect(earnDashboardClient.operations).toHaveBeenCalled());
+    // The stamp is the shelf's one refresh now.
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  });
+
+  it("keeps the read stamp spinning until the shelves have read too", async () => {
+    let settleShelves: () => void = () => {};
+    const shelves = new Promise<void>((resolve) => {
+      settleShelves = resolve;
+    });
+    mocks.refreshStrategies.mockReturnValueOnce(shelves).mockReturnValueOnce(shelves);
+    renderWorkspace();
+    const stamp = within(tabRow).getByRole("button", {
+      name: "Refresh positions, balances and activity",
+    });
+
+    await userEvent.setup().click(stamp);
+    await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalled());
+    expect(stamp.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => settleShelves());
+    await waitFor(() => expect(stamp.getAttribute("aria-busy")).not.toBe("true"));
   });
 });
 

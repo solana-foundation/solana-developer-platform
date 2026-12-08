@@ -348,20 +348,27 @@ export interface EarnMovementsRepository {
     sharesOut: string;
   }): Promise<boolean>;
   /**
-   * Ledger inputs to the per-owner earnings figure, grouped by position
-   * (PRO-1772): finalized deposit total and finalized withdrawal payout total
-   * (both in deposit-token units, from `token_amount_settled`, so the SUMs
-   * never cross denominations), how many finalized withdrawals carry NO
-   * observed payout, how many movements are still unsettled, and how many
-   * queued withdrawal requests are still open. Failed movements are ignored:
-   * that money never moved.
+   * Ledger inputs to a position's cost basis and earnings, keyed by position
+   * (PRO-1772, PRO-2671): finalized deposit total and finalized withdrawal
+   * payout total (both in deposit-token units, so the SUMs never cross
+   * denominations), how many finalized movements carry NO observed amount,
+   * how many movements are still unsettled, how many queued withdrawal
+   * requests are still open, and how many movements or requests changed at or
+   * after `changedSince`. Failed movements add nothing: that money never
+   * moved.
+   *
+   * Keyed by position, not owner, so custody and owner-address holdings read
+   * alike. Pass only positions the caller already authorized. No project
+   * filter: custody rows can carry a null or sibling project stamp, and a
+   * missed deposit would read as yield.
    */
-  aggregateWalletMovements(params: {
+  aggregatePositionLedgers(params: {
     organizationId: string;
-    projectId: string;
     environment: SdpEnvironment;
-    ownerAddress: string;
-  }): Promise<Map<string, WalletMovementTotals>>;
+    positionIds: readonly string[];
+    /** ISO time, compared with each row's `updated_at` (the `sdp_iso_now()` shape). */
+    changedSince: string;
+  }): Promise<Map<string, PositionLedgerTotals>>;
   /**
    * SDP-wide money INTO one vault, summed across every organization on the
    * environment (ADR 0004 layer 1, PRO-1934): non-failed vault deposits
@@ -631,8 +638,8 @@ interface ShareAccountRentAttribution {
   shareAtaRentFunder?: string | null;
 }
 
-/** Per-position ledger totals behind the wallet earnings read. */
-export interface WalletMovementTotals {
+/** Per-position ledger totals behind a position's `costBasis` and `earned`. */
+export interface PositionLedgerTotals {
   /** Σ finalized deposits, deposit-token units. */
   finalizedDeposits: string;
   /** Finalized deposits whose actual amount has not been observed. */
@@ -648,6 +655,12 @@ export interface WalletMovementTotals {
    * the owner's wallet whose payout the ledger does not yet hold.
    */
   openWithdrawalRequestCount: number;
+  /**
+   * Movements and requests that changed at or after `changedSince`. Only
+   * financial transitions bump `updated_at`; scheduling and polling writes
+   * leave it alone.
+   */
+  recentChangeCount: number;
 }
 
 interface AdvanceVaultMovementInput {
@@ -1329,10 +1342,13 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       return Boolean(row);
     },
 
-    async aggregateWalletMovements(params) {
+    async aggregatePositionLedgers(params) {
+      if (params.positionIds.length === 0) return new Map();
       // Postgres numeric is exact, and every summed row shares its position's
       // deposit-token denomination. Unknown receipts contribute no invented
-      // amount and withhold earnings through the unvalued counts.
+      // amount and withhold earnings through the unvalued counts. Both halves
+      // read through a position index (idx_earn_movements_position_created,
+      // idx_earn_vault_withdrawal_requests_position).
       const result = await db
         .prepare(
           `WITH facts AS (
@@ -1357,12 +1373,12 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                          THEN 1 ELSE 0 END AS unvalued_withdrawal_count,
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
-                    0 AS open_withdrawal_request_count
+                    0 AS open_withdrawal_request_count,
+                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count
                FROM earn_movements
               WHERE organization_id = ?
-                AND project_id = ?
                 AND environment = ?
-                AND owner_address = ?
+                AND position_id = ANY(?::text[])
               UNION ALL
               -- Its own counter, not an unsettled movement: an open request can
               -- stay open for days, and the reason it drives says so.
@@ -1376,13 +1392,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status = 'fulfilled' AND request.assets_paid IS NULL
                           THEN 1 ELSE 0 END,
                      0,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
+                     -- Requests the filter below drops count through the
+                     -- updated_at their fulfilment movement copies.
+                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
                WHERE request.organization_id = ?
-                 AND request.project_id = ?
                  AND request.environment = ?
-                 AND request.owner_address = ?
-                 AND request.custody_wallet_id IS NULL
+                 AND request.position_id = ANY(?::text[])
                  -- A fulfilled request whose payout was persisted into
                  -- earn_movements is already counted by the ledger half of this
                  -- union; counting the queue projection too would double the
@@ -1402,19 +1419,20 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   COALESCE(SUM(unvalued_withdrawal_count), 0) AS unvalued_withdrawal_count,
                   COALESCE(SUM(unsettled_movement_count), 0) AS unsettled_movement_count,
                   COALESCE(SUM(open_withdrawal_request_count), 0)
-                    AS open_withdrawal_request_count
+                    AS open_withdrawal_request_count,
+                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count
              FROM facts
             GROUP BY position_id`
         )
         .bind(
+          params.changedSince,
           params.organizationId,
-          params.projectId,
           params.environment,
-          params.ownerAddress,
+          params.positionIds,
+          params.changedSince,
           params.organizationId,
-          params.projectId,
           params.environment,
-          params.ownerAddress
+          params.positionIds
         )
         .all<{
           position_id: string;
@@ -1425,8 +1443,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           unvalued_withdrawal_count: number;
           unsettled_movement_count: number;
           open_withdrawal_request_count: number;
+          recent_change_count: number;
         }>();
-      const totals = new Map<string, WalletMovementTotals>();
+      const totals = new Map<string, PositionLedgerTotals>();
       for (const row of result.results ?? []) {
         totals.set(row.position_id, {
           finalizedDeposits: row.finalized_deposits,
@@ -1436,6 +1455,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           unvaluedWithdrawalCount: Number(row.unvalued_withdrawal_count),
           unsettledMovementCount: Number(row.unsettled_movement_count),
           openWithdrawalRequestCount: Number(row.open_withdrawal_request_count),
+          recentChangeCount: Number(row.recent_change_count),
         });
       }
       return totals;

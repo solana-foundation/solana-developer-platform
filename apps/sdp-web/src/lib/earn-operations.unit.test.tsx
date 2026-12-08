@@ -6,7 +6,12 @@ import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
-import { type EarnOperationsFeed, useEarnOperation, useEarnOperations } from "./earn-operations";
+import {
+  type EarnOperationsFeed,
+  useEarnLinkedOperation,
+  useEarnOperation,
+  useEarnOperations,
+} from "./earn-operations";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("./dashboard-fetch", () => ({ dashboardRequest: transport }));
@@ -96,6 +101,72 @@ function deferred<Value>() {
   });
   return { promise, resolve: (value: Value) => finish?.(value) };
 }
+
+/** The dashboard's SWR settings without deduping, so only the hook's own options hold a read. */
+function linkedOperationWrapper() {
+  const cache = new Map();
+  return ({ children }: { children: ReactNode }) => (
+    <SWRConfig
+      value={{
+        ...DASHBOARD_SWR_CONFIG,
+        dedupingInterval: 0,
+        errorRetryInterval: 1,
+        provider: () => cache,
+      }}
+    >
+      {children}
+    </SWRConfig>
+  );
+}
+
+it("reads the operation behind a linked movement once per movement, a miss included", async () => {
+  const found: Operation = {
+    ...historyOperation("linked"),
+    resourceRef: { kind: "earn.movement", id: "movement" },
+  };
+  transport.mockImplementation(async (path: string) =>
+    page(
+      new URL(path, "https://dashboard.test").searchParams.get("movementId") === "movement"
+        ? [found]
+        : []
+    )
+  );
+  const { result, rerender } = renderHook<
+    Operation | null | undefined,
+    { movementId: string | null }
+  >(({ movementId }) => useEarnLinkedOperation(movementId), {
+    wrapper: linkedOperationWrapper(),
+    initialProps: { movementId: null },
+  });
+  expect(result.current).toBeUndefined();
+  rerender({ movementId: "movement" });
+  await waitFor(() => expect(result.current?.id).toBe("linked"));
+  rerender({ movementId: "missing" });
+  // A new link never shows the last link's row while its own read is out.
+  expect(result.current).toBeUndefined();
+  await waitFor(() => expect(result.current).toBeNull());
+  rerender({ movementId: "movement" });
+  expect(result.current?.id).toBe("linked");
+  // SWR revalidates a cached key on the next frame, so give it one.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  rerender({ movementId: null });
+  expect(result.current).toBeUndefined();
+  expect(
+    transport.mock.calls.map(([path]) => new URL(path, "https://dashboard.test").search)
+  ).toEqual(["?movementId=movement&limit=1", "?movementId=missing&limit=1"]);
+});
+
+it("names nothing when a linked movement's read fails, and does not retry it", async () => {
+  transport.mockImplementation(async () =>
+    Response.json({ error: { code: "VALIDATION_ERROR", message: "Unknown key" } }, { status: 400 })
+  );
+  const { result } = renderHook(() => useEarnLinkedOperation("movement"), {
+    wrapper: linkedOperationWrapper(),
+  });
+  await waitFor(() => expect(result.current).toBeNull());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(transport).toHaveBeenCalledOnce();
+});
 
 function renderFeed() {
   const cache = new Map();
@@ -228,6 +299,111 @@ it("freezes expanded history before More and refuses a late poll's replacement s
   await act(() => result.current.poll());
   expect(transport.mock.calls).toHaveLength(before + 1);
   expect(String(transport.mock.calls.at(-1)?.[0])).toContain("status=active");
+});
+
+/** Two readers of one feed cache: the workspace's (the read stamp's) and the Movements list's. */
+function renderReaders() {
+  const cache = new Map();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, errorRetryCount: 0 }}>
+      {children}
+    </SWRConfig>
+  );
+  return renderHook(
+    () => {
+      const stamp = useEarnOperations();
+      const list = useEarnOperations();
+      const { mutate } = useSWRConfig();
+      return { stamp, list, poll: () => mutate(earnQueryKeys.operations()) };
+    },
+    { wrapper }
+  );
+}
+
+it("clears a failed page's warning on a refresh from another reader of the feed", async () => {
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    if (query.has("cursor")) throw new Error("Older history unavailable");
+    return page([historyOperation("recent")], "history-2");
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.hasMore).toBe(true));
+
+  await act(() => result.current.list.loadMore());
+  expect(result.current.list.error).toBeDefined();
+  expect(result.current.list.isLoadingMore).toBe(false);
+
+  await act(() => result.current.stamp.refresh());
+  expect(result.current.list.error).toBeUndefined();
+});
+
+it("drops an older page that lands after a refresh, so polls keep reading new history", async () => {
+  const older = deferred<Response>();
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    if (query.has("cursor")) return older.promise;
+    return page([historyOperation("recent")], "history-2");
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.hasMore).toBe(true));
+  let loading: Promise<void> | undefined;
+  act(() => {
+    loading = result.current.list.loadMore();
+  });
+  await waitFor(() => expect(result.current.list.isLoadingMore).toBe(true));
+  await waitFor(() =>
+    expect(transport.mock.calls.some(([path]) => String(path).includes("cursor=history-2"))).toBe(
+      true
+    )
+  );
+
+  await act(() => result.current.stamp.refresh());
+  expect(result.current.list.isLoadingMore).toBe(false);
+  await act(async () => {
+    older.resolve(page([historyOperation("old-history")], "history-3"));
+    await loading;
+  });
+  expect(result.current.list.operations?.map(({ id }) => id)).not.toContain("old-history");
+
+  // Back on the newest page, a poll reads recent history as well as active work.
+  const before = transport.mock.calls.length;
+  await act(() => result.current.poll());
+  expect(transport.mock.calls).toHaveLength(before + 2);
+});
+
+it("holds Load more while a refresh reads the newest page, then pages from it", async () => {
+  const refreshed = deferred<Response>();
+  let historyReads = 0;
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    if (query.has("cursor")) return page([historyOperation("old-history")], null);
+    historyReads += 1;
+    return historyReads === 1 ? page([historyOperation("recent")], "history-2") : refreshed.promise;
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.hasMore).toBe(true));
+  let refreshing: Promise<unknown> | undefined;
+  act(() => {
+    refreshing = result.current.stamp.refresh();
+  });
+  await waitFor(() => expect(result.current.list.isRefreshingHistory).toBe(true));
+
+  await act(() => result.current.list.loadMore());
+  expect(transport.mock.calls.some(([path]) => String(path).includes("cursor="))).toBe(false);
+
+  await act(async () => {
+    refreshed.resolve(page([historyOperation("newest")], "history-3"));
+    await refreshing;
+  });
+  expect(result.current.list.isRefreshingHistory).toBe(false);
+  await act(() => result.current.list.loadMore());
+  expect(transport.mock.calls.some(([path]) => String(path).includes("cursor=history-3"))).toBe(
+    true
+  );
+  expect(result.current.list.operations?.map(({ id }) => id)).toContain("old-history");
 });
 
 it("keeps existing history visible when a background read fails", async () => {
