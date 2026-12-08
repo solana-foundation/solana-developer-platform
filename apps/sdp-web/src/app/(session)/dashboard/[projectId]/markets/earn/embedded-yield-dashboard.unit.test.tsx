@@ -282,6 +282,13 @@ describe("Earn Customers", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /next page/i }));
     expect(walletTable().getAllByRole("row")).toHaveLength(3);
+
+    const searchAfterJump = screen.getByRole("searchbox", { name: "Search wallet address" });
+    fireEvent.change(searchAfterJump, { target: { value: addresses[26] } });
+    expect(walletTable().getAllByRole("row")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 27" }));
+    expect(document.activeElement?.textContent).toBe("By wallet");
+    expect(walletTable().getAllByRole("row")).toHaveLength(26);
   });
 
   it.each([

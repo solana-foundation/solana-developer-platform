@@ -10,7 +10,7 @@ import { EmbeddedYieldPortfolioSkeleton } from "@/app/(session)/dashboard/[proje
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { TabRowReadStamp } from "@/components/read-stamp";
-import { RecordStack } from "@/components/refresh-record";
+import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -86,7 +86,7 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
   const { sdpEnvironment } = useDashboardWorkspace();
   const href = useProjectHref();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [jump, setJump] = useState<{ strategyId: string } | null>(null);
+  const [walletJump, setWalletJump] = useState<{ strategyId: string; version: number }>();
   const walletHeading = useRef<HTMLSpanElement>(null);
   const { strategies, isLoading: detailsLoading } = useEarnStrategies();
   const { summary, error, isInitialLoading, readAt, refresh } = useEarnWalletPositionSummary({
@@ -145,19 +145,27 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
               definitions={strategies}
               detailsLoading={detailsLoading}
               onShowAll={(strategyId) => {
-                setJump({ strategyId });
+                setWalletJump((current) => ({ strategyId, version: (current?.version ?? 0) + 1 }));
                 walletHeading.current?.focus();
               }}
               onToggle={(id) => setSelectedId((current) => (current === id ? null : id))}
               rows={portfolio.strategies}
               selectedId={selectedId}
             />
-            <CustomersByWallet
-              headingRef={walletHeading}
-              jump={jump}
-              strategies={portfolio.strategies}
-              wallets={portfolio.wallets}
-            />
+            <RecordBlock
+              title={
+                <span className="scroll-mt-24" ref={walletHeading} tabIndex={-1}>
+                  {t("DashboardMarkets.customers.byWallet")}
+                </span>
+              }
+            >
+              <CustomersByWallet
+                defaultStrategyId={walletJump?.strategyId}
+                key={walletJump?.version}
+                strategies={portfolio.strategies}
+                wallets={portfolio.wallets}
+              />
+            </RecordBlock>
           </>
         )}
       </RecordStack>

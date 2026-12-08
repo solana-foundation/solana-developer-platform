@@ -11,13 +11,12 @@ import { StatusText } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { CheckIcon, CircleAlertIcon, CopyIcon } from "lucide-react";
-import { type RefObject, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
-import { RecordBlock } from "@/components/refresh-record";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useCopy } from "@/lib/use-copy";
 import { usePagedList } from "@/lib/use-paged-list";
@@ -81,56 +80,44 @@ const WALLET_HEADERS = [
   ["value", "DashboardMarkets.customers.valueInStrategies"],
 ] as const;
 
+interface WalletQuery {
+  search: string;
+  strategyId?: string | null;
+}
+
 export function CustomersByWallet({
   wallets,
   strategies,
-  jump,
-  headingRef,
+  defaultStrategyId,
 }: {
   wallets: readonly CustomerWalletRow[];
   strategies: readonly CustomerStrategyRow[];
-  jump: { strategyId: string } | null;
-  headingRef: RefObject<HTMLSpanElement | null>;
+  defaultStrategyId: string | undefined;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const count = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-  const [previousJump, setPreviousJump] = useState(jump);
-  const [filter, setFilter] = useState(jump?.strategyId);
-  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState<WalletQuery>({ search: "" });
+  const filter = query.strategyId === undefined ? defaultStrategyId : query.strategyId;
   const strategy = strategies.find((row) => row.id === filter);
   const options = useMemo(
     () => strategies.map((row) => ({ value: row.id, label: row.name })),
     [strategies]
   );
   const source = strategy?.wallets ?? wallets;
+  const search = query.search;
   const matched = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return query ? source.filter((row) => row.address.toLowerCase().includes(query)) : source;
+    const address = search.trim().toLowerCase();
+    return address ? source.filter((row) => row.address.toLowerCase().includes(address)) : source;
   }, [source, search]);
   const { page, pageCount, visible, reset, setPage } = usePagedList(matched, WALLETS_PER_PAGE);
-  const changeFilter = (value: string | undefined) => {
-    setFilter(value);
+  const updateQuery = (change: Partial<WalletQuery>) => {
+    setQuery((current) => ({ ...current, ...change }));
     reset();
   };
-  const changeSearch = (value: string) => {
-    setSearch(value);
-    reset();
-  };
-  if (jump !== previousJump) {
-    setPreviousJump(jump);
-    changeFilter(jump?.strategyId);
-    changeSearch("");
-  }
 
   return (
-    <RecordBlock
-      title={
-        <span className="scroll-mt-24" ref={headingRef} tabIndex={-1}>
-          {t("DashboardMarkets.customers.byWallet")}
-        </span>
-      }
-    >
+    <>
       <ListToolbar
         filters={
           <FilterMenu
@@ -144,7 +131,7 @@ export function CustomersByWallet({
                 content: (
                   <FilterMenuOptions
                     anyLabel={t("DashboardMarkets.customers.allStrategies")}
-                    onChange={changeFilter}
+                    onChange={(strategyId) => updateQuery({ strategyId: strategyId ?? null })}
                     options={options}
                     value={strategy?.id}
                   />
@@ -158,9 +145,9 @@ export function CustomersByWallet({
           className="min-w-0 flex-1 sm:w-56 sm:flex-none"
           clear={{
             label: t("DashboardMarkets.customers.clearSearch"),
-            onClear: () => changeSearch(""),
+            onClear: () => updateQuery({ search: "" }),
           }}
-          onChange={(event) => changeSearch(event.currentTarget.value)}
+          onChange={(event) => updateQuery({ search: event.currentTarget.value })}
           placeholder={t("DashboardMarkets.customers.searchWallet")}
           value={search}
         />
@@ -210,10 +197,7 @@ export function CustomersByWallet({
           action={
             filter || search ? (
               <Button
-                onClick={() => {
-                  changeFilter(undefined);
-                  changeSearch("");
-                }}
+                onClick={() => updateQuery({ strategyId: null, search: "" })}
                 size="sm"
                 type="button"
                 variant="secondary"
@@ -227,6 +211,6 @@ export function CustomersByWallet({
       {pageCount > 1 ? (
         <ArrowPagination onPageChange={setPage} page={page} pageCount={pageCount} />
       ) : null}
-    </RecordBlock>
+    </>
   );
 }
