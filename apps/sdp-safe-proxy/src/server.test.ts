@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
-import type { SafeProxyProvider } from "@/endpoints/providers";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/release-channels";
 
 const API_CALLER = "api-k4w@sdp-test.iam.gserviceaccount.com";
