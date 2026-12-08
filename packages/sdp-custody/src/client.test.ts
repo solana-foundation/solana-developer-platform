@@ -1,5 +1,7 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   type Address,
+  address,
   blockhash,
   compileTransaction,
   createKeyPairFromPrivateKeyBytes,
@@ -26,7 +28,14 @@ import {
   type ProviderCallRecord,
 } from "#/client";
 import { type Proposal, ProviderCallError, type SignResult, type Transfer } from "#/outcome";
-import type { ProposalStatus, ProviderResponse, Sender, SignRequest } from "#/provider";
+import type {
+  DestinationState,
+  ProposalStatus,
+  ProviderResponse,
+  Sender,
+  SignRequest,
+  TransferAsset,
+} from "#/provider";
 import { createLocalSender } from "#/providers/local/sender";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
@@ -102,6 +111,7 @@ const VAULT_ADDRESSES: ProviderResponse = {
   status: 200,
   body: { addresses: [{ address: walletAddress }] },
 };
+const USDC = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 /** The vault create, its asset add, and its address read. */
 const FIREBLOCKS_WALLET_CREATED: readonly ProviderResponse[] = [
   { status: 200, body: { id: "7" } },
@@ -146,6 +156,39 @@ const SCENARIOS = {
   "transfer.cancel": {
     provider: "fireblocks",
     answers: [{ status: 200, body: { success: true } }],
+  },
+  "transfer.asset": {
+    provider: "fireblocks",
+    answers: [
+      {
+        status: 200,
+        body: [
+          {
+            id: "USDC_SOL_TEST",
+            type: "SOL_ASSET",
+            nativeAsset: "SOL_TEST",
+            issuerAddress: USDC,
+            decimals: 6,
+          },
+        ],
+      },
+    ],
+  },
+  "transfer.destination": {
+    provider: "fireblocks",
+    answers: [
+      {
+        status: 200,
+        body: [
+          {
+            id: "wallet-1",
+            name: "Payee",
+            assets: [{ id: "USDC_SOL_TEST", address: walletAddress, status: "APPROVED" }],
+          },
+        ],
+      },
+      { status: 200, body: [] },
+    ],
   },
 } as const satisfies Record<
   CustodyOperation,
@@ -206,6 +249,8 @@ type ClientAnswer =
   | Proposal
   | Transfer
   | ProposalStatus
+  | TransferAsset
+  | DestinationState
   | null
   | boolean;
 
@@ -269,6 +314,17 @@ const INVOKE = {
   "transfer.cancel": (client, signal?) => {
     assert.isDefined(client.transfer);
     return client.transfer.cancel("t-1", signal);
+  },
+  "transfer.asset": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.asset({ mint: USDC }, signal);
+  },
+  "transfer.destination": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.destination(
+      { assetId: "USDC_SOL_TEST", address: walletAddress },
+      signal
+    );
   },
 } as const satisfies Record<
   CustodyOperation,
@@ -360,6 +416,8 @@ describe("createCustodyClient", () => {
       },
     ],
     ["transfer.cancel", true],
+    ["transfer.asset", { assetId: "USDC_SOL_TEST", decimals: 6 }],
+    ["transfer.destination", "approved"],
   ] as const)("runs %s without asking for admission", async (operation, answer) => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
@@ -380,6 +438,8 @@ describe("createCustodyClient", () => {
     ["transfer.create", { phase: "pending", providerStatus: "SUBMITTED" }],
     ["transfer.read", { phase: "pending", providerStatus: "PENDING_AUTHORIZATION" }],
     ["transfer.cancel", null],
+    ["transfer.asset", null],
+    ["transfer.destination", null],
   ] as const)("records one succeeded %s call with verdict %j", async (operation, verdict) => {
     const { records, hooks } = recorder(ADMITTED);
     const { client } = scenarioClient(operation, hooks);
@@ -411,7 +471,7 @@ describe("createCustodyClient", () => {
 
     await expect(
       client.proposal.status({ by: "provider_id", id: "tx-1" }, FIREBLOCKS_SIGN_REQUEST.wallet)
-    ).resolves.toEqual({ providerId: "tx-1", providerStatus: "BROADCASTING" });
+    ).resolves.toEqual({ providerId: "tx-1", phase: "signed", providerStatus: "BROADCASTING" });
     expect(admit).not.toHaveBeenCalled();
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
   });

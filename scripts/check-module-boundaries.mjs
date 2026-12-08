@@ -117,7 +117,7 @@ const MODULE_METADATA = [
     name: "@sdp/custody",
     directory: "packages/sdp-custody",
     purpose: "Custody provider abstractions and keychain adapters.",
-    allowedDependencies: ["@sdp/redaction", "@sdp/rpc", "@sdp/types"],
+    allowedDependencies: ["@sdp/redaction", "@sdp/rpc", "@sdp/solana", "@sdp/types"],
   },
   {
     name: "@sdp/design-tokens",

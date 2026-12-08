@@ -4,7 +4,8 @@ import type {
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
-import type { Proposal, SignResult, Transfer } from "#/outcome";
+import type { z } from "zod";
+import type { CustodySignOnlyPhase, Proposal, SignResult, Transfer } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -63,11 +64,34 @@ export interface TransferExpectation {
   assetId: string;
 }
 
-/** A Custody Proposal as the provider names it, with no verdict and never a signature. */
+/** A Custody Proposal as the provider names it, with SDP's phase for it and never a signature. */
 export interface ProposalStatus {
   providerId: string;
+  phase: CustodySignOnlyPhase;
   providerStatus: string;
 }
+
+/** The provider's asset for a token, and the decimals its amounts are written in. */
+export interface TransferAsset {
+  assetId: string;
+  decimals: number;
+}
+
+/**
+ * The provider account a proposing wallet acts from, as SDP binds it when a proposal is prepared.
+ * The application stores it without reading it; only the provider's definition parses and
+ * compares it.
+ */
+export interface ProviderAccount<Account> {
+  schema: z.ZodType<Account>;
+  /** The account behind a wallet id as SDP stores it, or null for an id that names none. */
+  fromWallet(walletId: string): Account | null;
+  /** Whether the live account is exactly the one a proposal was bound to. */
+  matches(bound: Account, live: Account): boolean;
+}
+
+/** Whether the provider would already accept a destination for an asset. */
+export type DestinationState = "approved" | "pending" | "not_whitelisted";
 
 export interface ProposalRef {
   by: "provider_id" | "external_id";
@@ -108,6 +132,8 @@ export interface CustodyProviderDefinition {
    */
   walletIdPrefix: string | null;
   getWallet(send: Send, walletId: string): Promise<{ address: Address }>;
+  /** The account a proposing provider binds each proposal to. */
+  account?: ProviderAccount<unknown>;
   /** Direct Signing. */
   sign?(send: Send, request: SignRequest): Promise<SignResult>;
   /** Custody Proposal, sign-only. */
@@ -133,6 +159,16 @@ export interface CustodyProviderDefinition {
     read(send: Send, ref: ProposalRef, expected: TransferExpectation): Promise<Transfer | null>;
     /** Whether the provider took the cancellation request. That is not proof the transfer is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
+    /**
+     * The provider's asset for a mint on the current cluster (`null` is the native token), or
+     * null when the provider supports no asset, or more than one, under that mint.
+     */
+    asset(send: Send, token: { mint: Address | null }): Promise<TransferAsset | null>;
+    /** Whether the provider would already accept this destination for this asset. Moves nothing. */
+    destination(
+      send: Send,
+      destination: { assetId: string; address: string }
+    ): Promise<DestinationState>;
   };
   /** A new wallet under the provider account. The wallet id is the provider's own. */
   createWallet?(
