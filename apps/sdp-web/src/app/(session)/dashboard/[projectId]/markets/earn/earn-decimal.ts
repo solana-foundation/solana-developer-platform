@@ -1,9 +1,5 @@
-import {
-  compareDecimalAmounts,
-  formatDecimalAmount,
-  isDecimalString,
-  parseDecimalAmount,
-} from "@sdp/solana/amount";
+import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
+import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
 
 /**
  * `compareDecimalAmounts` with the fail-soft contract the money surfaces need.
@@ -36,13 +32,7 @@ export function isPositiveDecimal(value: string): boolean {
 
 /** Add provider decimal strings without routing money through a JavaScript float. */
 export function sumDecimalStrings(values: readonly string[]): string | undefined {
-  if (values.length === 0 || values.some((value) => !isDecimalString(value))) return undefined;
-  const scale = values.reduce((largest, value) => {
-    const fraction = value.split(".")[1]?.length ?? 0;
-    return Math.max(largest, fraction);
-  }, 0);
-  const total = values.reduce((sum, value) => sum + parseDecimalAmount(value, scale), 0n);
-  return formatDecimalAmount(total, scale);
+  return values.every(isDecimalString) ? sumSignedDecimalAmounts(values) : undefined;
 }
 
 /**

@@ -1,16 +1,19 @@
 "use client";
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
+import type { Operation } from "@sdp/types/operations";
+import { useMemo } from "react";
 import { NeedsYouBlock, type NeedsYouRow } from "@/components/needs-you-block";
+import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
-import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
+import { earnMovementHref, earnTabHref } from "@/lib/earn-routes";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { formatIntentAmount } from "./earn-format";
-import type { EarnNeedsYouItem } from "./earn-needs-you";
-import { earnWithdrawalPositionIds } from "./earn-withdrawal-recovery";
+import { earnMovementHolding, earnMovementKindKey } from "./earn-movement-status";
+import { type EarnNeedsYouItem, earnNeedsYouItems } from "./earn-needs-you";
 
 /** Waits read in minutes, so the clock ticks once a minute. */
 const NEEDS_YOU_TICK_MS = 60_000;
@@ -41,14 +44,32 @@ function itemReason({ operation, reason }: EarnNeedsYouItem, t: Translate): stri
 }
 
 /**
+ * What waits on this member in the shared feed. Every item waits on an action, so a member who
+ * cannot write gets none.
+ *
+ * @param operations - The shared feed's operations, or undefined before its first read.
+ * @returns What waits, oldest first.
+ */
+export function useEarnNeedsYouItems(
+  operations: readonly Operation[] | undefined
+): EarnNeedsYouItem[] {
+  const canWrite = useCanWrite();
+  return useMemo(
+    () => (operations === undefined || !canWrite ? [] : earnNeedsYouItems(operations)),
+    [canWrite, operations]
+  );
+}
+
+/**
  * Earn's Needs action block: each waiting item named by its strategy or position, why it waits, its
  * amount and how long, opening its Movements row, where its failure or review lives. Waits are
  * counted from a clock kept out of render, so the block draws once mounted.
  *
  * @param props - The block's props.
- * @param props.items - What waits, oldest first (`earnNeedsYouItems`).
+ * @param props.items - What waits, oldest first (`useEarnNeedsYouItems`).
  * @param props.positions - The holdings, to name a withdrawal by its position.
- * @param props.strategies - The shelf, to name a deposit by its strategy.
+ * @param props.strategies - The shelf, to name a deposit, or a withdrawal whose position is gone,
+ *   by its strategy (`earnMovementHolding`).
  * @returns The block, or nothing while nothing waits.
  */
 export function EarnNeedsYouBlock({
@@ -57,7 +78,7 @@ export function EarnNeedsYouBlock({
   strategies,
 }: {
   items: readonly EarnNeedsYouItem[];
-  positions: readonly Pick<EarnVaultPosition, "id" | "label">[] | undefined;
+  positions: readonly Pick<EarnVaultPosition, "id" | "label" | "providerReference">[] | undefined;
   strategies: readonly Pick<EarnStrategy, "id" | "name">[] | undefined;
 }) {
   const t = useTranslations();
@@ -67,34 +88,16 @@ export function EarnNeedsYouBlock({
   if (now === null) return null;
   const rows = items.map((item): NeedsYouRow => {
     const { operation } = item;
-    const { intent } = operation;
-    let name: string;
-    switch (intent.kind) {
-      case "earn.deposit":
-        name =
-          strategies?.find(({ id }) => id === intent.strategyId)?.name ??
-          t("DashboardEarn.core.deposit");
-        break;
-      case "earn.withdraw": {
-        const positionIds = new Set(earnWithdrawalPositionIds(operation));
-        name =
-          positions?.find(({ id }) => positionIds.has(id))?.label ??
-          t("DashboardEarn.core.withdraw");
-        break;
-      }
-      default: {
-        const exhaustive: never = intent;
-        throw new Error(`Unhandled Earn intent: ${JSON.stringify(exhaustive)}`);
-      }
-    }
     return {
       id: operation.id,
-      name,
+      name:
+        earnMovementHolding(operation, strategies, positions).name ??
+        t(earnMovementKindKey(operation)),
       reason: itemReason(item, t),
-      amount: formatIntentAmount(intent, locale, t),
+      amount: formatIntentAmount(operation.intent, locale, t),
       waited: waitedLabel(item.since, now, t),
       since: item.since,
-      href: href(earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: operation.id })),
+      href: href(earnMovementHref(operation.id)),
     };
   });
   return (

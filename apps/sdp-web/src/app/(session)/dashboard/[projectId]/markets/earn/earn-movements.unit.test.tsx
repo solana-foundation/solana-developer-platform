@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import type { Operation } from "@sdp/types/operations";
-import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as earnCoreData from "@/lib/earn-operations";
-import { EarnMovements, useEarnOperationStatusChanges } from "./earn-movements";
+import { EarnMovements } from "./earn-movements";
 import type { EarnWithdrawalRecovery } from "./earn-withdrawal-recovery";
 
 const feed = vi.hoisted(() => ({
@@ -70,7 +70,11 @@ function requestOperation(
   };
 }
 
-const escrowedPosition = { id: "closed-position", label: "Escrowed vault" };
+const escrowedPosition = {
+  id: "closed-position",
+  label: "Escrowed vault",
+  providerReference: "vault-escrowed",
+};
 
 /** What the lookup behind a "View in Earn" link answers, and every movement it was asked for. */
 const linked: { operation: Operation | null | undefined; lookups: (string | null)[] } = {
@@ -98,35 +102,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("reports a completion when the feed wins before the detail poll", () => {
-  const onChange = vi.fn();
-  feed.operations = [operation("current", "settling")];
-  const hook = renderHook(() => useEarnOperationStatusChanges(onChange));
-  expect(onChange).not.toHaveBeenCalled();
-  const completed = operation("current", "completed");
-  feed.operations = [completed];
-  hook.rerender();
-  expect(onChange).toHaveBeenCalledExactlyOnceWith(completed);
-  feed.operations = [completed];
-  hook.rerender();
-  expect(onChange).toHaveBeenCalledTimes(1);
-});
-
-it("reports a status change that is not yet a completion, such as a request settling", () => {
-  const onChange = vi.fn();
-  feed.operations = [requestOperation("submitted")];
-  const hook = renderHook(() => useEarnOperationStatusChanges(onChange));
-  const settling = requestOperation("settling");
-  feed.operations = [settling];
-  hook.rerender();
-  expect(onChange).toHaveBeenCalledExactlyOnceWith(settling);
-});
-
 it("draws a finished row without the review it no longer needs", () => {
   feed.operations = [operation("current", "completed")];
   render(<EarnMovements onUpdated={vi.fn()} />);
   expect(screen.queryByText("Waiting for settlement")).toBeNull();
-  expect(screen.getByText("completed")).toBeDefined();
+  expect(screen.getByText("withdrawn")).toBeDefined();
+});
+
+it("shows the review status once while a movement is in flight", () => {
+  feed.operations = [operation("pending", "settling")];
+  render(<EarnMovements onUpdated={vi.fn()} />);
+  expect(screen.getByText("Waiting for settlement")).toBeDefined();
+  expect(screen.queryByText("withdrawing")).toBeNull();
 });
 
 it("says there are no movements yet, and loads in rows until the first read", () => {
@@ -227,8 +214,8 @@ it("says why a finished operation failed, and nothing for one that completed", (
   ];
   render(<EarnMovements onUpdated={vi.fn()} />);
   expect(screen.getByText("The transaction expired before signing")).toBeDefined();
-  expect(screen.getByText("failed")).toBeDefined();
-  expect(screen.getByText("completed")).toBeDefined();
+  expect(screen.getByText("withdrawalFailed")).toBeDefined();
+  expect(screen.getByText("withdrawn")).toBeDefined();
 });
 
 it("explains a sponsor refusal without offering recovery for the refused transaction", () => {
@@ -244,24 +231,6 @@ it("explains a sponsor refusal without offering recovery for the refused transac
   render(<EarnMovements onUpdated={vi.fn()} />);
   expect(screen.getByText(message)).toBeDefined();
   expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
-});
-
-it("does not report historical completions or a different source's completed history", () => {
-  const onChange = vi.fn();
-  feed.operations = [operation("first-source", "settling")];
-  const hook = renderHook(() => useEarnOperationStatusChanges(onChange));
-  feed.operations = [operation("other-source", "completed")];
-  hook.rerender();
-  expect(onChange).not.toHaveBeenCalled();
-});
-
-it("immediately reports a terminal projection returned by the active query", () => {
-  const onChange = vi.fn();
-  const completed = operation("just-completed", "completed");
-  feed.operations = [completed];
-  feed.activeIds = [completed.id];
-  renderHook(() => useEarnOperationStatusChanges(onChange));
-  expect(onChange).toHaveBeenCalledExactlyOnceWith(completed);
 });
 
 it("keeps the strategy name after a full exit removes its position", () => {

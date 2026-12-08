@@ -7,7 +7,7 @@ import type {
   EarnWalletTokenTotal,
 } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +15,7 @@ import useSWR from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
@@ -189,7 +190,8 @@ async function fetchAllPositionPages<Position>(
   path: (query: URLSearchParams) => string,
   subject: string,
   afterMovementIds: readonly string[] = [],
-  observeMinimumSlot?: (slot: number) => void
+  observeMinimumSlot?: (slot: number) => void,
+  observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<Position[]> {
   return fetchAllCursorPages<Position>({
     subject,
@@ -198,10 +200,15 @@ async function fetchAllPositionPages<Position>(
       const query = new URLSearchParams({ limit: String(EARN_PAGE_SIZE) });
       if (before) query.set("before", before);
       if (afterMovementIds.length > 0) query.set("afterMovementIds", afterMovementIds.join(","));
+      if (!before && observeSummary) query.set("includeSummary", "true");
 
       const body = await requestJsonOk<{
-        data: PositionPage<Position> & { balanceReadContext?: unknown };
+        data: PositionPage<Position> & { balanceReadContext?: unknown; summary?: unknown };
       }>(path(query));
+      if (!before && observeSummary) {
+        const summary = earnCoreSummarySchema.safeParse(body.data.summary);
+        if (summary.success) observeSummary(summary.data);
+      }
       if (afterMovementIds.length > 0) {
         const context = earnBalanceReadContextSchema.safeParse(body.data.balanceReadContext);
         const acknowledgedMovements = new Set(context.success ? context.data.afterMovementIds : []);
@@ -226,13 +233,15 @@ async function fetchAllPositionPages<Position>(
  */
 export async function fetchEarnVaultPositions(
   afterMovementIds: readonly string[] = [],
-  observeMinimumSlot?: (slot: number) => void
+  observeMinimumSlot?: (slot: number) => void,
+  observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnVaultPosition[]> {
   const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
     (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
     "Vault positions",
     afterMovementIds,
-    observeMinimumSlot
+    observeMinimumSlot,
+    observeSummary
   );
   return positions.map((position) => {
     if (!("walletId" in position.source)) throw new Error("Invalid custody position identity");
@@ -248,6 +257,7 @@ export async function fetchEarnVaultPositions(
 /** A positions snapshot and client read times, used to refresh after confirmation. */
 export interface EarnVaultPositionsRead {
   positions: EarnVaultPosition[];
+  summary?: EarnCorePositionSummary;
   startedAt: number;
   landedAt: number;
   afterMovementIds?: readonly string[];
@@ -292,7 +302,12 @@ function vaultBalanceReadBatches(
 
 /** At most two portfolio reads at once, even after a prolonged outage. */
 async function readVaultBalanceBatches(batches: readonly string[][]) {
-  const results: { batch: string[]; positions: EarnVaultPosition[]; minimumSlot?: number }[] = [];
+  const results: {
+    batch: string[];
+    positions: EarnVaultPosition[];
+    minimumSlot?: number;
+    summary?: EarnCorePositionSummary;
+  }[] = [];
   let next = 0;
   let stopped = false;
   async function readNext(): Promise<void> {
@@ -302,10 +317,19 @@ async function readVaultBalanceBatches(batches: readonly string[][]) {
     if (!batch) return;
     try {
       let minimumSlot: number | undefined;
-      const positions = await fetchEarnVaultPositions(batch, (slot) => {
-        minimumSlot = Math.max(minimumSlot ?? 0, slot);
-      });
-      results[index] = { batch, positions, minimumSlot };
+      let summary: EarnCorePositionSummary | undefined;
+      const positions = await fetchEarnVaultPositions(
+        batch,
+        (slot) => {
+          minimumSlot = Math.max(minimumSlot ?? 0, slot);
+        },
+        batches.length === 1
+          ? (value) => {
+              summary = value;
+            }
+          : undefined
+      );
+      results[index] = { batch, positions, minimumSlot, summary };
       return readNext();
     } catch (error) {
       stopped = true;
@@ -350,7 +374,14 @@ export async function readEarnVaultPositions(
     }
     positions = [...combined.values()];
   }
-  return { positions, startedAt, landedAt: Date.now(), afterMovementIds, minimumSlot };
+  return {
+    positions,
+    summary: reads[0]?.summary,
+    startedAt,
+    landedAt: Date.now(),
+    afterMovementIds,
+    minimumSlot,
+  };
 }
 
 /** Read only changed positions, preserving the same movement and slot checks as a full read. */
@@ -521,13 +552,19 @@ export function useEarnVaultPositions() {
           position,
         ])
       );
-      // A late collection read cannot erase a newly observed deposit or replace its value.
+      // A partial or superseded read cannot certify the portfolio's aggregate.
+      let summary = incoming.summary;
       for (const position of latest.current?.positions ?? []) {
-        if ((observedVersions.current.get(position.id) ?? -1) > readVersion)
+        if ((observedVersions.current.get(position.id) ?? -1) > readVersion) {
           positions.set(position.id, position);
+          summary = undefined;
+        }
       }
       for (const id of closed.current) {
-        if ((observedVersions.current.get(id) ?? -1) > readVersion) positions.delete(id);
+        if ((observedVersions.current.get(id) ?? -1) > readVersion) {
+          positions.delete(id);
+          summary = undefined;
+        }
       }
       const minimumSlot = retainedMinimumSlot(incoming, observedSlots.current);
       for (const position of incoming.positions) {
@@ -545,7 +582,7 @@ export function useEarnVaultPositions() {
         if (slot !== undefined)
           observedSlots.current.set(position.id, Math.max(previousSlot ?? 0, slot));
       }
-      const merged = { ...incoming, minimumSlot, positions: [...positions.values()] };
+      const merged = { ...incoming, summary, minimumSlot, positions: [...positions.values()] };
       latest.current = merged;
       return merged;
     },

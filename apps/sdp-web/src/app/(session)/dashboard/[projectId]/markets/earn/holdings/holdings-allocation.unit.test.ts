@@ -1,3 +1,4 @@
+import type { EarnCoreTokenTotal } from "@sdp/types/earn-core";
 import { SOL_MINT, type WellKnownTokenSymbol, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,6 +7,7 @@ import {
   type HoldingsAllocationPosition,
   type HoldingsAllocationWallet,
   heldVaultShareMints,
+  holdingsEarnedUsd,
   isOpenVaultPosition,
   summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
@@ -23,6 +25,39 @@ const UNKNOWN_MINT = "Unknown11111111111111111111111111111111111";
 const ISSUED_MINT = "Issued11111111111111111111111111111111111111";
 const SHARE_MINT = "Share1111111111111111111111111111111111111";
 const UNRECORDED_SHARE_MINT = "ShareUnrecorded11111111111111111111111111111";
+
+describe("holdingsEarnedUsd", () => {
+  function token(tokenMint: string, earned: string | null): EarnCoreTokenTotal {
+    return {
+      tokenMint,
+      earned,
+      costBasis: earned === null ? null : "0.5",
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+    };
+  }
+
+  it("uses the API net figures without summing individual position balances", () => {
+    expect(
+      holdingsEarnedUsd({
+        costBasisCoverage: "complete",
+        totalsByToken: [token(USDC_MINT, "-0.000002"), token(USDG_MINT, "0.000001")],
+      })
+    ).toBe("-0.000001");
+    expect(holdingsEarnedUsd({ costBasisCoverage: "complete", totalsByToken: [] })).toBe("0");
+  });
+
+  it("withholds the amount when cost basis, earnings, or dollar value is unknown", () => {
+    expect(holdingsEarnedUsd(undefined)).toBeUndefined();
+    expect(holdingsEarnedUsd({ costBasisCoverage: "unknown", totalsByToken: [] })).toBeUndefined();
+    for (const total of [token(USDC_MINT, null), token(UNKNOWN_MINT, "1")]) {
+      expect(
+        holdingsEarnedUsd({ costBasisCoverage: "complete", totalsByToken: [total] })
+      ).toBeUndefined();
+    }
+  });
+});
 
 function wallet(
   balances: HoldingsAllocationBalance[] | undefined,

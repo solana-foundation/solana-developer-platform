@@ -42,13 +42,13 @@ describe("Markets dashboard headers", () => {
     expect(config.routeTabs).toBeUndefined();
   });
 
-  it("centers the shared Markets title on DvP", () => {
+  it("centers the shared Markets title over the Trades page column", () => {
     const config = getDashboardPageConfig("/dashboard/markets/dvp", t, []);
 
     expect(config).toMatchObject({
       title: "Shared.dashboardShell.markets",
       titlePosition: "center",
-      contentWidthClass: "max-w-none",
+      contentWidthClass: "max-w-page",
     });
     expect(config.headerTabs).toBeUndefined();
     expect(config.routeTabs).toBeUndefined();

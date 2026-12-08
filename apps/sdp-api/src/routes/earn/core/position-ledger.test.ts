@@ -57,6 +57,14 @@ describe("Earn position ledger", () => {
     expect(earnedFigures(null, "10")).toEqual({ costBasis: null, earned: null });
   });
 
+  it("keeps a sub-cent withdrawal-quote difference exact and withholds it during settlement", () => {
+    expect(earnedFigures(principal("0.5", "0", false), "0.499999")).toEqual({
+      costBasis: "0.5",
+      earned: "-0.000001",
+    });
+    expect(earnedFigures(principal("0.5", "0", true), "0.499999").earned).toBeNull();
+  });
+
   it("combines claims only when every one is known", () => {
     expect(
       combineSettledPrincipals([principal("3", "0", false), principal("2", "0.5", false)])

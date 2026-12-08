@@ -7,6 +7,7 @@ import {
   multiplyDecimalAmounts,
   subtractDecimalAmounts,
   sumDecimalAmounts,
+  sumSignedDecimalAmounts,
 } from "./decimal";
 import { SdpPaymentsError } from "./errors";
 
@@ -42,6 +43,20 @@ describe("sumDecimalAmounts", () => {
       () => sumDecimalAmounts([half, half]),
       (error) => error instanceof SdpPaymentsError && error.statusCode === 400
     );
+  });
+});
+
+describe("sumSignedDecimalAmounts", () => {
+  it("preserves exact mixed-scale gains and losses", () => {
+    assert.equal(sumSignedDecimalAmounts(["10", "-2.345", "0.005"]), "7.66");
+    assert.equal(sumSignedDecimalAmounts(["1.5", "-4"]), "-2.5");
+    assert.equal(sumSignedDecimalAmounts(["1", "-1.0"]), "0");
+  });
+
+  it("withholds the sum for empty, invalid or out-of-range amounts", () => {
+    assert.equal(sumSignedDecimalAmounts([]), undefined);
+    assert.equal(sumSignedDecimalAmounts(["-", "1"]), undefined);
+    assert.equal(sumSignedDecimalAmounts(["1".repeat(80)]), undefined);
   });
 });
 

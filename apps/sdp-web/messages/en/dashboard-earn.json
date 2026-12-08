@@ -54,11 +54,37 @@
         "integration": "Integration"
       }
     },
-    "landing": {
-      "earnHeading": "Earn",
-      "settlementHeading": "Settlement",
-      "treasuryTileDescription": "Earn on idle custody cash.",
-      "programTileDescription": "Offer yield in your product."
+    "overview": {
+      "inStrategies": "In strategies",
+      "heldMore": "{count} more strategies",
+      "available": "available",
+      "earned": "earned",
+      "loss": "loss",
+      "earnedCaption": "Current position value plus settled withdrawals, minus settled deposits. Fees, rounding, or changes in position value can lower the result.",
+      "earnedUnavailable": "Shows once every open position's earnings are known",
+      "actionsLabel": "Put money to work",
+      "depositTile": "Deposit into a strategy",
+      "depositTileBody": "From a custody wallet.",
+      "newTradeTile": "New trade",
+      "newTradeTileBody": "Both legs move, or neither.",
+      "tradingUnavailable": "Trading is unavailable in this environment.",
+      "offerYieldTile": "Offer yield",
+      "offerYieldTileBody": "To your own customers.",
+      "withdrawTile": "Withdraw",
+      "withdrawTileBody": "Back to the funding wallet.",
+      "zeroTitle": "Nothing at work yet",
+      "zeroBody": "Money shows here once a custody wallet holds a stablecoin. Fund a wallet first, then deposit into a strategy.",
+      "zeroBodyWithTrades": "Money shows here once a custody wallet holds a stablecoin. Fund a wallet first, then deposit into a strategy or start a trade.",
+      "fundWallet": "Fund a wallet",
+      "loadFailedTitle": "Couldn't load Markets",
+      "loadFailedDescription": "Your positions and wallet balances could not be read. Nothing was changed.",
+      "recentMovements": "Recent movements",
+      "allMovements": "All movements",
+      "movementTime": "Time",
+      "movementStatus": "Status",
+      "movementStrategy": "Strategy",
+      "movementAmount": "Amount",
+      "movementsFailed": "Recent movements could not be read."
     },
     "liquidity": {
       "instant": "Instant",
@@ -1173,6 +1199,17 @@
       "waitedMinutes": "{count}m",
       "waitedHours": "{count}h",
       "waitedDays": "{count}d"
+    },
+    "movementStatus": {
+      "depositing": "Depositing",
+      "deposited": "Deposited",
+      "depositFailed": "Deposit failed",
+      "withdrawing": "Withdrawing",
+      "withdrawn": "Withdrawn",
+      "withdrawalFailed": "Withdrawal failed",
+      "sharesReturned": "Shares returned",
+      "recovered": "Recovered",
+      "cancelled": "Cancelled"
     }
   }
 }

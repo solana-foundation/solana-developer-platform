@@ -17,6 +17,25 @@ the header strip. Every tab shares the core Earn API. New money uses
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
 
+## Markets overview
+
+`markets/page.tsx` renders `MarketsOverview` (`markets/markets-overview.tsx`).
+With Earn on it calls `useHoldingsSummary`, the hook Strategies calls, so the
+two share every SWR key and its "In strategies" is Strategies' figure from the
+same read: never give it a read or a sum of its own. It reads the shared feed
+for Needs action and Recent movements; the settlement refresh comes with
+`useHoldingsSummary`. Each recent movement opens its Movements row; held
+strategies stay plain rows until the strategy record exists (PRO-2678). "Nothing
+at work yet" shows only once the feed has nothing on the move, and the failure
+panel replaces the hero only when a first positions or wallets read failed. With
+Earn off it draws DvP's tiles and reads nothing from Earn; with DvP off it names
+no trade. Earnings come from the API's custody position summary on the first
+positions page. A partial confirmation read withholds the figure until the
+next full read. A negative net return displays as a loss. Derivations live in
+`markets-overview.data.ts`, the tiles rule in
+`markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
+both shared with the route skeleton.
+
 ## Data and action seams
 
 - `src/lib/earn-client.ts` is the typed HTTP client with an injected transport.
@@ -54,17 +73,21 @@ its last financial status and scope the unavailable error to that operation.
 Stale feed data cannot restart the watch; explicitly reopening the dialog can.
 Network failures retain backoff and never count as missing rows.
 
-The default activity view polls active work and the newest 50 history entries.
-Older pages load on demand and keep their snapshot while expanded; the tab
-row's read stamp returns the list to the newest page. Paging state lives in one
+The default activity view polls active work and the newest 50 movement history
+entries. The history query excludes preparations before pagination. The active
+query still includes route choices waiting on the project.
+Older pages load on demand and keep their snapshot while expanded. In that case
+Markets reads a live newest page without changing the saved cursor. The tab
+row's read stamp returns Movements to the newest page. Paging state lives in one
 cache key every reader shares (the stamp refreshes the workspace's reader, not
 the list's), so a refresh clears a failed page, drops one still loading, and
 holds Load more until the newest page is read. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
 either feed or detail must refresh holdings on Strategies and Movements alike:
-the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
-whichever of the two is open.
-A transaction's View in Earn opens
+`useHoldingsSummary` watches the feed (`useEarnOperationStatusChanges`) and
+refreshes what a settlement changed (`refreshSettledHoldings`), so the holdings
+workspace, whichever tab is open, and the Markets overview get it by calling it.
+A transaction's View in Earn (`earnMovementHref`) opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
 the row whose operation id or `earn.movement` reference matches. When the
 loaded feed has no such row, one read (`useEarnLinkedOperation`,
@@ -116,8 +139,10 @@ on Strategies, which no longer lists the position, links to that row by the
 same rule (`firstRecoverableWithdrawal`), unless Needs action already lists a
 recovery its owner opened for that position.
 
-Needs action (`earn-needs-you.ts`, drawn by `EarnNeedsYouBlock` under the
-Strategies summary for members who can write) lists what waits on a person,
+Needs action (`earn-needs-you.ts`, read through `useEarnNeedsYouItems`, which
+lists nothing for a member who cannot write, and drawn by `EarnNeedsYouBlock`
+under the Strategies summary and on the Markets overview)
+lists what waits on a person,
 derived from the operations feed with no store of its own, where only the latest
 attempt counts: the latest deposit from a wallet into a strategy failed (one its
 owner cancelled does not count), or the latest withdrawal from a position waits

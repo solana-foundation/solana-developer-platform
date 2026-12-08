@@ -70,11 +70,13 @@ const MODULE_METADATA = [
     purpose: "Dashboard application.",
     // @sdp/issuance is imported only through its mosaic-free `capabilities`
     // subpath (the advanced-settings catalog + lookups the editor renders).
+    // @sdp/payments supplies shared exact arithmetic through its decimal subpath.
     allowedDependencies: [
       "@sdp/api-catalog",
       "@sdp/design-tokens",
       "@sdp/ip",
       "@sdp/issuance",
+      "@sdp/payments",
       "@sdp/private-channels",
       "@sdp/redaction",
       "@sdp/solana",

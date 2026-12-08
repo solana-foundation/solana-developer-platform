@@ -386,17 +386,14 @@ async function loadEarnPositions(
           hasMore: false,
         }
       : await readPage(before, query.limit);
-  // Retained catalogue metadata gives discovered selectors a stable instrument
-  // identity; deprecated strategies remain readable for existing holdings.
-  const strategies = await getEarnRepository(c).listShareMintedStrategies({
-    environment,
-    hostCluster: cluster,
-  });
+  const readCatalogue = () =>
+    getEarnRepository(c).listShareMintedStrategies({ environment, hostCluster: cluster });
   const discoverySource = discoverySourceOf(query);
+  const discoveryCatalogue = query.discover ? await readCatalogue() : undefined;
   const discoveredRows =
-    query.discover && discoverySource
+    discoveryCatalogue && discoverySource
       ? buildDiscoveredEarnPositionRows(
-          strategies,
+          discoveryCatalogue,
           {
             source: discoverySource,
             organizationId: auth.organizationId,
@@ -407,7 +404,8 @@ async function loadEarnPositions(
         )
       : [];
   const discoveredIds = new Set(discoveredRows.map((row) => row.id));
-  const candidateRows = [...page.rows, ...discoveredRows].sort(newestFirst);
+  const candidateRows =
+    discoveredRows.length > 0 ? [...page.rows, ...discoveredRows].sort(newestFirst) : page.rows;
   const addresses = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
   const discoveryObservations = {
     completedScopes: new Set<string>(),
@@ -443,7 +441,6 @@ async function loadEarnPositions(
     for (const [id, value] of next.live) live.set(id, value);
     observedRows.push(...page.rows.filter((row) => !next.closedPositionIds.has(row.id)));
   }
-  const strategyIds = earnStrategyIdsByInstrument(strategies);
   const holdingsById = new Map(holdings.map((holding) => [holding.id, holding]));
   const observedIds = new Set(observedRows.map((row) => row.id));
   const eligible =
@@ -458,13 +455,18 @@ async function loadEarnPositions(
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
   const feeSponsored = isEarnVaultSponsorshipEnabled(c.env, cluster);
-  // After every live read, so each movement those reads reflect has a ledger row.
-  const principals = await readSettledPrincipals(
-    repo,
-    scope,
-    query.includeSummary ? hydratedRows : visible,
-    liveReadStartedAt
-  );
+  const [principals, strategies] = await Promise.all([
+    // After every live read, so each movement those reads reflect has a ledger row.
+    readSettledPrincipals(
+      repo,
+      scope,
+      query.includeSummary ? hydratedRows : visible,
+      liveReadStartedAt
+    ),
+    // Only legacy rows missing a strategy ID need retained catalogue metadata.
+    discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),
+  ]);
+  const strategyIds = earnStrategyIdsByInstrument(strategies);
   const positions: EarnCorePosition[] = visible.map((row) => {
     const holding = holdingsById.get(row.id);
     if (!holding) throw internalError("Earn position is missing its instrument identity");
@@ -490,7 +492,7 @@ async function loadEarnPositions(
     coverage: query.discover ? "integrated_catalogue_positions" : "sdp_tracked_positions",
     discovery: query.discover
       ? {
-          strategyCount: strategies.length,
+          strategyCount: discoveryCatalogue?.length ?? 0,
           unavailableStrategyCount: discoveredRows.filter((row) => {
             const holding = holdingsById.get(row.id);
             return (

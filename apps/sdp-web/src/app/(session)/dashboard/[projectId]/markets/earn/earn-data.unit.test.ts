@@ -233,6 +233,43 @@ function vaultPosition(
 }
 
 describe("fetchEarnVaultPositions", () => {
+  it("carries the API's custody summary on the first read without another request", async () => {
+    const summary = {
+      costBasisCoverage: "complete",
+      unknownCostBasisPositionCount: 0,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      totalsByStrategy: [],
+      totalsByToken: [
+        {
+          tokenMint: USDC,
+          walletCount: 1,
+          positionCount: 1,
+          unavailablePositionCount: 0,
+          costBasis: "0.5",
+          earned: "-0.000001",
+        },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        data: {
+          positions: [vaultPosition("veda", "veda")],
+          summary,
+          hasMore: false,
+          nextCursor: null,
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const read = await readEarnVaultPositions();
+    expect(read.summary).toEqual(summary);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("sourceType=wallet");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includeSummary=true");
+  });
+
   it("requires the API to acknowledge every confirmed movement on the balance read", async () => {
     const data = { positions: [vaultPosition("vault_1")], hasMore: false, nextCursor: null };
     const fetchMock = vi

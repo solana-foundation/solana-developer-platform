@@ -24,7 +24,6 @@ import {
   compareUnsignedDecimals,
   isPositiveDecimal,
   sortByOptionalDecimal,
-  sumDecimalStrings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
   type EarnProviderAccess,
@@ -45,20 +44,20 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import {
+  BalanceRefreshing,
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import {
   earnMintAsset,
   earnStrategyAsset,
-  earnStrategyReferenceKey,
+  earnStrategyRateValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-table-layout";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
-import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import {
   type EarnVaultPositionUiStatus,
   earnVaultDepositUiState,
@@ -80,9 +79,14 @@ import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
-import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
+import { earnMovementHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { type HoldingsAllocation, isOpenVaultPosition } from "./holdings-allocation";
+import {
+  type HoldingsAllocation,
+  holdingsSummaryHints,
+  isOpenVaultPosition,
+  strategyPositionValue,
+} from "./holdings-allocation";
 import {
   HOLDINGS_POSITION_COLUMNS,
   HOLDINGS_POSITIONS_BODY,
@@ -212,33 +216,6 @@ function displayedVaultPositions(
   return [...provisional, ...authoritative];
 }
 
-function strategyPositionValue(
-  strategy: EarnStrategy,
-  positions: readonly EarnVaultPosition[] | undefined,
-  /** Undefined when the witness is unavailable, so nothing can be certified. */
-  unrecordedShareMints: ReadonlySet<string> | undefined
-): { count: number; unrecorded?: boolean; value?: string } {
-  const active = (positions ?? []).filter(
-    (position) =>
-      isOpenVaultPosition(position) &&
-      earnStrategyReferenceKey(position.provider, position.providerReference) ===
-        earnStrategyReferenceKey(strategy.provider, strategy.providerReference)
-  );
-  // Applies to a row WITH recorded positions too, not just an empty one: a
-  // second wallet holding this vault's shares with no row behind them makes
-  // the recorded figure a floor, and printing it would contradict the summary
-  // and that wallet's tile, which both read unavailable here. Without the
-  // witness at all, "no active position" is equally unsupportable.
-  const unrecorded =
-    unrecordedShareMints === undefined ||
-    (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
-  if (unrecorded) return { count: active.length, unrecorded };
-  if (active.length === 0) return { count: 0 };
-  const values = active.map(earnVaultHoldingValue);
-  if (values.some((value) => value === undefined)) return { count: active.length };
-  return { count: active.length, value: sumDecimalStrings(values as string[]) };
-}
-
 function holdingsStrategiesDisclosureKey(
   shelfDeposits: HoldingsShelfDeposits,
   providerAccess: EarnProviderAccess | null
@@ -267,22 +244,6 @@ function balanceReadState(
   if (syncing) return "syncing";
   if (lastVerifiedAt !== undefined) return "stale";
   return "live";
-}
-
-/**
- * A figure whose read is in flight: a placeholder the figure's own size, so the row keeps its
- * height, named for assistive tech. Affected amounts wait for a verified read rather than
- * showing the one before the movement.
- */
-function BalanceRefreshing({ className }: { className: string }) {
-  const t = useTranslations();
-  const label = t("DashboardMarkets.treasury.positionBalanceSyncing");
-  return (
-    <div aria-label={label} className="flex items-center" role="status">
-      <span className="sr-only">{label}</span>
-      <SkeletonBlock className={className} />
-    </div>
-  );
 }
 
 function SortableNumericTableHead({
@@ -339,12 +300,7 @@ function HoldingsSummary({
   const locale = useLocale();
   if (isLoading) return <EarnSummarySkeleton />;
 
-  const deployedHint =
-    allocation.deployedValue !== undefined
-      ? undefined
-      : allocation.deployedAbsence === "unreconciled"
-        ? t("DashboardMarkets.treasury.summaryDeployedUnreconciled")
-        : t("DashboardMarkets.treasury.summaryDeployedUnavailable");
+  const hints = holdingsSummaryHints(allocation);
   return (
     <EarnSummary
       figure={
@@ -354,22 +310,15 @@ function HoldingsSummary({
           formatUsd(allocation.deployedValue, locale)
         )
       }
-      hint={deployedHint}
+      hint={hints.deployed && t(hints.deployed)}
       label={t("DashboardMarkets.treasury.summaryDeposited")}
       stats={[
         {
           id: "cash",
-          hint: t(
-            allocation.availableCash === undefined
-              ? "DashboardMarkets.treasury.summaryCashUnavailable"
-              : "DashboardMarkets.treasury.summaryCashCaption"
-          ),
+          hint: t(hints.cash),
           label: t("DashboardMarkets.treasury.summaryLineCash"),
-          value: refreshing ? (
-            <BalanceRefreshing className="h-4 w-12" />
-          ) : (
-            formatUsd(allocation.availableCash, locale)
-          ),
+          value: formatUsd(allocation.availableCash, locale),
+          refreshing,
         },
         {
           id: "apy",
@@ -379,11 +328,8 @@ function HoldingsSummary({
               : "DashboardMarkets.treasury.summaryApyCaption"
           ),
           label: t("DashboardMarkets.treasury.summaryLineApy"),
-          value: refreshing ? (
-            <BalanceRefreshing className="h-4 w-12" />
-          ) : (
-            formatProviderApy(estimatedApy, locale)
-          ),
+          value: formatProviderApy(estimatedApy, locale),
+          refreshing,
         },
       ]}
     />
@@ -748,11 +694,7 @@ function HoldingsPositions({
       aside={
         recoverableWithdrawalId === undefined ? undefined : (
           <Button asChild size="sm" variant="outline">
-            <DashboardTabLink
-              href={href(
-                earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: recoverableWithdrawalId })
-              )}
-            >
+            <DashboardTabLink href={href(earnMovementHref(recoverableWithdrawalId))}>
               {t("DashboardEarn.core.recoveryOptions")}
             </DashboardTabLink>
           </Button>
@@ -817,10 +759,6 @@ function StrategyAction({
   );
 }
 
-function strategyRateValue(strategy: EarnStrategy): string | undefined {
-  return strategy.rate ? (strategy.rate.value ?? undefined) : strategy.currentApy;
-}
-
 function StrategyRate({ strategy }: { strategy: EarnStrategy }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -834,7 +772,7 @@ function StrategyRate({ strategy }: { strategy: EarnStrategy }) {
   });
   return (
     <span className="inline-flex items-center justify-end gap-1.5">
-      {formatProviderApy(strategyRateValue(strategy), locale)}
+      {formatProviderApy(earnStrategyRateValue(strategy), locale)}
       <InfoHint text={`${provenance} ${observation}`} />
     </span>
   );
@@ -865,7 +803,7 @@ function StrategyTable({
     const sortedByMetric = sortByOptionalDecimal(
       strategies,
       strategySort.field === "apy"
-        ? (strategy) => knownWireDecimal(strategyRateValue(strategy))
+        ? (strategy) => knownWireDecimal(earnStrategyRateValue(strategy))
         : (strategy) => knownWireDecimal(strategyTvlUsd(strategy)),
       strategySort.direction
     );

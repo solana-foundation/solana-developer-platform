@@ -146,6 +146,8 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 
 - `status=active` for everything not yet final, including preparations still
   waiting for a signature or a route choice.
+- `status=movement` for movement history. Preparations are excluded before
+  pagination, so they never take a slot on a page of movements.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.

@@ -19,7 +19,7 @@ import {
   EarnMovementsPageSkeleton,
   EarnStrategiesSkeleton,
   EmbeddedYieldPortfolioSkeleton,
-  MarketsLandingSkeleton,
+  MarketsOverviewSkeleton,
 } from "./markets-route-skeletons";
 
 /**
@@ -48,7 +48,7 @@ function textOutsideTags(markup: string): string {
 }
 
 const SKELETONS = [
-  ["MarketsLanding", () => <MarketsLandingSkeleton earn dvp />],
+  ["MarketsOverview", () => <MarketsOverviewSkeleton earn dvp />],
   ["EarnStrategies", EarnStrategiesSkeleton],
   ["EarnMovements", EarnMovementsPageSkeleton],
   ["EmbeddedYieldPortfolio", EmbeddedYieldPortfolioSkeleton],
@@ -154,21 +154,26 @@ describe("DvP route skeletons", () => {
     expect(occurrences(html, "data-loading-create-leg")).toBe(2);
     expect(html).not.toContain("440px");
     // WizardFrame's default width, on the stepper, the stage and the footer alike.
-    expect(occurrences(html, "max-w-3xl")).toBe(3);
+    expect(occurrences(html, "max-w-flow")).toBe(3);
     expect(html).not.toContain("max-w-6xl");
   });
 
   it.each([
-    [{ earn: true, dvp: true }, 2, 3],
-    [{ earn: true, dvp: false }, 1, 2],
-    [{ earn: false, dvp: true }, 1, 1],
+    [{ earn: true, dvp: true }, 1, 4],
+    [{ earn: true, dvp: false }, 1, 3],
+    [{ earn: false, dvp: true }, 0, 2],
   ])(
-    "draws a landing group and a tile per path the page renders for %o",
-    (modules, groups, tiles) => {
-      const html = renderToStaticMarkup(<MarketsLandingSkeleton {...modules} />);
-      expect(occurrences(html, "<section")).toBe(groups);
+    "draws the overview's hero and a tile per tile a writer gets for %o",
+    (modules, heroes, tiles) => {
+      const html = renderToStaticMarkup(<MarketsOverviewSkeleton {...modules} />);
+      expect(occurrences(html, 'data-markets-loading="hero"')).toBe(heroes);
       // The ActionTile's 120px height and its control corners.
       expect(html.match(/h-30 w-full rounded-control/g)).toHaveLength(tiles);
     }
   );
+
+  it("holds three strategy rows in the hero, whatever the page lists", () => {
+    const html = renderToStaticMarkup(<MarketsOverviewSkeleton dvp earn />);
+    expect(occurrences(html, 'data-markets-loading="strategy"')).toBe(3);
+  });
 });

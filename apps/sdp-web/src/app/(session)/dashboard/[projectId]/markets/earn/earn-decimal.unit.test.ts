@@ -22,5 +22,6 @@ describe("Earn unsigned decimal utilities", () => {
     expect(sumDecimalStrings(["9007199254740993.5", "0.25", "1"])).toBe("9007199254740994.75");
     expect(sumDecimalStrings(["1", "1,5"])).toBeUndefined();
     expect(sumDecimalStrings([])).toBeUndefined();
+    expect(sumDecimalStrings(["1", "-0.5"])).toBeUndefined();
   });
 });

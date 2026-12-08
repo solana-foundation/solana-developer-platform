@@ -10,6 +10,7 @@ import {
 import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
+  dashboardOverviewColumnsClassName,
 } from "@/components/dashboard-workspace-panel";
 import { TabRowReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
@@ -22,11 +23,11 @@ import {
   HOLDINGS_STRATEGIES_BODY,
   HOLDINGS_STRATEGY_COLUMNS,
 } from "./earn/holdings/holdings-layout";
+import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-frame";
+import { marketsOverviewTiles } from "./markets-overview-layout";
 
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
-const EARN_PATH_SKELETON_IDS = ["strategies", "customers"];
-const DVP_PATH_SKELETON_IDS = ["dvp"];
 
 /**
  * The guide intro's lines, each hidden from the paragraph width where the English copy rewraps
@@ -43,41 +44,32 @@ const GUIDE_INTRO_LINES = [
   { id: "six", hidden: "@min-[20.5625rem]:hidden" },
 ] as const satisfies readonly { id: string; hidden: string | undefined }[];
 
-/** A landing group: its 24px heading line, then a tile per path, two to a row. */
-function MarketsPathGroupSkeleton({ paths }: { paths: readonly string[] }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-4">
-      <div className="flex h-6 items-center">
-        <SkeletonBlock className="h-4 w-24" />
-      </div>
-      <div className="grid min-w-0 grid-cols-2 gap-2">
-        {paths.map((id) => (
-          <SkeletonBlock className="h-30 w-full rounded-control" key={id} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
 /**
- * The landing's groups and a tile per path it renders: Earn's two, then DvP's. Markets runs
- * when either sub-module does, so drawing both showed a DvP tile on stage (Earn `beta`, DvP
- * `experimental`) that the page leaves out.
+ * The Markets overview while it loads, in the page's own frame (`markets-overview-frame.tsx`):
+ * with Earn, the hero beside a placeholder per tile a writer gets; with DvP alone, its tiles.
+ * The final tile count depends on member access and the loaded holdings.
  */
-export function MarketsLandingSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
+export function MarketsOverviewSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
+  const tiles = marketsOverviewTiles({ earn, dvp, canWrite: true, zero: false }).length;
   return (
-    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="markets-landing">
-      <RecordStack>
-        {earn ? <MarketsPathGroupSkeleton paths={EARN_PATH_SKELETON_IDS} /> : null}
-        {dvp ? <MarketsPathGroupSkeleton paths={DVP_PATH_SKELETON_IDS} /> : null}
-      </RecordStack>
+    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="markets-overview">
+      {earn ? (
+        <RecordStack>
+          <div className={dashboardOverviewColumnsClassName}>
+            <MarketsHeroSkeleton />
+            <MarketsTilesSkeleton count={tiles} />
+          </div>
+        </RecordStack>
+      ) : (
+        <MarketsTilesSkeleton count={tiles} />
+      )}
     </DashboardWorkspaceOverviewPanel>
   );
 }
 
 /** The client loading path: the shell's flag snapshot, already capped at the channel. */
-export function MarketsLandingFlagsSkeleton({ flags }: { flags?: DashboardFlags }) {
-  return <MarketsLandingSkeleton earn={flags?.earn ?? false} dvp={flags?.dvp ?? false} />;
+export function MarketsOverviewFlagsSkeleton({ flags }: { flags?: DashboardFlags }) {
+  return <MarketsOverviewSkeleton earn={flags?.earn ?? false} dvp={flags?.dvp ?? false} />;
 }
 
 /**
@@ -551,10 +543,9 @@ export function DvpCreateSkeleton() {
       className="flex h-full min-h-0 w-full flex-col"
       data-loading-layout="dvp-trade-create"
     >
-      {/* WizardFrame at its default max-w-3xl: two step dots and the progress
-          label, one configuring stage, and the Back / Continue footer. */}
+      {/* Keep the stepper, stage and footer in WizardFrame's flow column. */}
       <div className="shrink-0 px-4 pt-8 pb-6 md:px-6">
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-4">
+        <div className="mx-auto flex w-full max-w-flow items-center gap-4">
           <div className="flex items-center gap-1.5">
             {DVP_CREATE_STEP_IDS.map((id, index) => (
               <span className="flex" data-loading-step key={id}>
@@ -571,7 +562,7 @@ export function DvpCreateSkeleton() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6">
-        <div className="mx-auto w-full max-w-3xl pb-8">
+        <div className="mx-auto w-full max-w-flow pb-8">
           <div className="mb-6 space-y-1">
             <div className="flex h-8 items-center">
               <SkeletonBlock className="h-6 w-72 max-w-full" />
@@ -613,7 +604,7 @@ export function DvpCreateSkeleton() {
       </div>
 
       <div className="shrink-0 border-t border-border-default px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
+        <div className="mx-auto flex w-full max-w-flow items-center justify-between gap-3">
           <SkeletonBlock className="h-10 w-[4.4375rem] rounded-[0.625rem]" />
           <SkeletonBlock className="h-10 w-[6.25rem] rounded-[0.625rem]" />
         </div>

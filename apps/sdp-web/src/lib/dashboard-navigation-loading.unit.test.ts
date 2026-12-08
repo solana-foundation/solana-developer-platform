@@ -26,7 +26,7 @@ describe("dashboard loading route", () => {
     ["/dashboard/payments/recurring", "recurring-payments"],
     ["/dashboard/payments/recurring/create", "recurring-payment-create"],
     ["/dashboard/payments/recurring/payment-1", "recurring-payment-detail"],
-    ["/dashboard/markets", "markets-landing"],
+    ["/dashboard/markets", "markets-overview"],
     ["/dashboard/markets/earn", "earn"],
     ["/dashboard/tokens", "token-holdings"],
     ["/dashboard/api-keys", "api-keys-list"],

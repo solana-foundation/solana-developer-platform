@@ -600,6 +600,43 @@ describe("Earn core read contracts", () => {
     expect(readVaultPositions).toHaveBeenCalledTimes(1);
   });
 
+  it("returns an empty tracked summary without reading strategies or providers", async () => {
+    await seedWallet();
+    const reads = vi.spyOn(getDb(env), "prepare");
+    try {
+      const response = await get("positions?sourceType=wallet&includeSummary=true");
+      expect(response.status).toBe(200);
+      const { data } = earnPositionsResponseSchema.parse(await response.json());
+      expect(data.positions).toEqual([]);
+      expect(data.summary).toMatchObject({ positionCount: 0, totalsByStrategy: [] });
+      expect(reads.mock.calls.some(([sql]) => sql.includes("FROM earn_strategies"))).toBe(false);
+      expect(readVaultPositions).not.toHaveBeenCalled();
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it("uses a tracked position's strategy ID without a catalogue read", async () => {
+    const walletId = await seedWallet();
+    const strategy = await seedStrategy("already-linked");
+    const position = await seedPosition({ reference: "already-linked", walletId });
+    await getDb(env)
+      .prepare("UPDATE earn_positions SET strategy_id = ? WHERE id = ?")
+      .bind(strategy.id, position.id)
+      .run();
+    const reads = vi.spyOn(getDb(env), "prepare");
+    try {
+      const response = await get("positions?sourceType=wallet&includeSummary=true");
+      expect(response.status).toBe(200);
+      const { data } = earnPositionsResponseSchema.parse(await response.json());
+      expect(data.positions).toMatchObject([{ id: position.id, strategyId: strategy.id }]);
+      expect(reads.mock.calls.some(([sql]) => sql.includes("FROM earn_strategies"))).toBe(false);
+      expect(readVaultPositions).toHaveBeenCalledTimes(1);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
   it("refuses unreadable custody wallets before provider reads", async () => {
     await seedWallet();
     const response = await get("positions?walletId=cwlt_other_project");

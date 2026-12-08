@@ -1,7 +1,7 @@
 "use client";
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation, OperationStatus } from "@sdp/types/operations";
+import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
@@ -18,12 +18,17 @@ import {
   useEarnOperations,
 } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
-import { EARN_OPERATION_STATUS_TONE, formatIntentAmount, formatTokenValue } from "./earn-format";
+import { formatIntentAmount, formatTokenValue } from "./earn-format";
+import {
+  earnMovementHolding,
+  earnMovementKindKey,
+  earnMovementStatus,
+  isEarnMovement,
+} from "./earn-movement-status";
 import { EarnOperationReview } from "./earn-transaction-modal";
 import {
   awaitsProviderRequest,
   type EarnWithdrawalRecovery,
-  isWithdrawalPosition,
   recoverableWithdrawalPosition,
 } from "./earn-withdrawal-recovery";
 
@@ -37,36 +42,6 @@ const SETTLED_MESSAGE = {
   string
 >;
 
-/**
- * Calls `onChange` whenever an operation in the shared feed changes status, so holdings and cash
- * refresh on Strategies and Movements alike, whether or not the activity list is on screen. It
- * reads the feed the list reads (one shared query, no timer of its own). The first read of an
- * operation is only recorded, except an operation the feed reported active that has already
- * finished: that is a completion this page has not seen. Historical completions never call it.
- *
- * @param onChange - Receives the operation as the feed now has it.
- */
-export function useEarnOperationStatusChanges(onChange: (operation: Operation) => void): void {
-  const { operations, activeIds } = useEarnOperations();
-  const statuses = useRef(new Map<string, OperationStatus>());
-  useEffect(() => {
-    if (operations === undefined) return;
-    const active = new Set(activeIds);
-    for (const operation of operations) {
-      const previous = statuses.current.get(operation.id);
-      statuses.current.set(operation.id, operation.status);
-      const changed =
-        previous === undefined
-          ? active.has(operation.id) && isEarnOperationTerminal(operation)
-          : previous !== operation.status;
-      // `onChange` belongs to the component calling this hook, which refreshes its caches once
-      // a status change commits: no child state moves to a parent.
-      // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
-      if (changed) onChange(operation);
-    }
-  }, [activeIds, onChange, operations]);
-}
-
 /** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
 function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
   return (
@@ -78,8 +53,8 @@ function isLinkedMovement(operation: Operation, movementId: string | null): bool
 
 /**
  * Earn's movements: pending work survives the action dialog and reloads through the shared
- * operation feed. The parent watches completions (`useEarnOperationStatusChanges`), so this list
- * only draws them. A "View in Earn" link's movement scrolls into view once its row shows, read
+ * operation feed. The holdings summary watches completions (`useEarnOperationStatusChanges`), so
+ * this list only draws them. A "View in Earn" link's movement scrolls into view once its row shows, read
  * once by movement when the feed has not loaded it, and the URL then lets the link go: this list
  * keeps the row marked, a later visit opens unmarked.
  */
@@ -91,7 +66,9 @@ export function EarnMovements<RecoverablePosition extends Pick<EarnVaultPosition
 }: {
   onUpdated: (operation: Operation) => void;
   strategies?: readonly Pick<EarnStrategy, "id" | "name" | "shareMint">[];
-  positions?: readonly (Pick<EarnVaultPosition, "id" | "label"> & { shareMint?: string })[];
+  positions?: readonly (Pick<EarnVaultPosition, "id" | "label" | "providerReference"> & {
+    shareMint?: string;
+  })[];
   withdrawalRecovery?: EarnWithdrawalRecovery<RecoverablePosition>;
 }) {
   const t = useTranslations();
@@ -134,15 +111,7 @@ export function EarnMovements<RecoverablePosition extends Pick<EarnVaultPosition
       </h2>
       {error ? <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout> : null}
       {rows?.map((operation) => {
-        const intent = operation.intent;
-        const strategyId =
-          intent.kind === "earn.deposit" ? intent.strategyId : operation.result?.strategyId;
-        const strategy = strategies?.find((candidate) => candidate.id === strategyId);
-        const position =
-          intent.kind === "earn.deposit"
-            ? undefined
-            : positions?.find((candidate) => isWithdrawalPosition(operation, candidate.id));
-        const strategyName = position?.label ?? strategy?.name;
+        const { name, position, strategy } = earnMovementHolding(operation, strategies, positions);
         // The positions read that decides the action can land after this feed, so a row that
         // may offer it keeps the action's height from its first render.
         const recoverySlot = withdrawalRecovery !== undefined && awaitsProviderRequest(operation);
@@ -150,7 +119,7 @@ export function EarnMovements<RecoverablePosition extends Pick<EarnVaultPosition
           <EarnMovementRow
             key={operation.id}
             operation={operation}
-            strategyName={strategyName}
+            strategyName={name}
             shareMint={position?.shareMint ?? strategy?.shareMint}
             linked={isLinked(operation)}
             onUpdated={onUpdated}
@@ -203,10 +172,8 @@ function EarnMovementRow({
   }, [linked]);
   const settled = operation.result?.settledAmount;
   const requested = formatIntentAmount(operation.intent, locale, t);
-  const title =
-    operation.kind === "earn.deposit"
-      ? t("DashboardEarn.core.deposit")
-      : t("DashboardEarn.core.withdraw");
+  const title = t(earnMovementKindKey(operation));
+  const status = terminal && isEarnMovement(operation) ? earnMovementStatus(operation) : undefined;
   return (
     <article
       ref={rowRef}
@@ -227,12 +194,9 @@ function EarnMovementRow({
           {title}
           {`: ${requested}`}
         </h3>
-        {terminal ? (
-          <StatusText
-            tone={EARN_OPERATION_STATUS_TONE[operation.status] ?? "neutral"}
-            className="text-body"
-          >
-            {t(`DashboardEarn.core.status.${operation.status}` as const)}
+        {status ? (
+          <StatusText tone={status.tone} className="text-body">
+            {t(`DashboardEarn.movementStatus.${status.word}` as const)}
           </StatusText>
         ) : null}
         {!terminal && onRecover ? (

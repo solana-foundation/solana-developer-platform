@@ -139,6 +139,30 @@ describe("EmbeddedYieldClient", () => {
     );
   });
 
+  it("reads the tracked owner summary once without wallet discovery", async () => {
+    const summary = {
+      totalsByStrategy: [
+        {
+          provider: "veda",
+          providerReference: "vault",
+          totalsByToken: [{ tokenMint: "USDC", earned: "-0.000001" }],
+        },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      Response.json({
+        data: { positions: [], hasMore: true, nextCursor: "next", summary },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      new EmbeddedYieldClient(config).readPositionSummary("owner")
+    ).resolves.toEqual(summary);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "http://127.0.0.1:8787/v1/earn/positions?sourceType=address&ownerAddress=owner&includeSummary=true&limit=1",
+    ]);
+  });
+
   it("rejects cycling position and operation cursors", async () => {
     const client = new EmbeddedYieldClient(config);
     for (const kind of ["positions", "operations"] as const) {

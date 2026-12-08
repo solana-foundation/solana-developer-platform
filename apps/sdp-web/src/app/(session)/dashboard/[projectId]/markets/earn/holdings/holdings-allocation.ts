@@ -1,3 +1,4 @@
+import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
 import {
   decimalScale,
   formatDecimalAmount,
@@ -5,6 +6,7 @@ import {
   parseDecimalAmount,
 } from "@sdp/solana/amount";
 import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
@@ -137,7 +139,16 @@ export interface HoldingsAllocation {
  * the decimal string: no `Number` touches an amount.
  */
 function isUsdStableBalance(balance: HoldingsAllocationBalance): boolean {
-  return WELL_KNOWN_TOKEN_BY_MINT.get(balance.mint)?.isUsdStable === true || balance.usdPrice === 1;
+  return isWellKnownUsdStableMint(balance.mint) || balance.usdPrice === 1;
+}
+
+/**
+ * Whether the static catalogue names this mint a USD stablecoin. A position's value counts as
+ * dollars only on that word: a position read carries no price, so the deployed total, the Markets
+ * overview's held rows and its earned figure all value a deposit token by this one check.
+ */
+export function isWellKnownUsdStableMint(mint: string): boolean {
+  return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.isUsdStable === true;
 }
 
 /**
@@ -264,7 +275,8 @@ interface HoldingsRateStrategy {
   providerReference: string;
 }
 
-interface HoldingsRatePosition extends HoldingsAllocationPosition {
+/** A position with the strategy it is in, as a strategy's figures read it. */
+interface HoldingsStrategyPosition extends HoldingsAllocationPosition {
   provider: string;
   providerReference: string;
 }
@@ -277,7 +289,7 @@ export function estimatedHoldingsApy({
   positions,
   strategies,
 }: {
-  positions: readonly HoldingsRatePosition[] | undefined;
+  positions: readonly HoldingsStrategyPosition[] | undefined;
   strategies: readonly HoldingsRateStrategy[] | undefined;
 }): string | undefined {
   if (positions === undefined || strategies === undefined) return undefined;
@@ -336,10 +348,48 @@ function deployedVaultValue(
   for (const position of positions.filter(isOpenVaultPosition)) {
     const value = earnVaultHoldingValue(position);
     if (value === undefined) return undefined;
-    if (!WELL_KNOWN_TOKEN_BY_MINT.get(position.tokenMint)?.isUsdStable) return undefined;
+    if (!isWellKnownUsdStableMint(position.tokenMint)) return undefined;
     amounts.push(value);
   }
   return amounts.length === 0 ? "0" : sumDecimalStrings(amounts);
+}
+
+/**
+ * What one strategy holds across the open positions given, in its deposit token: the rule
+ * Strategies' rows and the Markets overview's held rows share, so neither prints a figure the
+ * other withholds. It is unknown while any position's value is, and withheld (`unrecorded`)
+ * while a wallet holds the strategy's shares with no position behind them or the witness is
+ * unavailable: the recorded sum is then a floor, and printing it would contradict the summary.
+ *
+ * @param strategy - The strategy, with the share mint its positions issue when known.
+ * @param positions - The positions read; only the strategy's open ones count.
+ * @param unrecordedShareMints - The allocation's witness, undefined when unavailable.
+ * @returns How many open positions it has, and their value when it can be stated.
+ */
+export function strategyPositionValue(
+  strategy: { provider: string; providerReference: string; shareMint?: string },
+  positions: readonly HoldingsStrategyPosition[] | undefined,
+  unrecordedShareMints: ReadonlySet<string> | undefined
+): { count: number; unrecorded?: boolean; value?: string } {
+  const active = (positions ?? []).filter(
+    (position) =>
+      isOpenVaultPosition(position) &&
+      earnStrategyReferenceKey(position.provider, position.providerReference) ===
+        earnStrategyReferenceKey(strategy.provider, strategy.providerReference)
+  );
+  // Applies to a row WITH recorded positions too, not just an empty one: a
+  // second wallet holding this vault's shares with no row behind them makes
+  // the recorded figure a floor, and printing it would contradict the summary
+  // and that wallet's tile, which both read unavailable here. Without the
+  // witness at all, "no active position" is equally unsupportable.
+  const unrecorded =
+    unrecordedShareMints === undefined ||
+    (strategy.shareMint !== undefined && unrecordedShareMints.has(strategy.shareMint));
+  if (unrecorded) return { count: active.length, unrecorded };
+  if (active.length === 0) return { count: 0 };
+  const values = active.map(earnVaultHoldingValue);
+  if (values.some((value) => value === undefined)) return { count: active.length };
+  return { count: active.length, value: sumDecimalStrings(values as string[]) };
 }
 
 type OpenPositionsByPublicKey = Map<string, HoldingsAllocationPosition[]>;
@@ -444,17 +494,58 @@ export function summarizeHoldingsAllocation({
   const deployedValue = certified ? deployedVaultValue(positions) : undefined;
 
   const readFailed = positions === undefined || wallets === undefined || someWalletUnreadable;
+  let deployedAbsence: DeployedAbsence | undefined;
+  if (deployedValue === undefined) {
+    // A certified total can still be absent when a position value could not be read.
+    deployedAbsence = certified || readFailed ? "unreadable" : "unreconciled";
+  }
+  return { availableCash, deployedValue, deployedAbsence, unrecordedShareMints };
+}
+
+function deployedSummaryHint(absence: DeployedAbsence | undefined) {
+  switch (absence) {
+    case undefined:
+      return undefined;
+    case "unreadable":
+      return "DashboardMarkets.treasury.summaryDeployedUnavailable" as const;
+    case "unreconciled":
+      return "DashboardMarkets.treasury.summaryDeployedUnreconciled" as const;
+    default: {
+      const exhaustive: never = absence;
+      throw new Error(`Unhandled deployed value absence: ${String(exhaustive)}`);
+    }
+  }
+}
+
+/** Combine authoritative per-token earnings only when all tokens are USD stablecoins. */
+export function holdingsEarnedUsd(
+  summary: Pick<EarnCorePositionSummary, "costBasisCoverage" | "totalsByToken"> | undefined
+): string | undefined {
+  if (summary?.costBasisCoverage !== "complete") return undefined;
+  const amounts: string[] = [];
+  for (const { earned, tokenMint } of summary.totalsByToken) {
+    if (earned === null || !isWellKnownUsdStableMint(tokenMint)) return undefined;
+    amounts.push(earned);
+  }
+  return amounts.length === 0 ? "0" : sumSignedDecimalAmounts(amounts);
+}
+
+/**
+ * Why a summary withholds a figure, as the message its (i) shows: the deployed figure's absence
+ * (a read that did not come back, or reads that cannot be squared) and the cash figure's. Strategies
+ * and the Markets overview both state them by these keys.
+ *
+ * @param allocation - The summary's allocation.
+ * @returns The deployed figure's hint, undefined while it shows, and the cash figure's.
+ */
+export function holdingsSummaryHints(
+  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedAbsence">
+) {
   return {
-    availableCash,
-    deployedValue,
-    deployedAbsence:
-      deployedValue !== undefined
-        ? undefined
-        : // Certified but still absent means the position VALUES are unusable,
-          // which is a failed read however the reads themselves resolved.
-          certified || readFailed
-          ? "unreadable"
-          : "unreconciled",
-    unrecordedShareMints,
+    deployed: deployedSummaryHint(allocation.deployedAbsence),
+    cash:
+      allocation.availableCash === undefined
+        ? ("DashboardMarkets.treasury.summaryCashUnavailable" as const)
+        : ("DashboardMarkets.treasury.summaryCashCaption" as const),
   };
 }

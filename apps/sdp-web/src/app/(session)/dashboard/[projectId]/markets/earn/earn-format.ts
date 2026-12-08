@@ -153,12 +153,11 @@ function isBelowOneCent(value: string): boolean {
   return /[1-9]/.test(fraction.slice(2));
 }
 
-/** The parts of a table row's detail line, joined by the design's middle dot. */
 /**
  * How each operation status reads, in the design system's status tones. A prepared operation
  * still waits on the user's decision, so it reads as plain text.
  */
-export const EARN_OPERATION_STATUS_TONE: Record<OperationStatus, StatusTone | null> = {
+export const EARN_OPERATION_STATUS_TONE = {
   prepared: null,
   queued: "progress",
   awaiting_signature: "progress",
@@ -167,8 +166,9 @@ export const EARN_OPERATION_STATUS_TONE: Record<OperationStatus, StatusTone | nu
   completed: "positive",
   failed: "critical",
   cancelled: "neutral",
-};
+} as const satisfies Record<OperationStatus, StatusTone | null>;
 
+/** The parts of a table row's detail line, joined by the design's middle dot. */
 export function earnDetailLine(parts: readonly string[]): string {
   return parts.join(" · ");
 }

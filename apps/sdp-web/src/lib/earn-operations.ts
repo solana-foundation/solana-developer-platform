@@ -13,6 +13,15 @@ export function isEarnOperationTerminal(operation: Operation): boolean {
 }
 
 const OPERATIONS_HISTORY_PAGE_SIZE = 50;
+const OPERATIONS_POLL_MS = 15_000;
+
+function readMovementHistory(cursor?: string) {
+  return earnDashboardClient.operations({
+    status: "movement",
+    limit: OPERATIONS_HISTORY_PAGE_SIZE,
+    cursor,
+  });
+}
 
 /** One cache owns live work and the history snapshot the user is reading. */
 export interface EarnOperationsFeed {
@@ -66,11 +75,20 @@ function currentObservation(
 }
 
 /**
+ * The feed's order: newest first, then by id, so two made in the same millisecond keep one order.
+ */
+export function compareOperationsNewestFirst(
+  left: Pick<Operation, "createdAt" | "id">,
+  right: Pick<Operation, "createdAt" | "id">
+): number {
+  return (
+    Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)
+  );
+}
+
+/**
  * Operations from several reads as the feed lists them: one row per id, the strongest
  * observation of each, newest first.
- *
- * @param groups - The reads' operations.
- * @returns The merged rows.
  */
 export function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
   const byId = new Map<string, Operation>();
@@ -78,10 +96,7 @@ export function mergeOperations(...groups: readonly (readonly Operation[])[]): O
     for (const operation of group)
       byId.set(operation.id, preferredObservation(byId.get(operation.id), operation));
   }
-  return [...byId.values()].sort(
-    (left, right) =>
-      Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id)
-  );
+  return [...byId.values()].sort(compareOperationsNewestFirst);
 }
 
 /** Walk only active work; terminal history is one explicit page at a time. */
@@ -178,9 +193,7 @@ export function useEarnOperations() {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
       fetchActiveOperations(),
-      expanded
-        ? undefined
-        : earnDashboardClient.operations({ limit: OPERATIONS_HISTORY_PAGE_SIZE }),
+      expanded ? undefined : readMovementHistory(),
     ]);
     const previous = currentFeed();
     for (const operation of mergeOperations(
@@ -222,7 +235,7 @@ export function useEarnOperations() {
     };
   }
   const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
-    refreshInterval: 15_000,
+    refreshInterval: OPERATIONS_POLL_MS,
     revalidateOnFocus: true,
   });
   async function loadMore(): Promise<void> {
@@ -245,10 +258,7 @@ export function useEarnOperations() {
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
         revalidate: false,
       });
-      const page = await earnDashboardClient.operations({
-        cursor,
-        limit: OPERATIONS_HISTORY_PAGE_SIZE,
-      });
+      const page = await readMovementHistory(cursor);
       if (outrun()) return;
       if (page.nextCursor === cursor) throw new Error("Earn operation pagination did not advance");
       await mutate(
@@ -279,11 +289,13 @@ export function useEarnOperations() {
       (paging?.stage.kind === "failed" ? paging.stage.error : undefined) ??
       progress?.error,
     isLoading,
+    historyExpanded: data?.expanded === true,
     hasMore: data?.nextCursor !== null && data?.nextCursor !== undefined,
     isLoadingMore: paging?.stage.kind === "loading",
     /** A refresh is reading the newest page, so Load more waits for it. */
     isRefreshingHistory: paging?.stage.kind === "refreshing",
     loadMore,
+    retry: () => mutate(),
     refresh: async () => {
       // Every reader goes back to the newest page: a page still loading is dropped when it
       // lands, and Load more waits until the newest page is read.
@@ -302,6 +314,20 @@ export function useEarnOperations() {
       }
     },
   };
+}
+
+/**
+ * Read the newest movement page while the shared feed is pinned to older history.
+ * Markets is the only caller. The ordinary feed already reads this page when
+ * its history is unexpanded.
+ */
+export function useLatestEarnMovementHistory(enabled: boolean) {
+  const { data, isLoading } = useSWR(
+    enabled ? earnQueryKeys.latestMovementHistory() : null,
+    async () => (await readMovementHistory()).operations,
+    { keepPreviousData: false, refreshInterval: OPERATIONS_POLL_MS, revalidateOnFocus: true }
+  );
+  return { operations: data, isLoading };
 }
 
 /**
