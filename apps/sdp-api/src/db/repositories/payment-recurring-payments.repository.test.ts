@@ -39,6 +39,7 @@ async function activateRecurringPaymentWithSubscription(input: {
   const db = getDb(env);
   const subscriptionsRepo = createPostgresPaymentSubscriptionsRepository(db);
   await subscriptionsRepo.createPlan({
+    recurringOwned: true,
     id: input.planId,
     organizationId: TEST_ORG.id,
     projectId: input.projectId,
@@ -59,6 +60,7 @@ async function activateRecurringPaymentWithSubscription(input: {
     updatedAt: input.createdAt,
   });
   await subscriptionsRepo.createSubscription({
+    recurringOwned: true,
     id: input.subscriptionId,
     organizationId: TEST_ORG.id,
     projectId: input.projectId,

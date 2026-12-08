@@ -4,9 +4,10 @@
 -- the chain's `terms.createdAt`, which every later subscribe must name. The destination is an
 -- address-book entry: an active counterparty account or one of the organization's wallets (its
 -- public wallet id, like owner_wallet_id), never both. Recurring payments write none of these
--- columns.
--- Every column is nullable with no default, so the add rewrites nothing. The check and the
--- foreign key go on NOT VALID so the add takes no blocking scan; 0263 validates them.
+-- columns. `recurring_owned` marks a plan a recurring payment created, set in the insert itself, so
+-- the direct routes never see it in the moment before the recurring payment links it.
+-- The new columns are nullable or have a constant default, so the add rewrites nothing. The check
+-- and the foreign key go on NOT VALID so the add takes no blocking scan; 0263 validates them.
 ALTER TABLE payment_subscription_plans
     ADD COLUMN destination_counterparty_account_id TEXT,
     ADD COLUMN destination_wallet_id TEXT,
@@ -14,6 +15,7 @@ ALTER TABLE payment_subscription_plans
     ADD COLUMN activation_signature TEXT,
     ADD COLUMN activation_last_valid_block_height NUMERIC,
     ADD COLUMN activated_at TEXT,
+    ADD COLUMN recurring_owned BOOLEAN NOT NULL DEFAULT false,
     ADD CONSTRAINT payment_subscription_plans_destination_one_check
         CHECK (num_nonnulls(destination_counterparty_account_id, destination_wallet_id) <= 1)
         NOT VALID,

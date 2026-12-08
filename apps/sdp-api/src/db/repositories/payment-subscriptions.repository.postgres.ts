@@ -338,12 +338,14 @@ async function getAttemptByIdInternal(
 }
 
 /**
- * Whether a recurring payment owns the subscription `ref` names: it points at it, or an update
- * attempt created or replaced it. The one predicate the direct routes use to leave those rows out
- * of every read, so a recurring record needs `recurring_payments.read`.
+ * Whether a recurring payment owns the subscription `ref` names: it was created as one (marked in
+ * its insert, before any link exists), it points at it, or an update attempt created or replaced
+ * it. The one predicate the direct routes use to leave those rows out of every read, so a
+ * recurring record needs `recurring.read`.
  */
 function recurringOwnsSubscription(ref: string): string {
-  return `(EXISTS (SELECT 1 FROM payment_recurring_payments owner
+  return `(${ref}.recurring_owned
+           OR EXISTS (SELECT 1 FROM payment_recurring_payments owner
                     WHERE owner.subscription_id = ${ref}.id
                       AND owner.organization_id = ${ref}.organization_id
                       AND owner.project_id = ${ref}.project_id)
@@ -355,11 +357,13 @@ function recurringOwnsSubscription(ref: string): string {
 }
 
 /**
- * Whether a recurring payment uses the plan `ref` names: as its current plan, or as the old or new
- * plan of an update attempt that replaced it; see {@link recurringOwnsSubscription}.
+ * Whether a recurring payment uses the plan `ref` names: it was created as one (marked in its
+ * insert), it is the current plan, or the old or new plan of an update attempt that replaced it;
+ * see {@link recurringOwnsSubscription}.
  */
 function recurringUsesPlan(ref: string): string {
-  return `(EXISTS (SELECT 1 FROM payment_recurring_payments owner
+  return `(${ref}.recurring_owned
+           OR EXISTS (SELECT 1 FROM payment_recurring_payments owner
                     WHERE owner.plan_id = ${ref}.id
                       AND owner.organization_id = ${ref}.organization_id
                       AND owner.project_id = ${ref}.project_id)
@@ -394,10 +398,11 @@ export function createPostgresPaymentSubscriptionsRepository(
              status,
              destination_counterparty_account_id,
              destination_wallet_id,
+             recurring_owned,
              created_by,
              created_at,
              updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT DO NOTHING`
         )
         .bind(
@@ -418,6 +423,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status,
           input.destinationCounterpartyAccountId ?? null,
           input.destinationWalletId ?? null,
+          input.recurringOwned,
           input.createdBy,
           input.createdAt,
           input.updatedAt
@@ -607,7 +613,7 @@ export function createPostgresPaymentSubscriptionsRepository(
         `WITH canceled AS (
            UPDATE payment_subscriptions
               SET status = 'canceled', canceled_at = ?, next_collection_due_at = NULL,
-                  updated_at = ?
+                  paused_reason = NULL, updated_at = ?
             WHERE id = ? AND organization_id = ? AND project_id = ? AND status = ?
             RETURNING ${SUBSCRIPTION_COLUMNS}
          ), expired AS (
@@ -975,10 +981,11 @@ export function createPostgresPaymentSubscriptionsRepository(
              status,
              current_period_start_at,
              next_collection_due_at,
+             recurring_owned,
              created_by,
              created_at,
              updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (organization_id, project_id, plan_id, counterparty_id) DO NOTHING`
         )
         .bind(
@@ -995,6 +1002,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status,
           input.currentPeriodStartAt,
           input.nextCollectionDueAt,
+          input.recurringOwned,
           input.createdBy,
           input.createdAt,
           input.updatedAt
@@ -1027,6 +1035,9 @@ export function createPostgresPaymentSubscriptionsRepository(
                   authorization_signature =
                     CASE WHEN ?::boolean THEN ? ELSE authorization_signature END,
                   status = COALESCE(?, status),
+                  -- A reason is kept only while the subscription stays paused.
+                  paused_reason = CASE WHEN COALESCE(?::text, status) = 'paused'
+                                       THEN paused_reason ELSE NULL END,
                   current_period_start_at =
                     CASE WHEN ?::boolean THEN ? ELSE current_period_start_at END,
                   next_collection_due_at =
@@ -1053,6 +1064,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.subscriptionAuthorityAddress ?? null,
           input.authorizationSignature !== undefined,
           input.authorizationSignature ?? null,
+          input.status ?? null,
           input.status ?? null,
           input.currentPeriodStartAt !== undefined,
           input.currentPeriodStartAt ?? null,
