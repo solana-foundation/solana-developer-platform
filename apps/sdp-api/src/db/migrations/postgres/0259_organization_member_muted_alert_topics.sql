@@ -3,4 +3,4 @@
 -- admin's opt-outs. A constant default adds the column without rewriting the table, and a revision
 -- before it never reads the column.
 ALTER TABLE organization_members
-    ADD COLUMN muted_alert_topics TEXT[] NOT NULL DEFAULT '{}';
+    ADD COLUMN IF NOT EXISTS muted_alert_topics TEXT[] NOT NULL DEFAULT '{}';
