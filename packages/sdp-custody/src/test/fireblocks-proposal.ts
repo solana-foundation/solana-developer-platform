@@ -23,7 +23,6 @@ import {
 } from "@solana/kit";
 import { z } from "zod";
 import { createCustodyClient } from "#/client";
-import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { createFireblocksSender } from "#/providers/fireblocks/sender";
 import { inClusterScope } from "#/test/cluster-scope";
 
@@ -143,7 +142,7 @@ export async function assertFireblocksTransaction(
       return answer;
     };
     const { proposal } = createCustodyClient(
-      fireblocksProvider,
+      "fireblocks",
       await createFireblocksSender({
         apiKey: "tenant-key",
         apiSecretPem: rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),

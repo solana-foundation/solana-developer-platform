@@ -22,7 +22,6 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import type { AppError } from "@/lib/errors";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import type { SponsorshipFeePayment } from "@/services/sponsorship.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
@@ -37,6 +36,7 @@ import {
   insertTestStoredProviderCredential,
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
+import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -320,10 +320,9 @@ describe("createDvpTrade", () => {
     };
   }
   it("keeps the BYOK wallet creation audit when the later trade creation fails", async () => {
-    const provider = vi.spyOn(custodyProvisioning, "provisionPrivyWallet").mockResolvedValueOnce({
-      walletId: "new_dvp_authority",
-      address: SETTLEMENT_AUTHORITY,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({ id: "new_dvp_authority", address: SETTLEMENT_AUTHORITY })
+    );
     auditContext.set("clerk", await testClerkContext(env));
     auditContext.set("requestId", "dvp-create-audit-request");
     await clearKVStores(env);
@@ -338,7 +337,7 @@ describe("createDvpTrade", () => {
         throw new Error("Sponsor unavailable");
       });
       await expect(createTradeInSandbox(tradeInput())).rejects.toThrow("Sponsor unavailable");
-      expect(provider).toHaveBeenCalledOnce();
+      expect(sent).toHaveLength(1);
       const audit = await db.queryOne<{
         user_id: string;
         request_id: string;
@@ -369,7 +368,6 @@ describe("createDvpTrade", () => {
       ).toEqual({ id: audit.resource_id });
       expect(JSON.stringify(audit)).not.toContain(CONNECTION_APP_SECRET);
     } finally {
-      provider.mockRestore();
       await clearKVStores(env);
     }
   });

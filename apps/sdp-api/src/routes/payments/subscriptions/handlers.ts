@@ -59,7 +59,6 @@ import {
   type cancelSubscriptionSchema,
   type createSubscriptionSchema,
   listSubscriptionsQuerySchema,
-  preparedTransactionParamsSchema,
   type prepareSubscriptionCollectionSchema,
   type submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
@@ -263,16 +262,11 @@ export const buildSubscriptionAuthorizationTransaction = async (
 export const submitSubscriptionTransaction = async (
   c: ValidatedBodyContext<typeof submitSubscriptionTransactionSchema>
 ) => {
-  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
-  const params = preparedTransactionParamsSchema.parse(c.req.param());
+  const { subscription, build } = getAuthorized<{
+    subscription: PaymentSubscriptionRow;
+    build: PaymentSubscriptionPreparedTransactionRow;
+  }>(c);
   const repo = getPaymentSubscriptionsRepository(c);
-  const build = await repo.getPreparedTransactionById({
-    id: params.transactionId,
-    organizationId: subscription.organization_id,
-    projectId: subscription.project_id,
-    subscriptionId: subscription.id,
-  });
-  if (!build) throw notFound("Prepared transaction");
   const { plan } = await getSubscriptionWithPlan(c, subscription.id);
   const result = await submitSubscriptionPreparedTransaction({
     c,

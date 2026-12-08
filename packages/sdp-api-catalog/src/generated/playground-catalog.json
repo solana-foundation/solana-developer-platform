@@ -4,7 +4,7 @@
     "command": "pnpm -C apps/sdp-api playground:generate",
     "families": {
       "Health": 2,
-      "Wallets": 8,
+      "Wallets": 6,
       "Integrations": 1,
       "Issuance": 37,
       "Payments": 43,
@@ -14,7 +14,7 @@
       "Earn": 10
     },
     "modules": {
-      "wallets": 8,
+      "wallets": 6,
       "payments": 43,
       "counterparties": 12,
       "issuance": 37
@@ -53,38 +53,6 @@
               "status": "active",
               "createdAt": "2025-01-01T00:00:00.000Z"
             }
-          },
-          "meta": {
-            "requestId": "req_example",
-            "timestamp": "2025-01-01T00:00:00.000Z"
-          }
-        },
-        "takesIdempotencyKey": true,
-        "releaseModule": "custody",
-        "shadowedBy": []
-      },
-      {
-        "id": "delete-wallet",
-        "operationId": "deleteWallet",
-        "title": "Delete wallet",
-        "method": "DELETE",
-        "path": "/v1/wallets",
-        "pathFields": [],
-        "bodyFields": [
-          {
-            "key": "$body",
-            "label": "JSON request body",
-            "description": "Generated from this operation's public OpenAPI request schema.",
-            "kind": "textarea",
-            "valueType": "json",
-            "defaultValue": "{\n  \"provider\": \"privy\",\n  \"walletId\": \"privy_wallet_123\"\n}",
-            "required": true
-          }
-        ],
-        "expectedResponse": {
-          "data": {
-            "walletId": "privy_wallet_123",
-            "deleted": true
           },
           "meta": {
             "requestId": "req_example",
@@ -278,29 +246,6 @@
         "shadowedBy": []
       },
       {
-        "id": "get-wallet-public-key",
-        "operationId": "getWalletPublicKey",
-        "title": "Get wallet public key",
-        "method": "GET",
-        "path": "/v1/wallets/public-key?walletId={walletId}",
-        "pathFields": [
-          {
-            "key": "walletId",
-            "label": "walletId",
-            "description": "Provider wallet ID — the `walletId` field returned by GET /v1/wallets.",
-            "defaultValue": "privy_wallet_123",
-            "required": true
-          }
-        ],
-        "bodyFields": [],
-        "expectedResponse": {
-          "publicKey": "So11111111111111111111111111111111111111112"
-        },
-        "takesIdempotencyKey": false,
-        "releaseModule": "custody",
-        "shadowedBy": []
-      },
-      {
         "id": "check-wallet-signer",
         "operationId": "checkWalletSigner",
         "title": "Check signer via simulated memo transaction",
@@ -392,7 +337,7 @@
         },
         "takesIdempotencyKey": false,
         "releaseModule": "custody",
-        "shadowedBy": ["/v1/wallets/public-key"]
+        "shadowedBy": []
       },
       {
         "id": "update-wallet",

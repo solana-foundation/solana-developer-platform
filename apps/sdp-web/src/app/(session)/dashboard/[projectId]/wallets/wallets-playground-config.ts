@@ -133,26 +133,6 @@ export function buildWalletsPlaygroundEndpointConfigs({
       },
     },
     {
-      id: "get-wallet-public-key",
-      title: t("DashboardCustody.playgroundGetWalletPublicKey"),
-      method: "GET",
-      path: "/v1/wallets/public-key?walletId={walletId}",
-      pathFields: [
-        buildSelectOrTextField(
-          "walletId",
-          "walletId",
-          t("DashboardCustody.walletId"),
-          walletOptions
-        ),
-      ],
-      bodyFields: [],
-      expectedResponse: {
-        data: {
-          publicKey: examplePublicKey,
-        },
-      },
-    },
-    {
       id: "aggregate-balances",
       title: t("DashboardCustody.playgroundAggregateBalances"),
       method: "GET",

@@ -32,7 +32,6 @@ import {
   custodyWalletByIdResponseSchema,
   custodyWalletResponseSchema,
   custodyWalletsResponseSchema,
-  deleteWalletResponseSchema,
   signerCheckResponseSchema,
 } from "@/openapi/schemas/custody";
 import {
@@ -258,7 +257,6 @@ export const custodyWalletAggregateResponse = successResponseSchema(
   custodyWalletAggregateResponseSchema
 );
 export const custodyWalletByIdResponse = successResponseSchema(custodyWalletByIdResponseSchema);
-export const custodyDeleteWalletResponse = successResponseSchema(deleteWalletResponseSchema);
 export const custodySignerCheckResponse = successResponseSchema(signerCheckResponseSchema);
 export const addressScreeningResponse = successResponseSchema(addressScreeningResponseSchema);
 

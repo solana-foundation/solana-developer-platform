@@ -1,4 +1,3 @@
-import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
 import {
   isProviderRefusal,
   ProviderCallError,
@@ -6,33 +5,32 @@ import {
   type Transfer,
   type TransferSettlement,
 } from "@sdp/custody/outcome";
-import { compareDecimalAmounts, parseDecimalAmount } from "@sdp/solana/amount";
+import { compareDecimalAmounts } from "@sdp/solana/amount";
 import {
   type CustodyProposalEvent,
   isCancellableCustodyProposalPhase,
-  isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
-import {
-  isFireblocksTransactionCancelled,
-  isFireblocksTransactionFailed,
-} from "@sdp/types/fireblocks";
-import { isSuccessfulPaymentTransferStatus } from "@sdp/types/payments";
-import { assertIsSignature } from "@solana/kit";
+import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
-import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
-import { AppError, badRequest, conflict, custodyPolicyRefusalMessage } from "@/lib/errors";
-import { legacyFireblocksProposalState } from "@/lib/fireblocks-proposal-compatibility";
+import type {
+  FireblocksPaymentTransferRow,
+  PaymentsRepository,
+  PaymentTransferRow,
+} from "@/db/repositories/payments.repository";
+import {
+  AppError,
+  badRequest,
+  conflict,
+  custodyPolicyRefusalMessage,
+  internalError,
+} from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
   type CustodyTransferProposer,
-  transferProposalIntentSchema as intentSchema,
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
-import {
-  createOrgTransferProposalCanceller,
-  createOrgTransferProposalReader,
-} from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import type { Env } from "@/types/env";
 import {
   applyProposalEvent,
@@ -40,33 +38,26 @@ import {
   type ProposalEventResult,
   type ProposalLedger,
 } from "./custody-proposal-ledger";
-import { fireblocksProposalBindingSchema } from "./fireblocks-proposal-compatibility";
+import { fireblocksProposalBindingSchema } from "./fireblocks-proposal-binding";
 
-/** Adopt legacy facts once; subsequent state belongs to the proposal repository. */
-export async function ensureTransferProposal(
-  ledger: Pick<ProposalLedger, "repo" | "proposals">,
-  row: PaymentTransferRow,
-  now: number = Date.now()
+export async function transferProposal(
+  ledger: Pick<ProposalLedger, "proposals">,
+  row: PaymentTransferRow
 ): Promise<CustodyProposalRow> {
-  const current = await currentRow(ledger.repo, row);
-  const binding = fireblocksProposalBindingSchema.parse({
-    ...intentSchema.parse(current.provider_data.fireblocksTransfer),
-    version: 1,
-    provider: "fireblocks",
+  if (!row.project_id) throw internalError("A Fireblocks transfer has no project");
+  const proposal = await ledger.proposals.getForTransfer({
+    transferId: row.id,
+    organizationId: row.organization_id,
+    projectId: row.project_id,
   });
-  const proposal = await ledger.proposals.ensureForTransfer({
-    transfer: current,
-    provider: "fireblocks",
-    binding,
-    state: legacyFireblocksProposalState(current),
-    now: new Date(now).toISOString(),
-  });
+  // Written in the same statement as the transfer, so a missing one is a broken invariant.
+  if (!proposal) throw internalError("A Fireblocks transfer has no custody proposal");
   fireblocksProposalBindingSchema.parse(proposal.binding);
   return proposal;
 }
 
-export function isFireblocksTransfer(row: PaymentTransferRow): boolean {
-  return row.provider_data.fireblocksTransfer !== undefined;
+export function isFireblocksTransfer(row: PaymentTransferRow): row is FireblocksPaymentTransferRow {
+  return row.proposal?.provider === "fireblocks";
 }
 
 function providerFailure(transfer: Transfer): string {
@@ -76,13 +67,6 @@ function providerFailure(transfer: Transfer): string {
       ? " Check this transfer's approval and destination rules in Fireblocks."
       : " Review this transaction in Fireblocks.";
   return `Fireblocks ${transfer.providerStatus}${subStatus}.${next}`;
-}
-
-/** Whether a fee was charged in SOL, under either cluster's name for it. */
-function isSolFeeAsset(asset: string): boolean {
-  return Object.values(CUSTODY_CLUSTER_CONFIG).some(
-    (cluster) => cluster.fireblocks.nativeAsset === asset
-  );
 }
 
 interface FailureRecord {
@@ -141,14 +125,9 @@ async function persistResult(
     assertSettlement(row, settlement);
   }
   let fee: number | undefined;
-  if (settlement?.networkFee && isSolFeeAsset(settlement.networkFee.asset)) {
-    try {
-      const lamports = parseDecimalAmount(settlement.networkFee.amount, 9);
-      if (lamports <= BigInt(Number.MAX_SAFE_INTEGER)) fee = Number(lamports);
-    } catch {
-      /* An unavailable fee must not prevent recording a confirmed payment. */
-    }
-  }
+  // An unavailable fee must not prevent recording a confirmed payment.
+  const lamports = settlement ? settlement.networkFeeLamports : null;
+  if (lamports !== null && lamports <= BigInt(Number.MAX_SAFE_INTEGER)) fee = Number(lamports);
   let phase: Extract<CustodyProposalEvent, { type: "observed" }>["phase"];
   let failure: FailureRecord | null = null;
   switch (transfer.phase) {
@@ -221,7 +200,7 @@ export async function submitProposedTransfer(
     throw badRequest("Incomplete payment intent");
   const now = Date.now();
   const claim = await ledger.audited(async (repo, proposals) => {
-    const proposal = await ensureTransferProposal({ repo, proposals }, row, now);
+    const proposal = await transferProposal({ proposals }, row);
     return applyProposalEventInTransaction(repo, proposals, row, proposal, {
       type: "submission_claimed",
       at: new Date(now).toISOString(),
@@ -329,57 +308,6 @@ export async function applyProposalObservation(
   return observation;
 }
 
-/**
- * An overlapping older revision may already have verified and recorded settlement.
- * Consume only that terminal ledger proof, through the same transition/audit path,
- * so lost provider access cannot hide completion after a recorded refusal.
- */
-export async function reconcileRecordedProposalOutcome(
-  ledger: ProposalLedger,
-  row: PaymentTransferRow,
-  proposal: CustodyProposalRow,
-  now: number
-): Promise<ProposalEventResult | null> {
-  if (row.status === "processing" || isTerminalCustodyProposalPhase(proposal.state.providerPhase))
-    return null;
-  const binding = fireblocksProposalBindingSchema.parse(proposal.binding);
-  const legacyBinding = intentSchema.parse(row.provider_data.fireblocksTransfer);
-  if (
-    row.custody_wallet_id !== proposal.custody_wallet_id ||
-    intentSchema.keyof().options.some((key) => binding[key] !== legacyBinding[key])
-  ) {
-    throw conflict("The recorded payment does not match the custody proposal binding");
-  }
-  const recorded = legacyFireblocksProposalState(row);
-  const providerTransactionId = row.provider_reference;
-  if (providerTransactionId === null || recorded.providerStatus === null) return null;
-  let phase: Extract<CustodyProposalEvent, { type: "observed" }>["phase"];
-  if (isSuccessfulPaymentTransferStatus(row.status)) {
-    if (recorded.providerStatus !== "COMPLETED" || row.signature === null) return null;
-    assertIsSignature(row.signature);
-    phase = "completed";
-  } else if (row.status === "failed" && isFireblocksTransactionFailed(recorded.providerStatus)) {
-    phase = isFireblocksTransactionCancelled(recorded.providerStatus) ? "cancelled" : "failed";
-  } else return null;
-  return applyProposalEvent(
-    ledger,
-    row,
-    proposal,
-    {
-      type: "observed",
-      at: new Date(now).toISOString(),
-      phase,
-      providerTransactionId,
-      providerStatus: recorded.providerStatus,
-      providerSubStatus: recorded.providerSubStatus,
-    },
-    {
-      signature: phase === "completed" ? (row.signature ?? undefined) : undefined,
-      error: phase === "cancelled" ? (proposal.state.refusal?.message ?? row.error) : row.error,
-    }
-  );
-}
-
 /** Snapshot must precede the external read so a stale observation cannot win. */
 export async function recordProposalObservation(
   ledger: ProposalLedger,
@@ -406,21 +334,7 @@ export async function pollFireblocksTransfer(
   )
     return { row, polled: false };
   const now = Date.now();
-  try {
-    await ensureTransferProposal(ledger, row, now);
-  } catch (error) {
-    // A malformed legacy row may have no proposal clock. Rotate its failed
-    // attempt through the rollout marker so it cannot starve the status queue.
-    await repo.updateTransfer({
-      transferId: row.id,
-      organizationId: row.organization_id,
-      projectId: row.project_id,
-      expectedStatus: "processing",
-      providerData: { fireblocksLastPolledAt: new Date(now).toISOString() },
-      updatedAt: new Date(now).toISOString(),
-    });
-    throw error;
-  }
+  await transferProposal(ledger, row);
   const claimed = await ledger.proposals.claimForPoll({
     transferId: row.id,
     organizationId: row.organization_id,
@@ -431,11 +345,13 @@ export async function pollFireblocksTransfer(
   if (!claimed) return { row: await currentRow(repo, row), polled: false };
   // Poll claiming changes scheduling only, never the authority worker's clock.
   const intent = fireblocksProposalBindingSchema.parse(claimed.binding);
-  const reader = await createOrgTransferProposalReader(
-    env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const reader = await custody.proposalReader(
+    {
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      custodyWalletId: row.custody_wallet_id,
+    },
     { ...intent, sourceAddress: row.source_address }
   );
   const result = await reader.read(row.id);
@@ -471,13 +387,15 @@ export async function cancelPendingFireblocksTransfer(
   if (!isFireblocksTransfer(row) || !row.project_id || !row.custody_wallet_id)
     throw badRequest("Not a Fireblocks transfer");
   if (row.status !== "processing") return { acknowledged: false, row };
-  const proposal = await ensureTransferProposal(ledger, row);
+  const proposal = await transferProposal(ledger, row);
   const intent = fireblocksProposalBindingSchema.parse(proposal.binding);
-  const canceller = await createOrgTransferProposalCanceller(
-    env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const canceller = await custody.proposalCanceller(
+    {
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      custodyWalletId: row.custody_wallet_id,
+    },
     { ...intent, sourceAddress: row.source_address }
   );
   // Setup failures surface before anything is claimed: nothing was sent, so the outcome is
@@ -569,6 +487,21 @@ function assertSettlement(row: PaymentTransferRow, settlement: TransferSettlemen
     (requestedAmount !== null && compareDecimalAmounts(requestedAmount, row.amount) !== 0)
   )
     throw conflict("Fireblocks settlement does not match the payment destination and amount");
+}
+
+/** Fails a proposing payment whose submission was never claimed: nothing reached the provider. */
+export async function refuseUnsentTransfer(
+  ledger: ProposalLedger,
+  row: PaymentTransferRow,
+  observation: { error: string; providerData: Record<string, unknown> }
+): Promise<PaymentTransferRow> {
+  const proposal = await transferProposal(ledger, row);
+  const event = {
+    type: "submission_refused",
+    at: new Date().toISOString(),
+    error: observation.error,
+  } as const;
+  return (await recordSubmissionRefusal(ledger, row, proposal, event, observation)).transfer;
 }
 
 /** A definite refusal proves the original call never sent, even after a 404 race. */

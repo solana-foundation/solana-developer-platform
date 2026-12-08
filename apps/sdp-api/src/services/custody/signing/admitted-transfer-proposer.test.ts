@@ -1,12 +1,16 @@
 import { generateKeyPairSync } from "node:crypto";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
+import {
+  fireblocksProposalAccess,
+  TEST_FIREBLOCKS_INTENT as intent,
+} from "@/test/helpers/fireblocks-transfers";
 import { required } from "@/test/helpers/required";
 import {
   admittedTransferProposer,
-  type ProposalAccess,
   ProposalNotSentError,
   proposalCanceller,
   proposalReader,
@@ -14,26 +18,18 @@ import {
 } from "./admitted-transfer-proposer";
 
 const FIREBLOCKS_API = "https://sandbox-api.fireblocks.io";
+const API_KEY = "tenant-key";
+// A real RSA key: the Fireblocks client signs a JWT before it sends anything.
+const API_SECRET_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs8", format: "pem" })
+  .toString();
 const { address: SOURCE } = await generateKeyPairSigner();
 const { address: DESTINATION } = await generateKeyPairSigner();
-const access: ProposalAccess = {
-  apiKey: "tenant-key",
-  // A real RSA key: the Fireblocks client signs a JWT before it sends anything.
-  apiSecretPem: generateKeyPairSync("rsa", { modulusLength: 2048 })
-    .privateKey.export({ type: "pkcs8", format: "pem" })
-    .toString(),
-  vaultAccountId: "0",
+const access = fireblocksProposalAccess({
   publicKey: SOURCE,
-  connectionId: "cconn_1",
-  accountFingerprint: "acct",
-  assetId: "SOL_TEST",
-};
-const intent = {
-  connectionId: "cconn_1",
-  accountFingerprint: "acct",
-  vaultAccountId: "0",
-  assetId: "SOL_TEST",
-};
+  apiKey: API_KEY,
+  apiSecretPem: API_SECRET_PEM,
+});
 const request = {
   externalId: "xfr_1",
   intent,
@@ -109,7 +105,8 @@ describe("admittedTransferProposer", () => {
     const proposer = admittedTransferProposer(
       {
         prepare: async () => access,
-        propose: async () => ({ ...access, apiSecretPem: "not a private key" }),
+        propose: async () =>
+          fireblocksProposalAccess({ publicKey: SOURCE, apiSecretPem: "not a private key" }),
       },
       async () => admitted,
       context
@@ -141,7 +138,7 @@ describe("admittedTransferProposer", () => {
     expect(sent(fetch)).toEqual([[`${FIREBLOCKS_API}/v1/transactions`, "POST"]]);
     const init = required(required(fetch.mock.calls[0])[1]);
     const headers = new Headers(init.headers);
-    expect(headers.get("X-API-Key")).toBe("tenant-key");
+    expect(headers.get("X-API-Key")).toBe(API_KEY);
     // A retried create carries the same key, so Fireblocks answers it with the first transfer.
     expect(headers.get("Idempotency-Key")).toBe("xfr_1");
     expect(JSON.parse(String(init.body))).toEqual({
@@ -169,6 +166,46 @@ describe("admittedTransferProposer", () => {
     // Native SOL needs no asset catalogue, so preparing makes no provider request at all.
     expect(fetch).not.toHaveBeenCalled();
     expect(prepared.intent).toEqual(intent);
+  });
+
+  it("prepares USDC as the asset Fireblocks lists for its mint, read once per credential version", async () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json([
+        {
+          id: "USDC_SOL_TEST",
+          type: "SOL_ASSET",
+          nativeAsset: "SOL_TEST",
+          issuerAddress: usdc,
+          decimals: 6,
+        },
+      ])
+    );
+    const connection = {
+      publicKey: SOURCE,
+      apiSecretPem: API_SECRET_PEM,
+      connectionId: "cconn_usdc",
+    };
+    const prepare = (credentialVersion: number) =>
+      admittedTransferProposer(
+        {
+          prepare: async () => fireblocksProposalAccess({ ...connection, credentialVersion }),
+          propose: async () => access,
+        },
+        async () => admitted,
+        context
+      ).prepare({ token: usdc, amount: "0.000001", native: false });
+
+    for (const credentialVersion of [1, 1, 2])
+      expect((await prepare(credentialVersion)).intent).toEqual({
+        ...intent,
+        connectionId: "cconn_usdc",
+        assetId: "USDC_SOL_TEST",
+      });
+    expect(sent(fetch)).toEqual([
+      [`${FIREBLOCKS_API}/v1/supported_assets`, "GET"],
+      [`${FIREBLOCKS_API}/v1/supported_assets`, "GET"],
+    ]);
   });
 
   it("refuses to prepare when the Connection's wallet is not the wallet the payment names", async () => {
@@ -233,7 +270,7 @@ describe("proposalRecovery", () => {
       [`${FIREBLOCKS_API}/v1/transactions/${detail.id}/cancel`, "POST"],
     ]);
     for (const [, init] of fetch.mock.calls)
-      expect(new Headers(required(init).headers).get("X-API-Key")).toBe(access.apiKey);
+      expect(new Headers(required(init).headers).get("X-API-Key")).toBe(API_KEY);
   });
 
   it("resolves access only through prepare: a claimed cancellation reuses it without setup I/O", async () => {

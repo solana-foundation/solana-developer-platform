@@ -1,7 +1,5 @@
-import {
-  normalizeFireblocksWalletId,
-  normalizePrivyWalletId,
-} from "@sdp/custody/provider-wallet-ids";
+import { proposesInsteadOfSigning } from "@sdp/custody/client";
+import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import {
   CUSTODY_PROVIDERS,
@@ -18,7 +16,7 @@ import {
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { OperationProposalBinding } from "@sdp/types/operations";
 import type { OrganizationProviderAvailabilityResponse } from "@sdp/types/provider-access";
-import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
+import { SDP_RAMP_PROVIDER_MATURITY, type SdpModule } from "@sdp/types/release-channels";
 import type { Address, TransactionSigner } from "@solana/kit";
 import type { Context } from "hono";
 import type { DatabaseClient } from "@/db/client";
@@ -45,11 +43,10 @@ import {
   parseByokCredential,
 } from "@/services/custody/byok-credential";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
+import { managedSignerFactory } from "@/services/custody/managed-custody";
+import { privyWalletExternalId } from "@/services/custody/managed-wallets";
 import {
-  provisionFireblocksVaultAccount,
-  provisionPrivyWallet,
-} from "@/services/custody/provisioning";
-import {
+  createWalletWithCredential,
   type WalletSignerFactory,
   walletSignerFactory,
 } from "@/services/custody/signing/admitted-signer";
@@ -81,15 +78,16 @@ import {
   type CustodyProposalRecovery,
   type CustodyTransferHandle,
   type CustodyTransferProposer,
+  isV1BoundAccount,
   type ProposalAccess,
   ProposalAdmissionRefusedError,
   proposalCanceller,
   proposalReader,
   proposalRecovery,
+  proposingAccountOf,
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
 } from "./admitted-transfer-proposer";
-import { privyWalletExternalId } from "./provider-wallet-lifecycle";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
 
@@ -98,8 +96,6 @@ export interface ManagedScope {
   projectId: string;
   provider: CustodyProvider;
 }
-
-type ManagedSignerResolver = (scope: ManagedScope) => Promise<WalletSignerFactory>;
 
 interface RuntimeWallet {
   walletId: string;
@@ -130,13 +126,17 @@ interface ConnectionRuntimeTarget {
 export type CustodyRuntimeTarget = ManagedRuntimeTarget | ConnectionRuntimeTarget;
 
 /**
- * Whether the provider builds, signs and broadcasts this wallet's transfers itself, so the waist
- * resolves a proposer for it rather than a signer: a Fireblocks BYOK Connection.
+ * Whether the waist resolves a proposer for this wallet rather than a signer: a Connection whose
+ * provider proposes instead of signing. Managed wallets always sign.
  */
 function isProposingTarget(
   target: CustodyRuntimeTarget
 ): target is ConnectionRuntimeTarget & { wallet: RuntimeWallet } {
-  return target.kind === "connection" && target.provider === "fireblocks" && target.wallet !== null;
+  return (
+    target.kind === "connection" &&
+    proposesInsteadOfSigning(target.provider) &&
+    target.wallet !== null
+  );
 }
 
 export type CustodyRuntimeWalletProjection = {
@@ -183,6 +183,12 @@ export interface CreatedCustodyConnectionWallet {
   purpose: CustodyWalletPurpose | null;
   status: "active";
   createdAt: string;
+}
+
+export interface CustodyWalletRef {
+  organizationId: string;
+  projectId: string;
+  custodyWalletId: string;
 }
 
 export interface CustodyOwnedWallet {
@@ -576,33 +582,21 @@ export class CustodyRuntimeTargets {
         creationReason: params.creationReason,
       },
     });
-    let provisioned: { walletId: string; address: string };
+    const requestId = params.idempotency ? params.idempotency.requestId : null;
+    let provisioned: CreatedWallet;
     try {
-      if (authentication.provider === "fireblocks") {
-        provisioned = await provisionFireblocksVaultAccount(this.env, {
-          orgId: target.organizationId,
-          orgSlug: target.projectId,
-          idempotencyKey: params.idempotency?.requestId,
-          apiKey: authentication.apiKey,
-          apiSecretPem: authentication.apiSecretPem,
-        }).then((wallet) => ({
-          walletId: normalizeFireblocksWalletId(wallet.vaultAccountId),
-          address: wallet.publicKey,
-        }));
-      } else {
-        const requestId = params.idempotency?.requestId;
-        provisioned = await provisionPrivyWallet(
-          this.env,
-          requestId
-            ? {
-                credentialRequest: true,
-                externalId: privyWalletExternalId(requestId),
-                idempotencyKey: requestId,
-              }
-            : { credentialRequest: true },
-          { appId: authentication.appId, appSecret: authentication.appSecret }
-        );
-      }
+      provisioned = await createWalletWithCredential(
+        authentication,
+        {
+          organizationId: target.organizationId,
+          projectId: target.projectId,
+          idempotencyKey: requestId,
+          externalId: requestId === null ? null : privyWalletExternalId(requestId),
+          displayName: `sdp-${target.projectId}`,
+          label: params.label === undefined ? null : params.label,
+        },
+        "byok"
+      );
     } catch (error) {
       if (!(error instanceof SigningError) || error.code === "NETWORK_ERROR") {
         // Keep the intent unresolved: the Provider may have created the wallet.
@@ -616,10 +610,7 @@ export class CustodyRuntimeTargets {
       throw providerUnavailable("Custody provider is temporarily unavailable");
     }
 
-    const providerWalletId =
-      target.provider === "privy"
-        ? normalizePrivyWalletId(provisioned.walletId)
-        : provisioned.walletId;
+    const providerWalletId = provisioned.walletId;
     let persisted: CreatedCustodyConnectionWallet;
     try {
       persisted = await this.persistConnectionWallet(target, credential, {
@@ -632,9 +623,7 @@ export class CustodyRuntimeTargets {
       });
     } catch (error) {
       // A failed/ambiguous commit cannot prove the Provider wallet was persisted.
-      if (
-        await isCustodyWalletRequestRecorded(this.db, error, params.idempotency?.requestId ?? null)
-      ) {
+      if (await isCustodyWalletRequestRecorded(this.db, error, requestId)) {
         // Another attempt under this key recorded the same Privy wallet (Privy
         // dedupes on the request id); the route answers from that row. This
         // attempt's intent is resolved, not left open for reconciliation.
@@ -642,7 +631,7 @@ export class CustodyRuntimeTargets {
         // was never persisted.
         const winner = await this.db
           .prepare("SELECT id FROM custody_wallets WHERE idempotency_request_id = ?")
-          .bind(params.idempotency?.requestId ?? null)
+          .bind(requestId)
           .first<{ id: string }>();
         await audit.completeCritical(params.auditContext, intent, {
           resourceId: winner?.id,
@@ -683,13 +672,11 @@ export class CustodyRuntimeTargets {
    * movement's action, and allowed to sign with this exact custody wallet.
    * Callers never authorize the wallet themselves.
    */
-  async getTransactionSignerForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: MovementId,
-    getManagedSigner: ManagedSignerResolver
+  async signer<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
+    movement: WaistMovement<Module>
   ): Promise<TransactionSigner> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
     const decide = await this.admitWalletRecord(target, {
@@ -702,7 +689,7 @@ export class CustodyRuntimeTargets {
     let makeSigner: WalletSignerFactory;
     let credential: AdmissionContext["credential"] = null;
     if (target.kind === "managed") {
-      makeSigner = await getManagedSigner({
+      makeSigner = await managedSignerFactory(this.env, {
         organizationId: target.organizationId,
         projectId: target.projectId,
         provider: target.provider,
@@ -740,12 +727,11 @@ export class CustodyRuntimeTargets {
    * decides admission again from live rows, as each signature does, so there is exactly one
    * admission path for both.
    */
-  async getTransferHandleForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
-    movement: MovementId
+  async transferHandle<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
+    movement: WaistMovement<Module>
   ): Promise<CustodyTransferHandle> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     // Managed Fireblocks wallets keep the existing sponsored-signing path.
     if (!isProposingTarget(target)) return { kind: "signer" };
@@ -787,12 +773,11 @@ export class CustodyRuntimeTargets {
   }
 
   /** Earn-only async transaction capability; other custody providers retain their existing signer. */
-  async getTransactionHandleForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async transactionHandle(
+    wallet: CustodyWalletRef,
     movement: WaistMovement<"earn">
   ): Promise<CustodyTransactionHandle> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     if (!isProposingTarget(target)) return { kind: "signer" };
     const ids = { organizationId, projectId, custodyWalletId, movement };
@@ -844,12 +829,11 @@ export class CustodyRuntimeTargets {
    * reconciliation must keep reading it. The live Connection must still match the recorded
    * intent, checked before any credential is decrypted; credential revocation still applies.
    */
-  async getTransferProposalReaderForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalReader(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalReader> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveRetainedProposingTarget(
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the payment intent"
@@ -861,13 +845,12 @@ export class CustodyRuntimeTargets {
    * Trusted-worker recovery does not admit during construction: a refused principal or disabled
    * wallet must still be able to cancel an accepted proposal using its retained account binding.
    */
-  async getTransferProposalRecoveryForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalRecovery<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null },
-    movement: MovementId
+    movement: WaistMovement<Module>
   ): Promise<CustodyProposalRecovery> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const identity = currentDatabaseIdentity();
     if (identity?.kind !== "system" || identity.component !== "cron:reconcile-custody-proposals") {
       throw internalError("Custody proposal recovery requires the recovery worker");
@@ -948,12 +931,11 @@ export class CustodyRuntimeTargets {
    * match the recorded intent, checked before any credential is decrypted; credential revocation
    * still applies.
    */
-  async getTransferProposalCancellerForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalCanceller(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalCanceller> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveRetainedProposingTarget(
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the payment intent"
@@ -966,12 +948,11 @@ export class CustodyRuntimeTargets {
    * admission and runtime availability on purpose, and the live Connection must still match the
    * recorded binding before any credential is decrypted.
    */
-  async getSigningProposalObserverForWalletRecord(
-    organizationId: string,
-    projectId: string,
-    custodyWalletId: string,
+  async proposalObserver(
+    wallet: CustodyWalletRef,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<SigningProposalObserver> {
+    const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveRetainedProposingTarget(
       { organizationId, projectId, custodyWalletId },
       "Fireblocks connection does not match the signing proposal"
@@ -1061,12 +1042,21 @@ export class CustodyRuntimeTargets {
     } else if (!this.proposalBindingMatches(target, row, binding)) {
       throw conflict("Fireblocks connection does not match the payment intent");
     }
+    const account = proposingAccountOf(target.provider).fromWallet(target.wallet.walletId);
     const secret = await this.readByokCredential(target, row);
-    if (secret.provider !== "fireblocks" || !/^fb_\d+$/.test(target.wallet.walletId))
+    if (secret.provider !== "fireblocks" || account === null)
       throw conflict("Invalid Fireblocks wallet");
     return {
-      ...secret,
-      vaultAccountId: target.wallet.walletId.slice(3),
+      credential: {
+        provider: secret.provider,
+        apiKey: secret.apiKey,
+        apiSecretPem: secret.apiSecretPem,
+      },
+      providerCredentialId: row.provider_credential_id,
+      credentialVersion: row.credential_version,
+      wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
+      account,
+      assetId: secret.assetId,
       publicKey: target.wallet.publicKey,
       connectionId: target.connectionId,
       accountFingerprint: row.provider_account_fingerprint,
@@ -1081,7 +1071,7 @@ export class CustodyRuntimeTargets {
     return (
       target.connectionId === binding.connectionId &&
       credential.provider_account_fingerprint === binding.accountFingerprint &&
-      target.wallet.walletId === `fb_${binding.vaultAccountId}` &&
+      isV1BoundAccount(target.provider, binding.vaultAccountId, target.wallet.walletId) &&
       target.wallet.publicKey === binding.sourceAddress
     );
   }

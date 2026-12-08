@@ -47,11 +47,10 @@ import { currentMandateActivator } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -730,11 +729,11 @@ export async function activateRecurringPayment(input: {
     return input.recurringPayment;
   }
 
-  await createSigningService(input.env).admitRuntimeExecution(
-    input.organizationId,
-    input.projectId,
-    input.sourceWallet.id
-  );
+  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    custodyWalletId: input.sourceWallet.id,
+  });
 
   const recoveringStaleActivation = isActivatingRecurringPaymentStatus(
     input.recurringPayment.status
@@ -837,11 +836,13 @@ export async function activateRecurringPayment(input: {
     if (recoveringStaleActivation) {
       await admitActivation();
     }
-    const signer = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const signer = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       "recurring.activate"
     );
     if (signer.address !== input.sourceWallet.publicKey) {

@@ -7,11 +7,16 @@ import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
-import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
+import {
+  fireblocksVaultCreated,
+  privyWalletCreated,
+  providerStatus,
+  stubCustodyProvider,
+} from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
@@ -25,12 +30,6 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
     await importOriginal<typeof import("@sdp/types/release-channels")>()
   );
 });
-
-const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
-const provisionFireblocksVaultMock = vi.spyOn(
-  custodyProvisioning,
-  "provisionFireblocksVaultAccount"
-);
 
 const ORGANIZATION_ID = "org_custody_setup_gate";
 const USER_ID = "usr_custody_setup_gate";
@@ -239,7 +238,6 @@ async function auditRows() {
 }
 
 const NO_CUSTODY_ROWS = { wallets: [], credentials: [], connections: [] };
-const MANAGED_REFUSAL_EVENT = "sdp_api_custody_use_refused";
 const REFUSAL_EVENT = "sdp_api_project_provider_refused";
 
 function spyOnWarn() {
@@ -316,22 +314,6 @@ describe("Custody setup by project environment", () => {
     await clearKVStores(env);
   });
 
-  it("refuses a Managed wallet in a Production project with custody_mode_not_allowed", async () => {
-    const response = await createManagedWallet("production", "privy", "gate-prod-managed-wallet");
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "FORBIDDEN",
-        message: "Privy Managed custody is not allowed in a production project.",
-        details: { reason: "custody_mode_not_allowed" },
-      },
-      meta: { requestId: expect.any(String) },
-    });
-    expect(fetch).not.toHaveBeenCalled();
-    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
-  });
-
   it("refuses a Managed wallet out of the release channel with custody_provider_not_in_release_channel", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
 
@@ -375,20 +357,29 @@ describe("Custody setup by project environment", () => {
   });
 
   it("creates a Managed Privy wallet in the project's own scope and sets up BYOK Privy beside it", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "wallet_setup_gate_managed",
-      address: TEST_SOLANA_ADDRESSES.wallet2,
-    });
+    const sent = stubCustodyProvider(
+      privyWalletCreated({
+        id: "wallet_setup_gate_managed",
+        address: TEST_SOLANA_ADDRESSES.wallet2,
+      }),
+      privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS })
+    );
 
     const managed = await createManagedWallet("sandbox", "privy", "gate-privy-first");
 
     expect(managed.status).toBe(201);
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ data: [] }))
+      .mockResolvedValueOnce(Response.json({ data: [], next_cursor: null }))
+      .mockResolvedValueOnce(Response.json({ error: "wallet not found" }, { status: 404 }));
     const connectionId = await submittedConnectionId(await submit("sandbox", "gate-sandbox-byok"));
-    stubSuccessfulPrivyInstallation(connectionId);
     const completed = await complete("sandbox", connectionId);
 
     expect(completed.status).toBe(200);
+    expect(sent.map(({ credential }) => credential)).toEqual([
+      { provider: "privy", appId: "managed-privy-app-id", appSecret: "managed-privy-app-secret" },
+      { provider: "privy", appId: APP_ID, appSecret: SUBMISSION_BODY.fields.appSecret },
+    ]);
     expect(await completed.json()).toEqual(completionBody("sandbox", connectionId));
     expect(
       await getDb(env).queryMany(
@@ -428,9 +419,10 @@ describe("Custody setup by project environment", () => {
   });
 
   it("creates a project's first and later Managed Fireblocks wallets with the deployment key", async () => {
-    provisionFireblocksVaultMock
-      .mockResolvedValueOnce({ vaultAccountId: "41", publicKey: TEST_SOLANA_ADDRESSES.wallet2 })
-      .mockResolvedValueOnce({ vaultAccountId: "42", publicKey: TEST_SOLANA_ADDRESSES.wallet3 });
+    const sent = stubCustodyProvider(
+      ...fireblocksVaultCreated({ id: "41", address: TEST_SOLANA_ADDRESSES.wallet2 }),
+      ...fireblocksVaultCreated({ id: "42", address: TEST_SOLANA_ADDRESSES.wallet3 })
+    );
 
     const first = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-first");
     const second = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-second");
@@ -438,10 +430,10 @@ describe("Custody setup by project environment", () => {
     expect([first.status, second.status]).toEqual([201, 201]);
     expect(custodyWalletResponse.parse(await first.json()).data.wallet.walletId).toBe("fb_41");
     expect(custodyWalletResponse.parse(await second.json()).data.wallet.walletId).toBe("fb_42");
-    expect(provisionFireblocksVaultMock).toHaveBeenCalledTimes(2);
-    expect(provisionFireblocksVaultMock).toHaveBeenCalledWith(
-      env,
-      expect.objectContaining({ orgId: ORGANIZATION_ID, apiKey: "managed-fireblocks-key" })
+    expect(sent.map(({ credential }) => credential)).toEqual(
+      Array.from({ length: 6 }, () =>
+        expect.objectContaining({ provider: "fireblocks", apiKey: "managed-fireblocks-key" })
+      )
     );
     expect(
       await getDb(env).queryMany(
@@ -463,9 +455,10 @@ describe("Custody setup by project environment", () => {
   });
 
   it("records nothing when a Managed Fireblocks create fails at the provider, and a retry under a new key creates the wallet", async () => {
-    provisionFireblocksVaultMock
-      .mockRejectedValueOnce(new Error("vault account create failed"))
-      .mockResolvedValueOnce({ vaultAccountId: "43", publicKey: TEST_SOLANA_ADDRESSES.wallet2 });
+    stubCustodyProvider(
+      providerStatus(503),
+      ...fireblocksVaultCreated({ id: "43", address: TEST_SOLANA_ADDRESSES.wallet2 })
+    );
 
     const failed = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-failed");
 
@@ -493,6 +486,7 @@ describe("Custody setup by project environment", () => {
     await setOrganizationProviderOverrides(getDb(env), ORGANIZATION_ID, {
       custody: { fireblocks: false },
     });
+    const sent = stubCustodyProvider();
 
     const response = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-refused");
 
@@ -505,7 +499,7 @@ describe("Custody setup by project environment", () => {
       },
       meta: { requestId: expect.any(String) },
     });
-    expect(provisionFireblocksVaultMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
     expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
   });
 
@@ -572,33 +566,23 @@ describe("Custody setup by project environment", () => {
       };
     });
 
-    it("refuses a local wallet in a Production project before any row or audit, logging it once", async () => {
-      const response = await createManagedWallet("production", "local", "gate-local-production");
+    it("refuses a Managed wallet in a Production project under the setup rule before any row, audit or Provider call, logging it once", async () => {
+      const response = await createManagedWallet("production", "privy", "gate-prod-managed-wallet");
 
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({
         error: {
           code: "FORBIDDEN",
-          message: "Local Managed custody is not allowed in a production project.",
+          message: "Privy Managed custody is not allowed in a production project.",
           details: { reason: "custody_mode_not_allowed" },
         },
         meta: { requestId: expect.any(String) },
       });
+      expect(fetch).not.toHaveBeenCalled();
       expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
       expect(await auditRows()).toEqual([]);
-      expect(warn.mock.calls.filter((call) => call[1] === MANAGED_REFUSAL_EVENT)).toEqual([
-        [
-          {
-            event: MANAGED_REFUSAL_EVENT,
-            organization_id: ORGANIZATION_ID,
-            project_id: PROJECT_IDS.production,
-            environment: "production",
-            provider: "local",
-            mode: "managed",
-            reason: "custody_mode_not_allowed",
-          },
-          MANAGED_REFUSAL_EVENT,
-        ],
+      expect(refusalLogs(warn)).toEqual([
+        refusalLog("production", "privy", "managed", "custody_mode_not_allowed"),
       ]);
     });
 

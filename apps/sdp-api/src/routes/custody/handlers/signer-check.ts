@@ -1,5 +1,5 @@
+import { isSignatureOver } from "@sdp/custody/client";
 import { SigningError } from "@sdp/custody/signing";
-import { isSignatureOver } from "@sdp/custody/solana";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, simulateTransaction } from "@sdp/rpc/solana";
@@ -21,12 +21,9 @@ import { getDb } from "@/db/client";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { AppError, badRequest, conflict } from "@/lib/errors";
 import { success } from "@/lib/response";
-import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import type { signerCheckSchema } from "@/routes/custody/schemas";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createSigningService } from "@/services/custody/signing.service";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   resolveRequestSponsorshipScope,
   resolveSponsoredFeePayer,
@@ -59,23 +56,21 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
     }
     // Resolve once to an exact row, then admit before any signer, Kora, or RPC work.
     // The exact signer repeats its runtime guard against the same wallet row.
-    await createSigningService(c.env, getRequestTenantScope(c)).admitRuntimeExecution(
-      auth.organizationId,
+    await new CustodyRuntimeTargets(getDb(c.env), c.env).admitRuntimeExecution({
+      organizationId: auth.organizationId,
       projectId,
-      wallet.id
-    );
+      custodyWalletId: wallet.id,
+    });
 
     // The sponsorship port supplies only the fee payer ADDRESS, so the
     // simulated message has a funded payer. The check never asks for a sponsor signature:
     // a signer check is diagnostics, and diagnostics must not be able to spend
     // sponsorship — the transaction below is verified locally and in RPC
     // simulation, and is never broadcast.
+    const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
     const [signer, feePayer] = await Promise.all([
-      createOrgSignerForCustodyWallet<"custody">(
-        c.env,
-        auth.organizationId,
-        projectId,
-        wallet.id,
+      custody.signer<"custody">(
+        { organizationId: auth.organizationId, projectId, custodyWalletId: wallet.id },
         "custody.signer_check"
       ),
       resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),

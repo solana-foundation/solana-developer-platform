@@ -1,6 +1,6 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { assertValidAddress } from "@sdp/solana/address";
-import { type Address, type Signature, signature } from "@solana/kit";
+import { type Address, type Signature, signature, type TransactionSigner } from "@solana/kit";
 import {
   fetchMaybePlan,
   getCreatePlanOverlayInstructionAsync,
@@ -8,12 +8,14 @@ import {
   PlanStatus,
   ZERO_ADDRESS,
 } from "@solana/subscriptions";
+import { getDb } from "@/db/client";
 import type {
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
 import { logEvent } from "@/runtime/money-path-events";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import {
   confirmSubscriptionSignature,
   derivePlanAddresses,
@@ -22,7 +24,6 @@ import {
   sendCustodySignedSubscriptionInstructions,
   subscriptionProgramMetadataUri,
 } from "@/services/payments/recurring-payments/shared";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
 
@@ -71,11 +72,12 @@ export async function activateSubscriptionPlan(input: {
 
   if (!onChain.exists) {
     // The custody signer decides before anything is written, a cleared send included.
-    const ownerSigner = await createOrgSignerForCustodyWallet<"subscriptions">(
-      env,
-      plan.organization_id,
-      plan.project_id,
-      ownerWallet.id,
+    const ownerSigner = await new CustodyRuntimeTargets(getDb(env), env).signer<"subscriptions">(
+      {
+        organizationId: plan.organization_id,
+        projectId: plan.project_id,
+        custodyWalletId: ownerWallet.id,
+      },
       "subscriptions.plan_activate"
     );
     if (plan.activation_signature !== null) {
@@ -210,7 +212,7 @@ async function sendCreatePlan(input: {
   repo: PaymentSubscriptionsRepository;
   plan: PaymentSubscriptionPlanRow;
   ownerWallet: CustodyWallet;
-  ownerSigner: Awaited<ReturnType<typeof createOrgSignerForCustodyWallet<"subscriptions">>>;
+  ownerSigner: TransactionSigner;
   terms: ActivationTerms;
   expectedUpdatedAt: string;
 }): Promise<{ signature: Signature; expectedUpdatedAt: string }> {

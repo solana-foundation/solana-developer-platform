@@ -65,11 +65,14 @@ the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
 whichever of the two is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
-the loaded row whose operation id or `earn.movement` reference matches. No read
-finds an operation by its ledger row, so the list pages back through older
-history, one page at a time and at most 20, until that row loads, and names
-nothing when it never does. It pages for a link once: after the row has shown,
-a refresh stays on the newest page. Once shown, the row drops
+the row whose operation id or `earn.movement` reference matches. When the
+loaded feed has no such row, one read (`useEarnLinkedOperation`,
+`GET /v1/operations?movementId=`) returns the operation behind the movement, a
+queued payout's withdrawal included, and the list places it by date without
+paging. That row never enters the feed's cache, so Needs action and the status
+watch see only the feed, and a failed or empty read names nothing. The lookup
+turns off the dashboard's `keepPreviousData`, which would mark the last link's
+row while a new one reads. Once shown, the row drops
 `transaction` from the URL and stays marked for that visit, so switching back
 to Movements later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report

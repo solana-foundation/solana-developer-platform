@@ -1,3 +1,4 @@
+import { AmountError, parseTokenAmount } from "@sdp/solana/amount";
 import {
   isFireblocksBroadcastStatus,
   isFireblocksPolicyRefusal,
@@ -5,45 +6,46 @@ import {
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
+import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
-import { type Failed, type Proposal, ProviderCallError, type Transfer } from "#/outcome";
+import { CUSTODY_CLUSTER_CONFIG } from "#/cluster-config";
+import { type Failed, type ProposalAnswer, ProviderCallError, type Transfer } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
 /**
- * Fireblocks' verdict on a sign-only request. Its status set is open, so a status this does not
- * name stays pending: an unrecognised one never ends the request. A request Fireblocks went on
- * to broadcast is no verdict at all and throws.
+ * What Fireblocks said about a sign-only request. A status that is not a verdict is pending only
+ * when it is one a cancellation request may still stop; any other, an unrecognised one included,
+ * is executing, so it never ends the request and never authorizes a cancellation. A transaction
+ * hash or a broadcast status is reported as `submitted`, for the client to refuse.
  */
-export function fireblocksProposal(transaction: FireblocksTransaction): Proposal {
+export function fireblocksProposal(transaction: FireblocksTransaction): ProposalAnswer {
   const { id: providerId, status: providerStatus } = transaction;
-  if (transaction.txHash !== undefined && transaction.txHash !== "") throw broadcastConflict();
-  switch (providerStatus) {
-    case "SIGNED": {
-      const [message, ...others] = transaction.signedMessages ?? [];
-      // Signed, but not with the one signature a sign-only request yields: not a verdict to trust.
-      if (message === undefined || others.length > 0) throw new ProviderCallError("conflict", null);
-      return {
-        phase: "signed",
-        providerId,
-        providerStatus,
-        signature: signatureBytes(getBase16Encoder().encode(message.signature.fullSig)),
-      };
-    }
-    default:
-      if (isFireblocksBroadcastStatus(providerStatus)) throw broadcastConflict();
-      if (isFireblocksTransactionCancelled(providerStatus)) {
-        return { phase: "cancelled", providerId, providerStatus };
-      }
-      if (isFireblocksTransactionFailed(providerStatus)) {
-        return {
-          phase: "failed",
-          providerId,
-          providerStatus,
-          reason: failureReason(transaction),
-        };
-      }
-      return { phase: "pending", providerId, providerStatus };
+  if (
+    (transaction.txHash !== undefined && transaction.txHash !== "") ||
+    isFireblocksBroadcastStatus(providerStatus)
+  )
+    return { phase: "submitted", providerId, providerStatus };
+  if (providerStatus === "SIGNED") {
+    return {
+      phase: "signed",
+      providerId,
+      providerStatus,
+      signatures: (transaction.signedMessages ?? []).map((message) =>
+        signatureBytes(getBase16Encoder().encode(message.signature.fullSig))
+      ),
+    };
   }
+  if (isFireblocksTransactionCancelled(providerStatus)) {
+    return { phase: "cancelled", providerId, providerStatus };
+  }
+  if (isFireblocksTransactionFailed(providerStatus)) {
+    return { phase: "failed", providerId, providerStatus, reason: failureReason(transaction) };
+  }
+  return {
+    phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",
+    providerId,
+    providerStatus,
+  };
 }
 
 const SUB_STATUS_CODE = /^[A-Z0-9_]{1,100}$/;
@@ -75,10 +77,7 @@ export function fireblocksTransfer(transaction: FireblocksTransaction): Transfer
         amount: amountInfo?.amount ?? null,
         netAmount: amountInfo?.netAmount ?? null,
         requestedAmount: amountInfo?.requestedAmount ?? null,
-        networkFee:
-          feeCurrency !== undefined && feeInfo?.networkFee !== undefined
-            ? { asset: feeCurrency, amount: feeInfo.networkFee }
-            : null,
+        networkFeeLamports: networkFeeLamports(feeCurrency, feeInfo?.networkFee),
       },
     };
   }
@@ -92,11 +91,25 @@ export function fireblocksTransfer(transaction: FireblocksTransaction): Transfer
   };
 }
 
+/**
+ * A network fee Fireblocks charged in SOL, under either cluster's name for it, in lamports. Null
+ * for a fee in another asset, none reported, or an amount that is not exact lamports.
+ */
+function networkFeeLamports(asset: string | undefined, amount: string | undefined): bigint | null {
+  if (asset === undefined || amount === undefined) return null;
+  const isSol = Object.values(CUSTODY_CLUSTER_CONFIG).some(
+    (cluster) => cluster.fireblocks.nativeAsset === asset
+  );
+  if (!isSol) return null;
+  try {
+    return parseTokenAmount(amount, SOL_DECIMALS);
+  } catch (error) {
+    if (error instanceof AmountError) return null;
+    throw error;
+  }
+}
+
 function failureReason(transaction: FireblocksTransaction): Failed["reason"] {
   if (isFireblocksPolicyRefusal(transaction)) return "policy";
   return transaction.status === "BLOCKED" ? "blocked" : "provider";
-}
-
-function broadcastConflict(): ProviderCallError {
-  return new ProviderCallError("conflict", null);
 }

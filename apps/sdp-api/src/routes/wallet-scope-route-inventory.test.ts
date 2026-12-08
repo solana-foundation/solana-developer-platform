@@ -64,7 +64,6 @@ const WALLET_SCOPE_ROUTES = {
   // Custody
   "POST /v1/wallets": { exempt: "creates a wallet; signs nothing" },
   "PATCH /v1/wallets/:walletId": { exempt: CUSTODY_404 },
-  "DELETE /v1/wallets": { exempt: CUSTODY_404 },
   "POST /v1/wallets/signer-check": {
     refusedEarly: {
       file: "routes/custody-signer-check-scope.test.ts",

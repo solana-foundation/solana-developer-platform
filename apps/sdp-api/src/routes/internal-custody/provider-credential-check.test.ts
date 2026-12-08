@@ -9,6 +9,7 @@ import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
+import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
@@ -46,7 +47,7 @@ const APP_ID = "privy-app-1234";
 const APP_SECRET = "exact secret";
 const WALLET_LABEL = "Treasury Wallet";
 const PRIVY_WALLET_ID = "wallet-provider-credential-installation";
-const PRIVY_WALLET_ADDRESS = "wallet-address-provider-credential-installation";
+const PRIVY_WALLET_ADDRESS = TEST_SOLANA_ADDRESSES.wallet1;
 const PRIVY_EXTERNAL_ID = `sdp_${CONNECTION_ID}`;
 const PRIVY_IDEMPOTENCY_KEY = `sdp_install_${CONNECTION_ID}`;
 const PRIVY_EXTERNAL_WALLET_URL = `https://api.privy.io/v1/wallets/ext_wal_${PRIVY_EXTERNAL_ID}`;

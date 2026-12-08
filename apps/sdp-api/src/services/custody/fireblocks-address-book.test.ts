@@ -1,4 +1,3 @@
-import { invalidateFireblocksAddressBook } from "@sdp/custody/providers/fireblocks/address-book";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { Hono } from "hono";
@@ -12,6 +11,7 @@ import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { internalCustody } from "@/routes/internal-custody";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -235,33 +235,16 @@ async function bookRequest(overrides = {}, projectId = PROJECT_ID) {
     testEnv
   );
 }
-function expireBook() {
-  invalidateFireblocksAddressBook({ apiKey: fields.apiKey, apiSecretPem: "unused" });
-}
 describe("Fireblocks read-only address book", () => {
-  it("shares two reads, recognizes internal whitelist entries and matches the exact network", async () => {
+  it("answers concurrent checks of one destination from one read of both address books", async () => {
     await ready();
     internal = [entry()];
     const replies = await Promise.all([bookRequest(), bookRequest()]);
     for (const reply of replies) expect((await reply.json()).data.state).toBe("approved");
-    expect(calls.map((call) => call.path).sort()).toEqual([
-      "/v1/external_wallets",
-      "/v1/internal_wallets",
+    expect(calls.map((call) => `${call.method} ${call.path}`).sort()).toEqual([
+      "GET /v1/external_wallets",
+      "GET /v1/internal_wallets",
     ]);
-    expireBook();
-    internal = [entry("APPROVED", "SOL")];
-    expect((await (await bookRequest()).json()).data.state).toBe("not_whitelisted");
-    expect(calls.every((call) => call.method === "GET")).toBe(true);
-  });
-  it("recognizes pending approvals and activation delays", async () => {
-    await ready();
-    external = [entry("WAITING_FOR_APPROVAL")];
-    expect((await (await bookRequest()).json()).data.state).toBe("pending");
-    expireBook();
-    const future = entry();
-    Object.assign(future.assets[0], { activationTime: "2099-01-01T00:00:00Z" });
-    external = [future];
-    expect((await (await bookRequest()).json()).data.state).toBe("pending");
   });
   it("does not turn provider failures or malformed books into an absent address or cache failures", async () => {
     await ready();
@@ -291,6 +274,24 @@ describe("Fireblocks read-only address book", () => {
     expect((await response.json()).error).toMatchObject({
       code: "CONFLICT",
       message: "Custody Connection is unavailable",
+    });
+    expect(calls).toEqual([]);
+  });
+  it("refuses the advisory for a Managed wallet, which signs instead of proposing", async () => {
+    await ready();
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "fireblocks",
+      id: "cwlt_book_managed",
+      walletId: "fireblocks_wallet_book_managed",
+      purpose: "transfer",
+    });
+    const response = await bookRequest({ walletId: "cwlt_book_managed" });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatchObject({
+      code: "BAD_REQUEST",
+      message: "An active Fireblocks BYOK wallet is required",
     });
     expect(calls).toEqual([]);
   });

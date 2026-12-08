@@ -26,7 +26,7 @@ import {
 } from "#/helpers/integration";
 import { env, testChainCluster } from "#env-impl";
 
-const { createOrgSignerForCustodyWallet, CustodyConfigStore, getDb } = apiTestSupport;
+const { CustodyConfigStore, CustodyRuntimeTargets, getDb } = apiTestSupport;
 
 /** Covers the custody wallet's funding transaction and account rent. */
 const WALLET_FUNDING_LAMPORTS = 2_000_000_000;
@@ -99,8 +99,10 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("DvP creation and 
         provider: "local",
       } as const;
       const configStore = new CustodyConfigStore(getDb(env));
-      const partyWallet = (await configStore.getWallets(localScope)).find(
-        (wallet) => wallet.id === state.custodyWallet.id
+      const partyWallet = await configStore.findActiveWalletByIdentifier(
+        TEST_ORG.id,
+        TEST_PROJECT.id,
+        state.custodyWallet.id
       );
       if (!partyWallet) throw new Error("Local DvP party wallet was not initialized");
       localPartyWallet = partyWallet;
@@ -140,11 +142,12 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("DvP creation and 
           environment: SDP_ENVIRONMENT_BY_CLUSTER[testChainCluster],
         },
         () =>
-          createOrgSignerForCustodyWallet<"issuance">(
-            env as ApiTestEnv,
-            TEST_ORG.id,
-            TEST_PROJECT.id,
-            custodyWallet.id,
+          new CustodyRuntimeTargets(env.db, env).signer<"issuance">(
+            {
+              organizationId: TEST_ORG.id,
+              projectId: TEST_PROJECT.id,
+              custodyWalletId: custodyWallet.id,
+            },
             "issuance.authority"
           )
       );

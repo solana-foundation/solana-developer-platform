@@ -64,7 +64,7 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** One row of `payment_subscription_prepared_transactions` (migration 0258). */
+/** One row of `payment_subscription_prepared_transactions` (migration 0260). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
@@ -400,7 +400,7 @@ export interface PaymentSubscriptionsRepository {
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0258). Each
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0260). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
   /** Submitted builds in an environment, oldest first, for the reconciler. */

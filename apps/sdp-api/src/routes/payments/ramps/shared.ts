@@ -269,6 +269,7 @@ export async function persistRampQuoteTransfer(
         signature: null,
         slot: null,
         initiatedByKeyId: apiKey ? apiKey.id : null,
+        custodyProposal: null,
       })
     );
   } catch (error) {

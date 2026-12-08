@@ -7,6 +7,7 @@ import { validateBody, validateParams } from "@/middleware/validate";
 import {
   authorizeExistingSubscription,
   authorizeSubscriptionCreate,
+  authorizeSubscriptionPreparedTransaction,
 } from "@/routes/payments/access";
 import type { Env } from "@/types/env";
 import {
@@ -66,7 +67,7 @@ subscriptions.post(
   requireAction("subscriptions.execute"),
   validateParams(preparedTransactionParamsSchema),
   validateBody(submitSubscriptionTransactionSchema),
-  authorize(authorizeExistingSubscription),
+  authorize(authorizeSubscriptionPreparedTransaction),
   // A submitted build answers as it stands for the same signed bytes, so a 5xx re-runs safely.
   idempotent({ key: "accepted", serverErrors: "rerun" }),
   meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),

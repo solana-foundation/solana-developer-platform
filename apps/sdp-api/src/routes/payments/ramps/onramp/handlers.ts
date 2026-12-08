@@ -120,6 +120,7 @@ export async function createOnrampQuote(c: AppContext): Promise<Response> {
         signature: null,
         slot: null,
         initiatedByKeyId: apiKey ? apiKey.id : null,
+        custodyProposal: null,
       });
       if (!pendingTransfer) {
         throw internalError("Failed to create MoonPay on-ramp transfer record");

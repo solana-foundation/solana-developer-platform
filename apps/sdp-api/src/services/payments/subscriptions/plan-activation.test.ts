@@ -1,5 +1,5 @@
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { type Address, address } from "@solana/kit";
+import { type Address, address, createNoopSigner } from "@solana/kit";
 import { PlanStatus, ZERO_ADDRESS } from "@solana/subscriptions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -29,9 +29,6 @@ const chain = vi.hoisted(() => ({
 }));
 
 vi.mock("@sdp/rpc/factory", () => ({ createClusterRpc: () => ({}) }));
-vi.mock("@/services/solana/signer", () => ({
-  createOrgSignerForCustodyWallet: async () => ({ address: OWNER }),
-}));
 vi.mock("@solana/subscriptions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@solana/subscriptions")>();
   return {
@@ -76,6 +73,7 @@ vi.mock("@/services/payments/recurring-payments/shared", () => ({
 }));
 
 const { activateSubscriptionPlan } = await import("./plan-activation");
+const { CustodyRuntimeTargets } = await import("@/services/custody/signing/custody-runtime-target");
 
 function onChainPlan(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const pad = (entry: Address) => [entry, ZERO_ADDRESS, ZERO_ADDRESS, ZERO_ADDRESS];
@@ -193,6 +191,8 @@ const ownerWallet = {
 
 describe("activateSubscriptionPlan", () => {
   beforeEach(() => {
+    // The owner wallet's custody signer; the waist's own checks have their tests.
+    vi.spyOn(CustodyRuntimeTargets.prototype, "signer").mockResolvedValue(createNoopSigner(OWNER));
     chain.plan = null;
     chain.landed = onChainPlan();
     chain.blockHeight = 100n;

@@ -385,7 +385,6 @@ for (const [id, allowed] of [
     [`${SIGNING}/admitted-transaction-proposer.ts`, `${SIGNING}/signing-proposal-observer.ts`],
   ],
   ["fireblocks-native-transfer", [`${SIGNING}/admitted-transfer-proposer.ts`]],
-  ["custody-proposal-recovery", ["apps/sdp-api/src/services/jobs/reconcile-pending-proposals.ts"]],
   ["custody-proposal-recovery-construction", [`${SIGNING}/custody-runtime-target.ts`]],
   ["admitted-signer", [`${SIGNING}/admitted-transfer-proposer.ts`]],
 ]) {
