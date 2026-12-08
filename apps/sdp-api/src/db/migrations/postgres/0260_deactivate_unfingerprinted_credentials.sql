@@ -1,14 +1,15 @@
 -- sdp:migration-compat: breaking
 -- sdp:migration-locks: blocking
--- No Privy or Fireblocks credential stored before 0259 has a credential
--- fingerprint, and none can be computed here, so every one still creating,
--- pending or active is deactivated, with its Connections, through the same
--- transitions the API makes: an active or failed Connection with no active
--- wallet, or a pending or checking one that reserved no account and owns no
--- wallet. Wallet rows are left as they are. A Connection those transitions
--- cannot deactivate fails the migration. Then a Privy or Fireblocks credential
--- that is creating, pending or active must hold its fingerprint, and no other
--- provider's credential holds one.
+-- A Privy or Fireblocks credential stored before 0259 has no credential
+-- fingerprint, and none can be computed here, so each one still creating,
+-- pending or active with no fingerprint is deactivated, with its Connections,
+-- through the same transitions the API makes: an active or failed Connection
+-- with no active wallet, or a pending or checking one that reserved no account
+-- and owns no wallet. Credentials that hold a fingerprint, and their
+-- Connections, are untouched. Wallet rows are left as they are. A Connection
+-- those transitions cannot deactivate fails the migration. Then a Privy or
+-- Fireblocks credential that is creating, pending or active must hold its
+-- fingerprint, and no other provider's credential holds one.
 --
 -- Breaking: rewrites credential and Connection status, so it ships after the
 -- image that writes credential fingerprints serves. Blocking: both tables hold
@@ -26,6 +27,7 @@ BEGIN
             ON credential.id = connection.provider_credential_id
          WHERE credential.provider IN ('privy', 'fireblocks')
            AND credential.status IN ('creating', 'pending', 'active')
+           AND credential.credential_fingerprint IS NULL
            AND (
                (connection.status IN ('active', 'failed') AND EXISTS (
                    SELECT 1 FROM custody_wallets wallet
@@ -65,6 +67,7 @@ UPDATE custody_connections connection
  WHERE credential.id = connection.provider_credential_id
    AND credential.provider IN ('privy', 'fireblocks')
    AND credential.status IN ('creating', 'pending', 'active')
+   AND credential.credential_fingerprint IS NULL
    AND connection.status IN ('pending', 'checking', 'active', 'failed');
 
 UPDATE provider_credentials
@@ -75,7 +78,8 @@ UPDATE provider_credentials
        deactivated_at = sdp_iso_now(),
        updated_at = sdp_iso_now()
  WHERE provider IN ('privy', 'fireblocks')
-   AND status = 'creating';
+   AND status = 'creating'
+   AND credential_fingerprint IS NULL;
 
 UPDATE provider_credentials
    SET status = 'deactivated',
@@ -88,7 +92,8 @@ UPDATE provider_credentials
        deactivated_at = sdp_iso_now(),
        updated_at = sdp_iso_now()
  WHERE provider IN ('privy', 'fireblocks')
-   AND status IN ('pending', 'active');
+   AND status IN ('pending', 'active')
+   AND credential_fingerprint IS NULL;
 
 ALTER TABLE provider_credentials
     ADD CONSTRAINT provider_credentials_credential_fingerprint_check
