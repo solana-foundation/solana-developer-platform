@@ -8,6 +8,7 @@ export function GET(request: Request) {
     "ownerAddress",
     "walletId",
     "positionId",
+    "movementId",
     "limit",
     "cursor",
   ]);

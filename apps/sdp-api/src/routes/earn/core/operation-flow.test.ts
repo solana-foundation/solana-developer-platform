@@ -2732,6 +2732,51 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
+  it("finds the operation behind its Earn movement for its own tenant only", async () => {
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "execute-movement"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    const submitted = await readOperation(await request(`operations/${operation.id}`));
+    expect(submitted.resourceRef?.kind).toBe("earn.movement");
+    const movementId = encodeURIComponent(submitted.resourceRef?.id ?? "");
+    const found = await request(`operations?ownerAddress=${owner}&movementId=${movementId}`);
+    expect(await found.json()).toMatchObject({
+      data: { operations: [{ id: operation.id }], nextCursor: null },
+    });
+    const missing = await request(`operations?ownerAddress=${owner}&movementId=movement_missing`);
+    expect(await missing.json()).toMatchObject({ data: { operations: [] } });
+    const other = await seedEarnAuthzTenant(env, "core_movement_other", {
+      environment: "sandbox",
+    });
+    const otherKey = await seedEarnApiKey(env, other, {
+      id: "core_movement_other",
+      grants: ["earn.read"],
+      environment: "sandbox",
+    });
+    const foreign = await request(
+      `operations?ownerAddress=${owner}&movementId=${movementId}`,
+      "GET",
+      undefined,
+      undefined,
+      otherKey
+    );
+    expect(await foreign.json()).toMatchObject({ data: { operations: [] } });
+  });
+
+  it.each(["", "a".repeat(1025)])("rejects an invalid movement ID (%#)", async (movementId) => {
+    expect((await request(`operations?movementId=${encodeURIComponent(movementId)}`)).status).toBe(
+      400
+    );
+  });
+
   it.each([
     "",
     "a,",

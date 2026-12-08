@@ -6,7 +6,12 @@ import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
-import { type EarnOperationsFeed, useEarnOperation, useEarnOperations } from "./earn-core-data";
+import {
+  type EarnOperationsFeed,
+  useEarnLinkedOperation,
+  useEarnOperation,
+  useEarnOperations,
+} from "./earn-core-data";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("./dashboard-fetch", () => ({ dashboardRequest: transport }));
@@ -96,6 +101,72 @@ function deferred<Value>() {
   });
   return { promise, resolve: (value: Value) => finish?.(value) };
 }
+
+/** The dashboard's SWR settings without deduping, so only the hook's own options hold a read. */
+function linkedOperationWrapper() {
+  const cache = new Map();
+  return ({ children }: { children: ReactNode }) => (
+    <SWRConfig
+      value={{
+        ...DASHBOARD_SWR_CONFIG,
+        dedupingInterval: 0,
+        errorRetryInterval: 1,
+        provider: () => cache,
+      }}
+    >
+      {children}
+    </SWRConfig>
+  );
+}
+
+it("reads the operation behind a linked movement once per movement, a miss included", async () => {
+  const found: Operation = {
+    ...historyOperation("linked"),
+    resourceRef: { kind: "earn.movement", id: "movement" },
+  };
+  transport.mockImplementation(async (path: string) =>
+    page(
+      new URL(path, "https://dashboard.test").searchParams.get("movementId") === "movement"
+        ? [found]
+        : []
+    )
+  );
+  const { result, rerender } = renderHook<
+    Operation | null | undefined,
+    { movementId: string | null }
+  >(({ movementId }) => useEarnLinkedOperation(movementId), {
+    wrapper: linkedOperationWrapper(),
+    initialProps: { movementId: null },
+  });
+  expect(result.current).toBeUndefined();
+  rerender({ movementId: "movement" });
+  await waitFor(() => expect(result.current?.id).toBe("linked"));
+  rerender({ movementId: "missing" });
+  // A new link never shows the last link's row while its own read is out.
+  expect(result.current).toBeUndefined();
+  await waitFor(() => expect(result.current).toBeNull());
+  rerender({ movementId: "movement" });
+  expect(result.current?.id).toBe("linked");
+  // SWR revalidates a cached key on the next frame, so give it one.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  rerender({ movementId: null });
+  expect(result.current).toBeUndefined();
+  expect(
+    transport.mock.calls.map(([path]) => new URL(path, "https://dashboard.test").search)
+  ).toEqual(["?movementId=movement&limit=1", "?movementId=missing&limit=1"]);
+});
+
+it("names nothing when a linked movement's read fails, and does not retry it", async () => {
+  transport.mockImplementation(async () =>
+    Response.json({ error: { code: "VALIDATION_ERROR", message: "Unknown key" } }, { status: 400 })
+  );
+  const { result } = renderHook(() => useEarnLinkedOperation("movement"), {
+    wrapper: linkedOperationWrapper(),
+  });
+  await waitFor(() => expect(result.current).toBeNull());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(transport).toHaveBeenCalledOnce();
+});
 
 function renderFeed() {
   const cache = new Map();
