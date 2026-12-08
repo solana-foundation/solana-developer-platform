@@ -4,8 +4,8 @@ import { on, once } from "node:events";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { exportJWK, generateKeyPair } from "jose";
-import type { SafeProxyProvider } from "@/endpoints/providers";
 import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/release-channels";
 
 const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
