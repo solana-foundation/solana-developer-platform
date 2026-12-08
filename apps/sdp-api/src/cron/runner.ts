@@ -11,6 +11,7 @@ import { type ScheduledTask, schedule } from "node-cron";
 import { accountPiiCron } from "@/cron/account-pii";
 import { adminAlertEmailsCron } from "@/cron/admin-alert-emails";
 import { custodyProviderPoliciesCron } from "@/cron/custody-provider-policies";
+import { deletedOrganizationSecretsCron } from "@/cron/deleted-organization-secrets";
 import { dvpTradesCron } from "@/cron/dvp-trades";
 import { earnCatalogueSyncCron } from "@/cron/earn-catalogue-sync";
 import { earnCompositionsRefreshCron } from "@/cron/earn-compositions-refresh";
@@ -77,6 +78,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   ringsIndexingCron,
   pendingDepositsCron,
   pendingWithdrawalsCron,
+  deletedOrganizationSecretsCron,
   secretRetirementsCron,
   providerCredentialSecretCleanupCron,
   idempotencyKeyPruneCron,

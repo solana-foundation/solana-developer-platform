@@ -264,6 +264,7 @@ exports[`route actions > pins every route without an action, with its reason 1`]
   "GET /pay/:token/tx: payment link: the link's public token is the credential",
   "GET /pay/:token: payment link: the link's public token is the credential",
   "GET /v1/issuance/tokens/:tokenId/metadata.json: token metadata: public on-chain metadata a wallet or explorer fetches",
+  "GET /v1/members/me/alert-emails: signed-in members only: reads the caller's own alert email preferences",
   "GET /v1/onboarding/status: onboarding: a Clerk session before its organization is provisioned",
   "POST /admin/onboarding-allowlist: operator: ALLOWLIST_ADMIN_KEY or a platform administrator, not a tenant grant",
   "POST /pay/:token/tx: payment link: the link's public token is the credential",
@@ -272,5 +273,6 @@ exports[`route actions > pins every route without an action, with its reason 1`]
   "POST /webhooks/clerk: signed webhook: Clerk's signature authenticates it",
   "POST /webhooks/payments/ramps/production/:provider: signed webhook: the ramp provider's signature authenticates it",
   "POST /webhooks/payments/ramps/sandbox/:provider: signed webhook: the ramp provider's signature authenticates it",
+  "PUT /v1/members/me/alert-emails: signed-in members only: sets the caller's own alert email preferences",
 ]
 `;

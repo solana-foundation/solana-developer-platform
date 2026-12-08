@@ -43,8 +43,7 @@ describe("Earn route loading", () => {
     expect(container.querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
   });
 
-  // The read stamp portals into the tab row on Strategies and Activity, so their skeletons
-  // hold its place and the header keeps its height when it mounts.
+  // The read stamp skeleton holds the height of the live tab row.
   it.each(TAB_SKELETONS)(
     "holds the read stamp's place in the tab row only where %s has one",
     (tab) => {
@@ -57,7 +56,7 @@ describe("Earn route loading", () => {
         </DashboardHeaderTabsTrailingContext.Provider>
       );
 
-      expect(tabRow.childElementCount).toBe(tab === "customers" || tab === "integration" ? 0 : 1);
+      expect(tabRow.childElementCount).toBe(tab === "integration" ? 0 : 1);
       tabRow.remove();
     }
   );

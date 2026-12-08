@@ -144,21 +144,34 @@ describe("holdingsEarnedPending", () => {
     };
   }
 
+  /** Strategy keys for `vault-*` references. */
+  const vaults = (...references: string[]) =>
+    new Set(references.map((reference) => earnStrategyReferenceKey("kamino", reference)));
+
+  function pendingFor(
+    read: ReturnType<typeof summary> | undefined,
+    context: Omit<Parameters<typeof holdingsEarnedPending>[0], "summary" | "strategyKeys"> & {
+      strategyKeys?: ReadonlySet<string>;
+    } = {}
+  ) {
+    return holdingsEarnedPending({ summary: read, strategyKeys: undefined, ...context });
+  }
+
   it("waits on earned while the API withholds it only for a movement that just settled", () => {
-    expect(holdingsEarnedPending(summary([settling()]), undefined)).toBe(true);
+    expect(pendingFor(summary([settling()]))).toBe(true);
     // A known figure beside it still waits on the settling one.
-    expect(holdingsEarnedPending(summary([settling(), known]), undefined)).toBe(true);
+    expect(pendingFor(summary([settling(), known]))).toBe(true);
     expect(holdingsEarnedUsd(summary([settling(), known]), undefined)).toBeUndefined();
   });
 
   it("leaves earned unavailable when a lasting reason withholds it", () => {
-    expect(holdingsEarnedPending(undefined, undefined)).toBe(false);
-    expect(holdingsEarnedPending(summary([known]), undefined)).toBe(false);
-    expect(holdingsEarnedPending(summary([settling()], "unknown"), undefined)).toBe(false);
+    expect(pendingFor(undefined)).toBe(false);
+    expect(pendingFor(summary([known]))).toBe(false);
+    expect(pendingFor(summary([settling()], "unknown"))).toBe(false);
     for (const total of [unsettled, unavailable, settling(UNKNOWN_MINT)]) {
-      expect(holdingsEarnedPending(summary([total]), undefined)).toBe(false);
+      expect(pendingFor(summary([total]))).toBe(false);
       // A lasting reason beside a settling total keeps the figure unavailable.
-      expect(holdingsEarnedPending(summary([settling(), total]), undefined)).toBe(false);
+      expect(pendingFor(summary([settling(), total]))).toBe(false);
     }
   });
 
@@ -166,25 +179,66 @@ describe("holdingsEarnedPending", () => {
     // The carried summary predates the movement behind the targeted read, so one read while that
     // movement settled (a null cost basis) waits as well.
     for (const carried of [summary([known]), summary([settling()]), summary([unsettled])]) {
-      expect(holdingsEarnedPending(undefined, undefined, carried)).toBe(true);
+      expect(pendingFor(undefined, { lastCertified: carried })).toBe(true);
     }
     for (const lasting of [
       summary([unavailable]),
       summary([settling(UNKNOWN_MINT)]),
       summary([known], "unknown"),
     ]) {
-      expect(holdingsEarnedPending(undefined, undefined, lasting)).toBe(false);
+      expect(pendingFor(undefined, { lastCertified: lasting })).toBe(false);
     }
     // A summary of its own decides, whatever the last certified one stated.
-    expect(holdingsEarnedPending(summary([unsettled]), undefined, summary([known]))).toBe(false);
+    expect(pendingFor(summary([unsettled]), { lastCertified: summary([known]) })).toBe(false);
   });
 
   it("counts only strategies the shelf lists", () => {
     const totals = summary([known, settling()]);
-    const shelf = (reference: string) => new Set([earnStrategyReferenceKey("kamino", reference)]);
 
-    expect(holdingsEarnedPending(totals, shelf("vault-0"))).toBe(false);
-    expect(holdingsEarnedPending(totals, shelf("vault-1"))).toBe(true);
+    expect(pendingFor(totals, { strategyKeys: vaults("vault-0") })).toBe(false);
+    expect(pendingFor(totals, { strategyKeys: vaults("vault-1") })).toBe(true);
+  });
+
+  describe("while SDP moves money in a strategy", () => {
+    // USDC held through two strategies: one states earned, a movement is unsettled in the other.
+    // The API combines both into the token total, which states neither figure.
+    const knownUsdc: EarnCoreTokenTotal = { ...settling(), earned: "0.000001" };
+    const sharedToken = {
+      ...summary([knownUsdc, unsettled]),
+      totalsByToken: [{ ...unsettled, positionCount: 2, tokenValue: "300.000002" }],
+    };
+
+    it("waits on a missing cost basis in that strategy alone", () => {
+      expect(pendingFor(sharedToken, { movingStrategyKeys: vaults("vault-1") })).toBe(true);
+      expect(holdingsEarnedUsd(sharedToken, undefined)).toBeUndefined();
+      // The strategy behind the missing cost basis is not the one moving, or nothing moves.
+      expect(pendingFor(sharedToken, { movingStrategyKeys: vaults("vault-0") })).toBe(false);
+      expect(pendingFor(sharedToken)).toBe(false);
+      // Nothing waits where the read states every figure.
+      expect(pendingFor(summary([known]), { movingStrategyKeys: vaults("vault-0") })).toBe(false);
+    });
+
+    it("keeps a lasting reason lasting", () => {
+      for (const lasting of [
+        summary([{ ...unavailable, costBasis: null }]),
+        summary([{ ...unsettled, tokenMint: UNKNOWN_MINT }]),
+        summary([unsettled], "unknown"),
+      ]) {
+        expect(pendingFor(lasting, { movingStrategyKeys: vaults("vault-0") })).toBe(false);
+      }
+    });
+
+    it("ignores a strategy the shelf no longer lists", () => {
+      const totals = summary([known, unsettled]);
+      const movingStrategyKeys = vaults("vault-1");
+
+      expect(pendingFor(totals, { movingStrategyKeys, strategyKeys: vaults("vault-0") })).toBe(
+        false
+      );
+      expect(
+        pendingFor(totals, { movingStrategyKeys, strategyKeys: vaults("vault-0", "vault-1") })
+      ).toBe(true);
+    });
   });
 });
 

@@ -161,11 +161,6 @@ export interface OrganizationSettings {
    * Never returned in a response.
    */
   clerkSyncedAt?: number;
-  /**
-   * `false` stops the alert emails admins get when money moves or the organization's
-   * configuration changes (HOO-2299); unset or `true` sends them. Turning it off is itself emailed.
-   */
-  alertEmails?: boolean;
   customRateLimits?: {
     requestsPerMinute?: number;
     requestsPerDay?: number;

@@ -204,7 +204,7 @@ describe("Earn operation review", () => {
     render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={onClose} />);
     const dialog = screen.getByRole("dialog", { name: "deposit" });
     await user.click(screen.getByRole("combobox", { name: "wallet" }));
-    await user.click(screen.getByRole("option", { name: "Reserve" }));
+    await user.click(await screen.findByRole("option", { name: "Reserve" }));
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "123.45" } });
     fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "75" } });
     await user.click(screen.getByRole("button", { name: "show" }));

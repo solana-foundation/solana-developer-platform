@@ -31,6 +31,7 @@ export const earnQueryKeys = {
       [...activeIds].sort().join(","),
     ] as const,
   strategies: ({ cluster }: { cluster: string }) => ["dashboard-earn-strategies", cluster] as const,
+  customerPositions: () => "dashboard-earn-wallet-position-summary",
   vaultPositions: () => "dashboard-earn-vault-positions",
   fundingWallets: () => "dashboard-earn-funding-wallets",
   /** SDP's Earn receipt tokens, per project: each project reads its own cluster's catalogue. */

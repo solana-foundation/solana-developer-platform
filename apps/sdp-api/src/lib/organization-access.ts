@@ -301,7 +301,6 @@ export function projectOrganizationSettings(settings: OrganizationSettings): Org
     enableProductionProject: settings.enableProductionProject,
     previewModules: settings.previewModules,
     customRateLimits: settings.customRateLimits,
-    alertEmails: settings.alertEmails,
   };
 }
 

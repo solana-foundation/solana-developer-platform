@@ -10,11 +10,6 @@ export const organizationAllowlistSchema = z
   })
   .transform((organization) => organization.settings?.allowedIpAddresses ?? []);
 
-/** The organization read; an unset `alertEmails` means alert emails are on. */
-export const organizationAlertEmailsSchema = z
-  .object({ settings: z.object({ alertEmails: z.boolean().optional() }).nullable() })
-  .transform((organization) => organization.settings?.alertEmails !== false);
-
 function saveResultSchema<TValue extends z.ZodType>(valueSchema: TValue) {
   return z.discriminatedUnion("ok", [
     z.object({ ok: z.literal(true), value: valueSchema }),
@@ -28,16 +23,13 @@ export const organizationNameSchema = z
   .transform((organization) => organization.name);
 
 const allowlistSaveResultSchema = saveResultSchema(z.array(z.string()));
-const alertEmailsSaveResultSchema = saveResultSchema(z.boolean());
 const nameSaveResultSchema = saveResultSchema(z.string());
 
 // `answerSchema` reads sdp-api's organization into the saved setting; `resultSchema` checks that
 // setting as the save's value, so the two never parse each other's shape.
 async function patchOrganization<TResult extends z.ZodType>(
   organizationId: string,
-  body:
-    | { settings: { allowedIpAddresses: string[] } | { alertEmails: boolean } }
-    | { name: string },
+  body: { settings: { allowedIpAddresses: string[] } } | { name: string },
   idempotencyKey: string,
   answerSchema: z.ZodType,
   resultSchema: TResult
@@ -74,21 +66,6 @@ export function saveOrganizationIpAllowlist(
     idempotencyKey,
     organizationAllowlistSchema,
     allowlistSaveResultSchema
-  );
-}
-
-/** Turns every alert email to the organization's admins on or off; the saved value is the API's. */
-export function saveOrganizationAlertEmails(
-  organizationId: string,
-  enabled: boolean,
-  idempotencyKey: string
-): Promise<z.output<typeof alertEmailsSaveResultSchema>> {
-  return patchOrganization(
-    organizationId,
-    { settings: { alertEmails: enabled } },
-    idempotencyKey,
-    organizationAlertEmailsSchema,
-    alertEmailsSaveResultSchema
   );
 }
 

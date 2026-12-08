@@ -3,7 +3,11 @@
  * organization and project, who did it, and a dashboard link. It never carries an address, an
  * amount or a secret; the dashboard shows those to someone signed in.
  */
-import type { AdminAlertAudience, AdminAlertUnsentStatus } from "@sdp/types/admin-alerts";
+import type {
+  AdminAlertAudience,
+  AdminAlertUnsentStatus,
+  AlertEmailTopic,
+} from "@sdp/types/admin-alerts";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
   CUSTODY_PROVIDER_CATALOG_BY_ID,
@@ -62,14 +66,51 @@ export function initialDeliveryStatus(kind: AdminAlertKind): AdminAlertUnsentSta
 }
 
 /**
- * Alerts an organization's admins get even with alert emails turned off: turning them off, so it
- * never happens unnoticed, and mainnet turning on or off, which answers the organization's own
- * request (the request page promises the email).
+ * The topic an admin turns each kind off with, or null for a kind every admin always gets:
+ * membership, money movement, mainnet access, custody connections and the IP allowlist change who
+ * can act or what moves, so no one can mute them. `alert_emails_changed` is no longer raised (the
+ * organization-wide switch it reported is gone); it stays a kind so a delivery already written
+ * still renders.
  */
-export const ALERT_KINDS_SENT_WHEN_OFF: ReadonlySet<AdminAlertKind> = new Set([
-  "alert_emails_changed",
-  "mainnet_entitlement_changed",
-]);
+export const ADMIN_ALERT_KIND_TOPICS = {
+  member_invited: null,
+  member_joined: null,
+  member_role_changed: null,
+  member_removed: null,
+  api_key_created: "api_keys",
+  api_key_rotated: "api_keys",
+  api_key_revoked: "api_keys",
+  custody_connected: null,
+  custody_disconnected: null,
+  custody_wallet_created: "custody_wallets",
+  custody_wallet_removed: "custody_wallets",
+  ip_allowlist_changed: null,
+  alert_emails_changed: null,
+  mainnet_entitlement_changed: null,
+  money_movement: null,
+  custody_policy_refused: "custody_policy",
+} as const satisfies Record<AdminAlertKind, AlertEmailTopic | null>;
+
+/** Whether an admin who turned off these topics still gets this kind. */
+export function adminWantsAlert(kind: AdminAlertKind, mutedTopics: readonly string[]): boolean {
+  const topic: AlertEmailTopic | null = ADMIN_ALERT_KIND_TOPICS[kind];
+  return topic === null || !mutedTopics.includes(topic);
+}
+
+/** How a note names a topic an admin can turn off. */
+const TOPIC_NOTE_LABELS = {
+  api_keys: "API key",
+  custody_wallets: "wallet",
+  custody_policy: "custody policy",
+} as const satisfies Record<AlertEmailTopic, string>;
+
+/** The closing sentence on how to stop this kind of email, or none when it is always sent. */
+function optOutSentence(kind: AdminAlertKind): string {
+  const topic: AlertEmailTopic | null = ADMIN_ALERT_KIND_TOPICS[kind];
+  return topic
+    ? ` You can turn off ${TOPIC_NOTE_LABELS[topic]} emails in organization settings.`
+    : "";
+}
 
 export type ConfigAlertKind = (typeof CONFIG_ALERT_KINDS)[number];
 export type AdminAlertKind = (typeof ADMIN_ALERT_KINDS)[number];
@@ -355,10 +396,14 @@ function detailRows(
 }
 
 /** Why the recipient got the email, and what to do if they did not expect it. */
-function alertNote(audience: AdminAlertAudience, organization: string): string {
+function alertNote(
+  kind: AdminAlertKind,
+  audience: AdminAlertAudience,
+  organization: string
+): string {
   switch (audience) {
     case "admin":
-      return `You get this email because you are an admin of ${organization}. If you did not expect this change, review your organization's members and API keys. An admin can turn off alert emails in organization settings.`;
+      return `You get this email because you are an admin of ${organization}. If you did not expect this change, review your organization's members and API keys.${optOutSentence(kind)}`;
     case "affected":
       return `You get this email because this change removed your admin access to ${organization}. If you did not expect it, contact another admin of ${organization}.`;
     default: {
@@ -437,7 +482,7 @@ function policyAlertEmail(
         label: "Open wallet",
         url: `${input.dashboardOrigin}/dashboard/${policy.project.id}/wallets/${encodeURIComponent(policy.walletId)}`,
       },
-      note: `${policyFix(policy)} ${POLICY_FLOW_RETRY[policy.flow]} You get this email because you are an admin of ${policy.organizationName}; SDP sends it at most once a day for each wallet and flow. An admin can turn off alert emails in organization settings.`,
+      note: `${policyFix(policy)} ${POLICY_FLOW_RETRY[policy.flow]} You get this email because you are an admin of ${policy.organizationName}; SDP sends it at most once a day for each wallet and flow.${optOutSentence("custody_policy_refused")}`,
     },
   };
 }
@@ -458,6 +503,6 @@ function emailClosing(input: {
   }
   return {
     label: "Review in dashboard",
-    note: alertNote(input.audience, details.organizationName),
+    note: alertNote(input.kind, input.audience, details.organizationName),
   };
 }

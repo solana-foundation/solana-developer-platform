@@ -16,7 +16,7 @@
  *   flow that keeps failing emails once.
  *
  * Each alert is written once per source (`source_key` is unique) with a delivery row per
- * recipient, in the transaction that moves its cursor; `deliver.ts` sends them after that commits.
+ * recipient: every active admin who has not turned its topic off (`ADMIN_ALERT_KIND_TOPICS`), in the transaction that moves its cursor; `deliver.ts` sends them after that commits.
  */
 
 import type { AdminAlertAudience } from "@sdp/types/admin-alerts";
@@ -31,7 +31,7 @@ import type { Env } from "@/types/env";
 import {
   type AdminAlertDetails,
   type AdminAlertKind,
-  ALERT_KINDS_SENT_WHEN_OFF,
+  adminWantsAlert,
   alertProjectSchema,
   type ConfigAlertKind,
   type CustodyPolicyFlow,
@@ -97,7 +97,6 @@ const auditMetadataSchema = z
     settings: z
       .object({
         allowedIpAddresses: z.unknown().optional(),
-        alertEmails: z.boolean().optional(),
       })
       .loose()
       .optional(),
@@ -139,23 +138,14 @@ function parseAuditMetadata(row: AuditRow): AuditMetadata | null {
   return null;
 }
 
-/** An organization update's alerts: the entitlement, or the settings it changed. */
+/** An organization update's alerts: the entitlement, or the allowlist it changed. */
 function organizationAlerts(metadata: AuditMetadata): ConfigAlert[] {
   if (metadata.event === "production_entitlement_changed") {
     return [{ kind: "mainnet_entitlement_changed", projectId: null, enabled: metadata.enabled }];
   }
-  const alerts: ConfigAlert[] = [];
-  if (metadata.settings && "allowedIpAddresses" in metadata.settings) {
-    alerts.push({ kind: "ip_allowlist_changed", projectId: null });
-  }
-  if (metadata.settings?.alertEmails !== undefined) {
-    alerts.push({
-      kind: "alert_emails_changed",
-      projectId: null,
-      enabled: metadata.settings.alertEmails,
-    });
-  }
-  return alerts;
+  return metadata.settings && "allowedIpAddresses" in metadata.settings
+    ? [{ kind: "ip_allowlist_changed", projectId: null }]
+    : [];
 }
 
 /** The member, when a change took admin access from them (a removal has no new role). */
@@ -251,10 +241,15 @@ interface Recipient {
   audience: AdminAlertAudience;
 }
 
-/** Every active admin of the organization. */
+interface Admin extends Recipient {
+  /** The topics this admin turned off for this organization. */
+  muted_alert_topics: string[];
+}
+
+/** Every active admin of the organization, with the topics each turned off. */
 async function organizationAdmins(db: DatabaseExecutor, organizationId: string) {
-  return db.queryMany<Recipient>(
-    `SELECT u.id AS user_id, u.email, 'admin' AS audience
+  return db.queryMany<Admin>(
+    `SELECT u.id AS user_id, u.email, 'admin' AS audience, om.muted_alert_topics
        FROM organization_members om
        JOIN users u ON u.id = om.user_id
       WHERE om.organization_id = ? AND om.role = 'admin' AND om.status = 'active'
@@ -273,16 +268,18 @@ async function affectedRecipient(db: DatabaseExecutor, userId: string): Promise<
   );
 }
 
-/** The organization's name, and whether it turned alert emails off (`settings.alertEmails`). */
+/** The admins who get this kind: those who have not turned its topic off. */
+function adminsFor(kind: AdminAlertKind, admins: readonly Admin[]): Recipient[] {
+  return admins
+    .filter((admin) => adminWantsAlert(kind, admin.muted_alert_topics))
+    .map(({ user_id, email, audience }) => ({ user_id, email, audience }));
+}
+
+/** The organization's name, or null when it no longer exists. */
 async function organizationAlerting(db: DatabaseExecutor, organizationId: string) {
-  const organization = await db.queryOne<{ name: string; alert_emails: string | null }>(
-    `SELECT name, settings::jsonb ->> 'alertEmails' AS alert_emails
-       FROM organizations WHERE id = ?`,
-    [organizationId]
-  );
-  return organization
-    ? { name: organization.name, alertEmailsOff: organization.alert_emails === "false" }
-    : null;
+  return db.queryOne<{ name: string }>("SELECT name FROM organizations WHERE id = ?", [
+    organizationId,
+  ]);
 }
 
 /** The table whose row names the project of an entry's resource, for the resources that have one. */
@@ -419,24 +416,22 @@ async function moveCursor(db: DatabaseExecutor, source: AlertCursor, position: n
 }
 
 /**
- * Who one alert goes to: every admin, unless the organization turned alerts off and the alert is
- * not one of `ALERT_KINDS_SENT_WHEN_OFF`, and the person it took admin access from,
- * whatever the setting, unless they made the change themselves.
+ * Who one alert goes to: every admin who has not turned its topic off, and the person it took
+ * admin access from, unless they made the change themselves.
  */
 async function configAlertRecipients(
   tx: DatabaseExecutor,
   row: AuditRow,
   alert: ConfigAlert,
-  context: { admins: readonly Recipient[]; alertEmailsOff: boolean }
+  admins: readonly Admin[]
 ): Promise<Recipient[]> {
-  const admins =
-    context.alertEmailsOff && !ALERT_KINDS_SENT_WHEN_OFF.has(alert.kind) ? [] : context.admins;
-  if (!alert.affectedUserId || alert.affectedUserId === row.user_id) return [...admins];
+  const wanting = adminsFor(alert.kind, admins);
+  if (!alert.affectedUserId || alert.affectedUserId === row.user_id) return wanting;
   const affected = await affectedRecipient(tx, alert.affectedUserId);
-  if (!affected) return [...admins];
+  if (!affected) return wanting;
   // Someone made admin again before this run is an admin too; their copy stays `affected`, so
-  // turning alerts off later cannot suppress it.
-  return [...admins.filter((admin) => admin.user_id !== affected.user_id), affected];
+  // no preference of theirs can suppress it.
+  return [...wanting.filter((admin) => admin.user_id !== affected.user_id), affected];
 }
 
 /**
@@ -454,10 +449,7 @@ async function writeConfigAlerts(tx: DatabaseExecutor, row: AuditRow): Promise<n
   const actor = await actorLabel(tx, row);
   let written = 0;
   for (const [index, alert] of raised.entries()) {
-    const recipients = await configAlertRecipients(tx, row, alert, {
-      admins,
-      alertEmailsOff: organization.alertEmailsOff,
-    });
+    const recipients = await configAlertRecipients(tx, row, alert, admins);
     if (recipients.length === 0) continue;
     const project = await projectOf(
       tx,
@@ -692,7 +684,7 @@ async function writePolicyAlerts(
   let alerts = 0;
   for (const refusal of await policyRefusals(tx, windowStart, windowEnd)) {
     const organization = await organizationAlerting(tx, refusal.organization_id);
-    if (!organization || organization.alertEmailsOff) continue;
+    if (!organization) continue;
     const project = await projectOf(tx, refusal.organization_id, refusal.project_id);
     if (project?.environment !== ALERTING_PROJECT_ENVIRONMENT) continue;
     const wallet = await policyWallet(tx, refusal);
@@ -715,7 +707,7 @@ async function writePolicyAlerts(
         },
         occurredAt: refusal.refused_at,
       },
-      await organizationAdmins(tx, refusal.organization_id)
+      adminsFor("custody_policy_refused", await organizationAdmins(tx, refusal.organization_id))
     );
     if (inserted) alerts += 1;
   }
@@ -787,7 +779,7 @@ export async function enqueueMoneyAlerts(
     let alerts = policyAlerts;
     for (const [projectId, { organizationId, counts }] of byProject) {
       const organization = await organizationAlerting(tx, organizationId);
-      if (!organization || organization.alertEmailsOff) continue;
+      if (!organization) continue;
       const project = await projectOf(tx, organizationId, projectId);
       if (project?.environment !== ALERTING_PROJECT_ENVIRONMENT) continue;
       const inserted = await insertAlert(
@@ -808,7 +800,7 @@ export async function enqueueMoneyAlerts(
           },
           occurredAt: windowEnd,
         },
-        await organizationAdmins(tx, organizationId)
+        adminsFor("money_movement", await organizationAdmins(tx, organizationId))
       );
       if (inserted) alerts += 1;
     }

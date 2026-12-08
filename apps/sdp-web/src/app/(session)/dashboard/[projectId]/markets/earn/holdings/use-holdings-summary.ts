@@ -2,11 +2,16 @@
 
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import {
+  type EarnStrategiesInFlight,
+  earnCustodyStrategiesInFlight,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import { useEarnOperationStatusChanges } from "@/lib/earn-operation-status-changes";
-import { isEarnOperationTerminal } from "@/lib/earn-operations";
+import { isEarnOperationTerminal, useEarnOperations } from "@/lib/earn-operations";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import {
   estimatedHoldingsApy,
@@ -134,6 +139,37 @@ function useHoldingsSettlementRefresh({
 }
 
 /**
+ * The strategies whose missing cost basis in a positions read waits on SDP: each SDP moved money in
+ * since that read landed, kept until the next one lands, less any now waiting on its provider. The
+ * feed can report a movement done a render before its settlement refresh starts, while the read
+ * still lacks the movement's principal, so its strategy waits until a read after it.
+ *
+ * @param inFlight - The feed's custody movements under way (`earnCustodyStrategiesInFlight`).
+ * @param read - The latest read's summary; a new one marks a new read.
+ * @returns The strategies `holdingsEarnedPending` treats as moving.
+ */
+function useStrategiesMovedSinceRead(
+  { sdp, provider }: EarnStrategiesInFlight,
+  read: EarnCorePositionSummary | undefined
+): ReadonlySet<string> {
+  // Compared during render, React's no-effect way to reset state on a change, so no frame shows
+  // the read without the movements it caught.
+  const [moved, setMoved] = useState({ read, keys: sdp });
+  let keys = moved.keys;
+  if (moved.read !== read) {
+    keys = sdp;
+    setMoved({ read, keys });
+  } else if ([...sdp].some((key) => !keys.has(key))) {
+    keys = new Set([...keys, ...sdp]);
+    setMoved({ read, keys });
+  }
+  return useMemo(
+    () => (provider.size === 0 ? keys : new Set([...keys].filter((key) => !provider.has(key)))),
+    [keys, provider]
+  );
+}
+
+/**
  * The project's custody-wallet holdings and the figures summed from them, over one set of reads:
  * the positions and funding wallets (`useHoldingsBalances`) and the project's own shelf. Earn's
  * Strategies tab and the Markets overview both call it, so they share every SWR key and the
@@ -186,13 +222,25 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
       positionsError ? undefined : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
     [positionSummary, positionsError, shelfScope]
   );
-  // After a settlement earned waits on the API's 30 s window or the next full read; the summaries
-  // show that wait on earned alone, so In strategies, APY and cash never wait on it.
+  // The feed every Earn surface reads (one shared key, no request of its own here).
+  const { operations } = useEarnOperations();
+  const inFlight = useMemo(
+    () => earnCustodyStrategiesInFlight(operations, strategies, positions),
+    [operations, positions, strategies]
+  );
+  const movingStrategyKeys = useStrategiesMovedSinceRead(inFlight, positionSummary);
+  // Earned waits while SDP moves money, then on the next full read and the API's 30 s window; the
+  // summaries show that wait on earned alone, so In strategies, APY and cash never wait on it.
   const earnedPending = useMemo(
     () =>
       !positionsError &&
-      holdingsEarnedPending(positionSummary, shelfScope.strategyKeys, lastCertifiedPositionSummary),
-    [lastCertifiedPositionSummary, positionSummary, positionsError, shelfScope]
+      holdingsEarnedPending({
+        summary: positionSummary,
+        lastCertified: lastCertifiedPositionSummary,
+        strategyKeys: shelfScope.strategyKeys,
+        movingStrategyKeys,
+      }),
+    [lastCertifiedPositionSummary, movingStrategyKeys, positionSummary, positionsError, shelfScope]
   );
   // The shelf decides what counts and where a holding is listed, so its first answer gates both.
   const shelfUnread = strategies === undefined && !strategiesError;

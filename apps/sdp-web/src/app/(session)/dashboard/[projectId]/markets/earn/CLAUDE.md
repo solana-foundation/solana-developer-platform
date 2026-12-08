@@ -6,17 +6,25 @@ them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
 Activity are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
-Customers is Embedded Yield and Integration is the guide. No Earn tab lists
-custody wallets; the Strategies summary carries their stablecoins to deposit,
-and the deposit dialog tells a project with none, offering Create wallet to a
-custody manager. The server renders the requested tab, so a page opened on
-Customers or Integration never mounts the holdings workspace or starts its
-RPC-backed reads.
+Customers shows external-wallet holdings and Integration is the guide.
+No Earn tab lists custody wallets; the Strategies summary carries their
+stablecoins to deposit, and the deposit dialog offers Create wallet to a
+custody manager on projects without one. The server renders the requested
+tab. The holdings workspace starts its RPC-backed reads on Strategies and
+Activity.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
 `/v1/operations` lifecycle. Do not add product-specific write flows or restore
 program creation and allocation configuration.
+
+## Customers tab
+
+Customers refreshes one project-scoped position summary from the tab row's
+read stamp. The wallet table groups the summary's
+`totalsByStrategy[].positions` by `ownerAddress`. Unread positions still count,
+and their value totals stay hidden. Breakdown allocates shares across strategies
+with readable values. The accordion opens the shared strategy details modal.
 
 ## Strategies tab
 
@@ -250,8 +258,13 @@ withholds `earned` for 30 s after a movement settles, and only then does a
 token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
 reads both waits, and a null `costBasis` in the carried summary as one too (it
 predates the movement behind the targeted read), so earned alone shows
-refreshing. Any other withheld total reads as a dash. Retain one
-`minimumSlotMovementId` proof per position plus still-pending
+refreshing. The ledger states no `costBasis` while a movement is unsettled, so
+a strategy with a custody movement SDP is moving (queued, signing or
+confirming, per `earnCustodyStrategiesInFlight`) waits too. `useHoldingsSummary`
+keeps it waiting until the next read lands, because the feed can report the
+movement done a render before its settlement refresh starts. One waiting on
+its provider (`settling`) reads as a dash, as does any other withheld total.
+Retain one `minimumSlotMovementId` proof per position plus still-pending
 movements, never all completed movements. Keep polling single-flight and quiet.
 Missing shares or token value remain unavailable and cannot acknowledge a
 paired refresh.

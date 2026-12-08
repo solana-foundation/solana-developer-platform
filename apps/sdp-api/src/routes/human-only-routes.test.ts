@@ -61,6 +61,7 @@ describe("human-only routes", () => {
       "GET /v1/members",
       "GET /v1/members/:memberId/api-keys",
       "GET /v1/members/me",
+      "GET /v1/members/me/alert-emails",
       "GET /v1/organizations/:orgId/mainnet-access",
       "GET /v1/projects",
       "GET /v1/projects/:projectId",
@@ -77,6 +78,7 @@ describe("human-only routes", () => {
       "POST /v1/organizations/:orgId/mainnet-access",
       "POST /v1/organizations/:orgId/mainnet-access/notify",
       "POST /v1/projects/:projectId/api-keys",
+      "PUT /v1/members/me/alert-emails",
     ]);
   });
 
