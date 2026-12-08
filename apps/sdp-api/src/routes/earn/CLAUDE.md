@@ -13,7 +13,7 @@ program creation, allocation configuration or automation.
   rates and execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
   as `catalogue_only`; editing the shelf changes the listing and admission together.
   It answers the project's own cluster. Only a dashboard session may pass
-  `cluster` (the Treasury mainnet preview); an API key that sends it gets 400.
+  `cluster` (the Strategies tab's mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.

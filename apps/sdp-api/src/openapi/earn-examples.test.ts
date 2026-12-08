@@ -1,5 +1,9 @@
 import { addDecimalAmounts, subtractDecimalAmounts } from "@sdp/payments/decimal";
-import type { EarnCorePosition, EarnPositionsResponse } from "@sdp/types/earn-core";
+import type {
+  EarnCorePosition,
+  EarnDiscoveryResponse,
+  EarnPositionsResponse,
+} from "@sdp/types/earn-core";
 import {
   operationResponseSchema,
   operationsPageSchema,
@@ -177,10 +181,11 @@ describe("Earn position examples", () => {
 
   it("shows a discovery page whose counts match its rows", () => {
     expect(publishedExample("/v1/earn/discovery")).toEqual(EARN_DISCOVERY_EXAMPLE);
-    const { strategies, total, page, pageSize } = EARN_DISCOVERY_EXAMPLE;
+    const { strategies, total, page, pageSize }: EarnDiscoveryResponse = EARN_DISCOVERY_EXAMPLE;
     expect(strategies.length).toBeLessThanOrEqual(pageSize);
     if (page === 1 && total <= pageSize) expect(strategies.length).toBe(total);
-    for (const strategy of strategies) expect(strategy.rate.value).toBe(strategy.currentApy);
+    for (const strategy of strategies)
+      expect(strategy.rate.value).toBe(strategy.currentApy ?? null);
   });
 
   it("only shows states the API can return", () => {

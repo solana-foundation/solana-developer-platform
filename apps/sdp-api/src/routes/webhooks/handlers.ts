@@ -14,6 +14,7 @@ import { AppError, badRequest, notFound } from "@/lib/errors";
 import { productionProjectsAllowed } from "@/lib/production-entitlement";
 import { success } from "@/lib/response";
 import { getLogger } from "@/runtime/logger";
+import { describeError } from "@/runtime/money-path-events";
 import { type AuditLogEntry, AuditService } from "@/services/audit.service";
 import {
   findClerkOrganizationId,
@@ -23,6 +24,7 @@ import {
 import { ClerkOrganizationsService } from "@/services/clerk-organizations.service";
 import { verifiedPrimaryEmailFromClerkUser } from "@/services/clerk-users.service";
 import { applyStoredRampWebhookEvent } from "@/services/jobs/replay-ramp-webhook-events";
+import { retireOrganizationSecrets } from "@/services/jobs/retire-deleted-organization-secrets";
 import {
   isDeletedClerkUser,
   linkClerkIdentityWithin,
@@ -165,7 +167,8 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
     db
       .prepare(
         `UPDATE organizations
-         SET status = 'deleted', updated_at = datetime('now')
+         SET status = 'deleted', deleted_at = COALESCE(deleted_at, sdp_iso_now()),
+             updated_at = datetime('now')
          WHERE id = ?`
       )
       .bind(mapping.organization_id),
@@ -189,6 +192,22 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
       )
       .bind(mapping.organization_id),
   ]);
+
+  // The organization's Credentials and other ciphertext move to their terminal
+  // states now; the `retire-deleted-organization-secrets` sweep retries whatever this leaves, so a
+  // failure here never fails the delivery.
+  try {
+    await retireOrganizationSecrets(c.env, mapping.organization_id);
+  } catch (error) {
+    getLogger().warn(
+      {
+        requestId: c.get("requestId"),
+        organizationId: mapping.organization_id,
+        ...describeError(error),
+      },
+      "webhooks: deleted organization secret retirement deferred to the sweep"
+    );
+  }
 }
 
 /**

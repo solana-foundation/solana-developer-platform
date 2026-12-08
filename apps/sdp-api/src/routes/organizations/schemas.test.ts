@@ -27,3 +27,10 @@ describe("updateOrgSchema settings", () => {
     expect(updateOrgSchema.parse(input)).toEqual(input);
   });
 });
+
+describe("updateOrgSchema name", () => {
+  it("trims a rename the way create does, and refuses a blank one", () => {
+    expect(updateOrgSchema.parse({ name: "  Acme Holdings " })).toEqual({ name: "Acme Holdings" });
+    expect(updateOrgSchema.safeParse({ name: "   " }).success).toBe(false);
+  });
+});

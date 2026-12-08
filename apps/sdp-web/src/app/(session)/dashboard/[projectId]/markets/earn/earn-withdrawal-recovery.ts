@@ -34,7 +34,9 @@ export function awaitsProviderRequest(operation: Operation): boolean {
  * @param operation - An operation from the shared feed.
  * @returns The position ids, none for a deposit.
  */
-export function earnWithdrawalPositionIds(operation: Operation): string[] {
+export function earnWithdrawalPositionIds(
+  operation: Pick<Operation, "intent" | "result">
+): string[] {
   if (operation.intent.kind !== "earn.withdraw") return [];
   const ids = new Set([operation.intent.positionId]);
   if (operation.result?.positionId) ids.add(operation.result.positionId);
@@ -48,7 +50,10 @@ export function earnWithdrawalPositionIds(operation: Operation): string[] {
  * @param positionId - The position to match.
  * @returns Whether the operation withdraws from that position.
  */
-export function isWithdrawalPosition(operation: Operation, positionId: string): boolean {
+export function isWithdrawalPosition(
+  operation: Pick<Operation, "intent" | "result">,
+  positionId: string
+): boolean {
   return earnWithdrawalPositionIds(operation).includes(positionId);
 }
 

@@ -1,27 +1,34 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
+import {
+  JUPITER_LEND_USDC,
+  JUPITER_LEND_USDT,
+  type JupiterLendMarket,
+} from "@sdp/types/jupiter-lend-programs";
 import { SdpEarnError } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
-import { JUPITER_LEND_USDT_MINT, JupiterLendEarnClient, jupiterRateFromBps } from "./client";
+import { JupiterLendEarnClient, jupiterRateFromBps } from "./client";
+
+const USDT_MINT = JUPITER_LEND_USDT.assetMint;
 
 const ctx: EarnRuntimeContext = { environment: "production", env: {} };
 const response = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
 class TestJupiterLendEarnClient extends JupiterLendEarnClient {
-  readWithdrawableAssets(): Promise<string> {
-    return this.readUsdtWithdrawableAssets();
+  readWithdrawableAssets(market: JupiterLendMarket = JUPITER_LEND_USDT): Promise<string> {
+    return this.readMarketWithdrawableAssets(market);
   }
 }
 
 afterEach(() => mock.restoreAll());
 
 describe("JupiterLendEarnClient", () => {
-  it("catalogues only the exact mainnet USDT earn market", async () => {
+  it("catalogues the exact mainnet USDT market and ignores unadmitted assets", async () => {
     mock.method(globalThis, "fetch", async () =>
       response([
         {
           address: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
-          assetAddress: JUPITER_LEND_USDT_MINT,
+          assetAddress: USDT_MINT,
           decimals: 6,
           totalAssets: "17848613702332",
           totalRate: 418,
@@ -38,11 +45,11 @@ describe("JupiterLendEarnClient", () => {
 
     assert.deepEqual(await new JupiterLendEarnClient().listStrategies(ctx), [
       {
-        providerReference: JUPITER_LEND_USDT_MINT,
+        providerReference: USDT_MINT,
         name: "Jupiter Lend USDT",
         sourceKind: "defi",
         underlyingSource: "Jupiter Lend",
-        depositMints: [JUPITER_LEND_USDT_MINT],
+        depositMints: [USDT_MINT],
         shareMint: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
         hostCluster: "mainnet-beta",
         apyType: "variable",
@@ -51,6 +58,128 @@ describe("JupiterLendEarnClient", () => {
         riskMetadata: { curator: "jupiter", tvlUsd: 17_848_613.702332 },
       },
     ]);
+  });
+
+  it("indexes both admitted markets with their own metrics and immediate liquidity", async () => {
+    const fetch = mock.method(globalThis, "fetch", async () =>
+      response([
+        {
+          address: JUPITER_LEND_USDC.shareMint,
+          assetAddress: JUPITER_LEND_USDC.assetMint,
+          decimals: 6,
+          totalAssets: "5000000",
+          totalRate: "345",
+          liquiditySupplyData: { withdrawable: "123" },
+        },
+        {
+          address: JUPITER_LEND_USDT.shareMint,
+          assetAddress: JUPITER_LEND_USDT.assetMint,
+          decimals: 6,
+          totalAssets: "2000000",
+          totalRate: "7",
+          liquiditySupplyData: { withdrawable: "456" },
+        },
+      ])
+    );
+    const client = new TestJupiterLendEarnClient();
+    const strategies = await client.listStrategies(ctx);
+    assert.deepEqual(
+      strategies.map((strategy) => [
+        strategy.name,
+        strategy.depositMints,
+        strategy.shareMint,
+        strategy.currentApy,
+        strategy.riskMetadata,
+      ]),
+      [
+        [
+          "Jupiter Lend USDC",
+          [JUPITER_LEND_USDC.assetMint],
+          JUPITER_LEND_USDC.shareMint,
+          "0.0345",
+          { curator: "jupiter", tvlUsd: 5 },
+        ],
+        [
+          "Jupiter Lend USDT",
+          [JUPITER_LEND_USDT.assetMint],
+          JUPITER_LEND_USDT.shareMint,
+          "0.0007",
+          { curator: "jupiter", tvlUsd: 2 },
+        ],
+      ]
+    );
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual(await client.listStrategyMetrics(ctx), [
+      {
+        providerReference: JUPITER_LEND_USDC.assetMint,
+        currentApy: "0.0345",
+        riskMetadata: { tvlUsd: 5 },
+      },
+      {
+        providerReference: JUPITER_LEND_USDT.assetMint,
+        currentApy: "0.0007",
+        riskMetadata: { tvlUsd: 2 },
+      },
+    ]);
+    assert.equal(await client.readWithdrawableAssets(JUPITER_LEND_USDC), "123");
+    assert.equal(await client.readWithdrawableAssets(JUPITER_LEND_USDT), "456");
+  });
+
+  it("rejects cross-wired, duplicate and malformed USDC markets", async () => {
+    const valid = {
+      address: JUPITER_LEND_USDC.shareMint,
+      assetAddress: JUPITER_LEND_USDC.assetMint,
+      decimals: 6,
+    };
+    for (const body of [
+      [{ ...valid, address: JUPITER_LEND_USDT.shareMint }],
+      [{ ...valid, decimals: 9 }],
+      [valid, valid],
+      // An unreadable row may be this market's only row, and discovery
+      // answering without it would deprecate a valid market: reject the
+      // read instead.
+      [{}],
+      [{ address: JUPITER_LEND_USDC.shareMint, decimals: 6 }],
+      null,
+    ]) {
+      mock.restoreAll();
+      mock.method(globalThis, "fetch", async () => response(body));
+      await assert.rejects(
+        new JupiterLendEarnClient().listStrategies(ctx),
+        (error) => error instanceof SdpEarnError && error.code === "PROVIDER_UNAVAILABLE"
+      );
+    }
+  });
+
+  it("reads USDT exit liquidity while another market's row is invalid or duplicated", async () => {
+    const usdtRow = {
+      address: JUPITER_LEND_USDT.shareMint,
+      assetAddress: JUPITER_LEND_USDT.assetMint,
+      decimals: 6,
+      liquiditySupplyData: { withdrawable: "456" },
+    };
+    const usdcRow = {
+      address: JUPITER_LEND_USDC.shareMint,
+      assetAddress: JUPITER_LEND_USDC.assetMint,
+      decimals: 6,
+    };
+    for (const body of [
+      [usdtRow, { ...usdcRow, decimals: 9 }],
+      [usdtRow, usdcRow, usdcRow],
+      [usdtRow, { assetAddress: JUPITER_LEND_USDC.assetMint, address: 6, decimals: "six" }],
+      // A row without a readable asset mint cannot be found for any market,
+      // so it is ignored instead of blocking the requested one.
+      [usdtRow, { address: JUPITER_LEND_USDC.shareMint, decimals: 6 }],
+      [usdtRow, { assetAddress: 42 }],
+      [usdtRow, "garbage"],
+    ]) {
+      mock.restoreAll();
+      mock.method(globalThis, "fetch", async () => response(body));
+      assert.equal(
+        await new TestJupiterLendEarnClient().readWithdrawableAssets(JUPITER_LEND_USDT),
+        "456"
+      );
+    }
   });
 
   it("never calls the mainnet-only API for a sandbox pass", async () => {
@@ -69,7 +198,7 @@ describe("JupiterLendEarnClient", () => {
 
   it("fails closed on a malformed USDT identity", async () => {
     mock.method(globalThis, "fetch", async () =>
-      response([{ assetAddress: JUPITER_LEND_USDT_MINT, address: "", decimals: 6 }])
+      response([{ assetAddress: USDT_MINT, address: "", decimals: 6 }])
     );
     await assert.rejects(
       new JupiterLendEarnClient().listStrategies(ctx),
@@ -81,7 +210,7 @@ describe("JupiterLendEarnClient", () => {
     mock.method(globalThis, "fetch", async () =>
       response([
         {
-          assetAddress: JUPITER_LEND_USDT_MINT,
+          assetAddress: USDT_MINT,
           address: "11111111111111111111111111111111",
           decimals: 6,
         },
@@ -98,7 +227,7 @@ describe("JupiterLendEarnClient", () => {
       response([
         {
           address: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
-          assetAddress: JUPITER_LEND_USDT_MINT,
+          assetAddress: USDT_MINT,
           decimals: 6,
           totalAssets: "2000000",
           totalRate: "7",
@@ -107,7 +236,7 @@ describe("JupiterLendEarnClient", () => {
     );
     assert.deepEqual(await new JupiterLendEarnClient().listStrategyMetrics(ctx), [
       {
-        providerReference: JUPITER_LEND_USDT_MINT,
+        providerReference: USDT_MINT,
         currentApy: "0.0007",
         riskMetadata: { tvlUsd: 2 },
       },
@@ -119,7 +248,7 @@ describe("JupiterLendEarnClient", () => {
       response([
         {
           address: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
-          assetAddress: JUPITER_LEND_USDT_MINT,
+          assetAddress: USDT_MINT,
           decimals: 6,
           liquiditySupplyData: { withdrawable: "002730863275248" },
         },
@@ -136,7 +265,7 @@ describe("JupiterLendEarnClient", () => {
         response([
           {
             address: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
-            assetAddress: JUPITER_LEND_USDT_MINT,
+            assetAddress: USDT_MINT,
             decimals: 6,
             liquiditySupplyData: { withdrawable },
           },

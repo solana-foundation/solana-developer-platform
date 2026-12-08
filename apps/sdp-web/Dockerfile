@@ -47,6 +47,8 @@ COPY packages/sdp-solana/package.json ./packages/sdp-solana/
 # The Sentry scrubbing hooks in all three sentry.*.config.ts files.
 COPY packages/sdp-redaction/package.json ./packages/sdp-redaction/
 COPY packages/sdp-ip/package.json ./packages/sdp-ip/
+# Exact decimal arithmetic for Earn totals.
+COPY packages/sdp-payments/package.json ./packages/sdp-payments/
 # sdp-web imports @sdp/issuance/capabilities (advanced-settings catalog); pull the
 # package and its workspace deps (@sdp/fee-payment) into the frozen-install closure.
 COPY packages/sdp-issuance/package.json ./packages/sdp-issuance/
@@ -73,6 +75,7 @@ COPY packages/sdp-rpc ./packages/sdp-rpc
 COPY packages/sdp-solana ./packages/sdp-solana
 COPY packages/sdp-redaction ./packages/sdp-redaction
 COPY packages/sdp-ip ./packages/sdp-ip
+COPY packages/sdp-payments ./packages/sdp-payments
 COPY packages/sdp-issuance ./packages/sdp-issuance
 COPY packages/sdp-fee-payment ./packages/sdp-fee-payment
 COPY packages/sdp-metadata-server ./packages/sdp-metadata-server

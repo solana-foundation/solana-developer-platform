@@ -779,17 +779,17 @@ function getMarketsRoutePageConfig(
       contentWidthClass: PAGE_WIDTH,
     };
   }
-  // Create is a detail/action route, so it keeps a centred title and a way back
-  // to the list — the only orientation such a route has.
+  // Match the title and back link to the form column while the footer spans the shell.
   if (pathname === `${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/create`) {
     return {
       title: t("DashboardMarkets.dvp.createTitle"),
-      titlePosition: "center",
+      titlePosition: "left",
       backAction: {
         href: DASHBOARD_MARKETS_SUBNAV_HREFS.dvp,
         label: t("DashboardMarkets.dvp.navLabel"),
       },
       contentWidthClass: "max-w-none",
+      headerWidthClass: "max-w-flow",
     };
   }
   // A trade detail page keeps its own centred title beside a back action: it is
@@ -824,7 +824,7 @@ function getMarketsRoutePageConfig(
     return {
       title: t("Shared.dashboardShell.markets"),
       titlePosition: "center",
-      contentWidthClass: "max-w-none",
+      contentWidthClass: PAGE_WIDTH,
     };
   }
   return null;

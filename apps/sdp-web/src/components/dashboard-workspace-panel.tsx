@@ -34,6 +34,12 @@ export function DashboardWorkspaceOverviewPanel({ className, ...props }: Compone
   return <div className={cn(dashboardWorkspaceOverviewPanelClassName, className)} {...props} />;
 }
 
+/** Overview hero and actions stack on mobile and sit side by side on larger screens. */
+export const dashboardOverviewColumnsClassName = "grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12";
+
+/** An overview's action tiles, two to a row from the top of their column: 2x2 on a phone. */
+export const dashboardOverviewTilesClassName = "grid min-w-0 grid-cols-2 content-start gap-2";
+
 /**
  * Full-height bordered card that list pages render inside a
  * DashboardWorkspaceOverviewPanel: filter header, rows, and paginated footer

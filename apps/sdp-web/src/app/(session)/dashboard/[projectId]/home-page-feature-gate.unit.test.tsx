@@ -20,7 +20,7 @@ const {
 }));
 
 vi.mock("@clerk/nextjs/server", () => ({ auth: authMock }));
-vi.mock("@/flags", () => ({ issuance: issuanceMock }));
+vi.mock("@/flags/modules", () => ({ issuance: issuanceMock }));
 // Custody has no flag of its own: the release channel alone decides (HOO-1956).
 vi.mock("@/flags/release-channel", () => ({
   isModuleInDeploymentReleaseChannel: (module: SdpModule) => module !== "custody" || custodyMock(),

@@ -52,7 +52,9 @@ function renderBlock(items: readonly EarnNeedsYouItem[]) {
     <EnglishTestI18n>
       <EarnNeedsYouBlock
         items={items}
-        positions={[{ id: "position_kamino", label: "Kamino Vault USDC" }]}
+        positions={[
+          { id: "position_kamino", label: "Kamino Vault USDC", providerReference: "vault_kamino" },
+        ]}
         strategies={[{ id: "strategy_steakhouse", name: "Steakhouse USDC" }]}
       />
     </EnglishTestI18n>

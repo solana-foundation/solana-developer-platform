@@ -1,5 +1,5 @@
-import { MarketsLanding } from "./markets-landing";
+import { MarketsOverview } from "./markets-overview";
 
 export default function MarketsPage() {
-  return <MarketsLanding />;
+  return <MarketsOverview />;
 }

@@ -1,6 +1,6 @@
 import { type EarnShelf, earnShelfEntries, earnShelfPredicates } from "@sdp/types/earn-shelf";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
-import { JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
+import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
 import { EARN_PROVIDER_DEPLOYED_CLUSTERS, type EarnProviderId } from "@sdp/types/provider-access";
 import { VEDA_DEPLOYMENTS } from "@sdp/types/veda-programs";
@@ -22,7 +22,9 @@ function indexableReferences(
     case "veda":
       return VEDA_DEPLOYMENTS[cluster]?.vaultStateAddresses ?? [];
     case "jupiter_lend":
-      return JUPITER_LEND_USDT.cluster === cluster ? [JUPITER_LEND_USDT.assetMint] : [];
+      return JUPITER_LEND_MARKETS.filter((market) => market.cluster === cluster).map(
+        (market) => market.assetMint
+      );
     case "ondo": {
       const mint = ONDO_DEPLOYMENTS[cluster]?.usdyMint;
       return mint ? [mint] : [];

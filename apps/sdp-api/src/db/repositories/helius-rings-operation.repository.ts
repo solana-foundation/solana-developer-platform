@@ -274,6 +274,14 @@ export interface HeliusRingsOperationRepository {
     input: HeliusRingsExpiredSubmissionsInput
   ): Promise<HeliusRingsOperationRow[]>;
   /**
+   * Signed failures awaiting manual reconciliation whose blockhash has expired,
+   * in organizations that have been deleted: nobody can reach the void route
+   * for them, so the poll reconciles them itself.
+   */
+  listDeletedOrganizationExpiredFailures(
+    input: HeliusRingsExpiredSubmissionsInput
+  ): Promise<HeliusRingsOperationRow[]>;
+  /**
    * Rewrites a signed failure's code to `manual_reconciliation_required`, in place.
    *
    * State and failure_message stay put — the original message names the actual

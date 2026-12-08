@@ -149,7 +149,7 @@ echo "API:      ${api_paths[*]:-none}"
 echo "Packages: ${pkg_paths[*]:-none}"
 echo "Web:      ${web_paths[*]:-none}"
 case "$MODULE" in
-  dvp | earn) echo "Markets sub-module: shared Markets files (markets-landing.tsx, markets-route-skeletons.tsx, getMarketsRoutePageConfig, DashboardMarkets.* copy) are not scanned; pass them as extra paths." ;;
+  dvp | earn) echo "Markets sub-module: shared Markets files (markets-overview.tsx, markets-route-skeletons.tsx, getMarketsRoutePageConfig, DashboardMarkets.* copy) are not scanned; pass them as extra paths." ;;
 esac
 echo "Legend: a count is a lead to read in source; '+' rows count the shared mechanism in use (zero is the lead)."
 

@@ -95,6 +95,8 @@ export type ResourceType =
   | "invitation"
   | "allowlist"
   | "member"
+  /** A member's own alert email preferences (`muted_alert_topics`). */
+  | "alert_email_preferences"
   | "project"
   | "project_member"
   | "token"

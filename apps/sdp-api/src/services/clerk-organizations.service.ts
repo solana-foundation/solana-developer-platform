@@ -57,6 +57,20 @@ const clerkOrganizationSchema = z.object({
  */
 const CLERK_REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * Waits before each retry of a rename: three attempts in about a second, inside the request that
+ * committed it. A timeout is not retried, so a hung Clerk costs one timeout, not three.
+ */
+const CLERK_RENAME_RETRY_DELAYS_MS = [200, 800] as const;
+
+/** A Clerk failure worth retrying: rate limited, a Clerk server error, or the call never landed. */
+function isTransientClerkFailure(error: unknown): boolean {
+  if (error instanceof ClerkRequestError) {
+    return error.clerkStatus === 429 || error.clerkStatus >= 500;
+  }
+  return error instanceof TypeError;
+}
+
 export class ClerkOrganizationsService {
   private apiBase: string;
   private secretKey: string;
@@ -254,16 +268,33 @@ export class ClerkOrganizationsService {
   }
 
   /**
-   * Renames the Clerk organization to the name SDP holds.
+   * Renames the Clerk organization to the name SDP holds, retrying a transient failure. Each
+   * attempt sends the name SDP holds at that moment, so a retry after a later rename sends the
+   * later name instead of overwriting it with its own.
    *
    * @param params.organizationId - The Clerk organization id.
-   * @param params.name - The organization's name.
+   * @param params.readName - Reads the organization's committed name from SDP.
    */
-  async updateOrganizationName(params: { organizationId: string; name: string }): Promise<void> {
-    await this.request<unknown>(`/organizations/${params.organizationId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ name: params.name }),
-    });
+  async updateOrganizationName(params: {
+    organizationId: string;
+    readName: () => Promise<string>;
+  }): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const name = await params.readName();
+        await this.request<unknown>(`/organizations/${params.organizationId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name }),
+        });
+        return;
+      } catch (error) {
+        const delay = CLERK_RENAME_RETRY_DELAYS_MS[attempt];
+        if (delay === undefined || !isTransientClerkFailure(error)) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   /**

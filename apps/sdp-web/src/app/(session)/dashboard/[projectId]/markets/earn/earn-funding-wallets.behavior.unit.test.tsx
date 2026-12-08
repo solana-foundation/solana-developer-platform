@@ -210,7 +210,7 @@ describe("targeted funding wallet observations", () => {
 async function mountedConsumers() {
   const reads = stubWalletReads();
   const hook = renderHook(
-    () => ({ treasury: useEarnFundingWallets(), dialog: useEarnFundingWallets() }),
+    () => ({ holdings: useEarnFundingWallets(), dialog: useEarnFundingWallets() }),
     { wrapper }
   );
   await waitFor(() => expect(hook.result.current.dialog.wallets).toHaveLength(2));
@@ -219,11 +219,11 @@ async function mountedConsumers() {
 }
 
 describe("shared funding wallet coordination", () => {
-  it("joins the Treasury and dialog reads for the same wallet and floor", async () => {
+  it("joins the holdings and dialog reads for the same wallet and floor", async () => {
     const { result, urls } = await mountedConsumers();
     await act(async () => {
       await Promise.all([
-        result.current.treasury.refreshBalances(101, ["wallet-a"]),
+        result.current.holdings.refreshBalances(101, ["wallet-a"]),
         result.current.dialog.refreshBalances(101, ["wallet-a"]),
       ]);
     });
@@ -240,7 +240,7 @@ describe("shared funding wallet coordination", () => {
     let oldRead: Promise<unknown> = Promise.resolve();
     let newRead: Promise<unknown> = Promise.resolve();
     act(() => {
-      oldRead = result.current.treasury.refreshBalances(101, ["wallet-a"]);
+      oldRead = result.current.holdings.refreshBalances(101, ["wallet-a"]);
       newRead = result.current.dialog.refreshBalances(102, ["wallet-a"]);
     });
     await act(async () => {
@@ -251,13 +251,13 @@ describe("shared funding wallet coordination", () => {
       older.complete("10");
       await oldRead;
     });
-    expect(result.current.treasury.wallets?.[0]?.balances?.[0]?.uiAmount).toBe("20");
+    expect(result.current.holdings.wallets?.[0]?.balances?.[0]?.uiAmount).toBe("20");
     expect(result.current.dialog.wallets?.[0]?.balances?.[0]?.uiAmount).toBe("20");
   });
 
   it("does not publish an older floor when a newer consumer's required read fails", async () => {
     const { result, fetchMock } = await mountedConsumers();
-    const original = result.current.treasury.wallets;
+    const original = result.current.holdings.wallets;
     const older = deferredRead();
     fetchMock
       .mockImplementationOnce(async () => older.response)
@@ -265,7 +265,7 @@ describe("shared funding wallet coordination", () => {
     let oldRead: Promise<unknown> = Promise.resolve();
     let rejectedOld: Promise<void> = Promise.resolve();
     await act(async () => {
-      oldRead = result.current.treasury.refreshBalances(101, ["wallet-a"]);
+      oldRead = result.current.holdings.refreshBalances(101, ["wallet-a"]);
       rejectedOld = expect(oldRead).rejects.toThrow(
         "A newer wallet balance confirmation is pending"
       );
@@ -275,8 +275,8 @@ describe("shared funding wallet coordination", () => {
       older.complete("10");
       await rejectedOld;
     });
-    expect(result.current.treasury.wallets).toEqual(original);
-    expect(result.current.treasury.error).toBeUndefined();
+    expect(result.current.holdings.wallets).toEqual(original);
+    expect(result.current.holdings.error).toBeUndefined();
     expect(result.current.dialog.error).toBeUndefined();
     fetchMock.mockResolvedValueOnce(
       Response.json({
@@ -287,7 +287,7 @@ describe("shared funding wallet coordination", () => {
       })
     );
     await act(async () => {
-      await result.current.treasury.refreshBalances(101, ["wallet-a"]);
+      await result.current.holdings.refreshBalances(101, ["wallet-a"]);
     });
     expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/dashboard/payments/wallets/provider-a/balances?minimumSlot=102",
@@ -346,7 +346,7 @@ it("keeps a newer published balance when the older consumer's request fails", as
   let rejectedOld: Promise<void> = Promise.resolve();
   let newRead: Promise<unknown> = Promise.resolve();
   act(() => {
-    oldRead = result.current.treasury.refreshBalances(101, ["wallet-a"]);
+    oldRead = result.current.holdings.refreshBalances(101, ["wallet-a"]);
     rejectedOld = expect(oldRead).rejects.toThrow("503");
     newRead = result.current.dialog.refreshBalances(102, ["wallet-a"]);
   });
@@ -358,7 +358,7 @@ it("keeps a newer published balance when the older consumer's request fails", as
     older.fail();
     await rejectedOld;
   });
-  expect(result.current.treasury.wallets?.[0]?.balances?.[0]?.uiAmount).toBe("20");
+  expect(result.current.holdings.wallets?.[0]?.balances?.[0]?.uiAmount).toBe("20");
 });
 
 it("does not repopulate an invalidated wallet inventory from an older targeted read", async () => {

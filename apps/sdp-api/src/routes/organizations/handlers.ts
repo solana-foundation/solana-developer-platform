@@ -10,7 +10,7 @@ import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
 import { getAuth } from "@/lib/auth";
-import { AppError, badRequest, notFound } from "@/lib/errors";
+import { AppError, badRequest, forbidden, notFound } from "@/lib/errors";
 import {
   projectOrganizationSettings,
   retainedOrganizationSettings,
@@ -20,6 +20,7 @@ import type { ValidatedBodyContext } from "@/middleware/validate";
 import { AuditService } from "@/services/audit.service";
 import { findClerkOrganizationId } from "@/services/clerk-organization-provisioning.service";
 import { ClerkOrganizationsService } from "@/services/clerk-organizations.service";
+import { notifyUnsyncedRename } from "@/services/organization-rename-slack";
 import { getProviderAvailability } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import type { updateOrgSchema } from "./schemas";
@@ -116,7 +117,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
   const auth = getAuth(c);
 
   if (auth?.organizationId !== orgId) {
-    throw new AppError("FORBIDDEN", "Access denied to this organization");
+    throw forbidden("Access denied to this organization");
   }
 
   const body = c.req.valid("json");
@@ -201,10 +202,34 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
     if (clerkOrganizationId === null) {
       throw badRequest("Organization is not linked to Clerk");
     }
-    await new ClerkOrganizationsService(c.env).updateOrganizationName({
-      organizationId: clerkOrganizationId,
-      name: org.name,
-    });
+    // The name the last attempt sent: SDP's newest when Clerk last refused, which may be another
+    // admin's rename rather than this request's.
+    let lastSentName: string | null = null;
+    try {
+      await new ClerkOrganizationsService(c.env).updateOrganizationName({
+        organizationId: clerkOrganizationId,
+        // Read per attempt: a retry after another admin's rename sends theirs, never this one.
+        readName: async () => {
+          const current = await getDb(c.env)
+            .prepare("SELECT name FROM organizations WHERE id = ?")
+            .bind(orgId)
+            .first<{ name: string }>();
+          if (!current) {
+            throw notFound("Organization");
+          }
+          lastSentName = current.name;
+          return current.name;
+        },
+      });
+    } catch (error) {
+      // Every retry failed: the rename stands in SDP, so an operator is told what Clerk lacks.
+      await notifyUnsyncedRename(c.env, {
+        organizationId: orgId,
+        clerkOrganizationId,
+        name: lastSentName,
+      });
+      throw error;
+    }
   }
 
   return success(c, toOrganizationResponse(org));
