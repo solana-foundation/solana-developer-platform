@@ -362,6 +362,10 @@ export interface ListPaymentSubscriptionCollectionAttemptsResult {
 
 export interface PaymentSubscriptionsRepository {
   createPlan(input: CreatePaymentSubscriptionPlanInput): Promise<PaymentSubscriptionPlanRow | null>;
+  /**
+   * A `status` must be a move `PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS` lists, or the current
+   * status: a plan in any other status is left as it is and answers null, as a missing one does.
+   */
   updatePlan(input: UpdatePaymentSubscriptionPlanInput): Promise<PaymentSubscriptionPlanRow | null>;
   getPlanById(params: {
     planId: string;
@@ -406,8 +410,8 @@ export interface PaymentSubscriptionsRepository {
   /**
    * `draft` to `activating` before its owner wallet signs, stamping `activation_claimed_at` and
    * the collector custody wallet the activation resolved, while the row is the version the
-   * activation read. An `activating` plan with no saved send whose claim is older than
-   * `staleBefore` is claimed again.
+   * activation read. An `activating` plan (which has no saved send) whose claim is older than
+   * `staleBefore` is claimed again; an `activation_sent` one never is.
    */
   claimPlanActivation(
     params: DirectPlanKey & {
@@ -424,8 +428,8 @@ export interface PaymentSubscriptionsRepository {
   /**
    * Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved,
    * this activation still holds its claim, the row is still the version the send was built
-   * from, and its destination is still live. The plan stays `activating` with the send it may
-   * land; the claim's time stays as evidence for the reconciler.
+   * from, and its destination is still live: `activating` to `activation_sent`. The claim's time
+   * stays as evidence for the reconciler.
    */
   recordPlanActivationSend(
     params: DirectPlanKey & {
@@ -436,13 +440,17 @@ export interface PaymentSubscriptionsRepository {
       updatedAt: string;
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
-  /** `activating` back to `draft`, forgetting a saved `createPlan` send that provably never landed. */
+  /**
+   * `activation_sent` back to `draft`, forgetting the saved `createPlan` send and its claim: one
+   * that provably never landed, or one recovery could not settle within its timeout.
+   */
   clearPlanActivationSend(
     params: DirectPlanKey & { signature: string; updatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * `activating` (or a `draft` whose plan account is already on chain) to `active`, once the plan
-   * account was read back from chain against the row version the activation read.
+   * `activating` or `activation_sent` (or a `draft` whose plan account is already on chain) to
+   * `active`, once the plan account was read back from chain against the row version the
+   * activation read.
    */
   markPlanActive(
     params: DirectPlanKey & {
@@ -454,8 +462,8 @@ export interface PaymentSubscriptionsRepository {
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Direct plans in an environment left `activating` by a claim older than `claimedBefore`,
-   * oldest claim first, for the reconciler.
+   * Direct plans in an environment left `activating` or `activation_sent` by a claim older than
+   * `claimedBefore`, oldest claim first, for the reconciler.
    */
   listStaleActivatingPlans(params: {
     environment: string;
@@ -612,6 +620,16 @@ export interface PaymentSubscriptionsRepository {
       finishedAt: string;
     }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /**
+   * The subscription's latest build for `operation` that recorded a send (its signature saved), in
+   * whatever status it is now; null when none did.
+   */
+  getLatestSentPreparedTransaction(params: {
+    organizationId: string;
+    projectId: string;
+    subscriptionId: string;
+    operation: PaymentSubscriptionPreparedOperation;
+  }): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /** The signature of the subscription's latest confirmed build for `operation`, if any. */
   getConfirmedPreparedTransactionSignature(params: {
     organizationId: string;

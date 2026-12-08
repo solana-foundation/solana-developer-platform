@@ -159,6 +159,34 @@ describe("statusFromDelegation", () => {
 });
 
 describe("reconcileDirectSubscription", () => {
+  it("returns an authorizing subscription its delegation read leaves unsettled past the timeout", async () => {
+    chain.delegation = null;
+    const writes: Record<string, unknown>[] = [];
+    const awaiting = {
+      updateSubscription: async (input: Record<string, unknown>) => {
+        writes.push(input);
+        return {
+          ...subscription("authorizing"),
+          status: input.status ?? input.expectedStatus,
+        } as PaymentSubscriptionRow;
+      },
+      getLatestSentPreparedTransaction: async () => ({
+        operation: "authorize",
+        status: "confirmed",
+        submitted_at: new Date(Number(NOW_S) * 1000 - 16 * 60 * 1000).toISOString(),
+      }),
+    } as unknown as PaymentSubscriptionsRepository;
+    const result = await reconcileDirectSubscription({
+      repo: awaiting,
+      rpc: {} as never,
+      subscription: { ...subscription("authorizing"), subscription_pda: SUBSCRIBER },
+      plan: { ...plan, period_hours: 720, program_plan_created_at: "1" },
+    });
+    // The read is stamped, then the timeout returns it; the next read still settles it.
+    expect(writes.map((write) => write.status)).toEqual([undefined, "pending_authorization"]);
+    expect(result.status).toBe("pending_authorization");
+  });
+
   it("records a cancel made in the subscriber's wallet as canceling, with its end", async () => {
     chain.delegation = { expiresAtTs: NOW_S + 3600n };
     await reconcileDirectSubscription({

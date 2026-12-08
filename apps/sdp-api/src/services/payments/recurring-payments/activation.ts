@@ -76,6 +76,7 @@ import {
   recurringPaymentLease,
   refuseWhileSubscriptionAuthorityRevokes,
   requireUpdatedAttempt,
+  requireUpdatedPlan,
   requireUpdatedSubscription,
   type SubscriptionStep,
   savedStepSend,
@@ -1006,14 +1007,18 @@ export async function activateRecurringPayment(input: {
     sendMayLand = authorizationSignature !== null;
     const planCreatedAt = onChainPlan.data.data.terms.createdAt.toString();
 
-    await subscriptionsRepo.updatePlan({
-      planId: plan.id,
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      planPda,
-      status: "active",
-      updatedAt: new Date().toISOString(),
-    });
+    // A retry rewrites `active`; a plan archived meanwhile refuses the write, and the activation
+    // stops here instead of turning it `active` again.
+    requireUpdatedPlan(
+      await subscriptionsRepo.updatePlan({
+        planId: plan.id,
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        planPda,
+        status: "active",
+        updatedAt: new Date().toISOString(),
+      })
+    );
     await recurringRepo.updateRecurringPaymentActivation({
       recurringPaymentId: claimed.id,
       organizationId: input.organizationId,

@@ -2522,7 +2522,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.",
+            "description": "Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.",
             "defaultValue": "pending",
             "required": false,
             "kind": "select",
@@ -2673,7 +2673,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.",
+            "description": "Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.",
             "defaultValue": "active",
             "required": false,
             "kind": "select",
@@ -2685,6 +2685,10 @@
               {
                 "label": "activating",
                 "value": "activating"
+              },
+              {
+                "label": "activation_sent",
+                "value": "activation_sent"
               },
               {
                 "label": "active",
@@ -3651,7 +3655,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.",
+            "description": "Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.",
             "defaultValue": "pending",
             "required": false,
             "kind": "select",

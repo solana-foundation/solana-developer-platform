@@ -33,6 +33,7 @@ import {
   sponsorFeePayer,
   storeBuild,
   tenantOf,
+  timeOutUnsettledAuthorization,
 } from "./authorization";
 
 async function delegationAddress(
@@ -259,7 +260,8 @@ export async function stampReconciled(
 
 /**
  * Brings one direct subscription in line with its delegation on chain: a pending or authorizing
- * one is settled by the activation rule; a running one picks up a cancel, a resume or an end that happened
+ * one is settled by the activation rule, and an authorizing one it leaves unsettled past its
+ * timeout goes back to `pending_authorization`; a running one picks up a cancel, a resume or an end that happened
  * outside SDP, from the subscriber's wallet or a lapsed period. A subscription SDP canceled for
  * the merchant is never reopened.
  *
@@ -276,13 +278,15 @@ export async function reconcileDirectSubscription(input: {
   const { repo, rpc, subscription, plan } = input;
   const now = new Date();
   if (isAwaitingDelegationPaymentSubscriptionStatus(subscription.status)) {
-    return settleSubscriptionAuthorization({
+    const settled = await settleSubscriptionAuthorization({
       repo,
       rpc,
       subscription,
       plan,
       authorizationSignature: null,
     });
+    // Still `authorizing` after the read: past its timeout, the reconciler returns it.
+    return timeOutUnsettledAuthorization({ repo, subscription: settled, now });
   }
   if (!isRunningPaymentSubscriptionStatus(subscription.status)) {
     return subscription;

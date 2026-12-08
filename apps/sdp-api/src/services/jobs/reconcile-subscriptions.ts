@@ -21,7 +21,11 @@ import type {
 import { createPostgresPaymentSubscriptionsRepository } from "@/db/repositories/payment-subscriptions.repository.postgres";
 import { logEvent } from "@/runtime/money-path-events";
 import { derivePlanAddresses, readSavedSend } from "@/services/payments/recurring-payments/shared";
-import { failureMove } from "@/services/payments/subscriptions/authorization";
+import {
+  isAuthorizationPastTimeout,
+  preparedTransactionFinish,
+  returnTimedOutAuthorization,
+} from "@/services/payments/subscriptions/authorization";
 import {
   reconcileDirectSubscription,
   stampReconciled,
@@ -45,6 +49,8 @@ export interface ReconcileSubscriptionsResult {
   confirmed: number;
   failed: number;
   rebroadcast: number;
+  /** `authorizing` subscriptions returned to `pending_authorization` past their timeout. */
+  authorizationsTimedOut: number;
   reconciled: number;
   errors: number;
 }
@@ -55,14 +61,16 @@ export interface ReconcileSubscriptionsResult {
  * bytes the subscriber and the sponsor already signed, so it runs wherever rows exist, the
  * module's channel aside.
  *
- * 1. A plan an activation left `activating` past its claim is released, made `active` from its
- *    plan account, or returned to `draft` once its send provably never landed.
+ * 1. A plan an activation left `activating` past its claim is released to `draft`; one left
+ *    `activation_sent` is made `active` from its plan account, or returned to `draft` once its
+ *    send provably never landed or its plan account cannot be adopted.
  * 2. A build a submit left `submitting` past its claim is expired once its blockhash passed;
  *    nothing was broadcast from it, since a submit saves the signed bytes first.
  * 3. A submitted transaction that confirmed or failed is recorded, and its subscription is
  *    reconciled at once (a failed authorize returns it to `pending_authorization`); one still
  *    inside its blockhash window is rebroadcast; one past it with no status never landed and is
- *    recorded failed.
+ *    recorded failed. An authorize with no verdict past `authorizing`'s timeout returns its
+ *    subscription to `pending_authorization`, and the build is still read.
  * 4. Subscriptions whose delegation may have changed on chain (a cancel, a resume or an end from
  *    the subscriber's wallet) are read in batches, least recently read first.
  *
@@ -76,6 +84,7 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
     confirmed: 0,
     failed: 0,
     rebroadcast: 0,
+    authorizationsTimedOut: 0,
     reconciled: 0,
     errors: 0,
   };
@@ -202,56 +211,37 @@ async function finishSubmitted(
         signature: row.signature as Signature,
         lastValidBlockHeight: BigInt(row.last_valid_block_height),
       });
-      switch (outcome) {
-        case "succeeded":
-          await repo.finishPreparedTransaction({
-            ...key,
-            subscriptionMove: null,
-            status: "confirmed",
-            error: null,
-            finishedAt,
-          });
-          result.confirmed += 1;
-          break;
-        case "failed":
-          await repo.finishPreparedTransaction({
-            ...key,
-            subscriptionMove: failureMove(row.operation),
-            status: "failed",
-            error: "The transaction failed on chain",
-            finishedAt,
-          });
-          result.failed += 1;
-          break;
-        case "expired":
-          await repo.finishPreparedTransaction({
-            ...key,
-            subscriptionMove: failureMove(row.operation),
-            status: "failed",
-            error: "The transaction expired without landing",
-            finishedAt,
-          });
-          result.failed += 1;
-          break;
-        case "pending":
-          if (row.signed_transaction !== null) {
-            // A failed send is this row's error below, not a rebroadcast.
-            await rpc
-              .sendTransaction(row.signed_transaction as never, {
-                encoding: "base64",
-                skipPreflight: true,
-                maxRetries: 0n,
-              })
-              .send();
-            result.rebroadcast += 1;
-          }
-          // No verdict yet: take a turn at the back of the queue.
-          await repo.touchSubmittedPreparedTransaction({ ...key, touchedAt: finishedAt });
-          break;
-        default: {
-          const exhaustive: never = outcome;
-          throw new Error(`Unknown saved send outcome: ${exhaustive}`);
-        }
+      const finish = preparedTransactionFinish(outcome, row.operation);
+      if (finish !== null) {
+        await repo.finishPreparedTransaction({ ...key, ...finish, finishedAt });
+        result[finish.status === "confirmed" ? "confirmed" : "failed"] += 1;
+        continue;
+      }
+      if (row.signed_transaction !== null) {
+        // A failed send is this row's error below, not a rebroadcast.
+        await rpc
+          .sendTransaction(row.signed_transaction as never, {
+            encoding: "base64",
+            skipPreflight: true,
+            maxRetries: 0n,
+          })
+          .send();
+        result.rebroadcast += 1;
+      }
+      // No verdict yet: take a turn at the back of the queue.
+      await repo.touchSubmittedPreparedTransaction({ ...key, touchedAt: finishedAt });
+      if (isAuthorizationPastTimeout(row, new Date(finishedAt))) {
+        const returned = await returnTimedOutAuthorization({
+          repo,
+          subscription: {
+            id: row.subscription_id,
+            organization_id: row.organization_id,
+            project_id: row.project_id,
+          },
+          reason: "send_unproven",
+          now: new Date(finishedAt),
+        });
+        if (returned !== null) result.authorizationsTimedOut += 1;
       }
     } catch (error) {
       result.errors += 1;

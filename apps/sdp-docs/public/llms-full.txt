@@ -22412,7 +22412,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -23385,7 +23385,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 - **`status`** · `string` · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-  Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.
+  Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -23439,7 +23439,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -25044,9 +25044,9 @@ Creates a `draft` subscription plan. It changes nothing on chain until you activ
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `activating`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`destination`** · `object | null` · required
 
@@ -25289,9 +25289,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 ## Query parameters
 
-- **`status`** · `string` · one of `draft`, `activating`, `active`, `archived` · example `active`
+- **`status`** · `string` · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-  Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.
+  Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -25361,9 +25361,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `activating`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`destination`** · `object | null` · required
 
@@ -25637,9 +25637,9 @@ Takes no fields.
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `activating`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`destination`** · `object | null` · required
 
@@ -25916,9 +25916,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `activating`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`destination`** · `object | null` · required
 
@@ -26215,9 +26215,9 @@ A `draft` plan may change its destination, puller and metadata. Any plan that is
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `activating`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`destination`** · `object | null` · required
 
@@ -28655,7 +28655,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
       - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -29414,7 +29414,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 - **`status`** · `string` · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-  Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.
+  Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -29468,7 +29468,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
       - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 

@@ -4,6 +4,7 @@ import { assertValidAddress } from "@sdp/solana/address";
 import {
   isAwaitingDelegationPaymentSubscriptionStatus,
   isPaymentSubscriptionPreparedOperationAllowed,
+  PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
 } from "@sdp/types/payments";
@@ -51,6 +52,8 @@ import {
   buildPreparedSubscriptionTransaction,
   derivePlanAddresses,
   resolvePlanRuntime,
+  type SavedSendOutcome,
+  savedSendStatusOutcome,
 } from "@/services/payments/recurring-payments/shared";
 import {
   createSponsorshipFeePayment,
@@ -83,6 +86,12 @@ export const AUTHORIZE_UNDONE = {
   to: "pending_authorization",
 } as const satisfies SubscriptionStatusMove;
 
+/**
+ * How long a subscription may stay `authorizing` after its authorize submit before the
+ * reconciler, its owner, returns it to `pending_authorization`.
+ */
+const AUTHORIZING_STALE_AFTER_MS = PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES.authorizing.staleAfterMs;
+
 /** The subscription move a build's submit makes, for an operation; null when it makes none. */
 function submitMove(
   operation: PaymentSubscriptionPreparedOperation
@@ -95,6 +104,45 @@ export function failureMove(
   operation: PaymentSubscriptionPreparedOperation
 ): SubscriptionStatusMove | null {
   return operation === "authorize" ? AUTHORIZE_UNDONE : null;
+}
+
+/** How a submitted build finishes: its status, its error, and the subscription move it makes. */
+export type PreparedTransactionFinish = {
+  status: "confirmed" | "failed";
+  error: string | null;
+  subscriptionMove: SubscriptionStatusMove | null;
+};
+
+/**
+ * How a submitted build finishes for each outcome its saved send can have: the one mapping submit
+ * and the reconciler share. Null while the send may still land.
+ */
+export function preparedTransactionFinish(
+  outcome: SavedSendOutcome,
+  operation: PaymentSubscriptionPreparedOperation
+): PreparedTransactionFinish | null {
+  switch (outcome) {
+    case "succeeded":
+      return { status: "confirmed", error: null, subscriptionMove: null };
+    case "failed":
+      return {
+        status: "failed",
+        error: "The transaction failed on chain",
+        subscriptionMove: failureMove(operation),
+      };
+    case "expired":
+      return {
+        status: "failed",
+        error: "The transaction expired without landing",
+        subscriptionMove: failureMove(operation),
+      };
+    case "pending":
+      return null;
+    default: {
+      const exhaustive: never = outcome;
+      throw internalError(`Unknown saved send outcome: ${exhaustive}`);
+    }
+  }
 }
 
 /** Whether a build still holds its operation's live slot: `built`, or claimed by a submit. */
@@ -628,13 +676,103 @@ async function finishIfConfirmed(
     });
     return null;
   }
+  const finish = preparedTransactionFinish(savedSendStatusOutcome(confirmation), operation);
+  if (finish === null) return null;
   return repo.finishPreparedTransaction({
     ...key,
-    subscriptionMove: confirmation.err ? failureMove(operation) : null,
-    status: confirmation.err ? "failed" : "confirmed",
-    error: confirmation.err ? "The transaction failed on chain" : null,
+    ...finish,
     finishedAt: new Date().toISOString(),
   });
+}
+
+/** Whether an authorize build was submitted longer ago than `authorizing` may last. */
+export function isAuthorizationPastTimeout(
+  build: Pick<PaymentSubscriptionPreparedTransactionRow, "operation" | "submitted_at">,
+  now: Date
+): boolean {
+  return (
+    build.operation === "authorize" &&
+    build.submitted_at !== null &&
+    Date.parse(build.submitted_at) < now.getTime() - AUTHORIZING_STALE_AFTER_MS
+  );
+}
+
+/** Why the reconciler gave up on an `authorizing` subscription. */
+export type AuthorizationTimeoutReason =
+  /** Its authorize send has no verdict yet; the reconciler keeps reading it. */
+  | "send_unproven"
+  /** Its authorize landed, but the delegation on chain does not settle it (other terms). */
+  | "delegation_unsettled"
+  /** Its authorize build finished without landing, or none recorded a send. */
+  | "no_live_send";
+
+/**
+ * Returns an `authorizing` subscription to `pending_authorization` once it is past
+ * {@link AUTHORIZING_STALE_AFTER_MS} without settling (the reconciler's call, as the status's
+ * owner), and logs an error when it moved. Its build is left as it is: the build saved the delegation's
+ * address, so a delegation that lands later is still read, and settles the subscription then.
+ *
+ * @returns The subscription as written; null when it had already moved on.
+ */
+export async function returnTimedOutAuthorization(input: {
+  repo: PaymentSubscriptionsRepository;
+  subscription: Pick<PaymentSubscriptionRow, "id" | "organization_id" | "project_id">;
+  reason: AuthorizationTimeoutReason;
+  now: Date;
+}): Promise<PaymentSubscriptionRow | null> {
+  const { repo, subscription, now } = input;
+  const returned = await repo.updateSubscription({
+    subscriptionId: subscription.id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+    status: AUTHORIZE_UNDONE.to,
+    expectedStatus: AUTHORIZE_UNDONE.from,
+    lastReconciledAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  });
+  if (returned !== null) {
+    logEvent("error", {
+      event: "sdp_api_subscription_authorization_timed_out",
+      organization_id: subscription.organization_id,
+      project_id: subscription.project_id,
+      subscription_id: subscription.id,
+      reason: input.reason,
+    });
+  }
+  return returned;
+}
+
+/**
+ * The timeout on an `authorizing` subscription the delegation read left unsettled. A build
+ * still `submitted` is the reconciler's submitted pass to time out, from its saved send's read;
+ * this covers the rest: an authorize that landed past the timeout with a delegation that does
+ * not settle it, and one whose build finished without landing.
+ *
+ * @returns The subscription as written; unchanged inside the timeout.
+ */
+export async function timeOutUnsettledAuthorization(input: {
+  repo: PaymentSubscriptionsRepository;
+  subscription: PaymentSubscriptionRow;
+  now: Date;
+}): Promise<PaymentSubscriptionRow> {
+  const { repo, subscription, now } = input;
+  if (subscription.status !== "authorizing") return subscription;
+  const build = await repo.getLatestSentPreparedTransaction({
+    ...tenantOf(subscription),
+    subscriptionId: subscription.id,
+    operation: "authorize",
+  });
+  if (build?.status === "submitted") return subscription;
+  if (build?.status === "confirmed" && !isAuthorizationPastTimeout(build, now)) {
+    return subscription;
+  }
+  const returned = await returnTimedOutAuthorization({
+    repo,
+    subscription,
+    reason: build?.status === "confirmed" ? "delegation_unsettled" : "no_live_send",
+    now,
+  });
+  return returned ?? subscription;
 }
 
 /**

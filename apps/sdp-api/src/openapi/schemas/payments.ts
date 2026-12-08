@@ -683,7 +683,7 @@ const transferBatchEstimateSchema = z
 
 const paymentSubscriptionPlanStatusSchema = withOpenApi(paymentSubscriptionPlanStatusSchemaBase, {
   description:
-    "Subscription plan status. `activating` means SDP is creating the plan on chain; it becomes `active` once SDP reads the plan back, or returns to `draft` if the creation never lands.",
+    "Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.",
   example: "active",
 });
 
@@ -697,7 +697,7 @@ const paymentSubscriptionCollectionAttemptStatusSchema = withOpenApi(
   paymentSubscriptionCollectionAttemptStatusSchemaBase,
   {
     description:
-      "Collection attempt status. `sent` means the collection's transaction was broadcast and has not settled; it becomes `confirmed` or `failed`.",
+      "Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.",
     example: "pending",
   }
 );
