@@ -11,7 +11,7 @@ import {
 } from "@sdp/ui/dropdown-menu";
 import { ArrowUpRight, ChevronDown, Ellipsis, EllipsisVertical, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallets/get-test-funds-dialog";
 import { TestFundsMenuItem } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-menu-item";
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
@@ -37,6 +37,66 @@ function formatWalletLabel(walletLabel: string | null, walletAddress: string): s
   const trimmed = walletLabel?.trim();
   if (trimmed) return trimmed;
   return `${walletAddress.slice(0, 6)}...${walletAddress.slice(-6)}`;
+}
+
+/** The prove-ownership item's label: running, unsupported by the provider, or admin only. */
+function proveOwnershipLabelKey({
+  isBusy,
+  supportsSignerCheck,
+  canUseSignerCheck,
+}: {
+  isBusy: boolean;
+  supportsSignerCheck: boolean;
+  canUseSignerCheck: boolean;
+}) {
+  if (isBusy) return "DashboardCustody.proving";
+  if (!supportsSignerCheck) return "DashboardCustody.proveOwnershipUnsupported";
+  if (canUseSignerCheck) return "DashboardCustody.proveOwnership";
+  return "DashboardCustody.proveOwnershipAdminOnly";
+}
+
+/**
+ * The menu's trigger. Radix's `asChild` hands it the trigger's props and ref, which it passes on
+ * to the button.
+ */
+function WalletActionsTrigger({
+  mode,
+  label,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof Button>, "children" | "type"> & {
+  mode: "button" | "icon" | "kebab";
+  label: string;
+}) {
+  if (mode === "button") {
+    return (
+      <Button
+        {...props}
+        type="button"
+        variant="secondary"
+        size="sm"
+        className={cn("whitespace-nowrap", className)}
+        iconRight={<ChevronDown className="size-4" />}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <Button
+      {...props}
+      type="button"
+      variant={mode === "kebab" ? "ghost" : "outline"}
+      size="icon-sm"
+      className={className}
+    >
+      {mode === "kebab" ? (
+        <EllipsisVertical className="size-4.5" />
+      ) : (
+        <Ellipsis className="h-4 w-4" />
+      )}
+    </Button>
+  );
 }
 
 export function WalletActionsMenu({
@@ -66,36 +126,14 @@ export function WalletActionsMenu({
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          {triggerMode === "button" ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className={cn("whitespace-nowrap", triggerClassName)}
-              iconRight={<ChevronDown className="size-4" />}
-              aria-label={t("DashboardCustody.walletActionsFor", { wallet: resolvedWalletLabel })}
-              disabled={isBusy}
-              data-test-funds-trigger={walletId}
-            >
-              {resolvedTriggerLabel}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant={triggerMode === "kebab" ? "ghost" : "outline"}
-              size="icon-sm"
-              className={triggerClassName}
-              aria-label={t("DashboardCustody.walletActionsFor", { wallet: resolvedWalletLabel })}
-              disabled={isBusy}
-              data-test-funds-trigger={walletId}
-            >
-              {triggerMode === "kebab" ? (
-                <EllipsisVertical className="size-4.5" />
-              ) : (
-                <Ellipsis className="h-4 w-4" />
-              )}
-            </Button>
-          )}
+          <WalletActionsTrigger
+            mode={triggerMode}
+            label={resolvedTriggerLabel}
+            aria-label={t("DashboardCustody.walletActionsFor", { wallet: resolvedWalletLabel })}
+            className={triggerClassName}
+            disabled={isBusy}
+            data-test-funds-trigger={walletId}
+          />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
@@ -118,13 +156,13 @@ export function WalletActionsMenu({
           ) : null}
           <DropdownMenuItem onSelect={runSignerCheck} disabled={isBusy || !canRunSignerCheck}>
             <ShieldCheck className="h-4 w-4" />
-            {isBusy
-              ? t("DashboardCustody.proving")
-              : !supportsSignerCheck
-                ? t("DashboardCustody.proveOwnershipUnsupported")
-                : dashboardAccess.capabilities.canUseWalletSignerCheck
-                  ? t("DashboardCustody.proveOwnership")
-                  : t("DashboardCustody.proveOwnershipAdminOnly")}
+            {t(
+              proveOwnershipLabelKey({
+                isBusy,
+                supportsSignerCheck,
+                canUseSignerCheck: dashboardAccess.capabilities.canUseWalletSignerCheck,
+              })
+            )}
           </DropdownMenuItem>
           {offersTestFundsHere ? (
             <>
