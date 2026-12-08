@@ -7,9 +7,10 @@ import type { OrganizationRole } from "@sdp/types/roles";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
+import * as earnData from "./earn-data";
 import { EarnIntegrationGuide } from "./earn-integration-guide";
 
 const strategy: EarnCoreStrategy = {
@@ -65,9 +66,14 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
     dashboardAccess: resolveDashboardAccess(mocks.role),
   }),
 }));
-vi.mock("./earn-data", () => ({
-  useEarnStrategies: () => ({ strategies, error: undefined, isLoading: false }),
-}));
+beforeEach(() => {
+  vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
+    strategies,
+    error: undefined,
+    isLoading: false,
+    refresh: vi.fn(),
+  });
+});
 
 function renderEmbed(strategyId: string | null = null, hasEarnApiKey: boolean | null = true) {
   const embed = (selectedId: string | null) => (

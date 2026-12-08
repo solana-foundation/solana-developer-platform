@@ -1,18 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type StubSdpApiClient, stubSdpApiClient } from "@/test/sdp-api-client";
+import * as providerAccess from "./earn-provider-access.server";
 import EarnPage from "./page";
-
-const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
-
-vi.mock("@/lib/sdp-api", () => ({
-  createSdpApiClient: async () => ({ fetch: mocks.fetch }),
-}));
-vi.mock("./earn-provider-access.server", () => ({ loadEarnProviderAccess: async () => null }));
-vi.mock("./earn-workspace", () => ({ EarnWorkspace: () => null }));
 
 const activeKey = { status: "active", expiresAt: null, rotationDeadline: null };
 
+let client: StubSdpApiClient;
+
 beforeEach(() => {
-  mocks.fetch.mockReset();
+  client = stubSdpApiClient();
+  vi.spyOn(providerAccess, "loadEarnProviderAccess").mockResolvedValue(null);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("Earn page API key notice", () => {
@@ -22,7 +23,7 @@ describe("Earn page API key notice", () => {
     { grants: ["payments.execute"], expected: false },
     { grants: ["earn.read"], expected: false },
   ])("detects an active key with grants $grants", async ({ grants, expected }) => {
-    mocks.fetch.mockResolvedValue({ apiKeys: [{ ...activeKey, grants }] });
+    client.fetch.mockResolvedValue({ apiKeys: [{ ...activeKey, grants }] });
 
     expect((await EarnPage()).props.hasEarnApiKey).toBe(expected);
   });
@@ -30,7 +31,7 @@ describe("Earn page API key notice", () => {
   it("ignores expired or rotated-out keys that still have Earn access", async () => {
     const key = { ...activeKey, grants: ["earn.execute"] };
     const past = "2021-01-01T00:00:00Z";
-    mocks.fetch.mockResolvedValue({
+    client.fetch.mockResolvedValue({
       apiKeys: [
         { ...key, status: "expired" },
         { ...key, expiresAt: past },
@@ -42,7 +43,7 @@ describe("Earn page API key notice", () => {
   });
 
   it("leaves key availability unknown after a failed read", async () => {
-    mocks.fetch.mockRejectedValue(new Error("unavailable"));
+    client.fetch.mockRejectedValue(new Error("unavailable"));
 
     expect((await EarnPage()).props.hasEarnApiKey).toBeNull();
   });
