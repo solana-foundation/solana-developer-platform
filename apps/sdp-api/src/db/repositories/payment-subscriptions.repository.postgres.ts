@@ -1036,8 +1036,9 @@ export function createPostgresPaymentSubscriptionsRepository(
                     CASE WHEN ?::boolean THEN ? ELSE authorization_signature END,
                   status = COALESCE(?, status),
                   -- A reason is kept only while the subscription stays paused.
-                  paused_reason = CASE WHEN COALESCE(?::text, status) = 'paused'
-                                       THEN paused_reason ELSE NULL END,
+                  paused_reason = CASE WHEN COALESCE(?::text, status) <> 'paused' THEN NULL
+                                       WHEN ?::boolean THEN ?
+                                       ELSE paused_reason END,
                   current_period_start_at =
                     CASE WHEN ?::boolean THEN ? ELSE current_period_start_at END,
                   next_collection_due_at =
@@ -1045,7 +1046,6 @@ export function createPostgresPaymentSubscriptionsRepository(
                   cancel_at = CASE WHEN ?::boolean THEN ? ELSE cancel_at END,
                   canceled_at = CASE WHEN ?::boolean THEN ? ELSE canceled_at END,
                   last_reconciled_at = CASE WHEN ?::boolean THEN ? ELSE last_reconciled_at END,
-                  paused_reason = CASE WHEN ?::boolean THEN ? ELSE paused_reason END,
                   failed_collection_attempts = COALESCE(?::integer, failed_collection_attempts),
                   updated_at = ?
             WHERE id = ?
@@ -1066,6 +1066,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.authorizationSignature ?? null,
           input.status ?? null,
           input.status ?? null,
+          input.pausedReason !== undefined,
+          input.pausedReason ?? null,
           input.currentPeriodStartAt !== undefined,
           input.currentPeriodStartAt ?? null,
           input.nextCollectionDueAt !== undefined,
@@ -1076,8 +1078,6 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.canceledAt ?? null,
           input.lastReconciledAt !== undefined,
           input.lastReconciledAt ?? null,
-          input.pausedReason !== undefined,
-          input.pausedReason ?? null,
           input.failedCollectionAttempts ?? null,
           input.updatedAt,
           input.subscriptionId,
