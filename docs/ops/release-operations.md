@@ -372,6 +372,25 @@ What each identity can touch:
 | Safe Proxy deploy account | push to the Safe Proxy image repository; deploy revisions of the Safe Proxy service and move its traffic | touch sdp-api, cron, jobs or any other service; change who may call Safe Proxy; read secrets |
 | sdp-api deploy account    | deploy sdp-api, cron and their jobs                                                                      | deploy Safe Proxy or push to its image repository                                            |
 
+### Safe Proxy settings
+
+sdp-infra sets these on the service. The deployed start (`src/server.ts`, the only entry in the image) refuses to start when one is missing or invalid, and naming the setting is all it logs.
+
+| Setting                                            | Holds                                                                                                       |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `SDP_RELEASE_CHANNEL`                              | the release channel; it decides which providers are served, per mode (platform account or customer account) |
+| `SAFE_PROXY_PROVIDER_TIMEOUT_MS`                   | how long one provider call may take                                                                         |
+| `SAFE_PROXY_AUDIENCE`                              | the audience callers' identity tokens must name                                                             |
+| `SAFE_PROXY_API_CALLER`, `SAFE_PROXY_CRON_CALLER`  | the service accounts of sdp-api and of the cron service (they must differ)                                  |
+| `SAFE_PROXY_MAX_TOKEN_AGE_SECONDS`                 | the oldest caller identity token accepted                                                                   |
+| `GCP_SECRET_MANAGER_PROJECT_ID`                    | the project whose Secret Manager holds customer provider credentials                                        |
+| `GCP_SECRET_MANAGER_SECRET_PREFIX`                 | the prefix of every customer credential secret's name                                                       |
+| `PRIVY_APP_ID`, `PRIVY_APP_SECRET`                 | the platform's Privy account, when Privy is in the channel as a platform provider                           |
+| `FIREBLOCKS_API_KEY`, `FIREBLOCKS_API_SECRET`      | the platform's Fireblocks account, when Fireblocks is in the channel as a platform provider                 |
+| `PORT`, `K_SERVICE`, `K_REVISION`, `SDP_BUILD_SHA` | set by Cloud Run and the deploy                                                                             |
+
+Safe Proxy's service account needs to create secrets and add, read, disable and destroy their versions under that prefix in that project. Locally, `pnpm dev` starts `src/local.ts`, which keeps customer credentials in a file under the worktree's `.secrets` folder; that entry refuses to start on Cloud Run.
+
 ### Safe Proxy rollback
 
 Rolling back Safe Proxy alone is one command: send traffic back to the revision that served before. Each deploy run's summary names it ("Serving before this deploy").

@@ -1,3 +1,4 @@
+import type { CustodyMode } from "@sdp/types/custody";
 import {
   isCustodyProviderInReleaseChannel,
   resolveSdpReleaseChannel,
@@ -23,10 +24,10 @@ export function providerTarget(url: string, provider: string, cluster: string): 
   return pathname.slice(prefix.length) + search;
 }
 
-export function inReleaseChannel(provider: SafeProxyProvider): boolean {
+export function inReleaseChannel(provider: SafeProxyProvider, mode: CustodyMode): boolean {
   return isCustodyProviderInReleaseChannel(
     resolveSdpReleaseChannel(process.env.SDP_RELEASE_CHANNEL),
     provider,
-    "managed"
+    mode
   );
 }
