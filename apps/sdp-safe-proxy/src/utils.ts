@@ -40,7 +40,7 @@ export async function withRetries<T>(
   task: () => Promise<T>,
   options: {
     delaysMs: readonly number[];
-    onRetry: (error: unknown, attempt: number) => void;
+    onRetry: (error: Error, attempt: number) => void;
     sleep?: (ms: number) => Promise<void>;
   }
 ): Promise<T> {
@@ -49,7 +49,8 @@ export async function withRetries<T>(
   for (const [attempt, delayMs] of options.delaysMs.entries()) {
     try {
       return await task();
-    } catch (error) {
+    } catch (cause) {
+      const error = cause instanceof Error ? cause : new Error(String(cause), { cause });
       options.onRetry(error, attempt + 1);
       await sleep(delayMs);
     }

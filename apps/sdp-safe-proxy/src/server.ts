@@ -67,7 +67,7 @@ async function cloudRun() {
           event: "sdp_safe_proxy_identity_keys_retry",
           severity: "WARNING",
           attempt,
-          error: error instanceof Error ? error.message : String(error),
+          error: error.message,
         },
         "identity keys fetch failed, retrying"
       ),

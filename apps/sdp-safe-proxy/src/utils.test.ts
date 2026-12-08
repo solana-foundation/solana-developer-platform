@@ -57,3 +57,17 @@ it("throws the last attempt's error once every delay is spent", async () => {
   );
   assert.equal(calls, 3);
 });
+
+it("hands onRetry an Error even when the task throws something else", async () => {
+  const errors: Error[] = [];
+  const result = await withRetries(
+    async () => {
+      if (errors.length === 0) throw "fetch failed";
+      return "keys";
+    },
+    { delaysMs: [10], onRetry: (error) => errors.push(error), sleep: async () => {} }
+  );
+  assert.equal(result, "keys");
+  assert.equal(errors[0]?.message, "fetch failed");
+  assert.equal(errors[0]?.cause, "fetch failed");
+});
