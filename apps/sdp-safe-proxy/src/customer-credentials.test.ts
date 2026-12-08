@@ -12,6 +12,7 @@ import {
   CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM,
   CUSTOMER_PRIVY,
   localFileStore,
+  NO_DEADLINE,
   VERSION_1,
 } from "@/test/helpers/credential-store";
 import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
@@ -41,7 +42,7 @@ const answerOf = async (response: Response) => ({
 it("authenticates Privy with the customer credential its ref names, ignoring keys beyond its auth", async (t) => {
   const forwardApp = await customerApp(t);
   const stored = { ...CUSTOMER_PRIVY, environment: "devnet" };
-  await forwardApp.store.create(CREDENTIAL_ID, "privy", JSON.stringify(stored));
+  await forwardApp.store.create(CREDENTIAL_ID, "privy", JSON.stringify(stored), NO_DEADLINE);
   const answer = await answerOf(await forwardApp.send(PATHS.privy, WITH_REF));
 
   assert.deepEqual(answer, { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' });
@@ -61,7 +62,7 @@ it("authenticates Privy with the customer credential its ref names, ignoring key
 
 it("signs Fireblocks with the customer credential its ref names", async (t) => {
   const forwardApp = await customerApp(t);
-  await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", PAYLOADS.fireblocks);
+  await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", PAYLOADS.fireblocks, NO_DEADLINE);
   await forwardApp.send(PATHS.fireblocks, WITH_REF);
 
   const [{ headers }] = forwardApp.calls;
@@ -75,9 +76,9 @@ it("signs Fireblocks with the customer credential its ref names", async (t) => {
 
 it("reads the customer credential on every request, so a disabled version stops the next one", async (t) => {
   const forwardApp = await customerApp(t);
-  await forwardApp.store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy);
+  await forwardApp.store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
   const first = await forwardApp.send(PATHS.privy, WITH_REF);
-  await forwardApp.store.changeVersionState(CREDENTIAL_ID, 1, "disabled");
+  await forwardApp.store.changeVersionState(CREDENTIAL_ID, 1, "disabled", NO_DEADLINE);
   const second = await answerOf(await forwardApp.send(PATHS.privy, WITH_REF));
 
   assert.equal(first.status, 200);
@@ -96,6 +97,7 @@ const refusals: {
   arrange: (store: CredentialStore, path: string) => Promise<void>;
   status: number;
   error: string;
+  storeCause: string | null;
 }[] = [
   {
     name: "a Fireblocks version holding only the CSR key",
@@ -103,20 +105,22 @@ const refusals: {
     request: WITH_REF,
     arrange: async (store) => {
       const keyOnly = { apiSecretPem: CUSTOMER_FIREBLOCKS.apiSecretPem };
-      await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(keyOnly));
+      await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(keyOnly), NO_DEADLINE);
     },
     status: 403,
-    error: "credential_payload_invalid",
+    error: "credential_unusable",
+    storeCause: null,
   },
   {
     name: "a Privy credential on a Fireblocks path",
     path: PATHS.fireblocks,
     request: WITH_REF,
     arrange: async (store) => {
-      await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy);
+      await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
     },
     status: 403,
-    error: "credential_payload_invalid",
+    error: "credential_unusable",
+    storeCause: null,
   },
   {
     name: "a ref the store does not hold",
@@ -125,16 +129,18 @@ const refusals: {
     arrange: async () => {},
     status: 403,
     error: "credential_not_found",
+    storeCause: null,
   },
   {
     name: "a ref outside the store's project",
     path: PATHS.privy,
     request: { headers: { [CREDENTIAL_REF_HEADER]: VERSION_1.replace("sdp-test-", "other-") } },
     arrange: async (store) => {
-      await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy);
+      await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
     },
     status: 403,
     error: "credential_ref_invalid",
+    storeCause: null,
   },
   {
     name: "a store that cannot be read",
@@ -143,6 +149,7 @@ const refusals: {
     arrange: (_, path) => rm(path),
     status: 503,
     error: "credential_store_unavailable",
+    storeCause: "file read",
   },
   {
     name: "a caller not on the endpoint, before reading the store",
@@ -151,9 +158,10 @@ const refusals: {
     arrange: (_, path) => rm(path),
     status: 403,
     error: "caller_not_allowed",
+    storeCause: null,
   },
 ];
-for (const { name, path, request, arrange, status, error } of refusals) {
+for (const { name, path, request, arrange, status, error, storeCause } of refusals) {
   it(`answers ${status} to a customer credential ref with ${name}, and reaches no provider`, async (t) => {
     const forwardApp = await customerApp(t);
     await arrange(forwardApp.store, forwardApp.path);
@@ -163,6 +171,10 @@ for (const { name, path, request, arrange, status, error } of refusals) {
       body: JSON.stringify({ error: `sdp_safe_proxy_${error}` }),
     });
     assert.equal(forwardApp.calls.length, 0);
+    assert.deepEqual(
+      forwardApp.logged.map((line) => line.store_cause),
+      [storeCause]
+    );
   });
 }
 
@@ -170,7 +182,7 @@ it("checks the release channel for a customer credential, not the platform's", a
   const { releaseChannel, provider } = channelOfferingOnlyManaged();
   const { store } = await localFileStore(t);
   const forwardApp = createForwardApp(t, { releaseChannel, credentialStore: store });
-  await store.create(CREDENTIAL_ID, provider, PAYLOADS[provider]);
+  await store.create(CREDENTIAL_ID, provider, PAYLOADS[provider], NO_DEADLINE);
 
   assert.deepEqual(
     [

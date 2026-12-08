@@ -57,6 +57,7 @@ const LogLine = z.strictObject({
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),
   endpoint: z.string().nullable(),
   error: z.string().nullable(),
+  store_cause: z.string().nullable(),
   status: z.number(),
   duration_ms: z.number(),
 }) satisfies z.ZodType<RequestLogLine>;
