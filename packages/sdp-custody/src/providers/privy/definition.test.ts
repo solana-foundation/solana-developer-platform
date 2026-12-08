@@ -13,7 +13,7 @@ import {
   signBytes,
 } from "@solana/kit";
 import { describe, expect, it } from "vitest";
-import { ProviderCallError, type ProviderCallFailure } from "#/outcome";
+import { type ProviderCallFailure, UnattributedCallError } from "#/outcome";
 import type { ProviderResponse } from "#/provider";
 import { privyProvider } from "#/providers/privy/definition";
 import { privySignedTransactionAnswer } from "#/test/privy-answers";
@@ -116,7 +116,7 @@ describe("privyProvider.sign", () => {
   ])("ends the call without a verdict on %s", async (_case, response, kind) => {
     const signing = signAgainst(response);
 
-    await expect(signing).rejects.toBeInstanceOf(ProviderCallError);
-    await expect(signing).rejects.toMatchObject({ kind, httpStatus: response.status });
+    await expect(signing).rejects.toBeInstanceOf(UnattributedCallError);
+    await expect(signing).rejects.toMatchObject({ fault: { kind }, httpStatus: response.status });
   });
 });

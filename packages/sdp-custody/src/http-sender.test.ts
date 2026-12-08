@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 import { createHttpSender } from "#/http-sender";
-import { ProviderCallError } from "#/outcome";
+import { UnattributedCallError } from "#/outcome";
 import type { ProviderRequest } from "#/provider";
 import { stubProviderFetch } from "#/test/provider-fetch";
 
@@ -41,8 +41,11 @@ describe("createHttpSender", () => {
 
     const sending = send(REQUEST, new AbortController().signal);
 
-    await expect(sending).rejects.toBeInstanceOf(ProviderCallError);
-    await expect(sending).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
+    await expect(sending).rejects.toBeInstanceOf(UnattributedCallError);
+    await expect(sending).rejects.toMatchObject({
+      fault: { kind: "unreadable_answer" },
+      httpStatus: 200,
+    });
   });
 
   it("reads and parses a body up to the cap a request raises", async () => {

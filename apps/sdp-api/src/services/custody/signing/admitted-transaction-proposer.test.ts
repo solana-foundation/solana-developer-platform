@@ -212,23 +212,28 @@ describe("Earn sign-only transaction proposer", () => {
     expect(fake.proposalsFor).not.toHaveBeenCalledWith(access);
   });
 
-  it.each(["conflict", "invalid_signature"] as const)(
-    "a provider %s answer surfaces as a 409 conflict",
-    async (kind) => {
-      const fake = fakeClient(pending);
-      fake.read.mockRejectedValue(new ProviderCallError(kind, null));
-      await expect(
-        inScope(() => create(fake, admitted, access).read(request))
-      ).rejects.toMatchObject({
+  it.each([
+    ["conflict", { kind: "conflict", reason: "other_request" }],
+    ["invalid_signature", { kind: "invalid_signature" }],
+  ] as const)("a provider %s answer surfaces as a 409 conflict", async (_kind, fault) => {
+    const fake = fakeClient(pending);
+    fake.read.mockRejectedValue(new ProviderCallError("fireblocks", "proposal.read", fault, null));
+    await expect(inScope(() => create(fake, admitted, access).read(request))).rejects.toMatchObject(
+      {
         statusCode: 409,
         message: "Provider proposal does not match its recorded transaction",
-      });
-    }
-  );
+      }
+    );
+  });
 
   it("another provider call failure passes through unchanged", async () => {
     const fake = fakeClient(pending);
-    const failure = new ProviderCallError("provider_fault", 503);
+    const failure = new ProviderCallError(
+      "fireblocks",
+      "proposal.create",
+      { kind: "provider_fault" },
+      503
+    );
     fake.create.mockRejectedValue(failure);
     await expect(inScope(() => create(fake, admitted, access).propose(request))).rejects.toBe(
       failure
