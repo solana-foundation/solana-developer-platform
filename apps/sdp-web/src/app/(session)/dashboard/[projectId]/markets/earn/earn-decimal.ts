@@ -1,10 +1,5 @@
-import {
-  compareDecimalAmounts,
-  decimalScale,
-  formatDecimalAmount,
-  isDecimalString,
-  parseDecimalAmount,
-} from "@sdp/solana/amount";
+import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
+import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
 
 /**
  * `compareDecimalAmounts` with the fail-soft contract the money surfaces need.
@@ -45,19 +40,7 @@ export function sumDecimalStrings(values: readonly string[]): string | undefined
  * are. The total keeps its sign; a malformed figure or an empty list answers undefined.
  */
 export function sumSignedDecimalStrings(values: readonly string[]): string | undefined {
-  const terms = values.map((value) => {
-    const negative = value.startsWith("-");
-    return { negative, magnitude: negative ? value.slice(1) : value };
-  });
-  if (terms.length === 0 || terms.some(({ magnitude }) => !isDecimalString(magnitude))) {
-    return undefined;
-  }
-  const scale = terms.reduce((largest, term) => Math.max(largest, decimalScale(term.magnitude)), 0);
-  const total = terms.reduce((sum, { negative, magnitude }) => {
-    const amount = parseDecimalAmount(magnitude, scale);
-    return negative ? sum - amount : sum + amount;
-  }, 0n);
-  return formatDecimalAmount(total, scale);
+  return sumSignedDecimalAmounts(values);
 }
 
 /**

@@ -2,25 +2,23 @@
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { testEarnOperation } from "@/test/earn-operations";
+import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { useEarnOperationStatusChanges } from "./earn-operation-status-changes";
 
-const feed = vi.hoisted(() => ({
-  operations: [] as Operation[] | undefined,
-  activeIds: [] as string[],
-}));
-vi.mock("@/lib/earn-operations", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/earn-operations")>()),
-  useEarnOperations: () => feed,
-}));
+import * as earnOperations from "./earn-operations";
+
+let feed = testEarnOperationsFeed();
 
 const operation = (id: string, status: Operation["status"]) => testEarnOperation({ id, status });
 
 beforeEach(() => {
-  feed.operations = [];
-  feed.activeIds = [];
+  feed = testEarnOperationsFeed();
+  vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() => feed);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("reports a completion when the feed wins before the detail poll", () => {
   const onChange = vi.fn();

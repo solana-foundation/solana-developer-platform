@@ -27,7 +27,7 @@ export const operationsListQuerySchema = z
     kind: z.enum(OPERATION_KINDS).describe("Only deposits or only withdrawals.").optional(),
     status: operationStatusFilterSchema
       .describe(
-        "One exact status, or active for every operation not yet final, preparations included."
+        "One exact status, active for every operation not yet final (including preparations), or movement for history without preparations."
       )
       .optional(),
     ownerAddress: z

@@ -461,6 +461,9 @@ importers:
       '@sdp/issuance':
         specifier: workspace:*
         version: link:../../packages/sdp-issuance
+      '@sdp/payments':
+        specifier: workspace:*
+        version: link:../../packages/sdp-payments
       '@sdp/private-channels':
         specifier: workspace:*
         version: link:../../packages/sdp-private-channels

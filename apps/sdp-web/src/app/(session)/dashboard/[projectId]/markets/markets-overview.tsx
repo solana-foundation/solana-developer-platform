@@ -427,16 +427,6 @@ function RecentMovements({
   );
 }
 
-/** A read that has neither answered nor failed yet. */
-function unread(data: unknown, error: unknown): boolean {
-  return data === undefined && !error;
-}
-
-/** A read whose first attempt failed, so it has nothing to show. */
-function neverRead(data: unknown, error: unknown): boolean {
-  return data === undefined && Boolean(error);
-}
-
 /**
  * The hero in its state: placeholders while the first reads load, the failure panel in the
  * hero's footprint, the zero state, or the figures.
@@ -498,12 +488,15 @@ function EarnMarketsOverview({
 
   // Each read's first answer decides the hero; a later failure keeps what it showed, withheld
   // where a figure needs the failed read (Strategies' rule), rather than replacing the page.
+  const positionsUnread = positions === undefined;
+  const walletsUnread = wallets === undefined;
   const hero: MarketsHeroState = resolveMarketsHeroState({
-    failed: neverRead(positions, positionsError) || neverRead(wallets, walletsError),
+    failed:
+      (positionsUnread && Boolean(positionsError)) || (walletsUnread && Boolean(walletsError)),
     loading:
-      unread(positions, positionsError) ||
-      unread(wallets, walletsError) ||
-      unread(shelf.strategies, shelf.error),
+      (positionsUnread && !positionsError) ||
+      (walletsUnread && !walletsError) ||
+      (shelf.strategies === undefined && !shelf.error),
     allocation,
     movements: { operations, failed: Boolean(feedError) },
   });
@@ -512,7 +505,10 @@ function EarnMarketsOverview({
     () => heldStrategies(positions, shelf.strategies, allocation.unrecordedShareMints),
     [allocation.unrecordedShareMints, positions, shelf.strategies]
   );
-  const earned = useMemo(() => earnedUsdTotal(positions), [positions]);
+  const earned = useMemo(
+    () => earnedUsdTotal(positionsError ? undefined : positions),
+    [positions, positionsError]
+  );
   const needsYou = useEarnNeedsYouItems(operations);
   const recent = useMemo(() => recentEarnMovements(operations), [operations]);
   const retry = () => {

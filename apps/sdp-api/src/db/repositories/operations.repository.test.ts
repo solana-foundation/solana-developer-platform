@@ -1444,6 +1444,18 @@ describe("durable operations repository", () => {
     const older = await seed("older-active", "awaiting_signature", 1);
     const newer = await seed("newer-active", "prepared", 2);
     const completed = await seed("completed-history", "completed", 3);
+    const service = new OperationsService(repository());
+    const movementFilters = { ownerAddress: "owner", status: "movement", limit: 1 } as const;
+    const firstMovement = await service.list(scope, movementFilters);
+    expect(firstMovement.operations.map(({ id }) => id)).toEqual([completed]);
+    expect(firstMovement.nextCursor).not.toBeNull();
+    const secondMovement = await service.list(scope, {
+      ...movementFilters,
+      cursor: firstMovement.nextCursor ?? undefined,
+    });
+    expect(secondMovement.operations.map(({ id }) => id)).toEqual([older]);
+    expect(secondMovement.nextCursor).toBeNull();
+
     await getDb(env).execute(
       `INSERT INTO operations
          (id, organization_id, project_id, environment, kind, status, intent, source,
@@ -1470,7 +1482,6 @@ describe("durable operations repository", () => {
       },
     });
     await seed("other-project", "queued", 7, { projectId: "sibling-project" });
-    const service = new OperationsService(repository());
     const first = await service.list(scope, { ownerAddress: "owner", status: "active", limit: 1 });
     expect(first.operations.map((operation) => operation.id)).toEqual([newer]);
     expect(first.nextCursor).not.toBeNull();

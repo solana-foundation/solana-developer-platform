@@ -94,7 +94,8 @@ export function earnMovementHolding<
 export function earnMovementStatus(
   operation: EarnMovement<Pick<Operation, "kind" | "status" | "result">>
 ): EarnMovementStatusText {
-  const deposit = operation.kind === "earn.deposit";
+  const { kind } = operation;
+  const deposit = kind === "earn.deposit";
   const outcome = operation.result?.settlementOutcome ?? null;
   let word: EarnMovementWord;
   switch (operation.status) {
@@ -105,7 +106,18 @@ export function earnMovementStatus(
       word = deposit ? "depositing" : "withdrawing";
       break;
     case "completed":
-      word = deposit ? "deposited" : outcome === "recovered" ? "recovered" : "withdrawn";
+      switch (kind) {
+        case "earn.deposit":
+          word = "deposited";
+          break;
+        case "earn.withdraw":
+          word = outcome === "recovered" ? "recovered" : "withdrawn";
+          break;
+        default: {
+          const exhaustive: never = kind;
+          throw new Error(`Unhandled operation kind: ${String(exhaustive)}`);
+        }
+      }
       break;
     case "failed":
       word = deposit ? "depositFailed" : "withdrawalFailed";

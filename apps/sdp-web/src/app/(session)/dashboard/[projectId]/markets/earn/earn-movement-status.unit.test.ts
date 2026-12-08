@@ -1,4 +1,4 @@
-import type { Operation } from "@sdp/types/operations";
+import { OPERATION_STATUSES, type Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import {
   type EarnMovement,
@@ -114,17 +114,8 @@ describe("earnMovementHolding", () => {
 
 describe("isEarnMovement", () => {
   it("leaves out a preparation nobody submitted and keeps everything after it", () => {
-    expect(isEarnMovement({ status: "prepared" })).toBe(false);
-    for (const status of [
-      "queued",
-      "awaiting_signature",
-      "submitted",
-      "settling",
-      "completed",
-      "failed",
-      "cancelled",
-    ] as const) {
-      expect(isEarnMovement({ status })).toBe(true);
+    for (const status of OPERATION_STATUSES) {
+      expect(isEarnMovement({ status })).toBe(status !== "prepared");
     }
   });
 });

@@ -631,6 +631,8 @@ export function createOperationsRepository(db: DatabaseClient) {
       }
       if (input.status === "active") {
         filters.push(`status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`);
+      } else if (input.status === "movement") {
+        filters.push("status <> 'prepared'");
       } else if (input.status !== undefined) {
         filters.push("status = ?");
         values.push(input.status);

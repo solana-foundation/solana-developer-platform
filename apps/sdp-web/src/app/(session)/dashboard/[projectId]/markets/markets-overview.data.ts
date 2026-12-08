@@ -1,6 +1,10 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  isUnsuccessfulOperationStatus,
+  type Operation,
+} from "@sdp/types/operations";
 import { compareOperationsNewestFirst } from "@/lib/earn-operations";
 import type { EarnCustodyPosition } from "./earn/earn-data";
 import {
@@ -266,10 +270,8 @@ export function movementAmountSign(
 ): "−" | "+" | "" {
   const outcome = operation.result?.settlementOutcome ?? null;
   if (
-    operation.status === "failed" ||
-    operation.status === "cancelled" ||
-    outcome === "cancelled" ||
-    outcome === "recovered"
+    isUnsuccessfulOperationStatus(operation.status) ||
+    (outcome !== null && outcome !== "delivered")
   ) {
     return "";
   }

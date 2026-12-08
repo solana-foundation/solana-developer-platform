@@ -213,7 +213,7 @@ it("polls all active work and only one recent history page", async () => {
   expect(transport).toHaveBeenCalledTimes(2);
   expect(
     transport.mock.calls.map(([path]) => new URL(path, "https://dashboard.test").search)
-  ).toEqual(expect.arrayContaining(["?status=active&limit=100", "?limit=50"]));
+  ).toEqual(expect.arrayContaining(["?status=active&limit=100", "?status=movement&limit=50"]));
   await act(() => result.current.poll());
   expect(transport).toHaveBeenCalledTimes(4);
   expect(transport.mock.calls.every(([path]) => !String(path).includes("cursor="))).toBe(true);
@@ -414,7 +414,7 @@ it("keeps existing history visible when a background read fails", async () => {
         { error: { code: "PROVIDER_UNAVAILABLE", message: "Unavailable" } },
         { status: 503 }
       );
-    return new URL(path, "https://dashboard.test").searchParams.has("status")
+    return new URL(path, "https://dashboard.test").searchParams.get("status") === "active"
       ? page([])
       : page([historyOperation("visible")]);
   });
@@ -443,7 +443,8 @@ it("does not expose a late response after switching the project cache scope", as
     </SWRConfig>
   );
   transport.mockImplementation(async (path: string) => {
-    if (new URL(path, "https://dashboard.test").searchParams.has("status")) return page([]);
+    if (new URL(path, "https://dashboard.test").searchParams.get("status") === "active")
+      return page([]);
     return scope === "first" ? first.promise : page([historyOperation("second-project")]);
   });
   const { result, rerender } = renderHook(() => useEarnOperations(), { wrapper });
@@ -552,7 +553,7 @@ it("refreshes an expanded history snapshot without blanking the rows being read"
   let historyReads = 0;
   transport.mockImplementation(async (path: string) => {
     const query = new URL(path, "https://dashboard.test").searchParams;
-    if (query.has("status")) return page([]);
+    if (query.get("status") === "active") return page([]);
     if (query.has("cursor")) return page([historyOperation("old-history")]);
     historyReads += 1;
     return historyReads === 1 ? page([historyOperation("recent")], "history-2") : refreshed.promise;

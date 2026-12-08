@@ -193,7 +193,10 @@ export function useEarnOperations() {
       fetchActiveOperations(),
       expanded
         ? undefined
-        : earnDashboardClient.operations({ limit: OPERATIONS_HISTORY_PAGE_SIZE }),
+        : earnDashboardClient.operations({
+            status: "movement",
+            limit: OPERATIONS_HISTORY_PAGE_SIZE,
+          }),
     ]);
     const previous = currentFeed();
     for (const operation of mergeOperations(
@@ -259,6 +262,7 @@ export function useEarnOperations() {
         revalidate: false,
       });
       const page = await earnDashboardClient.operations({
+        status: "movement",
         cursor,
         limit: OPERATIONS_HISTORY_PAGE_SIZE,
       });

@@ -1,4 +1,5 @@
 import type { Operation } from "@sdp/types/operations";
+import type { useEarnOperations } from "@/lib/earn-operations";
 import { requiredWellKnownMint } from "./well-known-mints";
 
 /**
@@ -33,5 +34,23 @@ export function testEarnOperation(changes: Partial<Operation> = {}): Operation {
     createdAt: "2026-11-12T00:00:00Z",
     updatedAt: "2026-11-12T00:05:00Z",
     ...changes,
+  };
+}
+
+/** A settled feed read, with the supplied operation or read-state overrides. */
+export function testEarnOperationsFeed(
+  overrides: Partial<ReturnType<typeof useEarnOperations>> = {}
+): ReturnType<typeof useEarnOperations> {
+  return {
+    operations: [],
+    activeIds: [],
+    error: undefined,
+    isLoading: false,
+    hasMore: false,
+    isLoadingMore: false,
+    isRefreshingHistory: false,
+    loadMore: async () => {},
+    refresh: async () => undefined,
+    ...overrides,
   };
 }

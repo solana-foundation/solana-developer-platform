@@ -1,61 +1,25 @@
 // @vitest-environment jsdom
-import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { UNKNOWN_EARN_STRATEGY_PARTICIPATION } from "@sdp/types/earn-participation";
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEarnOperations } from "@/lib/earn-operations";
-import { testEarnOperation } from "@/test/earn-operations";
+import * as earnOperations from "@/lib/earn-operations";
+import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnCustodyPosition } from "./earn/earn-data";
-import { useHoldingsSummary } from "./earn/holdings/use-holdings-summary";
+import * as holdingsSummary from "./earn/holdings/use-holdings-summary";
 import { MarketsOverview } from "./markets-overview";
 import { EnglishTestI18n } from "./test-i18n";
 
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const PROJECT = `/dashboard/${SANDBOX_PROJECT.id}`;
 
-type ShelfRow = Pick<EarnStrategy, "id" | "name" | "provider" | "providerReference" | "currentApy">;
-
-/** What the overview reads from `useHoldingsSummary`, as Strategies reads it. */
-interface SummaryFixture {
-  allocation: {
-    availableCash: string | undefined;
-    deployedValue: string | undefined;
-    deployedAbsence: "unreadable" | "unreconciled" | undefined;
-    unrecordedShareMints: ReadonlySet<string> | undefined;
-  };
-  balances: {
-    balancesRefreshing: boolean;
-    positions: EarnCustodyPosition[] | undefined;
-    positionsError: Error | undefined;
-    wallets: { id: string }[] | undefined;
-    walletsError: Error | undefined;
-    refresh: () => Promise<void>;
-  };
-  refreshSettledHoldings: (operation: Operation) => void;
-  shelf: {
-    strategies: ShelfRow[] | undefined;
-    error: Error | undefined;
-    isLoading: boolean;
-    refresh: () => Promise<void>;
-  };
-}
-
-interface FeedFixture {
-  operations: Operation[] | undefined;
-  error: Error | undefined;
-  refresh: () => Promise<void>;
-}
-
-const mocks = vi.hoisted(() => ({
-  flags: { earn: true, dvp: true, custody: true },
-  canWrite: true,
-  summary: undefined as SummaryFixture | undefined,
-  feed: undefined as FeedFixture | undefined,
-}));
+type SummaryFixture = ReturnType<typeof holdingsSummary.useHoldingsSummary>;
+type FeedFixture = ReturnType<typeof earnOperations.useEarnOperations>;
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
@@ -63,28 +27,50 @@ vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
   useDashboardWorkspace: () => ({ flags: mocks.flags }),
   useCanWrite: () => mocks.canWrite,
 }));
-vi.mock("./earn/holdings/use-holdings-summary", () => ({
-  useHoldingsSummary: vi.fn(() => mocks.summary),
-}));
-vi.mock("@/lib/earn-operations", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/earn-operations")>()),
-  useEarnOperations: vi.fn(() => mocks.feed),
-}));
+const STRATEGY_DEFAULTS = {
+  ...UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+  provider: "kamino",
+  depositMints: [USDC],
+  sourceKind: "defi",
+  apyType: "variable",
+  liquidityTerm: "instant",
+  status: "active",
+  depositSlippage: null,
+  withdrawalSlippage: null,
+  hostCluster: "mainnet-beta",
+  fundable: true,
+  feeSponsored: false,
+  capabilities: { deposit: true, withdraw: true },
+  createdAt: "2026-10-01T00:00:00Z",
+  updatedAt: "2026-12-07T10:00:00Z",
+} satisfies Omit<EarnCoreStrategy, "id" | "name" | "providerReference" | "rate">;
 
-const SHELF: ShelfRow[] = [
+const SHELF: EarnCoreStrategy[] = [
   {
+    ...STRATEGY_DEFAULTS,
     id: "strategy_steakhouse",
     name: "Steakhouse USDC",
-    provider: "kamino",
     providerReference: "vault_steakhouse",
-    currentApy: "0.062",
+    rate: {
+      value: "0.062",
+      measure: "apy",
+      basis: "provider_reported",
+      observedAt: null,
+      source: { provider: STRATEGY_DEFAULTS.provider, providerReference: "vault_steakhouse" },
+    },
   },
   {
+    ...STRATEGY_DEFAULTS,
     id: "strategy_gauntlet",
     name: "Gauntlet USDC",
-    provider: "kamino",
     providerReference: "vault_gauntlet",
-    currentApy: "0.05",
+    rate: {
+      value: "0.05",
+      measure: "apy",
+      basis: "provider_reported",
+      observedAt: null,
+      source: { provider: STRATEGY_DEFAULTS.provider, providerReference: "vault_gauntlet" },
+    },
   },
 ];
 
@@ -189,11 +175,29 @@ function summary(
       balancesRefreshing: false,
       positions: POSITIONS,
       positionsError: undefined,
-      wallets: [{ id: "cwlt_live" }],
+      positionsLoading: false,
+      positionsReadAt: undefined,
+      wallets: [
+        {
+          id: "cwlt_live",
+          walletId: "cwlt_live",
+          publicKey: "live-wallet",
+          label: null,
+          purpose: null,
+          status: "active",
+          isRuntimeExecutionAllowed: true,
+        },
+      ],
       walletsError: undefined,
+      walletsLoading: false,
+      balanceOf: () => ({ value: undefined, syncing: false }),
+      beginSubmission: () => () => {},
       refresh: vi.fn(async () => {}),
+      refreshOperation: async () => {},
       ...overrides.balances,
     },
+    portfolioApy: undefined,
+    summaryLoading: false,
     refreshSettledHoldings: vi.fn(),
     shelf: {
       strategies: SHELF,
@@ -206,8 +210,19 @@ function summary(
 }
 
 function feed(overrides: Partial<FeedFixture> = {}): FeedFixture {
-  return { operations: FEED, error: undefined, refresh: vi.fn(async () => {}), ...overrides };
+  return testEarnOperationsFeed({
+    operations: FEED,
+    refresh: vi.fn(async () => undefined),
+    ...overrides,
+  });
 }
+
+const mocks = {
+  flags: { earn: true, dvp: true, custody: true },
+  canWrite: true,
+  summary: summary(),
+  feed: feed(),
+};
 
 /** Nothing anywhere: no positions, no stablecoin, an empty feed. */
 function zeroSummary() {
@@ -258,11 +273,14 @@ beforeEach(() => {
   mocks.canWrite = true;
   mocks.summary = summary();
   mocks.feed = feed();
+  vi.spyOn(holdingsSummary, "useHoldingsSummary").mockImplementation(() => mocks.summary);
+  vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() => mocks.feed);
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   setReducedMotion(false);
 });
 
@@ -270,7 +288,7 @@ describe("MarketsOverview", () => {
   it("shows Strategies' own In strategies figure, its strategies and the facts line", () => {
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("ready");
-    expect(useHoldingsSummary).toHaveBeenCalled();
+    expect(holdingsSummary.useHoldingsSummary).toHaveBeenCalled();
     const hero = heroSection();
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
@@ -310,6 +328,8 @@ describe("MarketsOverview", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(heroSection().textContent).toContain("—");
     expect(heroSection().textContent).not.toContain("$750.00");
+    expect(heroSection().textContent).not.toContain("$12.34");
+    expect(heroSection().textContent).toContain("—earned");
   });
 
   it("holds the figure, available and earned while a settlement reads, as Strategies does", () => {
@@ -437,9 +457,9 @@ describe("MarketsOverview", () => {
     expect(screen.queryByRole("heading", { name: "In strategies" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
     await userEvent.click(within(panel).getByRole("button", { name: "Try again" }));
-    expect(mocks.summary?.balances.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.summary?.shelf.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.feed?.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.summary.balances.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.summary.shelf.refresh).toHaveBeenCalledTimes(1);
+    expect(mocks.feed.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("fails the same way when the first wallets read failed", () => {
@@ -534,7 +554,7 @@ describe("MarketsOverview", () => {
       { label: "Delivery vs Payment", href: `${PROJECT}/markets/dvp` },
       { label: "New trade", href: `${PROJECT}/markets/dvp/create` },
     ]);
-    expect(useHoldingsSummary).not.toHaveBeenCalled();
-    expect(useEarnOperations).not.toHaveBeenCalled();
+    expect(holdingsSummary.useHoldingsSummary).not.toHaveBeenCalled();
+    expect(earnOperations.useEarnOperations).not.toHaveBeenCalled();
   });
 });
