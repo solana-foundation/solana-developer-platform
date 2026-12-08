@@ -638,4 +638,20 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
       status: "expired",
     });
   });
+
+  it("cancels a paused subscription for the merchant, clearing its pause reason", async () => {
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET status = 'paused', paused_reason = 'destination_unavailable' WHERE id = ?",
+      [subscriptionId]
+    );
+    expect(
+      await repo.cancelSubscriptionForMerchant({
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+        subscriptionId,
+        expectedStatus: "paused",
+        canceledAt: "2026-11-17T00:01:00.000Z",
+      })
+    ).toMatchObject({ status: "canceled", paused_reason: null });
+  });
 });
