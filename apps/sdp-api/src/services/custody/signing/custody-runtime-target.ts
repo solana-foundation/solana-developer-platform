@@ -1056,7 +1056,6 @@ export class CustodyRuntimeTargets {
       credentialVersion: row.credential_version,
       wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
       account,
-      assetId: secret.assetId,
       publicKey: target.wallet.publicKey,
       connectionId: target.connectionId,
       accountFingerprint: row.provider_account_fingerprint,

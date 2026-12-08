@@ -1,4 +1,3 @@
-import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import { FireblocksApiError } from "@sdp/custody/providers/fireblocks/http";
 import {
   type ByokCustodyProvider,
@@ -132,7 +131,7 @@ export async function resolveRegistrationPayload(
 ): Promise<Record<string, string>> {
   if (provider === "privy") {
     if (!("appId" in fields)) throw badRequest("Invalid provider credential fields");
-    return credentialPayload(provider, fields, c.get("projectEnvironment"));
+    return credentialPayload(provider, fields);
   }
   const parsed = fireblocksRegistrationSchema.safeParse(fields);
   if (!parsed.success) throw badRequest("Use a generated Fireblocks CSR to register an API user");
@@ -170,15 +169,11 @@ export async function resolveRegistrationPayload(
       typeof secret.privateKeyPem !== "string"
     )
       throw internalError("Fireblocks registration key is unavailable");
-    return credentialPayload(
-      "fireblocks",
-      {
-        apiKey: input.apiKey,
-        vaultAccountId: input.vaultAccountId,
-        apiSecretPem: secret.privateKeyPem,
-      },
-      c.get("projectEnvironment")
-    );
+    return credentialPayload("fireblocks", {
+      apiKey: input.apiKey,
+      vaultAccountId: input.vaultAccountId,
+      apiSecretPem: secret.privateKeyPem,
+    });
   })();
   cache.set(fingerprint, payload);
   return payload;
@@ -231,12 +226,9 @@ export async function discoverFireblocksVaults(
     typeof secret.privateKeyPem !== "string"
   )
     throw internalError("Fireblocks registration key is unavailable");
-  const environment = c.get("projectEnvironment");
-  if (!environment) throw internalError("Project environment is required");
-  const assetId = custodyClusterConfig().fireblocks.nativeAsset;
   try {
     return await listFireblocksVaults(
-      { apiKey: input.apiKey, apiSecretPem: secret.privateKeyPem, assetId },
+      { apiKey: input.apiKey, apiSecretPem: secret.privateKeyPem },
       { after: input.after, namePrefix: input.namePrefix }
     );
   } catch (error) {
