@@ -13,8 +13,7 @@ import { type ApiKeyContext, requireAuthProjectId } from "@/lib/auth";
 import { AppError, badRequest, conflict, walletNotFound } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { rethrowRpcUnavailable } from "@/lib/rpc-unavailable";
-import { createSigningService } from "@/services/custody/signing.service";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import type { TokenService } from "@/services/token.service";
 import type { Env } from "@/types/env";
@@ -102,11 +101,11 @@ export async function admitIssuanceRuntimeExecution(params: {
     return;
   }
 
-  await createSigningService(params.env).admitRuntimeExecution(
-    params.auth.organizationId,
-    requireAuthProjectId(params.auth),
-    params.custodyWalletId
-  );
+  await new CustodyRuntimeTargets(getDb(params.env), params.env).admitRuntimeExecution({
+    organizationId: params.auth.organizationId,
+    projectId: requireAuthProjectId(params.auth),
+    custodyWalletId: params.custodyWalletId,
+  });
 }
 
 interface IssuanceWalletRow {
@@ -398,11 +397,13 @@ async function loadResolvedAuthoritySigner(params: {
   currentAuthority: string;
   movement: IssuanceMovement;
 }): Promise<TransactionSigner> {
-  const signer = await createOrgSignerForCustodyWallet<"issuance">(
-    params.env,
-    params.auth.organizationId,
-    requireAuthProjectId(params.auth),
-    params.custodyWalletId,
+  const custody = new CustodyRuntimeTargets(getDb(params.env), params.env);
+  const signer = await custody.signer<"issuance">(
+    {
+      organizationId: params.auth.organizationId,
+      projectId: requireAuthProjectId(params.auth),
+      custodyWalletId: params.custodyWalletId,
+    },
     params.movement
   );
   if (signer.address !== params.currentAuthority) {
@@ -501,11 +502,9 @@ export async function createLegacyResolvedAuthoritySigner(params: {
     throw walletNotFound();
   }
 
-  const signer = await createOrgSignerForCustodyWallet<"issuance">(
-    env,
-    auth.organizationId,
-    projectId,
-    wallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const signer = await custody.signer<"issuance">(
+    { organizationId: auth.organizationId, projectId, custodyWalletId: wallet.id },
     movement
   );
 

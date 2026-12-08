@@ -10,7 +10,7 @@
  * or an organization that has since turned alert emails off, suppresses it. An `affected`
  * delivery, to the person a change took admin access from, needs only their account active.
  */
-import { ADMIN_ALERT_AUDIENCES } from "@sdp/types/admin-alerts";
+import { ADMIN_ALERT_AUDIENCES, ADMIN_ALERT_UNSENT_STATUSES } from "@sdp/types/admin-alerts";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
@@ -20,6 +20,7 @@ import { iterableEmailConfig, sendIterableEmail } from "@/services/iterable-emai
 import type { Env } from "@/types/env";
 import {
   ADMIN_ALERT_KINDS,
+  type AdminAlertKind,
   ALERT_KINDS_SENT_WHEN_OFF,
   adminAlertDetailsSchema,
   adminAlertEmail,
@@ -30,6 +31,8 @@ import { ADMIN_ALERT_MAX_AGE_MS } from "./enqueue";
 export const ADMIN_ALERT_DELIVERY_BATCH = 50;
 /** Attempts before a delivery is abandoned. */
 export const ADMIN_ALERT_MAX_ATTEMPTS = 8;
+/** `ADMIN_ALERT_UNSENT_STATUSES` as a SQL list: the statuses this Worker claims and settles. */
+const UNSENT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'${status}'`).join(", ");
 /** How long a claim holds its one delivery: far above one send's 10 s timeout. */
 const CLAIM_LEASE_MS = 5 * 60_000;
 /** The wait after the first failure, doubling per attempt up to an hour. */
@@ -43,7 +46,8 @@ const claimedDeliverySchema = z.object({
 });
 
 const deliveryTargetSchema = z.object({
-  kind: z.enum(ADMIN_ALERT_KINDS),
+  /** Read as text: a kind a newer revision wrote is held for it, not a reason to stop the batch. */
+  kind: z.string(),
   details: z.unknown(),
   occurred_at: z.string(),
   audience: z.enum(ADMIN_ALERT_AUDIENCES),
@@ -77,7 +81,7 @@ async function claimNext(db: DatabaseExecutor, now: Date, claimId: string) {
     `WITH due AS (
        SELECT alert_id, user_id
          FROM admin_alert_deliveries
-        WHERE status = 'pending' AND (claimed_until IS NULL OR claimed_until < ?)
+        WHERE status IN (${UNSENT_STATUSES_SQL}) AND (claimed_until IS NULL OR claimed_until < ?)
         ORDER BY created_at
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -132,13 +136,20 @@ async function settle(
   const changed = await db.execute(
     `UPDATE admin_alert_deliveries
         SET ${update.set}, claim_id = NULL, updated_at = ?
-      WHERE alert_id = ? AND user_id = ? AND claim_id = ? AND status = 'pending'`,
+      WHERE alert_id = ? AND user_id = ? AND claim_id = ? AND status IN (${UNSENT_STATUSES_SQL})`,
     [...update.values, new Date().toISOString(), delivery.alert_id, delivery.user_id, claimId]
   );
   return changed > 0;
 }
 
-type DeliveryOutcome = "sent" | "failed" | "suppressed";
+type DeliveryOutcome = "sent" | "failed" | "suppressed" | "held";
+
+/** How long a delivery of a kind this revision cannot render waits for one that can. */
+const UNKNOWN_KIND_HOLD_MS = RETRY_MAX_MS;
+
+function isKnownKind(kind: string): kind is AdminAlertKind {
+  return ADMIN_ALERT_KINDS.some((candidate) => candidate === kind);
+}
 
 async function deliverOne(
   env: Env,
@@ -148,10 +159,25 @@ async function deliverOne(
   context: { clock: () => Date; dashboardOrigin: string }
 ): Promise<DeliveryOutcome> {
   const target = await deliveryTarget(db, delivery);
+  if (!isKnownKind(target.kind)) {
+    // A newer revision wrote this kind, and this one (after a rollback) cannot render it. Hold
+    // the delivery without counting the claim, so a revision that can still sends it; the age
+    // limit abandons it if none does within a day.
+    await settle(db, delivery, claimId, {
+      set: "claimed_until = ?, attempts = attempts - 1",
+      values: [new Date(context.clock().getTime() + UNKNOWN_KIND_HOLD_MS).toISOString()],
+    });
+    getLogger().warn(
+      { event: "sdp_admin_alert_kind_unknown", alertId: delivery.alert_id, kind: target.kind },
+      "admin alert kind is unknown to this revision; its delivery is held for a newer one"
+    );
+    return "held";
+  }
+  const kind = target.kind;
   const turnedOff =
     target.audience === "admin" &&
     target.alert_emails === "false" &&
-    !ALERT_KINDS_SENT_WHEN_OFF.has(target.kind);
+    !ALERT_KINDS_SENT_WHEN_OFF.has(kind);
   if (target.recipient_email === null || turnedOff) {
     await settle(db, delivery, claimId, {
       set: "status = 'suppressed', claimed_until = NULL",
@@ -168,7 +194,7 @@ async function deliverOne(
     await sendIterableEmail(env, {
       to: target.recipient_email,
       ...adminAlertEmail({
-        kind: target.kind,
+        kind,
         audience: target.audience,
         details,
         occurredAt: target.occurred_at,
@@ -178,7 +204,7 @@ async function deliverOne(
   } catch (error) {
     const retryInMs = Math.min(RETRY_BASE_MS * 2 ** (delivery.attempts - 1), RETRY_MAX_MS);
     await settle(db, delivery, claimId, {
-      set: "status = 'pending', claimed_until = ?, last_error = ?",
+      set: "claimed_until = ?, last_error = ?",
       values: [
         new Date(context.clock().getTime() + retryInMs).toISOString(),
         (error instanceof Error ? error.message : String(error)).slice(0, 500),
@@ -215,12 +241,19 @@ async function deliverOne(
  * already past.
  *
  * @param clock - The time now; tests pass a fixed or stepping clock.
- * @returns How many were sent, failed (to be retried), suppressed, and abandoned.
+ * @returns How many were sent, failed (to be retried), suppressed, held for a newer revision (a
+ *   kind this one cannot render), and abandoned.
  */
 export async function deliverAdminAlerts(
   env: Env,
   clock: () => Date = () => new Date()
-): Promise<{ sent: number; failed: number; suppressed: number; abandoned: number }> {
+): Promise<{
+  sent: number;
+  failed: number;
+  suppressed: number;
+  held: number;
+  abandoned: number;
+}> {
   const dashboardOrigin = new URL(dashboardUrlSchema.parse(env.FRONTEND_URL)).origin;
   const db = getDb(env);
   const now = clock();
@@ -229,7 +262,7 @@ export async function deliverAdminAlerts(
   const abandoned = await db.execute(
     `UPDATE admin_alert_deliveries
         SET status = 'abandoned', claim_id = NULL, claimed_until = NULL, updated_at = ?
-      WHERE status = 'pending'
+      WHERE status IN (${UNSENT_STATUSES_SQL})
         AND (claimed_until IS NULL OR claimed_until < ?)
         AND (attempts >= ? OR created_at < ?)`,
     [
@@ -246,7 +279,7 @@ export async function deliverAdminAlerts(
     );
   }
 
-  const outcomes = { sent: 0, failed: 0, suppressed: 0 };
+  const outcomes = { sent: 0, failed: 0, suppressed: 0, held: 0 };
   for (let index = 0; index < ADMIN_ALERT_DELIVERY_BATCH; index += 1) {
     const claimId = crypto.randomUUID();
     const delivery = await claimNext(db, clock(), claimId);

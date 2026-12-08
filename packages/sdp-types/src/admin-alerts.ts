@@ -13,6 +13,8 @@ export type AdminAlertAudience = (typeof ADMIN_ALERT_AUDIENCES)[number];
  * Admin alert email deliveries (HOO-2299): one row per admin an alert goes to.
  *
  * - `pending`: not sent yet; the Worker claims and sends it, and retries a failed send.
+ * - `queued`: as `pending`, for a kind not every serving revision renders; only a revision that
+ *   renders every kind claims it, so one before that kind never does.
  * - `sent`: Iterable accepted it.
  * - `abandoned`: given up after repeated failures, or a day old.
  * - `suppressed`: not sent on purpose: the recipient is no longer an active admin, or the
@@ -21,9 +23,18 @@ export type AdminAlertAudience = (typeof ADMIN_ALERT_AUDIENCES)[number];
  */
 export const ADMIN_ALERT_DELIVERY_STATUSES = [
   "pending",
+  "queued",
   "sent",
   "abandoned",
   "suppressed",
 ] as const;
 
 export type AdminAlertDeliveryStatus = (typeof ADMIN_ALERT_DELIVERY_STATUSES)[number];
+
+/** The deliveries still to send: those the Worker claims, retries and abandons. */
+export const ADMIN_ALERT_UNSENT_STATUSES = [
+  "pending",
+  "queued",
+] as const satisfies readonly AdminAlertDeliveryStatus[];
+
+export type AdminAlertUnsentStatus = (typeof ADMIN_ALERT_UNSENT_STATUSES)[number];

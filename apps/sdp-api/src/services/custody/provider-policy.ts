@@ -10,17 +10,18 @@ import {
   readFireblocksPolicy,
   worstPolicyResult,
 } from "@sdp/custody/providers/fireblocks/policy";
-import { resolveFireblocksTransferAsset } from "@sdp/custody/providers/fireblocks/transfers";
 import { readPrivyWalletPolicy } from "@sdp/custody/providers/privy/policy";
+import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
+import { address } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { createSystemAuditService } from "@/services/audit.service";
 import { createCredentialSecretStore } from "@/services/credential-secret-store";
-import { proposalRuntime } from "@/services/custody/signing/admitted-transfer-proposer";
+import { connectionTransferAsset } from "@/services/custody/signing/admitted-transfer-proposer";
 import {
   CustodyPolicyStore,
   type PolicyCheckScope,
@@ -28,6 +29,12 @@ import {
 } from "@/services/stores/custody-policy.store";
 import type { Env } from "@/types/env";
 import { parseByokCredential } from "./byok-credential";
+
+const policyRuntime: CustodyProvisioningRuntime = {
+  fetch: (input, init) => globalThis.fetch(input, init),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now: () => Date.now(),
+};
 
 /** A batch claims up to 25 wallets; at most this many provider reads run at once. */
 const PROVIDER_READ_CONCURRENCY = 5;
@@ -61,6 +68,7 @@ async function inspectBatch(
   const transferVerdict = async (
     policy: FireblocksPolicyEnvelope,
     vaultId: string,
+    target: PolicyCheckTarget,
     credential: Extract<Awaited<ReturnType<typeof loadCredential>>, { provider: "fireblocks" }>
   ): Promise<PolicyResult> => {
     // Rules naming the native asset (or any asset) decide the result on their
@@ -83,16 +91,24 @@ async function inspectBatch(
     if (fireblocksUngatedRuleJudged(policy, vaultId, [credential.assetId])) return native;
     const mint = wellKnownMint("USDC", currentClusterScope().cluster);
     if (!mint) throw new Error("No canonical USDC mint for this cluster");
-    const usdc = await resolveFireblocksTransferAsset(
-      proposalRuntime,
-      credential,
-      credential.assetId,
-      mint
+    const usdc = await connectionTransferAsset(
+      {
+        connectionId: target.custody_connection_id,
+        providerCredentialId: target.provider_credential_id,
+        credentialVersion: target.credential_version,
+        credential: {
+          provider: credential.provider,
+          apiKey: credential.apiKey,
+          apiSecretPem: credential.apiSecretPem,
+        },
+      },
+      address(mint)
     );
+    if (usdc === null) throw new Error("USDC is not uniquely supported on this Solana network");
     // The native and USDC rules must be judged together: an allow rule without
     // limits on either asset means the credential can move funds alone, and a
     // gated rule on one asset must not hide an ungated rule on the other.
-    return inspectFireblocksPolicy(policy, vaultId, [credential.assetId, usdc.id]);
+    return inspectFireblocksPolicy(policy, vaultId, [credential.assetId, usdc.assetId]);
   };
   const inspect = async (target: PolicyCheckTarget): Promise<WalletPolicyResult> => {
     try {
@@ -107,7 +123,7 @@ async function inspectBatch(
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {
-        policyRead = readFireblocksPolicy(proposalRuntime, credential);
+        policyRead = readFireblocksPolicy(policyRuntime, credential);
         policies.set(target.provider_credential_id, policyRead);
       }
       const policy = await policyRead;
@@ -123,7 +139,7 @@ async function inspectBatch(
       const signing = inspectFireblocksSigningPolicy(policy.value, vaultId, [credential.assetId]);
       let transfer: PolicyResult;
       try {
-        transfer = await transferVerdict(policy.value, vaultId, credential);
+        transfer = await transferVerdict(policy.value, vaultId, target, credential);
       } catch (error) {
         transfer = inspectionFailed(target, error);
       }

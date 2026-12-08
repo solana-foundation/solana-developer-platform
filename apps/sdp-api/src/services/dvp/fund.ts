@@ -1,3 +1,4 @@
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /** Moving one side of a trade into escrow, with Kora sponsoring the custody wallet's transfer. */
 
 import {
@@ -35,7 +36,6 @@ import { createPostgresDvpLegFundingClaimRepository } from "@/db/repositories/dv
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import { badRequest, conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -298,11 +298,13 @@ async function executeDvpFunding(
   // revert the whole settlement. Funding a partly funded leg has to top it up
   // exactly.
   const outstanding = amount - held;
-  const signer = await createOrgSignerForCustodyWallet<"dvp">(
-    env,
-    plan.signer.organizationId,
-    plan.signer.projectId,
-    plan.signer.custodyWalletId,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const signer = await custody.signer<"dvp">(
+    {
+      organizationId: plan.signer.organizationId,
+      projectId: plan.signer.projectId,
+      custodyWalletId: plan.signer.custodyWalletId,
+    },
     "dvp.fund"
   );
 

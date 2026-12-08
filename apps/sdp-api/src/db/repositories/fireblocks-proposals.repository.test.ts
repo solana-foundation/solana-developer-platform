@@ -1,3 +1,5 @@
+import type { CustodySignOnlyPhase } from "@sdp/custody/outcome";
+import type { ProposalStatus } from "@sdp/custody/provider";
 import {
   canCancelCustodySigningProposal,
   hasUnalertedCustodyProposalRefusal,
@@ -18,6 +20,12 @@ const scope = { organizationId: "org_sign_only", projectId: "prj_sign_only" };
 const db = () => getDb(env);
 const repo = () => new FireblocksProposalsRepository(db(), scope);
 const now = () => new Date().toISOString();
+/** The provider's answer about the request it holds as `provider-id`. */
+const seen = (phase: CustodySignOnlyPhase, providerStatus: string): ProposalStatus => ({
+  providerId: "provider-id",
+  phase,
+  providerStatus,
+});
 async function create() {
   return repo().create({
     connectionId: "conn_sign_only",
@@ -33,7 +41,7 @@ async function create() {
 }
 async function pending() {
   const id = await create();
-  await repo().observe(id, "provider-id", "PENDING_AUTHORIZATION");
+  await repo().observe(id, seen("pending", "PENDING_AUTHORIZATION"));
   return id;
 }
 
@@ -96,14 +104,20 @@ describe("canonical sign-only proposals", () => {
     });
   });
 
-  it.each(["PENDING_ENRICHMENT", "FUTURE_PROVIDER_STATUS"])(
-    "stores open provider text %s without deriving cancellation from it",
-    async (status) => {
+  it.each([
+    ["pending", true],
+    ["executing", false],
+  ] as const)(
+    "stores an open answer at the phase it was read as, %s, whatever its provider text",
+    async (phase, cancellable) => {
       const id = await create();
-      await repo().observe(id, "provider-id", status);
+      await repo().observe(id, seen(phase, "FUTURE_PROVIDER_STATUS"));
       const row = await repo().require(id);
-      expect(row.state.providerStatus).toBe(status);
-      expect(canCancelCustodySigningProposal(row.state)).toBe(status === "PENDING_ENRICHMENT");
+      expect(row.state).toMatchObject({
+        providerPhase: phase,
+        providerStatus: "FUTURE_PROVIDER_STATUS",
+      });
+      expect(canCancelCustodySigningProposal(row.state)).toBe(cancellable);
     }
   );
 
@@ -113,7 +127,7 @@ describe("canonical sign-only proposals", () => {
     const attempt = required(await repo().claimCancellation(id));
     await repo().recordCancellation(id, attempt.state.cancelAttempt, "cancel_accepted");
     expect((await repo().require(id)).state.providerPhase).toBe("pending");
-    expect(await repo().observe(id, "provider-id", "SIGNED")).toBe(false);
+    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
     const row = await repo().require(id);
     expect(row.state).toMatchObject({
       providerPhase: "signed",
@@ -132,7 +146,7 @@ describe("canonical sign-only proposals", () => {
       new Date(Date.now() - 1).toISOString(),
       id,
     ]);
-    expect(await repo().observe(id, "provider-id", "SIGNED")).toBe(false);
+    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
     expect((await repo().require(id)).state).toMatchObject({
       providerPhase: "signed",
       authorizationState: "refused",
@@ -163,10 +177,10 @@ describe("canonical sign-only proposals", () => {
 
   it("keeps a signature that won before a later cancellation and stale observation", async () => {
     const id = await pending();
-    expect(await repo().observe(id, "provider-id", "SIGNED")).toBe(true);
+    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(true);
     const signed = await repo().require(id);
     expect(await repo().requestCancellation(id, "operator_cancelled")).toBe(false);
-    expect(await repo().observe(id, "provider-id", "PENDING_AUTHORIZATION")).toBe(false);
+    expect(await repo().observe(id, seen("pending", "PENDING_AUTHORIZATION"))).toBe(false);
     expect(await repo().require(id)).toEqual(signed);
   });
 
@@ -174,7 +188,7 @@ describe("canonical sign-only proposals", () => {
     const id = await pending();
     const [cancelled, accepted] = await Promise.all([
       repo().requestCancellation(id, "operator_cancelled"),
-      repo().observe(id, "provider-id", "SIGNED"),
+      repo().observe(id, seen("signed", "SIGNED")),
     ]);
     expect(cancelled).toBe(!accepted);
     const row = await repo().require(id);
@@ -219,91 +233,27 @@ describe("canonical sign-only proposals", () => {
     await expect(foreign.requestCancellation(id, "operator_cancelled")).rejects.toThrow(
       "not found"
     );
-    await expect(repo().observe(id, "different-provider", "SIGNED")).rejects.toThrow(
-      "identity changed"
-    );
+    await expect(
+      repo().observe(id, { ...seen("signed", "SIGNED"), providerId: "different-provider" })
+    ).rejects.toThrow("identity changed");
     expect(
       await runWithTenantDatabaseIdentity({ organizationId: "foreign_org" }, () => repo().get(id))
     ).toBeNull();
     expect(await repo().require(id)).toEqual(before);
   });
 
-  it("rolls back the canonical transition when its old-revision projection fails", async () => {
-    const id = await pending();
-    const before = await repo().require(id);
-    await db().execute(`CREATE FUNCTION fail_signing_projection() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'projection unavailable'; END $$`);
-    await db().execute(`CREATE TRIGGER fail_signing_projection BEFORE UPDATE ON fireblocks_signing_proposals
-      FOR EACH ROW EXECUTE FUNCTION fail_signing_projection()`);
-    try {
-      await expect(repo().requestCancellation(id, "operator_cancelled")).rejects.toThrow(
-        "projection unavailable"
-      );
-      expect(await repo().require(id)).toEqual(before);
-    } finally {
-      await db().execute("DROP TRIGGER fail_signing_projection ON fireblocks_signing_proposals");
-      await db().execute("DROP FUNCTION fail_signing_projection()");
+  it("lists a wallet's proposals newest first from the offset", async () => {
+    const ids = [await create(), await create(), await create()];
+    for (const [index, id] of ids.entries()) {
+      await db().execute("UPDATE custody_proposals SET created_at = ? WHERE id = ?", [
+        `2026-01-0${index + 1}T00:00:00.000Z`,
+        id,
+      ]);
     }
-  });
-
-  it("adopts old-writer rows and exchanges cancellation intent in both directions", async () => {
-    await db().execute(
-      `INSERT INTO fireblocks_signing_proposals
-      (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint, vault_account_id,
-       source_address, asset_id, operation, provider_transaction_id, status)
-      VALUES ('old-signing', ?, ?, 'wallet_sign_only', 'conn_sign_only', 'account', '0', ?, 'SOL_TEST', 'RAW', 'old-provider', 'PENDING_AUTHORIZATION')`,
-      [scope.organizationId, scope.projectId, TEST_CUSTODY_PUBLIC_KEY]
-    );
-    expect(await repo().require("old-signing")).toMatchObject({
-      signing_origin: "legacy",
-      movement: null,
-      state: { providerPhase: "pending" },
-    });
-    await db().execute(
-      "UPDATE fireblocks_signing_proposals SET cancel_requested_at = sdp_iso_now() WHERE id = 'old-signing'"
-    );
-    expect(await repo().observe("old-signing", "old-provider", "SIGNED")).toBe(false);
-    const id = await pending();
-    await repo().requestCancellation(id, "operator_cancelled");
-    expect(
-      await db().queryOne(
-        "SELECT cancel_requested_at FROM fireblocks_signing_proposals WHERE id = ?",
-        [id]
-      )
-    ).toEqual({ cancel_requested_at: expect.any(String) });
-  });
-
-  it("preserves old signatures completed within the deadline despite later legacy polls", async () => {
-    await db().execute(
-      `INSERT INTO fireblocks_signing_proposals
-      (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint, vault_account_id,
-       source_address, asset_id, operation, provider_transaction_id, status, created_at, finished_at, updated_at)
-      VALUES ('old-signed', ?, ?, 'wallet_sign_only', 'conn_sign_only', 'account', '0', ?, 'SOL_TEST', 'RAW',
-        'old-provider', 'SIGNED', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:30.000Z', '2026-01-02T00:00:00.000Z')`,
-      [scope.organizationId, scope.projectId, TEST_CUSTODY_PUBLIC_KEY]
-    );
-    expect((await repo().require("old-signed")).state).toMatchObject({
-      providerPhase: "signed",
-      authorizationState: "authorized",
-      refusal: null,
-    });
-  });
-
-  it("pages unadopted history correctly when a viewer opens a later page first", async () => {
-    await db().execute(
-      `INSERT INTO fireblocks_signing_proposals
-      (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint,
-       vault_account_id, source_address, asset_id, operation, created_at, updated_at)
-      SELECT 'history_' || lpad(n::text, 3, '0'), ?, ?, 'wallet_sign_only', 'conn_sign_only', 'account',
-        '0', ?, 'SOL_TEST', 'RAW', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
-      FROM generate_series(1, 50) n`,
-      [scope.organizationId, scope.projectId, TEST_CUSTODY_PUBLIC_KEY]
-    );
-    const page = await repo().list("wallet_sign_only", 40);
-    expect(page.map((row) => row.id)).toEqual(
-      Array.from({ length: 10 }, (_, index) => `history_${String(10 - index).padStart(3, "0")}`)
-    );
-    expect(await repo().list("wallet_sign_only", 40)).toEqual(page);
+    expect((await repo().list("wallet_sign_only", 1)).map((row) => row.id)).toEqual([
+      ids[1],
+      ids[0],
+    ]);
     expect(await repo().list("foreign-wallet", 0)).toEqual([]);
   });
 

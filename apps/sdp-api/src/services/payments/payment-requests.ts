@@ -816,6 +816,7 @@ async function recordInboundTransfer(
     signature: found.signature,
     slot: Number(found.slot),
     initiatedByKeyId: null,
+    custodyProposal: null,
   });
   if (!transfer) {
     throw internalError("Failed to record inbound transfer for payment request settlement");

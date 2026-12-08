@@ -239,7 +239,6 @@ exports[`route actions > pins each route's action 1`] = `
   "wallets.configure POST /internal/dashboard/custody/provider-credentials/:credentialId/deactivate",
   "wallets.configure POST /internal/dashboard/custody/provider-credentials/:credentialId/rollback-rotation",
   "wallets.configure POST /internal/dashboard/custody/provider-credentials/:credentialId/rotate",
-  "wallets.execute DELETE /v1/wallets",
   "wallets.execute POST /internal/dashboard/wallets/:walletId/faucet",
   "wallets.execute POST /v1/wallets/signer-check",
   "wallets.manage PATCH /v1/wallets/:walletId",
@@ -250,7 +249,6 @@ exports[`route actions > pins each route's action 1`] = `
   "wallets.read GET /v1/wallets",
   "wallets.read GET /v1/wallets/:walletId",
   "wallets.read GET /v1/wallets/balances/aggregate",
-  "wallets.read GET /v1/wallets/public-key",
 ]
 `;
 

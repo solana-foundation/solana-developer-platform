@@ -168,12 +168,6 @@ function mapAttemptRow(row: AttemptQueryRow): PaymentSubscriptionCollectionAttem
 }
 
 /**
- * One compare-and-swap on a direct plan: `set` applies only while `guard` holds and no recurring
- * payment uses the plan.
- *
- * @returns The plan as written, or null when the guard or the tenant matched nothing.
- */
-/**
  * Whether a direct plan's destination is still live in its project (alias `plan`): an active
  * counterparty and account still at the plan's address, or an active wallet still at the plan's
  * address. Collection checks it before signing and again as the saved send's guard, so an
@@ -200,6 +194,12 @@ const DIRECT_PLAN_DESTINATION_LIVE = `(
         AND destination_wallet.status = 'active'
         AND destination_wallet.public_key = plan.destination_address)))`;
 
+/**
+ * One compare-and-swap on a direct plan: `set` applies only while `guard` holds and no recurring
+ * payment uses the plan.
+ *
+ * @returns The plan as written, or null when the guard or the tenant matched nothing.
+ */
 async function updateDirectPlan(
   db: DatabaseExecutor,
   key: { planId: string; organizationId: string; projectId: string },
@@ -1275,7 +1275,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       projectId,
       idempotencyKey,
     }) {
-      // Every status answers: migration 0263 keeps one direct attempt per key.
+      // Every status answers: migration 0265 keeps one direct attempt per key.
       const row = await db
         .prepare(
           `SELECT ${ATTEMPT_COLUMNS}

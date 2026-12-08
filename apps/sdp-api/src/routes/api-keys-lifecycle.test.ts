@@ -1,4 +1,5 @@
 import type { ApiKeyStatus } from "@sdp/types/api-keys";
+import { createCustodyProposalState } from "@sdp/types/custody-proposals";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -10,7 +11,9 @@ import { ApiKeyService } from "@/services/api-key.service";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
+import { seedFireblocksTransfer, seedFireblocksWallet } from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -62,32 +65,31 @@ async function insertKey(
   );
 }
 
-async function seedPendingKeyTransfer(providerData: Record<string, unknown> = {}): Promise<void> {
-  await getDb(env).execute(
-    `INSERT INTO payment_transfers
-       (id, organization_id, project_id, wallet_id, source_address,
-        destination_address, token, amount, type, direction, status,
-        created_at, updated_at, provider_reference, provider_data, initiated_by_principal)
-     VALUES ('trf_key_recovery', ?, ?, 'provider-wallet', 'Source', 'Destination',
-             'SOL', '1', 'transfer', 'outbound', 'processing',
-             '2026-01-01T00:00:00.000Z', sdp_iso_now(), 'fireblocks_pending', ?::jsonb, ?::jsonb)`,
-    [
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      JSON.stringify({
-        fireblocksTransfer: {
-          connectionId: "recovery-connection",
-          accountFingerprint: "recovery-account",
-          vaultAccountId: "0",
-          assetId: "SOL_TEST",
-        },
-        fireblocksStatus: "PENDING_AUTHORIZATION",
-        fireblocksSubStatus: "private_provider_detail_do_not_log",
-        ...providerData,
-      }),
-      JSON.stringify({ kind: "api_key", apiKeyId: TARGET_KEY_ID }),
-    ]
-  );
+async function seedPendingKeyTransfer(): Promise<void> {
+  const db = getDb(env);
+  const custodyWalletId = "cwlt_key_recovery";
+  await seedFireblocksWallet(db, {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    createdBy: USER_ID,
+    custodyWalletId,
+  });
+  await seedFireblocksTransfer(db, {
+    id: "trf_key_recovery",
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    custodyWalletId,
+    principal: { kind: "api_key", apiKeyId: TARGET_KEY_ID },
+    state: {
+      ...createCustodyProposalState(),
+      providerPhase: "pending",
+      providerTransactionId: "fireblocks_pending",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: "private_provider_detail_do_not_log",
+      submissionStartedAt: "2026-01-01T00:00:00.000Z",
+    },
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
 }
 
 async function readKey(id: string): Promise<KeyRow | null> {
@@ -254,7 +256,7 @@ describe("API key lifecycle", () => {
       await db.queryOne(
         "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
       )
-    ).toBeNull();
+    ).toEqual({ recheck_requested_at: null });
 
     await db.transaction((tx) =>
       new ApiKeyService(
@@ -273,68 +275,54 @@ describe("API key lifecycle", () => {
     ).toEqual({ recheck_requested_at: expect.any(String) });
   });
 
-  it.each(["adoption", "wake"] as const)(
-    "keeps a key revocable when proposal %s fails",
-    async (failure) => {
-      await insertKey({ id: TARGET_KEY_ID });
-      const db = getDb(env);
-      await seedPendingKeyTransfer(
-        failure === "adoption"
-          ? { proposalRefusal: { at: "2026-01-01T00:00:00.000Z", reason: "permission_revoked" } }
-          : {}
-      );
-      if (failure === "wake") {
-        await db.execute(
-          `ALTER TABLE custody_proposals ADD CONSTRAINT ${RECOVERY_FAILURE_CONSTRAINT}
-             CHECK (recheck_requested_at IS NULL)`
-        );
-      }
-      const error = vi.spyOn(getLogger(), "error");
+  it("keeps a key revocable when the proposal recovery wake fails", async () => {
+    await insertKey({ id: TARGET_KEY_ID });
+    const db = getDb(env);
+    await seedPendingKeyTransfer();
+    await db.execute(
+      `ALTER TABLE custody_proposals ADD CONSTRAINT ${RECOVERY_FAILURE_CONSTRAINT}
+         CHECK (recheck_requested_at IS NULL)`
+    );
+    const error = vi.spyOn(getLogger(), "error");
 
-      expect((await revoke(TARGET_KEY_ID)).status).toBe(200);
-      expect((await readKey(TARGET_KEY_ID))?.status).toBe("deactivated");
-      expect(await apiKeyAudits()).toEqual([
-        expect.objectContaining({ action: "delete", resource_id: TARGET_KEY_ID }),
-      ]);
-      // The UPDATE failure happens after adoption, so absence proves the
-      // savepoint rolls back all wake writes, not just the failing statement.
-      expect(
-        await db.queryOne(
-          "SELECT id FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
-        )
-      ).toBeNull();
-      expect(error).toHaveBeenCalledWith(
-        {
-          event: "proposal_recovery_wake_failed",
-          organizationId: ORGANIZATION_ID,
-          projectId: PROJECT_ID,
-          principal: `api_key:${TARGET_KEY_ID}`,
-          sqlstate: failure === "wake" ? "23514" : undefined,
-        },
-        expect.any(String)
-      );
-      expect(JSON.stringify(error.mock.calls)).not.toContain("private_provider_detail_do_not_log");
+    expect((await revoke(TARGET_KEY_ID)).status).toBe(200);
+    expect(required(await readKey(TARGET_KEY_ID)).status).toBe("deactivated");
+    expect(await apiKeyAudits()).toEqual([
+      expect.objectContaining({ action: "delete", resource_id: TARGET_KEY_ID }),
+    ]);
+    expect(
+      await db.queryOne(
+        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
+      )
+    ).toEqual({ recheck_requested_at: null });
+    expect(error).toHaveBeenCalledWith(
+      {
+        event: "proposal_recovery_wake_failed",
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        principal: `api_key:${TARGET_KEY_ID}`,
+        sqlstate: "23514",
+      },
+      expect.any(String)
+    );
+    expect(JSON.stringify(error.mock.calls)).not.toContain("private_provider_detail_do_not_log");
 
-      // Once the bridge fault is repaired, the ordinary minute-sweep lane
-      // discovers this payment without a wake flag or a second revocation.
-      await db.execute(
-        `ALTER TABLE custody_proposals DROP CONSTRAINT IF EXISTS ${RECOVERY_FAILURE_CONSTRAINT}`
-      );
-      await db.execute(
-        "UPDATE payment_transfers SET provider_data = provider_data - 'proposalRefusal' WHERE id = 'trf_key_recovery'"
-      );
-      const proposals = createPostgresCustodyProposalsRepository(db);
-      const now = new Date().toISOString();
-      expect(await proposals.adoptLegacyTransfers({ environment: "sandbox", now, limit: 50 })).toBe(
-        1
-      );
-      expect(
-        (await proposals.claimDue({ environment: "sandbox", now, limit: 50 })).map(
-          (proposal) => proposal.payment_transfer_id
-        )
-      ).toEqual(["trf_key_recovery"]);
-    }
-  );
+    // Once the fault is repaired, the ordinary sweep finds this payment
+    // without a wake flag or a second revocation.
+    await db.execute(
+      `ALTER TABLE custody_proposals DROP CONSTRAINT IF EXISTS ${RECOVERY_FAILURE_CONSTRAINT}`
+    );
+    const now = new Date().toISOString();
+    expect(
+      (
+        await createPostgresCustodyProposalsRepository(db).claimDue({
+          environment: "sandbox",
+          now,
+          limit: 50,
+        })
+      ).map((proposal) => proposal.payment_transfer_id)
+    ).toEqual(["trf_key_recovery"]);
+  });
 
   it.each([
     "SAVEPOINT custody_proposal_recovery_wake",
@@ -364,9 +352,9 @@ describe("API key lifecycle", () => {
     expect((await readKey(TARGET_KEY_ID))?.status).toBe("active");
     expect(
       await db.queryOne(
-        "SELECT id FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
+        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
       )
-    ).toBeNull();
+    ).toEqual({ recheck_requested_at: null });
   });
 
   describe("rotation", () => {

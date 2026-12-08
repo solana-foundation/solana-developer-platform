@@ -1,18 +1,21 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { createCustodyProposalState } from "@sdp/types/custody-proposals";
+import type { PaymentTransferStatus } from "@sdp/types/payments";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithDatabaseIdentity } from "@/db/identity";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { FireblocksReconciliationRepository } from "@/db/repositories/fireblocks-reconciliation.repository";
 import * as events from "@/runtime/money-path-events";
-import * as signingProposals from "@/services/custody/fireblocks-proposal-reconciliation";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import * as transfers from "@/services/payments/fireblocks-transfer";
-import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { env } from "@/test/helpers/env";
+import {
+  seedFireblocksTransfer,
+  seedFireblocksWallet,
+  TEST_FIREBLOCKS_INTENT,
+} from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -23,10 +26,15 @@ const projects = {
   sandbox: "prj_fireblocks_queue_sandbox",
   production: "prj_fireblocks_queue_production",
 } as const;
+const wallets = {
+  sandbox: "cwlt_queue_sandbox",
+  production: "cwlt_queue_production",
+} as const satisfies Record<SdpEnvironment, string>;
 const old = "2026-01-01T00:00:00.000Z";
-const address = TEST_CUSTODY_PUBLIC_KEY;
 const db = () => getDb(env);
 const queue = () => new FireblocksReconciliationRepository(db());
+const signing = () =>
+  new FireblocksProposalsRepository(db(), { organizationId: org, projectId: projects.sandbox });
 const run = () =>
   runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
     reconcileFireblocksProposals(env)
@@ -34,28 +42,37 @@ const run = () =>
 
 async function seedTransfers(
   count: number,
-  environment: SdpEnvironment = "sandbox",
-  status = "processing",
-  fireblocks = true
+  environment: SdpEnvironment,
+  status: PaymentTransferStatus
 ) {
-  await db().execute(
-    `INSERT INTO payment_transfers
-    (id, organization_id, project_id, wallet_id, source_address, destination_address, token, amount, type, direction, status, provider_data, created_at, updated_at)
-    SELECT ? || n::text, ?, ?, 'fb_0', ?, ?, 'SOL', '1', 'transfer', 'outbound', ?, ?::jsonb, ?, ?
-    FROM generate_series(1, ?) n`,
-    [
-      `${environment}_${status}_${fireblocks}_`,
-      org,
-      projects[environment],
-      address,
-      address,
+  for (let n = 1; n <= count; n++) {
+    await seedFireblocksTransfer(db(), {
+      id: `${environment}_${status}_${n}`,
+      organizationId: org,
+      projectId: projects[environment],
+      custodyWalletId: wallets[environment],
       status,
-      JSON.stringify(fireblocks ? { fireblocksTransfer: {} } : {}),
-      old,
-      old,
-      count,
-    ]
-  );
+      createdAt: old,
+    });
+  }
+}
+
+function seedSigningProposal(): Promise<string> {
+  return signing().create({
+    connectionId: `cconn_${wallets.sandbox}`,
+    walletId: `fb_${TEST_FIREBLOCKS_INTENT.vaultAccountId}`,
+    accountFingerprint: TEST_FIREBLOCKS_INTENT.accountFingerprint,
+    sourceAddress: TEST_SOLANA_ADDRESSES.wallet1,
+    operation: "PROGRAM_CALL",
+    assetId: TEST_FIREBLOCKS_INTENT.assetId,
+    movement: "recurring.collect",
+    deadline: new Date(Date.now() + 75_000).toISOString(),
+    requestId: null,
+  });
+}
+
+function sandboxIdentity(transferId: string) {
+  return { transferId, organizationId: org, projectId: projects.sandbox };
 }
 
 beforeEach(async () => {
@@ -73,38 +90,36 @@ beforeEach(async () => {
     members: [],
     ids: projects,
   });
-  await seedManagedCustodyWallet(db(), {
-    organizationId: org,
-    projectId: projects.sandbox,
-    provider: "fireblocks",
-    id: "cwlt_queue",
-    walletId: "fb_0",
-    publicKey: address,
-  });
+  for (const environment of ["sandbox", "production"] as const) {
+    await seedFireblocksWallet(db(), {
+      organizationId: org,
+      projectId: projects[environment],
+      createdBy: "usr_queue",
+      custodyWalletId: wallets[environment],
+    });
+  }
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("Fireblocks reconciliation queue", () => {
-  it("counts exactly the pending candidate set, by environment, including old approvals", async () => {
-    await seedTransfers(2);
-    await seedTransfers(3, "production");
+  it("counts exactly the pending candidate set, by environment, across both proposal kinds", async () => {
+    await seedTransfers(2, "sandbox", "processing");
+    await seedTransfers(3, "production", "processing");
     await seedTransfers(1, "sandbox", "confirmed");
-    await seedTransfers(1, "sandbox", "processing", false);
-    await db().execute(
-      `INSERT INTO fireblocks_signing_proposals
-      (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint, vault_account_id, source_address, asset_id, operation, created_at, updated_at, finished_at)
-      SELECT 'fbp_' || n::text, ?, ?, 'cwlt_queue', 'conn_queue', 'account', '0', ?, 'SOL_TEST', 'PROGRAM_CALL', ?, ?, CASE WHEN n = 2 THEN ? ELSE NULL END
-      FROM generate_series(1, 2) n`,
-      [org, projects.sandbox, address, old, old, old]
-    );
-    await queue().adoptLegacySigning("sandbox", 100);
+    const signingId = await seedSigningProposal();
+    const finishedId = await seedSigningProposal();
+    expect(
+      await signing().observe(finishedId, {
+        providerId: "fb_finished",
+        phase: "signed",
+        providerStatus: "SIGNED",
+      })
+    ).toBe(true);
     const selected = await queue().list("sandbox", 100);
     const stats = await queue().stats("sandbox", Date.now());
-    expect(selected.map((row) => row.id).sort()).toEqual([
-      "fbp_1",
-      "sandbox_processing_true_1",
-      "sandbox_processing_true_2",
-    ]);
+    expect(selected.map((row) => row.id).sort()).toEqual(
+      [signingId, "sandbox_processing_1", "sandbox_processing_2"].sort()
+    );
     expect(stats).toMatchObject({ pending: 3, transfers: 2, signing: 1 });
     expect(stats.oldestUnpolledAgeMs).toBeGreaterThan(180_000);
     expect((await queue().stats("production", Date.now())).pending).toBe(3);
@@ -116,7 +131,7 @@ describe("Fireblocks reconciliation queue", () => {
   });
 
   it("rotates a 500-row backlog in five bounded visits, without expiring approvals", async () => {
-    await seedTransfers(500);
+    await seedTransfers(500, "sandbox", "processing");
     let active = 0;
     let maximumActive = 0;
     const visited: string[] = [];
@@ -124,13 +139,6 @@ describe("Fireblocks reconciliation queue", () => {
       active++;
       maximumActive = Math.max(maximumActive, active);
       try {
-        await ledger.proposals.ensureForTransfer({
-          transfer: row,
-          provider: "fireblocks",
-          binding: {},
-          state: createCustodyProposalState(),
-          now: old,
-        });
         const claimed = await ledger.proposals.claimForPoll({
           transferId: row.id,
           organizationId: org,
@@ -166,58 +174,37 @@ describe("Fireblocks reconciliation queue", () => {
     );
   });
 
-  it("uses canonical poll timestamps for queue rotation and freshness, with legacy reads", async () => {
-    await seedTransfers(2);
-    await db().execute(
-      `UPDATE payment_transfers SET provider_data = provider_data || jsonb_build_object(
-        'fireblocksLastPolledAt', CASE WHEN id = 'sandbox_processing_true_1' THEN ? ELSE ? END)
-        WHERE organization_id = ?`,
-      ["2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z", org]
-    );
+  it("rotates the queue and measures freshness by the proposal's poll clock", async () => {
+    await seedTransfers(2, "sandbox", "processing");
     const ledger = systemProposalLedger(env);
-    const row = await ledger.repo.getTransferById({
-      transferId: "sandbox_processing_true_1",
-      organizationId: org,
-      projectId: projects.sandbox,
-    });
-    if (row === null) throw new Error("Missing seeded transfer");
-    await ledger.proposals.ensureForTransfer({
-      transfer: row,
-      provider: "fireblocks",
-      binding: {},
-      state: createCustodyProposalState(),
-      now: old,
-    });
-    expect(
-      await ledger.proposals.claimForPoll({
-        transferId: row.id,
-        organizationId: org,
-        projectId: projects.sandbox,
-        now: "2026-01-04T00:00:00.000Z",
-        polledBefore: old,
-      })
-    ).not.toBeNull();
+    for (const [transferId, now] of [
+      ["sandbox_processing_2", "2026-01-03T00:00:00.000Z"],
+      ["sandbox_processing_1", "2026-01-04T00:00:00.000Z"],
+    ] as const) {
+      expect(
+        await ledger.proposals.claimForPoll({
+          ...sandboxIdentity(transferId),
+          now,
+          polledBefore: old,
+        })
+      ).not.toBeNull();
+    }
     expect((await queue().list("sandbox", 100)).map((candidate) => candidate.id)).toEqual([
-      "sandbox_processing_true_2",
-      "sandbox_processing_true_1",
+      "sandbox_processing_2",
+      "sandbox_processing_1",
     ]);
     expect(await queue().stats("sandbox", Date.parse("2026-01-05T00:00:00.000Z"))).toMatchObject({
       pending: 2,
       oldestUnpolledAgeMs: 172_800_000,
     });
     expect(
-      (
-        await ledger.repo.getTransferById({
-          transferId: row.id,
-          organizationId: org,
-          projectId: projects.sandbox,
-        })
-      )?.updated_at
+      required(await ledger.repo.getTransferById(sandboxIdentity("sandbox_processing_1")))
+        .updated_at
     ).toBe(old);
   });
 
   it("reports row failures, continues the batch, and fails the cron instead of reporting healthy", async () => {
-    await seedTransfers(3);
+    await seedTransfers(3, "sandbox", "processing");
     vi.spyOn(transfers, "pollFireblocksTransfer")
       .mockRejectedValueOnce(new Error("Provider offline"))
       .mockImplementation(async (_env, _repo, row) => ({ row, polled: true }));
@@ -230,60 +217,8 @@ describe("Fireblocks reconciliation queue", () => {
     );
   });
 
-  it("rotates malformed native intents so a full failed page cannot starve signing proposals", async () => {
-    await seedTransfers(100);
-    await db().execute(
-      "UPDATE payment_transfers SET custody_wallet_id = 'cwlt_queue' WHERE organization_id = ?",
-      [org]
-    );
-    await db().execute(
-      `INSERT INTO fireblocks_signing_proposals
-      (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint, vault_account_id, source_address, asset_id, operation, created_at, updated_at)
-      VALUES ('fbp_after_malformed', ?, ?, 'cwlt_queue', 'conn_queue', 'account', '0', ?, 'SOL_TEST', 'RAW', ?, ?)`,
-      [org, projects.sandbox, address, old, "2026-01-02T00:00:00.000Z"]
-    );
-    const ledger = systemProposalLedger(env);
-    const identity = {
-      transferId: "sandbox_processing_true_1",
-      organizationId: org,
-      projectId: projects.sandbox,
-    };
-    const transfer = await ledger.repo.getTransferById(identity);
-    if (transfer === null) throw new Error("Missing malformed transfer");
-    const canonical = await ledger.proposals.ensureForTransfer({
-      transfer,
-      provider: "fireblocks",
-      binding: {},
-      state: createCustodyProposalState(),
-      now: old,
-    });
-    const signingPoll = vi
-      .spyOn(signingProposals, "pollFireblocksSigningProposal")
-      .mockImplementation(async (_env, _repo, row) => ({ row, polled: true }));
-    const provider = vi.spyOn(globalThis, "fetch");
-    const log = vi.spyOn(events, "logEvent").mockImplementation(() => undefined);
-    await expect(run()).rejects.toThrow("Fireblocks proposal reconciliation failed");
-    expect(signingPoll).not.toHaveBeenCalled();
-    expect(await ledger.proposals.getForTransfer(identity)).toEqual(canonical);
-    expect(await db().queryOne("SELECT COUNT(*)::int AS count FROM custody_proposals")).toEqual({
-      count: 2,
-    });
-    expect(required(await ledger.repo.getTransferById(identity)).provider_data).toMatchObject({
-      fireblocksTransfer: {},
-      fireblocksLastPolledAt: expect.any(String),
-    });
-    expect(log).toHaveBeenLastCalledWith(
-      "error",
-      expect.objectContaining({ failed: 100, polled: 0, pending: 101 })
-    );
-    expect(required((await queue().list("sandbox", 100))[0]).id).toBe("fbp_after_malformed");
-    await expect(run()).rejects.toThrow("Fireblocks proposal reconciliation failed");
-    expect(signingPoll).toHaveBeenCalledOnce();
-    expect(provider).not.toHaveBeenCalled();
-  });
-
   it("records a lease skip separately from a provider failure", async () => {
-    await seedTransfers(1);
+    await seedTransfers(1, "sandbox", "processing");
     vi.spyOn(transfers, "pollFireblocksTransfer").mockImplementation(async (_env, _repo, row) => ({
       row,
       polled: false,
@@ -308,44 +243,18 @@ describe("Fireblocks reconciliation queue", () => {
   });
 
   it("shares the native and signing leases across overlapping pollers", async () => {
-    await seedTransfers(1);
+    await seedTransfers(1, "sandbox", "processing");
     const ledger = systemProposalLedger(env);
-    const row = await ledger.repo.getTransferById({
-      transferId: "sandbox_processing_true_1",
-      organizationId: org,
-      projectId: projects.sandbox,
-    });
-    if (row === null) throw new Error("Missing seeded transfer");
-    await ledger.proposals.ensureForTransfer({
-      transfer: row,
-      provider: "fireblocks",
-      binding: {},
-      state: createCustodyProposalState(),
-      now: old,
-    });
     const claim = () =>
       ledger.proposals.claimForPoll({
-        transferId: "sandbox_processing_true_1",
-        organizationId: org,
-        projectId: projects.sandbox,
+        ...sandboxIdentity("sandbox_processing_1"),
         now: new Date().toISOString(),
         polledBefore: old,
       });
     expect((await Promise.all([claim(), claim()])).filter(Boolean)).toHaveLength(1);
-    await db().execute(
-      `INSERT INTO fireblocks_signing_proposals
-      (id, organization_id, project_id, custody_wallet_id, connection_id, account_fingerprint, vault_account_id, source_address, asset_id, operation)
-      VALUES ('fbp_lease', ?, ?, 'cwlt_queue', 'conn_queue', 'account', '0', ?, 'SOL_TEST', 'RAW')`,
-      [org, projects.sandbox, address]
-    );
-    const signing = new FireblocksProposalsRepository(db(), {
-      organizationId: org,
-      projectId: projects.sandbox,
-    });
-    // Poll claiming leases canonical rows; the rollout row adopts through load first.
-    if ((await signing.get("fbp_lease")) === null) throw new Error("Missing legacy adoption");
+    const signingId = await seedSigningProposal();
     expect(
-      (await Promise.all([signing.claimPoll("fbp_lease"), signing.claimPoll("fbp_lease")])).filter(
+      (await Promise.all([signing().claimPoll(signingId), signing().claimPoll(signingId)])).filter(
         Boolean
       )
     ).toHaveLength(1);

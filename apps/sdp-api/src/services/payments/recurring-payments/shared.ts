@@ -67,6 +67,7 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { parseGrantsColumn } from "@/services/api-key.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { callerInsufficientFundsError } from "@/services/fee-payment-errors";
 import {
   isNativePaymentToken,
@@ -74,7 +75,6 @@ import {
   parseU64String,
 } from "@/services/payment-operation.service";
 import { loadPaymentMint, parseStaticPaymentAmount } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -313,11 +313,12 @@ export async function sendCustodySignedSubscriptionInstructions<
 >(input: SubscriptionInstructionsSend<Module>): Promise<Signature> {
   const signer =
     input.sourceSigner ??
-    (await createOrgSignerForCustodyWallet<Module>(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    (await new CustodyRuntimeTargets(getDb(input.env), input.env).signer<Module>(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       input.movement
     ));
 

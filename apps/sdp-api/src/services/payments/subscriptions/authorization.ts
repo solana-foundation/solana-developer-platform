@@ -533,7 +533,10 @@ export async function submitSubscriptionPreparedTransaction(input: {
     finished?.status === "confirmed"
       ? await input.settle(rpc, input.subscription, signature)
       : input.subscription;
-  const current = finished ?? (await repo.getPreparedTransactionById(key)) ?? build;
+  const current = finished ?? (await repo.getPreparedTransactionById(key));
+  if (current === null) {
+    throw internalError(`Prepared transaction ${build.id} is missing after it was submitted`);
+  }
   return { subscription, transaction: current };
 }
 

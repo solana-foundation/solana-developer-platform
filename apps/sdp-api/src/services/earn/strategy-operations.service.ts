@@ -42,10 +42,10 @@ import {
   ProposalAdmissionRefusedError,
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
-import { createOrgTransactionHandleForCustodyWallet } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveEarnExecutionClient } from "./execution-registry";
@@ -395,11 +395,9 @@ async function admitRecordedCustodyBroadcast(
   if (refusal !== null) return refusal;
   try {
     if (claim.attempt.signedTransaction !== null && claim.attempt.proposalBinding !== null) {
-      const handle = await createOrgTransactionHandleForCustodyWallet(
-        env,
-        scope.organizationId,
-        scope.projectId,
-        custodyWalletId,
+      const custody = new CustodyRuntimeTargets(getDb(env), env);
+      const handle = await custody.transactionHandle(
+        { organizationId: scope.organizationId, projectId: scope.projectId, custodyWalletId },
         built.movement
       );
       switch (handle.kind) {
@@ -855,33 +853,50 @@ export async function advanceEarnOperation(
       });
     const expired =
       (await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height);
-    if (observation.phase === "pending")
-      return pendingCustodyProposal(proposer, binding, observation, expired);
-    if (observation.phase === "failed" || observation.phase === "cancelled") {
-      const cancelled = stopping && observation.phase === "cancelled";
-      return update({
-        status: cancelled ? "cancelled" : "failed",
-        resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
-        error: cancelled
-          ? null
-          : {
-              code: expired ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED",
-              message: expired ? "The signing request expired" : "The signing request ended",
-            },
-        nextAction: null,
-      });
+    switch (observation.phase) {
+      case "pending":
+        return pendingCustodyProposal(proposer, binding, observation, expired);
+      // Past signing at the provider, which refuses to cancel it: wait for it to end.
+      case "executing":
+        return update({
+          status: "awaiting_signature",
+          resourceRef: null,
+          error: null,
+          nextAction: {
+            type: "wait",
+            reason: "Waiting for the provider to finish the signing request",
+          },
+        });
+      case "failed":
+      case "cancelled": {
+        const cancelled = stopping && observation.phase === "cancelled";
+        return update({
+          status: cancelled ? "cancelled" : "failed",
+          resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
+          error: cancelled
+            ? null
+            : {
+                code: expired ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED",
+                message: expired ? "The signing request expired" : "The signing request ended",
+              },
+          nextAction: null,
+        });
+      }
+      case "signed":
+        return acceptSignedCustodyProposal(proposer, binding, observation, expired);
+      default: {
+        const unhandled: never = observation.phase;
+        throw new Error(`Unhandled custody proposal phase: ${String(unhandled)}`);
+      }
     }
-    return acceptSignedCustodyProposal(proposer, binding, observation, expired);
   }
   async function prepareCustodySignature(): Promise<Operation | undefined> {
     const movement = built.movement;
     const custodyWalletId = transactionScope.custodyWalletId;
     if (custodyWalletId === null) throw internalError("Custody signing has no wallet");
-    const handle = await createOrgTransactionHandleForCustodyWallet(
-      env,
-      scope.organizationId,
-      scope.projectId,
-      custodyWalletId,
+    const custody = new CustodyRuntimeTargets(getDb(env), env);
+    const handle = await custody.transactionHandle(
+      { organizationId: scope.organizationId, projectId: scope.projectId, custodyWalletId },
       movement
     );
     switch (handle.kind) {

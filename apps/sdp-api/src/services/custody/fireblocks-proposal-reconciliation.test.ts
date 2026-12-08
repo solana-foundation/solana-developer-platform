@@ -3,30 +3,27 @@ import {
   createCustodyProposalState,
 } from "@sdp/types/custody-proposals";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DatabaseClient } from "@/db/client";
+import * as dbClient from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
-import type { ProposalAccess } from "@/services/custody/signing/admitted-transfer-proposer";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
-import * as signer from "@/services/solana/signer";
+import { spyOnCustodyProposalObserver } from "@/test/helpers/custody-runtime-targets";
+import { fireblocksProposalAccess } from "@/test/helpers/fireblocks-transfers";
+import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import type { Env } from "@/types/env";
 import { cancelFireblocksSigningProposal } from "./fireblocks-proposal-reconciliation";
 
 const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" };
 const NOW = "2026-11-12T00:00:00.000Z";
-const access: ProposalAccess = {
-  apiKey: "key_access",
-  apiSecretPem: "secret",
-  vaultAccountId: "0",
-  publicKey: "access-public-key",
+const access = fireblocksProposalAccess({
+  publicKey: syntheticAddress(9),
   connectionId: "cconn_original",
   accountFingerprint: "account_original",
-  assetId: "SOL_TEST",
-};
+});
 const scope = { organizationId: "org_recovery", projectId: "prj_recovery" };
 
 /** The spied repository methods replace every read and write; the client itself is never used. */
-const unusedDb: DatabaseClient = {
+const unusedDb: dbClient.DatabaseClient = {
   prepare: () => {
     throw new Error("unexpected database use");
   },
@@ -107,11 +104,14 @@ function cancelRepo(methods: {
 }
 
 describe("cancelFireblocksSigningProposal", () => {
+  vi.spyOn(dbClient, "getDb").mockReturnValue(unusedDb);
   const prepare = vi.fn<SigningProposalObserver["prepare"]>().mockResolvedValue(access);
   const cancel = vi.fn<SigningProposalObserver["cancel"]>().mockResolvedValue(true);
-  const factory = vi
-    .spyOn(signer, "createOrgSigningProposalObserver")
-    .mockResolvedValue({ status: vi.fn(async () => null), prepare, cancel });
+  const factory = spyOnCustodyProposalObserver().mockResolvedValue({
+    status: vi.fn(async () => null),
+    prepare,
+    cancel,
+  });
 
   afterEach(() => {
     prepare.mockClear();
@@ -144,10 +144,11 @@ describe("cancelFireblocksSigningProposal", () => {
       acknowledged: true,
     });
     expect(factory).toHaveBeenCalledWith(
-      env,
-      fresh.organization_id,
-      fresh.project_id,
-      fresh.custody_wallet_id,
+      {
+        organizationId: fresh.organization_id,
+        projectId: fresh.project_id,
+        custodyWalletId: fresh.custody_wallet_id,
+      },
       fresh.binding
     );
     expect(prepare).toHaveBeenCalledTimes(1);
