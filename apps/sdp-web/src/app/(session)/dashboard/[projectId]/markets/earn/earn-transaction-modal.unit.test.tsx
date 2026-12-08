@@ -251,6 +251,38 @@ describe("Earn operation review", () => {
     expect(mocks.deposit).toHaveBeenCalledOnce();
   });
 
+  it("renders the issuer's own onboarding destination from the strategy's capability data", async () => {
+    const cache = new Map();
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: false });
+    render(
+      <SWRConfig value={{ provider: () => cache }}>
+        <EarnTransactionModal
+          kind="deposit"
+          strategy={{
+            ...strategy,
+            provider: "wisdomtree",
+            capabilities: {
+              deposit: true,
+              withdraw: true,
+              depositEligibilityGate: true,
+              // Provider data, not a dashboard provider table: the dialog
+              // links whatever destination the strategy row publishes.
+              depositEligibilityOnboarding: {
+                label: "WisdomTree Connect",
+                url: "https://www.wisdomtreeconnect.com",
+              },
+            },
+          }}
+          onClose={vi.fn()}
+        />
+      </SWRConfig>
+    );
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe("eligibilityNotApproved");
+    const link = screen.getByRole("link", { name: "eligibilityOnboarding" });
+    expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");
+  });
+
   it("drops the first wallet's approval immediately on switching and fails closed on an outage", async () => {
     const user = userEvent.setup();
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });

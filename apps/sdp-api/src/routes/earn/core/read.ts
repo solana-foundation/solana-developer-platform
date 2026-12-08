@@ -137,6 +137,7 @@ export async function readEarnDiscovery(
       if (!capability) {
         // Client construction is I/O-free. Resolve once per provider, not row.
         const client = resolveEarnExecutionClient(c.env, row.provider, deadline);
+        const gated = client !== null && supportsDepositEligibility(client);
         capability = {
           deposit: client !== null && supportsVaultDirect(client),
           withdraw:
@@ -148,7 +149,10 @@ export async function readEarnDiscovery(
           // Capability-dispatched from the same client, so a second provider
           // implementing the eligibility contract is gated here without
           // another change: the dashboard preflight reads this flag.
-          depositEligibilityGate: client !== null && supportsDepositEligibility(client),
+          depositEligibilityGate: gated,
+          // The same capability supplies the issuer's own onboarding
+          // destination, so the dashboard never names a gated provider.
+          depositEligibilityOnboarding: gated ? client.depositEligibilityOnboarding : undefined,
         };
         capabilities.set(row.provider, capability);
       }

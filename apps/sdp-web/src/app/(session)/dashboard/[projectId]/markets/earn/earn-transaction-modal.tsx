@@ -597,7 +597,10 @@ function EarnPreparationForm({
         onChange={(value) => form.setField("slippage", value)}
       />
       <p className="text-caption text-secondary">{t("DashboardEarn.core.prepareNote")}</p>
-      <EarnDepositEligibilityNotice preparation={preparation} />
+      <EarnDepositEligibilityNotice
+        preparation={preparation}
+        strategy={action.kind === "deposit" ? action.strategy : undefined}
+      />
       {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
       {failure?.openRoutes ? (
         <EarnWithdrawalOpenRoutes
@@ -627,12 +630,17 @@ function EarnPreparationForm({
 
 function EarnDepositEligibilityNotice({
   preparation,
+  strategy,
 }: {
   preparation: ReturnType<typeof useEarnPreparation>;
+  strategy: Extract<ActionProps, { kind: "deposit" }>["strategy"] | undefined;
 }) {
   const t = useTranslations();
   const { notice, checking, refresh } = preparation.depositEligibility;
   if (notice === null) return null;
+  // The issuer's own onboarding destination, published on the strategy's
+  // capability row: the dashboard never names a gated provider itself.
+  const onboarding = strategy?.capabilities.depositEligibilityOnboarding;
   let message: MessageKey;
   switch (notice) {
     case "checking":
@@ -652,6 +660,18 @@ function EarnDepositEligibilityNotice({
   return (
     <Callout variant="info">
       <p role="status">{t(message)}</p>
+      {notice === "notApproved" &&
+      onboarding !== undefined &&
+      new URL(onboarding.url).protocol === "https:" ? (
+        <a
+          className="mt-3 block underline"
+          href={onboarding.url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("DashboardEarn.core.eligibilityOnboarding", { issuer: onboarding.label })}
+        </a>
+      ) : null}
       {notice !== "checking" ? (
         <Button
           type="button"

@@ -20,6 +20,18 @@ describe("withVaultDeadline", () => {
     await rejection;
   });
 
+  it("carries the shared vault code on its timeout, so the failure mapping answers it", async () => {
+    vi.useFakeTimers();
+    const result = withVaultDeadline(new Promise<never>(() => undefined), "test call", 25);
+    const rejection = expect(result).rejects.toMatchObject({
+      code: "VAULT_DEADLINE_EXCEEDED",
+    });
+
+    await vi.advanceTimersByTimeAsync(25);
+
+    await rejection;
+  });
+
   it("shares one absolute budget across sequential operations", async () => {
     vi.useFakeTimers();
     const deadline = createVaultDeadline(25);

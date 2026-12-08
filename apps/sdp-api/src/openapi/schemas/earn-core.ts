@@ -40,8 +40,22 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
             withdraw: z.boolean(),
             depositEligibilityGate: z.boolean().openapi({
               description:
-                "Whether the provider gates money-in on a live issuer check of the receiving wallet. GET /v1/earn/deposit-eligibility reads that verdict, and POST /v1/earn/deposit refuses an unverified wallet. false means the provider applies no eligibility gate of its own.",
+                "Whether the provider gates money-in on a live issuer check of the receiving wallet. The check runs when you prepare a deposit with POST /v1/earn/deposit, which refuses an unverified wallet. false means the provider applies no eligibility gate of its own.",
             }),
+            depositEligibilityOnboarding: z
+              .object({
+                label: z.string().openapi({
+                  description: "The issuer's display name, as onboarding guidance quotes it.",
+                }),
+                url: z.url().openapi({
+                  description: "The issuer's onboarding URL for KYC/KYB and wallet whitelisting.",
+                }),
+              })
+              .optional()
+              .openapi({
+                description:
+                  "Where to send a wallet this provider's eligibility gate rejects: the issuer's own onboarding destination. Present only when depositEligibilityGate is true.",
+              }),
             depositUnavailableReason: z
               .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
               .optional()

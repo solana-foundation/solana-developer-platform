@@ -2,6 +2,7 @@ import type { EarnRuntimeContext, EarnVaultProvider } from "@sdp/earn/types";
 import { describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/errors";
 import { assertVaultDepositEligible, readVaultDepositEligibility } from "./deposit-eligibility";
+import { VaultDeadlineExceededError } from "./vault-deadline";
 
 const runtime: EarnRuntimeContext = { env: {}, environment: "production" };
 const input = { providerReference: "FundMint1111", owner: "OwnerWallet1111" };
@@ -80,6 +81,29 @@ describe("assertVaultDepositEligible", () => {
       code: "PROVIDER_UNAVAILABLE",
       statusCode: 503,
       // The sanitized answer, with no provider internals exposed.
+      message: "Earn provider is temporarily unavailable. Try again.",
+    });
+  });
+
+  it("answers a verdict whose deadline expired with the same retryable 503", async () => {
+    // The chain read outlived the workflow's VaultDeadline, which throws the
+    // shared deadline code — a slow issuer is an outage a caller can retry,
+    // never an internal 500.
+    const client = Object.assign(Object.create(baseClient), {
+      checkDepositEligibility: vi
+        .fn()
+        .mockRejectedValue(
+          new VaultDeadlineExceededError("Checking WisdomTree wallet eligibility", 20_000)
+        ),
+    });
+    const failure = await readVaultDepositEligibility(client, runtime, input).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    expect(failure).toBeInstanceOf(AppError);
+    expect(failure).toMatchObject({
+      code: "PROVIDER_UNAVAILABLE",
+      statusCode: 503,
       message: "Earn provider is temporarily unavailable. Try again.",
     });
   });

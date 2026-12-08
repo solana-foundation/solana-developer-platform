@@ -2,6 +2,20 @@
 const VAULT_EXTERNAL_CALL_TIMEOUT_MS = 20_000;
 
 /**
+ * The workflow's absolute budget expired. Carries the shared vault provider
+ * code the API's failure mapping answers with a retryable 503, so a slow
+ * provider read is an outage a caller can retry — never an internal 500.
+ */
+export class VaultDeadlineExceededError extends Error {
+  readonly code = "VAULT_DEADLINE_EXCEEDED";
+
+  constructor(label: string, timeoutMs: number) {
+    super(`${label} timed out after ${timeoutMs}ms`);
+    this.name = "VaultDeadlineExceededError";
+  }
+}
+
+/**
  * One absolute budget for a vault workflow.
  *
  * Race each awaited external boundary separately through this handle. Racing a
@@ -55,8 +69,8 @@ export class VaultDeadline {
     }
   }
 
-  private timeoutError(label: string): Error {
-    return new Error(`${label} timed out after ${this.timeoutMs}ms`);
+  private timeoutError(label: string): VaultDeadlineExceededError {
+    return new VaultDeadlineExceededError(label, this.timeoutMs);
   }
 }
 

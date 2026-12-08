@@ -64,6 +64,12 @@ export class WisdomTreeEarnClient
     required: true,
     ineligibleReason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
   } as const;
+  // The issuer's own onboarding portal: the dashboard links it verbatim for a
+  // wallet the deposit gate rejects, so the destination moves with the provider.
+  readonly depositEligibilityOnboarding = {
+    label: "WisdomTree Connect",
+    url: "https://www.wisdomtreeconnect.com",
+  } as const;
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     sourceKinds: ["rwa"],
     depositTokens: ["USDC"],

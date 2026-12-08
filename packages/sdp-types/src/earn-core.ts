@@ -9,6 +9,14 @@ import type {
 } from "./earn";
 import type { EarnCachedVaultComposition } from "./earn-composition";
 
+/** The issuer's own onboarding destination for a wallet a deposit gate rejected. */
+export interface EarnDepositEligibilityOnboarding {
+  /** The issuer's display name, quoted where the dashboard points at onboarding. */
+  label: string;
+  /** The issuer's onboarding URL the dashboard links. */
+  url: string;
+}
+
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
   /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
@@ -31,8 +39,19 @@ export interface EarnCoreStrategy extends EarnStrategy {
      * wallet (`supportsDepositEligibility`), so a dashboard runs that preflight
      * before review and a deposit fails closed on it. A provider without the
      * capability is simply not eligibility-gated.
+     *
+     * Optional at the wire: an API older than this flag omits it, and absent
+     * means the same as `false` — a reader must not refuse the whole discovery
+     * response over the missing field.
      */
-    depositEligibilityGate: boolean;
+    depositEligibilityGate?: boolean;
+    /**
+     * Where a wallet the gate rejected goes to get approved: the issuer's own
+     * onboarding destination, quoted by the dashboard verbatim so adding a
+     * gated provider is an adapter change. Present only when the gate is on,
+     * and optional at the wire the same way the gate is.
+     */
+    depositEligibilityOnboarding?: EarnDepositEligibilityOnboarding;
     /**
      * Why `deposit` is false: `region_unavailable` means the organization's
      * declared jurisdiction is outside what the strategy's provider terms admit.
