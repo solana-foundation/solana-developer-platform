@@ -197,13 +197,14 @@ export class DeletedOrganizationSecretsStore {
    * the sweep's batch reaches: how many, and the longest wait.
    */
   async waitingSummary(): Promise<{ waiting: number; oldestWaitingMs: number }> {
-    // An aggregate always returns its one row.
-    const [row] = await this.db.queryMany<{ waiting: number; oldest_waiting_ms: string | null }>(
+    const row = await this.db.queryOne<{ waiting: number; oldest_waiting_ms: string | null }>(
       `SELECT count(*)::int AS waiting, max(${WAITING_MS})::text AS oldest_waiting_ms
        FROM organizations o
        WHERE o.status = 'deleted' AND ${HOLDS_SECRETS} AND ${AWAITS_CUSTODY_WORK}`
     );
-    return { waiting: row?.waiting ?? 0, oldestWaitingMs: Number(row?.oldest_waiting_ms ?? 0) };
+    // An aggregate always returns its one row; only max() is null when none wait.
+    if (!row) throw new Error("Missing deleted organization wait summary");
+    return { waiting: row.waiting, oldestWaitingMs: Number(row.oldest_waiting_ms ?? 0) };
   }
 }
 
