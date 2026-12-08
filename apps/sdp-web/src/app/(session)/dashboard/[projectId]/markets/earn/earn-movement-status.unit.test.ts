@@ -1,10 +1,14 @@
 import { OPERATION_STATUSES, type Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
+import { testEarnOperation } from "@/test/earn-operations";
 import {
   type EarnMovement,
+  earnInFlightMovementByPosition,
   earnMovementHolding,
   earnMovementStatus,
+  earnTopUpPosition,
   isEarnMovement,
+  isEarnMovementInFlight,
 } from "./earn-movement-status";
 
 type Outcome = NonNullable<Operation["result"]>["settlementOutcome"];
@@ -123,5 +127,130 @@ describe("isEarnMovement", () => {
       "cancelled",
     ]);
     expect(isEarnMovement({ status: "prepared" })).toBe(false);
+  });
+});
+
+describe("earnInFlightMovementByPosition", () => {
+  const result = (positionId: string) => ({
+    positionId,
+    signature: null,
+    source: { walletId: "wallet-1" },
+    settledAmount: null,
+    settlementOutcome: null,
+  });
+  const deposit = (id: string, status: Operation["status"], positionId: string) =>
+    testEarnOperation({ id, status, result: result(positionId) });
+  const withdrawal = (id: string, status: Operation["status"], positionId: string) =>
+    testEarnOperation({
+      id,
+      kind: "earn.withdraw",
+      status,
+      intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+    });
+
+  it("keeps each position's newest movement under way, from a newest-first feed", () => {
+    const byPosition = earnInFlightMovementByPosition([
+      withdrawal("newest", "settling", "position-a"),
+      deposit("older", "submitted", "position-a"),
+      deposit("other", "queued", "position-b"),
+    ]);
+
+    expect([...byPosition].map(([position, movement]) => [position, movement.id])).toEqual([
+      ["position-a", "newest"],
+      ["position-b", "other"],
+    ]);
+  });
+
+  it("skips finished work, preparations and a deposit with no position yet", () => {
+    const byPosition = earnInFlightMovementByPosition([
+      deposit("done", "completed", "position-a"),
+      withdrawal("failed", "failed", "position-a"),
+      testEarnOperation({ id: "prepared", status: "prepared", result: result("position-a") }),
+      testEarnOperation({ id: "unplaced", status: "submitted", result: null }),
+    ]);
+
+    expect(byPosition.size).toBe(0);
+    expect(earnInFlightMovementByPosition(undefined).size).toBe(0);
+  });
+
+  it("names a withdrawal's position by intent and by the one it recorded", () => {
+    const moved = {
+      ...withdrawal("exit", "settling", "position-a"),
+      result: result("position-b"),
+    };
+
+    expect([...earnInFlightMovementByPosition([moved]).keys()]).toEqual([
+      "position-a",
+      "position-b",
+    ]);
+    expect(isEarnMovementInFlight(moved)).toBe(true);
+  });
+
+  it("places a top-up SDP has not recorded yet, and a recorded position wins", () => {
+    const topUp = earnTopUpPosition(
+      [
+        {
+          id: "position-a",
+          custodyWalletId: "wallet-1",
+          provider: "kamino",
+          providerReference: "vault",
+        },
+      ],
+      [{ id: "strategy-kamino", provider: "kamino", providerReference: "vault" }]
+    );
+    const byPosition = earnInFlightMovementByPosition(
+      [
+        testEarnOperation({ id: "unsigned", status: "awaiting_signature", result: null }),
+        deposit("recorded", "submitted", "position-b"),
+      ],
+      topUp
+    );
+
+    expect([...byPosition].map(([position, movement]) => [position, movement.id])).toEqual([
+      ["position-a", "unsigned"],
+      ["position-b", "recorded"],
+    ]);
+  });
+});
+
+describe("earnTopUpPosition", () => {
+  const intent = (strategyId: string, source: { walletId: string } | { ownerAddress: string }) => ({
+    kind: "earn.deposit" as const,
+    strategyId,
+    source,
+    amount: { mint: "mint", value: "1" },
+  });
+  const positions = [
+    { id: "newest", custodyWalletId: "wallet-1", provider: "kamino", providerReference: "vault" },
+    { id: "older", custodyWalletId: "wallet-1", provider: "kamino", providerReference: "vault" },
+    {
+      id: "other-wallet",
+      custodyWalletId: "wallet-2",
+      provider: "kamino",
+      providerReference: "vault",
+    },
+  ];
+  const strategies = [
+    { id: "strategy-kamino", provider: "kamino", providerReference: "vault" },
+    { id: "strategy-new", provider: "kamino", providerReference: "other-vault" },
+  ];
+
+  it("finds the first listed position the deposit's wallet holds in its strategy", () => {
+    const topUp = earnTopUpPosition(positions, strategies);
+
+    expect(topUp(intent("strategy-kamino", { walletId: "wallet-1" }))).toBe("newest");
+    expect(topUp(intent("strategy-kamino", { walletId: "wallet-2" }))).toBe("other-wallet");
+  });
+
+  it("finds nothing for a first deposit, an owner address or a strategy off the shelf", () => {
+    const topUp = earnTopUpPosition(positions, strategies);
+
+    expect(topUp(intent("strategy-new", { walletId: "wallet-1" }))).toBeUndefined();
+    expect(topUp(intent("strategy-kamino", { walletId: "wallet-3" }))).toBeUndefined();
+    expect(topUp(intent("strategy-kamino", { ownerAddress: "owner" }))).toBeUndefined();
+    expect(topUp(intent("strategy-gone", { walletId: "wallet-1" }))).toBeUndefined();
+    expect(
+      earnTopUpPosition(positions, undefined)(intent("strategy-kamino", { walletId: "wallet-1" }))
+    ).toBeUndefined();
   });
 });

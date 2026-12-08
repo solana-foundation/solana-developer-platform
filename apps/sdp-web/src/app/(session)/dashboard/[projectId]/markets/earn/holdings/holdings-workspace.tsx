@@ -1,12 +1,7 @@
 "use client";
 
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type {
-  EarnStrategy,
-  EarnVaultDepositRecord,
-  EarnVaultPosition,
-  EarnVaultWithdrawal,
-} from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { Modal } from "@sdp/ui/modal";
@@ -37,7 +32,6 @@ import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import { isOpenVaultPosition } from "./holdings-allocation";
-import type { VaultMovementBalanceState } from "./holdings-vault-balance";
 import { EarnHoldingsWorkspaceContent } from "./holdings-workspace-content";
 import { HOLDINGS_SHELF_REFRESH_MS, useHoldingsSummary } from "./use-holdings-summary";
 
@@ -68,46 +62,27 @@ const EarnTransactionModal = dynamic(
     ),
   { loading: EarnTransactionModalLoading, ssr: false }
 );
-export type TrackedVaultDeposit = Pick<
-  EarnVaultDepositRecord,
-  "failureReason" | "movementId" | "positionId" | "status"
-> &
-  VaultMovementBalanceState & {
-    createdAt?: string;
-    provisionalPosition?: EarnVaultPosition;
-  };
-
-export type TrackedVaultWithdrawal = Pick<
-  EarnVaultWithdrawal,
-  "createdAt" | "failureReason" | "movementId" | "positionId" | "status"
-> &
-  VaultMovementBalanceState;
 
 /**
- * Sandbox lists the mirrored mainnet shelf above the depositable devnet shelf.
- * Neither shelf gates the other: whichever has loaded renders, and only when
- * both are missing is the catalogue itself unavailable.
+ * Sandbox lists its depositable devnet shelf above the mirrored mainnet shelf, and a strategy
+ * on both keeps its devnet row, the one the project can fund. Neither shelf gates the other:
+ * whichever has loaded renders, and only when both are missing is the catalogue itself
+ * unavailable.
  */
 function mergeStrategyCatalogues(
   mainnet: readonly EarnCoreStrategy[] | undefined,
   devnet: readonly EarnCoreStrategy[] | undefined
 ): EarnCoreStrategy[] | undefined {
-  if (!mainnet) return devnet ? [...devnet] : undefined;
-  if (!devnet) return [...mainnet];
+  if (!devnet) return mainnet ? [...mainnet] : undefined;
+  if (!mainnet) return [...devnet];
 
-  const combined = [...mainnet];
-  const seen = new Set(mainnet.map((strategy) => strategy.id));
-  for (const strategy of devnet) {
-    if (seen.has(strategy.id)) continue;
-    seen.add(strategy.id);
-    combined.push(strategy);
-  }
-  return combined;
+  const seen = new Set(devnet.map((strategy) => strategy.id));
+  return [...devnet, ...mainnet.filter((strategy) => !seen.has(strategy.id))];
 }
 
 /**
  * The strategy list Earn's Strategies tab renders. Production shows its own
- * (mainnet) shelf. Sandbox shows the mainnet shelf as a preview above its own
+ * (mainnet) shelf. Sandbox shows the mainnet shelf as a preview below its own
  * devnet shelf, both exactly as the API curates them. This tab is the only
  * place one project sees two clusters' shelves. Each Sandbox shelf drops its
  * rows behind its own failed read, so a stale list never outlives the error
@@ -208,8 +183,17 @@ export function EarnHoldingsWorkspace({
 }) {
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
-  const { allocation, balances, portfolioApy, readStage, refreshSettledHoldings, shelf } =
-    useHoldingsSummary({ includePortfolioApy: view === "strategies" });
+  const {
+    allocation,
+    balances,
+    earnedPending,
+    earnedUsd,
+    portfolioApy,
+    readStage,
+    refreshSettledHoldings,
+    shelf,
+    shelfUnread,
+  } = useHoldingsSummary({ includePortfolioApy: view === "strategies" });
   const {
     catalogueCluster,
     catalogueStrategies,
@@ -337,9 +321,10 @@ export function EarnHoldingsWorkspace({
           allocation={allocation}
           catalogueFailed={Boolean(catalogueError)}
           catalogueLoading={catalogueLoading && catalogueStrategies === undefined}
-          catalogueStrategies={catalogueStrategies}
           devnetCatalogueFailed={Boolean(devnetCatalogueError)}
           devnetCatalogueLoading={devnetCatalogueLoading}
+          earned={earnedUsd}
+          earnedPending={earnedPending}
           environment={sdpEnvironment}
           mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
           mainnetCatalogueLoading={mainnetCatalogueLoading}
@@ -352,17 +337,17 @@ export function EarnHoldingsWorkspace({
           }
           onDeposit={setDepositStrategy}
           onWithdrawPosition={openVaultExit}
+          operations={operations}
           portfolioApy={portfolioApy}
           positions={positions}
           positionsFailed={Boolean(positionsError)}
-          positionsLoading={positionsLoading}
+          positionsLoading={positionsLoading || shelfUnread}
           balanceOf={balanceOf}
           providerAccess={providerAccess}
           recoverableWithdrawalId={recoveryLinkId}
+          strategies={catalogueStrategies}
           summaryLoading={readStage === "loading"}
           balancesRefreshing={balancesRefreshing}
-          vaultDeposits={[]}
-          vaultWithdrawals={[]}
           wallets={activeWallets}
         />
       );

@@ -68,10 +68,11 @@ const withdrawal = (overrides: Partial<Operation> = {}) =>
   });
 
 describe("resolveMarketsHeroState", () => {
-  const allocation = (deployedValue: string | undefined, availableCash: string | undefined) => ({
-    deployedValue,
-    availableCash,
-  });
+  const allocation = (
+    deployedValue: string | undefined,
+    availableCash: string | undefined,
+    offShelfPositionIds?: ReadonlySet<string>
+  ) => ({ deployedValue, availableCash, offShelfPositionIds });
   const read = (operations: Operation[] = []) => ({ operations, failed: false });
   const hero = (
     input: Partial<Parameters<typeof resolveMarketsHeroState>[0]> = {}
@@ -100,6 +101,11 @@ describe("resolveMarketsHeroState", () => {
   it("never calls an unknown figure zero", () => {
     expect(hero({ allocation: allocation(undefined, "0") })).toBe("ready");
     expect(hero({ allocation: allocation("0", undefined) })).toBe("ready");
+  });
+
+  it("is not zero while a holding off the shelf is still withdrawable", () => {
+    expect(hero({ allocation: allocation("0", "0", new Set(["position-retired"])) })).toBe("ready");
+    expect(hero({ allocation: allocation("0", "0", new Set()) })).toBe("zero");
   });
 
   it("claims zero only once the feed shows nothing on the move", () => {

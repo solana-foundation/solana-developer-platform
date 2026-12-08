@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareUnsignedDecimals, sumDecimalStrings } from "./earn-decimal";
+import { compareUnsignedDecimals, knownWireDecimal, sumDecimalStrings } from "./earn-decimal";
 
 describe("Earn unsigned decimal utilities", () => {
   it("compares equivalent and arbitrary-magnitude decimals exactly", () => {
@@ -23,5 +23,15 @@ describe("Earn unsigned decimal utilities", () => {
     expect(sumDecimalStrings(["1", "1,5"])).toBeUndefined();
     expect(sumDecimalStrings([])).toBeUndefined();
     expect(sumDecimalStrings(["1", "-0.5"])).toBeUndefined();
+  });
+});
+
+describe("knownWireDecimal", () => {
+  it("keeps a figure that compares and drops one that cannot", () => {
+    expect(knownWireDecimal("0.062")).toBe("0.062");
+    expect(knownWireDecimal("0")).toBe("0");
+    for (const value of [undefined, "", "6.2%", "-1", "1e+21", "NaN"]) {
+      expect(knownWireDecimal(value)).toBeUndefined();
+    }
   });
 });

@@ -128,6 +128,21 @@ export function formatUsd(value: string | undefined, locale: string): string {
 }
 
 /**
+ * A net return as a viewer reads it: the API signs a loss with a leading minus, and each surface
+ * names the loss in its label ("loss", "lost to date") and shows the size alone.
+ *
+ * @param value - The signed net return as a decimal string, or undefined while it is unknown.
+ * @returns Whether it is a loss, and its unsigned size (undefined while unknown).
+ */
+export function netReturnReading(value: string | undefined): {
+  loss: boolean;
+  amount: string | undefined;
+} {
+  const loss = value?.startsWith("-") ?? false;
+  return { loss, amount: loss ? value?.slice(1) : value };
+}
+
+/**
  * A provider-reported dollar total in compact notation ("$32M", "$1.23B"), where cents and whole
  * dollars are noise. It truncates like every Earn figure, so it never overstates.
  *

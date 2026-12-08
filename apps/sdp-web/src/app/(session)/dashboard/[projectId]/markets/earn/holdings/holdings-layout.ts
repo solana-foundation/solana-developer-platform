@@ -1,26 +1,28 @@
 import { EARN_WIDE_ONLY_COLUMN as WIDE_ONLY } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-table-layout";
 
 /**
- * The columns of the Strategies tab's two tables, shared by the tab and its route skeleton so the
+ * The columns of the Strategies tab's tables, shared by the tab and its route skeleton so the
  * two draw the same widths by construction, in the frame every Earn table shares
  * (`earn-table-layout.ts`, which says how the widths work). No "use client" directive, for the
  * same reason. A status that drops out on a phone reads under the row's balance instead.
  */
 
+/** Active positions and No longer offered, in the design's order. */
 export const HOLDINGS_POSITION_COLUMNS = {
-  position: "w-[46%] @2xl:w-[34%]",
-  wallet: `${WIDE_ONLY} @2xl:w-[20%]`,
-  status: `${WIDE_ONLY} @2xl:w-[14%]`,
-  balance: "w-[26%] text-right @2xl:w-[14%]",
+  position: "w-[46%] @2xl:w-[28%]",
+  balance: "w-[26%] text-right @2xl:w-[16%]",
+  wallet: `${WIDE_ONLY} @2xl:w-[16%]`,
+  status: `${WIDE_ONLY} @2xl:w-[22%]`,
   actions: "w-[28%] text-right @2xl:w-[18%]",
 } as const;
 
 export const HOLDINGS_STRATEGY_COLUMNS = {
-  strategy: "w-[52%] @2xl:w-[40%]",
-  apy: "w-[18%] text-right @2xl:w-[12%]",
-  tvl: `${WIDE_ONLY} text-right @2xl:w-[16%]`,
-  position: `${WIDE_ONLY} text-right @2xl:w-[16%]`,
-  actions: "w-[30%] text-right @2xl:w-[16%]",
+  strategy: "w-[52%] @2xl:w-[30%]",
+  position: `${WIDE_ONLY} text-right @2xl:w-[14%]`,
+  apy: "w-[18%] text-right @2xl:w-[11%]",
+  tvl: `${WIDE_ONLY} text-right @2xl:w-[11%]`,
+  liquidity: `${WIDE_ONLY} @2xl:w-[14%]`,
+  actions: "w-[30%] text-right @2xl:w-[20%]",
 } as const;
 
 /** Any holdings table's columns, as the route skeleton draws them. */
@@ -29,10 +31,22 @@ export type HoldingsTableColumns =
   | typeof HOLDINGS_STRATEGY_COLUMNS;
 
 /**
- * The strategies body keeps the four-row table's height in every state (a 30px head over four
- * 65px rows), as the positions body keeps its two.
+ * The strategies list's toolbar: Filter and sort, then search. Below `lg` the search takes its
+ * own full-width row, as Issuance's list sets it, and every control is 30px tall.
  */
-export const HOLDINGS_STRATEGIES_BODY = "flex min-h-[18.125rem] min-w-0 flex-col gap-4";
+export const HOLDINGS_STRATEGIES_TOOLBAR =
+  "[--input-height-lg:1.875rem] max-lg:flex-wrap max-lg:[&>:last-child]:contents";
+
+/** The toolbar's search field: what is left of its row from `lg`, a row of its own below. */
+export const HOLDINGS_STRATEGIES_SEARCH = "min-w-0 flex-1 max-lg:basis-full lg:w-56 lg:flex-none";
+
+/**
+ * The strategies body keeps the ready list's height in every state: the toolbar (two 30px rows
+ * 12px apart below `lg`, one from it), 16px, then a 30px head over four 65px rows. A failed or
+ * empty shelf, which drops the toolbar, sits in the middle of that footprint.
+ */
+export const HOLDINGS_STRATEGIES_BODY =
+  "flex min-h-[23.625rem] min-w-0 flex-col gap-4 lg:min-h-[21rem]";
 
 /**
  * The positions body keeps the two-row table's height in every state (a 30px head over two

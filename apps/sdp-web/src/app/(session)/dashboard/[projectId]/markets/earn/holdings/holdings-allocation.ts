@@ -5,9 +5,13 @@ import {
   isDecimalString,
   parseDecimalAmount,
 } from "@sdp/solana/amount";
-import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import {
+  type EarnStrategy,
+  type EarnVaultPositionIntermediate,
+  isEarnVaultHoldingEmpty,
+} from "@sdp/types/earn";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
   sumDecimalStrings,
@@ -18,7 +22,8 @@ import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/mar
 
 /**
  * Portfolio-level allocation for the Strategies summary (PRO-1723): available
- * cash in custody wallets and value deployed into vault positions.
+ * cash in custody wallets, the part of it a deposit can start from, and value
+ * deployed into vault positions the project's shelf still lists.
  *
  * ONE function computes every figure the page renders from these reads: both
  * totals and the set of holdings no position records. That is deliberate:
@@ -56,7 +61,7 @@ export interface HoldingsAllocationBalance {
   usdPrice?: number;
 }
 
-/** The slice of a vault position the allocation reads. */
+/** The slice of a vault position the cash and coverage reads take. */
 export interface HoldingsAllocationPosition {
   closedAt: string | null;
   custodyWalletId: string;
@@ -117,10 +122,24 @@ type DeployedAbsence = "unreadable" | "unreconciled";
 export interface HoldingsAllocation {
   /** USD-stable cash across wallets; undefined when any wallet read is unavailable. */
   availableCash: string | undefined;
-  /** Value of open vault positions; undefined when it cannot be certified complete. */
+  /**
+   * The part of `availableCash` a deposit can start from (Strategies' Stablecoins to deposit):
+   * all of it where a swap can fund a deposit, else only the mints the shelf's strategies take.
+   * Undefined when the cash or the shelf could not be read.
+   */
+  depositableCash: string | undefined;
+  /**
+   * Value of open vault positions the shelf lists ("In strategies"); undefined when it cannot be
+   * certified complete.
+   */
   deployedValue: string | undefined;
   /** Set exactly when `deployedValue` is absent. */
   deployedAbsence: DeployedAbsence | undefined;
+  /**
+   * Open positions in strategies the project's shelf no longer lists: withdraw only, and left
+   * out of every figure. Undefined while the shelf cannot say (`HoldingsShelfScope`).
+   */
+  offShelfPositionIds: ReadonlySet<string> | undefined;
   /**
    * Share mints the org demonstrably holds that no open position records, or
    * undefined when that cannot be determined. The strategy table reads this so
@@ -219,22 +238,26 @@ function parIntermediateAmounts(
   return byMint;
 }
 
+/** The cash mints a figure counts: every USD stablecoin, or only these. */
+type CashMints = ReadonlySet<string> | "any";
+
 /**
- * One wallet's USD-stable cash. A par intermediate its OWN open positions hold
- * is already deployed value, so that amount comes off this wallet's balance of
- * the mint and nowhere else: the same mint in another wallet is still cash.
- * A balance short of the recorded amount (the two reads landed at different
- * moments) floors at zero rather than overstating cash.
+ * One wallet's USD-stable cash in the mints given. A par intermediate its OWN
+ * open positions hold is already deployed value, so that amount comes off this
+ * wallet's balance of the mint and nowhere else: the same mint in another
+ * wallet is still cash. A balance short of the recorded amount (the two reads
+ * landed at different moments) floors at zero rather than overstating cash.
  */
 function walletStableCash(
   wallet: HoldingsAllocationWallet,
-  parIntermediates: ReadonlyMap<string, string | undefined>
+  parIntermediates: ReadonlyMap<string, string | undefined>,
+  mints: CashMints
 ): string | undefined {
   if (wallet.balances === undefined) return undefined;
   const unmatched = new Map(parIntermediates);
   const amounts: string[] = [];
   for (const balance of wallet.balances) {
-    if (!isUsdStableBalance(balance)) continue;
+    if (!isUsdStableBalance(balance) || (mints !== "any" && !mints.has(balance.mint))) continue;
     if (!unmatched.has(balance.mint)) {
       amounts.push(balance.uiAmount);
       continue;
@@ -255,13 +278,14 @@ function walletStableCash(
 /** Portfolio cash: one line per distinct address, so a wallet with several rows counts once. */
 function availableStableCash(
   wallets: readonly HoldingsAllocationWallet[] | undefined,
-  openByPublicKey: OpenPositionsByPublicKey | undefined
+  openByPublicKey: OpenPositionsByPublicKey | undefined,
+  mints: CashMints
 ): string | undefined {
   if (wallets === undefined) return undefined;
   const amounts: string[] = [];
   for (const wallet of walletsByPublicKey(wallets).values()) {
     const open = openByPublicKey?.get(wallet.publicKey) ?? [];
-    const cash = walletStableCash(wallet, parIntermediateAmounts(open));
+    const cash = walletStableCash(wallet, parIntermediateAmounts(open), mints);
     // One wallet whose balances could not be read makes the TOTAL unknowable.
     if (cash === undefined) return undefined;
     amounts.push(cash);
@@ -276,9 +300,100 @@ interface HoldingsRateStrategy {
 }
 
 /** A position with the strategy it is in, as a strategy's figures read it. */
-interface HoldingsStrategyPosition extends HoldingsAllocationPosition {
+export interface HoldingsStrategyPosition extends HoldingsAllocationPosition {
   provider: string;
   providerReference: string;
+}
+
+/** A position as the summary reads it: in a strategy, by its own id. */
+export interface HoldingsSummaryPosition extends HoldingsStrategyPosition {
+  id: string;
+}
+
+/**
+ * What the project's own shelf (discovery on its own cluster) says about its holdings: which
+ * strategies it lists, and the mints a deposit into them can start from.
+ */
+export interface HoldingsShelfScope {
+  /**
+   * `earnStrategyReferenceKey` of every strategy the shelf lists, or undefined while it cannot
+   * say: unread, failed, or empty. An empty answer cannot tell "nothing offered" from a catalogue
+   * not synced yet, so it moves no holding off the shelf.
+   */
+  strategyKeys: ReadonlySet<string> | undefined;
+  /**
+   * The mints Stablecoins to deposit counts: any USD stablecoin where a swap can fund a deposit
+   * (`"any"`, mainnet), else the mints the shelf's strategies take, or undefined while that shelf
+   * is unread. Jupiter swaps run on mainnet only, so a devnet deposit starts from its own mint.
+   */
+  depositMints: CashMints | undefined;
+}
+
+/**
+ * The project's own shelf as the summaries read it.
+ *
+ * @param cluster - The project's cluster.
+ * @param strategies - Its shelf, undefined while unread.
+ * @param failed - Whether the latest read failed, which leaves any rows still held stale.
+ * @returns What the shelf lists and what a deposit into it can start from.
+ */
+export function holdingsShelfScope(
+  cluster: SolanaCluster,
+  strategies:
+    | readonly Pick<EarnStrategy, "depositMints" | "provider" | "providerReference">[]
+    | undefined,
+  failed: boolean
+): HoldingsShelfScope {
+  const read = failed ? undefined : strategies;
+  let depositMints: CashMints | undefined;
+  if (cluster === "mainnet-beta") depositMints = "any";
+  else if (read !== undefined)
+    depositMints = new Set(read.flatMap((strategy) => strategy.depositMints));
+  return {
+    strategyKeys:
+      read === undefined || read.length === 0
+        ? undefined
+        : new Set(
+            read.map((strategy) =>
+              earnStrategyReferenceKey(strategy.provider, strategy.providerReference)
+            )
+          ),
+    depositMints,
+  };
+}
+
+/** The open positions whose strategy the shelf no longer lists, or undefined while unknown. */
+function offShelfOpenPositionIds(
+  positions: readonly HoldingsSummaryPosition[] | undefined,
+  strategyKeys: ReadonlySet<string> | undefined
+): ReadonlySet<string> | undefined {
+  if (positions === undefined || strategyKeys === undefined) return undefined;
+  const ids = new Set<string>();
+  for (const position of positions) {
+    if (
+      isOpenVaultPosition(position) &&
+      !strategyKeys.has(earnStrategyReferenceKey(position.provider, position.providerReference))
+    ) {
+      ids.add(position.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * The positions the figures count: all but those off the shelf. The same array while nothing is,
+ * so a memo over it holds.
+ *
+ * @param positions - The positions read.
+ * @param offShelfPositionIds - The allocation's off-shelf partition, undefined while unknown.
+ * @returns The positions "In strategies" and its rows sum.
+ */
+export function onShelfPositions<Position extends { id: string }>(
+  positions: readonly Position[] | undefined,
+  offShelfPositionIds: ReadonlySet<string> | undefined
+): readonly Position[] | undefined {
+  if (positions === undefined || !offShelfPositionIds?.size) return positions;
+  return positions.filter(({ id }) => !offShelfPositionIds.has(id));
 }
 
 /**
@@ -469,29 +584,44 @@ function resolveWalletCoverage({
   return { unrecordedShareMints, someWalletUnreadable };
 }
 
+/**
+ * Every figure the summaries show, from one set of reads. A holding off the shelf still records
+ * its shares and still holds its par intermediate, so it stays in the coverage witness and the
+ * cash subtraction; it leaves only the deployed sum.
+ */
 export function summarizeHoldingsAllocation({
   positions,
   shareMints,
+  shelf,
   wallets,
 }: {
-  positions: readonly HoldingsAllocationPosition[] | undefined;
+  positions: readonly HoldingsSummaryPosition[] | undefined;
   shareMints: VaultShareMintVocabulary;
+  shelf: HoldingsShelfScope;
   wallets: readonly HoldingsAllocationWallet[] | undefined;
 }): HoldingsAllocation {
   const openByPublicKey =
     wallets === undefined || positions === undefined
       ? undefined
       : openPositionsByPublicKey(wallets, positions);
-  const availableCash = availableStableCash(wallets, openByPublicKey);
+  const availableCash = availableStableCash(wallets, openByPublicKey, "any");
+  let depositableCash: string | undefined;
+  if (shelf.depositMints === "any") depositableCash = availableCash;
+  else if (shelf.depositMints !== undefined) {
+    depositableCash = availableStableCash(wallets, openByPublicKey, shelf.depositMints);
+  }
   const { someWalletUnreadable, unrecordedShareMints } = resolveWalletCoverage({
     openByPublicKey,
     shareMints,
     wallets,
   });
+  const offShelfPositionIds = offShelfOpenPositionIds(positions, shelf.strategyKeys);
 
   // A holding no position records makes the recorded sum a floor, not a total.
   const certified = unrecordedShareMints !== undefined && unrecordedShareMints.size === 0;
-  const deployedValue = certified ? deployedVaultValue(positions) : undefined;
+  const deployedValue = certified
+    ? deployedVaultValue(onShelfPositions(positions, offShelfPositionIds))
+    : undefined;
 
   const readFailed = positions === undefined || wallets === undefined || someWalletUnreadable;
   let deployedAbsence: DeployedAbsence | undefined;
@@ -499,7 +629,14 @@ export function summarizeHoldingsAllocation({
     // A certified total can still be absent when a position value could not be read.
     deployedAbsence = certified || readFailed ? "unreadable" : "unreconciled";
   }
-  return { availableCash, deployedValue, deployedAbsence, unrecordedShareMints };
+  return {
+    availableCash,
+    depositableCash,
+    deployedValue,
+    deployedAbsence,
+    offShelfPositionIds,
+    unrecordedShareMints,
+  };
 }
 
 function deployedSummaryHint(absence: DeployedAbsence | undefined) {
@@ -517,17 +654,76 @@ function deployedSummaryHint(absence: DeployedAbsence | undefined) {
   }
 }
 
-/** Combine authoritative per-token earnings only when all tokens are USD stablecoins. */
+type EarnedSummary = Pick<
+  EarnCorePositionSummary,
+  "costBasisCoverage" | "totalsByStrategy" | "totalsByToken"
+>;
+
+/**
+ * The token totals earned to date counts. A strategy the shelf no longer lists stays out, as its
+ * holdings stay out of In strategies. The API builds each strategy's totals from the same
+ * holdings as the token totals, so with nothing off the shelf these are the token totals alone.
+ */
+function countedTokenTotals(summary: EarnedSummary, strategyKeys: ReadonlySet<string> | undefined) {
+  const onShelf = (strategy: { provider: string; providerReference: string }) =>
+    strategyKeys === undefined ||
+    strategyKeys.has(earnStrategyReferenceKey(strategy.provider, strategy.providerReference));
+  return summary.totalsByStrategy.every(onShelf)
+    ? summary.totalsByToken
+    : summary.totalsByStrategy.filter(onShelf).flatMap((strategy) => strategy.totalsByToken);
+}
+
+/**
+ * Combine authoritative per-token earnings only when all tokens are USD stablecoins, counting
+ * only strategies the shelf lists (`countedTokenTotals`).
+ *
+ * @param summary - The API's position summary.
+ * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
+ * @returns The net return in dollars, or undefined while it cannot be stated.
+ */
 export function holdingsEarnedUsd(
-  summary: Pick<EarnCorePositionSummary, "costBasisCoverage" | "totalsByToken"> | undefined
+  summary: EarnedSummary | undefined,
+  strategyKeys: ReadonlySet<string> | undefined
 ): string | undefined {
   if (summary?.costBasisCoverage !== "complete") return undefined;
   const amounts: string[] = [];
-  for (const { earned, tokenMint } of summary.totalsByToken) {
+  for (const { earned, tokenMint } of countedTokenTotals(summary, strategyKeys)) {
     if (earned === null || !isWellKnownUsdStableMint(tokenMint)) return undefined;
     amounts.push(earned);
   }
   return amounts.length === 0 ? "0" : sumSignedDecimalAmounts(amounts);
+}
+
+/**
+ * Whether earned to date is on its way, so the reading shows as refreshing, not unavailable. The
+ * API withholds `earned` for 30 seconds after a movement settles, and a total it withholds for
+ * that alone still states its `costBasis` and `tokenValue`. A targeted read withholds the whole
+ * summary until the next full read, and the last certified one predates the movement behind it,
+ * so there a null `costBasis` (a movement settling then) waits too. A missing `tokenValue`,
+ * unknown coverage or a mint not valued at par is lasting.
+ *
+ * @param summary - The latest read's summary, undefined while a targeted read withholds it.
+ * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
+ * @param lastCertified - The last summary a full read certified, while `summary` is withheld.
+ * @returns True while every counted total withheld from `holdingsEarnedUsd` is only waiting.
+ */
+export function holdingsEarnedPending(
+  summary: EarnedSummary | undefined,
+  strategyKeys: ReadonlySet<string> | undefined,
+  lastCertified?: EarnedSummary
+): boolean {
+  const withheld = summary === undefined;
+  const read = summary ?? lastCertified;
+  if (read?.costBasisCoverage !== "complete") return false;
+  // A withheld summary waits on the next full read even where the last one stated every figure.
+  let pending = withheld;
+  for (const total of countedTokenTotals(read, strategyKeys)) {
+    if (!isWellKnownUsdStableMint(total.tokenMint)) return false;
+    if (total.earned !== null) continue;
+    if (total.tokenValue === undefined || (total.costBasis === null && !withheld)) return false;
+    pending = true;
+  }
+  return pending;
 }
 
 /**

@@ -53,19 +53,6 @@ export function observeVaultMovementCommit<Movement extends TrackedVaultMovement
   return { ...movement, committedObservedAt: now };
 }
 
-export function vaultActivities<
-  Deposit extends TrackedVaultMovement,
-  Withdrawal extends TrackedVaultMovement,
->(
-  deposits: readonly Deposit[],
-  withdrawals: readonly Withdrawal[]
-): ({ kind: "deposit"; movement: Deposit } | { kind: "withdrawal"; movement: Withdrawal })[] {
-  return [
-    ...deposits.map((movement) => ({ kind: "deposit" as const, movement })),
-    ...withdrawals.map((movement) => ({ kind: "withdrawal" as const, movement })),
-  ];
-}
-
 /** Read again after confirmation, including recovery and provider-order activity. */
 export function pendingVaultBalanceReads<Activity extends VaultActivity>(
   activities: readonly Activity[],

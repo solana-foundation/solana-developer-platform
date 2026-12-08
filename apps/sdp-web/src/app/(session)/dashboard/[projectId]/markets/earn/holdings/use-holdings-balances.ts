@@ -288,6 +288,8 @@ export function useHoldingsBalances(activities: readonly VaultActivity[]) {
     /** When the latest positions read landed, in epoch milliseconds. */
     positionsReadAt: latestRead?.landedAt,
     positionSummary: latestRead?.summary,
+    /** The last certified summary while a targeted read withholds `positionSummary`. */
+    lastCertifiedPositionSummary: latestRead?.lastCertifiedSummary,
     wallets: funding.wallets,
     walletsError: funding.error || refreshError,
     walletsLoading: funding.isLoading,

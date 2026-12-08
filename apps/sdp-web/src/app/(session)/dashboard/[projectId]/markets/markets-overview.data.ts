@@ -1,13 +1,13 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import {
-  isTerminalOperationStatus,
-  isUnsuccessfulOperationStatus,
-  type Operation,
-} from "@sdp/types/operations";
+import { isUnsuccessfulOperationStatus, type Operation } from "@sdp/types/operations";
 import { isPositiveDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn/earn-decimal";
 import { positionDisplayName } from "./earn/earn-format";
-import { type EarnMovement, isEarnMovement } from "./earn/earn-movement-status";
+import {
+  type EarnMovement,
+  isEarnMovement,
+  isEarnMovementInFlight,
+} from "./earn/earn-movement-status";
 import { earnStrategyRateValue, earnStrategyReferenceKey } from "./earn/earn-strategy";
 import {
   type HoldingsAllocation,
@@ -31,17 +31,12 @@ const RECENT_MOVEMENT_LIMIT = 5;
  */
 export type MarketsHeroState = "loading" | "failed" | "zero" | "ready";
 
-/** Whether a movement is still moving money: submitted, signing, queued or settling. */
-function isMovementInFlight(operation: Operation): boolean {
-  return isEarnMovement(operation) && !isTerminalOperationStatus(operation.status);
-}
-
 /**
  * The hero's state, from the same summary Strategies reads and the shared movements feed.
  */
 export function resolveMarketsHeroState(input: {
   readStage: HoldingsReadStage;
-  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedValue">;
+  allocation: Pick<HoldingsAllocation, "availableCash" | "deployedValue" | "offShelfPositionIds">;
   movements: { operations: readonly Operation[] | undefined; failed: boolean };
 }): MarketsHeroState {
   switch (input.readStage) {
@@ -55,16 +50,19 @@ export function resolveMarketsHeroState(input: {
       throw new Error(`Unhandled holdings read stage: ${String(exhaustive)}`);
     }
   }
-  const { availableCash, deployedValue } = input.allocation;
+  const { availableCash, deployedValue, offShelfPositionIds } = input.allocation;
   // Zero needs both figures known and empty: an unknown one may hide money, so it reads ready.
+  // A holding off the shelf is in neither figure but is still money at work.
   const empty = (value: string | undefined) => value !== undefined && !isPositiveDecimal(value);
-  if (!empty(deployedValue) || !empty(availableCash)) return "ready";
+  if (!empty(deployedValue) || !empty(availableCash) || (offShelfPositionIds?.size ?? 0) > 0) {
+    return "ready";
+  }
   // Money on the move is in neither figure: a deposit that has left the wallet but not reached
   // its position, or a withdrawal queued for payment. So zero waits for the feed, and a feed that
   // could not be read may hide one, as an unknown figure may.
   const { failed, operations } = input.movements;
   if (operations === undefined) return failed ? "ready" : "loading";
-  return operations.some(isMovementInFlight) ? "ready" : "zero";
+  return operations.some(isEarnMovementInFlight) ? "ready" : "zero";
 }
 
 /** One strategy the project holds, summed across the wallets that hold it. */
@@ -115,10 +113,11 @@ function heldStrategyUsdValue(row: MarketsHeldStrategy): string | undefined {
 }
 
 /**
- * The strategies the project holds through its open positions (the set "In strategies" sums),
- * one row per strategy and deposit token. Known USD values rank first, largest first, followed by
- * unpriced rows in their original order. Each row displays the value Strategies reports in its own
- * deposit token. The shelf supplies the strategy name and rate, with the position label as fallback.
+ * The strategies the project holds through its open positions, one row per strategy and deposit
+ * token. Pass the positions "In strategies" sums (`onShelfPositions`), so a holding the shelf no
+ * longer lists stays out of both. Known USD values rank first, largest first, followed by unpriced
+ * rows in their original order. Each row displays the value Strategies reports in its own deposit
+ * token. The shelf supplies the strategy name and rate, with the position label as fallback.
  *
  * The hero holds `MARKETS_HELD_STRATEGY_LIMIT` rows whatever it lists, so its height never
  * changes with what loads. Past that many strategies the last row sums the rest when all have a

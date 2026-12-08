@@ -1,14 +1,19 @@
 import type { EarnCoreTokenTotal } from "@sdp/types/earn-core";
 import { SOL_MINT, type WellKnownTokenSymbol, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
+import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
   estimatedHoldingsApy,
   type HoldingsAllocationBalance,
-  type HoldingsAllocationPosition,
   type HoldingsAllocationWallet,
+  type HoldingsShelfScope,
+  type HoldingsSummaryPosition,
   heldVaultShareMints,
+  holdingsEarnedPending,
   holdingsEarnedUsd,
+  holdingsShelfScope,
   isOpenVaultPosition,
+  onShelfPositions,
   summarizeHoldingsAllocation,
   type VaultShareMintVocabulary,
 } from "./holdings-allocation";
@@ -38,24 +43,148 @@ describe("holdingsEarnedUsd", () => {
     };
   }
 
+  function strategy(providerReference: string, totalsByToken: EarnCoreTokenTotal[]) {
+    return {
+      provider: "kamino",
+      providerReference,
+      label: providerReference,
+      walletCount: 1,
+      positionCount: 1,
+      totalsByToken,
+    };
+  }
+
+  /** A summary whose one strategy holds every token total. */
+  function summary(totalsByToken: EarnCoreTokenTotal[], coverage: "complete" | "unknown") {
+    return {
+      costBasisCoverage: coverage,
+      totalsByStrategy: totalsByToken.length === 0 ? [] : [strategy("vault-a", totalsByToken)],
+      totalsByToken,
+    };
+  }
+
   it("uses the API net figures without summing individual position balances", () => {
     expect(
-      holdingsEarnedUsd({
-        costBasisCoverage: "complete",
-        totalsByToken: [token(USDC_MINT, "-0.000002"), token(USDG_MINT, "0.000001")],
-      })
+      holdingsEarnedUsd(
+        summary([token(USDC_MINT, "-0.000002"), token(USDG_MINT, "0.000001")], "complete"),
+        undefined
+      )
     ).toBe("-0.000001");
-    expect(holdingsEarnedUsd({ costBasisCoverage: "complete", totalsByToken: [] })).toBe("0");
+    expect(holdingsEarnedUsd(summary([], "complete"), undefined)).toBe("0");
   });
 
   it("withholds the amount when cost basis, earnings, or dollar value is unknown", () => {
-    expect(holdingsEarnedUsd(undefined)).toBeUndefined();
-    expect(holdingsEarnedUsd({ costBasisCoverage: "unknown", totalsByToken: [] })).toBeUndefined();
+    expect(holdingsEarnedUsd(undefined, undefined)).toBeUndefined();
+    expect(holdingsEarnedUsd(summary([], "unknown"), undefined)).toBeUndefined();
     for (const total of [token(USDC_MINT, null), token(UNKNOWN_MINT, "1")]) {
-      expect(
-        holdingsEarnedUsd({ costBasisCoverage: "complete", totalsByToken: [total] })
-      ).toBeUndefined();
+      expect(holdingsEarnedUsd(summary([total], "complete"), undefined)).toBeUndefined();
     }
+  });
+
+  it("leaves a strategy the shelf no longer lists out of the net return", () => {
+    const totals = {
+      costBasisCoverage: "complete" as const,
+      totalsByStrategy: [
+        strategy("vault-a", [token(USDC_MINT, "2")]),
+        // Off the shelf, and unpriceable: it would withhold the figure if it counted.
+        strategy("vault-gone", [token(UNKNOWN_MINT, "5")]),
+      ],
+      totalsByToken: [token(USDC_MINT, "2"), token(UNKNOWN_MINT, "5")],
+    };
+
+    expect(
+      holdingsEarnedUsd(totals, new Set([earnStrategyReferenceKey("kamino", "vault-a")]))
+    ).toBe("2");
+    // Until the shelf can say, nothing leaves it.
+    expect(holdingsEarnedUsd(totals, undefined)).toBeUndefined();
+  });
+});
+
+describe("holdingsEarnedPending", () => {
+  /** A token total as the API reads it right after a deposit settles: only `earned` withheld. */
+  function settling(tokenMint = USDC_MINT): EarnCoreTokenTotal {
+    return {
+      tokenMint,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      tokenValue: "150.000001",
+      costBasis: "150",
+      earned: null,
+    };
+  }
+  const known: EarnCoreTokenTotal = { ...settling(USDG_MINT), earned: "0.000001" };
+  // A movement still settling or a queued request open: the ledger cannot state the principal.
+  const unsettled: EarnCoreTokenTotal = { ...settling(), costBasis: null };
+  const unavailable: EarnCoreTokenTotal = {
+    tokenMint: USDC_MINT,
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 1,
+    costBasis: "150",
+    earned: null,
+  };
+
+  /** A summary with one strategy per token total, `vault-0` onward. */
+  function summary(
+    totalsByToken: EarnCoreTokenTotal[],
+    coverage: "complete" | "unknown" = "complete"
+  ) {
+    return {
+      costBasisCoverage: coverage,
+      totalsByStrategy: totalsByToken.map((total, index) => ({
+        provider: "kamino",
+        providerReference: `vault-${index}`,
+        label: `vault-${index}`,
+        walletCount: 1,
+        positionCount: 1,
+        totalsByToken: [total],
+      })),
+      totalsByToken,
+    };
+  }
+
+  it("waits on earned while the API withholds it only for a movement that just settled", () => {
+    expect(holdingsEarnedPending(summary([settling()]), undefined)).toBe(true);
+    // A known figure beside it still waits on the settling one.
+    expect(holdingsEarnedPending(summary([settling(), known]), undefined)).toBe(true);
+    expect(holdingsEarnedUsd(summary([settling(), known]), undefined)).toBeUndefined();
+  });
+
+  it("leaves earned unavailable when a lasting reason withholds it", () => {
+    expect(holdingsEarnedPending(undefined, undefined)).toBe(false);
+    expect(holdingsEarnedPending(summary([known]), undefined)).toBe(false);
+    expect(holdingsEarnedPending(summary([settling()], "unknown"), undefined)).toBe(false);
+    for (const total of [unsettled, unavailable, settling(UNKNOWN_MINT)]) {
+      expect(holdingsEarnedPending(summary([total]), undefined)).toBe(false);
+      // A lasting reason beside a settling total keeps the figure unavailable.
+      expect(holdingsEarnedPending(summary([settling(), total]), undefined)).toBe(false);
+    }
+  });
+
+  it("waits through a withheld summary unless the last certified one had a lasting reason", () => {
+    // The carried summary predates the movement behind the targeted read, so one read while that
+    // movement settled (a null cost basis) waits as well.
+    for (const carried of [summary([known]), summary([settling()]), summary([unsettled])]) {
+      expect(holdingsEarnedPending(undefined, undefined, carried)).toBe(true);
+    }
+    for (const lasting of [
+      summary([unavailable]),
+      summary([settling(UNKNOWN_MINT)]),
+      summary([known], "unknown"),
+    ]) {
+      expect(holdingsEarnedPending(undefined, undefined, lasting)).toBe(false);
+    }
+    // A summary of its own decides, whatever the last certified one stated.
+    expect(holdingsEarnedPending(summary([unsettled]), undefined, summary([known]))).toBe(false);
+  });
+
+  it("counts only strategies the shelf lists", () => {
+    const totals = summary([known, settling()]);
+    const shelf = (reference: string) => new Set([earnStrategyReferenceKey("kamino", reference)]);
+
+    expect(holdingsEarnedPending(totals, shelf("vault-0"))).toBe(false);
+    expect(holdingsEarnedPending(totals, shelf("vault-1"))).toBe(true);
   });
 });
 
@@ -67,10 +196,13 @@ function wallet(
   return { id, publicKey, balances };
 }
 
-function openPosition(overrides: Partial<HoldingsAllocationPosition>): HoldingsAllocationPosition {
+function openPosition(overrides: Partial<HoldingsSummaryPosition>): HoldingsSummaryPosition {
   return {
     closedAt: null,
     custodyWalletId: "wallet-a",
+    id: "position-a",
+    provider: "kamino",
+    providerReference: "vault-a",
     shareMint: SHARE_MINT,
     shares: "10",
     tokenMint: USDC_MINT,
@@ -84,16 +216,21 @@ function vocabulary(...known: string[]): VaultShareMintVocabulary {
   return { known: new Set(known), complete: true };
 }
 
+/** A shelf that cannot say yet and takes any stablecoin: mainnet before discovery reads. */
+const UNKNOWN_SHELF: HoldingsShelfScope = { strategyKeys: undefined, depositMints: "any" };
+
 function summarize({
   positions,
   shareMints = vocabulary(SHARE_MINT),
+  shelf = UNKNOWN_SHELF,
   wallets,
 }: {
-  positions: HoldingsAllocationPosition[] | undefined;
+  positions: HoldingsSummaryPosition[] | undefined;
   shareMints?: VaultShareMintVocabulary;
+  shelf?: HoldingsShelfScope;
   wallets: HoldingsAllocationWallet[] | undefined;
 }) {
-  return summarizeHoldingsAllocation({ positions, shareMints, wallets });
+  return summarizeHoldingsAllocation({ positions, shareMints, shelf, wallets });
 }
 
 describe("summarizeHoldingsAllocation figures", () => {
@@ -527,5 +664,155 @@ describe("an incomplete share-mint vocabulary", () => {
     });
 
     expect(summary.deployedValue).toBeUndefined();
+  });
+});
+
+describe("the project's shelf", () => {
+  const ON_SHELF = earnStrategyReferenceKey("kamino", "vault-a");
+  const OFF_SHELF_SHARE_MINT = "ShareOffShelf111111111111111111111111111111";
+  const offShelf = openPosition({
+    id: "position-off",
+    providerReference: "vault-gone",
+    shareMint: OFF_SHELF_SHARE_MINT,
+    tokenValue: "50",
+  });
+  const shelf = (depositMints: HoldingsShelfScope["depositMints"] = "any") => ({
+    strategyKeys: new Set([ON_SHELF]),
+    depositMints,
+  });
+
+  it("leaves a holding it no longer lists out of In strategies", () => {
+    const summary = summarize({
+      wallets: [wallet([{ mint: USDC_MINT, uiAmount: "10" }])],
+      positions: [openPosition({ tokenValue: "100" }), offShelf],
+      shareMints: vocabulary(SHARE_MINT, OFF_SHELF_SHARE_MINT),
+      shelf: shelf(),
+    });
+
+    expect(summary.deployedValue).toBe("100");
+    expect(summary.offShelfPositionIds).toEqual(new Set(["position-off"]));
+  });
+
+  it("still counts its shares as recorded, so the total stays certified", () => {
+    const summary = summarize({
+      wallets: [
+        wallet([
+          { mint: USDC_MINT, uiAmount: "10" },
+          { mint: OFF_SHELF_SHARE_MINT, uiAmount: "5" },
+        ]),
+      ],
+      positions: [openPosition({ tokenValue: "100" }), offShelf],
+      shareMints: vocabulary(SHARE_MINT, OFF_SHELF_SHARE_MINT),
+      shelf: shelf(),
+    });
+
+    expect(summary.unrecordedShareMints?.size).toBe(0);
+    expect(summary.deployedValue).toBe("100");
+  });
+
+  it("moves nothing off while it cannot say", () => {
+    const summary = summarize({
+      wallets: [wallet([])],
+      positions: [openPosition({ tokenValue: "100" }), offShelf],
+      shareMints: vocabulary(SHARE_MINT, OFF_SHELF_SHARE_MINT),
+    });
+
+    expect(summary.offShelfPositionIds).toBeUndefined();
+    expect(summary.deployedValue).toBe("150");
+  });
+
+  it("counts every USD stablecoin to deposit where a swap can fund one", () => {
+    const summary = summarize({
+      wallets: [
+        wallet([
+          { mint: USDC_MINT, uiAmount: "10" },
+          { mint: USDG_MINT, uiAmount: "5" },
+        ]),
+      ],
+      positions: [],
+      shelf: shelf("any"),
+    });
+
+    expect(summary.depositableCash).toBe("15");
+    expect(summary.depositableCash).toBe(summary.availableCash);
+  });
+
+  it("counts only the mints a strategy takes where none can", () => {
+    const summary = summarize({
+      wallets: [
+        wallet([
+          { mint: USDC_MINT, uiAmount: "10" },
+          { mint: USDG_MINT, uiAmount: "5" },
+        ]),
+      ],
+      positions: [],
+      shelf: shelf(new Set([USDC_MINT])),
+    });
+
+    expect(summary.availableCash).toBe("15");
+    expect(summary.depositableCash).toBe("10");
+  });
+
+  it("states no stablecoins to deposit while the deposit mints are unread", () => {
+    const summary = summarize({
+      wallets: [wallet([{ mint: USDC_MINT, uiAmount: "10" }])],
+      positions: [],
+      shelf: { strategyKeys: undefined, depositMints: undefined },
+    });
+
+    expect(summary.availableCash).toBe("10");
+    expect(summary.depositableCash).toBeUndefined();
+  });
+});
+
+describe("holdingsShelfScope", () => {
+  const strategies = [
+    { depositMints: [USDC_MINT], provider: "kamino", providerReference: "vault-a" },
+    { depositMints: [USDC_MINT, USDG_MINT], provider: "veda", providerReference: "vault-b" },
+  ];
+
+  it("takes any stablecoin on mainnet and lists the shelf's strategies", () => {
+    expect(holdingsShelfScope("mainnet-beta", strategies, false)).toEqual({
+      strategyKeys: new Set([
+        earnStrategyReferenceKey("kamino", "vault-a"),
+        earnStrategyReferenceKey("veda", "vault-b"),
+      ]),
+      depositMints: "any",
+    });
+  });
+
+  it("takes only the shelf's deposit mints off mainnet", () => {
+    expect(holdingsShelfScope("devnet", strategies, false).depositMints).toEqual(
+      new Set([USDC_MINT, USDG_MINT])
+    );
+  });
+
+  it("says nothing from an unread, failed, or empty shelf", () => {
+    expect(holdingsShelfScope("devnet", undefined, false)).toEqual({
+      strategyKeys: undefined,
+      depositMints: undefined,
+    });
+    // A failed read's rows are stale, so they scope nothing.
+    expect(holdingsShelfScope("devnet", strategies, true)).toEqual({
+      strategyKeys: undefined,
+      depositMints: undefined,
+    });
+    expect(holdingsShelfScope("mainnet-beta", [], false)).toEqual({
+      strategyKeys: undefined,
+      depositMints: "any",
+    });
+  });
+});
+
+describe("onShelfPositions", () => {
+  const positions = [openPosition({ id: "a" }), openPosition({ id: "b" })];
+
+  it("returns the same array while nothing is off the shelf", () => {
+    expect(onShelfPositions(positions, undefined)).toBe(positions);
+    expect(onShelfPositions(positions, new Set())).toBe(positions);
+  });
+
+  it("drops the positions off the shelf", () => {
+    expect(onShelfPositions(positions, new Set(["b"]))).toEqual([positions[0]]);
   });
 });

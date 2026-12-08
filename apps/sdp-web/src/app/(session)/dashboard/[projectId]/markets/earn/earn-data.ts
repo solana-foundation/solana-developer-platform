@@ -258,6 +258,11 @@ export async function fetchEarnVaultPositions(
 export interface EarnVaultPositionsRead {
   positions: EarnVaultPosition[];
   summary?: EarnCorePositionSummary;
+  /**
+   * While a targeted or superseded read withholds `summary`, the last one a full read certified,
+   * so a reader can tell whether earned to date only waits on the next full read, which drops it.
+   */
+  lastCertifiedSummary?: EarnCorePositionSummary;
   startedAt: number;
   landedAt: number;
   afterMovementIds?: readonly string[];
@@ -529,9 +534,27 @@ function retainedMinimumSlot(read: EarnVaultPositionsRead, observed: ReadonlyMap
 }
 
 /**
+ * A read that cannot certify the portfolio withholds its summary and carries the last certified
+ * one.
+ */
+function mergedSummary(
+  incoming: EarnVaultPositionsRead,
+  previous: EarnVaultPositionsRead | undefined,
+  withheld: boolean
+): Pick<EarnVaultPositionsRead, "summary" | "lastCertifiedSummary"> {
+  if (!withheld) return { summary: incoming.summary, lastCertifiedSummary: undefined };
+  return {
+    summary: undefined,
+    lastCertifiedSummary: previous?.summary ?? previous?.lastCertifiedSummary,
+  };
+}
+
+/**
  * Live position values refresh while the surface is mounted, idling while none exists
  * (`earnVaultPositionsRefreshInterval`); `reads` keeps the recent history, newest last. The poll
- * and explicit refreshes share one in-flight read when their requests are identical.
+ * and explicit refreshes share one in-flight read when their requests are identical. A targeted
+ * refresh reads only the changed positions and withholds the summary, carrying the last certified
+ * one, until the next full read.
  */
 export function useEarnVaultPositions() {
   const afterMovementIds = useRef<readonly string[]>([]);
@@ -553,17 +576,17 @@ export function useEarnVaultPositions() {
         ])
       );
       // A partial or superseded read cannot certify the portfolio's aggregate.
-      let summary = incoming.summary;
+      let withheld = targeted;
       for (const position of latest.current?.positions ?? []) {
         if ((observedVersions.current.get(position.id) ?? -1) > readVersion) {
           positions.set(position.id, position);
-          summary = undefined;
+          withheld = true;
         }
       }
       for (const id of closed.current) {
         if ((observedVersions.current.get(id) ?? -1) > readVersion) {
           positions.delete(id);
-          summary = undefined;
+          withheld = true;
         }
       }
       const minimumSlot = retainedMinimumSlot(incoming, observedSlots.current);
@@ -582,7 +605,12 @@ export function useEarnVaultPositions() {
         if (slot !== undefined)
           observedSlots.current.set(position.id, Math.max(previousSlot ?? 0, slot));
       }
-      const merged = { ...incoming, summary, minimumSlot, positions: [...positions.values()] };
+      const merged = {
+        ...incoming,
+        ...mergedSummary(incoming, latest.current, withheld),
+        minimumSlot,
+        positions: [...positions.values()],
+      };
       latest.current = merged;
       return merged;
     },

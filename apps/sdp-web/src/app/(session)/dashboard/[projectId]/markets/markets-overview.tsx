@@ -56,6 +56,7 @@ import {
   formatProviderApy,
   formatTokenValue,
   formatUsd,
+  netReturnReading,
   tokenSymbol,
 } from "./earn/earn-format";
 import {
@@ -67,7 +68,11 @@ import {
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
 import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
-import { type HoldingsAllocation, holdingsSummaryHints } from "./earn/holdings/holdings-allocation";
+import {
+  type HoldingsAllocation,
+  holdingsSummaryHints,
+  onShelfPositions,
+} from "./earn/holdings/holdings-allocation";
 import { useHoldingsSummary } from "./earn/holdings/use-holdings-summary";
 import {
   heldStrategies,
@@ -191,12 +196,15 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
 function MarketsHero({
   allocation,
   earned,
+  earnedPending,
   positions,
   refreshing,
   strategies,
 }: {
   allocation: HoldingsAllocation;
   earned: string | undefined;
+  /** Earned waits on a movement that just settled, so it shows as refreshing. */
+  earnedPending: boolean;
   positions: readonly EarnVaultPosition[] | undefined;
   refreshing: boolean;
   strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
@@ -204,12 +212,17 @@ function MarketsHero({
   const t = useTranslations();
   const locale = useLocale();
   const hints = holdingsSummaryHints(allocation);
-  const { unrecordedShareMints } = allocation;
+  const { offShelfPositionIds, unrecordedShareMints } = allocation;
   const held = useMemo(
-    () => heldStrategies(positions, strategies, unrecordedShareMints),
-    [positions, strategies, unrecordedShareMints]
+    () =>
+      heldStrategies(
+        onShelfPositions(positions, offShelfPositionIds),
+        strategies,
+        unrecordedShareMints
+      ),
+    [offShelfPositionIds, positions, strategies, unrecordedShareMints]
   );
-  const loss = earned?.startsWith("-") ?? false;
+  const net = netReturnReading(earned);
   return (
     <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
       <MarketsHeroFrame
@@ -226,15 +239,15 @@ function MarketsHero({
               {
                 id: "earned",
                 label: t(
-                  loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
+                  net.loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
                 ),
-                value: formatUsd(loss ? earned?.slice(1) : earned, locale),
+                value: formatUsd(net.amount, locale),
                 hint: t(
                   earned === undefined
                     ? "DashboardMarkets.overview.earnedUnavailable"
                     : "DashboardMarkets.overview.earnedCaption"
                 ),
-                refreshing,
+                refreshing: refreshing || earnedPending,
               },
             ]}
           />
@@ -527,7 +540,7 @@ function EarnMarketsOverview({
   dvp: boolean;
 }) {
   const t = useTranslations();
-  const { allocation, balances, earnedUsd, readStage, shelf, retryFailedReads } =
+  const { allocation, balances, earnedPending, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
   const { balancesRefreshing, positions } = balances;
   const {
@@ -558,6 +571,7 @@ function EarnMarketsOverview({
             custody={custody}
             dvp={dvp}
             earned={earnedUsd}
+            earnedPending={earnedPending}
             hero={hero}
             onRetry={retry}
             positions={positions}

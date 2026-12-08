@@ -1,12 +1,13 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import {
   isMovementOperationStatus,
+  isTerminalOperationStatus,
   type MovementOperationStatus,
   type Operation,
 } from "@sdp/types/operations";
 import type { StatusTone } from "@sdp/ui/status-text";
 import { EARN_OPERATION_STATUS_TONE, positionDisplayName } from "./earn-format";
-import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
+import { earnWithdrawalPositionIds, isWithdrawalPosition } from "./earn-withdrawal-recovery";
 
 /**
  * How a movement reads in a list: its direction joined to where it stands ("Depositing",
@@ -44,6 +45,84 @@ export function isEarnMovement<T extends Pick<Operation, "status">>(
 export type EarnMovement<T extends Pick<Operation, "status"> = Operation> = T & {
   status: MovementOperationStatus;
 };
+
+/**
+ * Whether a movement is still moving money: queued, waiting on a signature, submitted or
+ * settling with its provider.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether it is a movement that has not ended.
+ */
+export function isEarnMovementInFlight<T extends Pick<Operation, "status">>(
+  operation: T
+): operation is EarnMovement<T> {
+  return isEarnMovement(operation) && !isTerminalOperationStatus(operation.status);
+}
+
+/** The position a deposit adds to, or undefined when it opens one. */
+type EarnTopUpPosition = (
+  intent: Extract<Operation["intent"], { kind: "earn.deposit" }>
+) => string | undefined;
+
+/**
+ * Finds the position a deposit tops up before SDP records it: the one its custody wallet already
+ * holds in its strategy. SDP names a deposit's position only once its signed transaction lands,
+ * so a top-up still queued or waiting on a signature has no `result` to read it from.
+ *
+ * @param positions - The positions a list shows.
+ * @param strategies - The shelf, to read a deposit's strategy as its provider and reference.
+ * @returns The lookup; a first deposit, or one from an owner address, finds nothing.
+ */
+export function earnTopUpPosition(
+  positions: readonly Pick<
+    EarnVaultPosition,
+    "custodyWalletId" | "id" | "provider" | "providerReference"
+  >[],
+  strategies: readonly Pick<EarnStrategy, "id" | "provider" | "providerReference">[] | undefined
+): EarnTopUpPosition {
+  const holding = (walletId: string, provider: string, providerReference: string) =>
+    JSON.stringify([walletId, provider, providerReference]);
+  const positionByHolding = new Map<string, string>();
+  for (const position of positions) {
+    const key = holding(position.custodyWalletId, position.provider, position.providerReference);
+    if (!positionByHolding.has(key)) positionByHolding.set(key, position.id);
+  }
+  const strategyById = new Map(strategies?.map((strategy) => [strategy.id, strategy] as const));
+  return ({ source, strategyId }) => {
+    const strategy = strategyById.get(strategyId);
+    if (strategy === undefined || !("walletId" in source)) return undefined;
+    return positionByHolding.get(
+      holding(source.walletId, strategy.provider, strategy.providerReference)
+    );
+  };
+}
+
+/**
+ * Each position's newest movement still under way, from the shared feed (newest first): a
+ * withdrawal by the position it names, a deposit by the position SDP records it settling into or,
+ * before SDP records one, the position it tops up. A position with none has nothing moving.
+ *
+ * @param operations - The shared feed, undefined while it loads.
+ * @param topUpPosition - Finds a deposit's position before SDP records it (`earnTopUpPosition`).
+ * @returns The in-flight movement per position id.
+ */
+export function earnInFlightMovementByPosition(
+  operations: readonly Operation[] | undefined,
+  topUpPosition?: EarnTopUpPosition
+): ReadonlyMap<string, EarnMovement> {
+  const byPosition = new Map<string, EarnMovement>();
+  for (const operation of operations ?? []) {
+    if (!isEarnMovementInFlight(operation)) continue;
+    const positionIds =
+      operation.intent.kind === "earn.withdraw"
+        ? earnWithdrawalPositionIds(operation)
+        : [operation.result?.positionId ?? topUpPosition?.(operation.intent)];
+    for (const id of positionIds) {
+      if (id !== undefined && !byPosition.has(id)) byPosition.set(id, operation);
+    }
+  }
+  return byPosition;
+}
 
 /**
  * The direction a movement reads by where no read names what it moved money in: Deposit or
