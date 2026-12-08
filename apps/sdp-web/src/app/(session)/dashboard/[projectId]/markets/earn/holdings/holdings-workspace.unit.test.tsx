@@ -8,7 +8,7 @@ import {
   earnDepositStyle,
   earnStrategyParticipation,
 } from "@sdp/types/provider-access";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
@@ -140,39 +140,6 @@ const SHARE_MINT = "Share1111111111111111111111111111111111111";
 const CATALOGUE_SHARE_MINT = "ShareCatalogue11111111111111111111111111111";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-// The real menu is a dropdown; render its sections flat so a test can press an option.
-vi.mock("@sdp/ui/filter-menu", () => ({
-  FilterMenu: ({ sections }: { sections: { id: string; content: ReactNode }[] }) => (
-    <div>
-      {sections.map((section) => (
-        <div data-filter-section={section.id} key={section.id}>
-          {section.content}
-        </div>
-      ))}
-    </div>
-  ),
-  FilterMenuOptions: ({
-    onChange,
-    options,
-  }: {
-    onChange: (value: string | undefined) => void;
-    options: { value: string; label: string }[];
-  }) => (
-    <>
-      <button data-filter-option="any" onClick={() => onChange(undefined)} type="button" />
-      {options.map((option) => (
-        <button
-          data-filter-option={option.value}
-          key={option.value}
-          onClick={() => onChange(option.value)}
-          type="button"
-        >
-          {option.label}
-        </button>
-      ))}
-    </>
-  ),
-}));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({ sdpEnvironment: mocks.environment }),
   useCanWrite: () => mocks.canWrite,
@@ -1497,23 +1464,25 @@ describe("EarnHoldingsWorkspace", () => {
 
     const table = strategiesTable();
     const toolbar = section("Available strategies");
-    const choose = (filter: string, value: string) => {
-      const option = toolbar.querySelector(
-        `[data-filter-section="${filter}"] [data-filter-option="${value}"]`
-      );
-      if (!(option instanceof HTMLElement)) throw new Error(`Expected ${filter}: ${value}`);
-      return user.click(option);
+    // The real menu: Filter opens it, a filter's name opens its choices, a choice closes it.
+    // The choice is a plain click: jsdom has no layout, so moving the pointer off the submenu's
+    // trigger closes the submenu before a pointer click lands (as in @sdp/ui's own menu test).
+    const choose = async (filter: string, choice: string) => {
+      await user.click(within(toolbar).getByRole("button", { name: /^Filter/ }));
+      await user.click(await screen.findByRole("menuitem", { name: new RegExp(`^${filter}`) }));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: choice }));
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     };
     const names = () => firstColumn(strategiesTable());
 
-    await choose("asset-class", "rwa");
+    await choose("Asset class", "Real-world assets");
     expect(names()).toEqual(["Veda Treasury FundVeda · Devnet"]);
-    await choose("asset-class", "any");
-    await choose("provider", "kamino");
+    await choose("Asset class", "Any");
+    await choose("Provider", "Kamino");
     expect(names()).not.toContain("Veda Treasury FundVeda · Devnet");
-    await choose("holding", "held");
+    await choose("Holding", "Held");
     expect(names()).toEqual(["Steakhouse USDCKamino · Devnet"]);
-    await choose("holding", "not_held");
+    await choose("Holding", "Not held");
     await user.type(
       screen.getByRole("searchbox", { name: "Search strategy or provider" }),
       "allez"
@@ -1522,7 +1491,7 @@ describe("EarnHoldingsWorkspace", () => {
     // A filter, a search or a sort only reorders the rows: the table stays the same element.
     expect(strategiesTable()).toBe(table);
 
-    await choose("holding", "held");
+    await choose("Holding", "Held");
     expect(screen.getByText("No strategies match")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(names()).toHaveLength(8);
