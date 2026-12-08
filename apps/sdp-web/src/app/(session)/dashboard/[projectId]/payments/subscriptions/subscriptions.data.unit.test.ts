@@ -168,8 +168,13 @@ describe("subscriptionMerchantActions", () => {
 });
 
 describe("subscriptionPlanActions", () => {
-  it("activates drafts and archives anything not archived", () => {
+  it("activates drafts and archives anything settled and not archived", () => {
     expect(subscriptionPlanActions({ status: "draft" })).toEqual({ activate: true, archive: true });
+    // An activation in flight is the reconciler's to settle: nothing is offered meanwhile.
+    expect(subscriptionPlanActions({ status: "activating" })).toEqual({
+      activate: false,
+      archive: false,
+    });
     expect(subscriptionPlanActions({ status: "active" })).toEqual({
       activate: false,
       archive: true,

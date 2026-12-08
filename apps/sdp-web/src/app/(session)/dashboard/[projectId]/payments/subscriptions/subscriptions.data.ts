@@ -1,5 +1,6 @@
 import {
   isDirectSubscriptionCollectible,
+  isPaymentSubscriptionPlanTransition,
   isTerminalPaymentSubscriptionStatus,
   PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
@@ -199,12 +200,18 @@ export function buildSubscriptionsQuery(state: SubscriptionsListState): URLSearc
 // What the page offers
 // ---------------------------------------------------------------------------
 
-/** Activate is a draft's; archive is any plan's that is not archived yet. */
+/**
+ * Activate is a draft's; archive is any plan's the plan table lets archive, so not one an
+ * activation holds `activating` (the reconciler settles it) and not one already archived.
+ */
 export function subscriptionPlanActions(plan: Pick<PaymentSubscriptionPlan, "status">): {
   activate: boolean;
   archive: boolean;
 } {
-  return { activate: plan.status === "draft", archive: plan.status !== "archived" };
+  return {
+    activate: plan.status === "draft",
+    archive: isPaymentSubscriptionPlanTransition(plan.status, "archived"),
+  };
 }
 
 /**

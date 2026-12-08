@@ -101,6 +101,8 @@ function statusBand({
   switch (subscription.status) {
     case "pending_authorization":
       return { tone: "warn", body: t("DashboardPayments.subscriptions.band.pending") };
+    case "authorizing":
+      return { tone: "info", body: t("DashboardPayments.subscriptions.band.authorizing") };
     case "active":
       if (lastFailure !== null) {
         return {

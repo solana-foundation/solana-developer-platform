@@ -60,8 +60,10 @@ SDP pauses the subscription with `pausedReason` `custody_approval_required`.
 <Step number={1} title="Create and activate a plan">
 
 Create the plan as a draft, then activate it. Activation creates the plan on chain, signed by its
-owner wallet, and makes it `active` once SDP reads it back with the same terms. An active plan's
-amount, period and destination are fixed: to change them, archive the plan and create another.
+owner wallet. The plan is `activating` while that transaction is in flight, and becomes `active`
+once SDP reads it back with the same terms; if the transaction never lands, it returns to `draft`.
+An activating plan cannot be archived. An active plan's amount, period and destination are fixed:
+to change them, archive the plan and create another.
 
 <StepPanel>
 
@@ -202,10 +204,15 @@ own.
 | Status | Meaning |
 | --- | --- |
 | `pending_authorization` | Created; waiting for the customer's signed authorization. |
+| `authorizing` | The signed authorization was submitted; SDP confirms it on chain, or returns the subscription to `pending_authorization` if it fails or expires. |
 | `active` | Collecting every period. |
 | `paused` | SDP stopped collecting after repeated failures or a custody policy refusal. See `pausedReason`. |
 | `canceling` | The customer canceled; it ends at the end of the current period. |
 | `canceled` | Ended by the customer's cancel or by you. Nothing collects from it again. |
+
+Each collection attempt is `processing` while SDP signs it, `sent` once the signed transfer is
+broadcast, then `confirmed` or `failed`. A `skipped` attempt is a period passed over before
+anything was sent.
 
 Track changes by polling `GET /v1/payments/subscriptions` with the `status` filter and each
 subscription's `GET /v1/payments/subscriptions/{subscriptionId}/collection-attempts`.

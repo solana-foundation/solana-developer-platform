@@ -1688,11 +1688,13 @@
       "actionFailed": "Couldn't update the subscription",
       "planStatus": {
         "draft": "Draft",
+        "activating": "Activating",
         "active": "Active",
         "archived": "Archived"
       },
       "status": {
         "pendingAuthorization": "Awaiting authorization",
+        "authorizing": "Authorizing",
         "active": "Active",
         "paused": "Paused",
         "canceling": "Canceling",
@@ -1701,6 +1703,7 @@
       },
       "band": {
         "pending": "Waiting for the customer to authorize the subscription in their wallet.",
+        "authorizing": "The customer's authorization was submitted. SDP confirms it on chain.",
         "active": "Next collection is due {date}.",
         "activeNothingDue": "Nothing is due yet.",
         "lastFailed": "The last collection failed. SDP retries it, and pauses the subscription after repeated failures.",

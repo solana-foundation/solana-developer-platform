@@ -25,18 +25,21 @@ export function subscriptionHref(subscriptionId: string): string {
 
 export const PLAN_STATUS_KEYS = {
   draft: "DashboardPayments.subscriptions.planStatus.draft",
+  activating: "DashboardPayments.subscriptions.planStatus.activating",
   active: "DashboardPayments.subscriptions.planStatus.active",
   archived: "DashboardPayments.subscriptions.planStatus.archived",
 } as const satisfies Record<PaymentSubscriptionPlanStatus, MessageKey>;
 
 export const PLAN_STATUS_TONES = {
   draft: "attention",
+  activating: "progress",
   active: "positive",
   archived: "neutral",
 } as const satisfies Record<PaymentSubscriptionPlanStatus, StatusTone>;
 
 export const SUBSCRIPTION_STATUS_KEYS = {
   pending_authorization: "DashboardPayments.subscriptions.status.pendingAuthorization",
+  authorizing: "DashboardPayments.subscriptions.status.authorizing",
   active: "DashboardPayments.subscriptions.status.active",
   paused: "DashboardPayments.subscriptions.status.paused",
   canceling: "DashboardPayments.subscriptions.status.canceling",
@@ -46,6 +49,7 @@ export const SUBSCRIPTION_STATUS_KEYS = {
 
 export const SUBSCRIPTION_STATUS_TONES = {
   pending_authorization: "attention",
+  authorizing: "progress",
   active: "positive",
   paused: "attention",
   canceling: "progress",
