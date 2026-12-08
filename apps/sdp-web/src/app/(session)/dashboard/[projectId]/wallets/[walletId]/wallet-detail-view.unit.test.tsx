@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
@@ -9,6 +11,7 @@ import type {
   WalletActivityPayload,
   WalletActivityRow,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-activity.data";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
@@ -36,6 +39,13 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 const USDC = WELL_KNOWN_TOKENS.USDC;
 // A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
 const USDC_MINT = requiredWellKnownMint("USDC", "devnet");
+const USDC_BALANCE: CustodyWalletTokenBalance = {
+  token: USDC.symbol,
+  mint: USDC_MINT,
+  amount: "4000000000",
+  uiAmount: "4000",
+  decimals: USDC.mints.devnet.decimals,
+};
 const WALLET_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets/wallet_one`;
 const ACTIVITY_PATH = "/api/dashboard/wallets/wallet_one/activity";
 
@@ -116,7 +126,11 @@ function serveActivity(payload: Parameters<typeof dashboardDataResponse>[1]) {
 async function renderView(
   view: WalletPageView,
   tab: WalletTab,
-  cachedActivity: WalletActivityPayload | null
+  cachedActivity: WalletActivityPayload | null,
+  {
+    releaseChannel = "stable",
+    balances = [USDC_BALANCE],
+  }: { releaseChannel?: SdpReleaseChannel; balances?: CustodyWalletTokenBalance[] } = {}
 ) {
   const url = tab === "overview" ? WALLET_PATH : `${WALLET_PATH}?tab=${tab}`;
   setDashboardUrl(url, { walletId: "wallet_one" });
@@ -129,24 +143,13 @@ async function renderView(
   }
   await act(async () => {
     render(
-      <WalletsTestWorkspace organizationRole="admin" releaseChannel="stable">
+      <WalletsTestWorkspace organizationRole="admin" releaseChannel={releaseChannel}>
         <SWRConfig
           value={{ provider: () => cache, shouldRetryOnError: false, dedupingInterval: 0 }}
         >
           <WalletDetailView
             wallet={view}
-            balancesPromise={Promise.resolve({
-              balances: [
-                {
-                  token: USDC.symbol,
-                  mint: USDC_MINT,
-                  amount: "4000000000",
-                  uiAmount: "4000",
-                  decimals: USDC.mints.devnet.decimals,
-                },
-              ],
-              error: null,
-            })}
+            balancesPromise={Promise.resolve({ balances, error: null })}
             issuedTokensPromise={Promise.resolve({})}
             issuanceEnabled
           />
@@ -233,6 +236,59 @@ describe("Overview", () => {
         ["Purpose", "Transfers"],
       ])
     );
+  });
+
+  // A vault's receipt token is no well-known token: the API labels it with its own mint and
+  // prices nothing on devnet, so the row reads the wallet's Earn holding for both.
+  it("names an Earn receipt token and values it in its deposit token", async () => {
+    const shareMint = syntheticWalletAddress(9);
+    // Off the shelf, so discovery does not name it: the wallet's own holding does.
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [],
+      total: 0,
+      page: 1,
+      pageSize: 100,
+    });
+    const positions = vi.spyOn(earnDashboardClient, "positions").mockResolvedValue({
+      positions: [
+        {
+          id: "position_one",
+          provider: "kamino",
+          providerReference: "vault",
+          label: "Steakhouse USDC",
+          tokenMint: USDC_MINT,
+          shareMint,
+          createdAt: "2026-12-07T00:00:00.000Z",
+          closedAt: null,
+          feeSponsored: false,
+          shares: "15",
+          tokenValue: "15.02",
+          source: { walletId: "wallet_one" },
+          costBasisKnown: true,
+          costBasis: "15",
+          earned: "0.02",
+        },
+      ],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions",
+    });
+    serveActivity(feed([], false));
+    await renderView(wallet, "overview", null, {
+      releaseChannel: "beta",
+      balances: [
+        USDC_BALANCE,
+        { token: shareMint, mint: shareMint, amount: "15000000", uiAmount: "15", decimals: 6 },
+      ],
+    });
+
+    const name = await screen.findByText("Steakhouse USDC");
+    const row = required(name.closest<HTMLElement>("tr"));
+    expect(within(row).getByText("15.00 shares")).toBeTruthy();
+    expect(within(row).getByText("15.02 USDC")).toBeTruthy();
+    expect(within(row).queryByText(shareMint)).toBeNull();
+    expect(within(row).queryByText("Unknown mint")).toBeNull();
+    expect(positions).toHaveBeenCalledWith({ walletId: "wallet_one", limit: 100 });
   });
 
   // Stable runs neither Ramps nor Issuance, so the band names Payments alone.

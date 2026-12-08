@@ -1,12 +1,26 @@
 "use client";
 
+import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import { fetchEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { compareUnsignedDecimals } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
 const EMPTY: ReadonlyMap<string, string> = new Map();
+const NO_HOLDINGS: ReadonlyMap<string, EarnReceiptHolding> = new Map();
+/** The API's page ceiling; one custody wallet holds far fewer Earn positions. */
+const WALLET_HOLDINGS_LIMIT = 100;
+
+/** Whether this deployment and organization run Earn, so its reads may be made. */
+function useEarnOpenProjectId(): string | null {
+  const workspace = useOptionalDashboardWorkspace();
+  const projectId = useParams<{ projectId?: string }>()?.projectId;
+  const earnOpen = workspace?.flags.markets === true && workspace.flags.earn;
+  return earnOpen && projectId ? projectId : null;
+}
 
 /**
  * The receipt tokens SDP's own Earn vaults mint, keyed by mint, valued by the strategy's name.
@@ -44,10 +58,8 @@ async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
  * @returns Receipt-token mints mapped to their strategy's name.
  */
 export function useEarnReceiptTokens(): ReadonlyMap<string, string> {
-  const workspace = useOptionalDashboardWorkspace();
-  const projectId = useParams<{ projectId?: string }>()?.projectId;
-  const earnOpen = workspace?.flags.markets === true && workspace.flags.earn;
-  const key = earnOpen && projectId ? earnQueryKeys.receiptTokens(projectId) : null;
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
   const { data } = useSWR(key, readReceiptTokens, {
     revalidateOnFocus: false,
     dedupingInterval: 10 * 60_000,
@@ -69,4 +81,94 @@ export function withReceiptTokenNames(
   receiptTokens: ReadonlyMap<string, string>
 ): Record<string, string> {
   return { ...symbols, ...Object.fromEntries(receiptTokens) };
+}
+
+/** One custody wallet's Earn holding, as its receipt-token balance row shows it. */
+export interface EarnReceiptHolding {
+  /** The strategy's name. */
+  label: string;
+  /** The deposit token `tokenValue` is in. */
+  tokenMint: string;
+  /** Shares SDP counts in the position; absent when the provider read failed. */
+  shares?: string;
+  /** The shares' value in the deposit token; absent when the provider read failed. */
+  tokenValue?: string;
+}
+
+/**
+ * A wallet's Earn holdings by receipt-token mint. A mint held in two positions (a vault SDP
+ * reopened) has no single figure to show, so it keeps its name and drops its value.
+ *
+ * @param positions - The wallet's positions, from `GET /v1/earn/positions?walletId=`.
+ * @returns Each share mint mapped to its holding.
+ */
+export function receiptHoldingsFromPositions(
+  positions: readonly Pick<
+    EarnCorePosition,
+    "label" | "shareMint" | "tokenMint" | "shares" | "tokenValue"
+  >[]
+): ReadonlyMap<string, EarnReceiptHolding> {
+  const holdings = new Map<string, EarnReceiptHolding>();
+  for (const position of positions) {
+    const first = holdings.get(position.shareMint);
+    if (first) {
+      holdings.set(position.shareMint, { label: first.label, tokenMint: first.tokenMint });
+      continue;
+    }
+    holdings.set(position.shareMint, {
+      label: position.label,
+      tokenMint: position.tokenMint,
+      ...(position.shares === undefined ? {} : { shares: position.shares }),
+      ...(position.tokenValue === undefined ? {} : { tokenValue: position.tokenValue }),
+    });
+  }
+  return holdings;
+}
+
+/**
+ * A receipt-token balance's value in its deposit token. Shown only when the position counts
+ * exactly the shares the wallet holds on chain: a quote-based provider's value does not scale
+ * to another share count, and shares in flight (a pending withdrawal) leave the position's
+ * figures, so any other balance has no value SDP can state.
+ *
+ * @param holding - The wallet's holding of this receipt token.
+ * @param uiAmount - The balance row's share count.
+ * @returns The deposit-token value, or undefined.
+ */
+export function receiptHoldingValue(
+  holding: EarnReceiptHolding | undefined,
+  uiAmount: string
+): string | undefined {
+  if (holding?.shares === undefined || holding.tokenValue === undefined) return undefined;
+  if (compareUnsignedDecimals(holding.tokenValue, "0") === undefined) return undefined;
+  return compareUnsignedDecimals(holding.shares, uiAmount) === 0 ? holding.tokenValue : undefined;
+}
+
+async function readWalletHoldings(
+  walletId: string
+): Promise<ReadonlyMap<string, EarnReceiptHolding>> {
+  const page = await earnDashboardClient.positions({ walletId, limit: WALLET_HOLDINGS_LIMIT });
+  return receiptHoldingsFromPositions(page.positions);
+}
+
+/**
+ * One custody wallet's Earn holdings by receipt-token mint, so its balances can name each
+ * receipt token and value it in the deposit token. The positions SDP tracks for the wallet,
+ * hydrated live by the API, which reads each vault's share mint on chain. A receipt token SDP
+ * did not deposit (sent in from elsewhere) is not among them.
+ *
+ * Empty while loading, without Earn, and when the read fails: the row then falls back to
+ * discovery's name and shows no value.
+ *
+ * @param walletId - The SDP wallet id.
+ * @returns Share mints mapped to the wallet's holding.
+ */
+export function useWalletEarnHoldings(walletId: string): ReadonlyMap<string, EarnReceiptHolding> {
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.walletHoldings(projectId, walletId) : null;
+  const { data } = useSWR(key, ([, , id]) => readWalletHoldings(id), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
+  return data ?? NO_HOLDINGS;
 }
