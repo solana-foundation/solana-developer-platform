@@ -748,7 +748,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription plan active",
         content: jsonContent(paymentSubscriptionPlanResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -870,7 +870,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Authorization transaction built",
         content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -927,7 +927,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscriber cancel transaction built",
         content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -954,7 +954,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscriber resume transaction built",
         content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 

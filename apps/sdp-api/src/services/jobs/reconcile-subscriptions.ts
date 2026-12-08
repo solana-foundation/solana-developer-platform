@@ -17,7 +17,10 @@ import type {
 import { createPostgresPaymentSubscriptionsRepository } from "@/db/repositories/payment-subscriptions.repository.postgres";
 import { logEvent } from "@/runtime/money-path-events";
 import { derivePlanAddresses, readSavedSend } from "@/services/payments/recurring-payments/shared";
-import { reconcileDirectSubscription } from "@/services/payments/subscriptions/lifecycle";
+import {
+  reconcileDirectSubscription,
+  stampReconciled,
+} from "@/services/payments/subscriptions/lifecycle";
 import type { Env } from "@/types/env";
 
 /** Rows per run: a run reads each batch's delegations in one `getMultipleAccounts`. */
@@ -148,21 +151,6 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
     }
   }
   return result;
-}
-
-function stampReconciled(
-  repo: PaymentSubscriptionsRepository,
-  subscription: PaymentSubscriptionRow
-): Promise<PaymentSubscriptionRow | null> {
-  const now = new Date().toISOString();
-  return repo.updateSubscription({
-    subscriptionId: subscription.id,
-    organizationId: subscription.organization_id,
-    projectId: subscription.project_id,
-    lastReconciledAt: now,
-    expectedStatus: subscription.status,
-    updatedAt: now,
-  });
 }
 
 async function finishSubmitted(

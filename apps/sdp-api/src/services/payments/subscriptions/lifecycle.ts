@@ -1,7 +1,10 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getSignatureStatuses, getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import { isRunningPaymentSubscriptionStatus } from "@sdp/types/payments";
+import {
+  isPaymentSubscriptionPreparedOperationAllowed,
+  isRunningPaymentSubscriptionStatus,
+} from "@sdp/types/payments";
 import { type Address, createNoopSigner, type MaybeAccount, signature } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
@@ -56,7 +59,7 @@ export async function buildSubscriptionCancel(input: {
   initiatedByKeyId: string | null;
 }): Promise<PreparedSubscriptionOperation> {
   const { env, repo, subscription, plan } = input;
-  if (subscription.status !== "active" && subscription.status !== "paused") {
+  if (!isPaymentSubscriptionPreparedOperationAllowed("cancel", subscription.status)) {
     throw conflict("Only an active or paused subscription can be canceled by its subscriber");
   }
   const rpc = createClusterRpc();
@@ -103,7 +106,7 @@ export async function buildSubscriptionResume(input: {
   initiatedByKeyId: string | null;
 }): Promise<PreparedSubscriptionOperation> {
   const { env, repo, subscription, plan } = input;
-  if (subscription.status !== "canceling") {
+  if (!isPaymentSubscriptionPreparedOperationAllowed("resume", subscription.status)) {
     throw conflict("Only a subscription that is canceling can be resumed");
   }
   if (plan.status !== "active") {
@@ -237,7 +240,7 @@ async function readDelegationPastLifecycle(
 }
 
 /** Records that the reconciler read the subscription, leaving its status as it was. */
-async function stampReconciled(
+export async function stampReconciled(
   repo: PaymentSubscriptionsRepository,
   subscription: PaymentSubscriptionRow
 ): Promise<PaymentSubscriptionRow> {

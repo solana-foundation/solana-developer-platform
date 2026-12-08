@@ -6,7 +6,7 @@ import {
   createCounterpartiesRepository,
   createCounterpartyAccountsRepository,
 } from "@/db/repositories/repository-factory";
-import { AppError } from "@/lib/errors";
+import { badRequest, notFound } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
 import type { Env } from "@/types/env";
 
@@ -15,6 +15,18 @@ export interface ResolvedSolanaCounterpartyAccount {
   account: CounterpartyAccountRow;
   destinationAddress: Address;
 }
+
+/** What a counterparty account is resolved for, worded into its refusals. */
+export interface CounterpartyAccountUse {
+  subject: string;
+  requirement: string;
+}
+
+/** A recurring payment's destination account. */
+export const RECURRING_PAYMENT_ACCOUNT_USE: CounterpartyAccountUse = {
+  subject: "creating a recurring payment",
+  requirement: "Recurring payments require a crypto_wallet counterparty account",
+};
 
 /**
  * Reads the Solana address out of a `crypto_wallet` counterparty account's
@@ -26,8 +38,7 @@ export interface ResolvedSolanaCounterpartyAccount {
  */
 export function readSolanaCryptoWalletAddress(details: Record<string, unknown>): Address {
   if (details.network !== "solana" || typeof details.address !== "string") {
-    throw new AppError(
-      "BAD_REQUEST",
+    throw badRequest(
       'counterpartyAccountId must reference a crypto_wallet account with details.network = "solana" and details.address'
     );
   }
@@ -42,12 +53,9 @@ export async function resolveSolanaCounterpartyAccount(input: {
   counterpartyId: string;
   counterpartyAccountId: string;
   /** What the account is for, in the refusals. */
-  use?: { subject: string; requirement: string };
+  use: CounterpartyAccountUse;
 }): Promise<ResolvedSolanaCounterpartyAccount> {
-  const use = input.use ?? {
-    subject: "creating a recurring payment",
-    requirement: "Recurring payments require a crypto_wallet counterparty account",
-  };
+  const { use } = input;
   const scope = createTenantScope({
     organizationId: input.organizationId,
     projectId: input.projectId,
@@ -58,10 +66,10 @@ export async function resolveSolanaCounterpartyAccount(input: {
     projectId: input.projectId,
   });
   if (!counterparty) {
-    throw new AppError("NOT_FOUND", "Counterparty not found");
+    throw notFound("Counterparty");
   }
   if (counterparty.status !== "active") {
-    throw new AppError("BAD_REQUEST", `Counterparty must be active before ${use.subject}`);
+    throw badRequest(`Counterparty must be active before ${use.subject}`);
   }
 
   const account = await createCounterpartyAccountsRepository(
@@ -74,13 +82,13 @@ export async function resolveSolanaCounterpartyAccount(input: {
     projectId: input.projectId,
   });
   if (!account) {
-    throw new AppError("NOT_FOUND", "Counterparty account not found");
+    throw notFound("Counterparty account");
   }
   if (account.status !== "active") {
-    throw new AppError("BAD_REQUEST", `Counterparty account must be active before ${use.subject}`);
+    throw badRequest(`Counterparty account must be active before ${use.subject}`);
   }
   if (account.account_kind !== "crypto_wallet") {
-    throw new AppError("BAD_REQUEST", use.requirement);
+    throw badRequest(use.requirement);
   }
 
   return {

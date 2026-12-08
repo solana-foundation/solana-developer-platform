@@ -56,7 +56,10 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
+import {
+  RECURRING_PAYMENT_ACCOUNT_USE,
+  resolveSolanaCounterpartyAccount,
+} from "@/services/payments/counterparty-account-resolution";
 import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
@@ -1065,6 +1068,7 @@ export async function resumeRecurringPayment(input: {
   // rather than 404 on the counterparty the caller never named (HOO-2634).
   try {
     await resolveSolanaCounterpartyAccount({
+      use: RECURRING_PAYMENT_ACCOUNT_USE,
       env: input.env,
       organizationId: input.organizationId,
       projectId: input.projectId,
