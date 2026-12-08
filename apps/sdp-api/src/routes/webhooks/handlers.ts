@@ -194,7 +194,7 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
   ]);
 
   // The organization's Credentials and other ciphertext move to their terminal
-  // states now; the `retire-secrets` sweep retries whatever this leaves, so a
+  // states now; the `retire-deleted-organization-secrets` sweep retries whatever this leaves, so a
   // failure here never fails the delivery.
   try {
     await retireOrganizationSecrets(c.env, mapping.organization_id);

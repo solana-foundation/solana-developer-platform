@@ -1,4 +1,4 @@
-import { BYOK_CUSTODY_PROVIDERS, PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
+import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
 import {
   HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
   HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
@@ -8,6 +8,7 @@ import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { ACTIVE_PHASES_SQL } from "@/db/repositories/custody-proposal-lifecycle";
 import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
+import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cleanup.store";
 
 /**
  * Secret material a deleted organization still holds, moved into each store's
@@ -24,8 +25,6 @@ import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repo
  *   each of those stores already ends.
  */
 
-// The BYOK providers own scanned Secret Manager containers.
-const CONTAINER_PROVIDERS = `(${sqlLiteralList(BYOK_CUSTODY_PROVIDERS)})`;
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
@@ -41,10 +40,10 @@ const HOLDS_SECRETS = `(
   EXISTS (SELECT 1 FROM provider_credentials pc
     WHERE pc.organization_id = o.id AND pc.source = 'stored' AND (
       (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
-      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${CONTAINER_PROVIDERS}
+      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND (pc.status IN ${UNENDED}
           OR (pc.status = 'retired' AND pc.secret_retention_expires_at::timestamptz > clock_timestamp())))
-      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${CONTAINER_PROVIDERS}
+      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND pc.secret_version_ref IS NOT NULL)))
   OR EXISTS (SELECT 1 FROM custody_connections c
     WHERE c.organization_id = o.id AND c.status <> 'deactivated')
@@ -84,8 +83,9 @@ const AWAITS_CUSTODY_WORK = `(
           AND op.updated_at::timestamptz > clock_timestamp() - ${RINGS_PREPARATION_WINDOW})))
 )`;
 
-// Time since the soft delete. An organization deleted before deleted_at was
-// recorded falls back to its last update, which the deletion set.
+// Time since the soft delete. 0259 backfilled deleted_at; only an organization
+// the previous image deleted during that rollout falls back to its last
+// update, which the deletion set.
 const WAITING_MS = `floor(extract(epoch FROM
   clock_timestamp() - COALESCE(o.deleted_at, o.updated_at)::timestamptz) * 1000)`;
 
@@ -162,34 +162,30 @@ export class DeletedOrganizationSecretsStore {
    */
   retire(organizationId: string): Promise<OrganizationSecretRetirement> {
     return this.db.transaction(async (tx) => {
-      const org = await tx.queryOne<{ id: string }>(
-        "SELECT id FROM organizations WHERE id = ? AND status = 'deleted' FOR NO KEY UPDATE",
-        [organizationId]
-      );
-      if (!org) return { outcome: "not_deleted" };
       // Sign-only proposal inserts and Rings operations share-lock the Connection
-      // they pin, so holding every Connection makes the wait check below final:
-      // no new work can start on a Connection between the check and its
-      // deactivation. (A transfer proposal belongs to a payment the check already
-      // waits on.) The organization lock serializes retirements without blocking
-      // the foreign-key checks those inserts take on it, so they cannot deadlock
-      // against the Connection locks.
+      // they pin, so holding every Connection first makes the wait check below
+      // final: work that started on a Connection has committed by the time the
+      // check's statement reads, and none can start before its deactivation. (A
+      // transfer proposal belongs to a payment the check already waits on.)
+      const deleted = "(SELECT id FROM organizations WHERE id = ? AND status = 'deleted')";
       await tx.queryMany(
-        `SELECT id FROM custody_connections WHERE organization_id = ?
+        `SELECT id FROM custody_connections WHERE organization_id IN ${deleted}
          ORDER BY project_id, id FOR UPDATE`,
         [organizationId]
       );
       await tx.queryMany(
-        `SELECT id FROM helius_rings_connections WHERE organization_id = ?
+        `SELECT id FROM helius_rings_connections WHERE organization_id IN ${deleted}
          ORDER BY project_id, id FOR UPDATE`,
         [organizationId]
       );
+      // The organization lock serializes retirements without blocking the
+      // foreign-key checks those inserts take on it.
       const state = await tx.queryOne<{ awaits: boolean; waiting_ms: string }>(
         `SELECT ${AWAITS_CUSTODY_WORK} AS awaits, ${WAITING_MS} AS waiting_ms
-         FROM organizations o WHERE o.id = ?`,
+         FROM organizations o WHERE o.id = ? AND o.status = 'deleted' FOR NO KEY UPDATE`,
         [organizationId]
       );
-      if (!state) throw new Error("Deleted organization disappeared while locked");
+      if (!state) return { outcome: "not_deleted" };
       if (state.awaits)
         return { outcome: "awaiting_custody_work", waitingMs: Number(state.waiting_ms) };
       return { outcome: "retired", retired: await retireWithin(tx, organizationId) };
@@ -201,13 +197,13 @@ export class DeletedOrganizationSecretsStore {
    * the sweep's batch reaches: how many, and the longest wait.
    */
   async waitingSummary(): Promise<{ waiting: number; oldestWaitingMs: number }> {
-    const row = await this.db.queryOne<{ waiting: number; oldest_waiting_ms: string | null }>(
+    // An aggregate always returns its one row.
+    const [row] = await this.db.queryMany<{ waiting: number; oldest_waiting_ms: string | null }>(
       `SELECT count(*)::int AS waiting, max(${WAITING_MS})::text AS oldest_waiting_ms
        FROM organizations o
        WHERE o.status = 'deleted' AND ${HOLDS_SECRETS} AND ${AWAITS_CUSTODY_WORK}`
     );
-    if (!row) throw new Error("Missing deleted organization wait summary");
-    return { waiting: row.waiting, oldestWaitingMs: Number(row.oldest_waiting_ms ?? 0) };
+    return { waiting: row?.waiting ?? 0, oldestWaitingMs: Number(row?.oldest_waiting_ms ?? 0) };
   }
 }
 
@@ -251,14 +247,14 @@ async function retireWithin(
     `UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now(),
        secret_retention_expires_at = sdp_iso_now(), updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
-       AND provider IN ${CONTAINER_PROVIDERS} AND status IN ${UNENDED}`,
+       AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status IN ${UNENDED}`,
     [organizationId]
   );
   const retiredDue = await tx.execute(
     `UPDATE provider_credentials SET secret_retention_expires_at = sdp_iso_now(),
        updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
-       AND provider IN ${CONTAINER_PROVIDERS} AND status = 'retired'
+       AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status = 'retired'
        AND secret_retention_expires_at::timestamptz > clock_timestamp()`,
     [organizationId]
   );
@@ -280,7 +276,7 @@ async function retireWithin(
   }>(
     `SELECT id, secret_ref, secret_version_ref FROM provider_credentials
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
-       AND provider NOT IN ${CONTAINER_PROVIDERS} AND secret_version_ref IS NOT NULL
+       AND provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND secret_version_ref IS NOT NULL
      ORDER BY id FOR UPDATE`,
     [organizationId]
   );

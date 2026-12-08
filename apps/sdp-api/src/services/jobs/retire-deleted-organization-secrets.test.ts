@@ -5,6 +5,7 @@ import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-prop
 import { GcpSecretManagerCredentialSecretStore } from "@/services/credential-secret-store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
 import { env as baseEnv } from "@/test/helpers/env";
+import { seedFireblocksTransfer } from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { cleanupRetiredProviderCredentialSecrets } from "./cleanup-provider-credential-secrets";
@@ -172,6 +173,53 @@ async function credentials() {
      FROM provider_credentials WHERE organization_id = ? ORDER BY id`,
     [ORG]
   );
+}
+
+/** Resolves once a statement containing `fragment` is waiting on a row lock. */
+async function untilLockBlocked(fragment: string) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const waiting = await db().queryOne<{ waiting: number }>(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'
+         AND position(? IN query) > 0`,
+      [fragment]
+    );
+    if ((waiting?.waiting ?? 0) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`No statement containing ${fragment} waited on a lock`);
+}
+
+/**
+ * Starts the real retirement and holds it after its wait check: a row it erases
+ * is locked elsewhere, so it waits there with every Connection still locked.
+ */
+async function holdRetirementPastItsCheck() {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let locked = () => {};
+  const acquired = new Promise<void>((resolve) => {
+    locked = resolve;
+  });
+  const blocker = db()
+    .transaction(async (tx) => {
+      await tx.execute("SELECT id FROM provider_credentials WHERE id = 'cred_privy_db' FOR UPDATE");
+      locked();
+      await held;
+    })
+    .catch((error: unknown) => {
+      locked();
+      throw error;
+    });
+  await acquired;
+  const retirement = retireOrganizationSecrets(env, ORG);
+  await untilLockBlocked("encrypted_secret_payload = NULL");
+  return {
+    retirement: blocker.then(() => retirement),
+    release,
+  };
 }
 
 let destroyVersion: MockInstance<GcpSecretManagerCredentialSecretStore["destroyVersion"]>;
@@ -379,80 +427,65 @@ describe("retireOrganizationSecrets", () => {
     );
   });
 
+  it("waits on an active transfer proposal and asks the recovery sweep to recheck it", async () => {
+    await seedSecrets();
+    const { proposal } = await seedFireblocksTransfer(db(), {
+      id: "ptx_deleted",
+      organizationId: ORG,
+      projectId: PROJECT,
+      custodyWalletId: "wallet_fb",
+    });
+    await markDeleted();
+
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
+      outcome: "awaiting_custody_work",
+    });
+    const rechecked = await db().queryOne<{ recheck_requested_at: string | null }>(
+      "SELECT recheck_requested_at FROM custody_proposals WHERE id = ?",
+      [proposal.id]
+    );
+    expect(rechecked?.recheck_requested_at).not.toBeNull();
+
+    await db().execute("UPDATE custody_proposals SET status = 'archived' WHERE id = ?", [
+      proposal.id,
+    ]);
+    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+  });
+
   it("refuses a sign-only request that waited on a retirement holding its Connection", async () => {
     await seedSecrets();
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let locked = () => {};
-    const acquired = new Promise<void>((resolve) => {
-      locked = resolve;
-    });
-    // Stands in for a retirement that holds the Connection between its wait
-    // check and the deactivation it commits.
-    const retirement = db()
-      .transaction(async (tx) => {
-        await tx.execute("SELECT id FROM custody_connections WHERE id = 'conn_fb' FOR UPDATE");
-        await tx.execute(
-          "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'conn_fb'"
-        );
-        locked();
-        await held;
-      })
-      .catch((error: unknown) => {
-        locked();
-        throw error;
-      });
-    await acquired;
+    await markDeleted();
+    const held = await holdRetirementPastItsCheck();
 
     const creating = pendingSigningProposal();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    release();
-    await retirement;
+    await untilLockBlocked("INSERT INTO custody_proposals");
+    held.release();
 
+    expect(await held.retirement).toMatchObject({ outcome: "retired" });
     await expect(creating).rejects.toThrow("Fireblocks proposal wallet is unavailable");
   });
 
   it("refuses a sign-only request from a revision without the repository guard", async () => {
     await seedSecrets();
-    const existing = await pendingSigningProposal();
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let locked = () => {};
-    const acquired = new Promise<void>((resolve) => {
-      locked = resolve;
-    });
-    const retirement = db()
-      .transaction(async (tx) => {
-        await tx.execute("SELECT id FROM custody_connections WHERE id = 'conn_fb' FOR UPDATE");
-        await tx.execute(
-          "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'conn_fb'"
-        );
-        locked();
-        await held;
-      })
-      .catch((error: unknown) => {
-        locked();
-        throw error;
-      });
-    await acquired;
+    // A finished request the previous revision's insert copies; it holds nothing up.
+    const finished = await pendingSigningProposal();
+    await db().execute("UPDATE custody_proposals SET status = 'archived' WHERE id = ?", [finished]);
+    await markDeleted();
+    const held = await holdRetirementPastItsCheck();
 
     // The previous revision's insert names the Connection without locking or
     // checking it.
     const creating = db().execute(
       `INSERT INTO custody_proposals
-       SELECT (jsonb_populate_record(NULL::custody_proposals,
-         to_jsonb(p) || '{"id": "fbp_previous_revision", "request_id": "req_previous"}'::jsonb)).*
+       SELECT (jsonb_populate_record(NULL::custody_proposals, to_jsonb(p)
+         || '{"id": "fbp_previous_revision", "request_id": "req_previous", "status": "active"}'::jsonb)).*
        FROM custody_proposals p WHERE p.id = ?`,
-      [existing]
+      [finished]
     );
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    release();
-    await retirement;
+    await untilLockBlocked("INSERT INTO custody_proposals");
+    held.release();
 
+    expect(await held.retirement).toMatchObject({ outcome: "retired" });
     await expect(creating).rejects.toThrow("deactivated custody connection");
   });
 

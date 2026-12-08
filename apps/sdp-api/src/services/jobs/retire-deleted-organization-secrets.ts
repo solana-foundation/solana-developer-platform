@@ -3,7 +3,7 @@
 // Clerk's `organization.deleted` soft-deletes the organization; its Credentials,
 // CSR keys and other ciphertext stay behind unless something moves them. The
 // webhook calls `retireOrganizationSecrets` for the one organization, and the
-// `retire-secrets` cron sweeps every deleted organization that still holds a
+// `retire-deleted-organization-secrets` cron sweeps every deleted organization that still holds a
 // secret, which also covers deletions made before this existed. Both only move
 // rows into their stores' terminal states (see DeletedOrganizationSecretsStore);
 // the existing cleanup jobs do the destroying.
@@ -37,11 +37,20 @@ export async function retireOrganizationSecrets(
   // organization and cancels at the provider. Sign-only requests never re-admit,
   // so they are stopped here and the Fireblocks reconciliation cancels them.
   await store.requestTransferProposalRecheck(organizationId, new Date().toISOString());
+  // One failed stop never skips the rest; retirement still waits on it, and
+  // the next sweep asks again.
   for (const proposal of await store.listActiveSigningProposals(organizationId)) {
-    await new FireblocksProposalsRepository(db, {
-      organizationId,
-      projectId: proposal.project_id,
-    }).requestCancellation(proposal.id, "request_ended");
+    try {
+      await new FireblocksProposalsRepository(db, {
+        organizationId,
+        projectId: proposal.project_id,
+      }).requestCancellation(proposal.id, "request_ended");
+    } catch (error) {
+      getLogger().error(
+        { organizationId, proposalId: proposal.id, ...describeError(error) },
+        "deleted_organization_signing_stop_failed"
+      );
+    }
   }
   const retirement = await store.retire(organizationId);
   switch (retirement.outcome) {
