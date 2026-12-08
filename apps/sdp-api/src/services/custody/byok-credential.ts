@@ -8,7 +8,6 @@ import type { ByokCustodyProvider } from "@sdp/types/custody";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
 import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
-import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import type { Env } from "@/types/env";
@@ -91,22 +90,22 @@ type CredentialDisplayMetadata = {
 };
 
 export function credentialDisplayMetadata(
-  provider: ByokCustodyProvider,
-  fields: ByokCredentialFields
+  registration: ByokRegistration
 ): CredentialDisplayMetadata {
-  switch (provider) {
-    case "privy":
-      if (!("appId" in fields)) throw internalError("Privy credential fields are unavailable");
-      return { appIdSuffix: fields.appId.length > 4 ? fields.appId.slice(-4) : undefined };
-    case "fireblocks":
-      if (!("apiKey" in fields))
-        throw internalError("Fireblocks credential fields are unavailable");
+  switch (registration.provider) {
+    case "privy": {
+      const { appId } = registration.fields;
+      return { appIdSuffix: appId.length > 4 ? appId.slice(-4) : undefined };
+    }
+    case "fireblocks": {
+      const { apiKey, vaultAccountId } = registration.fields;
       return {
-        apiKeySuffix: fields.apiKey.length > 4 ? fields.apiKey.slice(-4) : undefined,
-        primaryVaultId: fields.vaultAccountId,
+        apiKeySuffix: apiKey.length > 4 ? apiKey.slice(-4) : undefined,
+        primaryVaultId: vaultAccountId,
       };
+    }
     default: {
-      const unhandled: never = provider;
+      const unhandled: never = registration;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
@@ -139,20 +138,14 @@ export type ByokAccountFields =
  * What a credential authenticates as, computed from the submitted fields before they are stored:
  * the Privy app, or the Fireblocks API user. Never computed from a stored payload.
  */
-export async function credentialFingerprint(
-  provider: ByokCustodyProvider,
-  fields: ByokCredentialFields
-): Promise<string> {
-  switch (provider) {
+export async function credentialFingerprint(registration: ByokRegistration): Promise<string> {
+  switch (registration.provider) {
     case "privy":
-      if (!("appId" in fields)) throw internalError("Privy credential fields are unavailable");
-      return getPrivyProviderAccountFingerprint(fields.appId);
+      return `sha256:${await hashString(registration.fields.appId.trim())}`;
     case "fireblocks":
-      if (!("apiKey" in fields))
-        throw internalError("Fireblocks credential fields are unavailable");
-      return `sha256:${await hashString(fields.apiKey.trim())}`;
+      return `sha256:${await hashString(registration.fields.apiKey.trim())}`;
     default: {
-      const unhandled: never = provider;
+      const unhandled: never = registration;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }

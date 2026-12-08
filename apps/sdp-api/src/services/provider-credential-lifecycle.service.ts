@@ -199,7 +199,7 @@ export async function rotateProviderCredential(
   const result = await submitRotationCandidate(
     context,
     current,
-    fields,
+    registration,
     idempotencyKey,
     fingerprint
   );
@@ -210,11 +210,12 @@ export async function rotateProviderCredential(
 async function submitRotationCandidate(
   context: LifecycleContext,
   current: AuthorizedCredential,
-  fields: ByokCredentialFields,
+  registration: ByokRegistration,
   idempotencyKey: string,
   fingerprint: string
 ): Promise<ProviderCredentialRotationResult> {
   const c = context.c;
+  const { fields } = registration;
   const candidateId = `pcred_${crypto.randomUUID()}`;
   const auditIntent = await context.audit.beginCritical(c, {
     organizationId: context.organizationId,
@@ -294,8 +295,8 @@ async function submitRotationCandidate(
         scope: current.credential.scope,
         source: "stored",
         stored,
-        displayMetadata: credentialDisplayMetadata(current.credential.provider, fields),
-        credentialFingerprint: await credentialFingerprint(current.credential.provider, fields),
+        displayMetadata: credentialDisplayMetadata(registration),
+        credentialFingerprint: await credentialFingerprint(registration),
         version: await store.nextCredentialVersion(context.organizationId, current.credential.id),
         rotatedFromId: current.credential.id,
         idempotencyKey,
@@ -521,6 +522,21 @@ export async function completeRotationCandidate(
   } catch (error) {
     return reconcileCandidateSecretReadFailure(c, context, loaded.candidate.id, error, auditIntent);
   }
+  switch (candidateSecret.status) {
+    case "pending":
+      break;
+    case "creating":
+    case "active":
+    case "failed_validation":
+    case "retired":
+    case "deactivated":
+      await closeRejectedIntent(context, auditIntent, "provider_credential_rotation_not_committed");
+      throw conflict(ROTATION_UNAVAILABLE);
+    default: {
+      const unhandled: never = candidateSecret.status;
+      throw new Error(`Unhandled provider credential status: ${String(unhandled)}`);
+    }
+  }
   const wallets =
     authentication.provider === "fireblocks"
       ? await context.store.listCredentialWalletReferences(
@@ -660,9 +676,10 @@ export async function rollbackProviderCredential(
   let failureCode = "credential_storage_unavailable";
   let wallets: CredentialWalletReferenceRow[] = [];
   try {
+    let predecessorSecret: LifecycleCredentialWithSecretRow;
     let authentication: ReplacementCredential;
     try {
-      const predecessorSecret = await requireLifecycleCredentialSecret(context, predecessor.id);
+      predecessorSecret = await requireLifecycleCredentialSecret(context, predecessor.id);
       authentication = replacementCredential(predecessorSecret);
     } catch (error) {
       const refreshedCurrent = await loadAuthorizedCurrent(
@@ -678,6 +695,21 @@ export async function rollbackProviderCredential(
         throw conflict(ROLLBACK_UNAVAILABLE);
       }
       throw error;
+    }
+    switch (predecessorSecret.status) {
+      case "retired":
+        break;
+      case "creating":
+      case "pending":
+      case "active":
+      case "failed_validation":
+      case "deactivated":
+        failureCode = "rollback_target_changed";
+        throw conflict(ROLLBACK_UNAVAILABLE);
+      default: {
+        const unhandled: never = predecessorSecret.status;
+        throw new Error(`Unhandled provider credential status: ${String(unhandled)}`);
+      }
     }
     failureCode = "provider_response_unknown";
     if (authentication.provider === "fireblocks") {

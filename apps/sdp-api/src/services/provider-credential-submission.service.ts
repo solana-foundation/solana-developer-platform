@@ -21,6 +21,8 @@ import {
 } from "@/services/credential-secret-store";
 import {
   type ByokCredentialFields,
+  type ByokRegistration,
+  byokRegistrationSchema,
   credentialDisplayMetadata,
   credentialFingerprint,
 } from "@/services/custody/byok-credential";
@@ -669,18 +671,18 @@ async function insertSubmissionCredential(
   plan: SetupPlan,
   creating: boolean
 ): Promise<ProviderCredentialRow> {
-  const fields = submission.input.fields;
+  const registration = submittedRegistration(submission.input);
   return store.insertCredential({
     id: submission.providerCredentialId,
     organizationId: submission.organizationId,
     projectId: submission.projectId,
     provider: submission.input.provider,
-    label: fields.credentialLabel,
+    label: submission.input.fields.credentialLabel,
     scope: "project",
     source: "stored",
     stored: submission.stored,
-    displayMetadata: credentialDisplayMetadata(submission.input.provider, fields),
-    credentialFingerprint: await credentialFingerprint(submission.input.provider, fields),
+    displayMetadata: credentialDisplayMetadata(registration),
+    credentialFingerprint: await credentialFingerprint(registration),
     version:
       plan.kind === "replacement"
         ? await store.nextCredentialVersion(submission.organizationId, plan.currentCredential.id)
@@ -692,6 +694,13 @@ async function insertSubmissionCredential(
     status: creating ? "creating" : "pending",
     ownsGcpContainer: creating && !submission.existingSecretRef,
   });
+}
+
+function submittedRegistration(input: SubmitByokCredentialInput): ByokRegistration {
+  const { credentialLabel: _label, scope: _scope, ...fields } = input.fields;
+  const parsed = byokRegistrationSchema.safeParse({ provider: input.provider, fields });
+  if (!parsed.success) throw internalError("Provider credential fields do not match the provider");
+  return parsed.data;
 }
 
 async function persistConnection(
