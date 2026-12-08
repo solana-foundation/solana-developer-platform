@@ -131,6 +131,7 @@ function SortableNumericTableHead({
 function HoldingsSummary({
   allocation,
   earned,
+  earnedPending,
   environment,
   estimatedApy,
   isLoading,
@@ -138,6 +139,7 @@ function HoldingsSummary({
 }: {
   allocation: HoldingsAllocation;
   earned: string | undefined;
+  earnedPending: boolean;
   environment: SdpEnvironment;
   estimatedApy: string | undefined;
   isLoading: boolean;
@@ -201,7 +203,7 @@ function HoldingsSummary({
               : "DashboardMarkets.treasury.summaryLineEarned"
           ),
           value: formatUsd(net.amount, locale),
-          refreshing,
+          refreshing: refreshing || earnedPending,
         },
       ]}
     />
@@ -624,6 +626,8 @@ interface EarnHoldingsWorkspaceContentProps
   devnetCatalogueLoading: boolean;
   /** Net return to date, signed; undefined while unknown. */
   earned: string | undefined;
+  /** Earned to date waits on a movement that just settled, so it shows as refreshing. */
+  earnedPending: boolean;
   mainnetCatalogueFailed: boolean;
   mainnetCatalogueLoading: boolean;
   /** What waits on the owner (Earn's Needs action), under the summary. */
@@ -663,6 +667,7 @@ export function EarnHoldingsWorkspaceContent({
   devnetCatalogueFailed,
   devnetCatalogueLoading,
   earned,
+  earnedPending,
   environment,
   mainnetCatalogueFailed,
   mainnetCatalogueLoading,
@@ -702,6 +707,7 @@ export function EarnHoldingsWorkspaceContent({
       <HoldingsSummary
         allocation={allocation}
         earned={earned}
+        earnedPending={earnedPending}
         environment={environment}
         estimatedApy={portfolioApy}
         isLoading={summaryLoading}

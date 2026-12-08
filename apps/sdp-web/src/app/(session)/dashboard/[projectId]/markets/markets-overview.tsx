@@ -196,12 +196,15 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
 function MarketsHero({
   allocation,
   earned,
+  earnedPending,
   positions,
   refreshing,
   strategies,
 }: {
   allocation: HoldingsAllocation;
   earned: string | undefined;
+  /** Earned waits on a movement that just settled, so it shows as refreshing. */
+  earnedPending: boolean;
   positions: readonly EarnVaultPosition[] | undefined;
   refreshing: boolean;
   strategies: ReturnType<typeof useHoldingsSummary>["shelf"]["strategies"];
@@ -244,7 +247,7 @@ function MarketsHero({
                     ? "DashboardMarkets.overview.earnedUnavailable"
                     : "DashboardMarkets.overview.earnedCaption"
                 ),
-                refreshing,
+                refreshing: refreshing || earnedPending,
               },
             ]}
           />
@@ -537,7 +540,7 @@ function EarnMarketsOverview({
   dvp: boolean;
 }) {
   const t = useTranslations();
-  const { allocation, balances, earnedUsd, readStage, shelf, retryFailedReads } =
+  const { allocation, balances, earnedPending, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
   const { balancesRefreshing, positions } = balances;
   const {
@@ -568,6 +571,7 @@ function EarnMarketsOverview({
             custody={custody}
             dvp={dvp}
             earned={earnedUsd}
+            earnedPending={earnedPending}
             hero={hero}
             onRetry={retry}
             positions={positions}

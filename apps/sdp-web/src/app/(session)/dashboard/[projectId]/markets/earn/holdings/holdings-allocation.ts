@@ -654,35 +654,69 @@ function deployedSummaryHint(absence: DeployedAbsence | undefined) {
   }
 }
 
+type EarnedSummary = Pick<
+  EarnCorePositionSummary,
+  "costBasisCoverage" | "totalsByStrategy" | "totalsByToken"
+>;
+
 /**
- * Combine authoritative per-token earnings only when all tokens are USD stablecoins. A strategy
- * the shelf no longer lists stays out, as its holdings stay out of In strategies. The API builds
- * each strategy's totals from the same holdings as the token totals, so with nothing off the
- * shelf this reads the token totals alone.
+ * The token totals earned to date counts. A strategy the shelf no longer lists stays out, as its
+ * holdings stay out of In strategies. The API builds each strategy's totals from the same
+ * holdings as the token totals, so with nothing off the shelf these are the token totals alone.
+ */
+function countedTokenTotals(summary: EarnedSummary, strategyKeys: ReadonlySet<string> | undefined) {
+  const onShelf = (strategy: { provider: string; providerReference: string }) =>
+    strategyKeys === undefined ||
+    strategyKeys.has(earnStrategyReferenceKey(strategy.provider, strategy.providerReference));
+  return summary.totalsByStrategy.every(onShelf)
+    ? summary.totalsByToken
+    : summary.totalsByStrategy.filter(onShelf).flatMap((strategy) => strategy.totalsByToken);
+}
+
+/**
+ * Combine authoritative per-token earnings only when all tokens are USD stablecoins, counting
+ * only strategies the shelf lists (`countedTokenTotals`).
  *
  * @param summary - The API's position summary.
  * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
  * @returns The net return in dollars, or undefined while it cannot be stated.
  */
 export function holdingsEarnedUsd(
-  summary:
-    | Pick<EarnCorePositionSummary, "costBasisCoverage" | "totalsByStrategy" | "totalsByToken">
-    | undefined,
+  summary: EarnedSummary | undefined,
   strategyKeys: ReadonlySet<string> | undefined
 ): string | undefined {
   if (summary?.costBasisCoverage !== "complete") return undefined;
-  const onShelf = (strategy: { provider: string; providerReference: string }) =>
-    strategyKeys === undefined ||
-    strategyKeys.has(earnStrategyReferenceKey(strategy.provider, strategy.providerReference));
-  const totals = summary.totalsByStrategy.every(onShelf)
-    ? summary.totalsByToken
-    : summary.totalsByStrategy.filter(onShelf).flatMap((strategy) => strategy.totalsByToken);
   const amounts: string[] = [];
-  for (const { earned, tokenMint } of totals) {
+  for (const { earned, tokenMint } of countedTokenTotals(summary, strategyKeys)) {
     if (earned === null || !isWellKnownUsdStableMint(tokenMint)) return undefined;
     amounts.push(earned);
   }
   return amounts.length === 0 ? "0" : sumSignedDecimalAmounts(amounts);
+}
+
+/**
+ * Whether earned to date waits only on a movement that just settled. The API withholds `earned`
+ * for 30 seconds after a movement settles, and a total it withholds for that alone still states
+ * its `costBasis` and `tokenValue`; every lasting reason drops one of them. The next read past
+ * that window brings the figure, so the reading shows as refreshing, not unavailable.
+ *
+ * @param summary - The API's position summary.
+ * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
+ * @returns True while every counted total withheld from `holdingsEarnedUsd` is only settling.
+ */
+export function holdingsEarnedPending(
+  summary: EarnedSummary | undefined,
+  strategyKeys: ReadonlySet<string> | undefined
+): boolean {
+  if (summary?.costBasisCoverage !== "complete") return false;
+  let pending = false;
+  for (const total of countedTokenTotals(summary, strategyKeys)) {
+    if (!isWellKnownUsdStableMint(total.tokenMint)) return false;
+    if (total.earned !== null) continue;
+    if (total.costBasis === null || total.tokenValue === undefined) return false;
+    pending = true;
+  }
+  return pending;
 }
 
 /**

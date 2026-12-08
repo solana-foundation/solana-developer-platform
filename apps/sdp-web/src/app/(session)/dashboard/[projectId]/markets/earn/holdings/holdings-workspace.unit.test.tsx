@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
+import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import {
   EARN_PROVIDERS,
@@ -104,6 +105,8 @@ const mocks = vi.hoisted(() => ({
       }>
     | undefined,
   livePositionTokenValue: "125.25" as string | undefined,
+  // The read's portfolio summary, behind earned to date.
+  positionSummary: undefined as EarnCorePositionSummary | undefined,
   // Far in the past, so the read predates any movement a test submits.
   positionsReadStartedAt: 1_000,
   positionsReadLandedAt: 1_000,
@@ -496,6 +499,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
           landedAt: mocks.positionsReadLandedAt,
           afterMovementIds: mocks.positionsAfterMovementIds,
           positions,
+          summary: mocks.positionSummary,
         },
       ],
     };
@@ -823,6 +827,7 @@ beforeEach(() => {
     { token: "kUSDC", mint: SHARE_MINT, amount: "119500000", uiAmount: "119.5", decimals: 6 },
   ];
   mocks.livePositionTokenValue = "125.25";
+  mocks.positionSummary = undefined;
   mocks.positionsReadStartedAt = 1_000;
   mocks.positionsReadLandedAt = 1_000;
   mocks.livePositionShares = "119.5";
@@ -1641,6 +1646,46 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByText("est. APY")).toBeTruthy();
     expect(screen.getByText("stablecoins to deposit")).toBeTruthy();
     expect(screen.getByText("earned to date")).toBeTruthy();
+  });
+
+  it("holds only earned to date while the API withholds it after a settlement", () => {
+    // The API states the live value and cost basis but withholds earned for 30 s after a
+    // movement settles.
+    const total = {
+      tokenMint: USDC_MINT,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      tokenValue: "125.25",
+      costBasis: "125",
+      earned: null,
+    };
+    mocks.positionSummary = {
+      costBasisCoverage: "complete",
+      unknownCostBasisPositionCount: 0,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      totalsByStrategy: [
+        {
+          provider: "kamino",
+          providerReference: "Kvault11111111111111111111111111111111111",
+          label: "Steakhouse USDC",
+          walletCount: 1,
+          positionCount: 1,
+          totalsByToken: [total],
+        },
+      ],
+      totalsByToken: [total],
+    };
+    renderWorkspace();
+
+    const earned = screen.getByText("earned to date").closest("div");
+    if (!earned) throw new Error("Expected the earned to date reading");
+    expect(within(earned).getByRole("status").textContent).toBe("Updating balance…");
+    // In strategies, APY and cash never wait on earned.
+    expect(summaryFigure()).toBe("$125.25");
+    expect(section("In strategies").querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
   it("treats a catalogue row with no share mint as an incomplete vocabulary", () => {

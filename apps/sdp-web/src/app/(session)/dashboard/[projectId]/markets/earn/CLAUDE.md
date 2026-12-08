@@ -53,10 +53,10 @@ at work yet" shows only once the feed has nothing on the move, and the failure
 panel replaces the hero only when a first positions or wallets read failed. With
 Earn off it draws DvP's tiles and reads nothing from Earn; with DvP off it names
 no trade. Earnings come from the API's custody position summary on the first
-positions page. A partial confirmation read withholds the figure until the
-full read it starts lands. A negative net return displays as a loss. A holding
-off the shelf is in none of its figures but keeps the hero off zero. Derivations
-live in `markets-overview.data.ts`, the tiles rule in
+positions page, and wait on a settlement as Strategies' do (see Positions and
+balances). A negative net return displays as a loss. A holding off the shelf is
+in none of its figures but keeps the hero off zero. Derivations live in
+`markets-overview.data.ts`, the tiles rule in
 `markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
 both shared with the route skeleton.
 
@@ -209,11 +209,15 @@ returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
 and starts one full read at once, single flight (targeted reads that land
-meanwhile queue one more, never one each). `balancesRefreshing` covers that
-read, so the summary shows placeholders until it lands, never a dash. Retain one
-`minimumSlotMovementId` proof per position plus still-pending movements, never
-all completed movements. Keep polling single-flight and quiet. Missing shares
-or token value remain unavailable and cannot acknowledge a paired refresh.
+meanwhile queue one more, never one each); `balancesRefreshing` covers it. The
+API still withholds `earned` for 30 s after a movement settles, and only then
+does a token total keep its `costBasis` and `tokenValue`, so
+`holdingsEarnedPending` reads that as a wait: earned alone shows refreshing
+until a later poll brings it. Any other withheld total reads as a dash. Retain
+one `minimumSlotMovementId` proof per position plus still-pending movements,
+never all completed movements. Keep polling single-flight and quiet. Missing
+shares or token value remain unavailable and cannot acknowledge a paired
+refresh.
 Use decimal strings and exact decimal helpers, never `Number` for money.
 
 ## Catalogue and availability

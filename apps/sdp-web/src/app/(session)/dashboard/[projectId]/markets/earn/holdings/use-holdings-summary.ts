@@ -11,6 +11,7 @@ import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import {
   estimatedHoldingsApy,
   type HoldingsAllocation,
+  holdingsEarnedPending,
   holdingsEarnedUsd,
   holdingsShelfScope,
   isWellKnownUsdStableMint,
@@ -178,6 +179,12 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
       positionsError ? undefined : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
     [positionSummary, positionsError, shelfScope]
   );
+  // The API withholds earned for 30 s after a movement settles; the summaries show that wait on
+  // earned alone, so In strategies, APY and cash never wait on it.
+  const earnedPending = useMemo(
+    () => !positionsError && holdingsEarnedPending(positionSummary, shelfScope.strategyKeys),
+    [positionSummary, positionsError, shelfScope]
+  );
   // The shelf decides what counts and where a holding is listed, so its first answer gates both.
   const shelfUnread = strategies === undefined && !strategiesError;
   const readStage = holdingsReadStage(balances, shelfUnread);
@@ -187,6 +194,8 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     allocation,
     balances,
     earnedUsd,
+    /** Earned to date waits on a movement that just settled (`holdingsEarnedPending`). */
+    earnedPending,
     portfolioApy,
     readStage,
     refreshSettledHoldings,

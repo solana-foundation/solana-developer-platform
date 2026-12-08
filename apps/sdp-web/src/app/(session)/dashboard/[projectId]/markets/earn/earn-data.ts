@@ -645,9 +645,8 @@ export function useEarnVaultPositions() {
   const certifyAgain = useRef(false);
   const [summaryRefreshing, setSummaryRefreshing] = useState(false);
   // A targeted read cannot certify the portfolio, so `merge` withholds the summary. One full read
-  // certifies it again now rather than at the next poll, and `summaryRefreshing` covers the wait
-  // so earned to date never reads as a dash. It is single flight: targeted reads that land
-  // meanwhile queue one more read, never one each.
+  // certifies it again now rather than at the next poll, and `summaryRefreshing` covers the wait.
+  // It is single flight: targeted reads that land meanwhile queue one more read, never one each.
   const certifySummary = useCallback(async () => {
     if (certifying.current) {
       certifyAgain.current = true;

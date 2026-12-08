@@ -186,6 +186,7 @@ export function EarnHoldingsWorkspace({
   const {
     allocation,
     balances,
+    earnedPending,
     earnedUsd,
     portfolioApy,
     readStage,
@@ -323,6 +324,7 @@ export function EarnHoldingsWorkspace({
           devnetCatalogueFailed={Boolean(devnetCatalogueError)}
           devnetCatalogueLoading={devnetCatalogueLoading}
           earned={earnedUsd}
+          earnedPending={earnedPending}
           environment={sdpEnvironment}
           mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
           mainnetCatalogueLoading={mainnetCatalogueLoading}

@@ -164,6 +164,7 @@ function summary(
     shelf?: Partial<SummaryFixture["shelf"]>;
     readStage?: SummaryFixture["readStage"];
     earnedUsd?: string;
+    earnedPending?: boolean;
   } = {}
 ): SummaryFixture {
   const shelf = {
@@ -213,6 +214,7 @@ function summary(
     portfolioApy: undefined,
     readStage: overrides.readStage ?? "ready",
     earnedUsd: Object.hasOwn(overrides, "earnedUsd") ? overrides.earnedUsd : "12.34",
+    earnedPending: overrides.earnedPending ?? false,
     retryFailedReads: vi.fn(async () => {}),
     refreshSettledHoldings: vi.fn(),
     shelf,
@@ -372,6 +374,23 @@ describe("MarketsOverview", () => {
     ).toEqual(["Updating balance…", "Updating balance…", "Updating balance…"]);
     // The cash the settlement is re-reading never shows at its old value.
     expect(within(hero).queryByText("$321.00")).toBeNull();
+  });
+
+  it("holds only earned while the API withholds it after a settlement", () => {
+    mocks.summary = summary({
+      allocation: { availableCash: "321" },
+      earnedUsd: undefined,
+      earnedPending: true,
+    });
+    renderOverview();
+    const hero = heroSection();
+    expect(
+      within(hero)
+        .getAllByRole("status")
+        .map((status) => status.textContent)
+    ).toEqual(["Updating balance…"]);
+    // The figure and the cash never wait on earned.
+    expect(within(hero).getByText("$321.00")).toBeDefined();
   });
 
   it("offers each path to members who can write, two to a row", () => {

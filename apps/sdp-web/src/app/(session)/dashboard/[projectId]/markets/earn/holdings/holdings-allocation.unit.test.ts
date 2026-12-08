@@ -9,6 +9,7 @@ import {
   type HoldingsShelfScope,
   type HoldingsSummaryPosition,
   heldVaultShareMints,
+  holdingsEarnedPending,
   holdingsEarnedUsd,
   holdingsShelfScope,
   isOpenVaultPosition,
@@ -96,6 +97,77 @@ describe("holdingsEarnedUsd", () => {
     ).toBe("2");
     // Until the shelf can say, nothing leaves it.
     expect(holdingsEarnedUsd(totals, undefined)).toBeUndefined();
+  });
+});
+
+describe("holdingsEarnedPending", () => {
+  /** A token total as the API reads it right after a deposit settles: only `earned` withheld. */
+  function settling(tokenMint = USDC_MINT): EarnCoreTokenTotal {
+    return {
+      tokenMint,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      tokenValue: "150.000001",
+      costBasis: "150",
+      earned: null,
+    };
+  }
+  const known: EarnCoreTokenTotal = { ...settling(USDG_MINT), earned: "0.000001" };
+  // A movement still settling or a queued request open: the ledger cannot state the principal.
+  const unsettled: EarnCoreTokenTotal = { ...settling(), costBasis: null };
+  const unavailable: EarnCoreTokenTotal = {
+    tokenMint: USDC_MINT,
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 1,
+    costBasis: "150",
+    earned: null,
+  };
+
+  /** A summary with one strategy per token total, `vault-0` onward. */
+  function summary(
+    totalsByToken: EarnCoreTokenTotal[],
+    coverage: "complete" | "unknown" = "complete"
+  ) {
+    return {
+      costBasisCoverage: coverage,
+      totalsByStrategy: totalsByToken.map((total, index) => ({
+        provider: "kamino",
+        providerReference: `vault-${index}`,
+        label: `vault-${index}`,
+        walletCount: 1,
+        positionCount: 1,
+        totalsByToken: [total],
+      })),
+      totalsByToken,
+    };
+  }
+
+  it("waits on earned while the API withholds it only for a movement that just settled", () => {
+    expect(holdingsEarnedPending(summary([settling()]), undefined)).toBe(true);
+    // A known figure beside it still waits on the settling one.
+    expect(holdingsEarnedPending(summary([settling(), known]), undefined)).toBe(true);
+    expect(holdingsEarnedUsd(summary([settling(), known]), undefined)).toBeUndefined();
+  });
+
+  it("leaves earned unavailable when a lasting reason withholds it", () => {
+    expect(holdingsEarnedPending(undefined, undefined)).toBe(false);
+    expect(holdingsEarnedPending(summary([known]), undefined)).toBe(false);
+    expect(holdingsEarnedPending(summary([settling()], "unknown"), undefined)).toBe(false);
+    for (const total of [unsettled, unavailable, settling(UNKNOWN_MINT)]) {
+      expect(holdingsEarnedPending(summary([total]), undefined)).toBe(false);
+      // A lasting reason beside a settling total keeps the figure unavailable.
+      expect(holdingsEarnedPending(summary([settling(), total]), undefined)).toBe(false);
+    }
+  });
+
+  it("counts only strategies the shelf lists", () => {
+    const totals = summary([known, settling()]);
+    const shelf = (reference: string) => new Set([earnStrategyReferenceKey("kamino", reference)]);
+
+    expect(holdingsEarnedPending(totals, shelf("vault-0"))).toBe(false);
+    expect(holdingsEarnedPending(totals, shelf("vault-1"))).toBe(true);
   });
 });
 
