@@ -628,6 +628,19 @@ function liveExit(overrides: Partial<Operation> = {}): Operation {
   };
 }
 
+/** A deposit into the live strategy from the live wallet, past its broadcast. */
+function liveDeposit(status: Operation["status"]): Operation {
+  return {
+    ...coreOperation(status),
+    intent: {
+      kind: "earn.deposit",
+      strategyId: "earn_strategy_live",
+      source: { walletId: "cwlt_live" },
+      amount: { mint: USDC_MINT, value: "100" },
+    },
+  };
+}
+
 /** A deposit into the live strategy from the live wallet that failed: short of SOL for the fee. */
 function failedDeposit(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -1695,15 +1708,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.positionSummary = midDeposit;
     const view = renderWorkspace();
     expect(earnedReading()).toBe("—");
-    const deposit: Operation = {
-      ...coreOperation("submitted"),
-      intent: {
-        kind: "earn.deposit",
-        strategyId: "earn_strategy_live",
-        source: { walletId: "cwlt_live" },
-        amount: { mint: USDC_MINT, value: "100" },
-      },
-    };
+    const deposit = liveDeposit("submitted");
     await observe(deposit);
     expect(earnedReading()).toBe("Updating balance…");
 
@@ -1722,6 +1727,27 @@ describe("EarnHoldingsWorkspace", () => {
     // The next full read states the figure.
     mocks.positionSummary = liveStrategySummary("0.25");
     mocks.positionLastCertifiedSummary = undefined;
+    view.rerender(workspaceElement());
+    expect(earnedReading()).toBe("$0.25");
+  });
+
+  it("holds earned to date after a deposit fails until the next read", async () => {
+    // A failed deposit starts no settlement refresh, so the read from before it waits on the
+    // next poll rather than reading as unavailable.
+    mocks.positionSummary = liveStrategySummary(null, null);
+    const view = renderWorkspace();
+    const deposit = liveDeposit("submitted");
+    await observe(deposit);
+    await observe({
+      ...deposit,
+      status: "failed",
+      nextAction: null,
+      error: { code: "TRANSACTION_FAILED", message: "The transaction failed onchain." },
+    });
+    expect(mocks.refreshPositions).not.toHaveBeenCalled();
+    expect(earnedReading()).toBe("Updating balance…");
+
+    mocks.positionSummary = liveStrategySummary("0.25");
     view.rerender(workspaceElement());
     expect(earnedReading()).toBe("$0.25");
   });

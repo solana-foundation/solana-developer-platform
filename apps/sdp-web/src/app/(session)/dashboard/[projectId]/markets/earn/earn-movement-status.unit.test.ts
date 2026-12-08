@@ -1,4 +1,9 @@
-import { OPERATION_STATUSES, type Operation } from "@sdp/types/operations";
+import {
+  isSdpProgressOperationStatus,
+  OPERATION_STATUSES,
+  type Operation,
+  SDP_PROGRESS_OPERATION_STATUSES,
+} from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import {
@@ -285,7 +290,7 @@ describe("earnCustodyStrategiesInFlight", () => {
     return { sdp: [...sdp], provider: [...provider] };
   };
 
-  it.each(["queued", "awaiting_signature", "submitted"] as const)(
+  it.each(SDP_PROGRESS_OPERATION_STATUSES)(
     "names the strategy of a custody deposit SDP has %s",
     (status) => {
       expect(inFlight(deposit(status))).toEqual({ sdp: [vault], provider: [] });
@@ -304,9 +309,9 @@ describe("earnCustodyStrategiesInFlight", () => {
     expect(
       inFlight(
         deposit("submitted", { ownerAddress: "owner" }),
-        ...(["prepared", "completed", "failed", "cancelled"] as const).map((status) =>
-          deposit(status)
-        ),
+        ...OPERATION_STATUSES.filter(
+          (status) => !isSdpProgressOperationStatus(status) && status !== "settling"
+        ).map((status) => deposit(status)),
         deposit("submitted", { walletId: "wallet-1" }, "strategy-gone"),
         withdrawal("submitted", "position-gone")
       )
