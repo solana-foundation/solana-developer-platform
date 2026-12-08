@@ -215,7 +215,8 @@ withholds `earned` for 30 s after a movement settles, and only then does a
 token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
 reads both waits, and a null `costBasis` in the carried summary as one too (it
 predates the movement behind the targeted read), so earned alone shows
-refreshing. Any other withheld total reads as a dash. Retain one `minimumSlotMovementId` proof per position plus still-pending
+refreshing. Any other withheld total reads as a dash. Retain one
+`minimumSlotMovementId` proof per position plus still-pending
 movements, never all completed movements. Keep polling single-flight and quiet.
 Missing shares or token value remain unavailable and cannot acknowledge a
 paired refresh.
