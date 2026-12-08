@@ -136,7 +136,6 @@ describe("JupiterLendEarnClient", () => {
       [{ ...valid, decimals: 9 }],
       [valid, valid],
       null,
-      [{}],
     ]) {
       mock.restoreAll();
       mock.method(globalThis, "fetch", async () => response(body));
@@ -145,6 +144,28 @@ describe("JupiterLendEarnClient", () => {
         (error) => error instanceof SdpEarnError && error.code === "PROVIDER_UNAVAILABLE"
       );
     }
+  });
+
+  it("ignores catalogue rows that cannot be found by an asset mint", async () => {
+    mock.method(globalThis, "fetch", async () =>
+      response([
+        "garbage",
+        null,
+        {},
+        { address: JUPITER_LEND_USDC.shareMint, decimals: 6 },
+        {
+          address: "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A",
+          assetAddress: USDT_MINT,
+          decimals: 6,
+          totalAssets: "2000000",
+          totalRate: "7",
+        },
+      ])
+    );
+
+    const [strategy] = await new JupiterLendEarnClient().listStrategies(ctx);
+    assert.equal(strategy?.name, "Jupiter Lend USDT");
+    assert.equal(strategy?.riskMetadata?.tvlUsd, 2);
   });
 
   it("reads USDT exit liquidity while another market's row is invalid or duplicated", async () => {
@@ -163,6 +184,11 @@ describe("JupiterLendEarnClient", () => {
       [usdtRow, { ...usdcRow, decimals: 9 }],
       [usdtRow, usdcRow, usdcRow],
       [usdtRow, { assetAddress: JUPITER_LEND_USDC.assetMint, address: 6, decimals: "six" }],
+      // A row without a readable asset mint cannot be found for any market,
+      // so it is ignored instead of blocking the requested one.
+      [usdtRow, { address: JUPITER_LEND_USDC.shareMint, decimals: 6 }],
+      [usdtRow, { assetAddress: 42 }],
+      [usdtRow, "garbage"],
     ]) {
       mock.restoreAll();
       mock.method(globalThis, "fetch", async () => response(body));

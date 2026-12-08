@@ -16,10 +16,10 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
  * One row of Jupiter Lend's token catalogue. A row is only found here, by its
- * asset mint: `assetAddress` is the one field that can fail the parse, so a
- * malformed row anywhere in the catalogue cannot block a market a caller asks
- * about. The rest of a row is opaque until it is validated strictly against
- * the market it claims.
+ * asset mint: `assetAddress` is the one field that can fail the parse, and a
+ * row that fails is dropped, so a malformed row anywhere in the catalogue
+ * cannot block a market a caller asks about. The rest of a row is opaque
+ * until it is validated strictly against the market it claims.
  */
 const jupiterEarnTokenSchema = z.object({
   address: z.unknown().optional(),
@@ -99,10 +99,11 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
   };
 
   /**
-   * The raw token catalogue, found by asset mint alone. Rows are not validated
-   * here: each caller validates strictly against the market it is asking
-   * about (`listedTokens` for discovery, below for one market's exit), so a
-   * bad row for one market never blocks another.
+   * The raw token catalogue, found by asset mint alone. Only the envelope is
+   * validated here: rows that fail their parse are dropped, never rejected
+   * wholesale. Each caller then validates strictly against the market it is
+   * asking about (`listedTokens` for discovery, below for one market's exit),
+   * so a bad row for one market never blocks another.
    */
   protected async listTokens(): Promise<JupiterEarnToken[]> {
     const response = await providerFetchJson<unknown>(
@@ -110,11 +111,14 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
       `${JUPITER_LEND_API_URL}/earn/tokens`,
       { method: "GET", timeoutMs: REQUEST_TIMEOUT_MS }
     );
-    const parsed = z.array(jupiterEarnTokenSchema).safeParse(response);
+    const parsed = z.array(z.unknown()).safeParse(response);
     if (!parsed.success) {
       throw providerUnavailable("Jupiter Lend returned an unreadable token catalogue");
     }
-    return parsed.data;
+    return parsed.data.flatMap((row) => {
+      const token = jupiterEarnTokenSchema.safeParse(row);
+      return token.success ? [token.data] : [];
+    });
   }
 
   /**
