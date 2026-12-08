@@ -268,7 +268,6 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/authorize/build-unsigned-transaction",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/cancel",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/cancel/build-unsigned-transaction",
-  "subscriptions POST /v1/payments/subscriptions/:subscriptionId/cancel/prepared-transactions/:transactionId/submit",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/collect",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/prepared-transactions/:transactionId/submit",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/resume/build-unsigned-transaction",

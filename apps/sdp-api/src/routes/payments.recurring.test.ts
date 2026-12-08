@@ -4151,7 +4151,7 @@ describe("Payments routes — recurring", () => {
         {
           method,
           headers: RECURRING_HEADERS,
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          body: body === undefined ? undefined : JSON.stringify(body),
         },
         env
       );
