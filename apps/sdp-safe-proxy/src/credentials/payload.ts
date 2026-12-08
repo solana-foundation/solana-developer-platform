@@ -1,4 +1,6 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
+import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { SafeProxyProvider } from "@/endpoints/providers";
 import type { ProviderCredential } from "@/provider-auth";
@@ -74,6 +76,9 @@ function parseStored<Schema extends z.ZodType>(
 
 export const fireblocksApiKeySchema = z.strictObject({ apiKey: fireblocksPayload.shape.apiKey });
 
+// Older Fireblocks payloads also name the asset they were stored for.
+const storedFireblocksPayload = fireblocksPayload.extend({ assetId: z.string().optional() });
+
 const fireblocksKeyOnly = z.strictObject({ apiSecretPem: fireblocksPayload.shape.apiSecretPem });
 
 /** What a stored Fireblocks version holds: the CSR key alone, or a key with its API key. */
@@ -89,11 +94,13 @@ export function storedFireblocksVersion(text: string): StoredFireblocksVersion {
 }
 
 /**
- * The credential a stored payload holds, or null when it does not parse as `provider`'s.
- * Keys beyond the provider's authentication (older payloads carry some) are ignored.
+ * The credential a stored payload holds for `cluster`, or null when it does not parse as
+ * `provider`'s or was stored for another cluster's asset. Other keys older payloads carry
+ * are ignored.
  */
 export async function credentialFromPayload(
   provider: SafeProxyProvider,
+  cluster: SolanaCluster,
   text: string
 ): Promise<ProviderCredential | null> {
   switch (provider) {
@@ -102,8 +109,14 @@ export async function credentialFromPayload(
       return privy === null ? null : { provider, privy };
     }
     case "fireblocks": {
-      const stored = parseStored(fireblocksPayload, text);
+      const stored = parseStored(storedFireblocksPayload, text);
       if (stored === null) return null;
+      if (
+        stored.assetId !== undefined &&
+        stored.assetId !== CUSTODY_CLUSTER_CONFIG[cluster].fireblocks.nativeAsset
+      ) {
+        return null;
+      }
       const privateKey = fireblocksKey(stored.apiSecretPem);
       return privateKey === null
         ? null

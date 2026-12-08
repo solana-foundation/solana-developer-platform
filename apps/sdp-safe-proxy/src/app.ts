@@ -1,4 +1,5 @@
 import type { CustodyMode } from "@sdp/types/custody";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Hono, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -57,6 +58,7 @@ function platformCredential(
 /** Read on every request and dropped with it: a customer credential is never cached. */
 async function customerCredential(
   provider: SafeProxyProvider,
+  cluster: SolanaCluster,
   store: CredentialStore,
   ref: string,
   requestLogEntry: RequestLogEntry
@@ -66,7 +68,7 @@ async function customerCredential(
     requestLogEntry,
     store.read(ref, AbortSignal.timeout(CREDENTIAL_REQUEST_DEADLINE_MS))
   );
-  const credential = await credentialFromPayload(provider, payload);
+  const credential = await credentialFromPayload(provider, cluster, payload);
   if (credential === null) throw credentialUnusable();
   return credential;
 }
@@ -121,6 +123,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         ? platformCredential(match.provider, dependencies.credentials)
         : await customerCredential(
             match.provider,
+            match.cluster,
             dependencies.credentialStore,
             credentialRef,
             requestLogEntry

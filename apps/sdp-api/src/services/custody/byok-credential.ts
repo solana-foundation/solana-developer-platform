@@ -1,10 +1,10 @@
 import { createPrivateKey } from "node:crypto";
-import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
 import { checkFireblocksCredential } from "@sdp/custody/providers/fireblocks/credential";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { ByokCustodyProvider } from "@sdp/types/custody";
+import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
