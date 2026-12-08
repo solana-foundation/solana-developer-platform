@@ -20,14 +20,12 @@ const SETTINGS = {
   SAFE_PROXY_AUDIENCE: "https://safe-proxy-k4w.a.run.app",
   SAFE_PROXY_API_CALLER: API_CALLER,
   SAFE_PROXY_CRON_CALLER: "cron-k4w@sdp-test.iam.gserviceaccount.com",
+  SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
   GCP_SECRET_MANAGER_PROJECT_ID: "sdp-k4w-project",
   GCP_SECRET_MANAGER_SECRET_PREFIX: "sdp-k4w-credentials",
 };
 
-type Settings = typeof SETTINGS & {
-  SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: string;
-  SDP_SAFE_PROXY_PORT: string;
-};
+type Settings = typeof SETTINGS & { SDP_SAFE_PROXY_PORT: string };
 
 async function startupFailure(
   entry: "src/server.ts" | "src/local.ts",
