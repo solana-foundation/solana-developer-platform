@@ -294,7 +294,7 @@ describe("activateSubscriptionPlan", () => {
     chain.landed = null;
     const { repo, current } = repoFor(draftPlan());
     await expect(
-      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet: null })
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     expect(chain.sends).toEqual(["sig_1"]);
     expect(current()).toMatchObject({ status: "activation_sent", activation_signature: "sig_1" });
@@ -310,7 +310,7 @@ describe("activateSubscriptionPlan", () => {
       })
     );
     await expect(
-      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet: null })
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(chain.sends).toEqual([]);
     expect(current().status).toBe("activation_sent");
@@ -581,11 +581,16 @@ describe("recoverStaleActivation", () => {
     expect(chain.sends).toEqual([]);
   });
 
-  it("leaves a plan whose claim saved no collector for a person's activate retry", async () => {
+  it("returns a plan whose claim saved no collector to draft, for a person's activate retry", async () => {
     chain.plan = onChainPlan();
     const { repo, current } = repoFor(stale({ ...withSend, puller_custody_wallet_id: null }));
-    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
-    expect(current().status).toBe("activation_sent");
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("returned");
+    expect(current()).toMatchObject({
+      status: "draft",
+      activation_signature: null,
+      activation_claimed_at: null,
+    });
+    expect(chain.sends).toEqual([]);
   });
 
   it("never adopts a plan account with other terms: it returns the plan to draft for a person", async () => {

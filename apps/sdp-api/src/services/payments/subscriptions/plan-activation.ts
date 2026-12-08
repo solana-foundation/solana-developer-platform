@@ -215,8 +215,9 @@ export type StaleActivationOutcome =
  * `draft`. For an `activation_sent` plan the chain decides: a plan account with the row's terms
  * makes it `active`; an account absent once the send provably never landed (or landed and failed)
  * clears the send back to `draft`; a send that may still land is left for a later run. An account
- * that cannot be adopted (other terms) is never adopted: past the timeout the plan goes back to
- * `draft` with an error logged, so a person can retry or archive it.
+ * that cannot be adopted (other terms, or no collector saved to adopt it with) is never adopted:
+ * past the timeout the plan goes back to `draft` with an error logged, so a person can retry or
+ * archive it.
  *
  * @returns What it did; `changed` when the row moved on before the write.
  */
@@ -281,9 +282,12 @@ async function recoverSentActivation(
   if (plan.destination_address === null) {
     throw internalError(`Subscription plan ${plan.id} is activating without a destination`);
   }
-  // Saved by the claim. A claim made before it was saved has none: a person's activate retry
-  // resolves the collector and settles the plan, so the reconciler leaves it.
-  if (plan.puller_custody_wallet_id === null) return "pending";
+  // Saved by the claim. A claim made before it was saved has none, and the reconciler cannot
+  // resolve a collector: the plan goes back to a person, whose activate retry resolves one and
+  // adopts the account from `draft`.
+  if (plan.puller_custody_wallet_id === null) {
+    return returnUnsettledActivation(repo, plan, "no_collector");
+  }
   const runtime = await resolvePlanRuntime(plan);
   try {
     assertOnChainPlanMatches(onChain.data, {
@@ -318,7 +322,7 @@ async function recoverSentActivation(
 async function returnUnsettledActivation(
   repo: PaymentSubscriptionsRepository,
   plan: PaymentSubscriptionPlanRow,
-  reason: "terms_mismatch"
+  reason: "terms_mismatch" | "no_collector"
 ): Promise<StaleActivationOutcome> {
   logEvent("error", {
     event: "sdp_api_subscription_plan_activation_unsettled",
