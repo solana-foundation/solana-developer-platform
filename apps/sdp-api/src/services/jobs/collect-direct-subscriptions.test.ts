@@ -70,7 +70,9 @@ vi.mock("@/services/payments/subscriptions/collection", () => ({
   },
 }));
 
-const { collectDueDirectSubscriptions } = await import("./collect-direct-subscriptions");
+const { collectDueDirectSubscriptions, recoverDirectCollections } = await import(
+  "./collect-direct-subscriptions"
+);
 
 const row = (id: string, planId: string) => ({
   id,
@@ -175,5 +177,18 @@ describe("collectDueDirectSubscriptions", () => {
     const result = await collectDueDirectSubscriptions(env, new Date());
     expect(state.calls).toEqual([]);
     expect(result.unresolved).toBe(2);
+  });
+
+  it("recovers held and orphaned sends without collecting anything due", async () => {
+    state.orphaned = [{ id: "psca_orphan", subscription_id: "psub_ended" }];
+    state.recoverable = [row("psub_held", "psp_ok"), row("psub_clear", "psp_ok")];
+    state.heldRecoveries = new Set(["psub_held"]);
+    state.due = [row("psub_due", "psp_ok")];
+    const result = await recoverDirectCollections(env, new Date("2026-12-07T12:00:00.000Z"));
+    expect(state.settledOrphans).toEqual(["psca_orphan"]);
+    // Nothing signs: the due subscription waits for the collect job.
+    expect(state.calls).toEqual([]);
+    expect(state.recoverableQuery).toMatchObject({ staleBefore: "2026-12-07T11:45:00.000Z" });
+    expect(result).toMatchObject({ collected: 1, unresolved: 1, errors: 0 });
   });
 });
