@@ -352,8 +352,12 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         updatedAt: "2026-12-07T12:01:00.000Z",
       })
     );
-    expect(saved).toMatchObject({ status: "activating" });
+    expect(saved).toMatchObject({ status: "activation_sent" });
     expect(await archive()).toBeNull();
+    // A saved send is never released as a bare claim: it may still land.
+    expect(
+      await repo.releasePlanActivationClaim({ ...key("psp_direct_archive_claim"), claimedAt })
+    ).toBeNull();
     await repo.clearPlanActivationSend({
       ...key("psp_direct_archive_claim"),
       signature: "sig_archive",
@@ -396,7 +400,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       })
     );
     expect(saved).toMatchObject({
-      status: "activating",
+      status: "activation_sent",
       activation_signature: "sig_one",
       activation_last_valid_block_height: "150",
       // The claim stays as evidence for the reconciler.
@@ -507,6 +511,50 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     ).toBeNull();
   });
 
+  it("moves a plan's status only along its table, rewriting the current one", async () => {
+    await seedDraft("psp_direct_update_status");
+    const write = (status: "draft" | "active" | "archived") =>
+      repo.updatePlan({
+        ...key("psp_direct_update_status"),
+        status,
+        updatedAt: new Date().toISOString(),
+      });
+    // Not a move the table lists: the row stays a draft.
+    expect(
+      await repo.updatePlan({
+        ...key("psp_direct_update_status"),
+        status: "activation_sent",
+        updatedAt: new Date().toISOString(),
+      })
+    ).toBeNull();
+    expect(await write("active")).toMatchObject({ status: "active" });
+    // A retried activation rewrites `active`.
+    expect(await write("active")).toMatchObject({ status: "active" });
+    expect(await write("draft")).toBeNull();
+    expect(await write("archived")).toMatchObject({ status: "archived" });
+    // Nothing turns an archived plan active again, and a refused write changes no field.
+    expect(
+      await repo.updatePlan({
+        ...key("psp_direct_update_status"),
+        planPda: "PlanPda3333333333333333333333333333333333",
+        status: "active",
+        updatedAt: new Date().toISOString(),
+      })
+    ).toBeNull();
+    expect(await repo.getPlanById(key("psp_direct_update_status"))).toMatchObject({
+      status: "archived",
+      plan_pda: null,
+    });
+    // A write naming no status is not a move.
+    expect(
+      await repo.updatePlan({
+        ...key("psp_direct_update_status"),
+        metadataUri: "https://example.com/plan.json",
+        updatedAt: new Date().toISOString(),
+      })
+    ).toMatchObject({ status: "archived", metadata_uri: "https://example.com/plan.json" });
+  });
+
   it("lists only plans whose activating claim went stale", async () => {
     const environment = required(
       await getDb(env)
@@ -526,13 +574,36 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         staleBefore: "2026-11-16T00:00:00.000Z",
       });
     }
+    const sentDraft = await seedDraft("psp_direct_stale_sent");
+    const sentClaimedAt = "2026-12-07T11:30:00.000Z";
+    const sentClaim = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_stale_sent"),
+        expectedUpdatedAt: sentDraft.updated_at,
+        claimedAt: sentClaimedAt,
+        staleBefore: "2026-11-16T00:00:00.000Z",
+      })
+    );
+    required(
+      await repo.recordPlanActivationSend({
+        ...key("psp_direct_stale_sent"),
+        signature: "sig_stale_sent",
+        lastValidBlockHeight: "150",
+        claimedAt: sentClaimedAt,
+        expectedUpdatedAt: sentClaim.updated_at,
+        updatedAt: "2026-12-07T11:31:00.000Z",
+      })
+    );
     await seedDraft("psp_direct_idle");
     const stale = await repo.listStaleActivatingPlans({
       environment,
       claimedBefore: "2026-12-07T12:00:00.000Z",
       limit: 10,
     });
-    expect(stale.map((plan) => plan.id)).toEqual(["psp_direct_stale"]);
+    expect(stale.map((plan) => [plan.id, plan.status])).toEqual([
+      ["psp_direct_stale", "activating"],
+      ["psp_direct_stale_sent", "activation_sent"],
+    ]);
   });
 
   it("changes and clears a draft's destination as one unit", async () => {

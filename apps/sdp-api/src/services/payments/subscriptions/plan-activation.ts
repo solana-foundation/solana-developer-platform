@@ -53,8 +53,9 @@ export const ACTIVATION_CLAIM_TTL_MS =
  *
  * @param input.plan - The plan, loaded in the caller's project.
  * @param input.ownerWallet - The plan's owner wallet, resolved from the caller's wallet scope.
- * The plan is `activating` from its claim, just before custody signs, until the plan account
- * reads back (`active`) or the activation ends without a send that may land (`draft`).
+ * The plan is `activating` from its claim, just before custody signs, and `activation_sent` once
+ * the send is saved, until the plan account reads back (`active`) or the activation ends without
+ * a send that may land (`draft`).
  *
  * @returns The plan, `active`.
  * @throws AppError `CONFLICT` when the plan is archived, another activation holds it, or its
@@ -80,7 +81,7 @@ export async function activateSubscriptionPlan(input: {
   // `updated_at`, so the send and the activation below match nothing instead of adopting it.
   let expectedUpdatedAt = plan.updated_at;
   let onChain = await fetchMaybePlan(rpc, terms.planPda, { commitment: "confirmed" });
-  if (!onChain.exists && plan.activation_signature !== null) {
+  if (!onChain.exists && plan.status === "activation_sent") {
     onChain = await settleSavedActivationSend(rpc, plan, terms.planPda);
   }
 
@@ -94,11 +95,11 @@ export async function activateSubscriptionPlan(input: {
       },
       "subscriptions.plan_activate"
     );
-    if (plan.activation_signature !== null) {
+    if (plan.status === "activation_sent") {
       // The chain proved that send never landed, or landed and failed.
       const cleared = await repo.clearPlanActivationSend({
         ...planKey(plan),
-        signature: plan.activation_signature,
+        signature: savedActivationSend(plan).signature,
         updatedAt: new Date().toISOString(),
       });
       if (cleared === null) {
@@ -187,15 +188,23 @@ async function activationTerms(
   };
 }
 
-/** What the reconciler did with a plan an activation left `activating`. */
-export type StaleActivationOutcome = "released" | "activated" | "cleared" | "pending" | "changed";
+/** What the reconciler did with a plan an activation left in flight. */
+export type StaleActivationOutcome =
+  | "released"
+  | "activated"
+  | "cleared"
+  | "returned"
+  | "pending"
+  | "changed";
 
 /**
- * Settles a plan an activation left `activating` past {@link ACTIVATION_CLAIM_TTL_MS} (the
- * reconciler's turn; it signs nothing). With no saved send, the claim is released to `draft`.
- * With one, the chain decides: a plan account with the row's terms makes it `active`; an account
- * absent once the send provably never landed (or landed and failed) clears the send back to
- * `draft`; anything else leaves it for a later run.
+ * Settles a plan an activation left in flight past {@link ACTIVATION_CLAIM_TTL_MS} (the
+ * reconciler's turn; it signs nothing). An `activating` claim saved no send, so it is released to
+ * `draft`. For an `activation_sent` plan the chain decides: a plan account with the row's terms
+ * makes it `active`; an account absent once the send provably never landed (or landed and failed)
+ * clears the send back to `draft`; a send that may still land is left for a later run. An account
+ * that cannot be adopted (other terms) is never adopted: past the timeout the plan goes back to
+ * `draft` with an error logged, so a person can retry or archive it.
  *
  * @returns What it did; `changed` when the row moved on before the write.
  */
@@ -206,26 +215,35 @@ export async function recoverStaleActivation(input: {
 }): Promise<StaleActivationOutcome> {
   const { repo, rpc, plan } = input;
   const key = planKey(plan);
-  if (plan.activation_claimed_at === null) {
-    throw internalError(`Subscription plan ${plan.id} is activating without a claim`);
+  switch (plan.status) {
+    case "activating": {
+      if (plan.activation_claimed_at === null) {
+        throw internalError(`Subscription plan ${plan.id} is activating without a claim`);
+      }
+      const released = await repo.releasePlanActivationClaim({
+        ...key,
+        claimedAt: plan.activation_claimed_at,
+      });
+      return released === null ? "changed" : "released";
+    }
+    case "activation_sent":
+      return recoverSentActivation(repo, rpc, plan);
+    default:
+      throw internalError(`Subscription plan ${plan.id} is ${plan.status}, not in flight`);
   }
-  if (plan.activation_signature === null) {
-    const released = await repo.releasePlanActivationClaim({
-      ...key,
-      claimedAt: plan.activation_claimed_at,
-    });
-    return released === null ? "changed" : "released";
-  }
+}
+
+async function recoverSentActivation(
+  repo: PaymentSubscriptionsRepository,
+  rpc: SolanaRpc,
+  plan: PaymentSubscriptionPlanRow
+): Promise<StaleActivationOutcome> {
+  const key = planKey(plan);
+  const send = savedActivationSend(plan);
   const { owner, planPda } = await derivePlanAddresses(plan);
   let onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
   if (!onChain.exists) {
-    if (plan.activation_last_valid_block_height === null) {
-      throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
-    }
-    const outcome = await readSavedSend(rpc, {
-      signature: signature(plan.activation_signature),
-      lastValidBlockHeight: BigInt(plan.activation_last_valid_block_height),
-    });
+    const outcome = await readSavedSend(rpc, send);
     switch (outcome) {
       case "pending":
         return "pending";
@@ -237,7 +255,7 @@ export async function recoverStaleActivation(input: {
       case "expired": {
         const cleared = await repo.clearPlanActivationSend({
           ...key,
-          signature: plan.activation_signature,
+          signature: send.signature,
           updatedAt: new Date().toISOString(),
         });
         return cleared === null ? "changed" : "cleared";
@@ -263,14 +281,8 @@ export async function recoverStaleActivation(input: {
     });
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
-    // An account with other terms is never adopted: the plan waits for a person.
-    logEvent("error", {
-      event: "sdp_api_subscription_plan_activation_terms_mismatch",
-      organization_id: plan.organization_id,
-      project_id: plan.project_id,
-      plan_id: plan.id,
-    });
-    return "pending";
+    // An account with other terms is never adopted: the plan goes back to a person.
+    return returnUnsettledActivation(repo, plan, "terms_mismatch");
   }
   const activated = await repo.markPlanActive({
     ...key,
@@ -280,6 +292,42 @@ export async function recoverStaleActivation(input: {
     activatedAt: new Date().toISOString(),
   });
   return activated === null ? "changed" : "activated";
+}
+
+/**
+ * Returns an `activation_sent` plan recovery cannot settle to `draft`, past its in-flight
+ * timeout, forgetting the send and the claim, and logs an error: a person retries the activation
+ * (which refuses an on-chain account with other terms) or archives the plan.
+ */
+async function returnUnsettledActivation(
+  repo: PaymentSubscriptionsRepository,
+  plan: PaymentSubscriptionPlanRow,
+  reason: "terms_mismatch"
+): Promise<StaleActivationOutcome> {
+  logEvent("error", {
+    event: "sdp_api_subscription_plan_activation_unsettled",
+    organization_id: plan.organization_id,
+    project_id: plan.project_id,
+    plan_id: plan.id,
+    reason,
+  });
+  const returned = await repo.clearPlanActivationSend({
+    ...planKey(plan),
+    signature: savedActivationSend(plan).signature,
+    updatedAt: new Date().toISOString(),
+  });
+  return returned === null ? "changed" : "returned";
+}
+
+/** The saved `createPlan` send an `activation_sent` plan holds, with its blockhash window. */
+function savedActivationSend(plan: PaymentSubscriptionPlanRow) {
+  if (plan.activation_signature === null || plan.activation_last_valid_block_height === null) {
+    throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
+  }
+  return {
+    signature: signature(plan.activation_signature),
+    lastValidBlockHeight: BigInt(plan.activation_last_valid_block_height),
+  };
 }
 
 /**
@@ -293,13 +341,7 @@ async function settleSavedActivationSend(
   plan: PaymentSubscriptionPlanRow,
   planPda: Address
 ): Promise<Awaited<ReturnType<typeof fetchMaybePlan>>> {
-  if (plan.activation_signature === null || plan.activation_last_valid_block_height === null) {
-    throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
-  }
-  const outcome = await readSavedSend(rpc, {
-    signature: signature(plan.activation_signature),
-    lastValidBlockHeight: BigInt(plan.activation_last_valid_block_height),
-  });
+  const outcome = await readSavedSend(rpc, savedActivationSend(plan));
   switch (outcome) {
     case "pending":
       throw conflict(ACTIVATION_IN_FLIGHT);

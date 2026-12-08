@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   recovered: [] as string[],
   staleSubmitting: [] as Record<string, unknown>[],
   expired: [] as string[],
+  subscriptionWrites: [] as Record<string, unknown>[],
   blockHeight: 100n,
 }));
 
@@ -61,6 +62,10 @@ vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
       return input;
     },
     getPlanById: async () => null,
+    updateSubscription: async (input: Record<string, unknown>) => {
+      state.subscriptionWrites.push(input);
+      return input;
+    },
   }),
 }));
 vi.mock("@/services/payments/subscriptions/plan-activation", () => ({
@@ -78,10 +83,16 @@ vi.mock("@/services/payments/subscriptions/lifecycle", () => ({
 
 const { reconcileSubscriptions } = await import("./reconcile-subscriptions");
 
-function submitted(id: string, lastValidBlockHeight: string, operation = "cancel") {
+function submitted(
+  id: string,
+  lastValidBlockHeight: string,
+  operation = "cancel",
+  submittedAt = new Date().toISOString()
+) {
   return {
     id,
     operation,
+    submitted_at: submittedAt,
     organization_id: "org_test",
     project_id: "prj_test",
     subscription_id: `psub_${id}`,
@@ -103,6 +114,7 @@ describe("reconcileSubscriptions", () => {
     state.recovered = [];
     state.staleSubmitting = [];
     state.expired = [];
+    state.subscriptionWrites = [];
     state.blockHeight = 100n;
   });
 
@@ -161,15 +173,47 @@ describe("reconcileSubscriptions", () => {
     ]);
   });
 
+  it("returns an authorizing subscription to pending once its unproven authorize is past the timeout", async () => {
+    const longAgo = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+    state.submitted = [
+      submitted("authorize_recent", "150", "authorize"),
+      submitted("authorize_stale", "150", "authorize", longAgo),
+      submitted("cancel_stale", "150", "cancel", longAgo),
+    ];
+    state.outcomes = {
+      sig_authorize_recent: "pending",
+      sig_authorize_stale: "pending",
+      sig_cancel_stale: "pending",
+    };
+    const result = await reconcileSubscriptions(env);
+    // The build is left submitted, and still read and rebroadcast.
+    expect(state.finished).toEqual([]);
+    expect(state.touched).toEqual(["authorize_recent", "authorize_stale", "cancel_stale"]);
+    expect(state.subscriptionWrites).toEqual([
+      expect.objectContaining({
+        subscriptionId: "psub_authorize_stale",
+        status: "pending_authorization",
+        expectedStatus: "authorizing",
+      }),
+    ]);
+    expect(result).toMatchObject({ authorizationsTimedOut: 1, errors: 0 });
+  });
+
   it("settles plans an activation left activating, counting the ones it moved", async () => {
     state.stalePlans = [
       { id: "psp_released", outcome: "released" },
       { id: "psp_pending", outcome: "pending" },
       { id: "psp_activated", outcome: "activated" },
+      { id: "psp_returned", outcome: "returned" },
     ];
     const result = await reconcileSubscriptions(env);
-    expect(state.recovered).toEqual(["psp_released", "psp_pending", "psp_activated"]);
-    expect(result).toMatchObject({ plansRecovered: 2, errors: 0 });
+    expect(state.recovered).toEqual([
+      "psp_released",
+      "psp_pending",
+      "psp_activated",
+      "psp_returned",
+    ]);
+    expect(result).toMatchObject({ plansRecovered: 3, errors: 0 });
   });
 
   it("expires a build a dead submit left submitting only once its blockhash passed", async () => {

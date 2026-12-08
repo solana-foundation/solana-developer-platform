@@ -6,6 +6,7 @@ import {
   PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
+  PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
@@ -172,6 +173,16 @@ function mapAttemptRow(row: AttemptQueryRow): PaymentSubscriptionCollectionAttem
 }
 
 /**
+ * The awaiting subscriptions the reconciler reads (alias `s`, bound to
+ * `PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES`): a pending or authorizing one whose
+ * authorize build saved its delegation's address. It filters on evidence that an authorization
+ * may exist on chain, which a subscriber can broadcast from their own wallet outside SDP, not on
+ * a state: the row stays in its status until the delegation read settles it.
+ */
+const EXTERNAL_AUTHORIZATION_EVIDENCE =
+  "(s.status = ANY(?::text[]) AND s.subscription_pda IS NOT NULL)";
+
+/**
  * Whether a direct plan's destination is still live in its project (alias `plan`): an active
  * counterparty and account still at the plan's address, or an active wallet still at the plan's
  * address. Collection checks it before signing and again as the saved send's guard, so an
@@ -218,16 +229,24 @@ function statusMoveGuard<Status extends string>(
   return { sql: `${column} = ANY(?::text[])`, values: [[...from]] };
 }
 
-/** The guard for a plan move to `to` from every status its table lists. */
-function planMoveTo(to: PaymentSubscriptionPlanStatus) {
+/** The guard for a plan move to `to` from `from`, or from every status its table lists. */
+function planMoveTo(
+  to: PaymentSubscriptionPlanStatus,
+  from: readonly PaymentSubscriptionPlanStatus[] = paymentSubscriptionPlanSourcesOf(to)
+) {
   return statusMoveGuard(
     "subscription plan",
     isPaymentSubscriptionPlanTransition,
-    paymentSubscriptionPlanSourcesOf(to),
+    from,
     to,
     "plan.status"
   );
 }
+
+/** The plan statuses an activation holds in flight, which the reconciler recovers. */
+const IN_FLIGHT_PLAN_STATUSES = Object.keys(
+  PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES
+) as PaymentSubscriptionPlanStatus[];
 
 /** The guard for a prepared-transaction move to `to` from `from`, or from every listed source. */
 function preparedMoveTo(
@@ -551,6 +570,12 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async updatePlan(input: UpdatePaymentSubscriptionPlanInput) {
+      // A status write is a move the table lists, or a rewrite of the current status: a row in
+      // any other status matches nothing, as a lost race does.
+      const writableFrom =
+        input.status === undefined
+          ? null
+          : [...paymentSubscriptionPlanSourcesOf(input.status), input.status];
       const existing = await getPlanByIdInternal(db, {
         planId: input.planId,
         organizationId: input.organizationId,
@@ -558,7 +583,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       });
       if (!existing) return null;
 
-      await db
+      const updated = await db
         .prepare(
           `UPDATE payment_subscription_plans
               SET plan_pda = CASE WHEN ?::boolean THEN ? ELSE plan_pda END,
@@ -570,7 +595,9 @@ export function createPostgresPaymentSubscriptionsRepository(
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
-              AND project_id = ?`
+              AND project_id = ?
+              AND (?::text[] IS NULL OR status = ANY(?::text[]))
+          RETURNING id`
         )
         .bind(
           input.planPda !== undefined,
@@ -587,9 +614,12 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.updatedAt,
           input.planId,
           input.organizationId,
-          input.projectId
+          input.projectId,
+          writableFrom,
+          writableFrom
         )
-        .run();
+        .first<{ id: string }>();
+      if (!updated) return null;
 
       return getPlanByIdInternal(db, {
         planId: input.planId,
@@ -748,6 +778,18 @@ export function createPostgresPaymentSubscriptionsRepository(
       });
     },
 
+    async getLatestSentPreparedTransaction(params) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `SELECT * FROM payment_subscription_prepared_transactions
+          WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
+            AND signature IS NOT NULL
+          ORDER BY submitted_at DESC NULLS LAST, id DESC
+          LIMIT 1`,
+        [params.organizationId, params.projectId, params.subscriptionId, params.operation]
+      );
+      return row === null ? null : mapPreparedTransactionRow(row);
+    },
+
     async getConfirmedPreparedTransactionSignature(params) {
       const row = await db.queryOne<{ signature: string | null }>(
         `SELECT signature FROM payment_subscription_prepared_transactions
@@ -857,8 +899,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
              JOIN projects p ON p.id = s.project_id
             WHERE p.environment = ?
-              AND (s.status = ANY(?::text[])
-                   OR (s.status = ANY(?::text[]) AND s.subscription_pda IS NOT NULL))
+              AND (s.status = ANY(?::text[]) OR ${EXTERNAL_AUTHORIZATION_EVIDENCE})
               AND NOT EXISTS (
                     SELECT 1 FROM payment_recurring_payments owner
                      WHERE owner.subscription_id = s.id
@@ -940,49 +981,50 @@ export function createPostgresPaymentSubscriptionsRepository(
 
     claimPlanActivation(params) {
       const guard = planMoveTo("activating");
-      // A claim whose activation died before saving a send is taken over: it stays `activating`,
-      // which is not a move.
+      // A stale `activating` claim died before saving a send, so it is taken over: it stays
+      // `activating`, which is not a move. An `activation_sent` plan is never taken over.
       return updateDirectPlan(
         db,
         params,
         "status = 'activating', activation_claimed_at = ?, updated_at = ?",
         [params.claimedAt, params.claimedAt],
         `plan.updated_at = ? AND (${guard.sql}
-         OR (plan.status = 'activating' AND plan.activation_signature IS NULL
-             AND plan.activation_claimed_at < ?))`,
+         OR (plan.status = 'activating' AND plan.activation_claimed_at < ?))`,
         [params.expectedUpdatedAt, ...guard.values, params.staleBefore]
       );
     },
 
     releasePlanActivationClaim(params) {
-      const guard = planMoveTo("draft");
+      // Only a claim with no saved send is released; an `activation_sent` plan may still land.
+      const guard = planMoveTo("draft", ["activating"]);
       return updateDirectPlan(
         db,
         params,
         "status = 'draft', activation_claimed_at = NULL, updated_at = ?",
         [new Date().toISOString()],
-        `${guard.sql} AND plan.activation_signature IS NULL AND plan.activation_claimed_at = ?`,
+        `${guard.sql} AND plan.activation_claimed_at = ?`,
         [...guard.values, params.claimedAt]
       );
     },
 
     recordPlanActivationSend(params) {
-      // Not a move: the plan stays `activating`, now holding the send it may land.
+      const guard = planMoveTo("activation_sent");
       return updateDirectPlan(
         db,
         params,
-        `activation_signature = ?, activation_last_valid_block_height = ?::numeric,
-         updated_at = ?`,
+        `status = 'activation_sent', activation_signature = ?,
+         activation_last_valid_block_height = ?::numeric, updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
         // The destination is checked again here, so one archived while custody signed stops it.
-        `plan.status = 'activating' AND plan.activation_signature IS NULL
-         AND plan.activation_claimed_at = ? AND plan.updated_at = ? AND ${DIRECT_PLAN_DESTINATION_LIVE}`,
-        [params.claimedAt, params.expectedUpdatedAt]
+        `${guard.sql} AND plan.activation_claimed_at = ? AND plan.updated_at = ?
+         AND ${DIRECT_PLAN_DESTINATION_LIVE}`,
+        [...guard.values, params.claimedAt, params.expectedUpdatedAt]
       );
     },
 
     clearPlanActivationSend(params) {
-      const guard = planMoveTo("draft");
+      // The send is evidence of the `activation_sent` state, so it is cleared with the move.
+      const guard = planMoveTo("draft", ["activation_sent"]);
       return updateDirectPlan(
         db,
         params,
@@ -1012,13 +1054,13 @@ export function createPostgresPaymentSubscriptionsRepository(
         .prepare(
           `SELECT ${qualified(PLAN_COLUMNS, "plan")} FROM payment_subscription_plans plan
              JOIN projects p ON p.id = plan.project_id
-            WHERE p.environment = ? AND plan.status = 'activating'
+            WHERE p.environment = ? AND plan.status = ANY(?::text[])
               AND plan.activation_claimed_at < ?
               AND NOT ${recurringUsesPlan("plan")}
             ORDER BY plan.activation_claimed_at ASC, plan.id ASC
             LIMIT ?`
         )
-        .bind(environment, claimedBefore, limit)
+        .bind(environment, IN_FLIGHT_PLAN_STATUSES, claimedBefore, limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapPlanRow);
     },

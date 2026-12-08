@@ -760,7 +760,13 @@ export async function readSavedSend(
   return "expired";
 }
 
-function savedSendStatusOutcome(status: SignatureStatusInfo): SavedSendOutcome {
+/**
+ * What one signature status says about a saved send: the mapping every reader of a send's status
+ * shares, so no call site decides success from `err` on its own.
+ */
+export function savedSendStatusOutcome(
+  status: Pick<SignatureStatusInfo, "confirmationStatus"> & { err: unknown }
+): SavedSendOutcome {
   // Seen only at "processed", the verdict may be on a fork the cluster drops: a failure
   // there does not stop the same send landing, so resending it could collect twice
   // (APE SOLA9-708).
