@@ -39,21 +39,6 @@ const CUSTOMER_STRATEGY_SKELETON_ROW_IDS = ["first", "second"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
 
 /**
- * The guide intro's lines, each hidden from the paragraph width where the English copy rewraps
- * to fewer: six lines below 329px, five below 398px, four below 515px, three below 765px, then
- * two. They query their own width, since the page's padding steps with the viewport. Measured
- * in Chrome from 360px to 1440px.
- */
-const GUIDE_INTRO_LINES = [
-  { id: "one", hidden: undefined },
-  { id: "two", hidden: undefined },
-  { id: "three", hidden: "@min-[47.8125rem]:hidden" },
-  { id: "four", hidden: "@min-[32.1875rem]:hidden" },
-  { id: "five", hidden: "@min-[24.875rem]:hidden" },
-  { id: "six", hidden: "@min-[20.5625rem]:hidden" },
-] as const satisfies readonly { id: string; hidden: string | undefined }[];
-
-/**
  * The Markets overview while it loads, in the page's own frame (`markets-overview-frame.tsx`):
  * with Earn, the hero beside a placeholder per tile a writer gets; with DvP alone, its tiles.
  * The final tile count depends on member access and the loaded holdings.
@@ -291,57 +276,39 @@ export function EmbeddedYieldPortfolioSkeleton() {
   );
 }
 
-/**
- * The integration guide while the catalogue loads, as the page sets it: the intro, the strategy
- * picker over its facts line and strategy ID, then the server code's heading, key note, section
- * switch and code.
- */
+/** The Embed layout while the strategy shelf loads. */
 export function EarnIntegrationGuideSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="integrate">
-      <div className="flex min-w-0 flex-col gap-8">
-        <div className="@container">
-          {GUIDE_INTRO_LINES.map((line) => (
-            <div className={cn("flex h-5 items-center", line.hidden)} key={line.id}>
-              <SkeletonBlock className="h-3.5 w-full" />
-            </div>
-          ))}
-        </div>
+      <div className="@container">
         <RecordStack>
-          <EarnSectionSkeleton>
-            <SkeletonBlock className="h-[var(--input-height-lg)] w-full rounded-control" />
-            <div className="flex h-4 items-center">
-              <SkeletonBlock className="h-3 w-56" />
+          <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
+            <EarnSectionSkeleton>
+              <SkeletonBlock className="h-[var(--input-height-lg)] w-full rounded-control" />
+            </EarnSectionSkeleton>
+            <EarnSectionSkeleton>
+              <SkeletonBlock className="h-7 w-60 max-w-full rounded-control" />
+            </EarnSectionSkeleton>
+          </div>
+          <div className="grid gap-10 @3xl:grid-cols-2 @3xl:gap-x-12">
+            <div className="flex min-w-0 flex-col gap-10 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
+              <EarnSectionSkeleton>
+                <SkeletonBlock className="h-30 w-full rounded-card" />
+              </EarnSectionSkeleton>
+              <EarnSectionSkeleton>
+                <SkeletonBlock className="h-54 w-full rounded-card" />
+              </EarnSectionSkeleton>
             </div>
-            {/* The strategy ID: a code block's 36px title bar over one 24px line in 14px padding,
-                inside a 1px border. */}
-            <SkeletonBlock className="h-22.5 w-full rounded-card" />
-          </EarnSectionSkeleton>
-          <EarnSectionSkeleton>
-            {/* Copy all code wraps under the title on the narrowest phones, its 30px button set
-                in the title row's 24px line by -4px margins. */}
-            <SkeletonBlock className="-my-1 h-7.5 w-33 rounded-control @min-[23rem]:hidden" />
-            {/* The API key callout: three lines below a 398px callout, two below 720px, one from
-                there, in 16px padding and a 1px border. It queries its own width: the page's
-                padding steps with the viewport, so no work-area breakpoint fits both layouts. */}
-            <div className="@container">
-              <SkeletonBlock className="h-23.5 w-full rounded-card @min-[24.875rem]:h-18.5 @min-[45rem]:h-13.5" />
+            <div className="flex min-w-0 flex-col gap-10">
+              <EarnSectionSkeleton>
+                <SkeletonBlock className="h-7 w-72 max-w-full rounded-control" />
+                <SkeletonBlock className="h-68 w-full rounded-card" />
+              </EarnSectionSkeleton>
+              <EarnSectionSkeleton>
+                <SkeletonBlock className="h-30 w-full rounded-card" />
+              </EarnSectionSkeleton>
             </div>
-            <SkeletonBlock className="h-7 w-full rounded-control @2xl:w-96" />
-            <div className="flex min-w-0 flex-col gap-3">
-              <div>
-                <div className="flex h-5 items-center">
-                  <SkeletonBlock className="h-3.5 w-full" />
-                </div>
-                <div className="flex h-5 items-center @xl:hidden">
-                  <SkeletonBlock className="h-3.5 w-2/3" />
-                </div>
-              </div>
-              {/* The code block: the guide's 36rem viewport under its 36px title bar, inside a
-                  1px border. */}
-              <SkeletonBlock className="h-[calc(36rem+2.375rem)] w-full rounded-card" />
-            </div>
-          </EarnSectionSkeleton>
+          </div>
         </RecordStack>
       </div>
     </DashboardWorkspaceOverviewPanel>

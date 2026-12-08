@@ -6,12 +6,12 @@ them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
 Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
-Customers shows external-wallet holdings and Integration is the guide.
-No Earn tab lists custody wallets; the Strategies summary carries their
-stablecoins to deposit, and the deposit dialog offers Create wallet to a
-custody manager on projects without one. The server renders the requested
-tab. The holdings workspace starts its RPC-backed reads on Strategies and
-Movements.
+Customers shows external-wallet holdings. Embed (`?tab=integration`) uses
+this project's shelf and the same OpenAPI-generated request examples as the
+Embedded Yield guide. The server renders the requested tab. The holdings
+workspace starts its RPC-backed reads on Strategies and Movements.
+The Strategies summary carries the stablecoins available to deposit, and the
+deposit dialog offers Create wallet to custody managers on projects with none.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared

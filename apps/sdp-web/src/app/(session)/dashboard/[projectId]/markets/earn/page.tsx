@@ -1,4 +1,6 @@
-import { EARN_STRATEGY_PARAM } from "@/lib/earn-routes";
+import { API_KEY_STATUSES } from "@sdp/types/api-keys";
+import { z } from "zod";
+import { createSdpApiClient } from "@/lib/sdp-api";
 import { findPublicSdpApiBaseUrl } from "@/lib/sdp-api-base-url";
 import { loadEarnProviderAccess } from "./earn-provider-access.server";
 import { EarnWorkspace } from "./earn-workspace";
@@ -6,21 +8,41 @@ import { EarnWorkspace } from "./earn-workspace";
 /** Provider access is organization-scoped and must be resolved per request. */
 export const dynamic = "force-dynamic";
 
-/**
- * Earn: one page whose view tabs switch in the browser (`?tab=` is shallow), so the server
- * resolves once what any tab needs.
- *
- * @param props - The route props.
- * @param props.searchParams - The query, carrying the strategy the Integration tab opens on.
- * @returns The Earn workspace.
- */
-export default async function EarnPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const [query, providerAccess] = await Promise.all([searchParams, loadEarnProviderAccess()]);
-  const strategy = query[EARN_STRATEGY_PARAM];
+const apiKeysSchema = z.object({
+  apiKeys: z.array(
+    z.object({
+      status: z.enum(API_KEY_STATUSES),
+      expiresAt: z.iso.datetime({ offset: true }).nullable(),
+      rotationDeadline: z.iso.datetime({ offset: true }).nullable(),
+    })
+  ),
+});
+
+async function hasActiveProjectApiKey(): Promise<boolean | null> {
+  try {
+    const client = await createSdpApiClient();
+    const { apiKeys } = apiKeysSchema.parse(
+      await client.fetch<unknown>("/v1/api-keys", { signal: AbortSignal.timeout(3_000) })
+    );
+    const now = Date.now();
+    return apiKeys.some(
+      ({ status, expiresAt, rotationDeadline }) =>
+        status === "active" &&
+        (expiresAt === null || Date.parse(expiresAt) > now) &&
+        (rotationDeadline === null || Date.parse(rotationDeadline) > now)
+    );
+  } catch {
+    // A failed read cannot establish that the project needs a key.
+    return null;
+  }
+}
+
+/** Resolve the shared server inputs once so the Earn tabs can switch in the browser. */
+export default async function EarnPage() {
+  const [providerAccess, hasActiveApiKey] = await Promise.all([
+    loadEarnProviderAccess(),
+    hasActiveProjectApiKey(),
+  ]);
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
   // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours (e.g.
   // `http://sdp-api:8787` in the self-hosted compose).
@@ -31,8 +53,8 @@ export default async function EarnPage({
   return (
     <EarnWorkspace
       apiBaseUrl={apiBaseUrl}
+      hasActiveApiKey={hasActiveApiKey}
       providerAccess={providerAccess}
-      strategyId={typeof strategy === "string" && strategy !== "" ? strategy : undefined}
     />
   );
 }

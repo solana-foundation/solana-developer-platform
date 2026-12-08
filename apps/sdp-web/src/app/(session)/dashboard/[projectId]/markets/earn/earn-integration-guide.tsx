@@ -1,24 +1,26 @@
 "use client";
 
-import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
+import { SDP_GITHUB_REPO_URL } from "@sdp/types/site";
 import { Button } from "@sdp/ui/button";
-import { Callout } from "@sdp/ui/callout";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { Select, SelectItem } from "@sdp/ui/select";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CopyButton } from "@solana/design-system/copy-button";
+import { ArrowUpRight, Check, Copy } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { EarnIntegrationGuideSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
-import { RecordBlock, RecordStack } from "@/components/refresh-record";
+import { RecordBlock, RecordLine, RecordStack } from "@/components/refresh-record";
 import { CodeBlock } from "@/components/ui/code-block";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
+import { formatDateTime } from "@/lib/date-format";
+import { resolveDocsUrl } from "@/lib/docs-url";
 import { useCopy } from "@/lib/use-copy";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useEarnStrategies } from "./earn-data";
@@ -26,67 +28,23 @@ import {
   type EarnProviderAccess,
   type EarnVaultDepositAvailability,
   earnVaultDepositAvailability,
-  earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
-import { earnProviderLabel, earnStrategyLiquidityLabel, formatProviderApy } from "./earn-format";
 import {
-  buildEarnIntegrationSections,
-  buildEarnServerIntegration,
-  type EarnIntegrationSections,
-} from "./earn-integration-snippets";
-import { EarnStrategyDetails } from "./earn-strategy-details";
-import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
-import { StrategyDetailsModal } from "./strategy-details-modal";
-import { hasStrategyDetails } from "./strategy-details-sections";
-import { useStrategyDisclosure } from "./use-strategy-disclosure";
+  type EarnDepositAvailabilityLabels,
+  earnDepositAvailabilityLabel,
+  earnProviderLabel,
+  earnStrategyLiquidityLabel,
+  formatProviderAmount,
+  formatProviderApy,
+} from "./earn-format";
+import { earnIntegrationSnippet } from "./earn-integration-snippets";
+import { earnStrategyAsset, earnStrategyRateValue } from "./earn-strategy";
 
-type EarnIntegrationGuideProps = {
-  apiBaseUrl?: string | null;
-  providerAccess: EarnProviderAccess | null;
-  strategyId?: string;
-};
+const GUIDE_PATH = "guides/embedded-yield";
+const EXAMPLE_APP_URL = `${SDP_GITHUB_REPO_URL}/tree/main/examples/embedded-yield-bank`;
 
-/** These are reference tabs, not wizard steps: engineers can jump to any part of the flow. */
-const GUIDE_SECTIONS = [
-  {
-    id: "client",
-    navigationKey: "DashboardMarkets.embeddedYield.guideClientNavigation",
-    titleKey: "DashboardMarkets.embeddedYield.guideClientTitle",
-    descriptionKey: "DashboardMarkets.embeddedYield.guideClientDescription",
-  },
-  {
-    id: "deposit",
-    navigationKey: "DashboardMarkets.embeddedYield.guideDepositNavigation",
-    titleKey: "DashboardMarkets.embeddedYield.guideDepositTitle",
-    descriptionKey: "DashboardMarkets.embeddedYield.guideDepositDescription",
-  },
-  {
-    id: "portfolio",
-    navigationKey: "DashboardMarkets.embeddedYield.guidePortfolioNavigation",
-    titleKey: "DashboardMarkets.embeddedYield.guidePortfolioTitle",
-    descriptionKey: "DashboardMarkets.embeddedYield.guidePortfolioDescription",
-  },
-  {
-    id: "withdraw",
-    navigationKey: "DashboardMarkets.embeddedYield.guideWithdrawNavigation",
-    titleKey: "DashboardMarkets.embeddedYield.guideWithdrawTitle",
-    descriptionKey: "DashboardMarkets.embeddedYield.guideWithdrawDescription",
-  },
-  {
-    id: "asyncWithdraw",
-    navigationKey: "DashboardMarkets.embeddedYield.guideAsyncWithdrawNavigation",
-    titleKey: "DashboardMarkets.embeddedYield.guideAsyncWithdrawTitle",
-    descriptionKey: "DashboardMarkets.embeddedYield.guideAsyncWithdrawDescription",
-  },
-] as const satisfies ReadonlyArray<{
-  id: keyof EarnIntegrationSections;
-  navigationKey: MessageKey;
-  titleKey: MessageKey;
-  descriptionKey: MessageKey;
-}>;
-
-/** Why this project cannot fund a strategy, said under the picker while its code stays shown. */
-const UNAVAILABLE_DESCRIPTIONS = {
+const AVAILABILITY_HINTS = {
+  available: "DashboardMarkets.treasury.deposit",
   cluster_unavailable: "DashboardMarkets.embeddedYield.unavailableClusterDescription",
   strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
   environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
@@ -94,343 +52,507 @@ const UNAVAILABLE_DESCRIPTIONS = {
   access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
   provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
   provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
-} as const satisfies Record<Exclude<EarnVaultDepositAvailability, "available">, MessageKey>;
+  production_only: "DashboardMarkets.embeddedYield.unavailableEnvironmentProductionDescription",
+} satisfies EarnDepositAvailabilityLabels;
 
-function unavailableDescriptionKey(
-  availability: Exclude<EarnVaultDepositAvailability, "available">,
-  provider: string
-): MessageKey {
-  return availability === "environment_unavailable" &&
-    earnVaultDepositOnlyEnvironment(provider) === "production"
-    ? "DashboardMarkets.embeddedYield.unavailableEnvironmentProductionDescription"
-    : UNAVAILABLE_DESCRIPTIONS[availability];
-}
+const CODE_TABS = [
+  {
+    value: "prepare-earn-deposit",
+    labelKey: "DashboardMarkets.embeddedYield.guideDepositNavigation",
+  },
+  {
+    value: "list-earn-core-positions",
+    labelKey: "DashboardMarkets.embeddedYield.guidePortfolioNavigation",
+  },
+  {
+    value: "prepare-earn-withdrawal",
+    labelKey: "DashboardMarkets.embeddedYield.guideWithdrawNavigation",
+  },
+] as const satisfies readonly {
+  value: Parameters<typeof earnIntegrationSnippet>[0];
+  labelKey: MessageKey;
+}[];
 
-export function EarnIntegrationGuide({
-  apiBaseUrl,
-  providerAccess,
-  strategyId: initialStrategyId,
-}: EarnIntegrationGuideProps) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const { sdpEnvironment } = useDashboardWorkspace();
-  // The project's own shelf, as an API key would see it. Only the Strategies tab previews mainnet.
-  const { strategies, error, isLoading } = useEarnStrategies();
-  const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(
-    initialStrategyId ?? null
-  );
-  const [activeSectionId, setActiveSectionId] = useState<keyof EarnIntegrationSections>(
-    GUIDE_SECTIONS[0].id
-  );
-  if (isLoading) return <EarnIntegrationGuideSkeleton />;
-
-  const options = (strategies ?? []).map((strategy) => ({
-    availability: earnVaultDepositAvailability(strategy, sdpEnvironment, providerAccess),
-    strategy,
-  }));
-  const requestedStrategy = options.find(({ strategy }) => strategy.id === selectedStrategyId);
-  // With no choice made, open on the first strategy this project can fund, else the first listed.
-  const selectedOption =
-    requestedStrategy ??
-    (selectedStrategyId === null
-      ? (options.find(({ availability }) => availability === "available") ?? options.at(0))
-      : undefined);
-  const initialStrategyMissing = Boolean(initialStrategyId && !requestedStrategy);
-
-  // The way back and the title are the shell's; the page opens with what the integration does.
-  return (
-    <DashboardWorkspaceOverviewPanel>
-      <div className="flex min-w-0 flex-col gap-8">
-        <p className="text-body text-pretty text-secondary">
-          {t("DashboardMarkets.embeddedYield.guideIntro")}
-        </p>
-
-        <CatalogueContent
-          activeSectionId={activeSectionId}
-          apiBaseUrl={apiBaseUrl}
-          catalogueError={error}
-          initialStrategyMissing={initialStrategyMissing}
-          locale={locale}
-          onSectionChange={setActiveSectionId}
-          onStrategyChange={setSelectedStrategyId}
-          options={options}
-          selectedOption={selectedOption}
-        />
-      </div>
-    </DashboardWorkspaceOverviewPanel>
-  );
-}
+const SAMPLE_DEPOSIT = 1_000;
+const PREVIEW_DAYS = 30;
 
 type StrategyOption = {
   availability: EarnVaultDepositAvailability;
   strategy: EarnCoreStrategy;
 };
 
-function CatalogueContent({
-  activeSectionId,
+/** The Embed tab uses the project's shelf and the public examples from the Embedded Yield docs. */
+export function EarnIntegrationGuide({
   apiBaseUrl,
-  catalogueError,
-  initialStrategyMissing,
-  locale,
-  onSectionChange,
-  onStrategyChange,
-  options,
-  selectedOption,
+  hasActiveApiKey,
+  providerAccess,
+  strategyId,
 }: {
-  activeSectionId: keyof EarnIntegrationSections;
-  apiBaseUrl?: string | null;
-  catalogueError: unknown;
-  initialStrategyMissing: boolean;
-  locale: string;
-  onSectionChange: (section: keyof EarnIntegrationSections) => void;
-  onStrategyChange: (strategyId: string | null) => void;
-  options: StrategyOption[];
-  selectedOption: StrategyOption | undefined;
+  apiBaseUrl: string | null;
+  hasActiveApiKey: boolean | null;
+  providerAccess: EarnProviderAccess | null;
+  strategyId: string | null;
 }) {
+  const { dashboardAccess, sdpEnvironment } = useDashboardWorkspace();
   const t = useTranslations();
-  if (catalogueError) {
-    return (
-      <ListEmptyState
-        description={t("DashboardMarkets.embeddedYield.catalogueErrorDescription")}
-        message={t("DashboardMarkets.embeddedYield.catalogueErrorTitle")}
-      />
-    );
-  }
-  if (options.length === 0) {
-    return (
-      <ListEmptyState
-        description={t("DashboardMarkets.embeddedYield.catalogueEmptyDescription")}
-        message={t("DashboardMarkets.embeddedYield.catalogueEmptyTitle")}
-      />
-    );
-  }
+  const locale = useLocale();
+  const href = useProjectHref();
+  const { strategies, error, isLoading } = useEarnStrategies();
+  const [pickedId, setPickedId] = useState(strategyId);
+  if (isLoading) return <EarnIntegrationGuideSkeleton />;
+
+  const options = (strategies ?? []).map((strategy) => ({
+    strategy,
+    availability: earnVaultDepositAvailability(strategy, sdpEnvironment, providerAccess),
+  }));
+  options.sort(
+    (a, b) =>
+      Number(b.availability === "available") - Number(a.availability === "available") ||
+      a.strategy.name.localeCompare(b.strategy.name, locale)
+  );
+  const selected = pickedId ? options.find(({ strategy }) => strategy.id === pickedId) : options[0];
+  const guideUrl = resolveDocsUrl(GUIDE_PATH);
+  const rate = selected ? earnStrategyRateValue(selected.strategy) : undefined;
+  const apy = formatProviderApy(rate, locale);
+  const catalogueMessage =
+    error && !strategies
+      ? {
+          description: t("DashboardMarkets.embeddedYield.catalogueErrorDescription"),
+          message: t("DashboardMarkets.embeddedYield.catalogueErrorTitle"),
+        }
+      : {
+          description: t("DashboardMarkets.embeddedYield.catalogueEmptyDescription"),
+          message: t("DashboardMarkets.embeddedYield.catalogueEmptyTitle"),
+        };
 
   return (
-    <RecordStack>
-      <RecordBlock title={t("DashboardMarkets.embeddedYield.stepChooseStrategy")}>
-        <StrategyPicker
-          locale={locale}
-          onStrategyChange={onStrategyChange}
-          options={options}
-          selectedOption={selectedOption}
-        />
-        {selectedOption ? (
-          <>
-            {selectedOption.availability === "available" ? null : (
-              <Callout variant="neutral">
-                {t(
-                  unavailableDescriptionKey(
-                    selectedOption.availability,
-                    selectedOption.strategy.provider
-                  ),
-                  {
-                    cluster: SOLANA_CLUSTER_LABELS[selectedOption.strategy.hostCluster],
-                    provider: earnProviderLabel(selectedOption.strategy.provider),
-                  }
-                )}
-              </Callout>
-            )}
-            <StrategyDetails
-              key={selectedOption.strategy.id}
-              locale={locale}
-              strategy={selectedOption.strategy}
-            />
-          </>
-        ) : (
-          <StrategySelectionEmptyState initialStrategyMissing={initialStrategyMissing} />
-        )}
-      </RecordBlock>
-
-      {selectedOption ? (
-        <IntegrationReference
-          activeSectionId={activeSectionId}
-          apiBaseUrl={apiBaseUrl}
-          onSectionChange={onSectionChange}
-          strategy={selectedOption.strategy}
-        />
-      ) : null}
-    </RecordStack>
+    <DashboardWorkspaceOverviewPanel>
+      <div className="@container">
+        <RecordStack>
+          {hasActiveApiKey === false ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-5">
+              <p className="text-body text-secondary">
+                {t("DashboardMarkets.embeddedYield.embedNoApiKey")}
+              </p>
+              {dashboardAccess.capabilities.canManageApiKeys ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={href(`${DASHBOARD_SIDE_NAV_HREFS.apiKeys}/new`)}>
+                    {t("DashboardMarkets.embeddedYield.embedCreateApiKey")}
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {options.length === 0 ? (
+            <ListEmptyState {...catalogueMessage} />
+          ) : (
+            <>
+              <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
+                <RecordBlock title={t("DashboardMarkets.embeddedYield.strategy")}>
+                  <Select
+                    ariaLabel={t("DashboardMarkets.embeddedYield.selectTitle")}
+                    onValueChange={setPickedId}
+                    placeholder={t("DashboardMarkets.embeddedYield.selectTitle")}
+                    value={selected?.strategy.id ?? null}
+                  >
+                    {options.map(({ strategy }) => (
+                      <SelectItem key={strategy.id} value={strategy.id}>
+                        {strategy.name}
+                      </SelectItem>
+                    ))}
+                  </Select>
+                  <StrategyHint option={selected} />
+                </RecordBlock>
+                {selected ? (
+                  <RecordBlock title={t("DashboardMarkets.embeddedYield.strategyId")}>
+                    <fieldset className="min-w-0">
+                      <legend className="sr-only">
+                        {t("DashboardMarkets.embeddedYield.strategyId")}
+                      </legend>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 break-all text-body text-primary">
+                          {selected.strategy.id}
+                        </span>
+                        <CopyButton
+                          copiedLabel={t("Shared.SharedComponents.copied")}
+                          key={selected.strategy.id}
+                          size="md"
+                          value={selected.strategy.id}
+                          variant="icon"
+                        />
+                      </div>
+                    </fieldset>
+                  </RecordBlock>
+                ) : null}
+              </div>
+              {selected ? (
+                <div className="grid gap-10 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
+                  <div className="flex flex-col gap-10 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
+                    <StrategyTerms apy={apy} strategy={selected.strategy} />
+                    <ExamplePreview apy={apy} rate={rate} strategy={selected.strategy} />
+                  </div>
+                  <div className="flex flex-col gap-10">
+                    <IntegrationCode
+                      apiBaseUrl={apiBaseUrl}
+                      guideUrl={guideUrl}
+                      strategy={selected.strategy}
+                    />
+                    <RecordBlock title={t("DashboardMarkets.embeddedYield.embedResponsibilities")}>
+                      <dl>
+                        <RecordLine label={t("DashboardMarkets.embeddedYield.embedBackend")}>
+                          {t("DashboardMarkets.embeddedYield.embedBackendDescription")}
+                        </RecordLine>
+                        <RecordLine label={t("DashboardMarkets.embeddedYield.embedApp")}>
+                          {t("DashboardMarkets.embeddedYield.embedAppDescription")}
+                        </RecordLine>
+                        <RecordLine label={t("DashboardMarkets.embeddedYield.embedSdp")}>
+                          {t("DashboardMarkets.embeddedYield.embedSdpDescription")}
+                        </RecordLine>
+                      </dl>
+                    </RecordBlock>
+                  </div>
+                </div>
+              ) : null}
+              <DeveloperHandoff
+                guideUrl={guideUrl}
+                inviteHref={
+                  dashboardAccess.capabilities.canManageOrgSettings
+                    ? href(`${DASHBOARD_SIDE_NAV_HREFS.settings}?tab=members`)
+                    : undefined
+                }
+                options={options}
+                selectedId={selected?.strategy.id}
+              />
+            </>
+          )}
+        </RecordStack>
+      </div>
+    </DashboardWorkspaceOverviewPanel>
   );
 }
 
-/**
- * Every strategy the catalogue lists, each selectable so its integration can be read. Whether
- * this project can fund it is said under the picker, never inside the list.
- */
-function StrategyPicker({
-  locale,
-  onStrategyChange,
-  options,
-  selectedOption,
-}: {
-  locale: string;
-  onStrategyChange: (strategyId: string | null) => void;
-  options: StrategyOption[];
-  selectedOption: StrategyOption | undefined;
-}) {
+function StrategyHint({ option }: { option: StrategyOption | undefined }) {
   const t = useTranslations();
+  if (option?.availability === "available") return null;
   return (
-    <Select
-      ariaLabel={t("DashboardMarkets.embeddedYield.selectTitle")}
-      onValueChange={onStrategyChange}
-      placeholder={t("DashboardMarkets.embeddedYield.selectTitle")}
-      value={selectedOption?.strategy.id ?? null}
-    >
-      {options.map(({ strategy }) => {
-        const apy = formatProviderApy(strategy.currentApy, locale);
-        return (
-          <SelectItem key={strategy.id} value={strategy.id}>
-            <span className="flex min-w-0 flex-1 items-center justify-between gap-4">
-              <span className="truncate">{strategy.name}</span>
-              {apy === "—" ? null : (
-                <span className="shrink-0 text-tertiary tabular-nums">{apy}</span>
-              )}
-            </span>
-          </SelectItem>
-        );
-      })}
-    </Select>
+    <p className="text-meta text-secondary">
+      {option
+        ? earnDepositAvailabilityLabel(option.availability, AVAILABILITY_HINTS, option.strategy, t)
+        : t("DashboardMarkets.embeddedYield.unknownStrategyDescription")}
+    </p>
   );
 }
 
-function StrategySelectionEmptyState({
-  initialStrategyMissing,
-}: {
-  initialStrategyMissing: boolean;
-}) {
+function StrategyTerms({ apy, strategy }: { apy: string; strategy: EarnCoreStrategy }) {
   const t = useTranslations();
-  return initialStrategyMissing ? (
-    <ListEmptyState
-      description={t("DashboardMarkets.embeddedYield.unknownStrategyDescription")}
-      message={t("DashboardMarkets.embeddedYield.unknownStrategyTitle")}
-    />
-  ) : (
-    <ListEmptyState
-      description={t("DashboardMarkets.embeddedYield.missingStrategyDescription")}
-      message={t("DashboardMarkets.embeddedYield.missingStrategyTitle")}
-    />
-  );
-}
-
-/**
- * One plain line under the dropdown ("Kamino · Instant liquidity · 6.2% APY"), then the
- * strategy ID as a copyable code surface. Reference, not a dashboard: no field labels, no big
- * numbers, and no APY when it is unknown. Whether the project can fund the strategy is the
- * note above it, so no availability is restated here.
- */
-function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnCoreStrategy }) {
-  const { detailsId, isOpen, open, close } = useStrategyDisclosure();
-  const t = useTranslations();
-  const detailed = hasStrategyDetails(strategy);
-  const liquidity = earnStrategyLiquidityLabel(strategy, t);
-  const apy = formatProviderApy(strategy.currentApy, locale);
-  const facts = [
-    earnProviderLabel(strategy.provider),
-    liquidity ? t("DashboardMarkets.embeddedYield.liquidityFact", { liquidity }) : undefined,
-    apy === "—" ? undefined : t("DashboardMarkets.embeddedYield.apyFact", { apy }),
-  ].filter((fact): fact is string => Boolean(fact));
-
+  const locale = useLocale();
+  const timeZone = useTimeZone();
+  const timestamp = formatDateTime(locale, timeZone, strategy.rate?.observedAt);
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <p className="text-meta text-secondary tabular-nums">
-        {facts.join(" · ")}
-        {detailed ? (
-          <StrategyDetailsTrigger detailsId={detailsId} name={strategy.name} onOpen={open} />
-        ) : null}
-      </p>
-      {isOpen && detailed ? (
-        <StrategyDetailsModal detailsId={detailsId} name={strategy.name} onClose={close}>
-          <EarnStrategyDetails strategy={strategy} />
-        </StrategyDetailsModal>
-      ) : null}
-      <CodeBlock code={strategy.id} title={t("DashboardMarkets.embeddedYield.strategyId")} />
-    </div>
+    <RecordBlock title={t("DashboardMarkets.embeddedYield.terms")}>
+      <dl>
+        <RecordLine label={t("DashboardMarkets.embeddedYield.apy")}>
+          {apy}
+          <span className="text-meta text-tertiary">
+            {timestamp
+              ? t("DashboardEarn.core.rateObserved", { timestamp })
+              : t("DashboardEarn.core.rateObservationUnknown")}
+          </span>
+        </RecordLine>
+        <RecordLine label={t("DashboardMarkets.embeddedYield.liquidity")}>
+          {earnStrategyLiquidityLabel(strategy, t) ??
+            t("DashboardMarkets.embeddedYield.valueUnavailable")}
+        </RecordLine>
+        <RecordLine label={t("DashboardMarkets.embeddedYield.embedSource")}>
+          {earnProviderLabel(strategy.provider)}
+        </RecordLine>
+      </dl>
+    </RecordBlock>
   );
 }
 
-function IntegrationReference({
-  activeSectionId,
-  apiBaseUrl,
-  onSectionChange,
+function ExamplePreview({
+  apy,
+  rate,
   strategy,
 }: {
-  activeSectionId: keyof EarnIntegrationSections;
-  apiBaseUrl?: string | null;
-  onSectionChange: (section: keyof EarnIntegrationSections) => void;
-  strategy: EarnStrategy;
+  apy: string;
+  rate: string | undefined;
+  strategy: EarnCoreStrategy;
 }) {
   const t = useTranslations();
-  const href = useProjectHref();
-  const { copied, copy } = useCopy(1600);
-  const sections = buildEarnIntegrationSections(strategy, apiBaseUrl ?? undefined);
-  const serverModule = buildEarnServerIntegration(strategy, apiBaseUrl ?? undefined);
-  const activeSection =
-    GUIDE_SECTIONS.find(({ id }) => id === activeSectionId) ?? GUIDE_SECTIONS[0];
+  const locale = useLocale();
+  const [afterDeposit, setAfterDeposit] = useState(false);
+  const asset = earnStrategyAsset(strategy);
+  // Convert the effective annual rate to 30 days on a fixed, illustrative deposit.
+  const earnings =
+    rate !== undefined && apy !== "—"
+      ? SAMPLE_DEPOSIT * Math.expm1((Math.log1p(Number(rate)) * PREVIEW_DAYS) / 365)
+      : undefined;
+  const balance = formatProviderAmount(
+    (SAMPLE_DEPOSIT + (earnings ?? 0)).toFixed(2),
+    locale,
+    asset?.symbol,
+    2,
+    2
+  );
+  const annualRate =
+    apy === "—"
+      ? t("DashboardMarkets.embeddedYield.valueUnavailable")
+      : t("DashboardMarkets.embeddedYield.apyFact", { apy });
+  const switcher = (
+    <SegmentedControl
+      ariaLabel={t("DashboardMarkets.embeddedYield.embedExample")}
+      options={[
+        { value: "before", label: t("DashboardMarkets.embeddedYield.embedBefore") },
+        { value: "after", label: t("DashboardMarkets.embeddedYield.embedAfter") },
+      ]}
+      value={afterDeposit ? "after" : "before"}
+      onChange={(value) => setAfterDeposit(value === "after")}
+    />
+  );
+
+  return (
+    <RecordBlock aside={switcher} title={t("DashboardMarkets.embeddedYield.embedExample")}>
+      <div className="flex justify-center rounded-card bg-fill-subtle p-4 @md:p-6">
+        <div className="flex w-full max-w-sm flex-col gap-4 rounded-card border border-border-subtle bg-surface-raised p-5">
+          <p className="text-body font-medium text-primary">
+            {asset
+              ? t("DashboardMarkets.embeddedYield.embedEarnOn", { asset: asset.symbol })
+              : t("DashboardMarkets.embeddedYield.embedSavings")}
+          </p>
+          <div className="flex flex-col gap-1">
+            <p className="text-meta text-secondary">
+              {t(
+                afterDeposit
+                  ? "DashboardMarkets.embeddedYield.embedSampleBalance"
+                  : "DashboardMarkets.embeddedYield.embedRate"
+              )}
+            </p>
+            <p className="text-2xl font-medium text-primary tabular-nums">
+              {afterDeposit ? balance : annualRate}
+            </p>
+            {afterDeposit ? (
+              <p className="text-meta text-secondary tabular-nums">
+                {earnings === undefined
+                  ? t("DashboardMarkets.embeddedYield.embedEarningsUnavailable")
+                  : t("DashboardMarkets.embeddedYield.embedEstimatedEarnings", {
+                      apy,
+                      earnings: formatProviderAmount(
+                        earnings.toFixed(2),
+                        locale,
+                        asset?.symbol,
+                        2,
+                        2
+                      ),
+                    })}
+              </p>
+            ) : (
+              <p className="text-meta text-secondary">
+                {t("DashboardMarkets.embeddedYield.embedRateMoves")}
+              </p>
+            )}
+          </div>
+          <p className="text-meta text-secondary">
+            {t("DashboardMarkets.embeddedYield.embedPoweredBy", {
+              provider: earnProviderLabel(strategy.provider),
+            })}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled size="sm" type="button">
+              {t(
+                afterDeposit
+                  ? "DashboardMarkets.embeddedYield.embedAddMore"
+                  : "DashboardMarkets.embeddedYield.embedStart"
+              )}
+            </Button>
+            {afterDeposit ? (
+              <Button disabled size="sm" type="button" variant="outline">
+                {t("DashboardMarkets.treasury.withdraw")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </RecordBlock>
+  );
+}
+
+function IntegrationCode({
+  apiBaseUrl,
+  guideUrl,
+  strategy,
+}: {
+  apiBaseUrl: string | null;
+  guideUrl: string;
+  strategy: EarnCoreStrategy;
+}) {
+  const [tab, setTab] = useState<(typeof CODE_TABS)[number]>(CODE_TABS[0]);
+  const t = useTranslations();
+
+  return (
+    <RecordBlock title={t("DashboardMarkets.embeddedYield.embedCode")}>
+      <p className="text-body text-secondary">
+        {t("DashboardMarkets.embeddedYield.embedCodeHint")}
+      </p>
+      <SegmentedControl
+        ariaLabel={t("DashboardMarkets.embeddedYield.embedCode")}
+        className="w-full @2xl:w-fit"
+        options={CODE_TABS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
+        value={tab.value}
+        onChange={(value) => {
+          const selected = CODE_TABS.find((option) => option.value === value);
+          if (selected) setTab(selected);
+        }}
+      />
+      <CodeBlock
+        code={earnIntegrationSnippet(tab.value, strategy, apiBaseUrl ?? undefined)}
+        key={tab.value}
+        language="typescript"
+        title={t(tab.labelKey)}
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button asChild iconRight={<ArrowUpRight />} size="sm" variant="outline">
+          <a href={guideUrl} rel="noreferrer" target="_blank">
+            {t("DashboardMarkets.embeddedYield.embedReadDocs")}
+          </a>
+        </Button>
+        <Button asChild iconRight={<ArrowUpRight />} size="sm" variant="outline">
+          <a href={EXAMPLE_APP_URL} rel="noreferrer" target="_blank">
+            {t("DashboardMarkets.embeddedYield.embedOpenExample")}
+          </a>
+        </Button>
+      </div>
+    </RecordBlock>
+  );
+}
+
+function DeveloperHandoff({
+  guideUrl,
+  inviteHref,
+  options,
+  selectedId,
+}: {
+  guideUrl: string;
+  inviteHref?: string;
+  options: StrategyOption[];
+  selectedId: string | undefined;
+}) {
+  const t = useTranslations();
+  const { copy, copied, value } = useCopy();
+  const [pickedIds, setPickedIds] = useState<ReadonlySet<string>>(
+    () => new Set(selectedId ? [selectedId] : [])
+  );
+  const [copyError, setCopyError] = useState(false);
+  const picked = options.map(({ strategy }) => strategy).filter(({ id }) => pickedIds.has(id));
+  const strategyLines = picked.map(({ id, name }) => `${name} (strategyId: ${id})`);
+  const message = [
+    ...strategyLines,
+    guideUrl,
+    t("DashboardMarkets.embeddedYield.embedApiKeyInstruction"),
+  ].join("\n");
+  const allPicked = picked.length === options.length;
+  const didCopy = copied && value === message;
+
+  async function copyMessage() {
+    setCopyError(false);
+    try {
+      await copy(message);
+    } catch {
+      setCopyError(true);
+    }
+  }
 
   return (
     <RecordBlock
-      aside={
-        <Button
-          iconLeft={copied ? <CheckIcon /> : <CopyIcon />}
-          onClick={() => void copy(serverModule)}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {t(
-            copied ? "Shared.SharedComponents.copied" : "DashboardMarkets.embeddedYield.copyAllCode"
-          )}
-        </Button>
-      }
-      title={t("DashboardMarkets.embeddedYield.stepServerCode")}
+      className="border-t border-border-subtle pt-8"
+      title={t("DashboardMarkets.embeddedYield.embedDeveloper")}
     >
-      {/* The one thing the copied module needs that this page cannot generate: a key.
-          Informational rather than a warning, and it links to where the key is made, because a
-          warning with no way to act on it only says "no". The sentence is split around the link
-          since the catalog has no rich-text helper. */}
-      <Callout variant="info">
-        {t("DashboardMarkets.embeddedYield.apiKeyCalloutBefore")}{" "}
-        <Link
-          className="font-medium underline underline-offset-2"
-          href={href(DASHBOARD_SIDE_NAV_HREFS.apiKeys)}
-        >
-          {t("DashboardMarkets.embeddedYield.apiKeyCalloutLink")}
-        </Link>{" "}
-        {t("DashboardMarkets.embeddedYield.apiKeyCalloutAfter")}
-      </Callout>
-
-      {/* Five reference sections, not wizard steps: on a phone the segments tighten so all five
-          stay on one row. */}
-      <SegmentedControl
-        ariaLabel={t("DashboardMarkets.embeddedYield.guideNavigationTitle")}
-        className="w-full @2xl:w-fit"
-        onChange={(value) => {
-          const section = GUIDE_SECTIONS.find(({ id }) => id === value);
-          if (section) onSectionChange(section.id);
-        }}
-        optionClassName="px-2 @2xl:px-3"
-        options={GUIDE_SECTIONS.map(({ id, navigationKey }) => ({
-          value: id,
-          label: t(navigationKey),
-        }))}
-        value={activeSection.id}
-      />
-
-      <div
-        aria-live="polite"
-        className="flex min-w-0 flex-col gap-3"
-        id={`earn-guide-panel-${activeSection.id}`}
-      >
-        <p className="text-body text-pretty">
-          <span className="font-medium text-primary">{t(activeSection.titleKey)}</span>
-          <span className="text-secondary">{` · ${t(activeSection.descriptionKey)}`}</span>
-        </p>
-        <CodeBlock
-          code={sections[activeSection.id]}
-          language="typescript"
-          title={t("DashboardMarkets.embeddedYield.serverExample")}
-          viewportClassName="max-h-[36rem]"
-        />
+      <p className="text-body text-secondary">
+        {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}{" "}
+        {inviteHref ? (
+          <Link className="text-primary underline underline-offset-2" href={inviteHref}>
+            {t("DashboardMarkets.embeddedYield.embedInviteDeveloper")}
+          </Link>
+        ) : null}
+      </p>
+      <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
+        <fieldset>
+          <legend className="sr-only">
+            {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}
+          </legend>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border-subtle py-2 text-meta text-secondary">
+            <input
+              checked={allPicked}
+              className="size-4 shrink-0 accent-primary"
+              onChange={() =>
+                setPickedIds(new Set(allPicked ? [] : options.map(({ strategy }) => strategy.id)))
+              }
+              ref={(input) => {
+                if (input) input.indeterminate = !allPicked && picked.length > 0;
+              }}
+              type="checkbox"
+            />
+            <span className="flex-1">{t("DashboardMarkets.embeddedYield.embedAllStrategies")}</span>
+            <span className="tabular-nums">
+              {t("DashboardMarkets.embeddedYield.embedCheckedCount", {
+                checked: picked.length,
+                total: options.length,
+              })}
+            </span>
+          </label>
+          {options.map(({ strategy: { id, name } }) => (
+            <label
+              className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border-subtle py-2 text-body text-primary last:border-b-0"
+              key={id}
+            >
+              <input
+                checked={pickedIds.has(id)}
+                className="size-4 shrink-0 accent-primary"
+                onChange={(event) => {
+                  const { checked } = event.currentTarget;
+                  setPickedIds((previous) => {
+                    const next = new Set(previous);
+                    if (checked) next.add(id);
+                    else next.delete(id);
+                    return next;
+                  });
+                }}
+                type="checkbox"
+              />
+              <span className="min-w-0 break-words">{name}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="flex flex-col gap-3 self-start rounded-card bg-fill-subtle p-4 @md:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-meta text-secondary">
+              {t("DashboardMarkets.embeddedYield.embedMessage")}
+            </h3>
+            <Button
+              disabled={picked.length === 0}
+              iconLeft={didCopy ? <Check /> : <Copy />}
+              onClick={() => void copyMessage()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {t(
+                didCopy
+                  ? "Shared.SharedComponents.copied"
+                  : "DashboardMarkets.embeddedYield.embedCopyMessage"
+              )}
+            </Button>
+          </div>
+          <p className="whitespace-pre-line text-body text-secondary [overflow-wrap:anywhere]">
+            {picked.length > 0 ? message : t("DashboardMarkets.embeddedYield.embedEmptyMessage")}
+          </p>
+          {copyError ? (
+            <p className="text-meta text-error" role="alert">
+              {t("DashboardMarkets.embeddedYield.embedCopyError")}
+            </p>
+          ) : null}
+        </div>
       </div>
     </RecordBlock>
   );
