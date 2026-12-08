@@ -49,7 +49,7 @@
     "earn": {
       "tabs": {
         "strategies": "Strategies",
-        "movements": "Movements",
+        "movements": "Activity",
         "customers": "Customers",
         "integration": "Integration"
       }
@@ -78,13 +78,13 @@
       "fundWallet": "Fund a wallet",
       "loadFailedTitle": "Couldn't load Markets",
       "loadFailedDescription": "Your positions and wallet balances could not be read. Nothing was changed.",
-      "recentMovements": "Recent movements",
-      "allMovements": "All movements",
+      "recentMovements": "Recent activity",
+      "allMovements": "All activity",
       "movementTime": "Time",
       "movementStatus": "Status",
       "movementStrategy": "Strategy",
       "movementAmount": "Amount",
-      "movementsFailed": "Recent movements could not be read."
+      "movementsFailed": "Recent activity could not be read."
     },
     "liquidity": {
       "instant": "Instant",
@@ -1182,8 +1182,7 @@
       "routeReturnsHeld": "Returns held assets",
       "routeDiscount": "{discount} discount",
       "routeFillWindow": "{window} to fill",
-      "operations": "Earn activity",
-      "noOperationsTitle": "No movements yet",
+      "noOperationsTitle": "No activity yet",
       "noOperationsDescription": "Deposits and withdrawals appear here once you make one.",
       "operation": "Operation",
       "resume": "Review",
@@ -1207,12 +1206,35 @@
       "expired": "These terms have expired. Refresh them before approving execution."
     },
     "refreshHoldings": "Refresh positions, balances and activity",
+    "activity": {
+      "search": "Search activity",
+      "searchLabel": "Search movement, strategy or wallet",
+      "clearSearch": "Clear search",
+      "direction": "Direction",
+      "deposit": "Deposit",
+      "withdrawal": "Withdrawal",
+      "status": "Status",
+      "strategy": "Strategy",
+      "movement": "Movement",
+      "amount": "Amount",
+      "wallet": "Wallet",
+      "created": "Created",
+      "review": "Review {movement}",
+      "noMatchTitle": "No movements match",
+      "noMatchDescription": "Drop a filter or change the search to widen the list.",
+      "noMatchSoFar": "No movement read so far matches. Load more to look further back, or drop a filter.",
+      "clearAll": "Clear all",
+      "errorTitle": "Activity could not be loaded",
+      "errorDescription": "Refresh to try again.",
+      "readFailed": "Not all activity for this filter could be read. Refresh to try again.",
+      "olderFailed": "Older activity could not be read. Try again."
+    },
     "needsYou": {
       "title": "Needs action",
       "waiting": "waiting",
       "depositFailed": "This deposit failed. Send it again.",
       "chooseRoute": "This withdrawal needs a route. Choose one to continue.",
-      "showAll": "Show all movements",
+      "showAll": "Show all activity",
       "tabCount": "need action",
       "tabCountOne": "needs action",
       "waitedMinutes": "{count}m",
@@ -1223,6 +1245,7 @@
       "depositing": "Depositing",
       "deposited": "Deposited",
       "depositFailed": "Deposit failed",
+      "expired": "Expired",
       "withdrawing": "Withdrawing",
       "withdrawn": "Withdrawn",
       "withdrawalFailed": "Withdrawal failed",

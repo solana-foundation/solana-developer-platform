@@ -24,6 +24,20 @@ it("forwards a View in Earn link's movement lookup to the operations list", asyn
   );
 });
 
+it("forwards the Activity tab's strategy filter to the operations list", async () => {
+  const proxy = vi
+    .spyOn(sdpApi, "proxyToSdpApi")
+    .mockResolvedValue(NextResponse.json({ data: { operations: [], nextCursor: null } }));
+
+  await GET(list("?strategyId=strategy_1&status=movement&limit=50"));
+
+  expect(proxy).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      path: "/v1/operations?strategyId=strategy_1&status=movement&limit=50",
+    })
+  );
+});
+
 it("refuses a filter the list does not offer, or one sent twice, without proxying", async () => {
   const proxy = vi.spyOn(sdpApi, "proxyToSdpApi");
   for (const search of ["?resourceId=movement_1", "?movementId=a&movementId=b"]) {

@@ -19,6 +19,10 @@ import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
 import { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./earn/embedded-yield-layout";
 import {
+  HOLDINGS_MOVEMENT_COLUMNS,
+  HOLDINGS_MOVEMENTS_BODY,
+  HOLDINGS_MOVEMENTS_SEARCH,
+  HOLDINGS_MOVEMENTS_TOOLBAR,
   HOLDINGS_POSITION_COLUMNS,
   HOLDINGS_POSITIONS_BODY,
   HOLDINGS_STRATEGIES_BODY,
@@ -30,7 +34,6 @@ import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-fr
 import { marketsOverviewTiles } from "./markets-overview-layout";
 
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
-const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
 
 /**
  * The guide intro's lines, each hidden from the paragraph width where the English copy rewraps
@@ -198,33 +201,24 @@ export function EarnStrategiesSkeleton() {
 }
 
 /**
- * Earn's movements while the feed loads, as the list sets them: the heading, then rows of a
- * title over two lines, each closed by the table rule. The tab row's read stamp is the refresh.
+ * Earn's Activity while the feed loads, as the list sets it: the toolbar, then the table's head
+ * over four rows, in the columns the rows render into. The tab row's read stamp is the refresh.
  */
 export function EarnMovementsSkeleton() {
   return (
-    <section aria-busy="true" className="space-y-4" data-earn-loading="movements">
-      <div className="flex h-6 items-center">
-        <SkeletonBlock className="h-4 w-28" />
-      </div>
-      {EARN_MOVEMENT_SKELETON_ROW_IDS.map((id) => (
-        <div className="border-b border-[var(--table-border)] pb-5" key={id}>
-          <div className="flex h-6 items-center">
-            <SkeletonBlock className="h-3.5 w-36" />
-          </div>
-          <div className="mt-2 flex h-6 items-center">
-            <SkeletonBlock className="h-3.5 w-28" />
-          </div>
-          <div className="mt-2 flex h-6 items-center">
-            <SkeletonBlock className="h-3.5 w-24" />
-          </div>
-        </div>
-      ))}
-    </section>
+    <div aria-busy="true" className={HOLDINGS_MOVEMENTS_BODY} data-earn-loading="movements">
+      <ListToolbar
+        className={HOLDINGS_MOVEMENTS_TOOLBAR}
+        filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}
+      >
+        <SkeletonBlock className={cn("h-control-sm rounded-control", HOLDINGS_MOVEMENTS_SEARCH)} />
+      </ListToolbar>
+      <EarnTableSkeleton columns={HOLDINGS_MOVEMENT_COLUMNS} rows={4} />
+    </div>
   );
 }
 
-/** Earn's Movements tab while it loads, with the read stamp's hold in the tab row. */
+/** Earn's Activity tab while it loads, with the read stamp's hold in the tab row. */
 export function EarnMovementsPageSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">

@@ -1,6 +1,6 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { isUnsuccessfulOperationStatus, type Operation } from "@sdp/types/operations";
+import type { Operation } from "@sdp/types/operations";
 import { isPositiveDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn/earn-decimal";
 import { positionDisplayName } from "./earn/earn-format";
 import {
@@ -18,7 +18,7 @@ import {
 import type { HoldingsReadStage } from "./earn/holdings/use-holdings-summary";
 import { MARKETS_HELD_STRATEGY_LIMIT } from "./markets-overview-layout";
 
-/** The movements Recent movements lists. */
+/** The movements Recent activity lists. */
 const RECENT_MOVEMENT_LIMIT = 5;
 
 /**
@@ -197,41 +197,4 @@ export function recentEarnMovements(
     if (recent.length === RECENT_MOVEMENT_LIMIT) break;
   }
   return recent;
-}
-
-/**
- * The token amount a movement row shows: what was delivered once SDP proved it, else the token
- * amount asked. Only a delivery counts, since a recovery's settled amount is the shares it
- * returned. A withdrawal asked in shares or as everything has none until it delivers, so its row
- * reads as asked (`formatIntentAmount`).
- */
-export function movementTokenAmount(
-  operation: Pick<Operation, "intent" | "result">
-): { mint: string; value: string } | undefined {
-  const { intent, result } = operation;
-  if (result?.settledAmount && result.settlementOutcome === "delivered") {
-    return result.settledAmount;
-  }
-  if (intent.kind === "earn.deposit") return intent.amount;
-  return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
-    ? intent.amount
-    : undefined;
-}
-
-/**
- * The sign a movement row's token amount carries: where the money went (a deposit leaves the
- * wallet, a withdrawal comes back to it) once it moved, or while it moves. A movement that moved
- * nothing (it failed, was cancelled, or returned what was held) reads unsigned.
- */
-export function movementAmountSign(
-  operation: Pick<Operation, "intent" | "result" | "status">
-): "−" | "+" | "" {
-  const outcome = operation.result?.settlementOutcome ?? null;
-  if (
-    isUnsuccessfulOperationStatus(operation.status) ||
-    (outcome !== null && outcome !== "delivered")
-  ) {
-    return "";
-  }
-  return operation.intent.kind === "earn.deposit" ? "−" : "+";
 }

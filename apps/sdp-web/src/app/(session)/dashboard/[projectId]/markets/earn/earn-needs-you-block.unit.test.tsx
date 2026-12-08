@@ -72,7 +72,7 @@ afterEach(() => {
 });
 
 describe("EarnNeedsYouBlock", () => {
-  it("names each item, says why it waits and for how long, and opens its Movements row", () => {
+  it("names each item, says why it waits and for how long, and opens its Activity row", () => {
     renderBlock([
       failed("failed", "2026-11-12T00:00:00Z"),
       {
@@ -146,7 +146,7 @@ describe("EarnNeedsYouBlock", () => {
     if (!block) throw new Error("Expected the Needs action block");
     const links = within(block).getAllByRole("link");
     expect(links).toHaveLength(6);
-    expect(links.at(-1)?.textContent).toBe("Show all movements");
+    expect(links.at(-1)?.textContent).toBe("Show all activity");
     expect(links.at(-1)?.getAttribute("href")).toBe(
       `/dashboard/${SANDBOX_PROJECT.id}/markets/earn?tab=movements`
     );

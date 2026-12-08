@@ -12,6 +12,7 @@ import { useSWRConfig } from "swr";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
+import { earnMovementHolding } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import { EarnMovements } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import {
   EarnNeedsYouBlock,
@@ -22,6 +23,7 @@ import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[pr
 import {
   earnWithdrawalPositionIds,
   firstRecoverableWithdrawal,
+  recoverableWithdrawalPosition,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { useHeaderTabCount } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
@@ -62,6 +64,25 @@ const EarnTransactionModal = dynamic(
     ),
   { loading: EarnTransactionModalLoading, ssr: false }
 );
+
+const EarnOperationReviewModal = dynamic(
+  () =>
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-transaction-modal").then(
+      (module) => module.EarnOperationReviewModal
+    ),
+  { loading: EarnTransactionModalLoading, ssr: false }
+);
+
+/** The one dialog the workspace has open: a new deposit, an exit, or a movement's review. */
+type EarnHoldingsDialog =
+  | { kind: "deposit"; strategy: EarnStrategy }
+  | {
+      kind: "withdraw";
+      position: EarnVaultPosition;
+      parSource: EarnVaultParRedemptionSource;
+      withdrawAll: boolean;
+    }
+  | { kind: "review"; operation: Operation };
 
 /**
  * Sandbox lists its depositable devnet shelf above the mirrored mainnet shelf, and a strategy
@@ -164,7 +185,7 @@ function useHoldingsCatalogueShelves(
 }
 
 /**
- * Earn's custody-wallet tabs over one set of reads. Switching between Strategies and Movements
+ * Earn's custody-wallet tabs over one set of reads. Switching between Strategies and Activity
  * keeps this workspace mounted, so its reads, an open dialog and the completion watch carry
  * across the switch; only the blocks drawn change.
  *
@@ -172,7 +193,7 @@ function useHoldingsCatalogueShelves(
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
  * @param props.view - The tab to draw.
- * @returns The tab's blocks and any open deposit or withdrawal dialog.
+ * @returns The tab's blocks and any open deposit, withdrawal or review dialog.
  */
 export function EarnHoldingsWorkspace({
   providerAccess,
@@ -205,21 +226,26 @@ export function EarnHoldingsWorkspace({
     devnetCatalogueLoading,
     refreshCatalogue,
   } = useHoldingsCatalogueShelves(sdpEnvironment, shelf);
-  const [depositStrategy, setDepositStrategy] = useState<EarnStrategy | null>(null);
-  // One value, so an exit opened from a holding row never inherits a recovery's All.
-  const [vaultExit, setVaultExit] = useState<{
-    position: EarnVaultPosition;
-    parSource: EarnVaultParRedemptionSource;
-    withdrawAll: boolean;
-  } | null>(null);
+  // One dialog at a time: an exit opened from a holding row never inherits a recovery's All, and
+  // Recovery options replaces the review it was pressed in.
+  const [dialog, setDialog] = useState<EarnHoldingsDialog | null>(null);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const openDeposit = useCallback(
+    (strategy: EarnStrategy) => setDialog({ kind: "deposit", strategy }),
+    []
+  );
   const openVaultExit = useCallback(
     (position: EarnVaultPosition, parSource: EarnVaultParRedemptionSource = "shares") =>
-      setVaultExit({ position, parSource, withdrawAll: false }),
+      setDialog({ kind: "withdraw", position, parSource, withdrawAll: false }),
     []
   );
   const openWithdrawalRecovery = useCallback(
     (position: EarnVaultPosition) =>
-      setVaultExit({ position, parSource: "shares", withdrawAll: true }),
+      setDialog({ kind: "withdraw", position, parSource: "shares", withdrawAll: true }),
+    []
+  );
+  const openReview = useCallback(
+    (operation: Operation) => setDialog({ kind: "review", operation }),
     []
   );
   const canWrite = useCanWrite();
@@ -257,9 +283,9 @@ export function EarnHoldingsWorkspace({
   );
 
   // A queued exit can escrow every share, which drops its position from the holdings table
-  // while the provider request is open, including after it expires unfilled. Its activity row
-  // reopens that exit with All selected, where the API offers any recovery route. A viewer
-  // gets no exit here, as in the table.
+  // while the provider request is open, including after it expires unfilled. Its review offers
+  // Recovery options, which reopens that exit with All selected, where the API offers any
+  // recovery route. A viewer gets no exit here, as in the table.
   const withdrawalRecovery = useMemo(
     () =>
       canWrite
@@ -276,7 +302,7 @@ export function EarnHoldingsWorkspace({
   // exit Strategies links to.
   const { operations, refresh: refreshOperations } = useEarnOperations();
   const needsYou = useEarnNeedsYouItems(operations);
-  // The Strategies tab counts what Needs action lists, on Strategies and Movements alike: the
+  // The Strategies tab counts what Needs action lists, on Strategies and Activity alike: the
   // other tabs never read the feed, so they show no count.
   useHeaderTabCount(
     "strategies" satisfies EarnTabId,
@@ -287,8 +313,8 @@ export function EarnHoldingsWorkspace({
         : "DashboardEarn.needsYou.tabCount"
     )
   );
-  // Strategies no longer lists an escrowed position, so it links to the Movements row that
-  // offers its recovery, skipping a position whose recovery Needs action shows a row for.
+  // Strategies no longer lists an escrowed position, so it links to the Activity row whose
+  // review offers its recovery, skipping a position whose recovery Needs action shows a row for.
   const recoveryLinkId = useMemo(() => {
     const covered = new Set(
       shownNeedsYouRows(needsYou).flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
@@ -302,7 +328,19 @@ export function EarnHoldingsWorkspace({
   }, [needsYou, operations, withdrawalRecovery]);
 
   const activeWallets = useMemo(() => wallets ?? [], [wallets]);
-  // The read stamp is the one refresh on Strategies and Movements: positions and wallets once
+  // The review follows the feed's newest read of its movement, so the strategy it names and the
+  // recovery it offers keep up while it stays open.
+  const reviewing =
+    dialog?.kind === "review"
+      ? (operations?.find(({ id }) => id === dialog.operation.id) ?? dialog.operation)
+      : undefined;
+  const reviewHolding = reviewing
+    ? earnMovementHolding(reviewing, catalogueStrategies, positions)
+    : undefined;
+  const reviewRecovery = reviewing
+    ? recoverableWithdrawalPosition(reviewing, withdrawalRecovery)
+    : undefined;
+  // The read stamp is the one refresh on Strategies and Activity: positions and wallets once
   // each, the shelves, whose failures also say to refresh, and the activity feed, back to its
   // newest page. The stamp spins until every read has settled.
   const refreshHoldings = async () => {
@@ -335,7 +373,7 @@ export function EarnHoldingsWorkspace({
               strategies={catalogueStrategies}
             />
           }
-          onDeposit={setDepositStrategy}
+          onDeposit={openDeposit}
           onWithdrawPosition={openVaultExit}
           operations={operations}
           portfolioApy={portfolioApy}
@@ -355,10 +393,11 @@ export function EarnHoldingsWorkspace({
     case "movements":
       panel = (
         <EarnMovements
-          onUpdated={onCoreUpdated}
-          strategies={catalogueStrategies}
+          onReview={openReview}
           positions={positions}
-          withdrawalRecovery={withdrawalRecovery}
+          shelf={shelf.strategies}
+          strategies={catalogueStrategies}
+          wallets={activeWallets}
         />
       );
       break;
@@ -376,22 +415,34 @@ export function EarnHoldingsWorkspace({
       />
       {panel}
 
-      {depositStrategy ? (
+      {dialog?.kind === "deposit" ? (
         <EarnTransactionModal
           kind="deposit"
-          strategy={depositStrategy}
-          onClose={() => setDepositStrategy(null)}
+          strategy={dialog.strategy}
+          onClose={closeDialog}
           onUpdated={onCoreUpdated}
         />
       ) : null}
 
-      {vaultExit ? (
+      {dialog?.kind === "withdraw" ? (
         <EarnTransactionModal
           kind="withdraw"
-          position={vaultExit.position}
-          intermediate={vaultExit.parSource === "intermediate"}
-          defaultWithdrawAll={vaultExit.withdrawAll}
-          onClose={() => setVaultExit(null)}
+          position={dialog.position}
+          intermediate={dialog.parSource === "intermediate"}
+          defaultWithdrawAll={dialog.withdrawAll}
+          onClose={closeDialog}
+          onUpdated={onCoreUpdated}
+        />
+      ) : null}
+
+      {reviewing ? (
+        <EarnOperationReviewModal
+          operation={reviewing}
+          name={reviewHolding?.name}
+          shareMint={reviewHolding?.position?.shareMint ?? reviewHolding?.strategy?.shareMint}
+          reviewVisible={canWrite}
+          onClose={closeDialog}
+          onRecover={reviewRecovery ? () => openWithdrawalRecovery(reviewRecovery) : undefined}
           onUpdated={onCoreUpdated}
         />
       ) : null}

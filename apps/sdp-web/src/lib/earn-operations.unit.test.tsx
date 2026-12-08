@@ -241,7 +241,7 @@ it("keeps an old pending exit mounted when it disappears outside recent history"
   expect(result.current.operations?.some(({ id }) => id === pending.id)).toBe(false);
 });
 
-it("keeps Markets history live without disturbing expanded Movements pages", async () => {
+it("keeps Markets history live without disturbing expanded Activity pages", async () => {
   let latest = historyOperation("snapshot");
   transport.mockImplementation(async (path: string) => {
     const query = new URL(path, "https://dashboard.test").searchParams;
@@ -338,7 +338,7 @@ it("freezes expanded history before More and refuses a late poll's replacement s
   expect(String(transport.mock.calls.at(-1)?.[0])).toContain("status=active");
 });
 
-/** Two readers of one feed cache: the workspace's (the read stamp's) and the Movements list's. */
+/** Two readers of one feed cache: the workspace's (the read stamp's) and the Activity list's. */
 function renderReaders() {
   const cache = new Map();
   const wrapper = ({ children }: { children: ReactNode }) => (

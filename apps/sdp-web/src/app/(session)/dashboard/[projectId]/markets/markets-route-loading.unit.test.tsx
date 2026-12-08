@@ -34,7 +34,7 @@ describe("Earn route loading", () => {
     expect(TAB_SKELETONS.map(([tab]) => tab)).toEqual(EARN_TABS.map((tab) => tab.id));
   });
 
-  // A link to Movements must not load into the Strategies footprint.
+  // A link to Activity must not load into the Strategies footprint.
   it.each(TAB_SKELETONS)("draws the %s tab's skeleton when ?tab= opens it", (tab, selector) => {
     window.history.replaceState(null, "", `${EARN_URL}?tab=${tab}`);
     const { container } = render(<EarnLoading />);
@@ -43,7 +43,7 @@ describe("Earn route loading", () => {
     expect(container.querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
   });
 
-  // The read stamp portals into the tab row on Strategies and Movements, so their skeletons
+  // The read stamp portals into the tab row on Strategies and Activity, so their skeletons
   // hold its place and the header keeps its height when it mounts.
   it.each(TAB_SKELETONS)(
     "holds the read stamp's place in the tab row only where %s has one",

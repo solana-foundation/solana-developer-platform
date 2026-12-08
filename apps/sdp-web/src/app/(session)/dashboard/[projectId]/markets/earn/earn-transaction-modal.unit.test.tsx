@@ -15,7 +15,11 @@ import { EarnApiError } from "@/lib/earn-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
 import * as fundingWallets from "./earn-funding-wallets";
-import { EarnOperationReview, EarnTransactionModal } from "./earn-transaction-modal";
+import {
+  EarnOperationReview,
+  EarnOperationReviewModal,
+  EarnTransactionModal,
+} from "./earn-transaction-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
 
 const mocks = vi.hoisted(() => ({
@@ -1305,5 +1309,99 @@ describe("Earn operation review", () => {
     );
     expect(settling.container.querySelector('[class*="earn-pending-halo"]')).toBeNull();
     expect(screen.getByText("Provider settlement").className).not.toContain("earn-pending");
+  });
+});
+
+describe("Earn movement review dialog", () => {
+  /** A withdrawal whose provider request holds every share, as the feed reports one. */
+  function escrowedWithdrawal(overrides: Partial<Operation> = {}): Operation {
+    return operation({
+      id: "escrowed",
+      kind: "earn.withdraw",
+      status: "settling",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      nextAction: { type: "wait", reason: "Waiting for the provider request" },
+      terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+      resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+      ...overrides,
+    });
+  }
+
+  it("titles the review by its direction and names the holding it moves", () => {
+    render(
+      <EarnOperationReviewModal
+        operation={escrowedWithdrawal()}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible
+        onClose={vi.fn()}
+      />
+    );
+    const dialog = screen.getByRole("dialog", { name: "withdraw" });
+    expect(within(dialog).getByRole("heading", { name: "withdraw" })).toBeDefined();
+    expect(within(dialog).getByText("Treasury vault")).toBeDefined();
+    expect(within(dialog).getByText("Waiting for the provider request")).toBeDefined();
+    // The open review joins the shared observation batch instead of reading on its own.
+    expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
+  });
+
+  it.each<[string, Operation]>([
+    ["while its provider request is open", escrowedWithdrawal()],
+    [
+      "after that request expired unfilled",
+      escrowedWithdrawal({
+        terms: {
+          expiresAt: "2026-11-01T00:00:00.000Z",
+          estimate: null,
+          minimum: null,
+          fees: null,
+          options: [],
+        },
+      }),
+    ],
+  ])("offers Recovery options beside Close %s", (_, withdrawal) => {
+    const onRecover = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <EarnOperationReviewModal
+        operation={withdrawal}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible
+        onClose={onClose}
+        onRecover={onRecover}
+      />
+    );
+    expect(screen.getByText("continuesInActivity")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "recoveryOptions" }));
+    expect(onRecover).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "close" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("offers no recovery the workspace did not pass, and none once the movement ends", () => {
+    const view = render(
+      <EarnOperationReviewModal
+        operation={escrowedWithdrawal()}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible={false}
+        onClose={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
+    expect(screen.getByRole("button", { name: "close" })).toBeDefined();
+    view.rerender(
+      <EarnOperationReviewModal
+        operation={escrowedWithdrawal({ status: "completed", nextAction: null })}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible
+        onClose={vi.fn()}
+        onRecover={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
+    expect(screen.getByRole("button", { name: "done" })).toBeDefined();
   });
 });

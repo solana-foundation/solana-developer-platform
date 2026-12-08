@@ -94,6 +94,18 @@ const mocks = vi.hoisted(() => ({
         onUpdated?: (operation: Operation) => void;
       }
     | undefined,
+  // The review dialog a pending Activity row opens.
+  review: undefined as
+    | {
+        operation: Operation;
+        name: string | undefined;
+        shareMint: string | undefined;
+        reviewVisible: boolean;
+        onClose: () => void;
+        onRecover?: () => void;
+        onUpdated?: (operation: Operation) => void;
+      }
+    | undefined,
   walletBalances: undefined as
     | Array<{
         token: string;
@@ -495,6 +507,10 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-transaction-mod
       </div>
     );
   },
+  EarnOperationReviewModal: (props: NonNullable<typeof mocks.review>) => {
+    mocks.review = props;
+    return <div role="dialog">{`Review ${props.operation.id}`}</div>;
+  },
 }));
 
 function coreOperation(status: Operation["status"]): Operation {
@@ -823,6 +839,7 @@ beforeEach(() => {
   mocks.environment = "sandbox";
   mocks.strategiesClusterRequests = [];
   mocks.coreAction = undefined;
+  mocks.review = undefined;
   mocks.walletBalances = [
     { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
     // The vault receipt token the custody wallet actually holds on chain, for
@@ -1087,13 +1104,13 @@ describe("EarnHoldingsWorkspace", () => {
     await user.click(within(vaultStrategyRow).getByRole("button", { name: "Deposit" }));
     expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
 
-    // The open dialog survives a switch to Movements.
+    // The open dialog survives a switch to Activity.
     view.rerender(workspaceElement("movements"));
     expect(screen.queryByRole("heading", { name: "Active positions" })).toBeNull();
     expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
   });
 
-  it("shows a read-only member every holding and no money action", () => {
+  it("shows a read-only member every holding and no money action", async () => {
     // The API refuses a viewer's writes, so no money action is offered.
     mocks.canWrite = false;
     const view = renderWorkspace();
@@ -1103,9 +1120,12 @@ describe("EarnHoldingsWorkspace", () => {
     expect(summaryFigure()).toBe("$125.25");
     expect(screen.queryByRole("button", { name: "Deposit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
+    // A review opened from Activity neither renews its terms nor offers a recovery.
     view.rerender(workspaceElement("movements"));
-    expect(coreFeed).toBeDefined();
-    expect(coreFeed?.withdrawalRecovery).toBeUndefined();
+    act(() => coreFeed?.onReview(escrowedExit()));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
+    expect(mocks.review?.reviewVisible).toBe(false);
+    expect(mocks.review?.onRecover).toBeUndefined();
   });
 
   it("reads each position's status from the feed, the reason in words", async () => {
@@ -1169,9 +1189,11 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Exited provider vault");
     expect(mocks.coreAction?.intermediate).toBe(true);
 
-    // The row still offers its own exit, so the activity feed offers no recovery for it.
+    // The row still offers its own exit, so a review of an exit from it offers no recovery.
     view.rerender(workspaceElement("movements"));
-    expect(coreFeed?.withdrawalRecovery?.positions).toEqual([]);
+    act(() => coreFeed?.onReview(escrowedExit()));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
+    expect(mocks.review?.onRecover).toBeUndefined();
   });
 
   it("renders strategy columns with the provider under each strategy and liquidity in words", () => {
@@ -1977,28 +1999,58 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
 
-  it("reopens an escrowed exit from its activity once the holdings table drops the position", async () => {
+  it("opens a pending movement's review as its one dialog, named by its holding", async () => {
+    renderWorkspace("movements");
+    await publishFeed([liveExit()]);
+    act(() => coreFeed?.onReview(liveExit()));
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review live-exit"));
+    expect(mocks.review?.name).toBe("Steakhouse USDC");
+    expect(mocks.review?.shareMint).toBe(SHARE_MINT);
+    // The live position keeps its own exit, so its review offers no recovery.
+    expect(mocks.review?.onRecover).toBeUndefined();
+
+    // The review follows the feed's newest read of its movement.
+    await publishFeed([
+      liveExit({ status: "completed", nextAction: null, updatedAt: "2026-11-18T00:05:00Z" }),
+    ]);
+    expect(mocks.review?.operation.status).toBe("completed");
+    act(() => mocks.review?.onClose());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("reopens an escrowed exit from its review once the holdings table drops the position", async () => {
     const view = renderWorkspace();
     // The exited fixture holds no shares, so its row and exit are gone from the table.
     expect(screen.queryByText("Exited provider vault")).toBeNull();
+    await observe(escrowedExit());
     view.rerender(workspaceElement("movements"));
-    const recovery = coreFeed?.withdrawalRecovery;
-    const escrowed = recovery?.positions[0];
-    if (!recovery || !escrowed) throw new Error("Expected a recoverable position");
-    expect(recovery.positions.map(({ id }) => id)).toEqual(["earn_vault_position_exited"]);
-
-    await act(async () => recovery.onOpen(escrowed));
+    act(() => coreFeed?.onReview(escrowedExit()));
     // The dialog module loads on demand, behind its loading frame.
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("Review escrowed-exit")
+    );
+    expect(mocks.review?.name).toBe("Exited provider vault");
+    expect(mocks.review?.reviewVisible).toBe(true);
+    const recover = mocks.review?.onRecover;
+    if (!recover) throw new Error("Expected Recovery options");
+
+    // Recovery options replaces the review with the exit, All selected.
+    act(() => recover());
     await waitFor(() =>
       expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Exited provider vault")
     );
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(mocks.coreAction?.defaultWithdrawAll).toBe(true);
     expect(mocks.coreAction?.intermediate).toBe(false);
 
-    // Closing the dialog leaves the activity entry in place.
+    // Closing the dialog leaves the review's recovery in place.
     act(() => mocks.coreAction?.onClose());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(coreFeed?.withdrawalRecovery?.positions).toEqual([escrowed]);
+    mocks.review = undefined;
+    act(() => coreFeed?.onReview(escrowedExit()));
+    await waitFor(() => expect(mocks.review?.onRecover).toBeDefined());
+    act(() => mocks.review?.onClose());
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     // A holding row's exit afterwards starts from an amount, not the recovery's All.
     view.rerender(workspaceElement("strategies"));

@@ -3,7 +3,11 @@
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import {
+  earnQueryKeys,
+  isEarnFilteredMovementKey,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import type { EarnOperationsQuery } from "./earn-client";
 import { earnDashboardClient } from "./earn-dashboard-client";
 import { type EarnObservationProgress, EarnOperationObserver } from "./earn-operation-observer";
 
@@ -12,7 +16,8 @@ export function isEarnOperationTerminal(operation: Operation): boolean {
   return isTerminalOperationStatus(operation.status);
 }
 
-const OPERATIONS_HISTORY_PAGE_SIZE = 50;
+/** One page of movement history: the feed's newest page, and each page Activity reads. */
+export const OPERATIONS_HISTORY_PAGE_SIZE = 50;
 const OPERATIONS_POLL_MS = 15_000;
 
 function readMovementHistory(cursor?: string) {
@@ -99,13 +104,23 @@ export function mergeOperations(...groups: readonly (readonly Operation[])[]): O
   return [...byId.values()].sort(compareOperationsNewestFirst);
 }
 
-/** Walk only active work; terminal history is one explicit page at a time. */
-async function fetchActiveOperations(): Promise<Operation[]> {
+/**
+ * Walk only active work, all of it or one strategy's; terminal history is one explicit page at a
+ * time.
+ */
+export async function walkActiveOperations(
+  narrowing: Pick<EarnOperationsQuery, "kind" | "strategyId"> = {}
+): Promise<Operation[]> {
   const operations: Operation[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page += 1) {
-    const result = await earnDashboardClient.operations({ status: "active", limit: 100, cursor });
+    const result = await earnDashboardClient.operations({
+      ...narrowing,
+      status: "active",
+      limit: 100,
+      cursor,
+    });
     operations.push(...result.operations);
     if (result.nextCursor === null) return operations;
     if (seen.has(result.nextCursor)) throw new Error("Earn operation pagination did not advance");
@@ -192,7 +207,7 @@ export function useEarnOperations() {
   async function readFeed(): Promise<EarnOperationsFeed> {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
-      fetchActiveOperations(),
+      walkActiveOperations(),
       expanded ? undefined : readMovementHistory(),
     ]);
     const previous = currentFeed();
@@ -305,7 +320,9 @@ export function useEarnOperations() {
         await mutate((current) => (current ? { ...current, expanded: false } : current), {
           revalidate: false,
         });
-        return await mutate();
+        // Activity's filtered reads go back to their newest page with the feed.
+        const [feed] = await Promise.all([mutate(), config.mutate(isEarnFilteredMovementKey)]);
+        return feed;
       } finally {
         // A later refresh owns the stage from here.
         await updatePaging((current) =>
