@@ -4,8 +4,10 @@ import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations
 import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import {
+  type EarnMovementHistoryPages,
   earnQueryKeys,
   isEarnFilteredMovementKey,
+  isEarnMovementHistoryKey,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnOperationsQuery } from "./earn-client";
 import { earnDashboardClient } from "./earn-dashboard-client";
@@ -104,6 +106,45 @@ export function mergeOperations(...groups: readonly (readonly Operation[])[]): O
   return [...byId.values()].sort(compareOperationsNewestFirst);
 }
 
+/** Whether two reads saw an operation in the same state. */
+function isSameObservation(left: Operation, right: Operation): boolean {
+  return (
+    left.version === right.version &&
+    left.status === right.status &&
+    left.updatedAt === right.updatedAt
+  );
+}
+
+/**
+ * Hands what the feed observes to each of Activity's filtered history snapshots that lists the
+ * same row. Those reads never poll, so without it a movement that ends outside the feed's newest
+ * page would drop out of a filtered list until the next refresh. It reads nothing, and leaves a
+ * snapshot that gains nothing as it was.
+ */
+async function observeInFilteredHistory(
+  mutate: ReturnType<typeof useSWRConfig>["mutate"],
+  observed: readonly Operation[]
+): Promise<void> {
+  if (observed.length === 0) return;
+  const byId = new Map(observed.map((operation) => [operation.id, operation]));
+  await mutate<EarnMovementHistoryPages>(
+    isEarnMovementHistoryKey,
+    (current) => {
+      if (current === undefined) return current;
+      let changed = false;
+      const operations = current.operations.map((operation) => {
+        const seen = byId.get(operation.id);
+        const preferred = seen === undefined ? operation : preferredObservation(operation, seen);
+        if (isSameObservation(preferred, operation)) return operation;
+        changed = true;
+        return preferred;
+      });
+      return changed ? { ...current, operations } : current;
+    },
+    { revalidate: false }
+  );
+}
+
 /**
  * Walk only active work, all of it or one strategy's; terminal history is one explicit page at a
  * time.
@@ -169,6 +210,7 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
             : current,
         { revalidate: false }
       );
+      await observeInFilteredHistory(mutate, operations);
     },
     reportProgress: async (progress) => {
       await mutate<EarnObservationProgress>(earnQueryKeys.operationProgress(), progress, {
@@ -228,6 +270,7 @@ export function useEarnOperations() {
       }),
       { revalidate: false }
     );
+    await observeInFilteredHistory(config.mutate, observed);
     observer.recover(
       previous?.operations
         .filter(

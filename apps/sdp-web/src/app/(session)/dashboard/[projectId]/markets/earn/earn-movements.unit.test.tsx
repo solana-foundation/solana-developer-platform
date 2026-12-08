@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
+import { testEarnOperationsFeed } from "@/test/earn-operations";
 import { stubResizeObserver } from "@/test/resize-observer";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 import { EarnMovements, type EarnMovementsProps } from "./earn-movements";
@@ -15,23 +17,11 @@ import type { StrategyForDetails } from "./strategy-details-sections";
 import * as movementReads from "./use-earn-movement-reads";
 
 /** The shared feed, as `useEarnOperations` answers it. */
-const feed = vi.hoisted(() => ({
-  operations: [] as Operation[] | undefined,
-  activeIds: [] as string[] | undefined,
-  error: undefined as Error | undefined,
-  isLoading: false,
-  historyExpanded: false,
-  hasMore: false,
-  isLoadingMore: false,
-  isRefreshingHistory: false,
+const feed = testEarnOperationsFeed({
   refresh: vi.fn(async () => undefined),
-  retry: vi.fn(),
+  retry: vi.fn(async () => undefined),
   loadMore: vi.fn(async () => undefined),
-}));
-vi.mock("@/lib/earn-operations", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/earn-operations")>()),
-  useEarnOperations: () => feed,
-}));
+});
 
 /** What Activity's filtered reads answer, and every filter it asked them for. */
 const reads: {
@@ -57,10 +47,9 @@ const reads: {
 // Strategy details slide their sections open through HeightReveal, which measures itself.
 stubResizeObserver();
 
-const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const SHARES = "Share1111111111111111111111111111111111111";
 const OWNER = "Owner11111111111111111111111111111111111111";
-const TERMINAL: readonly Operation["status"][] = ["completed", "failed", "cancelled"];
 
 /** Minutes past noon on one day, so rows sort by the minute they started. */
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 18, 12, minute)).toISOString();
@@ -163,7 +152,7 @@ function deposit(
     },
     actionId: "action",
     version: 1,
-    nextAction: TERMINAL.includes(status) ? null : { type: "wait", reason: "Waiting" },
+    nextAction: isTerminalOperationStatus(status) ? null : { type: "wait", reason: "Waiting" },
     terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
     buildRef: null,
     resourceRef: null,
@@ -274,6 +263,7 @@ beforeEach(() => {
   reads.activeFilters = [];
   linked.operation = undefined;
   linked.lookups = [];
+  vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() => feed);
   vi.spyOn(earnOperations, "useEarnLinkedOperation").mockImplementation((movementId) => {
     linked.lookups.push(movementId);
     return movementId === null ? undefined : linked.operation;
@@ -726,7 +716,7 @@ describe("View in Earn links", () => {
 
     window.history.replaceState(null, "", "/?tab=movements&transaction=deposit-27");
     view.rerender();
-    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     expect(row("deposit-27").getAttribute("aria-current")).toBe("true");
   });

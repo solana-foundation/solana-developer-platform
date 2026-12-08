@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,7 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as dashboardFetchModule from "@/lib/dashboard-fetch";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
+import { compareOperationsNewestFirst } from "@/lib/earn-operations";
 import { stubResizeObserver } from "@/test/resize-observer";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import { EarnMovements } from "./earn-movements";
 import { EarnOperationReviewModal } from "./earn-transaction-modal";
@@ -23,9 +25,8 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 stubResizeObserver();
 
-const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const SHARES = "Share1111111111111111111111111111111111111";
-const TERMINAL: readonly Operation["status"][] = ["completed", "failed", "cancelled"];
 const POLL_MS = 15_000;
 
 /** Minutes past noon on one day, so rows sort by the minute they started. */
@@ -108,7 +109,7 @@ function deposit(
     },
     actionId: "action",
     version: 1,
-    nextAction: TERMINAL.includes(status) ? null : { type: "wait", reason: "Waiting" },
+    nextAction: isTerminalOperationStatus(status) ? null : { type: "wait", reason: "Waiting" },
     terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
     buildRef: null,
     resourceRef: null,
@@ -156,12 +157,15 @@ function strategyOf(operation: Operation): string | undefined {
 
 function matchesStatus(operation: Operation, status: string | null): boolean {
   if (status === null) return true;
-  if (status === "active") return !TERMINAL.includes(operation.status);
+  if (status === "active") return !isTerminalOperationStatus(operation.status);
   if (status === "movement") return operation.status !== "prepared";
   return operation.status === status;
 }
 
-/** `GET /v1/operations` over the server's rows, one page each: the filters Activity sends. */
+/**
+ * `GET /v1/operations` over the server's rows with the filters Activity sends: newest first, a
+ * page of `limit` at a time, the cursor counting the rows before it.
+ */
 function answer(path: string): Response {
   const url = new URL(path, "https://dashboard.test");
   if (url.pathname !== "/api/dashboard/operations") {
@@ -169,14 +173,53 @@ function answer(path: string): Response {
   }
   const query = url.searchParams;
   const ids = query.get("operationIds")?.split(",");
-  const operations = server.operations.filter(
-    (operation) =>
-      (ids === undefined || ids.includes(operation.id)) &&
-      matchesStatus(operation, query.get("status")) &&
-      (query.get("kind") === null || operation.kind === query.get("kind")) &&
-      (query.get("strategyId") === null || strategyOf(operation) === query.get("strategyId"))
+  const matching = server.operations
+    .filter(
+      (operation) =>
+        (ids === undefined || ids.includes(operation.id)) &&
+        matchesStatus(operation, query.get("status")) &&
+        (query.get("kind") === null || operation.kind === query.get("kind")) &&
+        (query.get("strategyId") === null || strategyOf(operation) === query.get("strategyId"))
+    )
+    .sort(compareOperationsNewestFirst);
+  const start = Number(query.get("cursor") ?? 0);
+  const end = start + Number(query.get("limit") ?? matching.length);
+  return Response.json({
+    data: {
+      operations: matching.slice(start, end),
+      nextCursor: end < matching.length ? String(end) : null,
+    },
+  });
+}
+
+/** Completed deposits into the reserve, newer than every treasury row: they fill a page. */
+function reserveHistory(count: number): Operation[] {
+  return Array.from({ length: count }, (_, index) =>
+    deposit(`reserve-${index}`, "completed", 10 + index, {
+      intent: {
+        kind: "earn.deposit",
+        strategyId: "reserve",
+        source: { walletId: "cwlt_treasury" },
+        amount: { mint: USDC, value: "100" },
+      },
+    })
   );
-  return Response.json({ data: { operations, nextCursor: null } });
+}
+
+/** The API's row once a treasury withdrawal delivers. */
+function completeWithdrawal(id: string) {
+  server.operations = server.operations.map((operation) =>
+    operation.id === id
+      ? {
+          ...operation,
+          status: "completed",
+          version: operation.version + 1,
+          nextAction: null,
+          result: delivered,
+          updatedAt: at(9),
+        }
+      : operation
+  );
 }
 
 /** Every request so far, as its path after the operations route and its query, page size aside. */
@@ -261,6 +304,13 @@ async function renderActivity() {
       await user.click(screen.getByRole("button", { name: /^Filter/ }));
       await advance(0);
       await user.click(screen.getByRole("menuitemradio", { name: option }));
+      await advance(0);
+    },
+    /** Opens Filter and clears the one filter set: its Any is the one unchecked. */
+    clear: async () => {
+      await user.click(screen.getByRole("button", { name: /^Filter/ }));
+      await advance(0);
+      await user.click(screen.getByRole("menuitemradio", { name: "Any", checked: false }));
       await advance(0);
     },
     user,
@@ -371,6 +421,51 @@ describe("Activity requests", () => {
     await advance(POLL_MS);
     expect(newRequests()).toEqual([...FEED_POLL, "?status=active&strategyId=treasury"].sort());
     expect(rowIds()).toEqual(["again", "depositing", "leaving", "landed"]);
+  });
+
+  it("keeps a movement that ends outside the feed's newest page in a strategy's list", async () => {
+    server.operations = [...reserveHistory(50), withdrawal("old-exit", "settling", 0)];
+    const { choose } = await renderActivity();
+    newRequests();
+
+    await choose("Treasury USDC");
+    expect(newRequests()).toEqual([
+      "?status=active&strategyId=treasury",
+      "?status=movement&strategyId=treasury",
+    ]);
+    expect(rowIds()).toEqual(["old-exit"]);
+
+    // It completes, older than the feed's history page: the shared observer resolves it.
+    completeWithdrawal("old-exit");
+    await advance(POLL_MS);
+    await advance(1_000);
+    expect(newRequests()).toEqual([...FEED_POLL, "?operationIds=old-exit"].sort());
+    expect(rowText("old-exit")).toContain("Withdrawn");
+
+    // The feed lets the ended row go; the strategy's history holds what the observer saw.
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual(FEED_POLL);
+    expect(rowIds()).toEqual(["old-exit"]);
+    expect(rowText("old-exit")).toContain("Withdrawn");
+  });
+
+  it("hands a strategy's history what ended while its filter was off, with no read", async () => {
+    server.operations = [...reserveHistory(50), withdrawal("old-exit", "settling", 0)];
+    const { choose, clear } = await renderActivity();
+    await choose("Treasury USDC");
+    await clear();
+    newRequests();
+
+    completeWithdrawal("old-exit");
+    await advance(POLL_MS);
+    await advance(1_000);
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual([...FEED_POLL, ...FEED_POLL, "?operationIds=old-exit"].sort());
+
+    await choose("Treasury USDC");
+    expect(newRequests()).toEqual([]);
+    expect(rowIds()).toEqual(["old-exit"]);
+    expect(rowText("old-exit")).toContain("Withdrawn");
   });
 
   it("re-reads the feed on focus, never Activity's filtered reads", async () => {

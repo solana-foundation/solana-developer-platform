@@ -12,7 +12,7 @@ import {
   matchesEarnMovementHistory,
 } from "./earn-movement-list";
 import { isEarnMovement } from "./earn-movement-status";
-import { earnQueryKeys } from "./earn-query-key";
+import { type EarnMovementHistoryPages, earnQueryKeys } from "./earn-query-key";
 
 /**
  * Pages one filtered read takes while few of its rows carry the word asked: Expired and Deposit
@@ -20,11 +20,8 @@ import { earnQueryKeys } from "./earn-query-key";
  */
 const HISTORY_PAGE_BUDGET = 4;
 
-/** A filtered history read: the rows so far, and where the next page starts. */
-interface EarnMovementHistoryPages {
-  operations: Operation[];
-  nextCursor: string | null;
-}
+/** Filtered history reads so far, so each snapshot names the read it came from. */
+let historyReads = 0;
 
 /**
  * Reads pages until they hold a page of Activity's rows (or the history ends), within the budget.
@@ -36,7 +33,7 @@ interface EarnMovementHistoryPages {
 async function readMovementHistory(
   filter: EarnMovementHistoryFilter,
   cursor?: string
-): Promise<EarnMovementHistoryPages> {
+): Promise<Omit<EarnMovementHistoryPages, "generation">> {
   const { word: _, ...narrowing } = filter;
   const operations: Operation[] = [];
   let next = cursor;
@@ -73,44 +70,55 @@ const READ_ONCE = {
 /**
  * Activity's history for a filter, narrowed on the server and read a page at a time on request.
  * It never polls and never writes the shared feed's cache: live work comes from the feed, which
- * watches it, and a feed refresh re-reads this one's newest page (`isEarnFilteredMovementKey`).
+ * watches it and hands this read what it later observes of the same rows
+ * (`isEarnMovementHistoryKey`), and a feed refresh re-reads this one's newest page
+ * (`isEarnFilteredMovementKey`).
  *
  * @param filter - The server filter, or null when the feed answers the query alone.
  * @returns The rows read so far (undefined until the first page lands), whether older ones
  *   remain, and the read and paging states.
  */
 export function useEarnMovementHistory(filter: EarnMovementHistoryFilter | null) {
-  const key = filter === null ? null : earnQueryKeys.movementHistory(filter);
-  const keyId = key === null ? null : JSON.stringify(key);
   const { data, error, mutate } = useSWR(
-    key,
-    () => (filter === null ? undefined : readMovementHistory(filter)),
+    filter === null ? null : earnQueryKeys.movementHistory(filter),
+    async (): Promise<EarnMovementHistoryPages | undefined> => {
+      if (filter === null) return undefined;
+      const pages = await readMovementHistory(filter);
+      historyReads += 1;
+      return { ...pages, generation: historyReads };
+    },
     READ_ONCE
   );
-  // Paging belongs to the key it started under; a filter changed since leaves it behind.
-  const [paging, setPaging] = useState<{ keyId: string; stage: "loading" | "failed" } | null>(null);
-  const stage = paging?.keyId === keyId ? paging.stage : undefined;
+  // Paging belongs to the read it started under: another filter, or a refresh that read the
+  // newest page again, leaves it behind with the page or failure it brings later.
+  const generation = data?.generation;
+  const [paging, setPaging] = useState<{
+    generation: number;
+    stage: "loading" | "failed";
+  } | null>(null);
+  const stage = paging !== null && paging.generation === generation ? paging.stage : undefined;
   async function loadMore() {
     const cursor = data?.nextCursor;
-    if (filter === null || keyId === null || !cursor || stage === "loading") return;
-    setPaging({ keyId, stage: "loading" });
+    if (filter === null || generation === undefined || !cursor || stage === "loading") return;
+    setPaging({ generation, stage: "loading" });
     try {
       const page = await readMovementHistory(filter, cursor);
       // A refresh read the newest page since this one started: its rows follow another tail.
       await mutate(
         (current) =>
-          current?.nextCursor === cursor
+          current?.generation === generation && current.nextCursor === cursor
             ? {
+                ...current,
                 operations: [...current.operations, ...page.operations],
                 nextCursor: page.nextCursor,
               }
             : current,
         { revalidate: false }
       );
-      setPaging((current) => (current?.keyId === keyId ? null : current));
+      setPaging((current) => (current?.generation === generation ? null : current));
     } catch {
       setPaging((current) =>
-        current === null || current.keyId === keyId ? { keyId, stage: "failed" } : current
+        current?.generation === generation ? { generation, stage: "failed" } : current
       );
     }
   }

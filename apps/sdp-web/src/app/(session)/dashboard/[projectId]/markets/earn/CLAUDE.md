@@ -70,9 +70,14 @@ narrowed on the server and a page at a time on Load more
 (`useEarnMovementHistory`). A strategy also walks its active ids
 (`useEarnActiveMovementIds`) once, then only when the feed names active work no
 walk has seen, so a completion reads nothing and its row stays listed. Neither
-read polls or writes the feed's cache, so the list stays one batched poll; the
-read stamp re-reads them (`isEarnFilteredMovementKey`). A row's word is the
-feed's projection, never the stored status a read matched.
+read polls or writes the feed's cache, so the list stays one batched poll. The
+feed hands what it observes, polled or batched, to each history snapshot that
+lists the same row (`isEarnMovementHistoryKey`), with no request, so a movement
+that ends past the feed's newest page keeps its row and final word under a
+filter. The read stamp re-reads them (`isEarnFilteredMovementKey`), and Load
+more belongs to the read it started under, so a refresh clears a failed page
+and drops one still loading. A row's word is the feed's projection, never the
+stored status a read matched.
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
 makes: a change to any of them updates those counts.
