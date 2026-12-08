@@ -285,3 +285,21 @@ it("does not restart a missing settlement backlog from stale feed rows", async (
   expect(read).toHaveBeenCalledTimes(30);
   release();
 });
+
+it("reads a hinted operation in the next batch, watched or not, within the batch budget", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn(async (ids: readonly string[]) => ids.map((id) => operation(id, "completed")));
+  const { observer, publish } = createObserver(read);
+  const release = observer.retain();
+  observer.hint("pushed");
+  observer.hint("pushed");
+  await vi.advanceTimersByTimeAsync(999);
+  expect(read).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledExactlyOnceWith(["pushed"]);
+  expect(publish).toHaveBeenCalledExactlyOnceWith([operation("pushed", "completed")]);
+  // A terminal read ends the watch: no further reads without another hint.
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  release();
+});

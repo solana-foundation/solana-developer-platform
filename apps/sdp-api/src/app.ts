@@ -59,6 +59,7 @@ import { EARN_ONBOARDING_MAX_BODY_BYTES } from "@/routes/earn-onboarding/schemas
 import { health } from "@/routes/health";
 import { heliusRings } from "@/routes/helius-rings";
 import { integrations } from "@/routes/integrations";
+import { internalChanges } from "@/routes/internal-changes";
 import { internalCustody } from "@/routes/internal-custody";
 import { internalFireblocks } from "@/routes/internal-fireblocks";
 import { internalHeliusRings } from "@/routes/internal-helius-rings";
@@ -419,6 +420,7 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   app.use("/internal/dashboard/helius-rings/*", requireModule("helius_rings"));
   app.route("/internal/dashboard/helius-rings", internalHeliusRings);
   app.route("/internal/dashboard/network", internalNetwork);
+  app.route("/internal/dashboard/changes", internalChanges);
 
   // Admin routes (internal)
   app.route("/admin/onboarding-allowlist", allowlist);

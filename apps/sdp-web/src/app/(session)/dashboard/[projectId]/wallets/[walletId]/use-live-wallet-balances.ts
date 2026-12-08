@@ -10,6 +10,7 @@ import {
   fetchWalletBalance,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
+import { readServerSentEvents } from "@/lib/server-sent-events";
 import type { WalletBalancesResult } from "./wallet-detail.shared";
 
 /**
@@ -23,38 +24,6 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 /** A promise `use()` reads without suspending: React honours a thenable's `status` field. */
 function fulfilled(value: WalletBalancesResult): Promise<WalletBalancesResult> {
   return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
-}
-
-/** One SSE block (`event:` and `data:` lines) as `{ event, data }`, or null without data. */
-function parseServerSentEvent(block: string): { event: string; data: string } | null {
-  let event = "message";
-  const data: string[] = [];
-  for (const line of block.split("\n")) {
-    if (line.startsWith("event:")) event = line.slice(6).trim();
-    else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-  }
-  return data.length > 0 ? { event, data: data.join("\n") } : null;
-}
-
-/** Split an SSE byte stream into `{ event, data }` messages. */
-async function* readServerSentEvents(
-  body: ReadableStream<Uint8Array>
-): AsyncGenerator<{ event: string; data: string }> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    buffer += decoder.decode(value, { stream: true });
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary !== -1) {
-      const message = parseServerSentEvent(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (message) yield message;
-      boundary = buffer.indexOf("\n\n");
-    }
-  }
 }
 
 const statusMessageSchema = z.object({ live: z.boolean() });

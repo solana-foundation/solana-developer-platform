@@ -94,6 +94,23 @@ export class EarnOperationObserver {
     this.schedule();
   }
 
+  /**
+   * A pushed hint that the operation changed: read it in the next batch, watched or not, so the
+   * change shows within the observer's one-batch-a-second budget instead of on the feed's poll.
+   * Reading a hinted ID that is not this project's, or no longer exists, costs one missed read.
+   */
+  hint(id: string): void {
+    this.unavailable.delete(id);
+    this.retired.delete(id);
+    const watch = this.watches.get(id);
+    if (watch) {
+      watch.nextAt = Math.min(watch.nextAt, Date.now());
+      this.schedule();
+      return;
+    }
+    this.recover([id]);
+  }
+
   /** Resolve disappeared active rows in bounded batches, including old completed withdrawals. */
   recover(ids: readonly string[]): void {
     for (const id of ids) {

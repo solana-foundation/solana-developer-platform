@@ -3,8 +3,10 @@ import {
   PAYMENT_REQUEST_CLOSED_STATUSES,
 } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
+import { Client } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHANGES_CHANNEL } from "@/db/change-notifications";
+import { asTransactionalClient, getConnectionString, getDb } from "@/db/client";
 import {
   createPaymentRequestsRepository,
   createSystemPaymentRequestsRepository,
@@ -41,6 +43,18 @@ const FUTURE = "2099-01-01T00:00:00.000Z";
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const DAY = 24 * 60 * MINUTE;
+
+/** A LISTEN session on the change channel, collecting every hint it receives. */
+async function listenForChangeHints(): Promise<{ received: unknown[]; stop: () => Promise<void> }> {
+  const client = new Client({ connectionString: getConnectionString(env) });
+  const received: unknown[] = [];
+  client.on("notification", (notification) => {
+    received.push(JSON.parse(notification.payload ?? "null"));
+  });
+  await client.connect();
+  await client.query(`LISTEN ${CHANGES_CHANNEL}`);
+  return { received, stop: () => client.end() };
+}
 
 function ago(ms: number): string {
   return new Date(Date.now() - ms).toISOString();
@@ -303,6 +317,50 @@ describe("PaymentRequestsRepository (postgres)", () => {
         "awaiting_payment",
         "expired",
       ]);
+    });
+
+    it("hints the change on commit, and never for a rolled-back write or a no-op", async () => {
+      const hints = await listenForChangeHints();
+      try {
+        const committed = await repo.createPaymentRequest(createInput({}));
+        const rolledBack = await repo.createPaymentRequest(createInput({}));
+        await getDb(env)
+          .transaction(async (tx) => {
+            await createPostgresPaymentRequestsRepository(
+              asTransactionalClient(tx)
+            ).markPaymentRequest({
+              ...key(rolledBack),
+              status: "expired",
+              fulfilledByTransferId: null,
+              paidLate: false,
+              chainRead: true,
+            });
+            throw new Error("roll back");
+          })
+          .catch(() => {});
+        required(await markExpired(committed));
+        // Already closed: matches no row, so no hint.
+        expect(await markExpired(committed)).toBeNull();
+        required(await repo.cancelPaymentRequest(cancelInput(rolledBack, null)));
+
+        await vi.waitFor(() => expect(hints.received).toHaveLength(2));
+        expect(hints.received).toEqual([
+          {
+            environment: "sandbox",
+            projectId: TEST_PROJECT_ID,
+            kind: "payment_request",
+            id: committed.id,
+          },
+          {
+            environment: "sandbox",
+            projectId: TEST_PROJECT_ID,
+            kind: "payment_request",
+            id: rolledBack.id,
+          },
+        ]);
+      } finally {
+        await hints.stop();
+      }
     });
 
     it("cancels an open request once, recording who canceled it and when", async () => {

@@ -1,6 +1,7 @@
 import { SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
 import { Client } from "pg";
 import { z } from "zod";
+import type { CHANGES_CHANNEL } from "./change-notifications";
 import { type DatabaseBindings, getConnectionString, getDb } from "./client";
 
 /**
@@ -57,13 +58,14 @@ export interface WalletChannelListener {
 }
 
 /**
- * One dedicated LISTEN session on `channel`, reconnecting with backoff. Payloads that fail
+ * One dedicated LISTEN session on `channel` (a wallet channel, or `sdp_changes`), reconnecting
+ * with backoff. Payloads that fail
  * `schema` are dropped: anyone with database access can NOTIFY, and a hint is never trusted for
  * more than the wallet id the receiver already authorized.
  */
 export function listenOnWalletChannel<T>(
   bindings: DatabaseBindings & { DATABASE_LISTENER_URL?: string | null },
-  channel: typeof WALLET_WATCH_CHANNEL | typeof WALLET_CHANGED_CHANNEL,
+  channel: typeof WALLET_WATCH_CHANNEL | typeof WALLET_CHANGED_CHANNEL | typeof CHANGES_CHANNEL,
   schema: z.ZodType<T>,
   handlers: {
     received: (payload: T) => void;

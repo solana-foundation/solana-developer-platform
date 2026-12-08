@@ -4,6 +4,7 @@ import type {
   PaymentRequestStatus,
 } from "@sdp/types/payments";
 import { z } from "zod";
+import { withPaymentRequestChangeHint } from "@/db/change-notifications";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { internalError } from "@/lib/errors";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
@@ -100,7 +101,7 @@ async function markClosedPaymentRequestPaid(
 ): Promise<PaymentRequestRow | null> {
   const row = await db
     .prepare(
-      `UPDATE payment_requests
+      withPaymentRequestChangeHint(`UPDATE payment_requests
          SET status = 'paid',
              paid_late = ?,
              fulfilled_by_transfer_id = ?,
@@ -116,7 +117,7 @@ async function markClosedPaymentRequestPaid(
          AND organization_id = ?
          AND project_id = ?
          AND status = ?
-       RETURNING *`
+       RETURNING *`)
     )
     .bind(
       input.paidLate,
@@ -206,7 +207,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     async markPaymentRequest(input: MarkPaymentRequestInput) {
       const row = await db
         .prepare(
-          `UPDATE payment_requests
+          withPaymentRequestChangeHint(`UPDATE payment_requests
              SET status = ?,
                  fulfilled_by_transfer_id = COALESCE(?, fulfilled_by_transfer_id),
                  paid_late = ?,
@@ -222,7 +223,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              AND organization_id = ?
              AND project_id = ?
              AND status = 'awaiting_payment'
-           RETURNING *`
+           RETURNING *`)
         )
         .bind(
           input.status,
@@ -246,7 +247,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
         .prepare(
           // A sponsored transaction is a bearer instrument until its blockhash expires: the
           // request stays open while one can still land, as the expiry lane holds a lapsed one.
-          `UPDATE payment_requests
+          withPaymentRequestChangeHint(`UPDATE payment_requests
              SET status = 'canceled',
                  canceled_by_api_key_id = ?,
                  canceled_by_user_id = ?,
@@ -264,7 +265,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
                sponsored_tx_last_valid_block_height IS NULL
                OR sponsored_tx_last_valid_block_height < ?::bigint
              )
-           RETURNING *`
+           RETURNING *`)
         )
         .bind(
           input.canceledBy.apiKeyId,
