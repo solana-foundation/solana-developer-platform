@@ -145,9 +145,13 @@ export function receiptHoldingValue(
 }
 
 async function readWalletHoldings(
-  walletId: string
+  custodyWalletId: string
 ): Promise<ReadonlyMap<string, EarnReceiptHolding>> {
-  const page = await earnDashboardClient.positions({ walletId, limit: WALLET_HOLDINGS_LIMIT });
+  // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
+  const page = await earnDashboardClient.positions({
+    walletId: custodyWalletId,
+    limit: WALLET_HOLDINGS_LIMIT,
+  });
   return receiptHoldingsFromPositions(page.positions);
 }
 
@@ -160,12 +164,14 @@ async function readWalletHoldings(
  * Empty while loading, without Earn, and when the read fails: the row then falls back to
  * discovery's name and shows no value.
  *
- * @param walletId - The SDP wallet id.
+ * @param custodyWalletId - The custody wallet's id (`cwlt_…`), which Earn positions name.
  * @returns Share mints mapped to the wallet's holding.
  */
-export function useWalletEarnHoldings(walletId: string): ReadonlyMap<string, EarnReceiptHolding> {
+export function useWalletEarnHoldings(
+  custodyWalletId: string
+): ReadonlyMap<string, EarnReceiptHolding> {
   const projectId = useEarnOpenProjectId();
-  const key = projectId ? earnQueryKeys.walletHoldings(projectId, walletId) : null;
+  const key = projectId ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null;
   const { data } = useSWR(key, ([, , id]) => readWalletHoldings(id), {
     revalidateOnFocus: false,
     shouldRetryOnError: false,

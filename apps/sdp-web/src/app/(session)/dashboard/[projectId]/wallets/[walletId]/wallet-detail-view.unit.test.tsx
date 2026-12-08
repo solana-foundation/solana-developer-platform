@@ -263,7 +263,7 @@ describe("Overview", () => {
           feeSponsored: false,
           shares: "15",
           tokenValue: "15.02",
-          source: { walletId: "wallet_one" },
+          source: { walletId: "cwlt_one" },
           costBasisKnown: true,
           costBasis: "15",
           earned: "0.02",
@@ -288,7 +288,8 @@ describe("Overview", () => {
     expect(within(row).getByText("15.02 USDC")).toBeTruthy();
     expect(within(row).queryByText(shareMint)).toBeNull();
     expect(within(row).queryByText("Unknown mint")).toBeNull();
-    expect(positions).toHaveBeenCalledWith({ walletId: "wallet_one", limit: 100 });
+    // Earn names the custody wallet, not the provider's wallet id the page is keyed by.
+    expect(positions).toHaveBeenCalledWith({ walletId: "cwlt_one", limit: 100 });
   });
 
   // Stable runs neither Ramps nor Issuance, so the band names Payments alone.

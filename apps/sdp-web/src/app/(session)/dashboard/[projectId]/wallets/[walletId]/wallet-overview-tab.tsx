@@ -248,12 +248,12 @@ function TokenValue({
 }
 
 function TokensTable({
-  walletId,
+  custodyWalletId,
   balancesPromise,
   issuedTokensPromise,
   issuanceEnabled,
 }: {
-  walletId: string;
+  custodyWalletId: string;
   balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
@@ -264,7 +264,7 @@ function TokensTable({
   const { balances, error } = use(balancesPromise);
   const issued = use(issuedTokensPromise);
   const receiptTokens = useEarnReceiptTokens();
-  const holdings = useWalletEarnHoldings(walletId);
+  const holdings = useWalletEarnHoldings(custodyWalletId);
   if (error) return <p className="text-body text-tertiary">{error}</p>;
   if (balances.length === 0) {
     return (
@@ -424,7 +424,7 @@ function TokensBlock({
     >
       <Suspense fallback={<PartSkeleton />}>
         <TokensTable
-          walletId={wallet.walletId}
+          custodyWalletId={wallet.custodyWalletId}
           balancesPromise={balancesPromise}
           issuedTokensPromise={issuedTokensPromise}
           issuanceEnabled={issuanceEnabled}
