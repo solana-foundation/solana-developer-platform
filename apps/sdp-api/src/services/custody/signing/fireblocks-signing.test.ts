@@ -34,9 +34,7 @@ import { getLogger } from "@/runtime/logger";
 import { VENDOR_CALL_EVENT } from "@/runtime/vendor-calls";
 import { cancelFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createManagedSigner } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
-import { createSigningService } from "@/services/custody/signing.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
@@ -283,8 +281,35 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     }
   );
 
+  it("records a proposal its external id finds executing as read and stopped, claiming no cancellation", async () => {
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", OTHER_VAULT));
+    // Not a status a cancellation is known to stop: the provider is executing it.
+    answerLookup("SOME_FUTURE_STATUS", {});
+    const transaction = await sponsoredTransaction("executing at lookup");
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toMatchObject({ kind: "conflict" });
+    const proposal = await onlyProposal();
+    expect(sentRequests()).toEqual([
+      CREATE,
+      READ,
+      `GET /v1/transactions/external_tx_id/${proposal.id}`,
+    ]);
+    expect(proposal.state).toMatchObject({
+      providerPhase: "executing",
+      providerTransactionId: "proposal-1",
+      providerStatus: "SOME_FUTURE_STATUS",
+      authorizationState: "refused",
+      cancelAttempt: 0,
+    });
+  });
+
   it("answers the signing timeout within the signing bound, with the proposal's cancellation already requested", async () => {
-    holdPendingUntilCancelled();
+    holdUntilCancelled("PENDING_AUTHORIZATION");
     const transaction = await sponsoredTransaction("unapproved");
     const signer = await byokSigner();
 
@@ -319,6 +344,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     expect(proposal.state).toMatchObject({
       providerPhase: "pending",
       providerTransactionId: "proposal-1",
+      providerStatus: "PENDING_AUTHORIZATION",
       authorizationState: "cancel_acknowledged",
     });
   });
@@ -366,6 +392,26 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     expect(proposal.state).toMatchObject({
       providerPhase: "signed",
       providerTransactionId: "proposal-1",
+      authorizationState: "refused",
+    });
+  });
+
+  it("records a signature whose first recording failed as withheld, and cancels nothing", async () => {
+    vi.spyOn(FireblocksProposalsRepository.prototype, "observe").mockRejectedValueOnce(
+      new Error("database unavailable")
+    );
+    const transaction = await sponsoredTransaction("signed, unrecorded");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
+    const signer = await byokSigner();
+
+    await expect(signer.signTransactions([transaction])).rejects.toThrow("database unavailable");
+
+    expect(sentRequests()).toEqual([CREATE]);
+    expect((await onlyProposal()).state).toMatchObject({
+      providerPhase: "signed",
+      providerTransactionId: "proposal-1",
+      providerStatus: "SIGNED",
       authorizationState: "refused",
     });
   });
@@ -480,7 +526,11 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
       })
       .mockImplementationOnce(async () => {
         // A status refresh outside the request records the signature before the cancel answers.
-        await proposalsRepository().observe((await onlyProposal()).id, "proposal-1", "SIGNED");
+        await proposalsRepository().observe((await onlyProposal()).id, {
+          providerId: "proposal-1",
+          phase: "signed",
+          providerStatus: "SIGNED",
+        });
         recorded.resolve();
         return Response.json({ success: true });
       });
@@ -704,7 +754,7 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
   });
 
   it("waits on a sign-only program call without recording it, and cancels it at the deadline", async () => {
-    holdPendingUntilCancelled();
+    holdUntilCancelled("PENDING_AUTHORIZATION");
     const transaction = await sponsoredTransaction("managed");
     const signer = await managedSigner(managedEnv);
     assertIsTransactionPartialSigner(signer);
@@ -728,32 +778,44 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
     expect(await recordedProposals(MANAGED_WALLET_ID)).toEqual([]);
   });
 
+  it("leaves a sign-only call the provider is still executing open at the deadline, cancelling nothing", async () => {
+    holdUntilCancelled("SOME_FUTURE_STATUS");
+    const transaction = await sponsoredTransaction("executing");
+    const signer = await managedSigner(managedEnv);
+    assertIsTransactionPartialSigner(signer);
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    expect(new Set(sentRequests())).toEqual(new Set([CREATE, READ]));
+  });
+
   it("refuses a signer when the deployment has no Fireblocks credential", async () => {
     await expect(managedSigner(testEnv)).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
+      code: "INVALID_REQUEST",
+      message: "Fireblocks is not configured in this environment.",
     });
   });
 
   function managedSigner(signingEnv: Env) {
-    return new CustodyRuntimeTargets(
-      getDb(signingEnv),
-      signingEnv
-    ).getTransactionSignerForWalletRecord(
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      MANAGED_WALLET_ID,
-      "recurring.cancel",
-      (scope) => createManagedSigner(signingEnv, scope.provider)
+    return new CustodyRuntimeTargets(getDb(signingEnv), signingEnv).signer<"recurring_payments">(
+      {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        custodyWalletId: MANAGED_WALLET_ID,
+      },
+      "recurring.cancel"
     );
   }
 });
 
 /** The custody waist's signer for the BYOK wallet, for an exit, which needs no money principal. */
 async function byokSigner() {
-  const signer = await createSigningService(testEnv).getTransactionSignerForWalletRecord(
-    ORGANIZATION_ID,
-    PROJECT_ID,
-    BYOK_WALLET_ID,
+  const signer = await new CustodyRuntimeTargets(
+    getDb(testEnv),
+    testEnv
+  ).signer<"recurring_payments">(
+    { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: BYOK_WALLET_ID },
     "recurring.cancel"
   );
   assertIsTransactionPartialSigner(signer);
@@ -849,15 +911,15 @@ function answerLookup(status: string, fields: Record<string, unknown>): void {
   });
 }
 
-/** Fireblocks keeping the proposal pending however often it is read, until it is cancelled. */
-function holdPendingUntilCancelled(): void {
+/** Fireblocks keeping the proposal at `status` however often it is read, until it is cancelled. */
+function holdUntilCancelled(status: string): void {
   providerFetch.mockImplementation(async (input, init) => {
     const sent = new Request(input, init);
     const line = `${sent.method} ${new URL(sent.url).pathname}`;
     switch (line) {
       case CREATE:
       case READ:
-        return fireblocksAnswer("PENDING_AUTHORIZATION", {});
+        return fireblocksAnswer(status, {});
       case CANCEL:
         return Response.json({ success: true });
       default:

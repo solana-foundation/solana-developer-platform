@@ -191,6 +191,7 @@ export async function executeChunk(params: {
       // Every chunk is sponsored, so the source wallet pays no network fee (HOO-2614).
       fee: SPONSORED_WALLET_FEE_LAMPORTS,
       initiatedByKeyId: resolved.scope.auth.id,
+      custodyProposal: null,
     });
 
     if (!created) {

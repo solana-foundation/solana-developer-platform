@@ -19,7 +19,7 @@ import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
 } from "@solana-program/token-2022";
-import type { DatabaseClient } from "@/db/client";
+import { type DatabaseClient, getDb } from "@/db/client";
 import type {
   PaymentSubscriptionCollectionAttemptRow,
   PaymentSubscriptionPlanRow,
@@ -32,6 +32,7 @@ import { createPostgresPaymentSubscriptionsRepository } from "@/db/repositories/
 import { AppError, conflict, internalError } from "@/lib/errors";
 import { MoneyMovementRefusedError } from "@/lib/money-admission";
 import { logEvent } from "@/runtime/money-path-events";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { isCustodySigningDeadline } from "@/services/custody/signing/signing-timeout";
 import {
   confirmSubscriptionSignature,
@@ -40,7 +41,6 @@ import {
   resolvePlanRuntime,
   sendCustodySignedSubscriptionInstructions,
 } from "@/services/payments/recurring-payments/shared";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   resolveProjectSponsorshipScope,
   resolveSponsoredFeePayer,
@@ -58,6 +58,11 @@ export interface DirectCollectionResult {
   outcome: DirectCollectionOutcome;
   subscription: PaymentSubscriptionRow;
   attempt: PaymentSubscriptionCollectionAttemptRow | null;
+}
+
+/** A new direct collection attempt's id. */
+function newDirectCollectionAttemptId(): string {
+  return `psca_${crypto.randomUUID()}`;
 }
 
 /** The repository calls a direct collection makes. */
@@ -204,7 +209,7 @@ export async function collectDirectSubscription(input: {
   subscription = await alignDuePeriod(repo, subscription, dueAt);
   const now = new Date().toISOString();
   const attempt = await repo.createCollectionAttempt({
-    id: `psca_${crypto.randomUUID()}`,
+    id: newDirectCollectionAttemptId(),
     ...tenantOf(subscription),
     subscriptionId: subscription.id,
     transferId: null,
@@ -246,16 +251,11 @@ export async function collectDirectSubscription(input: {
   // may hide a pull that landed.
   const saved: { send: Signature | null } = { send: null };
   try {
-    const signer = await createOrgSignerForCustodyWallet<"subscriptions">(
-      env,
-      subscription.organization_id,
-      subscription.project_id,
-      pullerWallet.id,
+    // The send helper checks this signer is the collector's address.
+    const signer = await new CustodyRuntimeTargets(getDb(env), env).signer<"subscriptions">(
+      { ...tenantOf(subscription), custodyWalletId: pullerWallet.id },
       "subscriptions.collect"
     );
-    if (signer.address !== pullerWallet.publicKey) {
-      throw conflict("The collecting wallet's signer does not match its address");
-    }
     const [[receiverAta], [sourceAta], [authority]] = await Promise.all([
       findAssociatedTokenPda({ owner: destination, mint, tokenProgram }),
       findAssociatedTokenPda({ owner: subscriber, mint, tokenProgram }),
@@ -374,12 +374,6 @@ export async function collectDirectSubscription(input: {
 }
 
 /**
- * Resolves the attempt holding a subscription's due period instead of signing again. A confirmed
- * one moves the due time on. A `processing` one is left alone until it is stale; then one never
- * sent is a failed period, and a sent one is read from the chain: landed moves the due time on,
- * failed or expired is a failed period, and a pull that may still land stays open.
- */
-/**
  * Resolves, from the chain, the attempt that still holds the subscription's due period, or answers
  * null when none does. It signs nothing, so it needs no usable collector: the collect job runs it
  * for a subscription whose collector it can no longer resolve, so a pull sent before that is still
@@ -419,6 +413,12 @@ export async function recoverHeldDirectCollection(input: {
   return recoverHeldAttempt({ ...input, attempt: held });
 }
 
+/**
+ * Resolves the attempt holding a subscription's due period instead of signing again. A confirmed
+ * one moves the due time on. A `processing` one is left alone until it is stale; then one never
+ * sent is a failed period, and a sent one is read from the chain: landed moves the due time on,
+ * failed or expired is a failed period, and a pull that may still land stays open.
+ */
 async function recoverHeldAttempt(input: {
   repo: DirectCollectionRepository;
   inTransaction: DirectCollectionTransaction;
@@ -671,7 +671,7 @@ async function recordAlreadyCollected(input: {
   const now = new Date().toISOString();
   return input.inTransaction(async (tx) => {
     const attempt = await tx.createCollectionAttempt({
-      id: `psca_${crypto.randomUUID()}`,
+      id: newDirectCollectionAttemptId(),
       ...tenantOf(subscription),
       subscriptionId: subscription.id,
       transferId: null,
@@ -857,11 +857,6 @@ async function moveDue(
   return moved;
 }
 
-/**
- * Points the subscription's due time at the period about to be attempted, so the attempt and the
- * due list agree on it: after missed periods, or an unpause mid-period, they differ. A new period
- * starts its failure count over.
- */
 /** The 409 for a collection whose plan's destination left the project or was archived. */
 export function destinationUnavailable(): AppError {
   return conflict(
@@ -900,6 +895,11 @@ async function pauseForUnavailableDestination(
   }
 }
 
+/**
+ * Points the subscription's due time at the period about to be attempted, so the attempt and the
+ * due list agree on it: after missed periods, or an unpause mid-period, they differ. The failure
+ * count carries over: only a collection or an unpause resets it.
+ */
 async function alignDuePeriod(
   repo: DirectCollectionRepository,
   subscription: PaymentSubscriptionRow,

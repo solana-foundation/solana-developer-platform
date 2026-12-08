@@ -28,7 +28,6 @@ import { logEvent } from "@/runtime/money-path-events";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { normalizePaymentToken } from "@/services/payment-operation.service";
 import { loadPaymentMintFacts } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   isDefiniteSubmissionError,
   type SignedSubmissionStore,
@@ -522,11 +521,13 @@ async function sendRevoke(
     throw badRequest("The wallet that granted this subscription authority is not available");
   }
   const tokenMint = assertValidAddress(revocation.token_mint, "tokenMint");
-  const user = await createOrgSignerForCustodyWallet<"recurring_payments">(
-    env,
-    revocation.organization_id,
-    revocation.project_id,
-    wallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const user = await custody.signer<"recurring_payments">(
+    {
+      organizationId: revocation.organization_id,
+      projectId: revocation.project_id,
+      custodyWalletId: wallet.id,
+    },
     MOVEMENT
   );
   const instruction = await getRevokeSubscriptionAuthorityOverlayInstructionAsync({

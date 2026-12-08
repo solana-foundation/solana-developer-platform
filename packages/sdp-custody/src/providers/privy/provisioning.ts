@@ -1,20 +1,25 @@
-import { ProviderCallError } from "#/outcome";
-import type { Send, Sender, WalletRecord } from "#/provider";
+import { type Address, isAddress } from "@solana/kit";
+import type { z } from "zod";
+import { ProviderCallError, parseAnswer } from "#/outcome";
+import type { CreateWalletRequest, ProviderRequest, Send } from "#/provider";
 import { SigningError, type SigningErrorCode } from "#/signing";
-import { privyProvider } from "./definition";
-import { createPrivySender } from "./sender";
+import {
+  PRIVY_WALLETS_PATH,
+  privyCreateWalletBody,
+  privyExternalWalletPath,
+  privyWalletRecordSchema,
+} from "./api";
+import { createPrivySender, type PrivyCredential } from "./sender";
 
 const PRIVY_REQUEST_TIMEOUT_MS = 10_000;
 
-export interface ProvisionPrivyOptions {
-  externalId?: string;
-  idempotencyKey?: string;
-  credentialRequest?: boolean;
-}
+const PRIVY_EXTERNAL_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
-export interface PrivyProvisioningConfig {
-  appId?: string;
-  appSecret?: string;
+type PrivyWalletRecord = z.output<typeof privyWalletRecordSchema>;
+
+interface PrivyWallet {
+  walletId: string;
+  address: Address;
 }
 
 export interface ProvisionPrivyResult {
@@ -22,52 +27,35 @@ export interface ProvisionPrivyResult {
   address: string;
 }
 
-export async function provisionPrivyWallet(
-  config: PrivyProvisioningConfig,
-  options: ProvisionPrivyOptions
-): Promise<ProvisionPrivyResult> {
-  const appId = config.appId;
-  const appSecret = config.appSecret;
-
-  if (!appId || !appSecret) {
-    throw new SigningError(
-      "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
-      "PROVIDER_NOT_CONFIGURED"
-    );
-  }
-
-  const sender = createPrivySender({ appId, appSecret });
-  validatePrivyProvisionOptions(options);
-
-  const externalId = options.externalId;
-  const credentialRequest = options.credentialRequest === true || externalId !== undefined;
-
-  // POST first: Privy dedupes a retry on privy-idempotency-key and external_id,
-  // so the wallet is looked up by external ID only when the create does not
-  // answer with it (a duplicate external_id, a conflict, or no answer).
+/**
+ * Creates a Privy wallet. POST first: Privy dedupes a retry on privy-idempotency-key and
+ * external_id, so the wallet is looked up by external ID only when the create does not answer
+ * with it (a duplicate external_id, a conflict, or no answer).
+ */
+export async function createPrivyWallet(
+  send: Send,
+  { idempotencyKey, externalId }: CreateWalletRequest
+): Promise<PrivyWallet> {
+  validatePrivyCreateRequest(idempotencyKey, externalId);
+  const create: ProviderRequest = {
+    method: "POST",
+    path: PRIVY_WALLETS_PATH,
+    body: privyCreateWalletBody(externalId),
+  };
+  if (idempotencyKey !== null) create.idempotencyKey = idempotencyKey;
   try {
-    const created = await privyCall(sender, credentialRequest, (send) =>
-      privyProvider.wallets.create(send, { externalId, idempotencyKey: options.idempotencyKey })
+    const created = await privyRequest(async () =>
+      parseAnswer(privyWalletRecordSchema, await send(create))
     );
-
-    if (externalId !== undefined) {
-      return validatePrivyExternalWallet(created, externalId);
-    }
-
-    if (!created.walletId || !created.address) {
-      throw new SigningError(
-        credentialRequest ? "Privy wallet outcome is unknown" : "Privy wallet creation failed",
-        credentialRequest ? "NETWORK_ERROR" : "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-    return { walletId: created.walletId, address: created.address };
+    if (externalId !== null) return validatePrivyExternalWallet(created, externalId);
+    return answeredWallet(created);
   } catch (error) {
     if (isTerminalPrivyProvisioningError(error)) {
       throw error;
     }
-    if (externalId !== undefined) {
+    if (externalId !== null) {
       try {
-        const reconciled = await findPrivyWalletByExternalId(config, externalId);
+        const reconciled = await findPrivyWallet(send, externalId);
         if (reconciled) return reconciled;
       } catch (reconciliationError) {
         if (isPrivyProvisioningConflict(reconciliationError)) {
@@ -77,6 +65,30 @@ export async function provisionPrivyWallet(
     }
     throw error;
   }
+}
+
+/** The wallet Privy holds under SDP's external id, or null when it holds none. */
+export async function findPrivyWalletByExternalId(
+  credential: PrivyCredential,
+  externalId: string
+): Promise<ProvisionPrivyResult | null> {
+  if (!PRIVY_EXTERNAL_ID_PATTERN.test(externalId)) {
+    throw new SigningError("Privy external wallet ID is invalid", "INVALID_REQUEST");
+  }
+  const sender = createPrivySender(credential);
+  return findPrivyWallet(
+    (request) => sender(request, AbortSignal.timeout(PRIVY_REQUEST_TIMEOUT_MS)),
+    externalId
+  );
+}
+
+async function findPrivyWallet(send: Send, externalId: string): Promise<PrivyWallet | null> {
+  const wallet = await privyRequest(async () => {
+    const response = await send({ method: "GET", path: privyExternalWalletPath(externalId) });
+    if (response.status === 404) return null;
+    return parseAnswer(privyWalletRecordSchema, response);
+  });
+  return wallet === null ? null : validatePrivyExternalWallet(wallet, externalId);
 }
 
 function isPrivyProvisioningConflict(error: unknown): error is SigningError {
@@ -93,14 +105,11 @@ function isTerminalPrivyProvisioningError(error: unknown): error is SigningError
   return error instanceof SigningError && error.code === "PROVIDER_CREDENTIAL_INVALID";
 }
 
-function validatePrivyProvisionOptions(options: ProvisionPrivyOptions): void {
-  const hasExternalId = options.externalId !== undefined;
-  const hasIdempotencyKey = options.idempotencyKey !== undefined;
+function validatePrivyCreateRequest(idempotencyKey: string | null, externalId: string | null) {
   if (
-    hasExternalId !== hasIdempotencyKey ||
-    (options.externalId !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(options.externalId)) ||
-    (options.idempotencyKey !== undefined &&
-      (options.idempotencyKey.length === 0 || options.idempotencyKey.length > 256))
+    (externalId === null) !== (idempotencyKey === null) ||
+    (externalId !== null && !PRIVY_EXTERNAL_ID_PATTERN.test(externalId)) ||
+    (idempotencyKey !== null && (idempotencyKey.length === 0 || idempotencyKey.length > 256))
   ) {
     throw new SigningError(
       "Privy wallet creation requires valid externalId and idempotencyKey options",
@@ -110,36 +119,21 @@ function validatePrivyProvisionOptions(options: ProvisionPrivyOptions): void {
 }
 
 /**
- * Sends one Privy request and answers its failure as a {@link SigningError}. A request made with
- * a stored credential has a deadline and reads a 401 as that credential refused and a 5xx as an
- * unknown outcome; a request made with the platform's own app has no deadline.
+ * Sends Privy requests and answers their failure as a {@link SigningError}: a 401 as the
+ * credential refused, a 5xx or no answer as an unknown outcome.
  */
-async function privyCall<T>(
-  sender: Sender,
-  storedCredentialRequest: boolean,
-  call: (send: Send) => Promise<T>
-): Promise<T> {
-  const send: Send = (request) =>
-    sender(
-      request,
-      storedCredentialRequest
-        ? AbortSignal.timeout(PRIVY_REQUEST_TIMEOUT_MS)
-        : new AbortController().signal
-    );
+async function privyRequest<T>(request: () => Promise<T>): Promise<T> {
   try {
-    return await call(send);
+    return await request();
   } catch (error) {
-    throw privyCallError(error, storedCredentialRequest);
+    throw privyCallError(error);
   }
 }
 
-function privyCallError(cause: unknown, storedCredentialRequest: boolean): SigningError {
+function privyCallError(cause: unknown): SigningError {
   const status = cause instanceof ProviderCallError ? cause.httpStatus : null;
   if (status !== null && (status < 200 || status >= 300)) {
-    return new SigningError(
-      `Privy API error: ${status}`,
-      privyErrorStatusCode(status, storedCredentialRequest)
-    );
+    return new SigningError(`Privy API error: ${status}`, privyErrorStatusCode(status));
   }
 
   // No answer, or a success whose body could not be read: the outcome is unknown.
@@ -150,42 +144,21 @@ function privyCallError(cause: unknown, storedCredentialRequest: boolean): Signi
   );
 }
 
-function privyErrorStatusCode(status: number, storedCredentialRequest: boolean): SigningErrorCode {
-  if (!storedCredentialRequest) return "PROVIDER_NOT_CONFIGURED";
+function privyErrorStatusCode(status: number): SigningErrorCode {
   if (status === 401) return "PROVIDER_CREDENTIAL_INVALID";
   if (status >= 500) return "NETWORK_ERROR";
   return "PROVIDER_NOT_CONFIGURED";
 }
 
-export async function findPrivyWalletByExternalId(
-  config: PrivyProvisioningConfig,
-  externalId: string
-): Promise<ProvisionPrivyResult | undefined> {
-  const appId = config.appId;
-  const appSecret = config.appSecret;
-  if (!appId || !appSecret) {
-    throw new SigningError(
-      "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
-      "PROVIDER_NOT_CONFIGURED"
-    );
-  }
-  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(externalId)) {
-    throw new SigningError("Privy external wallet ID is invalid", "INVALID_REQUEST");
-  }
-
-  const wallet = await privyCall(createPrivySender({ appId, appSecret }), true, (send) =>
-    privyProvider.wallets.find(send, externalId)
-  );
-  return wallet === null ? undefined : validatePrivyExternalWallet(wallet, externalId);
-}
-
-function validatePrivyExternalWallet(
-  wallet: WalletRecord,
-  externalId: string
-): ProvisionPrivyResult {
-  if (!wallet.walletId || !wallet.address) {
+function answeredWallet(wallet: PrivyWalletRecord): PrivyWallet {
+  if (!wallet.walletId || !wallet.address || !isAddress(wallet.address)) {
     throw new SigningError("Privy wallet outcome is unknown", "NETWORK_ERROR");
   }
+  return { walletId: wallet.walletId, address: wallet.address };
+}
+
+function validatePrivyExternalWallet(wallet: PrivyWalletRecord, externalId: string): PrivyWallet {
+  const answered = answeredWallet(wallet);
   if (wallet.archived) {
     throw new SigningError("Privy external wallet is archived", "CONFLICT");
   }
@@ -195,5 +168,5 @@ function validatePrivyExternalWallet(
   if (wallet.chain !== "solana" || wallet.externalId !== externalId) {
     throw new SigningError("Privy external wallet identity does not match", "CONFLICT");
   }
-  return { walletId: wallet.walletId, address: wallet.address };
+  return answered;
 }

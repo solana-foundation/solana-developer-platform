@@ -1,10 +1,10 @@
+import type { ProposalStatus } from "@sdp/custody/provider";
 import {
   type CustodyProposalEvent,
   canRequestCustodyProposalCancellation,
   createCustodyProposalState,
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
-import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
@@ -16,22 +16,14 @@ import {
   stateValues,
 } from "./custody-proposal-lifecycle";
 import {
-  adoptLegacySigningProposal,
-  legacySigningProposalDrifted,
-  legacySigningProposalEvents,
-  lockLegacySigningProposal,
-  projectLegacySigningProposal,
-  type SigningStopReason,
-  signingStopMessage,
-} from "./fireblocks-signing-legacy.repository";
-import {
   type FireblocksProposalScope,
   type FireblocksSigningProposalRow,
+  type SigningStopReason,
   signingBindingSchema,
   signingRow,
+  signingStopMessage,
 } from "./fireblocks-signing-proposal";
 
-/** Canonical sign-only storage. Legacy projection is removed after old revisions drain. */
 export class FireblocksProposalsRepository {
   constructor(
     private readonly db: DatabaseClient,
@@ -87,7 +79,6 @@ export class FireblocksProposalsRepository {
         type: "submission_claimed",
         at: now,
       });
-      await projectLegacySigningProposal(tx, row);
       return row.id;
     });
   }
@@ -96,23 +87,12 @@ export class FireblocksProposalsRepository {
     tx: DatabaseExecutor,
     id: string
   ): Promise<FireblocksSigningProposalRow | null> {
-    // Every writer locks legacy before canonical, including an older API revision's update.
-    const legacy = await lockLegacySigningProposal(tx, this.scope, id);
-    let raw = await tx.queryOne(
+    const raw = await tx.queryOne(
       `SELECT * FROM custody_proposals WHERE id = ? AND organization_id = ? AND project_id = ?
        AND kind = 'sign_only' AND status = 'active' FOR UPDATE`,
       [id, this.scope.organizationId, this.scope.projectId]
     );
-    if (!raw && legacy) raw = await adoptLegacySigningProposal(tx, legacy);
-    if (!raw) return null;
-    let row = signingRow(raw);
-    if (legacy) {
-      for (const event of legacySigningProposalEvents(row, legacy)) {
-        row = await this.apply(tx, row, event);
-      }
-      if (legacySigningProposalDrifted(row, legacy)) await projectLegacySigningProposal(tx, row);
-    }
-    return row;
+    return raw ? signingRow(raw) : null;
   }
 
   private async apply(
@@ -152,20 +132,14 @@ export class FireblocksProposalsRepository {
     });
   }
 
-  private async change<T>(
+  private change<T>(
     id: string,
-    work: (
-      tx: DatabaseExecutor,
-      row: FireblocksSigningProposalRow
-    ) => Promise<{ row: FireblocksSigningProposalRow; result: T }>
+    work: (tx: DatabaseExecutor, row: FireblocksSigningProposalRow) => Promise<T>
   ): Promise<T> {
     return this.db.transaction(async (tx) => {
       const current = await this.load(tx, id);
       if (!current) throw notFound("Fireblocks proposal");
-      const { row, result } = await work(tx, current);
-      // load() already synced a diverged legacy twin; skip the write for unchanged rows.
-      if (row.version !== current.version) await projectLegacySigningProposal(tx, row);
-      return result;
+      return work(tx, current);
     });
   }
 
@@ -179,46 +153,17 @@ export class FireblocksProposalsRepository {
   }
 
   async list(walletId: string, offset: number): Promise<FireblocksSigningProposalRow[]> {
-    // Merge identifiers only during rollout, then load every lifecycle from canonical storage.
-    // Page before adoption so direct links to later pages cannot skip unadopted history.
-    const ids = await this.db.queryMany<{ id: string }>(
-      `SELECT id FROM (
-        SELECT id, created_at FROM custody_proposals WHERE organization_id = ? AND project_id = ?
-          AND custody_wallet_id = ? AND kind = 'sign_only' AND status = 'active'
-        UNION ALL
-        SELECT sp.id, sp.created_at FROM fireblocks_signing_proposals sp
-          WHERE sp.organization_id = ? AND sp.project_id = ? AND sp.custody_wallet_id = ?
-            AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.id = sp.id)
-       ) proposals ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
-      [
-        this.scope.organizationId,
-        this.scope.projectId,
-        walletId,
-        this.scope.organizationId,
-        this.scope.projectId,
-        walletId,
-        offset,
-      ]
+    const rows = await this.db.queryMany<Record<string, unknown>>(
+      `SELECT * FROM custody_proposals WHERE organization_id = ? AND project_id = ?
+        AND custody_wallet_id = ? AND kind = 'sign_only' AND status = 'active'
+       ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
+      [this.scope.organizationId, this.scope.projectId, walletId, offset]
     );
-    if (ids.length === 0) return [];
-    const canonical = new Map(
-      (
-        await this.db.queryMany<Record<string, unknown>>(
-          `SELECT * FROM custody_proposals WHERE organization_id = ? AND project_id = ?
-            AND kind = 'sign_only' AND status = 'active' AND id IN (${ids.map(() => "?").join(", ")})`,
-          [this.scope.organizationId, this.scope.projectId, ...ids.map(({ id }) => id)]
-        )
-      ).map((raw) => [signingRow(raw).id, signingRow(raw)])
-    );
-    // Only unadopted legacy ids take their own adoption transaction, sequentially so a
-    // page cannot stampede the lifecycle lock the way parallel loads would.
-    const rows: FireblocksSigningProposalRow[] = [];
-    for (const { id } of ids) rows.push(canonical.get(id) ?? (await this.require(id)));
-    return rows;
+    return rows.map(signingRow);
   }
 
   /** Cancellation and signature delivery serialize on the same row and lifecycle CAS. */
-  observe(id: string, providerId: string, status: string): Promise<boolean> {
+  observe(id: string, status: ProposalStatus): Promise<boolean> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
       const stopped =
@@ -228,16 +173,15 @@ export class FireblocksProposalsRepository {
       const row = await this.apply(tx, stopped, {
         type: "observed",
         at,
-        phase: fireblocksSigningPhase(status),
-        providerTransactionId: providerId,
-        providerStatus: status,
+        phase: status.phase,
+        providerTransactionId: status.providerId,
+        providerStatus: status.providerStatus,
         providerSubStatus: null,
       });
-      return {
-        row,
-        result:
-          row.state.authorizationState === "authorized" && row.state.providerStatus === status,
-      };
+      return (
+        row.state.authorizationState === "authorized" &&
+        row.state.providerStatus === status.providerStatus
+      );
     });
   }
 
@@ -249,7 +193,7 @@ export class FireblocksProposalsRepository {
         at: new Date().toISOString(),
         error: "Provider never accepted signing request",
       });
-      return { row, result: row.version !== current.version };
+      return row.version !== current.version;
     });
   }
 
@@ -262,38 +206,30 @@ export class FireblocksProposalsRepository {
         Date.parse(at) >= Date.parse(current.signing_deadline) ? "deadline_elapsed" : reason,
         at
       );
-      return { row, result: !isTerminalCustodyProposalPhase(row.state.providerPhase) };
+      return !isTerminalCustodyProposalPhase(row.state.providerPhase);
     });
   }
 
   withholdSignature(id: string): Promise<void> {
-    return this.change(id, async (tx, current) => ({
-      row: await this.apply(tx, current, {
-        type: "signature_withheld",
-        at: new Date().toISOString(),
-      }),
-      result: undefined,
-    }));
+    return this.change(id, async (tx, current) => {
+      await this.apply(tx, current, { type: "signature_withheld", at: new Date().toISOString() });
+    });
   }
 
   expire(id: string): Promise<void> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
-      const row =
-        Date.parse(at) >= Date.parse(current.signing_deadline)
-          ? await this.stop(tx, current, "deadline_elapsed", at)
-          : current;
-      return { row, result: undefined };
+      if (Date.parse(at) >= Date.parse(current.signing_deadline))
+        await this.stop(tx, current, "deadline_elapsed", at);
     });
   }
 
   claimCancellation(id: string): Promise<FireblocksSigningProposalRow | null> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
-      if (!canRequestCustodyProposalCancellation(current.state, at))
-        return { row: current, result: null };
+      if (!canRequestCustodyProposalCancellation(current.state, at)) return null;
       const row = await this.apply(tx, current, { type: "cancel_requested", at });
-      return { row, result: row.version === current.version ? null : row };
+      return row.version === current.version ? null : row;
     });
   }
 
@@ -303,32 +239,32 @@ export class FireblocksProposalsRepository {
     outcome: "cancel_accepted" | "cancel_declined" | "cancel_ambiguous"
   ): Promise<void> {
     return this.change(id, async (tx, current) => {
-      const row =
-        current.state.cancelAttempt === attempt
-          ? await this.apply(tx, current, { type: outcome, at: new Date().toISOString() })
-          : current;
-      return { row, result: undefined };
+      if (current.state.cancelAttempt === attempt)
+        await this.apply(tx, current, { type: outcome, at: new Date().toISOString() });
     });
   }
 
   /** A withdrawal records the identity it found, stops the request and claims the cancellation
    * attempt in one CAS, before anything is sent: only the claimant of an attempt cancels it. */
-  claimWithdrawal(id: string, providerTransactionId: string | undefined): Promise<number | null> {
+  claimWithdrawal(
+    id: string,
+    seen: { providerId: string; providerStatus: string } | undefined
+  ): Promise<number | null> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
       // A create response lost before its status arrives leaves the proposal in
-      // submitting although the provider accepted it. Record the status the
-      // create would have reported, with the identity the withdrawal found by
-      // external id, so the withdrawal can claim the cancellation below instead
-      // of reconciliation sending the same cancellation again.
+      // submitting although the provider accepted it. Record the pending status
+      // the withdrawal found, with its identity, so the withdrawal can claim the
+      // cancellation below instead of reconciliation sending the same
+      // cancellation again.
       const stopped =
-        providerTransactionId !== undefined && current.state.providerTransactionId === null
+        seen !== undefined && current.state.providerTransactionId === null
           ? await this.apply(tx, current, {
               type: "observed",
               at,
-              phase: fireblocksSigningPhase("SUBMITTED"),
-              providerTransactionId,
-              providerStatus: "SUBMITTED",
+              phase: "pending",
+              providerTransactionId: seen.providerId,
+              providerStatus: seen.providerStatus,
               providerSubStatus: null,
             })
           : current;
@@ -340,12 +276,9 @@ export class FireblocksProposalsRepository {
           : "request_ended",
         at
       );
-      if (!canRequestCustodyProposalCancellation(row.state, at)) return { row, result: null };
+      if (!canRequestCustodyProposalCancellation(row.state, at)) return null;
       const claimed = await this.apply(tx, row, { type: "cancel_requested", at });
-      return {
-        row: claimed,
-        result: claimed.version === row.version ? null : claimed.state.cancelAttempt,
-      };
+      return claimed.version === row.version ? null : claimed.state.cancelAttempt;
     });
   }
 

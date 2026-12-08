@@ -1,3 +1,8 @@
+import {
+  type DefinedCustodyProvider,
+  hasCustodyDefinition,
+  type KeychainCustodyProvider,
+} from "@sdp/custody/client";
 import { KeychainCoinbaseAdapter } from "@sdp/custody/providers/coinbase/keychain.adapter";
 import { createDfnsApiClient, createIbmHavenApiClient } from "@sdp/custody/providers/dfns/client";
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
@@ -29,14 +34,13 @@ import {
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
-import {
-  type DefinedCustodyProvider,
-  hasCustodyDefinition,
-  type WalletSignerFactory,
-  walletSignerFactory,
-} from "./admitted-signer";
+import { type WalletSignerFactory, walletSignerFactory } from "./admitted-signer";
 import { keychainSigner } from "./keychain-signer";
-import { managedFireblocksCredential, managedLocalCredential } from "./provider-config";
+import {
+  managedFireblocksCredential,
+  managedLocalCredential,
+  managedPrivyCredential,
+} from "./provider-config";
 
 type AdapterFactory = (env: Env) => Promise<SigningPort>;
 
@@ -101,7 +105,7 @@ const providerAdapterFactories = {
   utila: async (env) => {
     return new KeychainUtilaAdapter(buildKeychainUtilaConfig(env));
   },
-} satisfies { [K in Exclude<CustodyProvider, DefinedCustodyProvider>]: AdapterFactory };
+} satisfies { [K in KeychainCustodyProvider]: AdapterFactory };
 
 const walletSignerFactories = {
   fireblocks: async (env) => {
@@ -134,16 +138,8 @@ const walletSignerFactories = {
     };
   },
   privy: async (env) => {
-    const appId = env.PRIVY_APP_ID;
-    const appSecret = env.PRIVY_APP_SECRET;
-    if (!appId || !appSecret) {
-      throw new SigningError(
-        "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
     return walletSignerFactory({
-      credential: { provider: "privy", appId, appSecret },
+      credential: managedPrivyCredential(env),
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,

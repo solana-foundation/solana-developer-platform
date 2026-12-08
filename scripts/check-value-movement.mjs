@@ -3,7 +3,7 @@
  * (HOO-1955; see the money admission ADR in docs/decisions).
  *
  * Money admission is enforced inside the two narrow waists every signature
- * passes: the custody signer (`CustodyRuntimeTargets#getTransactionSignerForWalletRecord`)
+ * passes: the custody signer (`CustodyRuntimeTargets#signer`)
  * and the fee sponsor (`createSponsorshipFeePayment`). Wrappers above them are
  * harmless, because they still reach the waist. What would bypass admission is
  * code below them: building a signing adapter from an encrypted config or a
@@ -100,15 +100,6 @@ export const CAPABILITIES = [
     allow: [`${API}/services/custody/signing/admitted-transfer-proposer.ts`],
   },
   {
-    id: "custody-proposal-recovery",
-    why: "Obtains cancellation authority; only the registered recovery worker may (PRO-2435 D4).",
-    symbols: [
-      { file: `${API}/services/solana/signer.ts`, name: "createOrgTransferProposalRecovery" },
-    ],
-    owners: [`${API}/services/solana/signer.ts`],
-    allow: [`${API}/services/jobs/reconcile-pending-proposals.ts`],
-  },
-  {
     id: "custody-proposal-recovery-construction",
     why: "Builds cancellation authority from retained access; only the custody runtime waist may.",
     symbols: [
@@ -141,7 +132,7 @@ export const CAPABILITIES = [
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
-    allow: [`${API}/services/custody/signing.service.ts`],
+    allow: [`${API}/services/custody/managed-custody.ts`],
   },
   {
     id: "credential-signing-adapter",
@@ -237,10 +228,7 @@ export const CAPABILITIES = [
       ...KEYCHAIN_SDKS.map((module) => ({ module, name: "*" })),
     ],
     owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing/provider-adapter-factory.ts`,
-      `${API}/services/custody/signing/provider-wallet-lifecycle.ts`,
-    ],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "kora-client",

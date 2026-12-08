@@ -2,14 +2,11 @@ import {
   FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES,
   FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES,
   FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
-  isFireblocksProposalCancellable,
   isFireblocksTransactionCancellable,
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
 import { describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
-import { env } from "@/test/helpers/env";
 
 // Provider states: https://developers.fireblocks.com/reference/transaction-statuses
 describe("Fireblocks cancellation states", () => {
@@ -29,7 +26,6 @@ describe("Fireblocks cancellation states", () => {
     "offers a cancellation request in the pre-broadcast state %s",
     (status) => {
       expect(isFireblocksTransactionCancellable(status)).toBe(true);
-      expect(isFireblocksProposalCancellable(status)).toBe(true);
     }
   );
 
@@ -43,7 +39,6 @@ describe("Fireblocks cancellation states", () => {
     "never offers a cancellation request in the terminal state %s",
     (status) => {
       expect(isFireblocksTransactionCancellable(status)).toBe(false);
-      expect(isFireblocksProposalCancellable(status)).toBe(false);
     }
   );
 
@@ -51,7 +46,6 @@ describe("Fireblocks cancellation states", () => {
     "never offers a cancellation request in %s",
     (status) => {
       expect(isFireblocksTransactionCancellable(status)).toBe(false);
-      expect(isFireblocksProposalCancellable(status)).toBe(false);
     }
   );
 });
@@ -77,16 +71,4 @@ describe("Fireblocks cancellation verdicts", () => {
     "does not mistake %s for a terminal cancellation",
     (status) => expect(isFireblocksTransactionCancelled(status)).toBe(false)
   );
-});
-
-describe("Fireblocks signing proposal storage", () => {
-  it("leaves provider status open in canonical and rollout storage", async () => {
-    expect(
-      await getDb(env).queryOne(
-        `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-       WHERE conrelid = 'fireblocks_signing_proposals'::regclass
-         AND conname = 'fireblocks_signing_proposals_status_check'`
-      )
-    ).toEqual({ definition: "CHECK ((length(status) > 0))" });
-  });
 });

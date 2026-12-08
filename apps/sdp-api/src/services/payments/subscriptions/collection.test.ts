@@ -4,7 +4,7 @@ import {
   isDirectSubscriptionCollectible,
 } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { address, getBase58Decoder } from "@solana/kit";
+import { address, createNoopSigner, getBase58Decoder } from "@solana/kit";
 import {
   findEventAuthorityPda,
   findSubscriptionDelegationPda,
@@ -59,9 +59,6 @@ vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/factory")>()),
   createClusterRpc: () => ({}),
 }));
-vi.mock("@/services/solana/signer", () => ({
-  createOrgSignerForCustodyWallet: async () => ({ address: OWNER }),
-}));
 vi.mock("@/services/sponsorship.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/sponsorship.service")>()),
   resolveProjectSponsorshipScope: async () => ({}),
@@ -114,6 +111,7 @@ vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) 
 
 const { collectDirectSubscription, currentChainPeriod, settleOrphanedDirectCollectionSend } =
   await import("./collection");
+const { CustodyRuntimeTargets } = await import("@/services/custody/signing/custody-runtime-target");
 
 const iso = (seconds: bigint) => new Date(Number(seconds) * 1000).toISOString();
 
@@ -453,6 +451,8 @@ function at(seconds: bigint) {
 }
 
 beforeEach(() => {
+  // The collector's custody signer; the waist's own checks have their tests.
+  vi.spyOn(CustodyRuntimeTargets.prototype, "signer").mockResolvedValue(createNoopSigner(OWNER));
   chain.delegation = delegation();
   chain.sends = 0;
   chain.errorBeforeSave = null;

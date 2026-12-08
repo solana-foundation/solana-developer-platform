@@ -89,11 +89,10 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import type { TransferSignedSubmissionStore } from "@/services/payments/signed-submission";
 import { loadPaymentMint, loadPaymentMintFacts } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -581,6 +580,11 @@ async function verifyRecurringPaymentCollection(input: {
   };
 }
 
+/** A collection failure's API error code, or null for an unexpected error. */
+function collectionErrorCode(error: Error): ErrorCode | null {
+  return error instanceof AppError ? error.code : null;
+}
+
 function collectionRetryMetadata(error: Error): { error: string; retryAfterAt: string } {
   return {
     error: recurringPaymentErrorMessage(error),
@@ -781,8 +785,7 @@ async function pauseFailingRecurringPayment(
   const recurringRepo = createPostgresPaymentRecurringPaymentsRepository(tx);
   const failedAttempts = await recurringRepo.incrementFailedCollectionAttempts(input);
   if (failedAttempts === null) return null;
-  const policyRefused =
-    input.error instanceof AppError && input.error.code === "CUSTODY_POLICY_REFUSED";
+  const policyRefused = collectionErrorCode(input.error) === "CUSTODY_POLICY_REFUSED";
   if (
     !policyRefused &&
     failedAttempts < RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause
@@ -800,7 +803,7 @@ async function pauseFailingRecurringPayment(
     updatedAt: input.pausedAt,
   });
   if (paused === null) return null;
-  const errorCode = input.error instanceof AppError ? input.error.code : "UNEXPECTED";
+  const errorCode = collectionErrorCode(input.error) ?? "UNEXPECTED";
   return {
     reason,
     failedAttempts,
@@ -961,6 +964,7 @@ async function claimCollectionUnderRecurringLock(input: {
       signature: null,
       slot: null,
       initiatedByKeyId: input.initiatedByKeyId,
+      custodyProposal: null,
     });
     if (!transfer) {
       throw internalError("Failed to create collection transfer");
@@ -1306,6 +1310,9 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
               SET status = 'failed',
                   signature = CASE WHEN ?::boolean THEN ? ELSE signature END,
                   error = ?,
+                  provider_data = CASE WHEN ?::text IS NULL THEN provider_data
+                    ELSE provider_data || jsonb_build_object(
+                      'executionFailure', jsonb_build_object('code', ?::text)) END,
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
@@ -1317,6 +1324,8 @@ async function markRecurringPaymentCollectionFailedAtomically(input: {
           input.submittedSignature !== null,
           input.submittedSignature,
           message,
+          collectionErrorCode(input.error),
+          collectionErrorCode(input.error),
           failedAt,
           input.transfer.id,
           input.organizationId,
@@ -2125,11 +2134,11 @@ export async function collectRecurringPayment(input: {
   let submissionStore: TransferSignedSubmissionStore | null = null;
   try {
     try {
-      await createSigningService(input.env).admitRuntimeExecution(
-        input.organizationId,
-        input.projectId,
-        input.sourceWallet.id
-      );
+      await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      });
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       if (input.collectionSource === "automated") {
@@ -2214,11 +2223,13 @@ export async function collectRecurringPayment(input: {
       "destinationAddress"
     );
     const mint = assertValidAddress(input.recurringPayment.token, "token");
-    const sourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const sourceSigner = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       "recurring.collect"
     );
     if (sourceSigner.address !== input.sourceWallet.publicKey) {

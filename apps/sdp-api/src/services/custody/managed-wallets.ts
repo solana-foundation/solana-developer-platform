@@ -1,0 +1,125 @@
+import { hasCustodyDefinition } from "@sdp/custody/client";
+import type { CreatedWallet, CreateWalletRequest } from "@sdp/custody/provider";
+import { createKeychainWallet } from "@sdp/custody/providers/keychain-wallets";
+import { SigningError } from "@sdp/custody/signing";
+import { CUSTODY_PROVIDER_CATALOG_BY_ID, type CustodyProvider } from "@sdp/types/custody";
+import { getDb } from "@/db/client";
+import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
+import { AppError, conflict } from "@/lib/errors";
+import {
+  createWalletWithCredential,
+  walletCreateHooks,
+} from "@/services/custody/signing/admitted-signer";
+import type { ManagedScope } from "@/services/custody/signing/custody-runtime-target";
+import { managedSenderCredential } from "@/services/custody/signing/provider-config";
+import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
+import {
+  CustodyConfigStore,
+  type CustodyWalletIdempotency,
+  type ManagedCustodyWallet,
+  type WalletPurpose,
+} from "@/services/stores/custody-config.store";
+import type { Env } from "@/types/env";
+
+/**
+ * The Privy `external_id` for a keyed wallet create. Privy holds one external
+ * id per wallet in an app, so a retry finds the wallet even after its
+ * idempotency window.
+ */
+export function privyWalletExternalId(requestId: string): string {
+  return `sdp_cw_${requestId}`;
+}
+
+export async function createManagedWallet(
+  env: Env,
+  params: {
+    organizationId: string;
+    projectId: string;
+    provider: CustodyProvider;
+    label?: string;
+    purpose: WalletPurpose;
+    /**
+     * Derived from the request's Idempotency-Key, scoped to the tenant and credential.
+     * Providers that dedupe on a request id receive it, so a retry after a crash is answered
+     * with the wallet the first attempt made.
+     */
+    idempotency?: CustodyWalletIdempotency | null;
+  }
+): Promise<ManagedCustodyWallet> {
+  const { organizationId, projectId, provider } = params;
+  const scope: ManagedScope = { organizationId, projectId, provider };
+  await assertCustodySetupAdmitted(env, getDb(env), { ...scope, mode: "managed" });
+
+  const requestId = params.idempotency ? params.idempotency.requestId : null;
+  const request: CreateWalletRequest = {
+    organizationId,
+    projectId,
+    idempotencyKey: requestId,
+    externalId: requestId === null ? null : privyWalletExternalId(requestId),
+    displayName: `sdp-${organizationId}`,
+    label: params.label === undefined ? null : params.label,
+  };
+  const create = managedWalletCreate(env, provider);
+  const { walletId, address } = await withProvisioningError(provider, () => create(request));
+
+  try {
+    return await new CustodyConfigStore(getDb(env)).createWallet(scope, {
+      walletId,
+      publicKey: address,
+      label: params.label,
+      purpose: params.purpose,
+      idempotency: params.idempotency,
+    });
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
+    // The route answers this one from the row the other attempt recorded.
+    if (await isCustodyWalletRequestRecorded(getDb(env), error, requestId)) {
+      throw error;
+    }
+    // The provider answered with a wallet the project already holds: a one-wallet
+    // provider (local) created again.
+    if (isPostgresUniqueViolation(error)) {
+      throw conflict(`The project already holds this ${provider} wallet`);
+    }
+    // No database text in the message: it reaches the caller.
+    throw new SigningError(
+      "Failed to persist wallet record",
+      "NETWORK_ERROR",
+      error instanceof Error ? error : undefined
+    );
+  }
+}
+
+// The deployment credential is read here, before the provider is reached, so a missing one is
+// refused as it is; the returned step reaches the provider inside the provisioning error.
+function managedWalletCreate(
+  env: Env,
+  provider: CustodyProvider
+): (request: CreateWalletRequest) => Promise<CreatedWallet> {
+  if (hasCustodyDefinition(provider)) {
+    const credential = managedSenderCredential(env, provider);
+    return (request) => createWalletWithCredential(credential, request, "managed");
+  }
+  return (request) => createKeychainWallet(provider, env, request, walletCreateHooks("managed"));
+}
+
+async function withProvisioningError<T>(
+  provider: CustodyProvider,
+  run: () => Promise<T>
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof SigningError) {
+      throw error;
+    }
+
+    throw new SigningError(
+      `Failed to provision ${CUSTODY_PROVIDER_CATALOG_BY_ID[provider].label} wallet`,
+      "NETWORK_ERROR",
+      error instanceof Error ? error : undefined
+    );
+  }
+}

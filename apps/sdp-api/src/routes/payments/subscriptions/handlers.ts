@@ -71,9 +71,9 @@ import {
   type collectSubscriptionSchema,
   type createSubscriptionSchema,
   listSubscriptionsQuerySchema,
-  preparedTransactionParamsSchema,
   type submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
+  type unpauseSubscriptionSchema,
 } from "./schemas";
 
 function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
@@ -275,16 +275,11 @@ export const buildSubscriptionAuthorizationTransaction = async (
 export const submitSubscriptionTransaction = async (
   c: ValidatedBodyContext<typeof submitSubscriptionTransactionSchema>
 ) => {
-  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
-  const params = preparedTransactionParamsSchema.parse(c.req.param());
+  const { subscription, build } = getAuthorized<{
+    subscription: PaymentSubscriptionRow;
+    build: PaymentSubscriptionPreparedTransactionRow;
+  }>(c);
   const repo = getPaymentSubscriptionsRepository(c);
-  const build = await repo.getPreparedTransactionById({
-    id: params.transactionId,
-    organizationId: subscription.organization_id,
-    projectId: subscription.project_id,
-    subscriptionId: subscription.id,
-  });
-  if (!build) throw notFound("Prepared transaction");
   const { plan } = await getSubscriptionWithPlan(c, subscription.id);
   const result = await submitSubscriptionPreparedTransaction({
     c,
@@ -583,7 +578,7 @@ function replayedCollectionOutcome(
  * collection is due at once. A subscription the subscriber canceled is not this route's.
  */
 export const unpauseSubscriptionRoute = async (
-  c: ValidatedBodyContext<typeof cancelSubscriptionSchema>
+  c: ValidatedBodyContext<typeof unpauseSubscriptionSchema>
 ) => {
   const subscription = getAuthorized<PaymentSubscriptionRow>(c);
   await assertStandaloneSubscription(c, subscription);

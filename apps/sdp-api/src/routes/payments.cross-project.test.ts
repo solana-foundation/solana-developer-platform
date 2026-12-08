@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { countStoredIdempotencyKeys } from "@/test/helpers/idempotency-records";
 import {
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   installPaymentsRouteTestHooks,
   seedProjectPrivyWallet,
   TEST_ORG,
@@ -41,7 +41,7 @@ describe("Payments routes — custody wallets of another project", () => {
       },
       meta: { requestId: expect.any(String) },
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countTransferRows()).toBe(0);
     expect(await countStoredIdempotencyKeys("payments-other-project")).toBe(0);
   });

@@ -1,5 +1,9 @@
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
-import type { PaymentSubscriptionPlanRow } from "@/db/repositories/payment-subscriptions.repository";
+import type {
+  PaymentSubscriptionPlanRow,
+  PaymentSubscriptionPreparedTransactionRow,
+  PaymentSubscriptionRow,
+} from "@/db/repositories/payment-subscriptions.repository";
 import { createPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { notFound, walletNotFound } from "@/lib/errors";
@@ -221,6 +225,33 @@ export async function authorizeSubscriptionCollect(c: AppContext, input: Authori
     assertCallerWalletInScope(getAuth(c), plan.puller_custody_wallet_id);
   }
   return subscription;
+}
+
+/**
+ * Submit: the subscription in the caller's project and the prepared transaction under it, both
+ * loaded before the Idempotency-Key replays, so a replay never answers for a build the caller
+ * cannot reach.
+ */
+export async function authorizeSubscriptionPreparedTransaction(
+  c: AppContext,
+  input: AuthorizeInput
+): Promise<{
+  subscription: PaymentSubscriptionRow;
+  build: PaymentSubscriptionPreparedTransactionRow;
+}> {
+  const subscription = await authorizeExistingSubscription(c, input);
+  // SAFETY: mounted after validateParams with a schema that has `transactionId`.
+  const { transactionId } = input.params as { transactionId: string };
+  const build = await getPaymentSubscriptionsRepository(c).getPreparedTransactionById({
+    id: transactionId,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+    subscriptionId: subscription.id,
+  });
+  if (!build) {
+    throw notFound("Prepared transaction");
+  }
+  return { subscription, build };
 }
 
 /** Subscription create: the plan and the counterparty it names, in the caller's project. */

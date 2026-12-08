@@ -116,13 +116,6 @@ export const CUSTODY_PROPOSAL_OBSERVED_PHASES = [
 ] as const satisfies readonly CustodyProposalProviderPhase[];
 
 /**
- * Normalized progress of a sign-only request: the provider signs and SDP broadcasts, so
- * `signed` is where the provider's part ends. `cancelled` is the provider's own confirmation.
- */
-export const CUSTODY_SIGNING_PHASES = ["pending", "signed", "failed", "cancelled"] as const;
-export type CustodySigningPhase = (typeof CUSTODY_SIGNING_PHASES)[number];
-
-/**
  * Why a sign-only request ended without a signature: the wallet's policy refused it, the provider
  * blocked it for another reason of its own setup, an approver ended it, or the provider failed.
  */

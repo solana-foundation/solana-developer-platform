@@ -9,6 +9,7 @@ import {
   authorizeExistingSubscription,
   authorizeSubscriptionCollect,
   authorizeSubscriptionCreate,
+  authorizeSubscriptionPreparedTransaction,
 } from "@/routes/payments/access";
 import type { Env } from "@/types/env";
 import {
@@ -33,6 +34,7 @@ import {
   preparedTransactionParamsSchema,
   submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
+  unpauseSubscriptionSchema,
 } from "./schemas";
 
 /** A subscriber build reads the chain; a submit spends a sponsor signature. */
@@ -73,7 +75,7 @@ subscriptions.post(
   requireAction("subscriptions.execute"),
   validateParams(preparedTransactionParamsSchema),
   validateBody(submitSubscriptionTransactionSchema),
-  authorize(authorizeExistingSubscription),
+  authorize(authorizeSubscriptionPreparedTransaction),
   // A submitted build answers as it stands for the same signed bytes, so a 5xx re-runs safely.
   idempotent({ key: "accepted", serverErrors: "rerun" }),
   meteredQuota(SUBSCRIBER_SUBMIT_QUOTA),
@@ -128,7 +130,7 @@ subscriptions.post(
   "/:subscriptionId/unpause",
   requireAction("subscriptions.execute"),
   validateParams(subscriptionIdParamsSchema),
-  validateBody(cancelSubscriptionSchema),
+  validateBody(unpauseSubscriptionSchema),
   authorize(authorizeSubscriptionCollect),
   idempotent({ key: "accepted", serverErrors: "rerun" }),
   unpauseSubscriptionRoute

@@ -12,7 +12,7 @@ import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import {
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   DEVNET_USDC_MINT,
   getAccountInfoMock,
   installPaymentsRouteTestHooks,
@@ -65,6 +65,7 @@ async function seedUsdcOfframpDeposit(transferId: string) {
     initiatedByKeyId: TEST_API_KEY.id,
     idempotencyKey: null,
     idempotencyFingerprint: null,
+    custodyProposal: null,
   });
 }
 
@@ -149,7 +150,7 @@ describe("Payments routes — funding an off-ramp token deposit", () => {
       message: "Source wallet holds 5 USDC; this deposit needs 25 USDC",
     });
     expect(await readTransferRow(transferId)).toEqual(quoted);
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(sendTransactionMock).not.toHaveBeenCalled();
     expect(await countAuditRows(transferId)).toBe(0);
 
@@ -211,9 +212,7 @@ describe("Payments routes — funding an off-ramp token deposit", () => {
     await seedUsdcOfframpDeposit(transferId);
     const quoted = await readTransferRow(transferId);
     answerSourceUsdc("25000000", "initialized");
-    createOrgSignerForCustodyWalletMock.mockRejectedValueOnce(
-      forbidden("Custody signing is paused for this wallet")
-    );
+    custodySignerMock.mockRejectedValueOnce(forbidden("Custody signing is paused for this wallet"));
     // The dashboard sends one key per deposit, so its retry reuses it.
     const idempotencyKey = crypto.randomUUID();
 
@@ -247,7 +246,7 @@ describe("Payments routes — funding an off-ramp token deposit", () => {
     answerSourceUsdc("25000000", "initialized");
     // MoonPay fails the sale while SDP holds the claim; then signing refuses.
     // The webhook runs as its own request would, under the webhook identity.
-    createOrgSignerForCustodyWalletMock.mockImplementationOnce(async () => {
+    custodySignerMock.mockImplementationOnce(async () => {
       expect(
         await runWithSystemDatabaseIdentity("http:webhooks", () =>
           moonpayWebhook.process(env, "sandbox", {
@@ -270,7 +269,7 @@ describe("Payments routes — funding an off-ramp token deposit", () => {
 
     expect(failed.status).toBeGreaterThanOrEqual(400);
     expect(retried.status).toBeGreaterThanOrEqual(400);
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledTimes(1);
+    expect(custodySignerMock).toHaveBeenCalledTimes(1);
     expect(sendTransactionMock).not.toHaveBeenCalled();
     const row = await readTransferRow(transferId);
     expect(row.status).toBe("failed");

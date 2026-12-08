@@ -142,6 +142,7 @@ export async function createOfframpQuote(c: AppContext): Promise<Response> {
         signature: null,
         slot: null,
         initiatedByKeyId: apiKey ? apiKey.id : null,
+        custodyProposal: null,
       });
       if (!pendingMoonpayTransfer) {
         throw internalError("Failed to create MoonPay off-ramp transfer record");
