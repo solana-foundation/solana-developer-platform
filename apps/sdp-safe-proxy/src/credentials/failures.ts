@@ -6,7 +6,7 @@ import {
   forbidden,
   notFound,
 } from "@/errors";
-import type { RequestLogLine } from "@/logger";
+import type { RequestLogEntry } from "@/logger";
 import { CredentialStoreError, type CredentialStoreFailure } from "./store";
 
 /** Where a store failure surfaces: on a forwarded provider call, or on Safe Proxy's own `/credentials`. */
@@ -25,8 +25,6 @@ function answerFor(failure: CredentialStoreFailure, use: CredentialStoreUse): HT
       return conflict("credential_exists");
     case "version_destroyed":
       return conflict("credential_version_destroyed");
-    case "transition_refused":
-      return conflict("credential_transition_refused");
     case "unavailable":
       return credentialStoreUnavailable();
     default: {
@@ -38,14 +36,14 @@ function answerFor(failure: CredentialStoreFailure, use: CredentialStoreUse): HT
 
 export async function fromStore<T>(
   use: CredentialStoreUse,
-  line: RequestLogLine,
+  requestLogEntry: RequestLogEntry,
   operation: Promise<T>
 ): Promise<T> {
   try {
     return await operation;
   } catch (error) {
     if (!(error instanceof CredentialStoreError)) throw error;
-    line.store_cause = error.storeCause;
+    requestLogEntry.store_cause = error.storeCause;
     throw answerFor(error.failure, use);
   }
 }

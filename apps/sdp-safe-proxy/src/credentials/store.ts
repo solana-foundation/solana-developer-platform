@@ -47,7 +47,6 @@ export const CREDENTIAL_STORE_FAILURES = [
   "not_found",
   "exists",
   "version_destroyed",
-  "transition_refused",
   "unavailable",
 ] as const;
 export type CredentialStoreFailure = (typeof CREDENTIAL_STORE_FAILURES)[number];
@@ -70,11 +69,6 @@ export function storeRefusal(
   failure: Exclude<CredentialStoreFailure, "unavailable">
 ): CredentialStoreError {
   return new CredentialStoreError(failure, null);
-}
-
-/** The refusal for a change `credentialSecretVersionChange` refused from `state`. */
-export function versionChangeRefusal(state: CredentialSecretVersionState): CredentialStoreError {
-  return storeRefusal(state === "destroyed" ? "version_destroyed" : "transition_refused");
 }
 
 export function storeUnavailable(cause: string): CredentialStoreError {

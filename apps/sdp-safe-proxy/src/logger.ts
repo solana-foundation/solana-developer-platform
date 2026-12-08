@@ -4,7 +4,7 @@ import pino from "pino";
 import type { SafeProxyCaller } from "./endpoints/callers";
 import type { SafeProxyProvider } from "./endpoints/providers";
 
-export interface RequestLogLine {
+export interface RequestLogEntry {
   request_id: string;
   caller: SafeProxyCaller | null;
   provider: SafeProxyProvider | null;
@@ -37,7 +37,10 @@ function levelFor(status: number): keyof typeof SEVERITY {
   return status >= 400 ? "warn" : "info";
 }
 
-export function logRequest(line: RequestLogLine): void {
-  const level = levelFor(line.status);
-  logger[level]({ event: REQUEST_EVENT, severity: SEVERITY[level], ...line }, REQUEST_EVENT);
+export function writeRequestLog(requestLogEntry: RequestLogEntry): void {
+  const level = levelFor(requestLogEntry.status);
+  logger[level](
+    { event: REQUEST_EVENT, severity: SEVERITY[level], ...requestLogEntry },
+    REQUEST_EVENT
+  );
 }

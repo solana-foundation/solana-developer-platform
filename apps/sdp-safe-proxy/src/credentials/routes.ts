@@ -39,8 +39,8 @@ type StoreCall = <T>(operation: (signal: AbortSignal) => Promise<T>) => Promise<
 
 function storeCall(c: Context<AppEnv>): StoreCall {
   const signal = AbortSignal.timeout(CREDENTIAL_REQUEST_DEADLINE_MS);
-  const line = c.get("line");
-  return (operation) => fromStore("credentials", line, operation(signal));
+  const requestLogEntry = c.get("requestLogEntry");
+  return (operation) => fromStore("credentials", requestLogEntry, operation(signal));
 }
 
 function callers(allowed: Callers): MiddlewareHandler<AppEnv> {
@@ -57,7 +57,7 @@ function params<Schema extends z.ZodType>(c: Context<AppEnv>, schema: Schema): z
 }
 
 function admitProvider(c: Context<AppEnv>, provider: SafeProxyProvider): void {
-  c.get("line").provider = provider;
+  c.get("requestLogEntry").provider = provider;
   if (!inReleaseChannel(provider, "byok")) throw forbidden("provider_not_in_release_channel");
 }
 
@@ -107,12 +107,12 @@ export function credentialRoutes(options: {
   const app = new Hono<AppEnv>();
 
   app.use(bodyWithinLimit, options.caller, async (c, next) => {
-    c.get("line").caller = c.get("caller");
+    c.get("requestLogEntry").caller = c.get("caller");
     await next();
   });
 
   app.post("/:credentialId", callers(["api"]), async (c) => {
-    c.get("line").endpoint = "POST /credentials/{credentialId}";
+    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     const { write, payload } = await credentialWrite(c);
@@ -123,7 +123,7 @@ export function credentialRoutes(options: {
   // The key is born here and only its CSR leaves. The stored first version holds the key alone, so
   // it cannot authenticate a forwarded call until a version carrying the customer's API key is added.
   app.post("/:credentialId/fireblocks-csr", callers(["api"]), async (c) => {
-    c.get("line").endpoint = "POST /credentials/{credentialId}/fireblocks-csr";
+    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/fireblocks-csr";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     admitProvider(c, "fireblocks");
@@ -137,7 +137,7 @@ export function credentialRoutes(options: {
   // joins the CSR key in a new version, and the key-only version is disabled. A repeat whose first
   // call landed settles any key-only version still enabled and answers 409 with the landed ref.
   app.post("/:credentialId/fireblocks-api-key", callers(["api"]), async (c) => {
-    c.get("line").endpoint = "POST /credentials/{credentialId}/fireblocks-api-key";
+    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/fireblocks-api-key";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     admitProvider(c, "fireblocks");
@@ -183,7 +183,7 @@ export function credentialRoutes(options: {
   });
 
   app.post("/:credentialId/versions", callers(["api"]), async (c) => {
-    c.get("line").endpoint = "POST /credentials/{credentialId}/versions";
+    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/versions";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     const { payload } = await credentialWrite(c);
@@ -192,7 +192,7 @@ export function credentialRoutes(options: {
   });
 
   app.get("/:credentialId/versions", callers(["api", "cron"]), async (c) => {
-    c.get("line").endpoint = "GET /credentials/{credentialId}/versions";
+    c.get("requestLogEntry").endpoint = "GET /credentials/{credentialId}/versions";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
     const versions = await call((signal) => store.listVersions(credentialId, signal));
@@ -201,7 +201,7 @@ export function credentialRoutes(options: {
 
   for (const [action, change] of Object.entries(VERSION_CHANGES)) {
     app.post(`/:credentialId/versions/:version/${action}`, callers(change.callers), async (c) => {
-      c.get("line").endpoint = `POST /credentials/{credentialId}/versions/{n}/${action}`;
+      c.get("requestLogEntry").endpoint = `POST /credentials/{credentialId}/versions/{n}/${action}`;
       const call = storeCall(c);
       const { credentialId, version } = params(c, versionParams);
       const changed = await call((signal) =>

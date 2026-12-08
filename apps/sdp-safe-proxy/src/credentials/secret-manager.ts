@@ -18,7 +18,6 @@ import {
   type CredentialVersionTarget,
   storeRefusal,
   storeUnavailable,
-  versionChangeRefusal,
 } from "./store";
 
 const API_ORIGIN = "https://secretmanager.googleapis.com";
@@ -267,7 +266,8 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
         case "unchanged":
           return current;
         case "refused":
-          throw versionChangeRefusal(current.state);
+          // Only a destroyed version refuses being disabled or destroyed.
+          throw storeRefusal("version_destroyed");
         case "apply": {
           const response = await call(
             "POST",
