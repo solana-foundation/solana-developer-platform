@@ -43,7 +43,6 @@ export function EarnWorkspace({
         <EarnIntegrationGuide
           apiBaseUrl={apiBaseUrl}
           hasActiveApiKey={hasActiveApiKey}
-          key={strategyId}
           providerAccess={providerAccess}
           strategyId={strategyId}
         />

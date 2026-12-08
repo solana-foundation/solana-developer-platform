@@ -2,6 +2,7 @@
 
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import type { OrganizationRole } from "@sdp/types/roles";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -51,7 +52,7 @@ const strategies: EarnCoreStrategy[] = [
   { ...strategy, id: "strategy-core", name: "Core", rate: { ...strategy.rate, value: "0.081" } },
 ];
 
-const mocks = vi.hoisted(() => ({ role: "admin" as "admin" | "viewer" }));
+const mocks = vi.hoisted<{ role: OrganizationRole }>(() => ({ role: "admin" }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({
@@ -64,16 +65,18 @@ vi.mock("./earn-data", () => ({
 }));
 
 function renderEmbed(strategyId: string | null = null, hasActiveApiKey: boolean | null = true) {
-  return render(
+  const embed = (selectedId: string | null) => (
     <EnglishTestI18n>
       <EarnIntegrationGuide
         apiBaseUrl="https://api.example.test"
         hasActiveApiKey={hasActiveApiKey}
         providerAccess={{ kamino: { entitled: true, configured: true, enabled: true } }}
-        strategyId={strategyId}
+        strategyId={selectedId}
       />
     </EnglishTestI18n>
   );
+  const view = render(embed(strategyId));
+  return { rerenderForStrategy: (id: string) => view.rerender(embed(id)) };
 }
 
 afterEach(() => {
@@ -105,9 +108,9 @@ describe("Earn Embed", () => {
     expect(screen.getByRole("button", { name: "Withdraw" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("defaults to the first fundable strategy and keeps unavailable choices readable", async () => {
+  it("sorts the shelf, explains unavailable deposits, and follows a new deep link", async () => {
     const user = userEvent.setup();
-    renderEmbed();
+    const { rerenderForStrategy } = renderEmbed();
 
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(true);
     await user.click(screen.getByRole("combobox", { name: "Choose a strategy" }));
@@ -119,6 +122,17 @@ describe("Earn Embed", () => {
     await user.click(screen.getByRole("option", { name: "Always first" }));
     expect(screen.getByText("This strategy isn't taking deposits.")).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(true);
+    expect(
+      within(screen.getByRole("group", { name: "Strategy ID" })).getByText("strategy-closed")
+    ).toBeTruthy();
+
+    rerenderForStrategy("strategy-growth");
+
+    expect(
+      within(screen.getByRole("group", { name: "Strategy ID" })).getByText("strategy-growth")
+    ).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Growth" }).checked).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(false);
   });
 
   it("copies only checked strategies, the deployment guide URL and the key instruction", async () => {

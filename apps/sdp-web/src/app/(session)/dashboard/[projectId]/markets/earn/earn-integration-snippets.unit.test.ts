@@ -15,7 +15,7 @@ async function runSnippet(operation: keyof typeof catalog.earnEmbed) {
   const fetch = vi
     .fn<(url: string, init: RequestInit) => Promise<Response>>()
     .mockResolvedValue(Response.json({}));
-  const code = earnIntegrationSnippet(operation, STRATEGY, `${BASE_URL}/`);
+  const code = earnIntegrationSnippet(operation, STRATEGY, `${BASE_URL}///`);
   await runInNewContext(`(async () => { ${code} })()`, {
     fetch,
     crypto: { randomUUID: () => "sample-key" },

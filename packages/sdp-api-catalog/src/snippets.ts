@@ -38,9 +38,11 @@ export function operationSnippetRequest(
   { method, request, auth, takesIdempotencyKey }: OperationSnippetSource,
   apiBaseUrl: string
 ): SnippetRequest {
+  let baseEnd = apiBaseUrl.length;
+  while (apiBaseUrl[baseEnd - 1] === "/") baseEnd -= 1;
   return {
     method,
-    url: `${apiBaseUrl.replace(/\/+$/, "")}${request.path}`,
+    url: `${apiBaseUrl.slice(0, baseEnd)}${request.path}`,
     body: request.body,
     auth: snippetAuth.parse(auth),
     takesIdempotencyKey,
