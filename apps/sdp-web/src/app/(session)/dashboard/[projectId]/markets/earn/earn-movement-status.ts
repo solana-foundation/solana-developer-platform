@@ -1,12 +1,14 @@
 import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import {
   isMovementOperationStatus,
+  isSdpProgressOperationStatus,
   isTerminalOperationStatus,
   type MovementOperationStatus,
   type Operation,
 } from "@sdp/types/operations";
 import type { StatusTone } from "@sdp/ui/status-text";
 import { EARN_OPERATION_STATUS_TONE, positionDisplayName } from "./earn-format";
+import { earnStrategyReferenceKey } from "./earn-strategy";
 import { earnWithdrawalPositionIds, isWithdrawalPosition } from "./earn-withdrawal-recovery";
 
 /**
@@ -122,6 +124,50 @@ export function earnInFlightMovementByPosition(
     }
   }
   return byPosition;
+}
+
+/** Strategies custody movements are under way in, by `earnStrategyReferenceKey` and mover. */
+export interface EarnStrategiesInFlight {
+  /** SDP's own pipeline is moving one: queued, signing or confirming. */
+  sdp: ReadonlySet<string>;
+  /** One waits on its provider (`settling`), which can take days. */
+  provider: ReadonlySet<string>;
+}
+
+/**
+ * The strategies custody movements in the shared feed are under way in: a deposit by the shelf
+ * strategy it enters, a withdrawal by the position it names. A movement from an owner address
+ * touches no custody holding, so neither set names it.
+ *
+ * @param operations - The shared feed, undefined while it loads.
+ * @param strategies - The shelf, to read a deposit's strategy.
+ * @param positions - The custody positions read, to read a withdrawal's strategy.
+ * @returns The strategies SDP is moving money in, and those waiting on their provider.
+ */
+export function earnCustodyStrategiesInFlight(
+  operations: readonly Operation[] | undefined,
+  strategies: readonly Pick<EarnStrategy, "id" | "provider" | "providerReference">[] | undefined,
+  positions: readonly Pick<EarnVaultPosition, "id" | "provider" | "providerReference">[] | undefined
+): EarnStrategiesInFlight {
+  const strategyById = new Map(strategies?.map((strategy) => [strategy.id, strategy] as const));
+  const positionById = new Map(positions?.map((position) => [position.id, position] as const));
+  const sdp = new Set<string>();
+  const provider = new Set<string>();
+  for (const operation of operations ?? []) {
+    let mover: Set<string>;
+    if (isSdpProgressOperationStatus(operation.status)) mover = sdp;
+    else if (operation.status === "settling") mover = provider;
+    else continue;
+    const { intent } = operation;
+    const holdings =
+      intent.kind === "earn.deposit"
+        ? ["walletId" in intent.source ? strategyById.get(intent.strategyId) : undefined]
+        : earnWithdrawalPositionIds(operation).map((id) => positionById.get(id));
+    for (const holding of holdings) {
+      if (holding) mover.add(earnStrategyReferenceKey(holding.provider, holding.providerReference));
+    }
+  }
+  return { sdp, provider };
 }
 
 /**

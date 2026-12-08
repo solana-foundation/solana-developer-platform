@@ -215,8 +215,13 @@ withholds `earned` for 30 s after a movement settles, and only then does a
 token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
 reads both waits, and a null `costBasis` in the carried summary as one too (it
 predates the movement behind the targeted read), so earned alone shows
-refreshing. Any other withheld total reads as a dash. Retain one
-`minimumSlotMovementId` proof per position plus still-pending
+refreshing. The ledger states no `costBasis` while a movement is unsettled, so
+a strategy with a custody movement SDP is moving (queued, signing or
+confirming, per `earnCustodyStrategiesInFlight`) waits too. `useHoldingsSummary`
+keeps it waiting until the next read lands, because the feed can report the
+movement done a render before its settlement refresh starts. One waiting on
+its provider (`settling`) reads as a dash, as does any other withheld total.
+Retain one `minimumSlotMovementId` proof per position plus still-pending
 movements, never all completed movements. Keep polling single-flight and quiet.
 Missing shares or token value remain unavailable and cannot acknowledge a
 paired refresh.
