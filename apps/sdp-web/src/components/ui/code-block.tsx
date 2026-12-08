@@ -66,9 +66,9 @@ export function CodeBlock({
         ) : (
           <pre
             className={cn(
-              "m-0 bg-transparent text-[13px] text-primary",
+              "m-0 bg-transparent text-meta text-primary",
               controls
-                ? "min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] [font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace] leading-5 tracking-[.01em] tabular-nums [font-variant-ligatures:no-contextual]"
+                ? "min-w-0 whitespace-pre-wrap wrap-anywhere font-system-mono leading-5 tracking-meta tabular-nums no-contextual-ligatures"
                 : "w-max min-w-full px-4 pr-10 font-mono leading-6"
             )}
           >

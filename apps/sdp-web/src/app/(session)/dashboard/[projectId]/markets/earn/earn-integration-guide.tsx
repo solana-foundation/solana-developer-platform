@@ -48,13 +48,12 @@ import {
 import { earnIntegrationSnippet } from "./earn-integration-snippets";
 import { earnStrategyAsset, earnStrategyRateValue } from "./earn-strategy";
 
-const SWITCHER_CLASS = "h-control-sm w-fit gap-0.5 bg-surface-tile p-[3px]";
-const SWITCHER_OPTION_CLASS = "border border-transparent px-2 py-0 leading-4 tracking-[.01em]";
+const SWITCHER_CLASS = "h-control-sm w-fit gap-0.5 bg-surface-tile p-0.75";
+const SWITCHER_OPTION_CLASS = "border border-transparent px-2 py-0 leading-4 tracking-meta";
 const BUTTON_CLASS =
   "h-control-md gap-1.5 px-3 text-body font-medium transition-colors duration-160 @2xl:h-control-sm";
-const SOLID_BUTTON_CLASS =
-  "bg-primary text-on-primary hover:bg-[color-mix(in_oklab,var(--emph-xh)_80%,var(--surface-raised))]";
-const STRATEGY_ID_CLASS = "font-sans tracking-[.02em] [font-variant-ligatures:no-contextual]";
+const SOLID_BUTTON_CLASS = "bg-primary text-on-primary hover:bg-primary-hover";
+const STRATEGY_ID_CLASS = "font-sans tracking-reference no-contextual-ligatures";
 const TERMS_HOVER_CLASS =
   "relative isolate duration-160 before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:-z-10 before:rounded-control-inner before:transition-colors before:duration-160 hover:border-transparent hover:before:bg-surface-tile [&:has(+*:hover)]:border-transparent";
 
@@ -146,7 +145,7 @@ function ApiKeyNotice() {
   const href = useProjectHref();
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border-subtle pb-5">
-      <p className="max-w-[32em] text-body text-secondary">
+      <p className="max-w-md text-body text-secondary">
         {t("DashboardMarkets.embeddedYield.embedNoApiKey")}
       </p>
       {dashboardAccess.capabilities.canManageApiKeys ? (
@@ -266,8 +265,8 @@ function StrategyPicker({
         <Select
           id={pickerId}
           ariaDescribedBy={hintId}
-          className="transition-colors duration-160 hover:[&>span:first-child]:border-tertiary focus-visible:[&>span:first-child]:border-primary focus-visible:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--emph-xh)] data-[popup-open]:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--emph-xh)]"
-          popupClassName="w-[var(--anchor-width)] min-w-36 rounded-card bg-surface-sunken shadow-ring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 duration-160"
+          className="transition-colors duration-160 hover:[&>span:first-child]:border-(--input-border-hover) focus-visible:[&>span:first-child]:border-(--input-border-focus) focus-visible:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--input-border-focus),0_0_0_2px_var(--input-focus-ring)] data-[popup-open]:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--input-border-focus),0_0_0_2px_var(--input-focus-ring)]"
+          popupClassName="w-(--anchor-width) min-w-36 rounded-card bg-surface-sunken shadow-ring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 duration-160"
           onValueChange={onPick}
           placeholder={t("DashboardMarkets.embeddedYield.selectTitle")}
           value={selected?.strategy.id ?? null}
@@ -367,7 +366,7 @@ function StrategyReference({
                 key={label}
               >
                 <dt className="text-body font-medium text-primary">{t(label)}</dt>
-                <dd className="max-w-[32em] text-xs leading-4 tracking-[.01em] text-secondary">
+                <dd className="max-w-sm text-xs leading-4 tracking-meta text-secondary">
                   {t(description)}
                 </dd>
               </div>
@@ -382,7 +381,7 @@ function StrategyReference({
 function StrategyHint({ id, option }: { id: string; option: StrategyOption | undefined }) {
   const t = useTranslations();
   return (
-    <p className="text-xs leading-4 tracking-[.01em] text-tertiary" id={id}>
+    <p className="text-xs leading-4 tracking-meta text-tertiary" id={id}>
       {option
         ? earnDepositAvailabilityLabel(option.availability, AVAILABILITY_HINTS, option.strategy, t)
         : t("DashboardMarkets.embeddedYield.unknownStrategyDescription")}
@@ -485,7 +484,7 @@ function ExamplePreview({
           </h2>
           {switcher}
         </div>
-        <p className="max-w-[32em] text-body text-secondary">
+        <p className="max-w-md text-body text-secondary">
           {t("DashboardMarkets.embeddedYield.embedExampleHint")}
         </p>
       </div>
@@ -505,7 +504,7 @@ function ExamplePreview({
                   : "DashboardMarkets.embeddedYield.embedRate"
               )}
             </p>
-            <p className="text-2xl leading-8 tracking-[-.01em] text-primary tabular-nums">
+            <p className="text-heading text-primary tabular-nums">
               {afterDeposit
                 ? formatProviderAmount(balance, locale, asset?.symbol, 2, 2, "halfExpand")
                 : annualRate}
@@ -693,7 +692,7 @@ function DeveloperHandoff({
         <h2 className="mb-2 text-subheading font-medium text-primary">
           {t("DashboardMarkets.embeddedYield.embedDeveloper")}
         </h2>
-        <p className="max-w-[32em] text-body text-secondary">
+        <p className="max-w-md text-body text-secondary">
           {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}{" "}
           {inviteHref ? (
             <Link
@@ -712,7 +711,7 @@ function DeveloperHandoff({
           </legend>
           <HandoffCheckbox
             checked={allPicked}
-            className="text-meta tracking-[.01em] text-tertiary"
+            className="text-meta tracking-meta text-tertiary"
             onChange={() =>
               setPickedIds(new Set(allPicked ? [] : options.map(({ strategy }) => strategy.id)))
             }
@@ -749,7 +748,7 @@ function DeveloperHandoff({
         </fieldset>
         <div className="flex flex-col gap-3 self-start rounded-card bg-surface-tile p-4 @md:p-5 dark:bg-surface-sunken">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-meta tracking-[.01em] text-tertiary">
+            <h3 className="text-meta tracking-meta text-tertiary">
               {t("DashboardMarkets.embeddedYield.embedMessage")}
             </h3>
             <Button
@@ -771,7 +770,7 @@ function DeveloperHandoff({
             </Button>
           </div>
           {picked.length > 0 ? (
-            <div className="flex flex-col gap-3 text-body text-primary [overflow-wrap:anywhere]">
+            <div className="flex flex-col gap-3 text-body text-primary wrap-anywhere">
               <p className={cn(STRATEGY_ID_CLASS, "whitespace-pre-line")}>
                 {strategyLines.join("\n")}
               </p>
