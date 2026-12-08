@@ -1,5 +1,6 @@
 "use client";
 
+import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
@@ -468,6 +469,43 @@ function MarketsHeroBlock({
   }
 }
 
+/** Failed first reads replace the hero. Refresh errors only withhold affected figures. */
+function holdingsReadState({
+  balances: { positions, positionsError, wallets, walletsError },
+  shelf,
+}: Pick<ReturnType<typeof useHoldingsSummary>, "balances" | "shelf">) {
+  const positionsUnread = positions === undefined;
+  const walletsUnread = wallets === undefined;
+  return {
+    failed:
+      (positionsUnread && Boolean(positionsError)) || (walletsUnread && Boolean(walletsError)),
+    loading:
+      (positionsUnread && !positionsError) ||
+      (walletsUnread && !walletsError) ||
+      (shelf.strategies === undefined && !shelf.error),
+  };
+}
+
+/** The activity sections share one feed and wait for its first answer. */
+function MarketsActivity({
+  operations,
+  positions,
+  strategies,
+}: Pick<ComponentProps<typeof RecentMovements>, "positions" | "strategies"> & {
+  operations: readonly Operation[] | undefined;
+}) {
+  const needsYou = useEarnNeedsYouItems(operations);
+  const recent = useMemo(() => recentEarnMovements(operations), [operations]);
+  return (
+    <>
+      <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={strategies} />
+      {recent?.length === 0 ? null : (
+        <RecentMovements movements={recent} positions={positions} strategies={strategies} />
+      )}
+    </>
+  );
+}
+
 /**
  * Markets with Earn running: what the project has at work, from the reads Strategies makes
  * (`useHoldingsSummary`), the tiles that put more to work, then what waits on someone and the
@@ -482,21 +520,13 @@ function EarnMarketsOverview({
   custody: boolean;
   dvp: boolean;
 }) {
-  const { allocation, balances, shelf } = useHoldingsSummary();
-  const { balancesRefreshing, positions, positionsError, wallets, walletsError } = balances;
+  const summary = useHoldingsSummary();
+  const { allocation, balances, shelf } = summary;
+  const { balancesRefreshing, positions, positionsError } = balances;
   const { error: feedError, operations, refresh: refreshOperations } = useEarnOperations();
 
-  // Each read's first answer decides the hero; a later failure keeps what it showed, withheld
-  // where a figure needs the failed read (Strategies' rule), rather than replacing the page.
-  const positionsUnread = positions === undefined;
-  const walletsUnread = wallets === undefined;
-  const hero: MarketsHeroState = resolveMarketsHeroState({
-    failed:
-      (positionsUnread && Boolean(positionsError)) || (walletsUnread && Boolean(walletsError)),
-    loading:
-      (positionsUnread && !positionsError) ||
-      (walletsUnread && !walletsError) ||
-      (shelf.strategies === undefined && !shelf.error),
+  const hero = resolveMarketsHeroState({
+    ...holdingsReadState(summary),
     allocation,
     movements: { operations, failed: Boolean(feedError) },
   });
@@ -509,8 +539,6 @@ function EarnMarketsOverview({
     () => earnedUsdTotal(positionsError ? undefined : positions),
     [positions, positionsError]
   );
-  const needsYou = useEarnNeedsYouItems(operations);
-  const recent = useMemo(() => recentEarnMovements(operations), [operations]);
   const retry = () => {
     void Promise.allSettled([balances.refresh(), shelf.refresh(), refreshOperations()]);
   };
@@ -541,10 +569,11 @@ function EarnMarketsOverview({
           )}
         </div>
         {lower ? (
-          <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={shelf.strategies} />
-        ) : null}
-        {lower && (recent === undefined || recent.length > 0) ? (
-          <RecentMovements movements={recent} positions={positions} strategies={shelf.strategies} />
+          <MarketsActivity
+            operations={operations}
+            positions={positions}
+            strategies={shelf.strategies}
+          />
         ) : null}
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>
