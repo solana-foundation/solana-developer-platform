@@ -6,15 +6,16 @@ import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { CustodyPolicyStore } from "@/services/stores/custody-policy.store";
 import {
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
-import { env as baseEnv } from "@/test/helpers/env";
+import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
+import { fromProvider } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { checkDueProviderPolicies } from "./provider-policy";
 
-const env = { ...baseEnv, CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 19).toString("base64") };
 const db = () => getDb(env);
 const store = () => new CustodyPolicyStore(db());
 const run = () =>
@@ -31,12 +32,6 @@ async function seedConnection(
   const connectionId = `cconn_${name}`;
   const credentialId = `pcred_${name}`;
   const walletId = `cwlt_${name}`;
-  const stored = await writeTestPrivyCredentialSecret(env, {
-    organizationId,
-    credentialId,
-    appId: `app_${name}`,
-    appSecret: "test-secret",
-  });
   await db().transaction((tx) =>
     seedTestPrivyConnection(tx, {
       organizationId,
@@ -44,7 +39,7 @@ async function seedConnection(
       connectionId,
       credentialId,
       createdBy: options.createdBy,
-      stored,
+      stored: testSecretManagerCredential(credentialId),
       providerAccountFingerprint: `sha256:${name}`,
       lastCheckStatus: "success",
       defaultCustodyWalletId: walletId,
@@ -130,7 +125,7 @@ describe("BYOK provider policy observations", () => {
     const scope = await seed("missing");
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ id: "missing", policy_ids: [] }));
+      .mockResolvedValue(fromProvider({ id: "missing", policy_ids: [] }));
     await run();
     expect(
       await store().read(scope.organizationId, scope.projectId, { walletId: scope.walletId })
@@ -153,7 +148,7 @@ describe("BYOK provider policy observations", () => {
     const scope = await seed("audited");
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => Response.json({ id: "audited", policy_ids: [] }));
+      .mockImplementation(async () => fromProvider({ id: "audited", policy_ids: [] }));
     await run();
     expect(
       await store().read(scope.organizationId, scope.projectId, { walletId: scope.walletId })
@@ -165,7 +160,7 @@ describe("BYOK provider policy observations", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(await auditRows()).toMatchObject({ count: 1 });
     // A changed observation is.
-    fetch.mockResolvedValue(Response.json({ id: "audited", policy_ids: ["p"] }));
+    fetch.mockResolvedValue(fromProvider({ id: "audited", policy_ids: ["p"] }));
     await reDue(scope.walletId);
     await run();
     expect(
@@ -183,7 +178,7 @@ describe("BYOK provider policy observations", () => {
       peak = Math.max(peak, inFlight);
       await new Promise((resolve) => setTimeout(resolve, 20));
       inFlight -= 1;
-      return Response.json({ id: String(url).split("/").at(-1), policy_ids: ["p"] });
+      return fromProvider({ id: required(String(url).split("/").at(-1)), policy_ids: ["p"] });
     });
     await run();
     expect(fetch).toHaveBeenCalledTimes(6);
@@ -206,7 +201,7 @@ describe("BYOK provider policy observations", () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (url) =>
-        Response.json({ id: String(url).split("/").at(-1), policy_ids: ["p"] })
+        fromProvider({ id: required(String(url).split("/").at(-1)), policy_ids: ["p"] })
       );
     await run();
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -289,7 +284,7 @@ describe("BYOK provider policy observations", () => {
   it("records a denied policy read as unknown without changing wallet or connection admission", async () => {
     const scope = await seed("denied");
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("private details", { status: 403 })
+      fromProvider("private details", { status: 403 })
     );
     await run();
     expect(
@@ -308,7 +303,7 @@ describe("BYOK provider policy observations", () => {
   it("rolls the observation back when its audit insert fails", async () => {
     const scope = await seed("rollback");
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ id: "rollback", policy_ids: [] })
+      fromProvider({ id: "rollback", policy_ids: [] })
     );
     await db().execute(
       `CREATE FUNCTION test_refuse_policy_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit refused'; END $$`

@@ -9,6 +9,7 @@ import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -61,7 +62,8 @@ async function insertCredential(
     projectId,
     provider: "privy",
     label: "Privy",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "secret" },
+    stored: testSecretManagerCredential(id),
+    credentialFingerprint: `sha256:${id}`,
     displayMetadata: {},
     status,
     credentialVersion: 1,
@@ -80,14 +82,16 @@ async function insertCredentialWithoutCiphertext(
     .prepare(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source,
-         storage_backend, encrypted_secret_payload, status, deactivated_at, created_by
+         storage_backend, encrypted_secret_payload, credential_fingerprint, status,
+         deactivated_at, created_by
        ) VALUES (?, ?, ?, 'privy', 'Privy', 'project', 'stored',
-                 'encrypted_db', NULL, ?, ?, ?)`
+                 'encrypted_db', NULL, ?, ?, ?, ?)`
     )
     .bind(
       id,
       ORGANIZATION_ID,
       PROJECT_ID,
+      `sha256:${id}`,
       status,
       status === "deactivated" ? CHECKED_AT : null,
       USER_ID
@@ -111,6 +115,7 @@ async function insertConnection(
     projectId: options.projectId,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status: options.status,
     setupMetadata: {},
     providerAccountFingerprint: options.providerAccountFingerprint,

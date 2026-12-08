@@ -8,6 +8,7 @@ const send = createHttpSender({
   origin: () => "https://provider.example",
   headers: async () => ({}),
   idempotencyKeyHeader: "Idempotency-Key",
+  refusal: () => null,
 });
 const REQUEST: ProviderRequest = { method: "GET", path: "/wallets/wallet-1" };
 /** A JSON string of 262,145 bytes, one past the default cap, in two chunks each under it. */

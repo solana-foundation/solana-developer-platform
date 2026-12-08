@@ -94,11 +94,20 @@ async function seedActiveConnectionWallet(params: {
       .prepare(
         `INSERT INTO provider_credentials (
            id, organization_id, project_id, provider, label, scope, source,
-           storage_backend, encrypted_secret_payload, status, credential_version, created_by
+           storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
+           credential_version, created_by
          ) VALUES (?, ?, ?, 'privy', 'Payments Connection', 'project', 'stored',
-                   'encrypted_db', 'not-read', 'active', 1, ?)`
+                   'gcp_secret_manager', ?, ?, 'sha256:payments-connection-balance', 'active',
+                   1, ?)`
       )
-      .bind(credentialId, TEST_ORG.id, TEST_PROJECT.id, TEST_USER.id),
+      .bind(
+        credentialId,
+        TEST_ORG.id,
+        TEST_PROJECT.id,
+        `projects/sdp-test/secrets/${credentialId}`,
+        `projects/sdp-test/secrets/${credentialId}/versions/1`,
+        TEST_USER.id
+      ),
     getDb(env)
       .prepare(
         `INSERT INTO custody_connections (

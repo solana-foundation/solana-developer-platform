@@ -1,16 +1,13 @@
-import { generateKeyPairSync } from "node:crypto";
 import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it } from "vitest";
+import { UnattributedCallError } from "#/outcome";
 import { checkFireblocksCredential } from "#/providers/fireblocks/credential";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
+import { wireSender } from "#/test/wire-sender";
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const CREDENTIAL = {
-  apiKey: "api-user-1",
-  apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-  vaultAccountId: "vault-7",
-};
+/** Checks vault 7 with a credential whose requests reach Fireblocks. */
+const checkOverWire = () => checkFireblocksCredential(wireSender("fireblocks"), "7");
 const [{ address: VAULT_ADDRESS }, { address: OTHER_ADDRESS }] = await Promise.all([
   generateKeyPairSigner(),
   generateKeyPairSigner(),
@@ -20,7 +17,7 @@ describe("checkFireblocksCredential outside a cluster scope", () => {
   it("rejects instead of reporting a retryable result", async () => {
     stubProviderFetch();
 
-    await expect(checkFireblocksCredential(CREDENTIAL)).rejects.toMatchObject({
+    await expect(checkOverWire()).rejects.toMatchObject({
       code: "CLUSTER_SCOPE_MISSING",
     });
   });
@@ -34,7 +31,7 @@ describe("checkFireblocksCredential", () => {
       Response.json({ addresses: [{ address: VAULT_ADDRESS }] })
     );
 
-    await expect(checkFireblocksCredential(CREDENTIAL)).resolves.toEqual({
+    await expect(checkOverWire()).resolves.toEqual({
       status: "success",
       address: VAULT_ADDRESS,
     });
@@ -43,15 +40,17 @@ describe("checkFireblocksCredential", () => {
   it.each([401, 403, 404])("fails a credential Fireblocks answers with %i", async (status) => {
     stubProviderFetch().mockResolvedValueOnce(Response.json({ code: -1 }, { status }));
 
-    await expect(checkFireblocksCredential(CREDENTIAL)).resolves.toEqual({ status: "failed" });
+    await expect(checkOverWire()).resolves.toEqual({ status: "failed" });
   });
 
-  it("fails a secret that is not a usable private key without calling Fireblocks", async () => {
-    stubProviderFetch();
+  it("keeps a request Safe Proxy refused with 404 retryable", async () => {
+    const refused = async () => {
+      throw new UnattributedCallError({ kind: "refused_by_proxy" }, 404);
+    };
 
-    await expect(
-      checkFireblocksCredential({ ...CREDENTIAL, apiSecretPem: "not a private key" })
-    ).resolves.toEqual({ status: "failed" });
+    await expect(checkFireblocksCredential(refused, "7")).resolves.toEqual({
+      status: "retry_unknown",
+    });
   });
 
   it.each([
@@ -65,7 +64,7 @@ describe("checkFireblocksCredential", () => {
   ])("keeps %s retryable", async (_case, answer) => {
     stubProviderFetch().mockResolvedValueOnce(answer());
 
-    await expect(checkFireblocksCredential(CREDENTIAL)).resolves.toEqual({
+    await expect(checkOverWire()).resolves.toEqual({
       status: "retry_unknown",
     });
   });
@@ -73,7 +72,7 @@ describe("checkFireblocksCredential", () => {
   it("keeps a transport failure retryable", async () => {
     stubProviderFetch().mockRejectedValueOnce(new TypeError("fetch failed"));
 
-    await expect(checkFireblocksCredential(CREDENTIAL)).resolves.toEqual({
+    await expect(checkOverWire()).resolves.toEqual({
       status: "retry_unknown",
     });
   });

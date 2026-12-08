@@ -10,12 +10,13 @@ import {
   insertTestStoredProviderCredential,
   seedTestPrivyConnection,
   type TestStoredProviderCredential,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyRequest } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -54,7 +55,8 @@ const VALID_BODY = {
 let clerkToken: string;
 
 async function storedCredential(
-  status: TestStoredProviderCredential["status"]
+  status: TestStoredProviderCredential["status"],
+  stored: TestStoredProviderCredential["stored"]
 ): Promise<TestStoredProviderCredential> {
   return {
     id: CREDENTIAL_ID,
@@ -62,12 +64,8 @@ async function storedCredential(
     projectId: PROJECT_ID,
     provider: "privy",
     label: "Treasury Privy",
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: ORGANIZATION_ID,
-      credentialId: CREDENTIAL_ID,
-      appId: APP_ID,
-      appSecret: APP_SECRET,
-    }),
+    stored,
+    credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
     displayMetadata: { appIdSuffix: "1234" },
     status,
     credentialVersion: 1,
@@ -80,7 +78,7 @@ async function storedCredential(
 
 async function seedPendingInstallation(providerAccountFingerprint: string | null): Promise<void> {
   const db = getDb(env);
-  const credential = await storedCredential("pending");
+  const credential = await storedCredential("pending", testSecretManagerCredential(CREDENTIAL_ID));
   await insertTestStoredProviderCredential(db, credential);
   await insertTestCustodyConnection(db, {
     id: CONNECTION_ID,
@@ -88,6 +86,7 @@ async function seedPendingInstallation(providerAccountFingerprint: string | null
     projectId: PROJECT_ID,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status: "pending",
     setupMetadata: {},
     providerAccountFingerprint,
@@ -130,7 +129,10 @@ async function seedActiveConnection(): Promise<void> {
 
 async function seedTornDownConnection(): Promise<void> {
   const db = getDb(env);
-  const credential = await storedCredential("active");
+  const credential = await storedCredential("active", {
+    storageBackend: "encrypted_db",
+    encryptedSecretPayload: "byok-channel-ciphertext",
+  });
   await insertTestStoredProviderCredential(db, credential);
   await insertTestCustodyConnection(db, {
     id: CONNECTION_ID,
@@ -138,6 +140,7 @@ async function seedTornDownConnection(): Promise<void> {
     projectId: PROJECT_ID,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status: "deactivated",
     setupMetadata: {},
     providerAccountFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
@@ -161,6 +164,7 @@ async function seedSuccessor(
     provider: "privy",
     label: "Privy",
     stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "byok-channel-successor" },
+    credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
     displayMetadata: {},
     status: lifecycle.status,
     credentialVersion: 2,
@@ -336,7 +340,7 @@ describe("BYOK Privy outside the release channel", () => {
   it("reconciles a pinned installation by Provider GET only", async () => {
     await seedPendingInstallation(await getPrivyProviderAccountFingerprint(APP_ID));
     providerFetch.mockResolvedValueOnce(
-      Response.json({
+      fromProvider({
         id: "wallet-byok-release-channel",
         address: syntheticAddress(2),
         chain_type: "solana",
@@ -368,9 +372,14 @@ describe("BYOK Privy outside the release channel", () => {
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
     expect(providerFetch).toHaveBeenCalledOnce();
-    const [providerUrl, providerInit] = required(providerFetch.mock.calls[0]);
-    expect(providerUrl).toBe(`https://api.privy.io/v1/wallets/ext_wal_sdp_${CONNECTION_ID}`);
-    expect(providerInit).toMatchObject({ method: "GET" });
+    const sent = new Request(...required(providerFetch.mock.calls[0]));
+    expect(sent.method).toBe("GET");
+    expect(safeProxyRequest(sent)).toEqual({
+      provider: "privy",
+      cluster: "devnet",
+      path: `/v1/wallets/ext_wal_sdp_${CONNECTION_ID}`,
+      credentialRef: testSecretManagerCredential(CREDENTIAL_ID).secretVersionRef,
+    });
   });
 
   it.each([

@@ -193,10 +193,19 @@ async function seedPartyConnectionWallet(id: string, createdAt: string) {
     db
       .prepare(`INSERT INTO provider_credentials
       (id, organization_id, project_id, provider, label, scope, source,
-       storage_backend, encrypted_secret_payload, status, credential_version, created_by)
+       storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
+       credential_version, created_by)
       VALUES (?, ?, ?, 'privy', 'Own Privy', 'project', 'stored',
-              'encrypted_db', 'test-ciphertext', 'active', 1, ?)`)
-      .bind(credentialId, PARTY_ORG.id, PARTY_PROJECT.id, TEST_USER.id),
+              'gcp_secret_manager', ?, ?, ?, 'active', 1, ?)`)
+      .bind(
+        credentialId,
+        PARTY_ORG.id,
+        PARTY_PROJECT.id,
+        `projects/sdp-test/secrets/${credentialId}`,
+        `projects/sdp-test/secrets/${credentialId}/versions/1`,
+        `sha256:${id}`,
+        TEST_USER.id
+      ),
     db
       .prepare(`INSERT INTO custody_connections
       (id, organization_id, project_id, provider, scope, provider_credential_id,

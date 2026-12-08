@@ -35,12 +35,12 @@ const feePayer = syntheticAddress(2);
 const access = fireblocksProposalAccess({
   publicKey: owner,
   vaultAccountId: "42",
-  apiKey: "live_key",
+  credentialRef: "live_key",
 });
 const recoveryAccess = fireblocksProposalAccess({
   publicKey: owner,
   vaultAccountId: "42",
-  apiKey: "recovery_key",
+  credentialRef: "recovery_key",
 });
 const binding: OperationProposalBinding = {
   provider: "fireblocks",
@@ -118,7 +118,7 @@ function create(
     {
       prepare: async () => current,
       live: async () => current,
-      recovery: async () => ({ ...current, credential: recoveryAccess.credential }),
+      recovery: async () => ({ ...current, route: recoveryAccess.route }),
     },
     async () => decision,
     context,

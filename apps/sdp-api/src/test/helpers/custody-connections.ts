@@ -6,10 +6,7 @@ import type {
   ProviderCredentialStatus,
 } from "@sdp/types/custody";
 import { type DatabaseExecutor, getDb } from "@/db/client";
-import {
-  createCredentialSecretStore,
-  type StoredCredentialSecret,
-} from "@/services/credential-secret-store";
+import type { StoredCredentialSecret } from "@/services/credential-secret-store";
 import {
   type SeededTestCustodyWallet,
   seedByokCustodyWallet,
@@ -24,6 +21,8 @@ export interface TestStoredProviderCredential {
   provider: CustodyProvider;
   label: string;
   stored: StoredCredentialSecret;
+  /** What the credential authenticates as; a live Privy or Fireblocks row holds one. */
+  credentialFingerprint: string | null;
   displayMetadata: Record<string, string>;
   status: ProviderCredentialStatus;
   credentialVersion: number;
@@ -39,6 +38,8 @@ export interface TestCustodyConnection {
   projectId: string;
   provider: CustodyProvider;
   credential: Pick<TestStoredProviderCredential, "id" | "projectId">;
+  /** The vault a Fireblocks Connection's credential is checked against; null for any other. */
+  fireblocksVaultAccountId: string | null;
   status: CustodyConnectionLifecycle;
   setupMetadata: Record<string, string>;
   providerAccountFingerprint: string | null;
@@ -108,9 +109,9 @@ export async function insertTestStoredProviderCredential(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source,
        storage_backend, secret_ref, secret_version_ref, encrypted_secret_payload,
-       display_metadata, status, credential_version, rotated_from_provider_credential_id,
-       last_validated_at, deactivated_at, created_by
-     ) VALUES (?, ?, ?, ?, ?, 'project', 'stored', ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)`,
+       credential_fingerprint, display_metadata, status, credential_version,
+       rotated_from_provider_credential_id, last_validated_at, deactivated_at, created_by
+     ) VALUES (?, ?, ?, ?, ?, 'project', 'stored', ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)`,
     [
       credential.id,
       credential.organizationId,
@@ -121,6 +122,7 @@ export async function insertTestStoredProviderCredential(
       secret.secretRef,
       secret.secretVersionRef,
       secret.encryptedSecretPayload,
+      credential.credentialFingerprint,
       JSON.stringify(credential.displayMetadata),
       credential.status,
       credential.credentialVersion,
@@ -146,10 +148,10 @@ export async function insertTestCustodyConnection(
   await db.execute(
     `INSERT INTO custody_connections (
        id, organization_id, project_id, provider, scope, provider_credential_id,
-       provider_credential_scope_key, status, setup_metadata, provider_account_fingerprint,
-       last_check_status, last_check_at, last_check_failure_code, activated_at,
-       deactivated_at, created_by, created_at
-     ) VALUES (?, ?, ?, ?, 'project', ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       provider_credential_scope_key, fireblocks_vault_account_id, status, setup_metadata,
+       provider_account_fingerprint, last_check_status, last_check_at, last_check_failure_code,
+       activated_at, deactivated_at, created_by, created_at
+     ) VALUES (?, ?, ?, ?, 'project', ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       connection.id,
       connection.organizationId,
@@ -157,6 +159,7 @@ export async function insertTestCustodyConnection(
       connection.provider,
       connection.credential.id,
       connection.credential.projectId,
+      connection.fireblocksVaultAccountId,
       connection.status,
       JSON.stringify(connection.setupMetadata),
       connection.providerAccountFingerprint,
@@ -222,54 +225,27 @@ export type TestByokConnectionSeed = TestByokConnectionSeedBase &
   );
 
 /**
- * Write a Privy app credential through the `encrypted_db` secret store, so the
- * runtime reads it back exactly as a submitted BYOK credential. Needs
- * `CUSTODY_ENCRYPTION_KEY` on `env`.
- * @param env - Test environment bindings.
- * @param params - Credential owner and secret.
- * @param params.organizationId - Organization the secret is encrypted for.
- * @param params.credentialId - Provider credential id.
- * @param params.appId - Privy app id.
- * @param params.appSecret - Privy app secret.
- * @returns The stored secret location for the credential row.
+ * The provider account a seeded BYOK Connection is bound to. A Privy credential names the same
+ * app as its Connection, so its fingerprint is the Connection's; a Fireblocks Connection holds
+ * its vault, and its credential the fingerprint of its API user.
  */
-export async function writeTestPrivyCredentialSecret(
-  env: Env,
-  params: { organizationId: string; credentialId: string; appId: string; appSecret: string }
-): Promise<StoredCredentialSecret> {
-  return createCredentialSecretStore(env, "encrypted_db").write({
-    orgId: params.organizationId,
-    provider: "privy",
-    providerCredentialId: params.credentialId,
-    payload: { appId: params.appId, appSecret: params.appSecret },
-  });
-}
+export type TestByokAccount =
+  | { provider: "privy" }
+  | { provider: "fireblocks"; vaultAccountId: string; credentialFingerprint: string };
 
 /**
- * Write a Fireblocks API user's credential through the `encrypted_db` secret store, so the
- * runtime reads it back exactly as a completed BYOK installation stored it. Needs
- * `CUSTODY_ENCRYPTION_KEY` on `env`.
- * @param env - Test environment bindings.
- * @param params - Credential owner and secret.
+ * Where a seeded BYOK credential's secret is held: one Secret Manager version, the store Safe
+ * Proxy reads. Nothing in the API reads it; its requests name the version.
+ * @param credentialId - Provider credential id the secret belongs to.
  * @returns The stored secret location for the credential row.
  */
-export async function writeTestFireblocksCredentialSecret(
-  env: Env,
-  params: {
-    organizationId: string;
-    credentialId: string;
-    apiKey: string;
-    apiSecretPem: string;
-    vaultAccountId: string;
-  }
-): Promise<StoredCredentialSecret> {
-  const { organizationId, credentialId, ...payload } = params;
-  return createCredentialSecretStore(env, "encrypted_db").write({
-    orgId: organizationId,
-    provider: "fireblocks",
-    providerCredentialId: credentialId,
-    payload,
-  });
+export function testSecretManagerCredential(credentialId: string): StoredCredentialSecret {
+  const secretRef = `projects/sdp-test/secrets/${credentialId}`;
+  return {
+    storageBackend: "gcp_secret_manager",
+    secretRef,
+    secretVersionRef: `${secretRef}/versions/1`,
+  };
 }
 
 export interface TestFireblocksConnectionSeed {
@@ -278,17 +254,14 @@ export interface TestFireblocksConnectionSeed {
   connectionId: string;
   credentialId: string;
   createdBy: string;
-  apiKey: string;
-  apiSecretPem: string;
   wallet: Pick<SeededTestCustodyWallet, "id" | "publicKey" | "purpose"> & {
     vaultAccountId: string;
   };
 }
 
 /**
- * Seed an active project BYOK Fireblocks connection on devnet whose stored credential names
- * `wallet`'s vault, with that vault as its one default wallet. Needs `CUSTODY_ENCRYPTION_KEY`
- * on `env`.
+ * Seed an active project BYOK Fireblocks connection on devnet bound to `wallet`'s vault, with
+ * that vault as its one default wallet.
  * @param env - Test environment bindings.
  * @param seed - The connection, its credential and its wallet.
  * @returns Resolves once the connection is active.
@@ -297,35 +270,36 @@ export async function seedTestFireblocksConnection(
   env: Env,
   seed: TestFireblocksConnectionSeed
 ): Promise<void> {
-  const stored = await writeTestFireblocksCredentialSecret(env, {
-    organizationId: seed.organizationId,
-    credentialId: seed.credentialId,
-    apiKey: seed.apiKey,
-    apiSecretPem: seed.apiSecretPem,
-    vaultAccountId: seed.wallet.vaultAccountId,
-  });
   await getDb(env).transaction((tx) =>
-    seedTestByokConnection(tx, "fireblocks", {
-      organizationId: seed.organizationId,
-      projectId: seed.projectId,
-      connectionId: seed.connectionId,
-      credentialId: seed.credentialId,
-      createdBy: seed.createdBy,
-      stored,
-      providerAccountFingerprint: `sha256:${seed.credentialId}`,
-      wallets: [
-        {
-          id: seed.wallet.id,
-          walletId: `fb_${seed.wallet.vaultAccountId}`,
-          publicKey: seed.wallet.publicKey,
-          label: null,
-          purpose: seed.wallet.purpose,
-          status: "active",
-        },
-      ],
-      lastCheckStatus: "success",
-      defaultCustodyWalletId: seed.wallet.id,
-    })
+    seedTestByokConnection(
+      tx,
+      {
+        provider: "fireblocks",
+        vaultAccountId: seed.wallet.vaultAccountId,
+        credentialFingerprint: `sha256:${seed.credentialId}`,
+      },
+      {
+        organizationId: seed.organizationId,
+        projectId: seed.projectId,
+        connectionId: seed.connectionId,
+        credentialId: seed.credentialId,
+        createdBy: seed.createdBy,
+        stored: testSecretManagerCredential(seed.credentialId),
+        providerAccountFingerprint: `sha256:${seed.credentialId}`,
+        wallets: [
+          {
+            id: seed.wallet.id,
+            walletId: `fb_${seed.wallet.vaultAccountId}`,
+            publicKey: seed.wallet.publicKey,
+            label: null,
+            purpose: seed.wallet.purpose,
+            status: "active",
+          },
+        ],
+        lastCheckStatus: "success",
+        defaultCustodyWalletId: seed.wallet.id,
+      }
+    )
   );
 }
 
@@ -346,23 +320,23 @@ export function seedTestPrivyConnection(
   db: DatabaseExecutor,
   seed: TestByokConnectionSeed
 ): Promise<void> {
-  return seedTestByokConnection(db, "privy", seed);
+  return seedTestByokConnection(db, { provider: "privy" }, seed);
 }
 
 /**
- * Seed a project BYOK connection of `provider` over an active stored credential, with its
- * wallets, as {@link seedTestPrivyConnection} does for Privy. The credential's stored secret
- * must be one for `provider`.
+ * Seed a project BYOK connection bound to `account` over an active stored credential, with its
+ * wallets, as {@link seedTestPrivyConnection} does for Privy.
  * @param db - Executor the writes run on; pass a transaction to seed atomically.
- * @param provider - The connection's provider.
+ * @param account - The connection's provider and the account it is bound to.
  * @param seed - The connection, credential and wallets.
  * @returns Resolves once the connection is in its final lifecycle state.
  */
-export async function seedTestByokConnection(
+async function seedTestByokConnection(
   db: DatabaseExecutor,
-  provider: ByokCustodyProvider,
+  account: TestByokAccount,
   seed: TestByokConnectionSeed
 ): Promise<void> {
+  const { provider } = account;
   await insertTestStoredProviderCredential(db, {
     id: seed.credentialId,
     organizationId: seed.organizationId,
@@ -370,6 +344,10 @@ export async function seedTestByokConnection(
     provider,
     label: BYOK_CREDENTIAL_LABELS[provider],
     stored: seed.stored,
+    credentialFingerprint:
+      account.provider === "privy"
+        ? seed.providerAccountFingerprint
+        : account.credentialFingerprint,
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -384,6 +362,7 @@ export async function seedTestByokConnection(
     projectId: seed.projectId,
     provider,
     credential: { id: seed.credentialId, projectId: seed.projectId },
+    fireblocksVaultAccountId: account.provider === "fireblocks" ? account.vaultAccountId : null,
     status: "pending",
     setupMetadata: {},
     providerAccountFingerprint: seed.providerAccountFingerprint,
@@ -431,7 +410,7 @@ export function seedUnreadPrivyWallet(
   db: DatabaseExecutor,
   wallet: UnreadByokWalletSeed
 ): Promise<void> {
-  return seedUnreadByokWallet(db, "privy", wallet);
+  return seedUnreadByokWallet(db, { provider: "privy" }, wallet);
 }
 
 interface UnreadByokWalletSeed {
@@ -443,19 +422,20 @@ interface UnreadByokWalletSeed {
   publicKey: string;
 }
 
-/** {@link seedUnreadPrivyWallet} for any BYOK provider. */
+/** {@link seedUnreadPrivyWallet} for a Connection bound to any BYOK account. */
 export async function seedUnreadByokWallet(
   db: DatabaseExecutor,
-  provider: ByokCustodyProvider,
+  account: TestByokAccount,
   wallet: UnreadByokWalletSeed
 ): Promise<void> {
-  await seedTestByokConnection(db, provider, {
+  const credentialId = `pcred_${wallet.custodyWalletId}`;
+  await seedTestByokConnection(db, account, {
     organizationId: wallet.organizationId,
     projectId: wallet.projectId,
     connectionId: `cconn_${wallet.custodyWalletId}`,
-    credentialId: `pcred_${wallet.custodyWalletId}`,
+    credentialId,
     createdBy: wallet.createdBy,
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "not-read" },
+    stored: testSecretManagerCredential(credentialId),
     providerAccountFingerprint: `sha256:${wallet.custodyWalletId}`,
     wallets: [
       {

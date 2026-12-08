@@ -128,9 +128,16 @@ async function seedConnectionWallet(
   const connectionId = `conn_${crypto.randomUUID()}`;
   await db
     .prepare(
-      "INSERT INTO provider_credentials (id, organization_id, project_id, provider, label, scope, source, storage_backend, encrypted_secret_payload, status) VALUES (?, ?, ?, 'fireblocks', 'Connection', 'project', 'stored', 'encrypted_db', 'encrypted', 'active')"
+      "INSERT INTO provider_credentials (id, organization_id, project_id, provider, label, scope, source, storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status) VALUES (?, ?, ?, 'fireblocks', 'Connection', 'project', 'stored', 'gcp_secret_manager', ?, ?, ?, 'active')"
     )
-    .bind(credentialId, TEST_ORG.id, projectId)
+    .bind(
+      credentialId,
+      TEST_ORG.id,
+      projectId,
+      `projects/sdp-test/secrets/${credentialId}`,
+      `projects/sdp-test/secrets/${credentialId}/versions/1`,
+      `sha256:${credentialId}`
+    )
     .run();
   // status = 'active' requires activated_at, a successful last check and its
   // timestamp (custody_connections_activated_at_lifecycle_check and
@@ -140,8 +147,8 @@ async function seedConnectionWallet(
   const lastCheck = connectionStatus === "active" ? "'success', sdp_iso_now()" : "NULL, NULL";
   await db
     .prepare(
-      `INSERT INTO custody_connections (id, organization_id, project_id, provider, scope, provider_credential_id, provider_credential_scope_key, status, activated_at, last_check_status, last_check_at)
-       VALUES (?, ?, ?, 'fireblocks', 'project', ?, ?, ?, ${activatedAt}, ${lastCheck})`
+      `INSERT INTO custody_connections (id, organization_id, project_id, provider, scope, provider_credential_id, provider_credential_scope_key, fireblocks_vault_account_id, status, activated_at, last_check_status, last_check_at)
+       VALUES (?, ?, ?, 'fireblocks', 'project', ?, ?, '0', ?, ${activatedAt}, ${lastCheck})`
     )
     .bind(connectionId, TEST_ORG.id, projectId, credentialId, projectId, connectionStatus)
     .run();

@@ -932,16 +932,20 @@ describe("admin alert emails (HOO-2299)", () => {
         const db = getDb(env);
         await db.execute(
           `INSERT INTO provider_credentials (id, organization_id, project_id, provider, label,
-             scope, source, storage_backend, encrypted_secret_payload, status,
-             credential_version, created_by)
+             scope, source, storage_backend, secret_ref, secret_version_ref,
+             credential_fingerprint, status, credential_version, created_by)
            VALUES ('pcred_policy', ?, ?, 'fireblocks', 'Fireblocks', 'project', 'stored',
-             'encrypted_db', 'not-read', 'active', 1, ?)`,
+             'gcp_secret_manager', 'projects/sdp-test/secrets/pcred_policy',
+             'projects/sdp-test/secrets/pcred_policy/versions/1', 'sha256:pcred_policy',
+             'active', 1, ?)`,
           [ORGANIZATION_ID, PRODUCTION_PROJECT, TEST_USER.id]
         );
         await db.execute(
           `INSERT INTO custody_connections (id, organization_id, project_id, provider, scope,
-             provider_credential_id, provider_credential_scope_key, status, created_by)
-           VALUES ('cconn_policy', ?, ?, 'fireblocks', 'project', 'pcred_policy', ?, 'pending', ?)`,
+             provider_credential_id, provider_credential_scope_key, fireblocks_vault_account_id,
+             status, created_by)
+           VALUES ('cconn_policy', ?, ?, 'fireblocks', 'project', 'pcred_policy', ?, '1',
+             'pending', ?)`,
           [ORGANIZATION_ID, PRODUCTION_PROJECT, PRODUCTION_PROJECT, TEST_USER.id]
         );
         await db.execute(

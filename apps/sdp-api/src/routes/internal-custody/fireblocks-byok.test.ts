@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { verify } from "node:crypto";
+import { createPublicKey, verify } from "node:crypto";
 import type { Proposal } from "@sdp/custody/outcome";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
@@ -15,7 +15,7 @@ import {
   signatureBytes,
 } from "@solana/kit";
 import { type Context, Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
@@ -24,7 +24,6 @@ import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-prop
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import * as events from "@/runtime/money-path-events";
-import { createCredentialSecretStore } from "@/services/credential-secret-store";
 import { readFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { eraseExpiredFireblocksCsrs } from "@/services/custody/fireblocks-registration.service";
@@ -33,12 +32,14 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
+import { stubCredentialSecretStore } from "@/test/helpers/credential-secret-store";
 import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyBase, safeProxyRequest } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
@@ -65,11 +66,30 @@ let app: Hono<{ Bindings: Env }>;
 const testEnv: Env = {
   ...env,
   SDP_DEPLOYMENT_MODE: "self_hosted",
-  CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
+  CREDENTIAL_SECRET_STORE_BACKEND: "gcp_secret_manager",
+  GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test",
   CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
-  FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
-  FIREBLOCKS_API_SECRET: "deployment-secret-must-not-be-used",
 };
+let secretManager: ReturnType<typeof stubCredentialSecretStore>;
+
+/** The secret version a stored credential's requests name to Safe Proxy. */
+async function credentialRef(providerCredentialId: string): Promise<string> {
+  const row = z
+    .object({ secret_version_ref: z.string() })
+    .parse(
+      await getDb(env).queryOne(
+        "SELECT secret_version_ref FROM provider_credentials WHERE id = ?",
+        [providerCredentialId]
+      )
+    );
+  return row.secret_version_ref;
+}
+
+/** The Fireblocks path, without its query, of a request the API sent through Safe Proxy. */
+function fireblocksPath(input: string | URL | Request): string {
+  const sent = required(safeProxyRequest(new Request(input)));
+  return new URL(sent.path, safeProxyBase(sent.provider, sent.cluster)).pathname;
+}
 
 function request(
   path: string,
@@ -108,10 +128,10 @@ function usdcCatalogueEntry() {
 
 function providerResponse(address = ADDRESS) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-    const path = new URL(String(url)).pathname;
-    if (path === "/v1/tap/active_policy") return Response.json({ policy: { rules: [] } });
-    if (path === "/v1/supported_assets") return Response.json([usdcCatalogueEntry()]);
-    return Response.json({ addresses: [{ address }] });
+    const path = fireblocksPath(url);
+    if (path === "/v1/tap/active_policy") return fromProvider({ policy: { rules: [] } });
+    if (path === "/v1/supported_assets") return fromProvider([usdcCatalogueEntry()]);
+    return fromProvider({ addresses: [{ address }] });
   });
 }
 
@@ -142,7 +162,7 @@ async function newRegistration(projectId = PROJECT_ID) {
 
 beforeEach(async () => {
   testEnv.SDP_RELEASE_CHANNEL = "experimental";
-  testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
+  secretManager = stubCredentialSecretStore(testEnv);
   await seedTestDatabase(env);
   await clearKVStores(env);
   token = await seedCustodyAdmin(testEnv, {
@@ -227,17 +247,19 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(await pendingCsrs()).toEqual(beforeCsrs);
   });
 
-  it("encrypts credentials, attaches the vault with one read, checks its policy and replays completion", async () => {
+  it("stores credentials in Secret Manager, attaches the vault with one read, checks its policy and replays completion", async () => {
     const fetch = providerResponse();
     const connected = await connect();
     // The observation follows setup in the background; the periodic queue does the same work.
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenCalledWith(
-      "https://sandbox-api.fireblocks.io/v1/vault/accounts/0/SOL_TEST/addresses_paginated",
+      `${safeProxyBase("fireblocks", "devnet")}/v1/vault/accounts/0/SOL_TEST/addresses_paginated`,
       expect.objectContaining({
         method: "GET",
-        headers: expect.objectContaining({ "X-API-Key": fields.apiKey }),
+        headers: expect.objectContaining({
+          "sdp-credential-ref": await credentialRef(connected.providerCredential.id),
+        }),
       })
     );
     const detail = await request(`/connections/${connected.connectionId}`);
@@ -245,17 +267,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       status: "missing",
       reason: "no_policy",
     });
-    const { encrypted_secret_payload: encryptedSecretPayload } = required(
-      await getDb(env).queryOne<{ encrypted_secret_payload: string }>(
-        "SELECT encrypted_secret_payload FROM provider_credentials WHERE id = ?",
-        [connected.providerCredential.id]
-      )
-    );
-    expect(encryptedSecretPayload).not.toContain(fields.apiKey);
-    const payload = await createCredentialSecretStore(testEnv).read({
-      orgId: ORGANIZATION_ID,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload },
-    });
+    expect(secretManager.writes).toHaveLength(1);
+    const { payload } = required(secretManager.writes[0]);
     expect(payload).toMatchObject({
       apiKey: fields.apiKey,
       vaultAccountId: "0",
@@ -289,9 +302,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("reports missing coverage when the USDC rule lets the credential move funds alone", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               {
@@ -309,8 +322,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      if (path === "/v1/supported_assets") return Response.json([usdcCatalogueEntry()]);
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      if (path === "/v1/supported_assets") return fromProvider([usdcCatalogueEntry()]);
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -323,9 +336,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("reports missing coverage when a bare program-call ALLOW sits beside a gated Transfer rule", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               {
@@ -344,7 +357,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -359,9 +372,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("detects coverage from a gated Transfer rule alone when no RAW or program-call rule exists", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               {
@@ -373,7 +386,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -388,9 +401,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("detects a gated USDC rule despite an unrelated asset's allow rule", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               ...GATED_SIGNING_RULES,
@@ -409,8 +422,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      if (path === "/v1/supported_assets") return Response.json([usdcCatalogueEntry()]);
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      if (path === "/v1/supported_assets") return fromProvider([usdcCatalogueEntry()]);
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -423,9 +436,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("reports a proven missing wallet even when the token catalogue read fails", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               {
@@ -443,8 +456,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      if (path === "/v1/supported_assets") return new Response("catalogue down", { status: 500 });
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      if (path === "/v1/supported_assets") return fromProvider("catalogue down", { status: 500 });
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -460,9 +473,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("reports missing signing coverage when the token catalogue read fails", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               {
@@ -481,8 +494,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      if (path === "/v1/supported_assets") return new Response("catalogue down", { status: 500 });
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      if (path === "/v1/supported_assets") return fromProvider("catalogue down", { status: 500 });
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -497,9 +510,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 
   it("keeps an unreadable USDC rule from reporting missing coverage", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const path = new URL(String(url)).pathname;
+      const path = fireblocksPath(url);
       if (path === "/v1/tap/active_policy")
-        return Response.json({
+        return fromProvider({
           policy: {
             rules: [
               ...GATED_SIGNING_RULES,
@@ -512,8 +525,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
             ],
           },
         });
-      if (path === "/v1/supported_assets") return Response.json([usdcCatalogueEntry()]);
-      return Response.json({ addresses: [{ address: ADDRESS }] });
+      if (path === "/v1/supported_assets") return fromProvider([usdcCatalogueEntry()]);
+      return fromProvider({ addresses: [{ address: ADDRESS }] });
     });
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
@@ -528,7 +541,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const fetch = providerResponse();
     await connect(`${PROJECT_ID}_production`);
     expect(String(required(fetch.mock.calls[0])[0])).toBe(
-      "https://api.fireblocks.io/v1/vault/accounts/0/SOL/addresses_paginated"
+      `${safeProxyBase("fireblocks", "mainnet-beta")}/v1/vault/accounts/0/SOL/addresses_paginated`
     );
     for (const extra of [
       { apiBaseUrl: "https://other.invalid" },
@@ -560,7 +573,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
   it("rejects invalid credentials without creating or signing a wallet", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response("denied", { status: 401 }));
+      .mockResolvedValue(fromProvider("denied", { status: 401 }));
     const created = (await (await request("/provider-credentials", body)).json()).data;
     const checked = await request(`/connections/${created.connectionId}/complete-installation`, {});
     expect((await checked.json()).data.completion).toMatchObject({
@@ -598,21 +611,44 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(credentials).toHaveLength(1);
   });
 
-  it("rotates only within the pinned vault and can roll back to the prior credential", async () => {
+  it("refuses a rotation naming another vault than its Connections hold before any candidate or secret write", async () => {
     const fetch = providerResponse();
     const connected = await connect();
-    fetch.mockImplementation(async () =>
-      Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
+    const registration = await newRegistration();
+    fetch.mockClear();
+
+    const response = await request(
+      `/provider-credentials/${connected.providerCredential.id}/rotate`,
+      { provider: "fireblocks", fields: { ...registration, vaultAccountId: "1" } }
     );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual({ reason: "provider_account_mismatch" });
+    expect(
+      await getDb(env).queryMany(
+        "SELECT id FROM provider_credentials WHERE rotated_from_provider_credential_id = ?",
+        [connected.providerCredential.id]
+      )
+    ).toEqual([]);
+    // The one write is the submission's own.
+    expect(secretManager.writes).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rotates to a new API key on the same vault, since Fireblocks never compares credential fingerprints, and rolls back", async () => {
+    const fetch = providerResponse();
+    const connected = await connect();
+    fetch.mockImplementation(async () => fromProvider({ addresses: [{ address: OTHER_ADDRESS }] }));
     const rejected = await request(
       `/provider-credentials/${connected.providerCredential.id}/rotate`,
       { provider: "fireblocks", fields: { ...(await newRegistration()), apiKey: "foreign-key" } }
     );
+    // The vault's address binds the account: a credential that reads another address is refused.
     expect((await rejected.json()).data.rotation).toEqual({
       status: "failed",
       code: "provider_account_mismatch",
     });
-    fetch.mockImplementation(async () => Response.json({ addresses: [{ address: ADDRESS }] }));
+    fetch.mockImplementation(async () => fromProvider({ addresses: [{ address: ADDRESS }] }));
     const rotated = await request(
       `/provider-credentials/${connected.providerCredential.id}/rotate`,
       {
@@ -623,6 +659,20 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const rotation = (await rotated.json()).data;
     expect(rotation.rotation.status).toBe("success");
     expect(rotation.providerCredential.provider).toBe("fireblocks");
+    const fingerprintOf = async (id: string) =>
+      z
+        .object({ credential_fingerprint: z.string() })
+        .parse(
+          await getDb(env).queryOne(
+            "SELECT credential_fingerprint FROM provider_credentials WHERE id = ?",
+            [id]
+          )
+        ).credential_fingerprint;
+    const candidateFingerprint = await fingerprintOf(rotation.providerCredential.id);
+    expect(candidateFingerprint).toBe(
+      "sha256:2eab5c9342365eb3d04558e4daa59ea17de6c3088e076fb98d3fb784f7b984c7"
+    );
+    expect(await fingerprintOf(connected.providerCredential.id)).not.toBe(candidateFingerprint);
     const rolledBack = await request(
       `/provider-credentials/${rotation.providerCredential.id}/rollback-rotation`,
       {}
@@ -648,9 +698,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       )
     );
     fetch.mockClear();
-    fetch.mockImplementation(async () =>
-      Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
-    );
+    fetch.mockImplementation(async () => fromProvider({ addresses: [{ address: OTHER_ADDRESS }] }));
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
       const signer = await resolver.signer<"payments">(
@@ -714,7 +762,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       );
       testEnv.SDP_RELEASE_CHANNEL = "stable";
       fetch.mockImplementation(async (url) =>
-        Response.json(
+        fromProvider(
           String(url).endsWith("/cancel")
             ? { success: true }
             : {
@@ -747,9 +795,9 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const connected = await connect();
     fetch.mockReset();
     fetch
-      .mockResolvedValueOnce(Response.json({ id: "42" }))
-      .mockResolvedValueOnce(Response.json({}))
-      .mockResolvedValueOnce(Response.json({ addresses: [{ address: OTHER_ADDRESS }] }));
+      .mockResolvedValueOnce(fromProvider({ id: "42" }))
+      .mockResolvedValueOnce(fromProvider({}))
+      .mockResolvedValueOnce(fromProvider({ addresses: [{ address: OTHER_ADDRESS }] }));
     const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
     const wallet = await inSandboxScope(() =>
       resolver.createConnectionWallet({
@@ -768,12 +816,19 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       custodyConnectionId: connected.connectionId,
     });
     expect(fetch).toHaveBeenCalledTimes(3);
+    const ref = await credentialRef(connected.providerCredential.id);
     for (const [, init] of fetch.mock.calls)
-      expect(new Headers(init?.headers).get("X-API-Key")).toBe(fields.apiKey);
+      expect(new Headers(init?.headers).get("sdp-credential-ref")).toBe(ref);
   });
 
   it("reserves GCP credentials before writing and includes Fireblocks containers in cleanup", async () => {
-    testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "gcp_secret_manager";
+    secretManager.factory.mockRestore();
+    const projectId = testEnv.GCP_SECRET_MANAGER_PROJECT_ID;
+    onTestFinished(() => {
+      testEnv.GCP_SECRET_MANAGER_PROJECT_ID = projectId;
+      testEnv.GCP_SECRET_MANAGER_SECRET_PREFIX = undefined;
+      testEnv.GCP_SECRET_MANAGER_API_BASE_URL = undefined;
+    });
     testEnv.GCP_SECRET_MANAGER_PROJECT_ID = "fireblocks-test";
     testEnv.GCP_SECRET_MANAGER_SECRET_PREFIX = "sdp-provider-credentials";
     testEnv.GCP_SECRET_MANAGER_API_BASE_URL = "https://gcp-fireblocks.test";
@@ -908,27 +963,20 @@ describe("Fireblocks CSR security", () => {
     ).toBe(409);
   });
 
-  it("authenticates real keychain requests with the generated CSR's public key", async () => {
+  it("stores the generated CSR's private key as the credential Safe Proxy signs with", async () => {
     const { data } = await (await request("/fireblocks/csr")).json();
     const publicKey = execFileSync("openssl", ["req", "-pubkey", "-noout"], {
       input: data.csr.csrPem,
       encoding: "utf8",
     });
-    const fetch = providerResponse();
+    providerResponse();
     await connect();
-    const headers = new Headers(required(required(fetch.mock.calls[0])[1]).headers);
-    const jwt = required(headers.get("Authorization")).replace(/^Bearer /, "");
-    const [header, payload, signature] = jwt.split(".");
-    expect(JSON.parse(Buffer.from(header, "base64url").toString()).alg).toBe("RS256");
-    expect(
-      verify(
-        "RSA-SHA256",
-        Buffer.from(`${header}.${payload}`),
-        publicKey,
-        Buffer.from(signature, "base64url")
-      )
-    ).toBe(true);
-    expect(headers.get("X-API-Key")).toBe(fields.apiKey);
+    const { apiSecretPem } = z
+      .object({ apiSecretPem: z.string() })
+      .parse(required(secretManager.writes[0]).payload);
+    expect(createPublicKey(apiSecretPem).export({ type: "spki", format: "der" })).toEqual(
+      createPublicKey(publicKey).export({ type: "spki", format: "der" })
+    );
   });
 
   it("refuses expired registrations and erases their staging keys", async () => {
@@ -1057,16 +1105,16 @@ describe("Fireblocks vault discovery and selection", () => {
   function selectedVaultResponses(secondStatus?: number) {
     return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       expect(init?.method).toBe("GET");
-      const path = new URL(String(input)).pathname;
-      if (path === "/v1/tap/active_policy") return Response.json({ policy: { rules: [] } });
-      if (path === "/v1/supported_assets") return Response.json([usdcCatalogueEntry()]);
+      const path = fireblocksPath(input);
+      if (path === "/v1/tap/active_policy") return fromProvider({ policy: { rules: [] } });
+      if (path === "/v1/supported_assets") return fromProvider([usdcCatalogueEntry()]);
       if (path.endsWith("/addresses_paginated"))
-        return Response.json({
+        return fromProvider({
           addresses: [{ address: path.includes("/7/") ? OTHER_ADDRESS : ADDRESS }],
         });
-      const id = path.split("/").at(-1);
-      if (id === "7" && secondStatus) return new Response(null, { status: secondStatus });
-      return Response.json({
+      const id = required(path.split("/").at(-1));
+      if (id === "7" && secondStatus) return fromProvider(null, { status: secondStatus });
+      return fromProvider({
         id,
         name: id === "7" ? "Operations" : "Treasury",
         assets: [{ id: "SOL_TEST" }],
@@ -1145,10 +1193,10 @@ describe("Fireblocks vault discovery and selection", () => {
       const registration = await newRegistration();
       fetch.mockClear().mockImplementation(async (input) => {
         if (String(input).includes("/7/")) {
-          if (httpStatus !== 200) return new Response(null, { status: httpStatus });
-          return Response.json({ addresses: [{ address: ADDRESS }] });
+          if (httpStatus !== 200) return fromProvider(null, { status: httpStatus });
+          return fromProvider({ addresses: [{ address: ADDRESS }] });
         }
-        return Response.json({ addresses: [{ address: ADDRESS }] });
+        return fromProvider({ addresses: [{ address: ADDRESS }] });
       });
       const response = await request(
         `/provider-credentials/${connected.providerCredential.id}/rotate`,
@@ -1164,7 +1212,7 @@ describe("Fireblocks vault discovery and selection", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
       if (rotation.status === "retry_unknown") {
         fetch.mockImplementation(async (input) =>
-          Response.json({
+          fromProvider({
             addresses: [{ address: String(input).includes("/7/") ? OTHER_ADDRESS : ADDRESS }],
           })
         );
@@ -1193,11 +1241,12 @@ describe("Fireblocks vault discovery and selection", () => {
       const rotated = (await response.json()).data;
       expect(rotated.rotation.status).toBe("success");
       const before = await attachedState(connected.connectionId);
+      const originalRef = await credentialRef(connected.providerCredential.id);
       fetch.mockClear().mockImplementation(async (input, init) => {
-        expect(new Headers(init?.headers).get("X-API-Key")).toBe(fields.apiKey);
+        expect(new Headers(init?.headers).get("sdp-credential-ref")).toBe(originalRef);
         if (String(input).includes("/7/") && httpStatus !== 200)
-          return new Response(null, { status: httpStatus });
-        return Response.json({ addresses: [{ address: ADDRESS }] });
+          return fromProvider(null, { status: httpStatus });
+        return fromProvider({ addresses: [{ address: ADDRESS }] });
       });
       const failed = await request(
         `/provider-credentials/${rotated.providerCredential.id}/rollback-rotation`,
@@ -1207,7 +1256,7 @@ describe("Fireblocks vault discovery and selection", () => {
       expect(await attachedState(connected.connectionId)).toEqual(before);
       expect(fetch).toHaveBeenCalledTimes(2);
       fetch.mockClear().mockImplementation(async (input) =>
-        Response.json({
+        fromProvider({
           addresses: [{ address: String(input).includes("/7/") ? OTHER_ADDRESS : ADDRESS }],
         })
       );
@@ -1265,9 +1314,9 @@ describe("Fireblocks vault discovery and selection", () => {
               publicKey: OTHER_ADDRESS,
             });
           }
-          return Response.json({ addresses: [{ address: OTHER_ADDRESS }] });
+          return fromProvider({ addresses: [{ address: OTHER_ADDRESS }] });
         }
-        return Response.json({ addresses: [{ address: ADDRESS }] });
+        return fromProvider({ addresses: [{ address: ADDRESS }] });
       });
       const response = await request(
         `/provider-credentials/${currentId}/${action === "rollback" ? "rollback-rotation" : action}`,
@@ -1448,7 +1497,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
       reconcileFireblocksProposals(testEnv)
     );
   function sent(fetch: ReturnType<typeof providerResponse>) {
-    return fetch.mock.calls.map(([url, init]) => [init?.method, new URL(String(url)).pathname]);
+    return fetch.mock.calls.map(([url, init]) => [init?.method, fireblocksPath(url)]);
   }
   /** A dashboard status read's poll lease, still held when the reconciler runs. */
   async function holdPollLease(id: string) {
@@ -1500,9 +1549,9 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     fetch.mockReset().mockImplementation(async (url, init) => {
       if (String(url).endsWith("/cancel") && init?.method === "POST") {
         status = "CANCELLED";
-        return Response.json({ success: true });
+        return fromProvider({ success: true });
       }
-      return Response.json(signingAnswer(id, status));
+      return fromProvider(signingAnswer(id, status));
     });
     return {
       id,
@@ -1634,7 +1683,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
   it("records a signing proposal's status from the provider's answer and hands the reconciler no signature", async () => {
     const fixture = await tracked();
     fixture.fetch.mockResolvedValue(
-      Response.json({
+      fromProvider({
         ...signingAnswer(fixture.id, "SIGNED"),
         signedMessages: [{ signature: { fullSig: "ab".repeat(64) } }],
       })
@@ -1674,7 +1723,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
       const before = (await repo.require(fixture.id)).state;
       if (leaseHeld) await holdPollLease(fixture.id);
       fixture.fetch.mockResolvedValue(
-        Response.json({ ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"), ...patch })
+        fromProvider({ ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"), ...patch })
       );
       await expect(reconcile()).rejects.toThrow("Fireblocks proposal reconciliation failed");
       expect((await repo.require(fixture.id)).state).toEqual(before);
@@ -1709,7 +1758,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
   it("never cancels a provider response with a different vault", async () => {
     const fixture = await tracked();
     fixture.fetch.mockResolvedValue(
-      Response.json({
+      fromProvider({
         ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"),
         source: { type: "VAULT_ACCOUNT", id: "other-vault" },
       })
@@ -1727,7 +1776,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     const fixture = await tracked();
     const original = required(fixture.fetch.getMockImplementation());
     fixture.fetch.mockImplementation(async (url, init) =>
-      String(url).endsWith("/cancel") ? Response.json({ success: false }) : original(url, init)
+      String(url).endsWith("/cancel") ? fromProvider({ success: false }) : original(url, init)
     );
     const response = await request(`/fireblocks/proposals/signing/${fixture.id}/cancel`, {});
     expect(response.status, await response.clone().text()).toBe(200);

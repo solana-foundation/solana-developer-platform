@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { MOVEMENTS } from "@sdp/types/movements";
 import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, aroundEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +8,6 @@ import {
   runWithTenantDatabaseIdentity,
 } from "@/db/identity";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
-import * as credentialSecretStore from "@/services/credential-secret-store";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet } from "@/test/helpers/custody";
@@ -18,10 +16,12 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   seedUnreadPrivyWallet,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyBase } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { ProposalAdmissionRefusedError } from "./admitted-transfer-proposer";
@@ -43,14 +43,8 @@ const binding = {
   assetId: "SOL_TEST",
   sourceAddress,
 };
-const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
-const testEnv: Env = {
-  ...env,
-  SDP_RELEASE_CHANNEL: "experimental",
-  CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
-};
+const stored = testSecretManagerCredential(credentialId);
+const testEnv: Env = { ...env, SDP_RELEASE_CHANNEL: "experimental" };
 
 aroundEach((runTest) =>
   runWithSystemDatabaseIdentity("cron:reconcile-custody-proposals", () => inSandboxScope(runTest))
@@ -89,18 +83,6 @@ beforeEach(async () => {
     createdBy: userId,
     grants: MOVEMENTS["payments.transfer"].actions,
   });
-  const stored = await credentialSecretStore
-    .createCredentialSecretStore(testEnv, "encrypted_db")
-    .write({
-      orgId: organizationId,
-      provider: "fireblocks",
-      providerCredentialId: credentialId,
-      payload: {
-        apiKey: "retained-tenant-key",
-        apiSecretPem: privateKey,
-        vaultAccountId: binding.vaultAccountId,
-      },
-    });
   await db.transaction(async (tx) => {
     await insertTestStoredProviderCredential(tx, {
       id: credentialId,
@@ -109,6 +91,7 @@ beforeEach(async () => {
       provider: "fireblocks",
       label: "Fireblocks",
       stored,
+      credentialFingerprint: "sha256:proposal_recovery_api_user",
       displayMetadata: {},
       status: "active",
       credentialVersion: 1,
@@ -123,6 +106,7 @@ beforeEach(async () => {
       projectId,
       provider: "fireblocks",
       credential: { id: credentialId, projectId },
+      fireblocksVaultAccountId: binding.vaultAccountId,
       status: "pending",
       setupMetadata: {},
       providerAccountFingerprint: binding.accountFingerprint,
@@ -171,12 +155,10 @@ function asKey<T>(work: () => T): T {
 describe("retained proposal recovery waist", () => {
   it("rejects a tenant caller before resolving recovery capabilities", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     await expect(
       runWithTenantDatabaseIdentity({ organizationId }, () => recovery())
     ).rejects.toThrow("Custody proposal recovery requires the recovery worker");
     expect(fetch).not.toHaveBeenCalled();
-    expect(secretRead).not.toHaveBeenCalled();
   });
 
   it.each(["cron:track-pending-transfers", "cron:another-worker"])(
@@ -193,20 +175,16 @@ describe("retained proposal recovery waist", () => {
       runWithoutDatabaseIdentity("test:no-recovery-identity", () => recovery())
     ).rejects.toThrow("Custody proposal recovery requires the recovery worker");
   });
-  it("constructs without credential reads or provider calls", async () => {
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
+  it("constructs without provider calls", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
     await recovery();
-    expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("re-admits the live principal without decrypting a credential or making an RPC", async () => {
+  it("re-admits the live principal without a provider call or an RPC", async () => {
     const controller = await recovery();
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const fetch = vi.spyOn(globalThis, "fetch");
     await expect(asKey(() => controller.admit())).resolves.toBeUndefined();
-    expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -302,7 +280,6 @@ describe("retained proposal recovery waist", () => {
     "retries a pending connection whose last check is %s and recovers after activation",
     async (lastCheckStatus) => {
       const controller = await recovery();
-      const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
       const fetch = vi.spyOn(globalThis, "fetch");
       await getDb(env).execute(
         "UPDATE custody_connections SET status = 'pending', activated_at = NULL, last_check_status = ? WHERE id = ?",
@@ -319,14 +296,12 @@ describe("retained proposal recovery waist", () => {
         [connectionId]
       );
       await expect(asKey(() => controller.admit())).resolves.toBeUndefined();
-      expect(secretRead).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
     }
   );
 
   it("retries a release-channel configuration failure after the channel is restored", async () => {
     const controller = await recovery();
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const fetch = vi.spyOn(globalThis, "fetch");
     testEnv.SDP_RELEASE_CHANNEL = "stable";
     const admission = asKey(() => controller.admit());
@@ -337,7 +312,6 @@ describe("retained proposal recovery waist", () => {
     await expect(admission).rejects.not.toBeInstanceOf(ProposalAdmissionRefusedError);
     testEnv.SDP_RELEASE_CHANNEL = "experimental";
     await expect(asKey(() => controller.admit())).resolves.toBeUndefined();
-    expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -377,7 +351,7 @@ describe("retained proposal recovery waist", () => {
     );
     const controller = await recovery();
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) =>
-      Response.json(
+      fromProvider(
         init?.method === "POST"
           ? { success: true }
           : {
@@ -398,14 +372,16 @@ describe("retained proposal recovery waist", () => {
     });
     const access = await controller.prepare();
     await expect(controller.cancel("xfr_original", access)).resolves.toBe(true);
-    const base = "https://sandbox-api.fireblocks.io";
+    const base = safeProxyBase("fireblocks", "devnet");
     expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
       [`${base}/v1/transactions/external_tx_id/xfr_original`, "GET"],
       [`${base}/v1/transactions/external_tx_id/xfr_original`, "GET"],
       [`${base}/v1/transactions/provider-transaction/cancel`, "POST"],
     ]);
     for (const [, init] of fetch.mock.calls)
-      expect(new Headers(required(init).headers).get("X-API-Key")).toBe("retained-tenant-key");
+      expect(new Headers(required(init).headers).get("sdp-credential-ref")).toBe(
+        stored.secretVersionRef
+      );
   });
 
   it("keeps provider credential deactivation effective for retained cancellation", async () => {
@@ -414,14 +390,12 @@ describe("retained proposal recovery waist", () => {
       "UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
       [credentialId]
     );
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const fetch = vi.spyOn(globalThis, "fetch");
     await expect(controller.prepare()).rejects.toThrow("Custody Connection is unavailable");
-    expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("rejects a different tenant before decrypting retained credentials", async () => {
+  it("rejects a different tenant before any provider request", async () => {
     const controller = await new CustodyRuntimeTargets(
       getDb(env),
       testEnv
@@ -430,10 +404,8 @@ describe("retained proposal recovery waist", () => {
       binding,
       "payments.transfer"
     );
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const fetch = vi.spyOn(globalThis, "fetch");
     await expect(controller.prepare()).rejects.toThrow("Custody wallet");
-    expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -499,8 +471,7 @@ describe("retained Fireblocks wallet resolution", () => {
     },
   ];
 
-  it("refuses a recorded binding that names another vault account, reading no credential", async () => {
-    const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
+  it("refuses a recorded binding that names another vault account, sending nothing", async () => {
     const fetch = vi.spyOn(globalThis, "fetch");
     const reader = await targets().proposalReader(
       { organizationId, projectId, custodyWalletId },
@@ -510,7 +481,6 @@ describe("retained Fireblocks wallet resolution", () => {
       code: "CONFLICT",
       message: transferMismatch,
     });
-    expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -525,7 +495,6 @@ describe("retained Fireblocks wallet resolution", () => {
         walletId: "privy_wallet_proposal_recovery",
         publicKey: otherWalletAddress,
       });
-      const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
       const fetch = vi.spyOn(globalThis, "fetch");
       await expect(open("cwlt_proposal_recovery_missing")).rejects.toMatchObject({
         code: "NOT_FOUND",
@@ -535,7 +504,6 @@ describe("retained Fireblocks wallet resolution", () => {
         code: "CONFLICT",
         message: mismatch,
       });
-      expect(secretRead).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
     }
   );

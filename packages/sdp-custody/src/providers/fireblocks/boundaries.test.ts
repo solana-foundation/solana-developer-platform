@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it, vi } from "vitest";
 import { type ProviderCallFailure, UnattributedCallError } from "#/outcome";
@@ -6,21 +5,13 @@ import type { CreateWalletRequest } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
-import { testRuntime } from "#/test/runtime";
+import { wireSender } from "#/test/wire-sender";
 import { FireblocksApiError } from "./http";
 import { isFireblocksNativeAsset } from "./native-asset";
 import { createFireblocksVaultWallet } from "./provisioning";
-import { createFireblocksSender, type FireblocksCredential } from "./sender";
 import { listFireblocksVaults } from "./vaults";
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const { address: VAULT_ADDRESS } = await generateKeyPairSigner();
-function access(): FireblocksCredential {
-  return {
-    apiKey: crypto.randomUUID(),
-    apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-  };
-}
 const noSleep: CustodyProvisioningRuntime["sleep"] = async () => {};
 const CREATE_REQUEST: CreateWalletRequest = {
   organizationId: "org",
@@ -31,7 +22,7 @@ const CREATE_REQUEST: CreateWalletRequest = {
   label: null,
 };
 async function provision(sleep: CustodyProvisioningRuntime["sleep"]) {
-  const sender = await createFireblocksSender(access());
+  const sender = wireSender("fireblocks");
   return createFireblocksVaultWallet(
     (request) => sender(request, new AbortController().signal),
     CREATE_REQUEST,
@@ -178,12 +169,9 @@ describe("Fireblocks provider boundaries", () => {
       { accounts: [{ id: "../other", name: "Vault", assets: [] }] },
       { accounts: [], paging: { after: 7 } },
     ]) {
-      await expect(
-        listFireblocksVaults(
-          testRuntime(async () => Response.json(page)),
-          access()
-        )
-      ).rejects.toThrow("Invalid Fireblocks vault page");
+      await expect(listFireblocksVaults(async () => ({ status: 200, body: page }))).rejects.toThrow(
+        "Invalid Fireblocks vault page"
+      );
     }
   });
 });

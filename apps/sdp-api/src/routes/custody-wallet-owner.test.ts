@@ -16,7 +16,7 @@ import {
 } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import {
   privyWalletCreated,
@@ -55,10 +55,6 @@ const CACHED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-const originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
-const originalPrivyAppId = env.PRIVY_APP_ID;
-const originalPrivyAppSecret = env.PRIVY_APP_SECRET;
-
 async function seedFixture(): Promise<void> {
   const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
   await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
@@ -95,12 +91,6 @@ async function seedFixture(): Promise<void> {
     label: "Managed",
     purpose: "root",
   });
-  const stored = await writeTestPrivyCredentialSecret(env, {
-    organizationId: ORGANIZATION_ID,
-    credentialId: CREDENTIAL_ID,
-    appId: "wallet-owner-app",
-    appSecret: "wallet-owner-secret",
-  });
   await getDb(env).transaction((tx) =>
     seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,
@@ -108,7 +98,7 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored,
+      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -172,18 +162,12 @@ async function readWalletRows() {
 
 describe("Custody wallet owner contract", () => {
   beforeEach(async () => {
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString("base64");
-    env.PRIVY_APP_ID = "managed-wallet-owner-app";
-    env.PRIVY_APP_SECRET = "managed-wallet-owner-secret";
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
   });
 
   afterEach(async () => {
-    env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
-    env.PRIVY_APP_ID = originalPrivyAppId;
-    env.PRIVY_APP_SECRET = originalPrivyAppSecret;
     await clearKVStores(env);
   });
 

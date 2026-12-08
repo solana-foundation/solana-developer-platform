@@ -13,12 +13,19 @@ function makeEnv(overrides: Partial<Record<keyof Env, string>> = {}): Env {
     CUSTODY_KMS_KEY_NAME: "projects/p/locations/l/keyRings/r/cryptoKeys/k",
     SDP_RELEASE_CHANNEL: "stable",
     API_KEY_PEPPER: "unit-pepper",
+    SDP_SAFE_PROXY_PORT: "8790",
     ...overrides,
   } as Env;
 }
 
 describe("server boot checks", () => {
   installClusterRpcStub();
+
+  it("runs the Safe Proxy boot check", () => {
+    expect(() => assertRequiredEnv(makeEnv({ SDP_SAFE_PROXY_PORT: "" }))).toThrow(
+      /SDP_SAFE_PROXY_PORT/
+    );
+  });
 
   it("runs the release channel boot check", () => {
     expect(() => assertRequiredEnv(makeEnv())).not.toThrow();

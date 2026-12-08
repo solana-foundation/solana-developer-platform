@@ -1,14 +1,16 @@
-import { generateKeyPairSync } from "node:crypto";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
+import type { JsonValue } from "@/lib/idempotency";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
+import { env } from "@/test/helpers/env";
 import {
   fireblocksProposalAccess,
   TEST_FIREBLOCKS_INTENT as intent,
 } from "@/test/helpers/fireblocks-transfers";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyBase } from "@/test/helpers/safe-proxy";
 import {
   admittedTransferProposer,
   ProposalNotSentError,
@@ -17,19 +19,11 @@ import {
   proposalRecovery,
 } from "./admitted-transfer-proposer";
 
-const FIREBLOCKS_API = "https://sandbox-api.fireblocks.io";
-const API_KEY = "tenant-key";
-// A real RSA key: the Fireblocks client signs a JWT before it sends anything.
-const API_SECRET_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
+const FIREBLOCKS_API = safeProxyBase("fireblocks", "devnet");
+const CREDENTIAL_REF = "projects/sdp-test/secrets/pcred_test_fireblocks/versions/1";
 const { address: SOURCE } = await generateKeyPairSigner();
 const { address: DESTINATION } = await generateKeyPairSigner();
-const access = fireblocksProposalAccess({
-  publicKey: SOURCE,
-  apiKey: API_KEY,
-  apiSecretPem: API_SECRET_PEM,
-});
+const access = fireblocksProposalAccess({ publicKey: SOURCE, credentialRef: CREDENTIAL_REF });
 const request = {
   externalId: "xfr_1",
   intent,
@@ -58,10 +52,10 @@ const detail = {
 };
 
 /** Fireblocks answering a create, a read of `read`, and a cancellation. */
-function fireblocks(read: Record<string, unknown>) {
+function fireblocks(read: JsonValue) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-    if (init?.method !== "POST") return Response.json(read);
-    return Response.json(
+    if (init?.method !== "POST") return fromProvider(read);
+    return fromProvider(
       String(url).endsWith("/cancel") ? { success: true } : { id: "fb-1", status: "SUBMITTED" }
     );
   });
@@ -105,8 +99,11 @@ describe("admittedTransferProposer", () => {
     const proposer = admittedTransferProposer(
       {
         prepare: async () => access,
-        propose: async () =>
-          fireblocksProposalAccess({ publicKey: SOURCE, apiSecretPem: "not a private key" }),
+        // No Safe Proxy to send through.
+        propose: async () => ({
+          ...access,
+          route: { ...access.route, env: { ...env, SDP_SAFE_PROXY_PORT: undefined } },
+        }),
       },
       async () => admitted,
       context
@@ -138,7 +135,7 @@ describe("admittedTransferProposer", () => {
     expect(sent(fetch)).toEqual([[`${FIREBLOCKS_API}/v1/transactions`, "POST"]]);
     const init = required(required(fetch.mock.calls[0])[1]);
     const headers = new Headers(init.headers);
-    expect(headers.get("X-API-Key")).toBe(API_KEY);
+    expect(headers.get("sdp-credential-ref")).toBe(CREDENTIAL_REF);
     // A retried create carries the same key, so Fireblocks answers it with the first transfer.
     expect(headers.get("Idempotency-Key")).toBe("xfr_1");
     expect(JSON.parse(String(init.body))).toEqual({
@@ -171,7 +168,7 @@ describe("admittedTransferProposer", () => {
   it("prepares USDC as the asset Fireblocks lists for its mint, read once per credential version", async () => {
     const usdc = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Response.json([
+      fromProvider([
         {
           id: "USDC_SOL_TEST",
           type: "SOL_ASSET",
@@ -181,11 +178,7 @@ describe("admittedTransferProposer", () => {
         },
       ])
     );
-    const connection = {
-      publicKey: SOURCE,
-      apiSecretPem: API_SECRET_PEM,
-      connectionId: "cconn_usdc",
-    };
+    const connection = { publicKey: SOURCE, connectionId: "cconn_usdc" };
     const prepare = (credentialVersion: number) =>
       admittedTransferProposer(
         {
@@ -270,7 +263,7 @@ describe("proposalRecovery", () => {
       [`${FIREBLOCKS_API}/v1/transactions/${detail.id}/cancel`, "POST"],
     ]);
     for (const [, init] of fetch.mock.calls)
-      expect(new Headers(required(init).headers).get("X-API-Key")).toBe(API_KEY);
+      expect(new Headers(required(init).headers).get("sdp-credential-ref")).toBe(CREDENTIAL_REF);
   });
 
   it("resolves access only through prepare: a claimed cancellation reuses it without setup I/O", async () => {
@@ -291,8 +284,8 @@ describe("proposalRecovery", () => {
   it("rechecks provider progress across the durable claim before cancelling", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json(detail))
-      .mockResolvedValueOnce(Response.json({ ...detail, status: "COMPLETED" }));
+      .mockResolvedValueOnce(fromProvider(detail))
+      .mockResolvedValueOnce(fromProvider({ ...detail, status: "COMPLETED" }));
     const loadAccess = vi.fn(async () => access);
     const recovery = proposalRecovery(loadAccess, intent, async () => {});
     expect(required(await recovery.read(request.externalId)).phase).toBe("pending");
@@ -330,9 +323,9 @@ describe("proposalRecovery", () => {
   it("re-reads the bound transaction before retrying a negative cancellation acknowledgment", async () => {
     let cancellationAttempts = 0;
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      if (init?.method !== "POST") return Response.json(detail);
+      if (init?.method !== "POST") return fromProvider(detail);
       cancellationAttempts += 1;
-      return Response.json({ success: cancellationAttempts > 1 });
+      return fromProvider({ success: cancellationAttempts > 1 });
     });
     const recovery = proposalRecovery(
       async () => access,
@@ -352,7 +345,7 @@ describe("proposalRecovery", () => {
   it("does not cancel an external id missing from the provider", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => Response.json({}, { status: 404 }));
+      .mockImplementation(async () => fromProvider({}, { status: 404 }));
     const recovery = proposalRecovery(
       async () => access,
       intent,
@@ -365,7 +358,7 @@ describe("proposalRecovery", () => {
   it("reports an unanswered cancellation as possibly executed, without retrying it", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "POST") throw new Error("connection lost after acceptance");
-      return Response.json(detail);
+      return fromProvider(detail);
     });
     const recovery = proposalRecovery(
       async () => access,
@@ -384,7 +377,7 @@ describe("proposalCanceller", () => {
   it("leaves provider POST failures untagged: they may have been accepted", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "POST") throw new Error("connection lost after acceptance");
-      return Response.json(detail);
+      return fromProvider(detail);
     });
     const canceller = proposalCanceller(async () => access, intent);
     await expect(canceller.cancel(detail.id, access)).rejects.toMatchObject({

@@ -1,3 +1,5 @@
+import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import { PROVIDER_CREDENTIAL_STATUSES } from "@sdp/types/custody";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -28,6 +30,7 @@ import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { DEFAULT_PROJECT_NAME } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyBase, safeProxyRequest } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, seedRateLimit } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
@@ -92,6 +95,7 @@ async function seedActiveProjectCredential(): Promise<void> {
     provider: "privy",
     label: "Project Privy",
     stored,
+    credentialFingerprint: fingerprint,
     displayMetadata: { appIdSuffix: APP_ID.slice(-4) },
     status: "active",
     credentialVersion: 1,
@@ -108,6 +112,7 @@ async function seedActiveProjectCredential(): Promise<void> {
     projectId: PROJECT_A_ID,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status: "pending",
     setupMetadata: {},
     providerAccountFingerprint: fingerprint,
@@ -208,6 +213,24 @@ async function lifecycleAuditAttempts(action: "submit" | "rotate" | "rollback") 
   );
 }
 
+/** Privy's answer to one request, whether the API reaches Privy directly or through Safe Proxy. */
+interface PrivyAnswer {
+  status: number;
+  body: JsonValue;
+}
+type PrivyFake = (request: Request) => PrivyAnswer | Promise<PrivyAnswer>;
+
+const PRIVY_ACCEPTS: PrivyAnswer = { status: 200, body: { data: [] } };
+const PRIVY_REFUSES: PrivyAnswer = { status: 401, body: null };
+const PRIVY_UNAVAILABLE: PrivyAnswer = { status: 503, body: null };
+
+/** Privy answering each request with the next of `answers`, and with the last one after that. */
+function privyAnswering(...answers: [PrivyAnswer, ...PrivyAnswer[]]) {
+  const privy = vi.fn<PrivyFake>();
+  for (const answer of answers.slice(0, -1)) privy.mockReturnValueOnce(answer);
+  return privy.mockReturnValue(required(answers.at(-1)));
+}
+
 function mockGcpRotation(
   options: {
     beforeAddResponse?: () => Promise<void>;
@@ -215,6 +238,7 @@ function mockGcpRotation(
     destroyFailure?: boolean;
     writeFailure?: "create" | "lost_response";
     privyStatuses?: number[];
+    privy?: PrivyFake;
   } = {}
 ) {
   env.CREDENTIAL_SECRET_STORE_BACKEND = "gcp_secret_manager";
@@ -232,8 +256,16 @@ function mockGcpRotation(
         ? new Response("1234567890")
         : Response.json({ access_token: "gcp-test-token", expires_in: 300 });
     }
-    if (url.hostname === "api.privy.io") {
-      return Response.json({ data: [] }, { status: options.privyStatuses?.shift() ?? 200 });
+    const request = new Request(input, init);
+    const proxied = safeProxyRequest(request);
+    if (url.hostname === "api.privy.io" || proxied?.provider === "privy") {
+      const answer = await (options.privy?.(request) ?? {
+        status: options.privyStatuses?.shift() ?? 200,
+        body: { data: [] },
+      });
+      return proxied
+        ? fromProvider(answer.body, { status: answer.status })
+        : Response.json(answer.body, { status: answer.status });
     }
     if (url.hostname !== "gcp-lifecycle.test") throw new Error("Unexpected provider request");
     // Accept either project spelling while GCP responses and inventory stay canonical.
@@ -256,10 +288,6 @@ function mockGcpRotation(
       await options.beforeAddResponse?.();
       if (options.writeFailure === "lost_response") throw new Error("Lost GCP response");
       return Response.json({ name: versionRef });
-    }
-    if (url.pathname.endsWith(":access")) {
-      const versionRef = resourceRef.slice(0, -":access".length);
-      return Response.json({ payload: { data: versions.get(versionRef) } });
     }
     if (url.pathname.endsWith("/versions")) {
       const secretRef = resourceRef.slice(0, -"/versions".length);
@@ -376,73 +404,6 @@ describe("provider credential lifecycle", () => {
     expect(gcp.versions.size).toBe(1);
   });
 
-  it("keeps scan ownership with each GCP container across backend changes", async () => {
-    const gcp = mockGcpRotation();
-    let current = CREDENTIAL_ID;
-    for (const [index, backend] of (
-      ["gcp_secret_manager", "encrypted_db", "gcp_secret_manager"] as const
-    ).entries()) {
-      env.CREDENTIAL_SECRET_STORE_BACKEND = backend;
-      const response = await lifecycleRequest(`/provider-credentials/${current}/rotate`, {
-        method: "POST",
-        key: `backend-change-${index}`,
-        body: {
-          provider: "privy",
-          fields: { appId: APP_ID, appSecret: `backend-change-secret-${index}` },
-        },
-      });
-      expect(response.status).toBe(200);
-      current = credentialResponseSchema.parse(await response.json()).data.providerCredential.id;
-    }
-    const rows = await getDb(env).queryMany<{
-      storage_backend: string;
-      owns_scan: boolean;
-      secret_ref: string | null;
-    }>(
-      "SELECT storage_backend, secret_next_scan_at IS NOT NULL AS owns_scan, secret_ref FROM provider_credentials ORDER BY credential_version"
-    );
-    expect(rows.map((row) => row.storage_backend)).toEqual([
-      "encrypted_db",
-      "gcp_secret_manager",
-      "encrypted_db",
-      "gcp_secret_manager",
-    ]);
-    expect(rows.map((row) => row.owns_scan)).toEqual([false, true, false, true]);
-    expect(required(rows[1]).secret_ref).not.toBe(required(rows[3]).secret_ref);
-    expect(gcp.versions.size).toBe(2);
-  });
-
-  it.each(["gcp_secret_manager", "encrypted_db"] as const)(
-    "rolls back to the persisted %s backend after changing the write backend",
-    async (previousBackend) => {
-      const gcp = mockGcpRotation();
-      if (previousBackend === "gcp_secret_manager") await seedActiveGcpCredential(gcp);
-      env.CREDENTIAL_SECRET_STORE_BACKEND =
-        previousBackend === "gcp_secret_manager" ? "encrypted_db" : "gcp_secret_manager";
-      const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
-        method: "POST",
-        key: `rollback-backend-${previousBackend}`,
-        body: {
-          provider: "privy",
-          fields: { appId: APP_ID, appSecret: "backend-rollback-secret" },
-        },
-      });
-      expect(rotated.status).toBe(200);
-      const current = credentialResponseSchema.parse(await rotated.json()).data.providerCredential
-        .id;
-      const rollback = await lifecycleRequest(
-        `/provider-credentials/${current}/rollback-rotation`,
-        {
-          method: "POST",
-        }
-      );
-      expect(rollback.status).toBe(200);
-      expect(await activeConnectionCredentialIds()).toEqual([
-        { provider_credential_id: CREDENTIAL_ID },
-      ]);
-    }
-  );
-
   it("shared-container cleanup preserves a rotation adopted after a lost COMMIT reply", async () => {
     const db = getDb(env);
     const runTransaction = db.transaction.bind(db);
@@ -555,6 +516,7 @@ describe("provider credential lifecycle", () => {
       scope: "project",
       source: "stored",
       stored,
+      credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
       displayMetadata: {},
       version: 1,
       rotatedFromId: null,
@@ -690,11 +652,8 @@ describe("provider credential lifecycle", () => {
   });
 
   it("keeps a pending child visible and cancelable after its eligible parent is deactivated", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE);
+    mockGcpRotation({ privy });
     const pending = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-parent-deactivation",
@@ -709,7 +668,7 @@ describe("provider credential lifecycle", () => {
     await db.execute(
       "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now()"
     );
-    providerFetch.mockClear();
+    privy.mockClear();
 
     const parent = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/deactivate`, {
       method: "POST",
@@ -745,7 +704,7 @@ describe("provider credential lifecycle", () => {
         "SELECT resource_id FROM audit_logs WHERE action = 'deactivate' ORDER BY resource_id"
       )
     ).toEqual([CREDENTIAL_ID, childId].sort().map((resource_id) => ({ resource_id })));
-    expect(providerFetch).not.toHaveBeenCalled();
+    expect(privy).not.toHaveBeenCalled();
   });
 
   describe("unreferenced current Credential deactivation", () => {
@@ -1186,17 +1145,11 @@ describe("provider credential lifecycle", () => {
     "refuses %s before provider calls or state changes when its quota is exhausted",
     async (action) => {
       vi.spyOn(Date, "now").mockReturnValue(Date.now());
-      const providerFetch = vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockImplementation(() =>
-          Promise.resolve(
-            action === "rollback"
-              ? Response.json({ data: [] })
-              : new Response(null, { status: 503 })
-          )
-        );
-      vi.stubGlobal("fetch", providerFetch);
+      const privy = privyAnswering(
+        PRIVY_ACCEPTS,
+        action === "rollback" ? PRIVY_ACCEPTS : PRIVY_UNAVAILABLE
+      );
+      mockGcpRotation({ privy });
       const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
         method: "POST",
         key: "rotate-before-quota-test",
@@ -1207,7 +1160,7 @@ describe("provider credential lifecycle", () => {
       const before = await (await readConnectionCredential()).json();
       const quota = action === "complete-rotation" ? "credential-rotation" : "credential-recovery";
       await seedRateLimit(env, `metered:${quota}:org:${ORGANIZATION_ID}`, 20);
-      providerFetch.mockClear();
+      privy.mockClear();
 
       const response = await lifecycleRequest(
         `/provider-credentials/${data.providerCredential.id}/${action === "rollback" ? "rollback-rotation" : action}`,
@@ -1216,7 +1169,7 @@ describe("provider credential lifecycle", () => {
 
       expect(response.status).toBe(429);
       expect(await response.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
-      expect(providerFetch).not.toHaveBeenCalled();
+      expect(privy).not.toHaveBeenCalled();
       const after = await (await readConnectionCredential()).json();
       expect(after.data).toEqual(before.data);
     }
@@ -1248,6 +1201,7 @@ describe("provider credential lifecycle", () => {
       provider: "privy",
       label: "Foreign Privy",
       stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "foreign-ciphertext" },
+      credentialFingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
       displayMetadata: {},
       status: "active",
       credentialVersion: 1,
@@ -1282,8 +1236,8 @@ describe("provider credential lifecycle", () => {
   });
 
   it("rotates the referencing connection after one continuity check", async () => {
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
 
     const response = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
@@ -1301,7 +1255,23 @@ describe("provider credential lifecycle", () => {
       rotation: { status: "success" },
     });
     expect(body.data.providerCredential.id).not.toBe(CREDENTIAL_ID);
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    const candidate = z
+      .object({ credential_fingerprint: z.string(), secret_version_ref: z.string() })
+      .parse(
+        await getDb(env).queryOne(
+          "SELECT credential_fingerprint, secret_version_ref FROM provider_credentials WHERE id = ?",
+          [body.data.providerCredential.id]
+        )
+      );
+    expect(candidate.credential_fingerprint).toBe(
+      "sha256:0ddf6bd515ebb9a62bde2689daa7c68038f98c2ad68b678ba6ad0dca02946df2"
+    );
+    expect(
+      privy.mock.calls.map(([request]) => [request.url, request.headers.get("sdp-credential-ref")])
+    ).toEqual([
+      ["https://api.privy.io/v1/wallets", null],
+      [`${safeProxyBase("privy", "devnet")}/v1/wallets`, candidate.secret_version_ref],
+    ]);
 
     const auditRows = await getDb(env).queryMany<{ metadata: string; user_id: string }>(
       "SELECT metadata, user_id FROM audit_logs ORDER BY ledger_sequence"
@@ -1369,8 +1339,8 @@ describe("provider credential lifecycle", () => {
   it("rolls back the whole cutover when retiring the predecessor fails", async () => {
     const logger = getLogger();
     const errorLog = vi.spyOn(logger, "error").mockImplementation(() => logger);
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
     const db = getDb(env);
     await db.execute(
       `ALTER TABLE provider_credentials
@@ -1400,7 +1370,7 @@ describe("provider credential lifecycle", () => {
       expect(JSON.stringify(errorLog.mock.calls)).not.toContain(
         "sdp_test_fail_provider_credential_retirement"
       );
-      expect(providerFetch).toHaveBeenCalledTimes(2);
+      expect(privy).toHaveBeenCalledTimes(2);
       expect(
         await db.queryMany<{
           id: string;
@@ -1995,11 +1965,8 @@ describe("provider credential lifecycle", () => {
   });
 
   it("rejects only the candidate when Privy rejects the new credentials after accepting the preflight", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 401 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_REFUSES);
+    mockGcpRotation({ privy });
 
     const response = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
@@ -2064,11 +2031,8 @@ describe("provider credential lifecycle", () => {
   });
 
   it("audits a rejected rotation once across replays", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 401 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_REFUSES);
+    mockGcpRotation({ privy });
     const request = {
       method: "POST" as const,
       key: "rotate-rejected-audit",
@@ -2087,12 +2051,12 @@ describe("provider credential lifecycle", () => {
     const replay = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, request);
     expect(replay.status).toBe(200);
     expect(await rotationFailureEvents()).toEqual(events);
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(privy).toHaveBeenCalledTimes(2);
   });
 
   it("rejects a valid credential for a different Privy account without changing the current credential", async () => {
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
     const db = getDb(env);
     const original = await db.queryOne("SELECT * FROM provider_credentials WHERE id = ?", [
       CREDENTIAL_ID,
@@ -2116,7 +2080,7 @@ describe("provider credential lifecycle", () => {
       },
     });
     expect(body.data.providerCredential.id).not.toBe(CREDENTIAL_ID);
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(privy).toHaveBeenCalledTimes(2);
     expect(
       await db.queryOne("SELECT * FROM provider_credentials WHERE id = ?", [CREDENTIAL_ID])
     ).toEqual(original);
@@ -2126,22 +2090,28 @@ describe("provider credential lifecycle", () => {
       )
     ).toEqual([{ id: CONNECTION_A_ID, provider_credential_id: CREDENTIAL_ID }]);
     expect(
-      await db.queryOne<{
-        status: string;
-        last_failure_code: string | null;
-        rotated_from_provider_credential_id: string | null;
-        encrypted_secret_payload: string | null;
-      }>(
-        `SELECT status, last_failure_code, rotated_from_provider_credential_id,
-                encrypted_secret_payload
-         FROM provider_credentials WHERE id = ?`,
-        [body.data.providerCredential.id]
-      )
+      z
+        .object({
+          status: z.enum(PROVIDER_CREDENTIAL_STATUSES),
+          last_failure_code: z.string().nullable(),
+          rotated_from_provider_credential_id: z.string().nullable(),
+          credential_fingerprint: z.string().nullable(),
+        })
+        .strict()
+        .parse(
+          await db.queryOne(
+            `SELECT status, last_failure_code, rotated_from_provider_credential_id,
+                    credential_fingerprint
+             FROM provider_credentials WHERE id = ?`,
+            [body.data.providerCredential.id]
+          )
+        )
     ).toEqual({
       status: "failed_validation",
       last_failure_code: "provider_account_mismatch",
       rotated_from_provider_credential_id: CREDENTIAL_ID,
-      encrypted_secret_payload: null,
+      credential_fingerprint:
+        "sha256:cb2123b7f6ae2161a01f74827ef458aadaf97df14cb10de7506fe2251b38881f",
     });
     expect(await rotationFailureEvents()).toEqual([
       {
@@ -2153,11 +2123,8 @@ describe("provider credential lifecycle", () => {
   });
 
   it("emits one rejection outcome when two completions reject the same candidate", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE);
+    mockGcpRotation({ privy });
     const pending = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-concurrent-rejection",
@@ -2170,10 +2137,10 @@ describe("provider credential lifecycle", () => {
     const bothChecking = new Promise<void>((resolve) => {
       releaseChecks = resolve;
     });
-    providerFetch.mockImplementation(async () => {
+    privy.mockImplementation(async () => {
       if (++checksStarted === 2) releaseChecks();
       await bothChecking;
-      return new Response(null, { status: 401 });
+      return PRIVY_REFUSES;
     });
 
     const results = await Promise.all([
@@ -2205,11 +2172,8 @@ describe("provider credential lifecycle", () => {
   it("keeps a rejection intent unresolved when the COMMIT response is lost", async () => {
     const logger = getLogger();
     const warning = vi.spyOn(logger, "warn").mockImplementation(() => logger);
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE);
+    mockGcpRotation({ privy });
     const pending = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-rejection-commit-unknown",
@@ -2217,7 +2181,7 @@ describe("provider credential lifecycle", () => {
     });
     const { data } = credentialResponseSchema.parse(await pending.json());
     const candidateId = data.providerCredential.id;
-    providerFetch.mockResolvedValue(new Response(null, { status: 401 }));
+    privy.mockReturnValue(PRIVY_REFUSES);
     const db = getDb(env);
     const runTransaction = db.transaction.bind(db);
     vi.spyOn(db, "transaction").mockImplementationOnce(async (callback) => {
@@ -2293,15 +2257,11 @@ describe("provider credential lifecycle", () => {
       "keeps the ambiguous intent unresolved (transaction committed: %s)",
       async (committed) => {
         const secret = "commit-recovery-secret";
-        const providerFetch = vi
-          .fn()
-          .mockResolvedValueOnce(Response.json({ data: [] }))
-          .mockResolvedValue(
-            operation === "rollback"
-              ? Response.json({ data: [] })
-              : new Response(null, { status: 503 })
-          );
-        vi.stubGlobal("fetch", providerFetch);
+        const privy = privyAnswering(
+          PRIVY_ACCEPTS,
+          operation === "rollback" ? PRIVY_ACCEPTS : PRIVY_UNAVAILABLE
+        );
+        await seedActiveGcpCredential(mockGcpRotation({ privy }));
         const initial = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
           method: "POST",
           key: "rotate-before-commit-recovery",
@@ -2312,7 +2272,7 @@ describe("provider credential lifecycle", () => {
         const candidateId = data.providerCredential.id;
         const targetId = operation === "rollback" ? CREDENTIAL_ID : candidateId;
         const path = `/provider-credentials/${candidateId}/${command}`;
-        providerFetch.mockImplementation(async () => Response.json({ data: [] }));
+        privy.mockReturnValue(PRIVY_ACCEPTS);
 
         const logger = getLogger();
         const warning = vi.spyOn(logger, "warn").mockImplementation(() => logger);
@@ -2416,15 +2376,11 @@ describe("provider credential lifecycle", () => {
   it.each(["complete-rotation", "rollback"] as const)(
     "blocks %s before secret access, provider calls or state changes when its audit intent is unavailable",
     async (operation) => {
-      const providerFetch = vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValue(
-          operation === "rollback"
-            ? Response.json({ data: [] })
-            : new Response(null, { status: 503 })
-        );
-      vi.stubGlobal("fetch", providerFetch);
+      const privy = privyAnswering(
+        PRIVY_ACCEPTS,
+        operation === "rollback" ? PRIVY_ACCEPTS : PRIVY_UNAVAILABLE
+      );
+      mockGcpRotation({ privy });
       const created = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
         method: "POST",
         key: `before-${operation}-audit-outage`,
@@ -2451,7 +2407,7 @@ describe("provider credential lifecycle", () => {
           )
         ).rejects.toThrow("Required audit record could not be persisted");
         expect(secretLookup).not.toHaveBeenCalled();
-        expect(providerFetch).toHaveBeenCalledTimes(2);
+        expect(privy).toHaveBeenCalledTimes(2);
         expect(await db.queryMany("SELECT * FROM provider_credentials ORDER BY id")).toEqual(
           before
         );
@@ -2465,10 +2421,7 @@ describe("provider credential lifecycle", () => {
   it.each(["submit", "rotate", "rollback"] as const)(
     "preserves confirmed success when the %s audit outcome cannot be saved",
     async (action) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockImplementation(() => Response.json({ data: [] }))
-      );
+      await seedActiveGcpCredential(mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS) }));
       const logger = getLogger();
       const errorLog = vi.spyOn(logger, "error").mockImplementation(() => logger);
       const request = {
@@ -2518,8 +2471,8 @@ describe("provider credential lifecycle", () => {
   );
 
   it("keeps status reads and terminal replays available during audit outage", async () => {
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
     const request = {
       method: "POST" as const,
       key: "audit-outage-terminal-replay",
@@ -2548,76 +2501,15 @@ describe("provider credential lifecycle", () => {
         ).status
       ).toBe(200);
       expect(await db.queryOne("SELECT count(*) AS count FROM audit_logs")).toEqual(count);
-      expect(providerFetch).toHaveBeenCalledTimes(2);
+      expect(privy).toHaveBeenCalledTimes(2);
     } finally {
       await db.execute("ALTER TABLE audit_logs DROP CONSTRAINT sdp_test_fail_replay_audit");
     }
   });
 
-  it("logs an unreadable candidate secret without exposing its stored contents", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", providerFetch);
-    const pending = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
-      method: "POST",
-      key: "rotate-unreadable-secret",
-      body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
-    });
-    const { data } = credentialResponseSchema.parse(await pending.json());
-    const candidateId = data.providerCredential.id;
-    await getDb(env).execute(
-      "UPDATE provider_credentials SET encrypted_secret_payload = ? WHERE id = ?",
-      ["invalid-secret-ciphertext", candidateId]
-    );
-    const logger = getLogger();
-    const errorLog = vi.spyOn(logger, "error").mockImplementation(() => logger);
-
-    const response = await lifecycleRequest(
-      `/provider-credentials/${candidateId}/complete-rotation`,
-      {
-        method: "POST",
-      }
-    );
-    expect(response.status).toBe(500);
-    expect(errorLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: "sdp_api_credential_lifecycle_failure",
-        stage: "secret_read",
-        provider_credential_id: candidateId,
-        error_name: "CredentialSecretStoreError",
-        error_code: "MISSING_SECRET",
-      }),
-      "sdp_api_credential_lifecycle_failure"
-    );
-    expect(JSON.stringify(errorLog.mock.calls)).not.toContain("invalid-secret-ciphertext");
-    expect(JSON.stringify(errorLog.mock.calls)).not.toContain("new-secret");
-    expect(providerFetch).toHaveBeenCalledTimes(2);
-    expect(
-      await getDb(env).queryMany(
-        `SELECT user_id, request_id, status, metadata::jsonb ->> 'failureCode' AS failure_code
-         FROM audit_logs WHERE resource_id = ?
-           AND metadata::jsonb ->> 'event' = 'provider_credential_rotation_failed'`,
-        [candidateId]
-      )
-    ).toEqual([
-      {
-        user_id: USER_ID,
-        request_id: "req_provider_credential_lifecycle",
-        status: "failure",
-        failure_code: "credential_storage_unavailable",
-      },
-    ]);
-  });
-
   it("persists an uncertain candidate and resumes it without another secret submission", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE, PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
 
     const first = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
@@ -2642,15 +2534,11 @@ describe("provider credential lifecycle", () => {
         rotation: { status: "success" },
       },
     });
-    expect(providerFetch).toHaveBeenCalledTimes(3);
+    expect(privy).toHaveBeenCalledTimes(3);
   });
 
-  it("returns a conflict when cancellation wins before candidate secret access", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", providerFetch);
+  it("returns a conflict when cancellation wins while completion reads the candidate", async () => {
+    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE) });
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-secret-access-cancel",
@@ -2691,12 +2579,19 @@ describe("provider credential lifecycle", () => {
 
     expect(cancellation.status).toBe(200);
     expect((await completion).status).toBe(409);
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(
+      await getDb(env).queryOne("SELECT status FROM provider_credentials WHERE id = ?", [
+        candidateId,
+      ])
+    ).toEqual({ status: "deactivated" });
+    expect(await activeConnectionCredentialIds()).toEqual([
+      { provider_credential_id: CREDENTIAL_ID },
+    ]);
   });
 
   it("replays a completed rotation by idempotency key without another provider call", async () => {
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
     const request = {
       method: "POST" as const,
       key: "rotate-replay",
@@ -2714,12 +2609,12 @@ describe("provider credential lifecycle", () => {
         rotation: { status: "success" },
       },
     });
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(privy).toHaveBeenCalledTimes(2);
   });
 
   it("rejects a reused rotation key with a different payload before provider calls", async () => {
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
     const path = `/provider-credentials/${CREDENTIAL_ID}/rotate`;
     const first = await lifecycleRequest(path, {
       method: "POST",
@@ -2742,17 +2637,15 @@ describe("provider credential lifecycle", () => {
       code: "CONFLICT",
       message: "Idempotency key already used with different request payload",
     });
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(privy).toHaveBeenCalledTimes(2);
     expect(await getDb(env).queryMany("SELECT * FROM provider_credentials ORDER BY id")).toEqual(
       rowsAfterFirst
     );
   });
 
   it("replays the exact successful rotation after a later rotation", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    mockGcpRotation({ privy });
     const firstRequest = {
       method: "POST" as const,
       key: "rotate-historical-replay",
@@ -2787,7 +2680,7 @@ describe("provider credential lifecycle", () => {
         rotation: { status: "success" },
       },
     });
-    expect(providerFetch).toHaveBeenCalledTimes(4);
+    expect(privy).toHaveBeenCalledTimes(4);
     expect(
       await getDb(env).queryOne<{ count: number }>(
         "SELECT COUNT(*) AS count FROM provider_credentials"
@@ -2797,10 +2690,8 @@ describe("provider credential lifecycle", () => {
 
   it("rolls every connection back even when the rotation quota is exhausted", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.now());
-    const providerFetch = vi
-      .fn()
-      .mockImplementation(() => Promise.resolve(Response.json({ data: [] })));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS);
+    await seedActiveGcpCredential(mockGcpRotation({ privy }));
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-rollback",
@@ -2839,15 +2730,12 @@ describe("provider credential lifecycle", () => {
       status: "retired",
       secret_retention_expires_at: expect.any(String),
     });
-    expect(providerFetch).toHaveBeenCalledTimes(3);
+    expect(privy).toHaveBeenCalledTimes(3);
   });
 
   it("allocates beyond failed versions when retrying with a new rotation intent", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 401 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_REFUSES);
+    mockGcpRotation({ privy });
     const rejected = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "lineage-version-rejected",
@@ -2857,7 +2745,7 @@ describe("provider credential lifecycle", () => {
     expect(await rejected.json()).toMatchObject({
       data: { providerCredential: { status: "failed_validation" } },
     });
-    providerFetch.mockImplementation(async () => Response.json({ data: [] }));
+    privy.mockReturnValue(PRIVY_ACCEPTS);
     expect(
       await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
         method: "POST",
@@ -2875,10 +2763,7 @@ describe("provider credential lifecycle", () => {
   });
 
   it("allocates beyond a rolled-back descendant without reusing its version", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation(async () => Response.json({ data: [] }))
-    );
+    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS) });
     const secondResponse = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "lineage-version-two",
@@ -2921,9 +2806,8 @@ describe("provider credential lifecycle", () => {
     ]);
   });
 
-  it("returns a conflict when retention cleanup wins before rollback secret access", async () => {
-    const providerFetch = vi.fn().mockImplementation(async () => Response.json({ data: [] }));
-    vi.stubGlobal("fetch", providerFetch);
+  it("returns a conflict when retention cleanup wins while rollback reads its target", async () => {
+    await seedActiveGcpCredential(mockGcpRotation());
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-rollback-cleanup",
@@ -2960,7 +2844,7 @@ describe("provider credential lifecycle", () => {
     await getDb(env)
       .prepare(
         `UPDATE provider_credentials
-         SET encrypted_secret_payload = NULL, secret_retention_expires_at = NULL
+         SET secret_retention_expires_at = NULL
          WHERE id = ?`
       )
       .bind(CREDENTIAL_ID)
@@ -2968,18 +2852,14 @@ describe("provider credential lifecycle", () => {
     releaseSecretLookup();
 
     expect((await rollback).status).toBe(409);
-    expect(providerFetch).toHaveBeenCalledTimes(2);
+    expect(await activeConnectionCredentialIds()).toEqual([
+      { provider_credential_id: rotatedBody.data.providerCredential.id },
+    ]);
   });
 
   it("cancels an unreferenced pending candidate without a fallible post-commit read", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.now());
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValue(new Response(null, { status: 503 }))
-    );
+    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE) });
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-cancel",
@@ -3024,38 +2904,16 @@ describe("provider credential lifecycle", () => {
         "SELECT provider_credential_id FROM custody_connections ORDER BY id"
       )
     ).toEqual([{ provider_credential_id: CREDENTIAL_ID }]);
-    expect(
-      await getDb(env).queryOne<{ encrypted_secret_payload: string | null }>(
-        "SELECT encrypted_secret_payload FROM provider_credentials WHERE id = ?",
-        [candidateId]
-      )
-    ).toEqual({ encrypted_secret_payload: null });
   });
 
   it("keeps a committed GCP candidate cancellation successful when cleanup cannot start", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValue(new Response(null, { status: 503 }))
-    );
+    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE) });
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-gcp-cancel",
       body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
     });
     const rotatedBody = credentialResponseSchema.parse(await rotated.json());
-    await getDb(env)
-      .prepare(
-        `UPDATE provider_credentials
-         SET storage_backend = 'gcp_secret_manager', encrypted_secret_payload = NULL,
-             secret_ref = 'projects/123/secrets/sdp-provider-credentials-test',
-             secret_version_ref = 'projects/123/secrets/sdp-provider-credentials-test/versions/1'
-         WHERE id = ?`
-      )
-      .bind(rotatedBody.data.providerCredential.id)
-      .run();
     env.GCP_SECRET_MANAGER_PROJECT_ID = undefined;
 
     const canceled = await lifecycleRequest(
@@ -3076,13 +2934,7 @@ describe("provider credential lifecycle", () => {
   });
 
   it("blocks cancellation when an invariant-breach reference owns an active wallet", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValue(new Response(null, { status: 503 }))
-    );
+    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE) });
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-invariant-breach",
@@ -3097,6 +2949,7 @@ describe("provider credential lifecycle", () => {
       projectId: PROJECT_A_ID,
       provider: "privy",
       credential: { id: candidateId, projectId: PROJECT_A_ID },
+      fireblocksVaultAccountId: null,
       status: "deactivated",
       setupMetadata: {},
       providerAccountFingerprint: null,
@@ -3142,13 +2995,7 @@ describe("provider credential lifecycle", () => {
   });
 
   it("returns 503 when a retryable Provider outcome cannot be persisted", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValue(new Response(null, { status: 503 }))
-    );
+    mockGcpRotation({ privy: privyAnswering(PRIVY_ACCEPTS, PRIVY_UNAVAILABLE) });
     vi.spyOn(ProviderCredentialStore.prototype, "recordRotationRetryUnknown").mockRejectedValueOnce(
       new Error("database unavailable")
     );
@@ -3169,8 +3016,9 @@ describe("provider credential lifecycle", () => {
   it("validates credentials at the 4096-character input limit", async () => {
     const appId = "a".repeat(4096);
     const appSecret = ` ${"s".repeat(4094)} `;
-    const providerFetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const providerFetch = stubProviderFetch().mockResolvedValueOnce(
+      new Response(null, { status: 401 })
+    );
 
     const response = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
@@ -3179,15 +3027,12 @@ describe("provider credential lifecycle", () => {
     });
 
     expect(response.status).toBe(400);
-    expect(providerFetch).toHaveBeenCalledExactlyOnceWith(
-      expect.any(String),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Authorization: `Basic ${Buffer.from(`${appId}:${appSecret}`).toString("base64")}`,
-          "privy-app-id": appId,
-        }),
-      })
+    expect(providerFetch).toHaveBeenCalledOnce();
+    const sent = new Request(...required(providerFetch.mock.calls[0]));
+    expect(sent.headers.get("Authorization")).toBe(
+      `Basic ${Buffer.from(`${appId}:${appSecret}`).toString("base64")}`
     );
+    expect(sent.headers.get("privy-app-id")).toBe(appId);
   });
 
   it.each(["appId", "appSecret"])("rejects oversized %s before secret-store I/O", async (field) => {
@@ -3259,13 +3104,8 @@ describe("provider credential lifecycle", () => {
   });
 
   it("blocks rollback while a retryable direct child is pending", async () => {
-    const providerFetch = vi
-      .fn()
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValue(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", providerFetch);
+    const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_ACCEPTS, PRIVY_ACCEPTS, PRIVY_UNAVAILABLE);
+    mockGcpRotation({ privy });
     const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
       method: "POST",
       key: "rotate-before-pending-child",
@@ -3300,7 +3140,7 @@ describe("provider credential lifecycle", () => {
     );
 
     expect(response.status).toBe(409);
-    expect(providerFetch).toHaveBeenCalledTimes(4);
+    expect(privy).toHaveBeenCalledTimes(4);
     const state = await readConnectionCredential();
     expect(state.status).toBe(200);
     expect(await state.json()).toMatchObject({
@@ -3327,11 +3167,15 @@ describe("provider credential lifecycle", () => {
       data: { providerCredential: { id: candidateId, status: "deactivated" } },
     });
     expect(
-      await getDb(env).queryOne<{ status: string; encrypted_secret_payload: string | null }>(
-        "SELECT status, encrypted_secret_payload FROM provider_credentials WHERE id = ?",
-        [candidateId]
-      )
-    ).toEqual({ status: "deactivated", encrypted_secret_payload: null });
+      z
+        .object({ status: z.enum(PROVIDER_CREDENTIAL_STATUSES) })
+        .strict()
+        .parse(
+          await getDb(env).queryOne("SELECT status FROM provider_credentials WHERE id = ?", [
+            candidateId,
+          ])
+        )
+    ).toEqual({ status: "deactivated" });
     const afterCancellation = await readConnectionCredential();
     expect(afterCancellation.status).toBe(200);
     expect(await afterCancellation.json()).toMatchObject({
@@ -3340,41 +3184,61 @@ describe("provider credential lifecycle", () => {
         rotationCandidate: null,
       },
     });
-    expect(providerFetch).toHaveBeenCalledTimes(4);
+    expect(privy).toHaveBeenCalledTimes(4);
   });
 
   it.each([
-    { failureCode: "credential_storage_unavailable", providerStatus: 200, httpStatus: 500 },
-    { failureCode: "invalid_credentials", providerStatus: 401, httpStatus: 409 },
-    { failureCode: "provider_account_mismatch", providerStatus: 200, httpStatus: 409 },
-    { failureCode: "provider_response_unknown", providerStatus: 503, httpStatus: 503 },
-  ])(
-    "audits rollback $failureCode without changing the active version",
-    async ({ failureCode, providerStatus, httpStatus }) => {
-      const providerFetch = vi
-        .fn()
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValueOnce(Response.json({ data: [] }))
-        .mockResolvedValueOnce(Response.json({ data: [] }, { status: providerStatus }));
-      vi.stubGlobal("fetch", providerFetch);
+    {
+      fault: "Privy refuses the retired credential",
+      failureCode: "invalid_credentials",
+      rollbackCheck: PRIVY_REFUSES,
+      httpStatus: 409,
+      privyCalls: 3,
+    },
+    {
+      fault: "the retired credential names another Privy app than its Connections",
+      failureCode: "provider_account_mismatch",
+      rollbackCheck: PRIVY_ACCEPTS,
+      httpStatus: 409,
+      privyCalls: 3,
+    },
+    {
+      fault: "the retired credential records no Privy app",
+      failureCode: "provider_account_mismatch",
+      rollbackCheck: PRIVY_ACCEPTS,
+      httpStatus: 409,
+      privyCalls: 2,
+    },
+    {
+      fault: "Privy does not answer",
+      failureCode: "provider_response_unknown",
+      rollbackCheck: PRIVY_UNAVAILABLE,
+      httpStatus: 503,
+      privyCalls: 3,
+    },
+  ] as const)(
+    "audits rollback $failureCode without changing the active version when $fault",
+    async ({ fault, failureCode, rollbackCheck, httpStatus, privyCalls }) => {
+      const privy = privyAnswering(PRIVY_ACCEPTS, PRIVY_ACCEPTS, rollbackCheck);
+      await seedActiveGcpCredential(mockGcpRotation({ privy }));
       const rotated = await lifecycleRequest(`/provider-credentials/${CREDENTIAL_ID}/rotate`, {
         method: "POST",
-        key: `rotate-before-rollback-${failureCode}`,
+        key: "rotate-before-rollback-failure",
         body: { provider: "privy", fields: { appId: APP_ID, appSecret: "new-secret" } },
       });
       expect(rotated.status).toBe(200);
       const currentId = credentialResponseSchema.parse(await rotated.json()).data.providerCredential
         .id;
       const db = getDb(env);
-      if (failureCode === "credential_storage_unavailable") {
-        await db.execute(
-          "UPDATE provider_credentials SET encrypted_secret_payload = ? WHERE id = ?",
-          ["unreadable-rollback-secret", CREDENTIAL_ID]
-        );
-      } else if (failureCode === "provider_account_mismatch") {
+      if (fault === "the retired credential names another Privy app than its Connections") {
         await db.execute(
           "UPDATE custody_connections SET provider_account_fingerprint = ? WHERE provider_credential_id = ?",
           [await getPrivyProviderAccountFingerprint("other-privy-account"), currentId]
+        );
+      } else if (fault === "the retired credential records no Privy app") {
+        await db.execute(
+          "UPDATE provider_credentials SET credential_fingerprint = NULL WHERE id = ?",
+          [CREDENTIAL_ID]
         );
       }
       const before = await db.queryMany("SELECT * FROM provider_credentials ORDER BY id");
@@ -3403,9 +3267,7 @@ describe("provider credential lifecycle", () => {
       expect(await activeConnectionCredentialIds()).toEqual([
         { provider_credential_id: currentId },
       ]);
-      expect(providerFetch).toHaveBeenCalledTimes(
-        failureCode === "credential_storage_unavailable" ? 2 : 3
-      );
+      expect(privy).toHaveBeenCalledTimes(privyCalls);
     }
   );
 });

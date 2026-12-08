@@ -31,6 +31,7 @@ const submissionSchema = z.object({
     providerCredential: z.looseObject({ id: z.string() }),
   }),
 });
+const credentialFingerprintSchema = z.object({ credential_fingerprint: z.string() });
 const VALID_BODY = {
   provider: "privy",
   fields: {
@@ -351,6 +352,17 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       status: "pending",
       setup_metadata: { pendingWalletLabel: "Treasury Wallet" },
     });
+    expect(
+      credentialFingerprintSchema.parse(
+        await getDb(env).queryOne(
+          "SELECT credential_fingerprint FROM provider_credentials WHERE id = ?",
+          [data.providerCredential.id]
+        )
+      )
+    ).toEqual({
+      credential_fingerprint:
+        "sha256:227b73d3e3e9e6717d2c6f6500f88386b11130922ae7320de715a6ca237f3296",
+    });
   });
 
   it.each([
@@ -647,7 +659,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     expect(await getDomainCounts()).toEqual({ credentials: 1, connections: 1, wallets: 0 });
   });
 
-  it("replays the committed result before current gates and keeps the secret exact", async () => {
+  it("replays the committed result before current gates", async () => {
     const { app, token } = buildApp();
     const first = await submit(app, token, {
       projectId: PROJECT_ID,
@@ -656,48 +668,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
     expect(first.status).toBe(201);
     const firstBody = submissionSchema.parse(await first.json());
-
-    const stored = await getDb(env)
-      .prepare(
-        `SELECT storage_backend, secret_ref, secret_version_ref,
-                encrypted_secret_payload, idempotency_key,
-                idempotency_fingerprint
-         FROM provider_credentials
-         WHERE id = ?`
-      )
-      .bind(firstBody.data.providerCredential.id)
-      .first<{
-        storage_backend: "encrypted_db";
-        secret_ref: string | null;
-        secret_version_ref: string | null;
-        encrypted_secret_payload: string;
-        idempotency_key: string;
-        idempotency_fingerprint: string;
-      }>();
-    const row = required(stored);
-    expect(row).toEqual({
-      storage_backend: "encrypted_db",
-      secret_ref: null,
-      secret_version_ref: null,
-      encrypted_secret_payload: expect.any(String),
-      idempotency_key: "replay-before-gates",
-      idempotency_fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
-    });
-    expect(row.encrypted_secret_payload).not.toContain("exact secret");
-
-    const secretStore = credentialSecretStoreModule.createCredentialSecretStore(env);
-    await expect(
-      secretStore.read({
-        orgId: ORGANIZATION_ID,
-        stored: {
-          storageBackend: row.storage_backend,
-          encryptedSecretPayload: row.encrypted_secret_payload,
-        },
-      })
-    ).resolves.toEqual({
-      appId: "privy-app-1234",
-      appSecret: " exact secret ",
-    });
 
     await getDb(env)
       .prepare(

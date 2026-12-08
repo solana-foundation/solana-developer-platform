@@ -1,4 +1,3 @@
-import * as privySender from "@sdp/custody/providers/privy/sender";
 import { hashString } from "@sdp/payments/hash";
 import type { PrivateChannelTransfer } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +7,7 @@ import { app } from "@/index";
 import { verifyClerkJwt } from "@/lib/clerk-token";
 import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
 import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
+import * as custodySender from "@/services/custody/signing/custody-sender";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
@@ -18,7 +18,7 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -124,12 +124,8 @@ async function useConnectionSource() {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "PC",
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: ORGANIZATION_ID,
-      credentialId: "pcred-pct",
-      appId: "pc-transfer-connection-app",
-      appSecret: "pc-transfer-connection-secret",
-    }),
+    stored: testSecretManagerCredential("pcred-pct"),
+    credentialFingerprint: "sha256:pc-transfer-connection-app",
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -145,6 +141,7 @@ async function useConnectionSource() {
     provider: "privy",
     credential: { id: "pcred-pct", projectId: PROJECT_ID },
     status: "pending",
+    fireblocksVaultAccountId: null,
     setupMetadata: {},
     providerAccountFingerprint: null,
     lastCheckStatus: null,
@@ -623,7 +620,7 @@ describe("Private Channels — transfer access and routes", () => {
 
   it("admits an explicitly chosen nondefault Connection before transfer setup", async () => {
     await useConnectionSource();
-    const createPrivySender = vi.spyOn(privySender, "createPrivySender");
+    const createCustodySender = vi.spyOn(custodySender, "createCustodySender");
     const response = await postTransfer(
       {
         walletId: ACTOR_WALLET_ID,
@@ -634,8 +631,13 @@ describe("Private Channels — transfer access and routes", () => {
     );
     expect(response.status).toBe(200);
     expect(providerSignerMock).toHaveBeenCalledOnce();
-    expect(createPrivySender).toHaveBeenLastCalledWith(
-      expect.objectContaining({ appId: "pc-transfer-connection-app" })
+    expect(createCustodySender).toHaveBeenLastCalledWith(
+      expect.anything(),
+      {
+        provider: "privy",
+        credential: { mode: "byok", ref: "projects/sdp-test/secrets/pcred-pct/versions/1" },
+      },
+      "devnet"
     );
     expect(resolveGatewayAuthMock).toHaveBeenCalledOnce();
   });

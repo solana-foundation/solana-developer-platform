@@ -26,6 +26,7 @@ import {
   insertTestStoredProviderCredential,
   seedUnreadPrivyWallet,
   type TestCustodyConnection,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { extraShelfProvider } from "@/test/helpers/earn-shelf";
@@ -70,8 +71,6 @@ const FIXTURE_PROVIDER_OVERRIDES: OrganizationProviderOverrides = {
   compliance: { range: true },
 };
 const DEPLOYMENT_CREDENTIALS = {
-  PRIVY_APP_ID: "privy_integrations_app",
-  PRIVY_APP_SECRET: "privy_integrations_secret",
   RANGE_API_KEY: "range_integrations_key",
   MOONPAY_SANDBOX_API_KEY: "pk_test_integrations",
   MOONPAY_SANDBOX_SECRET_KEY: "sk_test_integrations",
@@ -169,12 +168,7 @@ const SANDBOX_INTEGRATIONS: Integrations = {
   environment: "sandbox",
   providers: [
     custody("local", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
-    custody(
-      "fireblocks",
-      ["byok"],
-      [{ mode: "managed", reason: "provider_not_configured" }],
-      NOT_CONNECTED
-    ),
+    custody("fireblocks", ["managed", "byok"], [], PROVIDED),
     custody("privy", ["managed", "byok"], [], PROVIDED),
     custody("coinbase_cdp", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("para", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
@@ -268,7 +262,8 @@ async function seedSandboxPrivyConnection(
     organizationId: ORGANIZATION_ID,
     provider: "privy",
     label: "Privy",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "not-read" },
+    stored: testSecretManagerCredential(credential.id),
+    credentialFingerprint: "sha256:integrations_sandbox",
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -284,6 +279,7 @@ async function seedSandboxPrivyConnection(
     projectId: PROJECT_IDS.sandbox,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status,
     setupMetadata: {},
     providerAccountFingerprint: "sha256:integrations_sandbox",
@@ -552,11 +548,9 @@ describe("GET /v1/integrations", () => {
       expect(await readIntegrations("sandbox", deploymentEnv({}))).toEqual(SANDBOX_INTEGRATIONS);
     });
 
-    it("reports providers the deployment holds no credentials for as unavailable, except BYOK custody", async () => {
+    it("reports providers the deployment holds no credentials for as unavailable", async () => {
       extraShelfProvider.value = "upshift";
       const unconfigured = deploymentEnv({
-        PRIVY_APP_ID: undefined,
-        PRIVY_APP_SECRET: undefined,
         RANGE_API_KEY: undefined,
         MOONPAY_SANDBOX_API_KEY: undefined,
         MOONPAY_SANDBOX_SECRET_KEY: undefined,
@@ -568,14 +562,6 @@ describe("GET /v1/integrations", () => {
         UPSHIFT_SANDBOX_API_KEY: "upshift_sandbox_integrations_key",
       });
 
-      expect(providers).toContainEqual(
-        custody(
-          "privy",
-          ["byok"],
-          [{ mode: "managed", reason: "provider_not_configured" }],
-          NOT_CONNECTED
-        )
-      );
       expect(providers).toContainEqual({
         family: "compliance",
         provider: "range",
@@ -681,22 +667,6 @@ describe("GET /v1/integrations", () => {
         );
       }
     );
-
-    it("drops provided once the deployment holds no Managed credentials", async () => {
-      expect(
-        await privyIn(
-          "sandbox",
-          deploymentEnv({ PRIVY_APP_ID: undefined, PRIVY_APP_SECRET: undefined })
-        )
-      ).toEqual(
-        custody(
-          "privy",
-          ["byok"],
-          [{ mode: "managed", reason: "provider_not_configured" }],
-          NOT_CONNECTED
-        )
-      );
-    });
 
     it("drops connected from an active connection once the organization loses its entitlement", async () => {
       await seedActivePrivyConnection("sandbox");
