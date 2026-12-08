@@ -1275,7 +1275,7 @@ export function createPostgresPaymentSubscriptionsRepository(
       projectId,
       idempotencyKey,
     }) {
-      // Every status answers: migration 0265 keeps one direct attempt per key.
+      // Every status answers: migration 0266 keeps one direct attempt per key.
       const row = await db
         .prepare(
           `SELECT ${ATTEMPT_COLUMNS}
