@@ -960,6 +960,58 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     );
   }
 
+  it("saves an authorization build's address change and build together, or neither", async () => {
+    const before = required(
+      await repo.getSubscriptionById({
+        subscriptionId,
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+      })
+    );
+    const subscriptionUpdate = {
+      subscriptionId,
+      organizationId: TEST_ORG.id,
+      projectId: BUILD_PROJECT_ID,
+      subscriberTokenAccount: TEST_SOLANA_ADDRESSES.wallet2,
+      expectedStatus: before.status,
+      updatedAt: "2026-11-17T00:05:00.000Z",
+    };
+    const build = {
+      ...keyOf("pspt_atomic"),
+      operation: "authorize" as const,
+      subscriberAddress: TEST_SOLANA_ADDRESSES.wallet1,
+      feePayer: TEST_SOLANA_ADDRESSES.wallet2,
+      unsignedTransaction: "AA==",
+      lastValidBlockHeight: "100",
+      createdBy: null,
+      initiatedByKeyId: null,
+      createdAt: "2026-11-17T00:05:00.000Z",
+    };
+    // The build's insert fails, so the address change rolls back with it.
+    await expect(
+      repo.saveAuthorizationBuild({
+        subscriptionUpdate,
+        preparedTransaction: { ...build, lastValidBlockHeight: "not-a-number" },
+      })
+    ).rejects.toThrow();
+    expect(
+      await repo.getSubscriptionById({
+        subscriptionId,
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+      })
+    ).toMatchObject({ subscriber_token_account: before.subscriber_token_account });
+    expect(await repo.getPreparedTransactionById(keyOf("pspt_atomic"))).toBeNull();
+
+    const saved = required(
+      await repo.saveAuthorizationBuild({ subscriptionUpdate, preparedTransaction: build })
+    );
+    expect(saved.subscription).toMatchObject({
+      subscriber_token_account: TEST_SOLANA_ADDRESSES.wallet2,
+    });
+    expect(saved.transaction).toMatchObject({ id: "pspt_atomic", status: "built" });
+  });
+
   it("lets one submit claim a build, frees a stale or released claim, and saves only under it", async () => {
     await seedBuild("pspt_claim");
     const first = "2026-11-17T00:01:00.000Z";
