@@ -228,7 +228,7 @@ describe("EarnIntegrationGuide", () => {
     const user = userEvent.setup();
     renderWithEnglish(<EarnIntegrationGuide providerAccess={providerAccess} />);
 
-    // Only Treasury reads another cluster; the guide lists what an API key sees.
+    // Only the Strategies tab reads another cluster; the guide lists what an API key sees.
     expect(mocks.strategyClusters.length).toBeGreaterThan(0);
     expect(mocks.strategyClusters).not.toContain("mainnet-beta");
     await user.click(screen.getByRole("combobox", { name: "Choose a strategy" }));

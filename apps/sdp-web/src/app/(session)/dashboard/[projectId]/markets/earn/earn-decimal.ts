@@ -1,9 +1,5 @@
-import {
-  compareDecimalAmounts,
-  formatDecimalAmount,
-  isDecimalString,
-  parseDecimalAmount,
-} from "@sdp/solana/amount";
+import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
+import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
 
 /**
  * `compareDecimalAmounts` with the fail-soft contract the money surfaces need.
@@ -34,15 +30,22 @@ export function isPositiveDecimal(value: string): boolean {
   return compareUnsignedDecimals(value, "0") === 1;
 }
 
+/**
+ * A wire decimal that can be compared, else undefined. Provider-supplied figures are not trusted
+ * to compare, so an unparseable one ranks as unknown (last in `sortByOptionalDecimal`).
+ *
+ * @param value - The figure as it came over the wire.
+ * @returns The value when it compares, otherwise undefined.
+ */
+export function knownWireDecimal(value: string | undefined): string | undefined {
+  return value !== undefined && compareUnsignedDecimals(value, "0") !== undefined
+    ? value
+    : undefined;
+}
+
 /** Add provider decimal strings without routing money through a JavaScript float. */
 export function sumDecimalStrings(values: readonly string[]): string | undefined {
-  if (values.length === 0 || values.some((value) => !isDecimalString(value))) return undefined;
-  const scale = values.reduce((largest, value) => {
-    const fraction = value.split(".")[1]?.length ?? 0;
-    return Math.max(largest, fraction);
-  }, 0);
-  const total = values.reduce((sum, value) => sum + parseDecimalAmount(value, scale), 0n);
-  return formatDecimalAmount(total, scale);
+  return values.every(isDecimalString) ? sumSignedDecimalAmounts(values) : undefined;
 }
 
 /**

@@ -48,6 +48,10 @@ export class FireblocksProposalsRepository {
       vaultAccountId: input.walletId.replace(/^fb_/, ""),
     });
     return this.db.transaction(async (tx) => {
+      // The share lock waits out a deleted organization's secret retirement,
+      // which holds the Connection while it checks for in-flight work, and then
+      // re-reads its status: a proposal either commits before that check sees
+      // it or finds the Connection deactivated.
       const inserted = await tx.queryOne(
         `INSERT INTO custody_proposals
          (id, organization_id, project_id, custody_wallet_id, kind, provider, binding,
@@ -57,6 +61,8 @@ export class FireblocksProposalsRepository {
            ?, ?, ?, 'request', ${STATE_COLUMNS.map(() => "?").join(", ")}, ?, ?, ?
          FROM custody_wallets w JOIN custody_connections c ON c.id = w.custody_connection_id
          WHERE c.id = ? AND c.organization_id = ? AND c.project_id = ? AND w.wallet_id = ? AND c.provider = 'fireblocks'
+           AND c.status <> 'deactivated'
+         FOR SHARE OF c
          RETURNING *`,
         [
           id,

@@ -5,6 +5,8 @@ import { screen, within } from "@testing-library/react";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DvpCreateLoading from "@/app/(session)/dashboard/[projectId]/markets/dvp/create/loading";
+import DvpLoading from "@/app/(session)/dashboard/[projectId]/markets/dvp/loading";
 import ProjectNotFound from "@/app/(session)/dashboard/[projectId]/not-found";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import * as quickStart from "@/components/dashboard-quick-start";
@@ -161,6 +163,38 @@ afterEach(async () => {
 });
 
 describe("dashboard shell page frame", () => {
+  it("aligns the New Trade title and back link with the wizard column", async () => {
+    await renderAt(`${PROJECT}/markets/dvp/create`, <DvpCreateLoading />);
+
+    const title = screen.getByRole("heading", { name: "New Trade", level: 1 });
+    const column = title.closest<HTMLElement>(".max-w-flow");
+    expect(column).not.toBeNull();
+    expect(
+      within(column ?? container).getAllByRole("link", { name: "Delivery vs Payment" })
+    ).toHaveLength(2);
+    const loader = container.querySelector('[data-loading-layout="dvp-trade-create"]');
+    expect(loader?.querySelectorAll(".max-w-flow")).toHaveLength(3);
+    expect(loader?.closest("[data-dashboard-page-content]")?.classList.contains("max-w-none")).toBe(
+      true
+    );
+  });
+
+  it("keeps Trades and its route loader in the Markets page column", async () => {
+    await renderAt(`${PROJECT}/markets`);
+    const marketsColumn = container.querySelector("[data-dashboard-page-content]");
+    expect(marketsColumn?.classList.contains("max-w-page")).toBe(true);
+
+    await renderAt(`${PROJECT}/markets/dvp`, <DvpLoading />);
+    const skeleton = container.querySelector('[data-loading-layout="dvp-trades"]');
+    expect(skeleton?.closest("[data-dashboard-page-content]")?.className).toBe(
+      marketsColumn?.className
+    );
+
+    await renderAt(`${PROJECT}/markets/dvp`, <div>Trades list</div>);
+    const tradesColumn = screen.getByText("Trades list").closest("[data-dashboard-page-content]");
+    expect(tradesColumn?.className).toBe(marketsColumn?.className);
+  });
+
   // A header that changes height between two routes would otherwise move the kept frame.
   it("replaces the header and content frame on a route change", async () => {
     await renderAt(`${PROJECT}/payments`);

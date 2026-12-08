@@ -9,11 +9,20 @@ import {
 } from "@sdp/rpc/solana";
 import { getBase64Codec } from "@solana/codecs";
 import {
+  type Blockhash,
+  blockhash as checkedBlockhash,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
   isSolanaError,
   type Signature,
   SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
 } from "@solana/kit";
+import {
+  identifySystemInstruction,
+  SYSTEM_PROGRAM_ADDRESS,
+  SystemInstruction,
+} from "@solana-program/system";
 import { createCustomerRpcTransport } from "@/services/rpc-egress";
 import type { Env } from "@/types/env";
 import { RingsAdapterError, type RingsAdapterFailureCode } from "./adapter-error";
@@ -184,5 +193,64 @@ export async function readRingsSignatureStatus(input: {
     return status.err === null ? "landed" : "failed";
   } catch {
     return null;
+  }
+}
+
+/** The one RPC method the liveness read calls; `SolanaRpc` satisfies it. */
+export interface BlockhashValidityRpc {
+  isBlockhashValid(
+    blockhash: Blockhash,
+    config: { commitment: "processed" }
+  ): { send(): Promise<{ value: boolean }> };
+}
+
+/**
+ * Whether signed bytes can still land, judged by the blockhash they carry.
+ *
+ * The recorded `last_valid_block_height` is exact only for a spend: a shield's
+ * builder takes its blockhash after the floor is recorded, so passing the floor
+ * does not expire it. The blockhash in the bytes is what the cluster checks.
+ * `null` is "could not tell": an RPC that failed, bytes that do not decode, or a
+ * durable-nonce transaction, which never expires by blockhash.
+ */
+export async function readRingsTransactionLive(input: {
+  signedTransaction: string;
+  rpc?: BlockhashValidityRpc;
+}): Promise<boolean | null> {
+  let blockhash: Blockhash;
+  try {
+    const transaction = getTransactionDecoder().decode(
+      getBase64Codec().encode(input.signedTransaction)
+    );
+    const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+    if (!("instructions" in message)) return null;
+    const [first] = message.instructions;
+    // A durable-nonce transaction opens with AdvanceNonceAccount.
+    const nonce =
+      first !== undefined &&
+      message.staticAccounts[first.programAddressIndex] === SYSTEM_PROGRAM_ADDRESS &&
+      first.data !== undefined &&
+      isAdvanceNonceInstruction(first.data);
+    if (nonce || !("lifetimeToken" in message) || typeof message.lifetimeToken !== "string") {
+      return null;
+    }
+    blockhash = checkedBlockhash(message.lifetimeToken);
+  } catch {
+    return null;
+  }
+  try {
+    const rpc: BlockhashValidityRpc = input.rpc ?? createClusterRpc();
+    return (await rpc.isBlockhashValid(blockhash, { commitment: "processed" }).send()).value;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether instruction data decodes as System's AdvanceNonceAccount; unknown data is not. */
+function isAdvanceNonceInstruction(data: Parameters<typeof identifySystemInstruction>[0]): boolean {
+  try {
+    return identifySystemInstruction(data) === SystemInstruction.AdvanceNonceAccount;
+  } catch {
+    return false;
   }
 }

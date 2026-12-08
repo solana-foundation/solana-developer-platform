@@ -66,7 +66,7 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** One row of `payment_subscription_prepared_transactions` (migration 0261). */
+/** One row of `payment_subscription_prepared_transactions` (migration 0263). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
@@ -94,6 +94,12 @@ export type PaymentSubscriptionPreparedOperation =
   PaymentSubscriptionPreparedTransactionRow["operation"];
 
 /** A prepared transaction's row, by tenant and the subscription it belongs to. */
+/** A subscription status move a prepared-transaction write makes with it. */
+export interface SubscriptionStatusMove {
+  from: PaymentSubscriptionStatus;
+  to: PaymentSubscriptionStatus;
+}
+
 export interface PreparedTransactionKey {
   id: string;
   organizationId: string;
@@ -355,6 +361,12 @@ export interface PaymentSubscriptionsRepository {
   }): Promise<PaymentSubscriptionPlanRow | null>;
   listPlans(params: ListPaymentSubscriptionPlansInput): Promise<ListPaymentSubscriptionPlansResult>;
   createSubscription(input: CreatePaymentSubscriptionInput): Promise<PaymentSubscriptionRow | null>;
+  /**
+   * Compare-and-swap on `expectedStatus` and `expectedNextCollectionDueAt` when given. A `status`
+   * must be a move `PAYMENT_SUBSCRIPTION_TRANSITIONS` lists (or the current status): it throws
+   * before any SQL when `expectedStatus` names an unlisted source, and otherwise matches only a
+   * row in a listed source.
+   */
   updateSubscription(input: UpdatePaymentSubscriptionInput): Promise<PaymentSubscriptionRow | null>;
   getSubscriptionById(params: {
     subscriptionId: string;
@@ -370,11 +382,11 @@ export interface PaymentSubscriptionsRepository {
     input: UpdateDraftSubscriptionPlanInput
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * Archives a `draft` or `active` plan. A draft whose activation send is saved, or claimed
-   * since `claimStaleBefore`, is left as it is: that send may still land on chain.
+   * Archives a plan from a status its table lets it leave for `archived`. An `activating` plan is
+   * left as it is: its send may still land on chain.
    */
   archivePlan(
-    params: DirectPlanKey & { updatedAt: string; claimStaleBefore: string }
+    params: DirectPlanKey & { updatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
    * Whether a direct plan's destination is still live: an active counterparty and account, or an
@@ -383,21 +395,22 @@ export interface PaymentSubscriptionsRepository {
    */
   isDirectPlanDestinationLive(params: DirectPlanKey): Promise<boolean>;
   /**
-   * Claims a draft's activation before its owner wallet signs: while no send is saved, the row
-   * is the version the activation read, and no claim is newer than `staleBefore`.
+   * `draft` to `activating` before its owner wallet signs, stamping `activation_claimed_at`, while
+   * the row is the version the activation read. An `activating` plan with no saved send whose
+   * claim is older than `staleBefore` is claimed again.
    */
   claimPlanActivation(
     params: DirectPlanKey & { expectedUpdatedAt: string; claimedAt: string; staleBefore: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
-  /** Frees this activation's claim when it ends before saving a send. */
+  /** `activating` back to `draft` when this activation ends before saving a send. */
   releasePlanActivationClaim(
     params: DirectPlanKey & { claimedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
    * Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved,
    * this activation still holds its claim, the row is still the version the send was built
-   * from, and its destination is still live. The saved send then holds the plan, so the claim
-   * clears.
+   * from, and its destination is still live. The plan stays `activating` with the send it may
+   * land; the claim's time stays as evidence for the reconciler.
    */
   recordPlanActivationSend(
     params: DirectPlanKey & {
@@ -408,13 +421,13 @@ export interface PaymentSubscriptionsRepository {
       updatedAt: string;
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
-  /** Forgets a saved `createPlan` send that provably never landed. */
+  /** `activating` back to `draft`, forgetting a saved `createPlan` send that provably never landed. */
   clearPlanActivationSend(
     params: DirectPlanKey & { signature: string; updatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
-   * `draft` to `active`, once the plan account was read back from chain against the row version
-   * the activation read.
+   * `activating` (or a `draft` whose plan account is already on chain) to `active`, once the plan
+   * account was read back from chain against the row version the activation read.
    */
   markPlanActive(
     params: DirectPlanKey & {
@@ -425,6 +438,15 @@ export interface PaymentSubscriptionsRepository {
       activatedAt: string;
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
+  /**
+   * Direct plans in an environment left `activating` by a claim older than `claimedBefore`,
+   * oldest claim first, for the reconciler.
+   */
+  listStaleActivatingPlans(params: {
+    environment: string;
+    claimedBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionPlanRow[]>;
   /**
    * Transactions SDP built for a direct subscription's subscriber to sign (migration 0261). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
@@ -461,6 +483,15 @@ export interface PaymentSubscriptionsRepository {
     staleBefore: string;
     limit: number;
   }): Promise<PaymentSubscriptionCollectionAttemptRow[]>;
+  /**
+   * Builds in an environment left `submitting` by a claim older than `claimedBefore`, for the
+   * reconciler to expire once their blockhash passed.
+   */
+  listStaleSubmittingPreparedTransactions(params: {
+    environment: string;
+    claimedBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionPreparedTransactionRow[]>;
   /** Submitted builds in an environment, oldest first, for the reconciler. */
   listSubmittedPreparedTransactions(params: {
     environment: string;
@@ -506,28 +537,34 @@ export interface PaymentSubscriptionsRepository {
   touchSubmittedPreparedTransaction(
     params: PreparedTransactionKey & { touchedAt: string }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
-  /** `built` to `expired`, once its blockhash can no longer land. */
+  /** `built` or `submitting` to `expired`, once its blockhash can no longer land. */
   expirePreparedTransaction(
     params: PreparedTransactionKey & { updatedAt: string }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /**
-   * Claims a `built` build for one submit before its sponsor signs, stamping `submitted_at`. A
-   * claim older than `staleBefore` (its submit died) can be taken over. Null when another submit
-   * holds it or it is no longer `built`.
+   * `built` to `submitting` for one submit before its sponsor signs, stamping `submitted_at`. A
+   * `submitting` claim older than `staleBefore` (its submit died) is taken over. Null when another
+   * submit holds it or it is no longer live.
    */
   claimPreparedTransactionSubmission(
     params: PreparedTransactionKey & { claimedAt: string; staleBefore: string }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
-  /** Frees a claim whose submit saved nothing, so the subscriber can submit again at once. */
+  /**
+   * `submitting` back to `built` when its submit saved nothing, so the subscriber can submit again
+   * at once.
+   */
   releasePreparedTransactionClaim(
     params: PreparedTransactionKey & { claimedAt: string }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   /**
-   * `built` to `submitted` under the submit's own claim, saving the fully signed bytes before
-   * they are broadcast.
+   * `submitting` to `submitted` under the submit's own claim, saving the fully signed bytes before
+   * they are broadcast. `subscriptionMove` moves the subscription in the same database
+   * transaction (an authorize's `pending_authorization` to `authorizing`); null, with nothing
+   * written, when the subscription moved on.
    */
   recordPreparedTransactionSubmission(
     params: PreparedTransactionKey & {
+      subscriptionMove: SubscriptionStatusMove | null;
       claimedAt: string;
       signedTransaction: string;
       signature: string;
@@ -535,13 +572,26 @@ export interface PaymentSubscriptionsRepository {
       submittedAt: string;
     }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
-  /** `submitted` back to `built`, for a send that was provably refused. */
+  /**
+   * `submitted` back to `built`, for a send that was provably refused. `subscriptionMove` (an
+   * authorize sends its subscription back from `authorizing`) applies as in
+   * {@link finishPreparedTransaction}.
+   */
   clearPreparedTransactionSubmission(
-    params: PreparedTransactionKey & { signature: string; updatedAt: string }
+    params: PreparedTransactionKey & {
+      subscriptionMove: SubscriptionStatusMove | null;
+      signature: string;
+      updatedAt: string;
+    }
   ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
-  /** `submitted` to `confirmed` or `failed`. */
+  /**
+   * `submitted` to `confirmed` or `failed`. `subscriptionMove` (an authorize that failed sends its
+   * subscription back from `authorizing`) applies in the same database transaction, only while
+   * the subscription still stands at its `from`.
+   */
   finishPreparedTransaction(
     params: PreparedTransactionKey & {
+      subscriptionMove: SubscriptionStatusMove | null;
       status: "confirmed" | "failed";
       error: string | null;
       finishedAt: string;

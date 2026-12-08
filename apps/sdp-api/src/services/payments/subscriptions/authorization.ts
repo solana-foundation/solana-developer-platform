@@ -1,7 +1,12 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { confirmTransaction, getChainHeight, type SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import { isPaymentSubscriptionPreparedOperationAllowed } from "@sdp/types/payments";
+import {
+  isAwaitingDelegationPaymentSubscriptionStatus,
+  isPaymentSubscriptionPreparedOperationAllowed,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
+} from "@sdp/types/payments";
 import {
   type Address,
   address,
@@ -35,6 +40,7 @@ import type {
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
   PreparedTransactionKey,
+  SubscriptionStatusMove,
   UpdatePaymentSubscriptionInput,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { badRequest, conflict, internalError } from "@/lib/errors";
@@ -63,7 +69,40 @@ const SUBMIT_CONFIRMATION_TIMEOUT_MS = 20_000;
  * How long a submit holds its claim on a build before another may take it over. It covers the
  * sponsor's signature and the save; a submit that died holding it frees the build after this.
  */
-const SUBMIT_CLAIM_TTL_MS = 120_000;
+const SUBMIT_CLAIM_TTL_MS =
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES.submitting.staleAfterMs;
+
+/** An authorize submitted through SDP holds its subscription `authorizing` until it settles. */
+const AUTHORIZE_SUBMITTED = {
+  from: "pending_authorization",
+  to: "authorizing",
+} as const satisfies SubscriptionStatusMove;
+/** An authorize that failed, expired or was refused leaves its subscription pending again. */
+export const AUTHORIZE_UNDONE = {
+  from: "authorizing",
+  to: "pending_authorization",
+} as const satisfies SubscriptionStatusMove;
+
+/** The subscription move a build's submit makes, for an operation; null when it makes none. */
+function submitMove(
+  operation: PaymentSubscriptionPreparedOperation
+): SubscriptionStatusMove | null {
+  return operation === "authorize" ? AUTHORIZE_SUBMITTED : null;
+}
+
+/** The subscription move a build's failure makes, for an operation; null when it makes none. */
+export function failureMove(
+  operation: PaymentSubscriptionPreparedOperation
+): SubscriptionStatusMove | null {
+  return operation === "authorize" ? AUTHORIZE_UNDONE : null;
+}
+
+/** Whether a build still holds its operation's live slot: `built`, or claimed by a submit. */
+function isLiveBuild(build: PaymentSubscriptionPreparedTransactionRow): boolean {
+  return PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES.some(
+    (status) => status === build.status
+  );
+}
 
 /** The movement each subscriber operation's sponsor signature serves. */
 const SPONSOR_MOVEMENTS = {
@@ -395,8 +434,10 @@ export async function verifySubscriberSignedTransaction(
 /**
  * Submits a build the subscriber signed: SDP verifies the bytes, adds the sponsor's fee-payer
  * signature, saves the fully signed transaction, broadcasts it and waits briefly for it to
- * confirm. A transaction still landing when the wait ends is finished by the reconciler. Safe to
- * retry with the same bytes: a submitted build answers as it stands.
+ * confirm. A transaction still landing when the wait ends is finished by the reconciler. An
+ * authorize holds its subscription `authorizing` from the save until it settles, and returns it to
+ * `pending_authorization` if it fails. Safe to retry with the same bytes: a submitted build
+ * answers as it stands.
  *
  * @returns The subscription, settled when the transaction confirmed, and the build.
  * @throws AppError `CONFLICT` when the build expired or was submitted with other bytes.
@@ -423,7 +464,7 @@ export async function submitSubscriptionPreparedTransaction(input: {
     ...tenantOf(input.subscription),
     subscriptionId: input.subscription.id,
   };
-  if (build.status !== "built") {
+  if (!isLiveBuild(build)) {
     if (build.status === "expired") {
       throw conflict("This build expired; build the transaction again");
     }
@@ -511,8 +552,10 @@ export async function submitSubscriptionPreparedTransaction(input: {
       lastValidBlockHeight: BigInt(build.last_valid_block_height),
       store: {
         persistSigned: async ({ signature: sent, signedTransaction }) => {
+          // An authorize turns its subscription `authorizing` in the same transaction.
           const saved = await repo.recordPreparedTransactionSubmission({
             ...key,
+            subscriptionMove: submitMove(build.operation),
             claimedAt: claimToken,
             signedTransaction,
             signature: sent,
@@ -526,6 +569,7 @@ export async function submitSubscriptionPreparedTransaction(input: {
         clearSigned: async (refused) => {
           await repo.clearPreparedTransactionSubmission({
             ...key,
+            subscriptionMove: failureMove(build.operation),
             signature: refused,
             updatedAt: new Date().toISOString(),
           });
@@ -543,11 +587,15 @@ export async function submitSubscriptionPreparedTransaction(input: {
   }
   await audit.completeCritical(c, intent, { metadata: { signature } });
 
-  const finished = await finishIfConfirmed(repo, rpc, key, signature);
+  const finished = await finishIfConfirmed(repo, rpc, key, build.operation, signature);
+  // The submit or a failed finish may have moved the subscription, so it is read again.
+  const recorded =
+    (await repo.getSubscriptionById({
+      subscriptionId: input.subscription.id,
+      ...tenantOf(input.subscription),
+    })) ?? input.subscription;
   const subscription =
-    finished?.status === "confirmed"
-      ? await input.settle(rpc, input.subscription, signature)
-      : input.subscription;
+    finished?.status === "confirmed" ? await input.settle(rpc, recorded, signature) : recorded;
   const current = finished ?? (await repo.getPreparedTransactionById(key));
   if (current === null) {
     throw internalError(`Prepared transaction ${build.id} is missing after it was submitted`);
@@ -563,6 +611,7 @@ async function finishIfConfirmed(
   repo: PaymentSubscriptionsRepository,
   rpc: SolanaRpc,
   key: PreparedTransactionKey,
+  operation: PaymentSubscriptionPreparedOperation,
   signature: Signature
 ): Promise<PaymentSubscriptionPreparedTransactionRow | null> {
   let confirmation: Awaited<ReturnType<typeof confirmTransaction>>;
@@ -581,6 +630,7 @@ async function finishIfConfirmed(
   }
   return repo.finishPreparedTransaction({
     ...key,
+    subscriptionMove: confirmation.err ? failureMove(operation) : null,
     status: confirmation.err ? "failed" : "confirmed",
     error: confirmation.err ? "The transaction failed on chain" : null,
     finishedAt: new Date().toISOString(),
@@ -588,9 +638,9 @@ async function finishIfConfirmed(
 }
 
 /**
- * The activation rule, shared by submit and the reconciler: a pending subscription becomes
- * `active` once its delegation exists on chain for this subscriber and plan, with the plan's
- * terms, not canceled. The period clock comes from the chain, which enforces it; the first
+ * The activation rule, shared by submit and the reconciler: a pending or authorizing subscription
+ * becomes `active` once its delegation exists on chain for this subscriber and plan, with the
+ * plan's terms, not canceled. The period clock comes from the chain, which enforces it; the first
  * collection is due at once (charge at signup). A delegation the subscriber already canceled
  * from their wallet records `canceling` until its end, then `canceled`. Every read is stamped, so
  * a build nobody submitted does not hold the reconciler's queue.
@@ -607,14 +657,14 @@ export async function settleSubscriptionAuthorization(input: {
   authorizationSignature: string | null;
 }): Promise<PaymentSubscriptionRow> {
   const { repo, rpc, subscription, plan } = input;
-  if (subscription.status !== "pending_authorization") return subscription;
+  if (!isAwaitingDelegationPaymentSubscriptionStatus(subscription.status)) return subscription;
   const now = new Date();
   const stampRead = async () =>
     (await repo.updateSubscription({
       subscriptionId: subscription.id,
       ...tenantOf(subscription),
       lastReconciledAt: now.toISOString(),
-      expectedStatus: "pending_authorization",
+      expectedStatus: subscription.status,
       updatedAt: now.toISOString(),
     })) ?? subscription;
   const { planPda } = await derivePlanAddresses(plan);
@@ -660,7 +710,7 @@ export async function settleSubscriptionAuthorization(input: {
     authorizationSignature,
     currentPeriodStartAt: periodStart,
     lastReconciledAt: now.toISOString(),
-    expectedStatus: "pending_authorization",
+    expectedStatus: subscription.status,
     updatedAt: now.toISOString(),
     ...pendingDelegationOutcome(expiresAtTs, nowSeconds, periodStart),
   });

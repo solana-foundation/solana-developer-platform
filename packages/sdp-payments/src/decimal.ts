@@ -1,4 +1,10 @@
-import { decimalScale, isDecimalString } from "@sdp/solana/amount";
+import {
+  AmountError,
+  decimalScale,
+  formatDecimalAmount,
+  isDecimalString,
+  parseDecimalAmount,
+} from "@sdp/solana/amount";
 import {
   addDecimalFixedPoint,
   decimalFixedPoint,
@@ -75,6 +81,29 @@ export function sumDecimalAmounts(amounts: string[]): string {
     .map((amount) => parseAmount(amount, scale))
     .reduce((sum, amount) => withinAmountRange(() => addDecimalFixedPoint(sum, amount)));
   return decimalFixedPointToString(total);
+}
+
+/**
+ * Adds plain decimal strings that can contain a leading minus. Returns undefined for
+ * empty input, an invalid term, or an amount outside the supported decimal range.
+ */
+export function sumSignedDecimalAmounts(amounts: readonly string[]): string | undefined {
+  if (amounts.length === 0) return undefined;
+  const scale = amounts.reduce((max, amount) => Math.max(max, decimalScale(amount)), 0);
+  let total = 0n;
+  try {
+    for (const amount of amounts) {
+      const negative = amount.startsWith("-");
+      const magnitude = negative ? amount.slice(1) : amount;
+      if (!isDecimalString(magnitude)) return undefined;
+      const units = parseDecimalAmount(magnitude, scale);
+      total += negative ? -units : units;
+    }
+    return formatDecimalAmount(total, scale);
+  } catch (error) {
+    if (error instanceof AmountError) return undefined;
+    throw error;
+  }
 }
 
 /**

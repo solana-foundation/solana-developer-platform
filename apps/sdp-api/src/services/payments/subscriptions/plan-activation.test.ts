@@ -79,7 +79,7 @@ vi.mock("@/services/payments/recurring-payments/shared", () => ({
   },
 }));
 
-const { activateSubscriptionPlan } = await import("./plan-activation");
+const { activateSubscriptionPlan, recoverStaleActivation } = await import("./plan-activation");
 const { CustodyRuntimeTargets } = await import("@/services/custody/signing/custody-runtime-target");
 
 function onChainPlan(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -142,16 +142,19 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
     isDirectPlanDestinationLive: async () => destination.live,
     getPlanById: async () => row,
     claimPlanActivation: async (input: { claimedAt: string; staleBefore: string }) => {
-      if (row.status !== "draft" || row.activation_signature !== null) return null;
-      if (row.activation_claimed_at !== null && row.activation_claimed_at >= input.staleBefore) {
-        return null;
-      }
-      row = { ...row, activation_claimed_at: input.claimedAt };
+      const staleClaim =
+        row.status === "activating" &&
+        row.activation_signature === null &&
+        row.activation_claimed_at !== null &&
+        row.activation_claimed_at < input.staleBefore;
+      if (row.status !== "draft" && !staleClaim) return null;
+      row = { ...row, status: "activating", activation_claimed_at: input.claimedAt };
       return row;
     },
     releasePlanActivationClaim: async (input: { claimedAt: string }) => {
+      if (row.status !== "activating" || row.activation_signature !== null) return null;
       if (row.activation_claimed_at !== input.claimedAt) return null;
-      row = { ...row, activation_claimed_at: null };
+      row = { ...row, status: "draft", activation_claimed_at: null };
       return row;
     },
     recordPlanActivationSend: async (input: {
@@ -159,19 +162,26 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
       lastValidBlockHeight: string;
       claimedAt: string;
     }) => {
-      if (row.status !== "draft" || row.activation_signature !== null) return null;
+      if (row.status !== "activating" || row.activation_signature !== null) return null;
       if (row.activation_claimed_at !== input.claimedAt || !destination.live) return null;
       row = {
         ...row,
         activation_signature: input.signature,
         activation_last_valid_block_height: input.lastValidBlockHeight,
-        activation_claimed_at: null,
       };
       return row;
     },
     clearPlanActivationSend: async (input: { signature: string }) => {
-      if (row.status !== "draft" || row.activation_signature !== input.signature) return null;
-      row = { ...row, activation_signature: null, activation_last_valid_block_height: null };
+      if (row.status !== "activating" || row.activation_signature !== input.signature) {
+        return null;
+      }
+      row = {
+        ...row,
+        status: "draft",
+        activation_signature: null,
+        activation_last_valid_block_height: null,
+        activation_claimed_at: null,
+      };
       return row;
     },
     markPlanActive: async (input: {
@@ -179,7 +189,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
       programPlanCreatedAt: string;
       activatedAt: string;
     }) => {
-      if (row.status !== "draft") return null;
+      if (row.status !== "draft" && row.status !== "activating") return null;
       row = {
         ...row,
         status: "active",
@@ -240,26 +250,32 @@ describe("activateSubscriptionPlan", () => {
       activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining("destination") });
     expect(chain.sends).toEqual([]);
-    expect(current()).toMatchObject({ activation_signature: null, activation_claimed_at: null });
+    expect(current()).toMatchObject({
+      status: "draft",
+      activation_signature: null,
+      activation_claimed_at: null,
+    });
   });
 
   it("refuses while another activation holds a live claim, so custody signs once", async () => {
     const claimedAt = new Date().toISOString();
-    const { repo, current } = repoFor(draftPlan({ activation_claimed_at: claimedAt }));
+    const { repo, current } = repoFor(
+      draftPlan({ status: "activating", activation_claimed_at: claimedAt })
+    );
     await expect(
       activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(chain.sends).toEqual([]);
-    expect(current().activation_claimed_at).toBe(claimedAt);
+    expect(current()).toMatchObject({ status: "activating", activation_claimed_at: claimedAt });
   });
 
   it("takes over a claim an activation died holding", async () => {
     const { repo, current } = repoFor(
-      draftPlan({ activation_claimed_at: "2026-11-17T00:00:00.000Z" })
+      draftPlan({ status: "activating", activation_claimed_at: "2026-11-17T00:00:00.000Z" })
     );
     await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet });
     expect(chain.sends).toEqual(["sig_1"]);
-    expect(current()).toMatchObject({ status: "active", activation_claimed_at: null });
+    expect(current()).toMatchObject({ status: "active", activation_signature: "sig_1" });
   });
 
   it("frees its claim when custody refuses before a send is saved", async () => {
@@ -268,7 +284,7 @@ describe("activateSubscriptionPlan", () => {
     await expect(
       activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet })
     ).rejects.toThrow("custody refused");
-    expect(current().activation_claimed_at).toBeNull();
+    expect(current()).toMatchObject({ status: "draft", activation_claimed_at: null });
   });
 
   it("sends createPlan once, saving the send first, and activates on a matching read", async () => {
@@ -371,7 +387,12 @@ describe("activateSubscriptionPlan", () => {
   it("adopts a plan a lost reply already landed, without sending again", async () => {
     chain.plan = onChainPlan();
     const { repo, current } = repoFor(
-      draftPlan({ activation_signature: LOST_SIGNATURE, activation_last_valid_block_height: "150" })
+      draftPlan({
+        status: "activating",
+        activation_signature: LOST_SIGNATURE,
+        activation_last_valid_block_height: "150",
+        activation_claimed_at: "2026-11-17T00:00:00.000Z",
+      })
     );
     const activated = await activateSubscriptionPlan({
       env,
@@ -386,7 +407,12 @@ describe("activateSubscriptionPlan", () => {
 
   it("waits while a saved send's blockhash is live, then clears it and sends again once it expired", async () => {
     const { repo, current } = repoFor(
-      draftPlan({ activation_signature: LOST_SIGNATURE, activation_last_valid_block_height: "150" })
+      draftPlan({
+        status: "activating",
+        activation_signature: LOST_SIGNATURE,
+        activation_last_valid_block_height: "150",
+        activation_claimed_at: "2026-11-17T00:00:00.000Z",
+      })
     );
     await expect(
       activateSubscriptionPlan({
@@ -454,5 +480,67 @@ describe("activateSubscriptionPlan", () => {
       })
     ).rejects.toMatchObject({ code: "CONFLICT", details: { field } });
     expect(current().status).toBe("draft");
+  });
+});
+
+describe("recoverStaleActivation", () => {
+  const rpc = {} as never;
+  const stale = (overrides: Partial<PaymentSubscriptionPlanRow> = {}) =>
+    draftPlan({
+      status: "activating",
+      activation_claimed_at: "2026-11-17T00:00:00.000Z",
+      ...overrides,
+    });
+  const withSend = {
+    activation_signature: LOST_SIGNATURE,
+    activation_last_valid_block_height: "150",
+  };
+
+  beforeEach(() => {
+    chain.plan = null;
+    chain.blockHeight = 100n;
+    chain.sends = [];
+  });
+
+  it("releases a claim that saved no send back to draft", async () => {
+    const { repo, current } = repoFor(stale());
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("released");
+    expect(current()).toMatchObject({ status: "draft", activation_claimed_at: null });
+  });
+
+  it("leaves a saved send whose blockhash is still live", async () => {
+    const { repo, current } = repoFor(stale(withSend));
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
+    expect(current()).toMatchObject({ status: "activating", activation_signature: LOST_SIGNATURE });
+  });
+
+  it("clears a saved send that provably never landed back to draft", async () => {
+    chain.blockHeight = 151n;
+    const { repo, current } = repoFor(stale(withSend));
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("cleared");
+    expect(current()).toMatchObject({
+      status: "draft",
+      activation_signature: null,
+      activation_claimed_at: null,
+    });
+  });
+
+  it("makes a plan active from a plan account with its terms", async () => {
+    chain.plan = onChainPlan();
+    const { repo, current } = repoFor(stale(withSend));
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("activated");
+    expect(current()).toMatchObject({
+      status: "active",
+      plan_pda: PLAN_PDA,
+      program_plan_created_at: "1770000000",
+    });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("never adopts a plan account with other terms", async () => {
+    chain.plan = onChainPlan({ owner: DESTINATION });
+    const { repo, current } = repoFor(stale(withSend));
+    expect(await recoverStaleActivation({ repo, rpc, plan: current() })).toBe("pending");
+    expect(current().status).toBe("activating");
   });
 });

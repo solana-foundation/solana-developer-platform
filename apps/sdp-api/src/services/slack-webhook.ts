@@ -33,6 +33,8 @@ export const SLACK_COLORS = {
   reset: "#E01E5A",
   /** The daily growth summary, in Solana purple. */
   daily: "#9945FF",
+  /** A rename SDP committed that Clerk did not take, waiting on an operator. */
+  unsynced: "#E01E5A",
 } as const satisfies Record<string, `#${string}`>;
 
 /**

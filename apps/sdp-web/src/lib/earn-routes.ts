@@ -32,8 +32,8 @@ export const EARN_STRATEGY_PARAM = "strategy";
  *
  * @example
  * ```ts
- * earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: movementId });
- * // "/dashboard/markets/earn?tab=movements&transaction=…"
+ * earnTabHref("customers");
+ * // "/dashboard/markets/earn?tab=customers"
  * ```
  */
 export function earnTabHref(tab: EarnTabId, params?: Readonly<Record<string, string>>): string {
@@ -43,4 +43,15 @@ export function earnTabHref(tab: EarnTabId, params?: Readonly<Record<string, str
   return search === ""
     ? DASHBOARD_MARKETS_SUBNAV_HREFS.earn
     : `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}?${search}`;
+}
+
+/**
+ * The href that opens one movement's row on Movements, marked for that visit
+ * (`EARN_MOVEMENT_PARAM`).
+ *
+ * @param id - The operation id, or the `earn.movement` reference, the row matches.
+ * @returns The Movements tab's href.
+ */
+export function earnMovementHref(id: string): string {
+  return earnTabHref("movements", { [EARN_MOVEMENT_PARAM]: id });
 }

@@ -7,7 +7,7 @@
  * email an admin twice.
  *
  * Who gets an email is decided again at each send: a recipient who is no longer an active admin,
- * or an organization that has since turned alert emails off, suppresses it. An `affected`
+ * or who has since turned the alert's topic off, suppresses it. An `affected`
  * delivery, to the person a change took admin access from, needs only their account active.
  */
 import { ADMIN_ALERT_AUDIENCES, ADMIN_ALERT_UNSENT_STATUSES } from "@sdp/types/admin-alerts";
@@ -21,9 +21,9 @@ import type { Env } from "@/types/env";
 import {
   ADMIN_ALERT_KINDS,
   type AdminAlertKind,
-  ALERT_KINDS_SENT_WHEN_OFF,
   adminAlertDetailsSchema,
   adminAlertEmail,
+  adminWantsAlert,
 } from "./content";
 import { ADMIN_ALERT_MAX_AGE_MS } from "./enqueue";
 
@@ -56,7 +56,8 @@ const deliveryTargetSchema = z.object({
    * longer an active admin, or an affected person whose account is no longer active.
    */
   recipient_email: z.string().nullable(),
-  alert_emails: z.string().nullable(),
+  /** The topics the recipient turned off, or null when they are not an active admin. */
+  muted_alert_topics: z.array(z.string()).nullable(),
 });
 
 /** The dashboard every alert links to, held to the layout's own link rule. */
@@ -96,7 +97,7 @@ async function claimNext(db: DatabaseExecutor, now: Date, claimId: string) {
   return row ? claimedDeliverySchema.parse(row) : null;
 }
 
-/** The alert, and whether its recipient and organization still want it, read at send time. */
+/** The alert, and whether its recipient still wants it, read at send time. */
 async function deliveryTarget(
   db: DatabaseExecutor,
   delivery: z.infer<typeof claimedDeliverySchema>
@@ -105,10 +106,9 @@ async function deliveryTarget(
     `SELECT a.kind, a.details, a.occurred_at, d.audience,
             CASE d.audience WHEN 'affected' THEN person.email ELSE admin_user.email END
               AS recipient_email,
-            o.settings::jsonb ->> 'alertEmails' AS alert_emails
+            om.muted_alert_topics
        FROM admin_alerts a
        JOIN admin_alert_deliveries d ON d.alert_id = a.id AND d.user_id = ?
-       JOIN organizations o ON o.id = a.organization_id
        LEFT JOIN users person ON person.id = d.user_id AND person.status = 'active'
        LEFT JOIN organization_members om
               ON om.organization_id = a.organization_id AND om.user_id = d.user_id
@@ -175,9 +175,7 @@ async function deliverOne(
   }
   const kind = target.kind;
   const turnedOff =
-    target.audience === "admin" &&
-    target.alert_emails === "false" &&
-    !ALERT_KINDS_SENT_WHEN_OFF.has(kind);
+    target.audience === "admin" && !adminWantsAlert(kind, target.muted_alert_topics ?? []);
   if (target.recipient_email === null || turnedOff) {
     await settle(db, delivery, claimId, {
       set: "status = 'suppressed', claimed_until = NULL",

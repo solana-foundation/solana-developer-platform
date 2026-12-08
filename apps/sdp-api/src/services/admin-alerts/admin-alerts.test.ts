@@ -286,6 +286,25 @@ const CONFIG_EVENTS: [string, Omit<SystemAuditLogEntry, "organizationId">, strin
   ],
 ];
 
+/** The custody wallet event, an alert of a topic an admin can turn off (`custody_wallets`). */
+const WALLET_CREATED = (() => {
+  const entry = CONFIG_EVENTS.find(([name]) => name === "a custody wallet created")?.[1];
+  if (!entry) throw new Error("CONFIG_EVENTS has no custody wallet event");
+  return entry;
+})();
+
+/** Turns these topics off for one admin, as their own preferences store them. */
+function muteTopics(userId: string, topics: readonly string[]) {
+  return asWorker(() =>
+    getDb(env).execute(
+      "UPDATE organization_members SET muted_alert_topics = ?::text[] WHERE organization_id = ? AND user_id = ?",
+      [topics, ORGANIZATION_ID, userId]
+    )
+  );
+}
+
+const ALL_TOPICS = ["api_keys", "custody_wallets", "custody_policy"] as const;
+
 describe("admin alert emails (HOO-2299)", () => {
   // A window well in the past, aligned to the digest's windows.
   const windowStart =
@@ -416,13 +435,9 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(new Set(emails.map((email) => email.subject))).toEqual(new Set([subject]));
     });
 
-    it("still welcomes the organization to mainnet with alert emails turned off", async () => {
-      await asWorker(() =>
-        getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-          JSON.stringify({ enableProductionProject: true, alertEmails: false }),
-          ORGANIZATION_ID,
-        ])
-      );
+    it("still welcomes the organization to mainnet whatever its admins turned off", async () => {
+      await muteTopics(TEST_USER.id, ALL_TOPICS);
+      await muteTopics(OTHER_ADMIN.id, ALL_TOPICS);
       await audit({
         action: "update",
         resourceType: "organization",
@@ -475,40 +490,22 @@ describe("admin alert emails (HOO-2299)", () => {
         expect(affected?.body).toContain("this change removed your admin access to Acme Pay");
       });
 
-      it("emails a demoted admin, even with alert emails off", async () => {
-        await asWorker(() =>
-          getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-            JSON.stringify({ enableProductionProject: true, alertEmails: false }),
-            ORGANIZATION_ID,
-          ])
-        );
+      it("emails a demoted admin, whatever they turned off", async () => {
+        await muteTopics(OTHER_ADMIN.id, ALL_TOPICS);
         await audit({
           action: "update",
           resourceType: "member",
           metadata: { userId: OTHER_ADMIN.id, previousRole: "admin", role: "member" },
         });
+        await asWorker(() =>
+          getDb(env).execute("UPDATE organization_members SET role = 'member' WHERE user_id = ?", [
+            OTHER_ADMIN.id,
+          ])
+        );
         await runWorker();
-        expect(sentEmails().map((email) => [email.to, email.subject])).toEqual([
-          [OTHER_ADMIN.email, "Member role changed in Acme Pay"],
-        ]);
-      });
-
-      it("keeps a re-promoted admin's copy when alerts are turned off before it is sent", async () => {
-        await audit({
-          action: "update",
-          resourceType: "member",
-          metadata: { userId: OTHER_ADMIN.id, previousRole: "admin", role: "member" },
-        });
-        // Their membership is still admin: made admin again before the Worker read the demotion.
-        await asWorker(() => enqueueConfigAlerts(env));
-        await asWorker(() =>
-          getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-            JSON.stringify({ enableProductionProject: true, alertEmails: false }),
-            ORGANIZATION_ID,
-          ])
-        );
-        await asWorker(() => deliverAdminAlerts(env));
-        expect(sentEmails().map((email) => email.to)).toEqual([OTHER_ADMIN.email]);
+        const affected = sentEmails().find((email) => email.to === OTHER_ADMIN.email);
+        expect(affected?.subject).toBe("Member role changed in Acme Pay");
+        expect(affected?.body).toContain("this change removed your admin access to Acme Pay");
       });
 
       it("does not email a member whose role change kept or never gave admin access", async () => {
@@ -618,20 +615,15 @@ describe("admin alert emails (HOO-2299)", () => {
       ]);
     });
 
-    it("does not send a queued alert once alert emails are turned off", async () => {
-      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
+    it("does not send a queued alert to an admin who turned its topic off since", async () => {
+      await audit({ ...WALLET_CREATED, status: "success" });
       await asWorker(() => enqueueConfigAlerts(env));
-      await asWorker(() =>
-        getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-          JSON.stringify({ enableProductionProject: true, alertEmails: false }),
-          ORGANIZATION_ID,
-        ])
-      );
+      await muteTopics(OTHER_ADMIN.id, ["custody_wallets"]);
       expect(await asWorker(() => deliverAdminAlerts(env))).toMatchObject({
-        sent: 0,
-        suppressed: 2,
+        sent: 1,
+        suppressed: 1,
       });
-      expect(sentEmails()).toHaveLength(0);
+      expect(sentEmails().map((email) => email.to)).toEqual([TEST_USER.email]);
     });
 
     it("does not send a queued alert to someone who is no longer an admin", async () => {
@@ -719,7 +711,111 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(await runWorker(new Date(Date.now() + 3 * 60 * 60_000))).toMatchObject({ sent: 0 });
     });
 
-    it("emails admins when alert emails are turned off, and nothing after", async () => {
+    function setPreferences(mutedTopics: unknown, authorization = `Bearer ${adminToken}`) {
+      return app.request(
+        "/v1/members/me/alert-emails",
+        {
+          method: "PUT",
+          headers: { Authorization: authorization, "Content-Type": "application/json" },
+          body: JSON.stringify({ mutedTopics }),
+        },
+        env
+      );
+    }
+
+    it("skips an admin who turned a topic off, and only for that topic", async () => {
+      const response = await setPreferences(["custody_wallets", "api_keys", "custody_wallets"]);
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toEqual({
+        mutedTopics: ["api_keys", "custody_wallets"],
+      });
+      const read = await app.request(
+        "/v1/members/me/alert-emails",
+        { headers: { Authorization: `Bearer ${adminToken}` } },
+        env
+      );
+      expect((await read.json()).data).toEqual({ mutedTopics: ["api_keys", "custody_wallets"] });
+
+      await audit({ ...WALLET_CREATED, status: "success" });
+      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "member" } });
+      await runWorker();
+      expect(
+        sentEmails()
+          .map((email) => [email.to, email.subject])
+          .sort()
+      ).toEqual(
+        [
+          [OTHER_ADMIN.email, "Wallet created in Acme Pay"],
+          [OTHER_ADMIN.email, "Member invited in Acme Pay"],
+          [TEST_USER.email, "Member invited in Acme Pay"],
+        ].sort()
+      );
+    });
+
+    it("raises no alert when an admin changes their own preferences", async () => {
+      expect((await setPreferences(["custody_policy"])).status).toBe(200);
+      await runWorker();
+      expect(sentEmails()).toHaveLength(0);
+      expect((await setPreferences([])).status).toBe(200);
+      const stored = await asWorker(() =>
+        getDb(env).queryOne<{ muted_alert_topics: string[] }>(
+          "SELECT muted_alert_topics FROM organization_members WHERE user_id = ?",
+          [TEST_USER.id]
+        )
+      );
+      expect(stored?.muted_alert_topics).toEqual([]);
+    });
+
+    it("keeps a topic a newer revision stored, and reads only the ones it knows", async () => {
+      await muteTopics(TEST_USER.id, ["api_keys", "from_a_newer_revision"]);
+      const read = await app.request(
+        "/v1/members/me/alert-emails",
+        { headers: { Authorization: `Bearer ${adminToken}` } },
+        env
+      );
+      expect((await read.json()).data).toEqual({ mutedTopics: ["api_keys"] });
+
+      const response = await setPreferences(["custody_policy"]);
+      expect((await response.json()).data).toEqual({ mutedTopics: ["custody_policy"] });
+      const stored = await asWorker(() =>
+        getDb(env).queryOne<{ muted_alert_topics: string[] }>(
+          "SELECT muted_alert_topics FROM organization_members WHERE user_id = ?",
+          [TEST_USER.id]
+        )
+      );
+      expect(stored?.muted_alert_topics).toEqual(["custody_policy", "from_a_newer_revision"]);
+    });
+
+    it("refuses a topic that is always sent or unknown", async () => {
+      expect((await setPreferences(["money_movement"])).status).toBe(400);
+      expect((await setPreferences(["members"])).status).toBe(400);
+    });
+
+    it("keeps the preferences when the change cannot be audited", async () => {
+      const constraint = "sdp_test_fail_preferences_audit";
+      await getDb(env).execute(
+        `ALTER TABLE audit_logs ADD CONSTRAINT ${constraint}
+           CHECK (resource_type IS DISTINCT FROM 'alert_email_preferences') NOT VALID`
+      );
+      try {
+        expect((await setPreferences(ALL_TOPICS)).status).toBe(500);
+      } finally {
+        await getDb(env).execute(`ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS ${constraint}`);
+      }
+      const stored = await asWorker(() =>
+        getDb(env).queryOne<{ muted_alert_topics: string[] }>(
+          "SELECT muted_alert_topics FROM organization_members WHERE user_id = ?",
+          [TEST_USER.id]
+        )
+      );
+      expect(stored?.muted_alert_topics).toEqual([]);
+    });
+
+    it("refuses an API key changing alert email preferences", async () => {
+      expect((await setPreferences([], `Bearer ${TEST_API_KEY.raw}`)).status).toBe(403);
+    });
+
+    it("no longer takes an organization-wide alert email switch", async () => {
       const response = await app.request(
         `/v1/organizations/${ORGANIZATION_ID}`,
         {
@@ -729,59 +825,7 @@ describe("admin alert emails (HOO-2299)", () => {
         },
         env
       );
-      expect(response.status).toBe(200);
-      expect((await response.json()).data.settings).toMatchObject({ alertEmails: false });
-      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "admin" } });
-      await runWorker();
-      expect(sentEmails().map((email) => email.subject)).toEqual([
-        "Alert emails off in Acme Pay",
-        "Alert emails off in Acme Pay",
-      ]);
-    });
-
-    it("leaves alert emails on when turning them off cannot be audited", async () => {
-      const constraint = "sdp_test_fail_organization_audit";
-      await getDb(env).execute(
-        `ALTER TABLE audit_logs ADD CONSTRAINT ${constraint}
-           CHECK (resource_type IS DISTINCT FROM 'organization') NOT VALID`
-      );
-      try {
-        const response = await app.request(
-          `/v1/organizations/${ORGANIZATION_ID}`,
-          {
-            method: "PATCH",
-            headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ settings: { alertEmails: false } }),
-          },
-          env
-        );
-        expect(response.status).toBe(500);
-      } finally {
-        await getDb(env).execute(`ALTER TABLE audit_logs DROP CONSTRAINT IF EXISTS ${constraint}`);
-      }
-      const stored = await asWorker(() =>
-        getDb(env).queryOne<{ alert_emails: string | null }>(
-          "SELECT settings::jsonb ->> 'alertEmails' AS alert_emails FROM organizations WHERE id = ?",
-          [ORGANIZATION_ID]
-        )
-      );
-      expect(stored?.alert_emails ?? null).toBeNull();
-    });
-
-    it("refuses an API key changing the alert email setting", async () => {
-      const response = await app.request(
-        `/v1/organizations/${ORGANIZATION_ID}`,
-        {
-          method: "PATCH",
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ settings: { alertEmails: false } }),
-        },
-        env
-      );
-      expect(response.status).toBe(403);
+      expect(response.status).toBe(400);
     });
   });
 
@@ -867,18 +911,15 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(sentEmails()).toHaveLength(0);
     });
 
-    it("sends nothing once the organization turned alert emails off", async () => {
-      await asWorker(() =>
-        getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-          JSON.stringify({ enableProductionProject: true, alertEmails: false }),
-          ORGANIZATION_ID,
-        ])
-      );
+    it("sends the digest whatever an admin turned off", async () => {
+      await muteTopics(TEST_USER.id, ALL_TOPICS);
       await insertTransfer({ id: "ptx_1", projectId: PRODUCTION_PROJECT, createdAt: inWindow });
-      await insertBatch("pbat_1", PRODUCTION_PROJECT, inWindow);
-      await audit({ action: "invite", resourceType: "invitation", metadata: { role: "admin" } });
       await runWorker(afterWindow);
-      expect(sentEmails()).toHaveLength(0);
+      expect(
+        sentEmails()
+          .map((email) => email.to)
+          .sort()
+      ).toEqual([OTHER_ADMIN.email, TEST_USER.email].sort());
     });
   });
 
@@ -1161,23 +1202,18 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(sentEmails()[0]?.body).toContain("from the wallet vault_1 in");
     });
 
-    it("sends nothing for another failure, a devnet project, or alert emails turned off", async () => {
+    it("sends nothing for another failure, a devnet project, or to an admin who turned it off", async () => {
       await seedPolicyWallet();
       await refuseTransfer("ptx_failed", inWindow, { code: "TRANSACTION_FAILED" });
       await refuseTransfer("ptx_devnet", inWindow, { projectId: SANDBOX_PROJECT });
       await runWorker(afterWindow);
       expect(sentEmails()).toHaveLength(0);
 
-      await asWorker(() =>
-        getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
-          JSON.stringify({ enableProductionProject: true, alertEmails: false }),
-          ORGANIZATION_ID,
-        ])
-      );
+      await muteTopics(OTHER_ADMIN.id, ["custody_policy"]);
       const later = windowStart + 60 * 60_000;
       await refuseTransfer("ptx_refused", new Date(later + 10_000).toISOString());
       await runWorker(new Date(later + MONEY_WINDOW_MS + 60_000));
-      expect(sentEmails()).toHaveLength(0);
+      expect(sentEmails().map((email) => email.to)).toEqual([TEST_USER.email]);
     });
   });
 

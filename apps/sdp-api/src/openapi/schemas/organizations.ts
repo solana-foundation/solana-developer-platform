@@ -1,8 +1,10 @@
+import { ALERT_EMAIL_TOPICS } from "@sdp/types/admin-alerts";
 import { COUNTRY_CODES } from "@sdp/types/countries";
 import { MAINNET_ACCESS_STATES } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_STATUSES, ORGANIZATION_TIERS } from "@sdp/types/organizations";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
 import { z } from "zod";
+import { alertEmailPreferencesSchema as alertEmailPreferencesSchemaBase } from "@/routes/alert-email-preferences/schemas";
 import {
   inviteSchema as inviteSchemaBase,
   updateMemberRoleSchema as updateMemberRoleSchemaBase,
@@ -57,11 +59,6 @@ const organizationSettingsSchema = z
       })
       .optional()
       .openapi({ description: "Custom rate limit overrides." }),
-    alertEmails: z.boolean().optional().openapi({
-      description:
-        "Whether organization admins are emailed when money moves in a mainnet project, a custody provider's policy blocks a mainnet payment or operation, or the organization's members, API keys, custody or mainnet access change. Unset means true. Turning it off is itself emailed to the admins.",
-      example: true,
-    }),
   })
   .strict()
   .openapi({ description: "Organization-level settings." });
@@ -132,6 +129,27 @@ export const memberRoleSchema = z
     }),
   })
   .openapi({ description: "A membership in the authenticated organization and its role." });
+
+const ALERT_EMAIL_TOPICS_DESCRIPTION =
+  "The alert email topics the caller turned off: `api_keys` (a key created, rotated or revoked), `custody_wallets` (a custody wallet created or removed) and `custody_policy` (a custody provider's policy refused a payment, a recurring collection or an Earn operation). Every other alert (membership, money movement, mainnet access, custody connections and the IP allowlist) is always sent to every admin.";
+
+export const alertEmailPreferencesRequestSchema = alertEmailPreferencesSchemaBase
+  .extend({
+    mutedTopics: withOpenApi(alertEmailPreferencesSchemaBase.shape.mutedTopics, {
+      description: `${ALERT_EMAIL_TOPICS_DESCRIPTION} A topic left out is sent; an empty list sends every alert.`,
+      example: ["custody_wallets"],
+    }),
+  })
+  .openapi({ description: "The caller's alert email preferences in this organization." });
+
+export const alertEmailPreferencesSchema = z
+  .object({
+    mutedTopics: z.array(z.enum(ALERT_EMAIL_TOPICS)).openapi({
+      description: ALERT_EMAIL_TOPICS_DESCRIPTION,
+      example: ["custody_wallets"],
+    }),
+  })
+  .openapi({ description: "The caller's alert email preferences in this organization." });
 
 export const updateMemberRoleRequestSchema = updateMemberRoleSchemaBase
   .extend({

@@ -4,7 +4,8 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { earnCoreClient } from "@/lib/earn-core-data";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { useEarnVaultPositions } from "./earn-data";
 
 const position: EarnVaultPosition = {
@@ -32,35 +33,55 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-/** Each request stays open until the test answers it. */
+const summary = {
+  costBasisCoverage: "complete",
+  unknownCostBasisPositionCount: 0,
+  walletCount: 1,
+  positionCount: 1,
+  unavailablePositionCount: 0,
+  totalsByStrategy: [],
+  totalsByToken: [],
+};
+
+/**
+ * Each request stays open until the test answers it, holding `position` unless the answer names
+ * other holdings; a summary read gets `summary`.
+ */
 function stubPositionReads() {
-  const requests: { url: string; answer: (status?: number) => void }[] = [];
+  const requests: {
+    url: string;
+    answer: (status?: number, holdings?: readonly EarnVaultPosition[]) => void;
+  }[] = [];
   const fetchMock = vi.fn(
     (input: RequestInfo | URL) =>
       new Promise<Response>((resolve) => {
         const url = String(input);
-        const ids =
-          new URL(url, "https://sdp.test").searchParams.get("afterMovementIds")?.split(",") ?? [];
-        const page = {
-          positions: [
-            { ...position, source: { walletId: position.custodyWalletId }, costBasisKnown: true },
-          ],
-          hasMore: false,
-          nextCursor: null,
-        };
-        // A read naming movements answers with the context that proves them.
-        const data =
-          ids.length > 0
-            ? { ...page, balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 } }
-            : page;
+        const query = new URL(url, "https://sdp.test").searchParams;
+        const ids = query.get("afterMovementIds")?.split(",") ?? [];
         requests.push({
           url,
-          answer: (status = 200) =>
+          answer: (status = 200, holdings = [position]) => {
+            const page = {
+              positions: holdings.map((holding) => ({
+                ...holding,
+                source: { walletId: holding.custodyWalletId },
+                costBasisKnown: true,
+              })),
+              hasMore: false,
+              nextCursor: null,
+              ...(query.get("includeSummary") === "true" && { summary }),
+            };
+            // A read naming movements answers with the context that proves them.
+            const data =
+              ids.length > 0
+                ? { ...page, balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 } }
+                : page;
             resolve(
               status === 200
                 ? Response.json({ data })
                 : Response.json({ error: { message: "Provider unavailable" } }, { status })
-            ),
+            );
+          },
         });
       })
   );
@@ -70,6 +91,7 @@ function stubPositionReads() {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -173,7 +195,7 @@ function corePosition(id: string, value: string, movementId: string, slot: numbe
 it("refreshes only the affected position and retains unrelated holdings", async () => {
   const { requests, fetchMock } = stubPositionReads();
   const detail = vi
-    .spyOn(earnCoreClient, "position")
+    .spyOn(earnDashboardClient, "position")
     .mockResolvedValue(corePosition("new-position", "20", "deposit", 110));
   const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
   await waitFor(() => expect(requests).toHaveLength(1));
@@ -189,10 +211,74 @@ it("refreshes only the affected position and retains unrelated holdings", async 
   ]);
 });
 
+it("carries the last certified summary through targeted reads to the next full read", async () => {
+  const { requests, fetchMock } = stubPositionReads();
+  vi.spyOn(earnDashboardClient, "position")
+    .mockResolvedValueOnce(corePosition("new-position", "20", "deposit", 110))
+    .mockResolvedValueOnce(corePosition("position", "15", "top-up", 112));
+  const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
+  await waitFor(() => expect(requests).toHaveLength(1));
+  await act(async () => requests[0]?.answer());
+  expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+  expect(result.current.reads.at(-1)?.lastCertifiedSummary).toBeUndefined();
+  // A targeted read cannot certify the portfolio: it withholds the summary and carries the last
+  // certified one, through as many targeted reads as land, without a read of its own.
+  for (const [movementId, positionId] of [
+    ["deposit", "new-position"],
+    ["top-up", "position"],
+  ]) {
+    await act(async () => {
+      await result.current.refresh([movementId], new Map([[movementId, positionId]]));
+    });
+    expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+    expect(result.current.reads.at(-1)?.lastCertifiedSummary).toEqual(summary);
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  let full: Promise<unknown> | undefined;
+  act(() => {
+    full = result.current.refresh();
+  });
+  await act(async () => {
+    requests[1]?.answer();
+    await full;
+  });
+  expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+  expect(result.current.reads.at(-1)?.lastCertifiedSummary).toBeUndefined();
+});
+
+it("polls on the live cadence once a targeted read brings a project's first position", async () => {
+  vi.useFakeTimers();
+  const { requests } = stubPositionReads();
+  vi.spyOn(earnDashboardClient, "position").mockResolvedValue(
+    corePosition("new-position", "20", "deposit", 110)
+  );
+  const { result } = renderHook(() => useEarnVaultPositions(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+        {children}
+      </SWRConfig>
+    ),
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => requests[0]?.answer(200, []));
+  expect(result.current.positions).toEqual([]);
+  await act(async () => {
+    await result.current.refresh(["deposit"], new Map([["deposit", "new-position"]]));
+  });
+  // An empty project idles at two minutes. Its first position brings the full read, and with it
+  // the summary the targeted read withheld, within the live 15 s.
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(requests).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(requests).toHaveLength(2);
+  await act(async () => requests[1]?.answer(200, [{ ...position, id: "new-position" }]));
+  expect(result.current.reads.at(-1)?.summary).toEqual(summary);
+});
+
 it("retains a new deposit when an older collection request finishes last", async () => {
   const { requests } = stubPositionReads();
   const detail = vi
-    .spyOn(earnCoreClient, "position")
+    .spyOn(earnDashboardClient, "position")
     .mockResolvedValue(corePosition("new-position", "20", "deposit", 110));
   const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
   await waitFor(() => expect(requests).toHaveLength(1));
@@ -211,13 +297,16 @@ it("retains a new deposit when an older collection request finishes last", async
   });
   expect(result.current.positions?.find(({ id }) => id === "new-position")?.tokenValue).toBe("20");
   expect(detail).toHaveBeenCalledTimes(1);
+  // The older read cannot certify the deposit either, so it carries the last certified summary.
+  expect(result.current.reads.at(-1)?.summary).toBeUndefined();
+  expect(result.current.reads.at(-1)?.lastCertifiedSummary).toEqual(summary);
 });
 
 it("preserves concurrent positions and the stronger slot when same-position responses reverse", async () => {
   const { requests } = stubPositionReads();
-  type Detail = Awaited<ReturnType<typeof earnCoreClient.position>>;
+  type Detail = Awaited<ReturnType<typeof earnDashboardClient.position>>;
   const pending: { ids: string | undefined; resolve: (position: Detail) => void }[] = [];
-  vi.spyOn(earnCoreClient, "position").mockImplementation(
+  vi.spyOn(earnDashboardClient, "position").mockImplementation(
     (_id, query) =>
       new Promise<Detail>((resolve) => {
         pending.push({ ids: query?.afterMovementIds, resolve });
@@ -253,7 +342,7 @@ it("preserves concurrent positions and the stronger slot when same-position resp
 
 it("withholds targeted balances when the response lacks movement freshness", async () => {
   const { requests } = stubPositionReads();
-  vi.spyOn(earnCoreClient, "position").mockResolvedValue({
+  vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
     ...corePosition("position", "20", "different", 110),
   });
   const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
@@ -269,7 +358,7 @@ it("withholds targeted balances when the response lacks movement freshness", asy
 
 it("removes a verified closed position without resurrecting it from an older collection", async () => {
   const { requests } = stubPositionReads();
-  vi.spyOn(earnCoreClient, "position").mockResolvedValue({
+  vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
     ...corePosition("position", "0", "exit", 115),
     closedAt: "2026-11-24T00:00:00Z",
   });
@@ -293,7 +382,7 @@ it("removes a verified closed position without resurrecting it from an older col
 
 it("does not pair fresh cash with a position whose provider hydration is unavailable", async () => {
   const { requests } = stubPositionReads();
-  vi.spyOn(earnCoreClient, "position").mockResolvedValue({
+  vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
     ...corePosition("position", "20", "deposit", 110),
     shares: undefined,
     tokenValue: undefined,
@@ -311,19 +400,21 @@ it("does not pair fresh cash with a position whose provider hydration is unavail
 
 it("retains one strongest movement proof per position after many completed operations", async () => {
   const { requests } = stubPositionReads();
-  const detail = vi.spyOn(earnCoreClient, "position").mockImplementation(async (_id, query) => {
-    const ids = query?.afterMovementIds?.split(",") ?? [];
-    const strongest = ids.at(-1);
-    if (!strongest) throw new Error("Expected proof IDs");
-    return {
-      ...corePosition("position", "20", strongest, 110),
-      balanceReadContext: {
-        afterMovementIds: ids,
-        minimumSlot: 110,
-        minimumSlotMovementId: strongest,
-      },
-    };
-  });
+  const detail = vi
+    .spyOn(earnDashboardClient, "position")
+    .mockImplementation(async (_id, query) => {
+      const ids = query?.afterMovementIds?.split(",") ?? [];
+      const strongest = ids.at(-1);
+      if (!strongest) throw new Error("Expected proof IDs");
+      return {
+        ...corePosition("position", "20", strongest, 110),
+        balanceReadContext: {
+          afterMovementIds: ids,
+          minimumSlot: 110,
+          minimumSlotMovementId: strongest,
+        },
+      };
+    });
   const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
   await waitFor(() => expect(requests).toHaveLength(1));
   await act(async () => requests[0]?.answer());
@@ -351,13 +442,13 @@ it("retains one strongest movement proof per position after many completed opera
 
 it("stops starting position groups and proof batches after either reader fails", async () => {
   const { requests } = stubPositionReads();
-  type Detail = Awaited<ReturnType<typeof earnCoreClient.position>>;
+  type Detail = Awaited<ReturnType<typeof earnDashboardClient.position>>;
   let finishSibling: (position: Detail) => void = () => {};
   const sibling = new Promise<Detail>((resolve) => {
     finishSibling = resolve;
   });
   const detail = vi
-    .spyOn(earnCoreClient, "position")
+    .spyOn(earnDashboardClient, "position")
     .mockRejectedValueOnce(new Error("Provider unavailable"))
     .mockReturnValueOnce(sibling)
     .mockResolvedValue(corePosition("unexpected", "20", "unexpected", 110));
@@ -415,7 +506,7 @@ it("exposes a failed cold completion refresh through the portfolio error state",
 
 it("refreshes the full portfolio if completion arrives before the initial collection", async () => {
   const { requests } = stubPositionReads();
-  const detail = vi.spyOn(earnCoreClient, "position");
+  const detail = vi.spyOn(earnDashboardClient, "position");
   const { result } = renderHook(() => useEarnVaultPositions(), { wrapper });
   await waitFor(() => expect(requests).toHaveLength(1));
   let refreshing: Promise<unknown> | undefined;

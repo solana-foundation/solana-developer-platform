@@ -8,11 +8,20 @@ const state = vi.hoisted(() => ({
   rebroadcast: [] as string[],
   reconciled: [] as string[],
   touched: [] as string[],
+  stalePlans: [] as Record<string, unknown>[],
+  recovered: [] as string[],
+  staleSubmitting: [] as Record<string, unknown>[],
+  expired: [] as string[],
+  blockHeight: 100n,
 }));
 
 vi.mock("@sdp/rpc/scope", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/scope")>()),
   currentClusterScope: () => ({ environment: "sandbox", projectId: null }),
+}));
+vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
+  getChainHeight: async () => ({ blockHeight: state.blockHeight }),
 }));
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/factory")>()),
@@ -45,8 +54,21 @@ vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
       return input;
     },
     listReconcilableDirectSubscriptions: async () => [],
+    listStaleActivatingPlans: async () => state.stalePlans,
+    listStaleSubmittingPreparedTransactions: async () => state.staleSubmitting,
+    expirePreparedTransaction: async (input: { id: string }) => {
+      state.expired.push(input.id);
+      return input;
+    },
     getPlanById: async () => null,
   }),
+}));
+vi.mock("@/services/payments/subscriptions/plan-activation", () => ({
+  ACTIVATION_CLAIM_TTL_MS: 15 * 60 * 1000,
+  recoverStaleActivation: async ({ plan }: { plan: { id: string; outcome: string } }) => {
+    state.recovered.push(plan.id);
+    return plan.outcome;
+  },
 }));
 vi.mock("@/services/payments/subscriptions/lifecycle", () => ({
   reconcileDirectSubscription: async ({ subscription }: { subscription: { id: string } }) => {
@@ -56,9 +78,10 @@ vi.mock("@/services/payments/subscriptions/lifecycle", () => ({
 
 const { reconcileSubscriptions } = await import("./reconcile-subscriptions");
 
-function submitted(id: string, lastValidBlockHeight: string) {
+function submitted(id: string, lastValidBlockHeight: string, operation = "cancel") {
   return {
     id,
+    operation,
     organization_id: "org_test",
     project_id: "prj_test",
     subscription_id: `psub_${id}`,
@@ -76,6 +99,11 @@ describe("reconcileSubscriptions", () => {
     state.rebroadcast = [];
     state.reconciled = [];
     state.touched = [];
+    state.stalePlans = [];
+    state.recovered = [];
+    state.staleSubmitting = [];
+    state.expired = [];
+    state.blockHeight = 100n;
   });
 
   it("records landed sends, fails only proven-failed or proven-expired ones, and rebroadcasts the rest", async () => {
@@ -109,5 +137,46 @@ describe("reconcileSubscriptions", () => {
     expect(state.finished).toEqual([]);
     expect(state.touched).toEqual(["unreadable"]);
     expect(result).toMatchObject({ errors: 1 });
+  });
+
+  it("returns a failed or expired authorize's subscription to pending, and only an authorize's", async () => {
+    state.submitted = [
+      submitted("authorize_failed", "150", "authorize"),
+      submitted("authorize_expired", "90", "authorize"),
+      submitted("authorize_confirmed", "150", "authorize"),
+      submitted("cancel_failed", "150"),
+    ];
+    state.outcomes = {
+      sig_authorize_failed: "failed",
+      sig_authorize_expired: "expired",
+      sig_authorize_confirmed: "succeeded",
+      sig_cancel_failed: "failed",
+    };
+    await reconcileSubscriptions(env);
+    expect(state.finished.map((row) => [row.id, row.subscriptionMove])).toEqual([
+      ["authorize_failed", { from: "authorizing", to: "pending_authorization" }],
+      ["authorize_expired", { from: "authorizing", to: "pending_authorization" }],
+      ["authorize_confirmed", null],
+      ["cancel_failed", null],
+    ]);
+  });
+
+  it("settles plans an activation left activating, counting the ones it moved", async () => {
+    state.stalePlans = [
+      { id: "psp_released", outcome: "released" },
+      { id: "psp_pending", outcome: "pending" },
+      { id: "psp_activated", outcome: "activated" },
+    ];
+    const result = await reconcileSubscriptions(env);
+    expect(state.recovered).toEqual(["psp_released", "psp_pending", "psp_activated"]);
+    expect(result).toMatchObject({ plansRecovered: 2, errors: 0 });
+  });
+
+  it("expires a build a dead submit left submitting only once its blockhash passed", async () => {
+    state.blockHeight = 120n;
+    state.staleSubmitting = [submitted("still_live", "150"), submitted("past", "110")];
+    const result = await reconcileSubscriptions(env);
+    expect(state.expired).toEqual(["past"]);
+    expect(result).toMatchObject({ expired: 1 });
   });
 });

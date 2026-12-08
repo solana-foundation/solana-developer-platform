@@ -1,5 +1,8 @@
+import { HELIUS_RINGS_SETTLED_OPERATION_STATUSES } from "@sdp/types/helius-rings";
 import type { DatabaseExecutor } from "@/db/client";
 import type { StoredCredentialSecret } from "@/services/credential-secret-store";
+
+const SETTLED_OPERATION_STATUSES = `(${HELIUS_RINGS_SETTLED_OPERATION_STATUSES.map((status) => `'${status}'`).join(", ")})`;
 
 export type HeliusRingsConnectionStatus = "active" | "failed" | "deactivated";
 
@@ -145,7 +148,7 @@ export class HeliusRingsConnectionStore {
       `SELECT id
          FROM helius_rings_operations
         WHERE organization_id = ? AND project_id = ? AND rings_connection_id = ?
-          AND state NOT IN ('completed', 'voided')
+          AND state NOT IN ${SETTLED_OPERATION_STATUSES}
         LIMIT 1`,
       [organizationId, projectId, connectionId]
     );

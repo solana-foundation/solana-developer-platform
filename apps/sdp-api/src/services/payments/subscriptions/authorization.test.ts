@@ -17,6 +17,7 @@ import { findPlanPda, findSubscriptionDelegationPda } from "@solana/subscription
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PaymentSubscriptionPlanRow,
+  PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
@@ -25,7 +26,56 @@ const MEMO_PROGRAM = address("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const MINT = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 
-const chain = vi.hoisted(() => ({ delegation: null as null | Record<string, unknown> }));
+const chain = vi.hoisted(() => ({
+  delegation: null as null | Record<string, unknown>,
+  /** The on-chain error a submitted transaction confirms with; null when it succeeds. */
+  confirmError: null as null | Record<string, unknown>,
+  /** The subscription's status the moment the signed bytes were saved, before broadcast. */
+  statusAtSave: null as null | string,
+  readStatusAtSave: null as null | (() => string),
+}));
+
+vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/factory")>()),
+  createClusterRpc: () => ({}),
+}));
+vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
+  getChainHeight: async () => ({ blockHeight: 900n, absoluteSlot: 900n }),
+  confirmTransaction: async () => ({ err: chain.confirmError }),
+}));
+vi.mock("@/middleware/rate-limit", () => ({ enforceRateLimit: async () => {} }));
+vi.mock("@/db/client", () => ({ getDb: () => ({}) }));
+vi.mock("@/services/audit.service", () => ({
+  AuditService: class {
+    beginCritical = async () => ({});
+    completeCritical = async () => {};
+  },
+}));
+vi.mock("@/services/sponsorship.service", () => ({
+  resolveProjectSponsorshipScope: async () => ({}),
+  resolveSponsoredFeePayer: async () => "",
+  createSponsorshipFeePayment: async () => ({}),
+}));
+vi.mock("@/services/sponsorship-submission", () => ({
+  submitSponsoredTransaction: async (input: {
+    store: {
+      persistSigned(send: {
+        signature: string;
+        signedTransaction: string;
+        lastValidBlockHeight: string;
+      }): Promise<void>;
+    };
+  }) => {
+    await input.store.persistSigned({
+      signature: "sig_submitted",
+      signedTransaction: "AQ==",
+      lastValidBlockHeight: "1000",
+    });
+    chain.statusAtSave = chain.readStatusAtSave?.() ?? null;
+    return "sig_submitted";
+  },
+}));
 
 vi.mock("@solana/subscriptions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@solana/subscriptions")>();
@@ -48,9 +98,11 @@ vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) 
   };
 });
 
-const { settleSubscriptionAuthorization, verifySubscriberSignedTransaction } = await import(
-  "./authorization"
-);
+const {
+  settleSubscriptionAuthorization,
+  submitSubscriptionPreparedTransaction,
+  verifySubscriberSignedTransaction,
+} = await import("./authorization");
 
 let subscriber: KeyPairSigner;
 let feePayer: KeyPairSigner;
@@ -299,6 +351,171 @@ describe("settleSubscriptionAuthorization", () => {
     expect(updates[0]).toMatchObject({
       status: "active",
       authorizationSignature: "sig_from_build",
+    });
+  });
+});
+
+describe("submitSubscriptionPreparedTransaction (authorize)", () => {
+  const plan = {
+    id: "psp_test",
+    organization_id: "org_test",
+    project_id: "prj_test",
+    owner_address: OWNER,
+    program_plan_id: "7",
+    period_hours: 720,
+    program_plan_created_at: "1770000000",
+    status: "active",
+    token: MINT,
+    amount: "25.00",
+  } as unknown as PaymentSubscriptionPlanRow;
+
+  type Move = { from: string; to: string } | null;
+
+  /** One subscription and its authorize build, written under the Postgres repository's guards. */
+  function world() {
+    let subscription = {
+      id: "psub_test",
+      organization_id: "org_test",
+      project_id: "prj_test",
+      subscriber_address: subscriber.address,
+      status: "pending_authorization",
+      authorization_signature: null,
+    } as unknown as PaymentSubscriptionRow;
+    const unsigned = build();
+    let transaction = {
+      ...storedBuild(unsigned),
+      organization_id: "org_test",
+      project_id: "prj_test",
+      subscription_id: "psub_test",
+      operation: "authorize",
+      status: "built",
+      last_valid_block_height: "1000",
+      submitted_at: null as string | null,
+      signature: null as string | null,
+    } as unknown as PaymentSubscriptionPreparedTransactionRow;
+    const move = (step: Move, required: boolean) => {
+      if (step === null) return true;
+      if (subscription.status !== step.from) return !required;
+      subscription = { ...subscription, status: step.to } as PaymentSubscriptionRow;
+      return true;
+    };
+    const repo = {
+      getSubscriptionById: async () => subscription,
+      getPreparedTransactionById: async () => transaction,
+      claimPreparedTransactionSubmission: async (input: { claimedAt: string }) => {
+        if (transaction.status !== "built") return null;
+        transaction = { ...transaction, status: "submitting", submitted_at: input.claimedAt };
+        return transaction;
+      },
+      releasePreparedTransactionClaim: async () => {
+        if (transaction.status !== "submitting") return null;
+        transaction = { ...transaction, status: "built", submitted_at: null };
+        return transaction;
+      },
+      recordPreparedTransactionSubmission: async (input: {
+        subscriptionMove: Move;
+        signature: string;
+      }) => {
+        if (transaction.status !== "submitting") return null;
+        if (!move(input.subscriptionMove, true)) return null;
+        transaction = { ...transaction, status: "submitted", signature: input.signature };
+        return transaction;
+      },
+      finishPreparedTransaction: async (input: { subscriptionMove: Move; status: string }) => {
+        if (transaction.status !== "submitted") return null;
+        transaction = {
+          ...transaction,
+          status: input.status,
+        } as PaymentSubscriptionPreparedTransactionRow;
+        move(input.subscriptionMove, false);
+        return transaction;
+      },
+      updateSubscription: async (input: { status?: string; expectedStatus?: string }) => {
+        if (input.expectedStatus !== undefined && input.expectedStatus !== subscription.status) {
+          return null;
+        }
+        subscription = {
+          ...subscription,
+          status: input.status ?? subscription.status,
+        } as PaymentSubscriptionRow;
+        return subscription;
+      },
+    } as unknown as PaymentSubscriptionsRepository;
+    chain.readStatusAtSave = () => subscription.status;
+    return {
+      repo,
+      unsigned,
+      subscription: () => subscription,
+      transaction: () => transaction,
+    };
+  }
+
+  async function submit(state: ReturnType<typeof world>) {
+    const signed = await partiallySignTransaction([subscriber.keyPair], state.unsigned);
+    return submitSubscriptionPreparedTransaction({
+      c: {} as never,
+      env: {} as never,
+      repo: state.repo,
+      subscription: state.subscription(),
+      plan,
+      build: state.transaction(),
+      signedTransaction: getBase64EncodedWireTransaction(signed),
+      requestId: null,
+      settle: (rpc, subscription, signature) =>
+        settleSubscriptionAuthorization({
+          repo: state.repo,
+          rpc,
+          subscription,
+          plan,
+          authorizationSignature: signature,
+        }),
+    });
+  }
+
+  beforeEach(async () => {
+    chain.confirmError = null;
+    chain.statusAtSave = null;
+    const [planPda] = await findPlanPda({ owner: OWNER, planId: 7n });
+    chain.delegation = {
+      header: { delegator: subscriber.address, delegatee: planPda },
+      terms: { amount: 25_000_000n, periodHours: 720n, createdAt: 1_770_000_000n },
+      amountPulledInPeriod: 0n,
+      currentPeriodStartTs: 1_770_001_000n,
+      expiresAtTs: 0n,
+    };
+  });
+
+  it("holds the subscription authorizing from the save, then activates it from the chain", async () => {
+    const state = world();
+    const result = await submit(state);
+    expect(chain.statusAtSave).toBe("authorizing");
+    expect(result.transaction.status).toBe("confirmed");
+    expect(result.subscription.status).toBe("active");
+  });
+
+  it("returns the subscription to pending when the authorize fails on chain", async () => {
+    chain.confirmError = { InstructionError: [0, "Custom"] };
+    const state = world();
+    const result = await submit(state);
+    expect(chain.statusAtSave).toBe("authorizing");
+    expect(result.transaction.status).toBe("failed");
+    expect(result.subscription.status).toBe("pending_authorization");
+  });
+
+  it("refuses a second authorize build while the first is authorizing", async () => {
+    const { buildSubscriptionAuthorization } = await import("./authorization");
+    await expect(
+      buildSubscriptionAuthorization({
+        env: {} as never,
+        repo: {} as never,
+        subscription: { status: "authorizing" } as unknown as PaymentSubscriptionRow,
+        plan,
+        createdBy: null,
+        initiatedByKeyId: null,
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Only a subscription pending authorization can be authorized",
     });
   });
 });

@@ -1,4 +1,7 @@
-import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import {
+  DashboardWorkspaceOverviewPanel,
+  dashboardOverviewColumnsClassName,
+} from "@/components/dashboard-workspace-panel";
 import {
   PaymentsActionsSkeleton,
   PaymentsActivitySkeleton,
@@ -13,7 +16,7 @@ export function PaymentsPageSkeleton() {
       className="flex min-w-0 flex-col gap-16 pt-4"
       data-loading-layout="payments-overview"
     >
-      <div className="grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12">
+      <div className={dashboardOverviewColumnsClassName}>
         <div className="min-w-0">
           <PaymentsBalanceSkeleton />
           <PaymentsSummarySkeleton />

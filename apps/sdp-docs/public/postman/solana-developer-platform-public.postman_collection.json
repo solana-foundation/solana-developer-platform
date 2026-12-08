@@ -47,7 +47,7 @@
           "  const code = body && body.error ? body.error.code : undefined;",
           "  const rejected = status === 422 && code !== \"IDEMPOTENCY_KEY_REUSED\";",
           "  const data = body && typeof body.data === 'object' ? body.data : null;",
-          "  const moving = new Set([\"pending\",\"processing\",\"awaiting_payment\",\"settling\",\"activating\",\"canceling\",\"updating\",\"submitted\"]);",
+          "  const moving = new Set([\"pending\",\"processing\",\"awaiting_payment\",\"settling\",\"activating\",\"canceling\",\"updating\",\"sent\",\"submitted\"]);",
           "  const inFlight = data !== null && [data.transfer, data.batch, data.recurringPayment, data.collectionAttempt]",
           "    .some((record) => record && moving.has(record.status));",
           "  // A 2xx whose body is unreadable or names no data says nothing final: keep the key.",
@@ -1926,7 +1926,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists the strategies SDP offers for deposit, with their rates and capabilities. Hidden providers are excluded even when their catalogue rows remain indexed. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live."
+            "description": "Lists the strategies SDP offers for deposit, with their rates and capabilities. Hidden providers are excluded even when their catalogue rows remain indexed. Jupiter Lend includes the admitted mainnet USDC and USDT markets; their sandbox copies are browse-only. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live."
           }
         },
         {
@@ -2011,7 +2011,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/operations",
-            "description": "Lists deposits and withdrawals in the authenticated project and environment, newest first. Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution."
+            "description": "Lists deposits and withdrawals in the authenticated project and environment, newest first. Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. status=movement excludes preparations before pagination. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution."
           }
         },
         {

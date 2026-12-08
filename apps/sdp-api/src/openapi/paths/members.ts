@@ -6,12 +6,14 @@ import {
   memberIdParamSchema,
 } from "@/openapi/schemas/base";
 import {
+  alertEmailPreferencesRequestSchema,
   inviteMemberRequestSchema,
   listMembersQuerySchema,
   updateMemberRoleRequestSchema,
 } from "@/openapi/schemas/organizations";
 import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
+  alertEmailPreferencesResponse,
   inviteMemberResponse,
   listMembersResponse,
   memberApiKeysResponse,
@@ -65,6 +67,48 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
         content: jsonContent(memberRoleResponse),
       },
       ...errorResponses(errorResponseSchema, [401, 403, 500]),
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/v1/members/me/alert-emails",
+    tags: ["Members"],
+    summary: "Get alert email preferences",
+    operationId: "getAlertEmailPreferences",
+    description:
+      "Returns the alert email topics the caller turned off in the authenticated organization. Admins get alert emails; an empty list means every alert is sent.",
+    security: [{ clerkBearerAuth: [] }],
+    responses: {
+      200: {
+        description: "Alert email preferences",
+        content: jsonContent(alertEmailPreferencesResponse),
+      },
+      ...errorResponses(errorResponseSchema, [401, 403, 500]),
+    },
+  });
+
+  registry.registerPath({
+    method: "put",
+    path: "/v1/members/me/alert-emails",
+    tags: ["Members"],
+    summary: "Set alert email preferences",
+    operationId: "setAlertEmailPreferences",
+    description:
+      "Replaces the alert email topics the caller turned off in the authenticated organization, for the caller alone. Repeating a request sets the same preferences. An alert already queued is checked again when it is sent, so turning a topic off also stops one not yet sent.",
+    security: [{ clerkBearerAuth: [] }],
+    request: {
+      body: {
+        required: true,
+        content: jsonContent(alertEmailPreferencesRequestSchema),
+      },
+    },
+    responses: {
+      200: {
+        description: "Alert email preferences",
+        content: jsonContent(alertEmailPreferencesResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 500]),
     },
   });
 

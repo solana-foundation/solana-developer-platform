@@ -57,7 +57,8 @@ export function summarizeSavingsOperations(
   checking: Pick<TokenBalance, "amount">,
   position: YieldPosition | null,
   operations: readonly EarnOperation[],
-  tokenMint: string
+  tokenMint: string,
+  netReturn?: string | null
 ) {
   // Returning strategy shares changes control, not cash flow or earnings.
   const cashFlows = operations.filter(
@@ -95,7 +96,8 @@ export function summarizeSavingsOperations(
     checking,
     position,
     entries,
-    pendingWithdrawal
+    pendingWithdrawal,
+    netReturn
   );
   const deposits = new Set(
     cashFlows.flatMap((operation) =>

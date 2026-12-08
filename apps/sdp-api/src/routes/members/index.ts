@@ -10,6 +10,7 @@ import { idempotent } from "@/middleware/idempotency";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { publicRoute, requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
+import { alertEmailPreferences } from "@/routes/alert-email-preferences";
 import type { Env } from "@/types/env";
 import {
   authorizeOrganizationInvitation,
@@ -37,6 +38,8 @@ members.use("*", requireHumanSession());
 // project context because idempotency keys are scoped to a project.
 members.get("/", requireAction("members.read"), listMembers);
 members.get("/me", requireAction("members.read"), getCurrentMember);
+// The caller's own alert email preferences, a child of their membership (routes/alert-email-preferences).
+members.route("/me/alert-emails", alertEmailPreferences);
 members.post(
   "/invitations",
   projectContextMiddleware(),
