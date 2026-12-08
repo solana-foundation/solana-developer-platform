@@ -19,6 +19,7 @@ import type {
   PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { conflict } from "@/lib/errors";
+import { logEvent } from "@/runtime/money-path-events";
 import {
   derivePlanAddresses,
   resolvePlanRuntime,
@@ -292,7 +293,16 @@ export async function reconcileDirectSubscription(input: {
     // A change is written only from a read past every lifecycle transaction SDP saw land.
     const confirmed = await readDelegationPastLifecycle(rpc, repo, subscription, subscriptionPda);
     // No chain evidence recent enough: the read still takes its turn, and the status stays.
-    if (confirmed === null) return stampReconciled(repo, subscription);
+    if (confirmed === null) {
+      logEvent("warn", {
+        event: "sdp_api_subscription_reconcile_no_recent_read",
+        organization_id: subscription.organization_id,
+        project_id: subscription.project_id,
+        subscription_id: subscription.id,
+        observed_status: status,
+      });
+      return stampReconciled(repo, subscription);
+    }
     ({ status, endsAt } = statusFromDelegation(confirmed, subscription.status, nowSeconds));
   }
   const endsAtIso = endsAt === null ? null : new Date(Number(endsAt) * 1000).toISOString();
