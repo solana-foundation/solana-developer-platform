@@ -1,27 +1,9 @@
+import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, expect, it, vi } from "vitest";
-import { GET } from "../src/app/api/dashboard/route";
-import type { YieldPosition, YieldStrategy } from "../src/types";
-
-vi.mock("./env", () => ({
-  getConfig: () => ({
-    SDP_API_BASE_URL: "https://sdp.example.invalid",
-    SDP_API_KEY: "key",
-    SOLANA_CLUSTER: "devnet",
-    SOLANA_RPC_URL: "https://rpc.example.invalid",
-    DEMO_STRATEGY_ID: "strategy",
-  }),
-  getDemoSigner: async () => ({ address: "owner" }),
-}));
-
-vi.mock("./solana", () => ({
-  assertRpcCluster: async () => undefined,
-  readTokenBalance: async () => ({
-    mint: "usdc",
-    symbol: "USDC",
-    amount: "20",
-    decimals: 6,
-  }),
-}));
+import { GET } from "@/app/api/dashboard/route";
+import type { YieldPosition, YieldStrategy } from "@/types";
+import * as env from "./env";
+import * as solana from "./solana";
 
 const strategy: YieldStrategy = {
   id: "strategy",
@@ -39,25 +21,42 @@ const strategy: YieldStrategy = {
   withdrawalSlippage: null,
 };
 
-const position: YieldPosition = {
-  id: "position",
-  ownerAddress: "owner",
-  provider: "kamino",
-  providerReference: "vault",
-  label: "USDC",
-  tokenMint: "usdc",
-  shareMint: "shares",
-  createdAt: "2026-11-18T12:00:00.000Z",
-  closedAt: null,
-  shares: "5",
-  tokenValue: "6",
-};
-
 afterEach(() => vi.restoreAllMocks());
 
 it.each([200, 503])(
   "keeps balances available when the optional earnings read returns %s",
   async (status) => {
+    const owner = await generateKeyPairSigner();
+    vi.spyOn(env, "getConfig").mockReturnValue({
+      SDP_API_BASE_URL: "https://sdp.example.invalid",
+      SDP_API_KEY: "key",
+      DEMO_WALLET_PRIVATE_KEY: "unused",
+      SOLANA_CLUSTER: "devnet",
+      SOLANA_RPC_URL: "https://rpc.example.invalid",
+      DEMO_STRATEGY_ID: strategy.id,
+    });
+    vi.spyOn(env, "getDemoSigner").mockResolvedValue(owner);
+    vi.spyOn(solana, "assertRpcCluster").mockResolvedValue(undefined);
+    vi.spyOn(solana, "readTokenBalance").mockResolvedValue({
+      mint: "usdc",
+      symbol: "USDC",
+      amount: "20",
+      decimals: 6,
+    });
+    const position: YieldPosition = {
+      id: "position",
+      ownerAddress: owner.address,
+      provider: strategy.provider,
+      providerReference: strategy.providerReference,
+      label: "USDC",
+      tokenMint: "usdc",
+      shareMint: "shares",
+      createdAt: "2026-11-18T12:00:00.000Z",
+      closedAt: null,
+      shares: "5",
+      tokenValue: "6",
+    };
+
     const fetchSdp = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (input) => {
@@ -86,7 +85,9 @@ it.each([200, 503])(
         }
         return Response.json({
           data: {
-            positions: [{ ...position, source: { ownerAddress: "owner" } }],
+            positions: [
+              { ...position, source: { ownerAddress: owner.address } },
+            ],
             hasMore: false,
             nextCursor: null,
           },
