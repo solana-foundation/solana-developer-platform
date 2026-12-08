@@ -6,15 +6,14 @@
 -- submitted fields before they are stored.
 --
 -- 1. custody_connections.fireblocks_vault_account_id is added and every Fireblocks
---    Connection is filled from its credential's recorded primary vault. The
---    column is set exactly for Fireblocks Connections; a Fireblocks row the fill
---    leaves empty fails the migration.
+--    Connection is filled from its credential's recorded primary vault. 0260
+--    fills any Fireblocks Connection still empty and makes the column set
+--    exactly for Fireblocks Connections.
 -- 2. provider_credentials.credential_fingerprint is added. 0260 deactivates the
 --    existing live credentials that have none and makes it required.
 --
 -- Blocking: custody_connections holds a few rows per project and carries no
--- traffic yet, so the fill and the vault check's validation run inside the lock
--- the column add takes.
+-- traffic yet, so the fill runs inside the lock the column add takes.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -26,13 +25,6 @@ UPDATE custody_connections connection
   FROM provider_credentials credential
  WHERE credential.id = connection.provider_credential_id
    AND connection.provider = 'fireblocks';
-
-ALTER TABLE custody_connections
-    ADD CONSTRAINT custody_connections_fireblocks_vault_check
-        CHECK ((provider = 'fireblocks') = (fireblocks_vault_account_id IS NOT NULL)) NOT VALID;
-
-ALTER TABLE custody_connections
-    VALIDATE CONSTRAINT custody_connections_fireblocks_vault_check;
 
 ALTER TABLE provider_credentials
     ADD COLUMN credential_fingerprint TEXT;
