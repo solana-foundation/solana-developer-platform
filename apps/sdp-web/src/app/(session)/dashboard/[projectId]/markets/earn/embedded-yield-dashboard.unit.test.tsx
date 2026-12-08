@@ -1,630 +1,362 @@
 // @vitest-environment jsdom
 
-import type { EarnStrategy, EarnWalletPosition, EarnWalletPositionSummary } from "@sdp/types/earn";
+import { sumDecimalAmounts } from "@sdp/payments/decimal";
+import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { SOL_MINT } from "@sdp/types/well-known-tokens";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-context";
+import { EnglishI18n } from "@/test/i18n";
+import { stubMatchMedia } from "@/test/media-queries";
 import { stubResizeObserver } from "@/test/resize-observer";
+import * as earnData from "./earn-data";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 
-const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const mocks = vi.hoisted(() => ({
-  cluster: "devnet" as "devnet" | "mainnet-beta",
-  summary: undefined as EarnWalletPositionSummary | undefined,
-  error: undefined as Error | undefined,
-  isInitialLoading: false,
-  strategies: [] as EarnStrategy[],
-  summaryOptions: vi.fn<(options?: { detailsVisible?: boolean }) => void>(),
-}));
-
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-// A strategy's wallets slide open through HeightReveal, which measures itself with a
-// ResizeObserver.
-stubResizeObserver();
-vi.mock("@/lib/use-solana-cluster", () => ({
-  useSolanaCluster: () => mocks.cluster,
+
+const ambient = vi.hoisted(() => ({ environment: "sandbox" as SdpEnvironment }));
+vi.mock("@/contexts/dashboard-workspace-context", () => ({
+  useDashboardWorkspace: () => ({ sdpEnvironment: ambient.environment }),
 }));
 
-vi.mock("./earn-data", () => ({
-  useEarnWalletPositionSummary: (options?: { detailsVisible?: boolean }) => {
-    mocks.summaryOptions(options);
-    return {
-      summary: mocks.summary,
-      error: mocks.error,
-      isInitialLoading: mocks.isInitialLoading,
-    };
-  },
-  useEarnStrategies: () => ({ strategies: mocks.strategies }),
-}));
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const READ_AT = Date.parse("2026-12-08T12:00:00Z");
+const INTEGRATION = "/dashboard/markets/earn?tab=integration";
+const SHARED_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+const SECOND_ADDRESS = "7wypbXVTaH34BPxTPJhab11GjCFfpALd9PUtZtaEgoQ8";
+const refresh = vi.fn(async () => {});
+type StrategyTotal = EarnCorePositionSummary["totalsByStrategy"][number];
 
-function strategyFixture(overrides: Partial<EarnStrategy> = {}): EarnStrategy {
+function strategyDefinition(): EarnCoreStrategy {
   return {
-    ...earnStrategyParticipation(overrides.provider ?? "kamino"),
+    ...earnStrategyParticipation("kamino"),
     id: "strategy_1",
     provider: "kamino",
-    providerReference: "vault_1",
-    name: "USDC Core Yield",
+    providerReference: "core",
+    name: "Core USDC",
     sourceKind: "defi",
     depositMints: [USDC],
-    shareMint: "share_mint",
     apyType: "variable",
-    liquidityTerm: "instant",
+    liquidityTerm: "delayed",
+    redemptionDelayDays: 3,
     status: "active",
     depositSlippage: null,
     withdrawalSlippage: null,
     hostCluster: "devnet",
     fundable: true,
     feeSponsored: false,
-    createdAt: "2026-09-01T00:00:00.000Z",
-    updatedAt: "2026-09-01T00:00:00.000Z",
-    ...overrides,
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+    rate: {
+      value: null,
+      measure: "apy",
+      basis: "provider_reported",
+      observedAt: null,
+      source: { provider: "kamino", providerReference: "core" },
+    },
+    capabilities: { deposit: true, withdraw: true },
+    termsUrl: "https://kamino.com/terms",
   };
 }
 
-function positionFixture(overrides: Partial<EarnWalletPosition> = {}): EarnWalletPosition {
-  return {
-    id: "position_1",
-    ownerAddress: "11111111111111111111111111111111",
-    provider: "kamino",
-    providerReference: "vault_1",
-    label: "USDC Core Yield",
-    tokenMint: USDC,
-    shareMint: "share_mint",
-    createdAt: "2026-09-05T00:00:00.000Z",
-    closedAt: null,
-    shares: "5.9",
-    withdrawableShares: "5.9",
-    tokenValue: "5.9",
-    ...overrides,
+function snapshot(
+  input: readonly {
+    ref: string;
+    label: string;
+    wallets: readonly { address: string; value?: string }[];
+  }[]
+): EarnCorePositionSummary {
+  const tokens = (values: readonly (string | undefined)[], walletCount: number) => {
+    const known = values.filter((value) => value !== undefined);
+    const unavailablePositionCount = values.length - known.length;
+    return {
+      tokenMint: USDC,
+      walletCount,
+      positionCount: values.length,
+      unavailablePositionCount,
+      tokenValue: unavailablePositionCount === 0 ? sumDecimalAmounts(known) : undefined,
+      costBasis: null,
+      earned: null,
+    };
   };
-}
-
-function renderDashboard() {
-  return render(
-    <EnglishTestI18n>
-      <EmbeddedYieldDashboard integrationHref="/dashboard/markets/earn?tab=integration" />
-    </EnglishTestI18n>
+  const totalsByStrategy = input.map(({ ref, label, wallets }): StrategyTotal => {
+    const ownerAddresses = [...new Set(wallets.map((wallet) => wallet.address))];
+    return {
+      provider: "kamino",
+      providerReference: ref,
+      label,
+      walletCount: ownerAddresses.length,
+      positionCount: wallets.length,
+      ownerAddresses,
+      totalsByToken: [
+        tokens(
+          wallets.map((wallet) => wallet.value),
+          ownerAddresses.length
+        ),
+      ],
+      positions: wallets.map((wallet, index) => ({
+        id: `${ref}-${index}`,
+        ownerAddress: wallet.address,
+        provider: "kamino",
+        providerReference: ref,
+        label,
+        tokenMint: USDC,
+        shareMint: "share-mint",
+        createdAt: null,
+        closedAt: null,
+        tokenValue: wallet.value,
+      })),
+    };
+  });
+  const wallets = input.flatMap((item) => item.wallets);
+  const walletCount = new Set(wallets.map((wallet) => wallet.address)).size;
+  const total = tokens(
+    wallets.map((wallet) => wallet.value),
+    walletCount
   );
+  return {
+    costBasisCoverage: "unknown",
+    unknownCostBasisPositionCount: wallets.length,
+    walletCount,
+    positionCount: wallets.length,
+    unavailablePositionCount: total.unavailablePositionCount,
+    totalsByStrategy,
+    totalsByToken: wallets.length ? [total] : [],
+  };
 }
 
-/** The hero figure under the summary's "Live value" label. */
-function liveValueFigure(): string | undefined {
-  const label = screen.getByRole("heading", { name: /^Live value/ });
-  return label.nextElementSibling?.textContent ?? undefined;
-}
+let tabRow: HTMLDivElement;
 
-/** A stat-line count, read beside the words that name it. */
-function summaryCount(words: string): string | undefined {
-  return screen.getByText(words).previousElementSibling?.textContent ?? undefined;
-}
-
-/** The strategy table row a strategy's name sits in. */
-function strategyRowNamed(name: string): HTMLTableRowElement {
-  const row = screen
-    .getAllByText(name)
-    .map((element) => element.closest("tr"))
-    .find((candidate): candidate is HTMLTableRowElement => candidate !== null);
-  if (!row) throw new Error(`Expected the ${name} row`);
-  return row;
-}
+beforeEach(() => {
+  stubMatchMedia();
+  stubResizeObserver();
+  ambient.environment = "sandbox";
+  tabRow = document.createElement("div");
+  document.body.append(tabRow);
+  vi.spyOn(earnData, "useEarnStrategies").mockReturnValue({
+    strategies: [strategyDefinition()],
+    isLoading: false,
+    error: undefined,
+    refresh,
+  });
+});
 
 afterEach(() => {
   cleanup();
-  mocks.summary = undefined;
-  mocks.cluster = "devnet";
-  mocks.error = undefined;
-  mocks.isInitialLoading = false;
-  mocks.strategies = [];
-  mocks.summaryOptions.mockReset();
-  vi.useRealTimers();
+  tabRow.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  refresh.mockClear();
 });
 
-describe("EmbeddedYieldDashboard", () => {
-  it("leads with the portfolio's live value and counts, then each strategy's total", () => {
-    mocks.strategies = [strategyFixture()];
-    mocks.summary = {
-      walletCount: 3,
-      positionCount: 4,
-      unavailablePositionCount: 0,
-      totalsByToken: [
-        {
-          tokenMint: USDC,
-          walletCount: 3,
-          positionCount: 4,
-          unavailablePositionCount: 0,
-          tokenValue: "1250.42",
-        },
-      ],
-      totalsByStrategy: [
-        {
-          provider: "kamino",
-          providerReference: "vault_1",
-          label: "USDC Core Yield",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          walletCount: 3,
-          positionCount: 4,
-          totalsByToken: [
-            {
-              tokenMint: USDC,
-              walletCount: 3,
-              positionCount: 4,
-              unavailablePositionCount: 0,
-              tokenValue: "1250.42",
-            },
-          ],
-        },
-      ],
-    };
-
-    renderDashboard();
-
-    expect(liveValueFigure()).toBe("$1,250.42");
-    expect(summaryCount("customer wallets")).toBe("3");
-    expect(summaryCount("live positions")).toBe("4");
-    expect(summaryCount("asset earning")).toBe("1");
-    const strategyRow = strategyRowNamed("USDC Core Yield");
-    expect(within(strategyRow).getByText("USDC Core Yield")).toBeTruthy();
-    expect(within(strategyRow).getByText("$1,250.42")).toBeTruthy();
-    expect(within(strategyRow).getByText("Kamino · USDC · Instant")).toBeTruthy();
-    expect(screen.queryByText("Active")).toBeNull();
+function renderDashboard(summary: EarnCorePositionSummary | undefined, error?: Error) {
+  vi.spyOn(earnData, "useEarnWalletPositionSummary").mockReturnValue({
+    summary,
+    error,
+    isInitialLoading: false,
+    readAt: summary ? READ_AT : undefined,
+    refresh,
   });
+  return render(
+    <EnglishI18n>
+      <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
+        <EmbeddedYieldDashboard integrationHref={INTEGRATION} />
+      </DashboardHeaderTabsTrailingContext.Provider>
+    </EnglishI18n>
+  );
+}
 
-  it("surfaces delayed liquidity with its T+N timing", () => {
-    mocks.strategies = [strategyFixture({ liquidityTerm: "delayed", redemptionDelayDays: 3 })];
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [
-        {
-          provider: "kamino",
-          providerReference: "vault_1",
-          label: "USDC Core Yield",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          positions: [
-            {
-              id: "position_1",
-              ownerAddress: "11111111111111111111111111111111",
-              provider: "kamino",
-              providerReference: "vault_1",
-              label: "USDC Core Yield",
-              tokenMint: USDC,
-              shareMint: "share_mint",
-              createdAt: "2026-09-02T00:00:00.000Z",
-              closedAt: null,
-              shares: "5.9",
-              withdrawableShares: "5.9",
-              tokenValue: "5.9",
-            },
-          ],
-          walletCount: 1,
-          positionCount: 1,
-          totalsByToken: [
-            {
-              tokenMint: USDC,
-              walletCount: 1,
-              positionCount: 1,
-              unavailablePositionCount: 0,
-              tokenValue: "5.9",
-            },
-          ],
-        },
-      ],
-    };
+function reading(label: string): string | undefined {
+  return screen.getByText(label).closest("dt")?.nextElementSibling?.textContent ?? undefined;
+}
 
-    renderDashboard();
+function walletTable() {
+  return within(screen.getByRole("table", { name: "By wallet" }));
+}
 
-    const strategyRow = strategyRowNamed("USDC Core Yield");
-    expect(within(strategyRow).getByText("Kamino · USDC · T+3 days")).toBeTruthy();
-    expect(screen.queryByText("Pending")).toBeNull();
+function expandStrategy(name: string) {
+  const trigger = screen.getByRole("button", { name: new RegExp(name) });
+  fireEvent.click(trigger);
+  return trigger;
+}
 
-    // The row already states T+3 days and the vault reports nothing more, so it
-    // offers no details: no info icon, and a click opens nothing.
-    expect(within(strategyRow).queryByRole("button", { name: /Show details/ })).toBeNull();
-    fireEvent.click(strategyRow);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("region", { name: "USDC Core Yield" })).toBeNull();
-    fireEvent.click(
-      within(strategyRow).getByRole("button", { name: "View customer wallets for USDC Core Yield" })
+describe("Earn Customers", () => {
+  it("counts a wallet across strategies once and shows the sum of its positions", () => {
+    renderDashboard(
+      snapshot([
+        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+        { ref: "plus", label: "Plus USDC", wallets: [{ address: SHARED_ADDRESS, value: "7.13" }] },
+      ])
     );
-    const details = screen.getByRole("region", { name: "USDC Core Yield" });
-    // The wallets under the row do not restate the strategy's own terms.
-    expect(within(details).queryByText(/T\+3 days/)).toBeNull();
-    expect(within(details).queryByText("Pending")).toBeNull();
+
+    expect(reading("Customer wallets")).toBe("1");
+    expect(reading("Open positions")).toBe("2");
+    expect(reading("Held for customers")).toBe("$13.04");
+    const cells = walletTable().getAllByRole("cell");
+    expect(cells.slice(1).map((cell) => cell.textContent)).toEqual(["2", "2", "$13.04"]);
   });
 
-  it("does not describe fully withdrawable shares as locked when the provider retains a past timestamp", () => {
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [
+  it("withholds an unread wallet and strategy's totals while keeping their counts", () => {
+    renderDashboard(
+      snapshot([
         {
-          provider: "veda",
-          providerReference: "vault_1",
-          label: "Veda USDC",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          positions: [
-            positionFixture({
-              provider: "veda",
-              label: "Veda USDC",
-              withdrawableShares: "5.9",
-              unlockTimestamp: "1756684800",
-            }),
-          ],
-          walletCount: 1,
-          positionCount: 1,
-          totalsByToken: [],
+          ref: "core",
+          label: "Core USDC",
+          wallets: [{ address: SHARED_ADDRESS, value: "5.91" }, { address: SECOND_ADDRESS }],
         },
-      ],
-    };
+        { ref: "plus", label: "Plus USDC", wallets: [{ address: SECOND_ADDRESS, value: "7.13" }] },
+      ])
+    );
 
-    renderDashboard();
-    fireEvent.click(screen.getByRole("button", { name: "View customer wallets for Veda USDC" }));
+    expect(reading("Held for customers")).toBe("Could not read");
+    expect(reading("Customer wallets")).toBe("2");
+    expect(walletTable().getAllByRole("row")).toHaveLength(3);
+    const core = expandStrategy("Core USDC");
+    expect(within(core).getByText("Could not read")).toBeTruthy();
+    expect(screen.getByText("Some wallet values could not be read.")).toBeTruthy();
+    const plus = expandStrategy("Plus USDC");
+    expect(core.getAttribute("aria-expanded")).toBe("false");
+    expect(plus.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText("Some wallet values could not be read.")).toBeNull();
 
-    const details = screen.getByRole("region", { name: "Veda USDC" });
-    expect(within(details).getByText("5.9")).toBeTruthy();
-    expect(within(details).queryByText(/Locked shares unlock/)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
+    const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
+    expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Plus USDC$7.13100%",
+      "Core USDCCould not read",
+    ]);
   });
 
-  it("does not crash or render a lock date for an out-of-range provider timestamp", () => {
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [
-        {
-          provider: "veda",
-          providerReference: "vault_1",
-          label: "Veda USDC",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          positions: [
-            positionFixture({
-              provider: "veda",
-              label: "Veda USDC",
-              withdrawableShares: "0",
-              unlockTimestamp: "99999999999999999999",
-            }),
-          ],
-          walletCount: 1,
-          positionCount: 1,
-          totalsByToken: [],
-        },
-      ],
-    };
+  it("opens the shared strategy details and verified terms from its expanded row", async () => {
+    renderDashboard(
+      snapshot([
+        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+      ])
+    );
 
-    renderDashboard();
-    fireEvent.click(screen.getByRole("button", { name: "View customer wallets for Veda USDC" }));
-
-    const details = screen.getByRole("region", { name: "Veda USDC" });
-    expect(within(details).getByText("0")).toBeTruthy();
-    expect(within(details).queryByText(/Locked shares unlock/)).toBeNull();
+    expandStrategy("Core USDC");
+    fireEvent.click(screen.getByRole("button", { name: "Open the strategy" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "Provider terms" }).getAttribute("href")).toBe(
+      "https://kamino.com/terms"
+    );
   });
 
-  it("treats an absent withdrawable share read as unavailable, not locked", () => {
-    // The type contract says an absent read is a FAILED read, never zero —
-    // coercing it would show an unlock date the data never claimed.
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [
+  it("jumps to filtered wallets, clears the search and resets pagination", () => {
+    const addresses = Array.from({ length: 28 }, (_, index) => `Wallet${index + 100}6GiwEFCFx`);
+    renderDashboard(
+      snapshot([
         {
-          provider: "veda",
-          providerReference: "vault_1",
-          label: "Veda USDC",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          positions: [
-            positionFixture({
-              provider: "veda",
-              label: "Veda USDC",
-              shares: "5.9",
-              withdrawableShares: undefined,
-              unlockTimestamp: "1756684800",
-            }),
-          ],
-          walletCount: 1,
-          positionCount: 1,
-          totalsByToken: [],
+          ref: "core",
+          label: "Core USDC",
+          wallets: addresses.slice(0, 27).map((address, index) => ({
+            address,
+            value: String(index + 1),
+          })),
         },
-      ],
-    };
+        { ref: "plus", label: "Plus USDC", wallets: [{ address: addresses[27], value: "50" }] },
+      ])
+    );
+    expect(walletTable().getAllByRole("row")).toHaveLength(26);
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(walletTable().getAllByRole("row")).toHaveLength(4);
 
-    renderDashboard();
-    fireEvent.click(screen.getByRole("button", { name: "View customer wallets for Veda USDC" }));
+    const search = screen.getByRole("searchbox", { name: "Search wallet address" });
+    fireEvent.change(search, { target: { value: addresses[27] } });
+    expect(walletTable().getAllByRole("row")).toHaveLength(2);
 
-    const details = screen.getByRole("region", { name: "Veda USDC" });
-    expect(within(details).queryByText(/Locked shares unlock/)).toBeNull();
-  });
-
-  it("withholds a strategy total when its live value is unavailable", () => {
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 1,
-      totalsByToken: [
-        { tokenMint: USDC, walletCount: 1, positionCount: 1, unavailablePositionCount: 1 },
-      ],
-      totalsByStrategy: [
-        {
-          provider: "kamino",
-          providerReference: "vault_1",
-          label: "USDC Core Yield",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          walletCount: 1,
-          positionCount: 1,
-          totalsByToken: [
-            { tokenMint: USDC, walletCount: 1, positionCount: 1, unavailablePositionCount: 1 },
-          ],
-        },
-      ],
-    };
-
-    renderDashboard();
-
-    expect(screen.getByText(/1 position has no live value yet/)).toBeTruthy();
-    expect(screen.getByText("Unavailable")).toBeTruthy();
-    // The hero withholds the sum too, and says why behind its (i).
-    expect(liveValueFigure()).toBe("—");
+    expandStrategy("Core USDC");
+    expect(screen.getByText("Largest 5 of 27")).toBeTruthy();
     expect(
-      screen.getByRole("button", {
-        name: "Shows once every position's live value is read.",
-      })
-    ).toBeTruthy();
-    expect(document.body.textContent).not.toContain("$0.00");
-  });
-
-  it("renders settled portfolio data without the initial skeleton", () => {
-    mocks.summary = {
-      walletCount: 3,
-      positionCount: 4,
-      unavailablePositionCount: 0,
-      totalsByToken: [
-        {
-          tokenMint: USDC,
-          walletCount: 3,
-          positionCount: 4,
-          unavailablePositionCount: 0,
-          tokenValue: "1250.42",
-        },
-      ],
-      totalsByStrategy: [],
-    };
-    renderDashboard();
-
-    expect(document.querySelector("[aria-busy='true']")).toBeNull();
-    expect(liveValueFigure()).toBe("$1,250.42");
-    expect(screen.getByRole("heading", { name: "Portfolio by strategy" })).toBeTruthy();
-  });
-
-  it("withholds the live value when an asset is not a dollar stablecoin", () => {
-    mocks.summary = {
-      walletCount: 2,
-      positionCount: 2,
-      unavailablePositionCount: 0,
-      totalsByToken: [
-        {
-          tokenMint: USDC,
-          walletCount: 1,
-          positionCount: 1,
-          unavailablePositionCount: 0,
-          tokenValue: "10",
-        },
-        {
-          tokenMint: SOL_MINT,
-          walletCount: 1,
-          positionCount: 1,
-          unavailablePositionCount: 0,
-          tokenValue: "5",
-        },
-      ],
-      totalsByStrategy: [],
-    };
-
-    renderDashboard();
-
-    // Dollars and SOL do not add, so there is no single figure, and no wrong one.
-    expect(liveValueFigure()).toBe("—");
+      screen.getAllByRole("button", { name: `Copy wallet address ${addresses[26]}` })
+    ).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 27" }));
+    expect(document.activeElement?.textContent).toBe("By wallet");
+    expect(walletTable().getAllByRole("row")).toHaveLength(26);
     expect(
-      screen.getByRole("button", {
-        name: "Some assets aren't dollar stablecoins, so no single total is shown.",
-      })
-    ).toBeTruthy();
-    expect(summaryCount("assets earning")).toBe("2");
+      screen.queryByRole("button", { name: `Copy wallet address ${addresses[27]}` })
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(walletTable().getAllByRole("row")).toHaveLength(3);
   });
 
-  it("words each count for one and for several", () => {
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 2,
-      unavailablePositionCount: 0,
-      totalsByToken: [
-        {
-          tokenMint: USDC,
-          walletCount: 1,
-          positionCount: 2,
-          unavailablePositionCount: 0,
-          tokenValue: "7.5",
-        },
-      ],
-      totalsByStrategy: [],
-    };
+  it.each([
+    { env: "sandbox", title: "No customer positions in Sandbox" },
+    { env: "production", title: "No customer positions yet" },
+  ] as const)("gives a $env project with no positions one link to Embed", ({ env, title }) => {
+    ambient.environment = env;
+    renderDashboard(snapshot([]));
 
-    renderDashboard();
-
-    expect(summaryCount("customer wallet")).toBe("1");
-    expect(summaryCount("live positions")).toBe("2");
-    expect(summaryCount("asset earning")).toBe("1");
-    expect(liveValueFigure()).toBe("$7.50");
-  });
-
-  it("keeps the refresh status region mounted before an error occurs", () => {
-    mocks.summary = {
-      walletCount: 0,
-      positionCount: 0,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [],
-    };
-
-    renderDashboard();
-
-    expect(screen.getByRole("status").textContent).toBe("");
-  });
-
-  it("offers one direct integration action without a setup flow", () => {
-    mocks.summary = {
-      walletCount: 0,
-      positionCount: 0,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [],
-    };
-
-    renderDashboard();
-
-    expect(screen.queryByRole("list", { name: "Embedded Yield integration path" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Integrate" }).getAttribute("href")).toBe(
+    expect(screen.getByText(title)).toBeTruthy();
+    const links = screen.getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Open Embed" }).getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn?tab=integration"
     );
-    // Integration is a tab, so the header has no action for the empty state to stand in for.
-    expect(document.querySelector("[data-hides-page-action]")).toBeNull();
-    // Zero positions is the empty state alone: no zero hero or empty counts.
-    expect(screen.queryByRole("heading", { name: /^Live value/ })).toBeNull();
-    expect(screen.queryByText("Preview UI")).toBeNull();
+    expect(screen.queryByText("By wallet")).toBeNull();
   });
 
-  it("keeps the last complete portfolio visible when a background refresh fails", () => {
-    mocks.summary = {
-      walletCount: 3,
-      positionCount: 0,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [],
-    };
-    mocks.error = new Error("refresh failed");
-
-    renderDashboard();
-
-    expect(screen.getByText("No customer deposits yet")).toBeTruthy();
-    expect(screen.getByText(/Showing the last complete portfolio/)).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("Showing the last complete portfolio");
-    expect(screen.queryByText("Portfolio could not be loaded")).toBeNull();
-  });
-
-  it("renders more wallets than the chain-read quota from one summary request", () => {
-    const positions: EarnWalletPosition[] = Array.from({ length: 31 }, (_, index) => ({
-      id: `position_${index + 1}`,
-      ownerAddress: `customer_wallet_${String(index + 1).padStart(2, "0")}`,
-      provider: "kamino",
-      providerReference: "vault_1",
-      label: "USDC Core Yield",
-      tokenMint: USDC,
-      shareMint: "share_mint",
-      createdAt: "2026-09-02T00:00:00.000Z",
-      closedAt: null,
-      shares: "1",
-      withdrawableShares: "1",
-      tokenValue: "1",
-    }));
-    mocks.summary = {
-      walletCount: positions.length,
-      positionCount: positions.length,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [
-        {
-          provider: "kamino",
-          providerReference: "vault_1",
-          label: "USDC Core Yield",
-          ownerAddresses: positions.map((position) => position.ownerAddress),
-          positions,
-          walletCount: positions.length,
-          positionCount: positions.length,
-          totalsByToken: [
-            {
-              tokenMint: USDC,
-              walletCount: positions.length,
-              positionCount: positions.length,
-              unavailablePositionCount: 0,
-              tokenValue: String(positions.length),
-            },
-          ],
-        },
-      ],
-    };
-    renderDashboard();
-    expect(mocks.summaryOptions).toHaveBeenLastCalledWith({ detailsVisible: false });
-    fireEvent.click(
-      screen.getByRole("button", { name: "View customer wallets for USDC Core Yield" })
-    );
-    expect(mocks.summaryOptions).toHaveBeenLastCalledWith({ detailsVisible: true });
-
-    const details = screen.getByRole("region", { name: "USDC Core Yield" });
-    expect(screen.getByText("September 2, 2026")).toBeTruthy();
-    expect(within(details).getAllByRole("article")).toHaveLength(positions.length);
-    expect(within(details).getAllByText("$1.00")).toHaveLength(positions.length);
-  });
-
-  it("opens wallet addresses on the active project cluster", async () => {
-    mocks.cluster = "mainnet-beta";
-    mocks.summary = {
-      walletCount: 1,
-      positionCount: 1,
-      unavailablePositionCount: 0,
-      totalsByToken: [],
-      totalsByStrategy: [
-        {
-          provider: "kamino",
-          providerReference: "vault_1",
-          label: "USDC Core Yield",
-          ownerAddresses: ["11111111111111111111111111111111"],
-          positions: [
-            {
-              id: "position_1",
-              ownerAddress: "11111111111111111111111111111111",
-              provider: "kamino",
-              providerReference: "vault_1",
-              label: "USDC Core Yield",
-              tokenMint: USDC,
-              shareMint: "share_mint",
-              createdAt: "2026-09-02T00:00:00.000Z",
-              closedAt: null,
-              shares: "5.9",
-              withdrawableShares: "5.9",
-              tokenValue: "5.9",
-            },
-          ],
-          walletCount: 1,
-          positionCount: 1,
-          totalsByToken: [
-            {
-              tokenMint: USDC,
-              walletCount: 1,
-              positionCount: 1,
-              unavailablePositionCount: 0,
-              tokenValue: "5.9",
-            },
-          ],
-        },
-      ],
-    };
-    renderDashboard();
-    fireEvent.click(
-      screen.getByRole("button", { name: "View customer wallets for USDC Core Yield" })
+  it("filters by strategy and copies the full address of a matching wallet", async () => {
+    stubMatchMedia((query) => query === "(width < 40rem)");
+    const user = userEvent.setup();
+    renderDashboard(
+      snapshot([
+        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+        { ref: "plus", label: "Plus USDC", wallets: [{ address: SECOND_ADDRESS, value: "7.13" }] },
+      ])
     );
 
-    const explorerLink = await screen.findByRole("link", {
-      name: "Open wallet in Solana Explorer",
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Plus USDC" }));
+    expect(walletTable().getAllByRole("row")).toHaveLength(2);
+    await user.click(
+      walletTable().getByRole("button", { name: `Copy wallet address ${SECOND_ADDRESS}` })
+    );
+    await expect(navigator.clipboard.readText()).resolves.toBe(SECOND_ADDRESS);
+  });
+
+  it("keeps listed wallet addresses when a summary omits position details", () => {
+    const summary = snapshot([
+      { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+    ]);
+    const [strategy] = summary.totalsByStrategy;
+    if (!strategy) throw new Error("Missing test strategy");
+    strategy.positions = undefined;
+    renderDashboard(summary);
+
+    expect(reading("Customer wallets")).toBe("1");
+    expect(
+      walletTable().getByRole("button", { name: `Copy wallet address ${SHARED_ADDRESS}` })
+    ).toBeTruthy();
+    expect(walletTable().getByText("Could not read")).toBeTruthy();
+    expect(
+      screen.getByText("Some customer wallet details are missing. Refresh to try again.")
+    ).toBeTruthy();
+  });
+
+  it("ports the last read time into the tab row and refreshes the summary", async () => {
+    renderDashboard(snapshot([]), new Error("read failed"));
+
+    await waitFor(() => {
+      expect(tabRow.querySelector("time")?.dateTime).toBe("2026-12-08T12:00:00.000Z");
     });
-    expect(explorerLink.getAttribute("href")).toBe(
-      "https://explorer.solana.com/address/11111111111111111111111111111111"
-    );
+    fireEvent.click(within(tabRow).getByRole("button", { name: "Refresh customer positions" }));
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(
+      screen.getByText("Could not refresh customer positions. Showing the last read.")
+    ).toBeTruthy();
+  });
+
+  it("gives a failed first read the same refresh control", () => {
+    renderDashboard(undefined, new Error("read failed"));
+
+    expect(tabRow.querySelector("time")).toBeNull();
+    expect(screen.getByText("Customer positions could not be loaded")).toBeTruthy();
+    expect(within(tabRow).getByRole("button", { name: "Refresh customer positions" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open Embed" })).toBeNull();
   });
 });

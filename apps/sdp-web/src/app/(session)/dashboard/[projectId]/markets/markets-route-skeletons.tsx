@@ -17,7 +17,11 @@ import { TabRowReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
-import { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./earn/embedded-yield-layout";
+import {
+  CUSTOMER_READINGS,
+  CUSTOMER_STRATEGY_ROW,
+  CUSTOMER_WALLET_COLUMNS,
+} from "./earn/embedded-yield-layout";
 import {
   HOLDINGS_POSITION_COLUMNS,
   HOLDINGS_POSITIONS_BODY,
@@ -30,6 +34,8 @@ import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-fr
 import { marketsOverviewTiles } from "./markets-overview-layout";
 
 const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
+const CUSTOMER_READING_IDS = ["wallets", "positions", "held"];
+const CUSTOMER_STRATEGY_SKELETON_ROW_IDS = ["first", "second"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
 
 /**
@@ -234,17 +240,51 @@ export function EarnMovementsPageSkeleton() {
   );
 }
 
-/**
- * Embedded Yield while its summary loads: the live value and counts, then the strategy table's
- * heading, head and two rows, in the columns the rows render into.
- */
+/** Customers while its summary loads, with space for the readings, strategy list and wallet table. */
 export function EmbeddedYieldPortfolioSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="portfolio">
+      <TabRowReadStampHold />
       <RecordStack>
-        <EarnSummarySkeleton />
+        <div className={CUSTOMER_READINGS} data-earn-loading="customer-readings">
+          {CUSTOMER_READING_IDS.map((id) => (
+            <div className="space-y-2" key={id}>
+              <div className="flex h-5 items-center">
+                <SkeletonBlock className="h-3 w-24" />
+              </div>
+              <div className="flex h-7 items-center">
+                <SkeletonBlock className="h-6 w-16" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <section className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-h-6 items-center justify-between gap-4">
+            <SkeletonBlock className="h-4 w-24" />
+            <SkeletonBlock className="h-7 w-32" />
+          </div>
+          <div
+            className="divide-y divide-border-subtle rounded-card border border-border-default"
+            data-earn-loading="customer-strategies"
+          >
+            {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
+              <div className={CUSTOMER_STRATEGY_ROW} key={id}>
+                <SkeletonBlock className="size-8 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <SkeletonBlock className="h-3.5 w-32 max-w-full" />
+                  <SkeletonBlock className="h-3 w-24 max-w-full" />
+                </div>
+                <SkeletonBlock className="h-3.5 w-16 shrink-0" />
+                <SkeletonBlock className="size-4 shrink-0" />
+              </div>
+            ))}
+          </div>
+        </section>
         <EarnSectionSkeleton>
-          <EarnTableSkeleton columns={EMBEDDED_YIELD_STRATEGY_COLUMNS} rows={2} />
+          <ListToolbar filters={<SkeletonBlock className="h-control-sm w-20" />}>
+            <SkeletonBlock className="h-control-sm min-w-0 flex-1 sm:w-56 sm:flex-none" />
+          </ListToolbar>
+          <EarnTableSkeleton columns={CUSTOMER_WALLET_COLUMNS} rows={2} />
         </EarnSectionSkeleton>
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>

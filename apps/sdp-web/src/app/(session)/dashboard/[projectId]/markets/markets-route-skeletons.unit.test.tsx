@@ -115,21 +115,15 @@ describe("Earn tab skeletons", () => {
   });
 });
 
-// Embedded Yield loads into its populated footprint: the summary Strategies shares, then the
-// strategy table in the columns its rows render into.
-describe("Embedded Yield route skeleton", () => {
+describe("Customers route skeleton", () => {
   const html = renderToStaticMarkup(<EmbeddedYieldPortfolioSkeleton />);
 
-  it("draws the summary and the strategy table in the page column's stack", () => {
+  it("draws the readings, strategy list and four-column wallet table", () => {
     expect(html).toContain('data-embedded-yield-loading="portfolio"');
-    expect(html).toContain('data-earn-loading="summary"');
+    expect(html).toContain('data-earn-loading="customer-readings"');
+    expect(html).toContain('data-earn-loading="customer-strategies"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(1);
-    expect(html).not.toContain("max-w-[90rem]");
-  });
-
-  it("draws the strategy table's six columns and two rows", () => {
-    expect(occurrences(html, "<th ")).toBe(6);
-    expect(occurrences(html, "<tr ")).toBe(3);
+    expect(occurrences(html, "<th ")).toBe(4);
   });
 });
 
