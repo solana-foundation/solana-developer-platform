@@ -311,6 +311,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: SERVED_CLUSTER,
       endpoint: "POST /v1/wallets/{wallet}/rpc",
       error: null,
+      store_cause: null,
       status: 200,
     }),
     written("warn", "WARNING", {
@@ -320,6 +321,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/wallets",
       error: "sdp_safe_proxy_caller_not_allowed",
+      store_cause: null,
       status: 403,
     }),
     written("warn", "WARNING", {
@@ -329,6 +331,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: null,
       endpoint: null,
       error: "sdp_safe_proxy_not_found",
+      store_cause: null,
       status: 404,
     }),
     written("error", "ERROR", {
@@ -338,6 +341,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/vault/accounts_paged",
       error: "Error",
+      store_cause: null,
       status: 500,
     }),
   ]);

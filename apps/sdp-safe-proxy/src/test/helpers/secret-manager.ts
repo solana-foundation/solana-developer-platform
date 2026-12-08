@@ -23,6 +23,9 @@ const failure = (status: number, code: string) =>
 export function fakeSecretManager(location: SecretLocation) {
   const secrets = new Map<string, { state: GcpState; data: string }[]>();
   let reachable = true;
+  // A concurrent caller's write that lands just before the next matching call.
+  let racingAdd: string | null = null;
+  let racingState: GcpState | null = null;
 
   function answer(url: URL, init: RequestInit): Response {
     if (url.href === `${METADATA}/instance/service-accounts/default/token`) {
@@ -48,6 +51,8 @@ export function fakeSecretManager(location: SecretLocation) {
     if (versions === undefined) return failure(404, "NOT_FOUND");
     if (action === "addVersion") {
       const { payload } = addVersionBody.parse(JSON.parse(String(init.body)));
+      if (racingAdd !== null) versions.push({ state: "ENABLED", data: racingAdd });
+      racingAdd = null;
       versions.push({ state: "ENABLED", data: payload.data });
       return Response.json({ name: name(versions.length) });
     }
@@ -69,13 +74,17 @@ export function fakeSecretManager(location: SecretLocation) {
         return Response.json({ name: name(number), payload: { data: version.data } });
       case "enable":
       case "disable":
-      case "destroy":
-        if (version.state === "DESTROYED") return failure(400, "FAILED_PRECONDITION");
+      case "destroy": {
+        const current = racingState === null ? version : { ...version, state: racingState };
+        racingState = null;
+        versions[number - 1] = current;
+        if (current.state === "DESTROYED") return failure(400, "FAILED_PRECONDITION");
         versions[number - 1] = {
           state: ACTION_STATE[action],
-          data: action === "destroy" ? "" : version.data,
+          data: action === "destroy" ? "" : current.data,
         };
         return Response.json({ name: name(number), state: ACTION_STATE[action] });
+      }
       default:
         assert.fail(`not a Secret Manager action: ${action}`);
     }
@@ -91,6 +100,12 @@ export function fakeSecretManager(location: SecretLocation) {
     fetch,
     leaveWithoutVersion(credentialId: string) {
       secrets.set(`${location.secretPrefix}-${credentialId}`, []);
+    },
+    raceNextAdd(payload: string) {
+      racingAdd = Buffer.from(payload, "utf8").toString("base64");
+    },
+    raceNextStateChange(state: GcpState) {
+      racingState = state;
     },
     goDown() {
       reachable = false;
