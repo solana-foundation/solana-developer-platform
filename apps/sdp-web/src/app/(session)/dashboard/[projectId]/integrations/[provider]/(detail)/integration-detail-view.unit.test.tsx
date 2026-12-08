@@ -231,8 +231,10 @@ describe("IntegrationDetailView", () => {
       )?.[1];
 
     expect(await docsOn("experimental")).toMatch(/\/wallet-operations\/fireblocks$/);
-    // Beta runs only Managed Fireblocks and does not publish the BYOK guide.
-    expect(await docsOn("beta")).not.toMatch(/fireblocks/);
+    // Beta runs Fireblocks BYOK too, so it links the guide.
+    expect(await docsOn("beta")).toMatch(/\/wallet-operations\/fireblocks$/);
+    // Stable runs no Fireblocks custody mode and does not publish the guide.
+    expect(await docsOn("stable")).not.toMatch(/fireblocks/);
   });
 
   it("lists no use whose module the release channel leaves out", async () => {
