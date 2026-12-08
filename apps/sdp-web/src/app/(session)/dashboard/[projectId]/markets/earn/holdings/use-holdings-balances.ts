@@ -291,7 +291,9 @@ export function useHoldingsBalances(activities: readonly VaultActivity[]) {
     wallets: funding.wallets,
     walletsError: funding.error || refreshError,
     walletsLoading: funding.isLoading,
+    // Includes the full read that certifies the summary again after a targeted one.
     balancesRefreshing:
+      vaults.summaryRefreshing ||
       submissions.length > 0 ||
       unpairedPositionIds.size > 0 ||
       hasUnconfirmedVaultMovement(activities) ||

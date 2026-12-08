@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   refreshPositions: vi.fn(),
   refreshWallets: vi.fn(),
   error: undefined as Error | undefined,
+  summaryRefreshing: false,
 }));
 vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", () => ({
   useEarnVaultPositions: () => ({
@@ -20,6 +21,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", () => ({
     refresh: mocks.refreshPositions,
     error: mocks.error,
     isLoading: false,
+    summaryRefreshing: mocks.summaryRefreshing,
   }),
 }));
 vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets", () => ({
@@ -56,6 +58,7 @@ const movement = (status: string): VaultActivity => ({
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.error = undefined;
+  mocks.summaryRefreshing = false;
   mocks.positions = [position];
   mocks.reads = [{ positions: mocks.positions, startedAt: 1, landedAt: 2 }];
   mocks.refreshPositions.mockImplementation(async (ids: readonly string[] = []) => ({
@@ -161,6 +164,14 @@ describe("Holdings balance coordinator", () => {
       await result.current.refresh();
     });
     expect(result.current.walletsError).toBeUndefined();
+  });
+
+  it("keeps the summary refreshing while a full read certifies it again", () => {
+    const { result, rerender } = renderHook(() => useHoldingsBalances([]));
+    expect(result.current.balancesRefreshing).toBe(false);
+    mocks.summaryRefreshing = true;
+    rerender();
+    expect(result.current.balancesRefreshing).toBe(true);
   });
 });
 

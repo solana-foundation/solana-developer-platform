@@ -531,7 +531,9 @@ function retainedMinimumSlot(read: EarnVaultPositionsRead, observed: ReadonlyMap
 /**
  * Live position values refresh while the surface is mounted, idling while none exists
  * (`earnVaultPositionsRefreshInterval`); `reads` keeps the recent history, newest last. The poll
- * and explicit refreshes share one in-flight read when their requests are identical.
+ * and explicit refreshes share one in-flight read when their requests are identical. A targeted
+ * refresh reads only the changed positions, then one full read restores the summary it withholds
+ * (`summaryRefreshing` until it lands).
  */
 export function useEarnVaultPositions() {
   const afterMovementIds = useRef<readonly string[]>([]);
@@ -639,6 +641,30 @@ export function useEarnVaultPositions() {
     () => (data ? appendVaultPositionsRead(history, data) : history),
     [data, history]
   );
+  const certifying = useRef(false);
+  const certifyAgain = useRef(false);
+  const [summaryRefreshing, setSummaryRefreshing] = useState(false);
+  // A targeted read cannot certify the portfolio, so `merge` withholds the summary. One full read
+  // certifies it again now rather than at the next poll, and `summaryRefreshing` covers the wait
+  // so earned to date never reads as a dash. It is single flight: targeted reads that land
+  // meanwhile queue one more read, never one each.
+  const certifySummary = useCallback(async () => {
+    if (certifying.current) {
+      certifyAgain.current = true;
+      return;
+    }
+    certifying.current = true;
+    setSummaryRefreshing(true);
+    try {
+      do {
+        certifyAgain.current = false;
+        await mutate();
+      } while (certifyAgain.current);
+    } finally {
+      certifying.current = false;
+      setSummaryRefreshing(false);
+    }
+  }, [mutate]);
   const refresh = useCallback(
     (movementIds?: readonly string[], positionIds?: ReadonlyMap<string, string>) => {
       if (movementIds && positionIds && movementIds.length > 0) {
@@ -670,7 +696,12 @@ export function useEarnVaultPositions() {
           inFlight.current.set(key, started);
           started.then(settle, settle);
         }
-        return mutate(started, { revalidate: false, throwOnError: true });
+        const targeted = mutate(started, { revalidate: false, throwOnError: true });
+        void targeted.then(
+          (merged) => (merged?.summary === undefined ? certifySummary() : undefined),
+          () => undefined
+        );
+        return targeted;
       }
       if (movementIds) {
         afterMovementIds.current = [...movementIds];
@@ -680,9 +711,9 @@ export function useEarnVaultPositions() {
       // resolve with cached data after its fetcher failed.
       return mutate(read(), { revalidate: false, throwOnError: true });
     },
-    [mutate, read, merge, retainProofs]
+    [mutate, read, merge, retainProofs, certifySummary]
   );
-  return { positions: data?.positions, reads, error, isLoading, refresh };
+  return { positions: data?.positions, reads, error, isLoading, refresh, summaryRefreshing };
 }
 
 /** One per-token aggregate; `tokenValue` is absent when any position is unavailable. */
