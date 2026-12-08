@@ -2,7 +2,7 @@
 
 import { cn } from "@sdp/ui/cn";
 import { HighlightedCode, isHighlightLanguage } from "@sdp/ui/shiki-code";
-import { Check, Clipboard } from "lucide-react";
+import { Check, Clipboard, Copy } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { useCopy } from "@/lib/use-copy";
@@ -26,31 +26,8 @@ export function CodeBlock({
   viewportClassName,
   ...props
 }: CodeBlockProps) {
-  const t = useTranslations();
-  const { copied, copy, value } = useCopy(1200);
-  const didCopy = copied && value === code;
   const copyButton = (
-    <button
-      type="button"
-      aria-label={
-        didCopy ? t("Shared.SharedComponents.copied") : t("Shared.SharedComponents.copyCode")
-      }
-      onClick={() => void copy(code)}
-      className={cn(
-        "z-10 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-tertiary backdrop-blur-md transition-colors hover:bg-fill-subtle hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2",
-        controls && "w-auto gap-1.5 px-2 text-meta",
-        !title && !controls && "absolute top-2 right-2"
-      )}
-    >
-      {didCopy ? (
-        <Check aria-hidden="true" className="size-3.5" />
-      ) : (
-        <Clipboard aria-hidden="true" className="size-3.5" />
-      )}
-      {controls
-        ? t(didCopy ? "Shared.SharedComponents.copied" : "Shared.SharedComponents.copy")
-        : null}
-    </button>
+    <CodeCopyButton code={code} labeled={Boolean(controls)} overlay={!title && !controls} />
   );
 
   return (
@@ -67,7 +44,7 @@ export function CodeBlock({
       {...props}
     >
       {controls ? (
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="flex min-h-control-md flex-wrap items-center justify-between gap-x-3 gap-y-2">
           {controls}
           {copyButton}
         </div>
@@ -79,13 +56,7 @@ export function CodeBlock({
       ) : (
         copyButton
       )}
-      <div
-        className={cn(
-          "overflow-auto py-3.5",
-          controls && "rounded-lg border border-border-subtle bg-surface-raised",
-          viewportClassName
-        )}
-      >
+      <div className={cn(!controls && "overflow-auto py-3.5", viewportClassName)}>
         {language && isHighlightLanguage(language) ? (
           // Real syntax highlighting for the languages Shiki is themed for;
           // same shared css-variables theme as the API playground.
@@ -93,11 +64,55 @@ export function CodeBlock({
             <HighlightedCode content={code} language={language} />
           </div>
         ) : (
-          <pre className="m-0 w-max min-w-full bg-transparent px-4 pr-10 font-mono text-[13px] leading-6 text-primary">
+          <pre
+            className={cn(
+              "m-0 bg-transparent text-[13px] text-primary",
+              controls
+                ? "min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] [font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace] leading-5 tracking-[.01em] tabular-nums [font-variant-ligatures:no-contextual]"
+                : "w-max min-w-full px-4 pr-10 font-mono leading-6"
+            )}
+          >
             <code data-language={language}>{code}</code>
           </pre>
         )}
       </div>
     </figure>
+  );
+}
+
+function CodeCopyButton({
+  code,
+  labeled,
+  overlay,
+}: {
+  code: string;
+  labeled: boolean;
+  overlay: boolean;
+}) {
+  const t = useTranslations();
+  const { copied, copy, value } = useCopy(1200);
+  const didCopy = copied && value === code;
+  const IdleIcon = labeled ? Copy : Clipboard;
+  const Icon = didCopy ? Check : IdleIcon;
+
+  return (
+    <button
+      type="button"
+      aria-label={
+        didCopy ? t("Shared.SharedComponents.copied") : t("Shared.SharedComponents.copyCode")
+      }
+      onClick={() => void copy(code)}
+      className={cn(
+        "z-10 inline-flex size-7 shrink-0 items-center justify-center rounded-md text-tertiary backdrop-blur-md transition-colors hover:bg-fill-subtle hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2",
+        labeled &&
+          "-mr-2 h-control-sm w-auto gap-1.5 px-2 text-body font-medium text-secondary duration-160 hover:bg-surface-tile",
+        overlay && "absolute top-2 right-2"
+      )}
+    >
+      <Icon aria-hidden="true" className={labeled ? "size-4" : "size-3.5"} />
+      {labeled
+        ? t(didCopy ? "Shared.SharedComponents.copied" : "Shared.SharedComponents.copy")
+        : null}
+    </button>
   );
 }

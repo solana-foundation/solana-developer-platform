@@ -103,21 +103,25 @@ describe("Earn Embed", () => {
     const user = userEvent.setup();
     renderEmbed("strategy-growth");
 
-    expect(screen.getAllByText(/6\.2%/)).toHaveLength(2);
+    expect(screen.getAllByText(/6\.2%/)).toHaveLength(3);
     expect(screen.getByText(/Observed Dec 8, 2026/)).toBeTruthy();
     expect(screen.getByText("Instant")).toBeTruthy();
     expect(screen.getByText("Kamino")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Start earning" }).hasAttribute("disabled")).toBe(
-      true
-    );
+    expect(
+      screen.getByRole("button", { name: "Start earning" }).getAttribute("aria-disabled")
+    ).toBe("true");
 
     await user.click(screen.getByRole("radio", { name: "After deposit" }));
     expect(screen.getByText("1,004.96 USDC")).toBeTruthy();
     expect(
       screen.getByText("4.96 USDC estimated over 30 days at 6.2% APY. The rate moves.")
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add more" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Withdraw" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Add more" }).getAttribute("aria-disabled")).toBe(
+      "true"
+    );
+    expect(screen.getByRole("button", { name: "Withdraw" }).getAttribute("aria-disabled")).toBe(
+      "true"
+    );
   });
 
   it("sorts the shelf, explains unavailable deposits, and follows a new deep link", async () => {
@@ -127,11 +131,11 @@ describe("Earn Embed", () => {
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(true);
     await user.click(screen.getByRole("combobox", { name: "Strategy" }));
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "Core",
-      "Growth",
-      "Always first",
+      "Core8.1%",
+      "Growth6.2%",
+      "Always first6.2%",
     ]);
-    await user.click(screen.getByRole("option", { name: "Always first" }));
+    await user.click(screen.getByRole("option", { name: /Always first/ }));
     expect(screen.getByText("This strategy isn't taking deposits.")).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(true);
     expect(

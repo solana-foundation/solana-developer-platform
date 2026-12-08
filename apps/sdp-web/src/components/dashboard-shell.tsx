@@ -761,6 +761,7 @@ export function DashboardShell({
               hiding the header's action). It is also the work area's size container: the scroll
               panel reads its width (`100cqw`) to span it edge to edge. */}
           <section
+            data-dashboard-work-area=""
             className={cn(
               "group/page @container relative min-w-0 bg-surface-raised",
               // The locked layout keeps only the home indicator's inset.

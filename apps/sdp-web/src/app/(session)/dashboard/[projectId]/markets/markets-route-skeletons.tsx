@@ -279,8 +279,13 @@ export function EmbeddedYieldPortfolioSkeleton() {
 /** The Embed layout while the strategy shelf loads. */
 export function EarnIntegrationGuideSkeleton() {
   return (
-    <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="integrate">
-      <div className="@container flex min-w-0 flex-col gap-8">
+    <DashboardWorkspaceOverviewPanel
+      aria-busy="true"
+      className="pt-4 md:pt-6 md:pb-18"
+      data-earn-embed=""
+      data-embedded-yield-loading="integrate"
+    >
+      <div className="flex min-w-0 flex-col gap-8">
         <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
           <div className="flex min-w-0 flex-col gap-1.5 @3xl:pr-12">
             <SkeletonBlock className="h-3 w-16" />
@@ -292,7 +297,7 @@ export function EarnIntegrationGuideSkeleton() {
           </div>
         </div>
         <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12">
-          <div className="flex min-w-0 flex-col gap-8 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
+          <div className="flex min-w-0 flex-col gap-14 pt-8 @3xl:border-r @3xl:border-border-subtle @3xl:pr-12">
             <EarnSectionSkeleton>
               <SkeletonBlock className="h-30 w-full rounded-card" />
             </EarnSectionSkeleton>
@@ -300,7 +305,7 @@ export function EarnIntegrationGuideSkeleton() {
               <SkeletonBlock className="h-54 w-full rounded-card" />
             </EarnSectionSkeleton>
           </div>
-          <div className="flex min-w-0 flex-col gap-8">
+          <div className="flex min-w-0 flex-col gap-14 pt-8">
             <EarnSectionSkeleton>
               <SkeletonBlock className="h-8 w-72 max-w-full rounded-control" />
               <SkeletonBlock className="h-68 w-full rounded-lg @3xl:h-88" />

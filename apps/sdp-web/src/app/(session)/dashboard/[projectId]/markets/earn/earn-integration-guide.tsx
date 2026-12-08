@@ -9,16 +9,17 @@ import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
 import { SDP_GITHUB_REPO_URL } from "@sdp/types/site";
 import { Button } from "@sdp/ui/button";
+import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { CopyButton } from "@solana/design-system/copy-button";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Check, Minus } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { type ComponentProps, type ReactNode, useId, useState } from "react";
 import { EarnIntegrationGuideSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
-import { RecordBlock, RecordRow } from "@/components/refresh-record";
+import { RecordBlock } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { CodeBlock } from "@/components/ui/code-block";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -46,6 +47,16 @@ import {
 } from "./earn-format";
 import { earnIntegrationSnippet } from "./earn-integration-snippets";
 import { earnStrategyAsset, earnStrategyRateValue } from "./earn-strategy";
+
+const SWITCHER_CLASS = "h-control-sm w-fit gap-0.5 bg-surface-tile p-[3px]";
+const SWITCHER_OPTION_CLASS = "border border-transparent px-2 py-0 leading-4 tracking-[.01em]";
+const BUTTON_CLASS =
+  "h-control-md gap-1.5 px-3 text-body font-medium transition-colors duration-160 @2xl:h-control-sm";
+const SOLID_BUTTON_CLASS =
+  "bg-primary text-on-primary hover:bg-[color-mix(in_oklab,var(--emph-xh)_80%,var(--surface-raised))]";
+const STRATEGY_ID_CLASS = "font-sans tracking-[.02em] [font-variant-ligatures:no-contextual]";
+const TERMS_HOVER_CLASS =
+  "relative isolate duration-160 before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:-z-10 before:rounded-control-inner before:transition-colors before:duration-160 hover:border-transparent hover:before:bg-surface-tile [&:has(+*:hover)]:border-transparent";
 
 const GUIDE_PATH = "guides/embedded-yield";
 const EXAMPLE_APP_URL = `${SDP_GITHUB_REPO_URL}/tree/main/examples/embedded-yield-bank`;
@@ -113,8 +124,8 @@ export function EarnIntegrationGuide({
   if (isLoading) return <EarnIntegrationGuideSkeleton />;
 
   return (
-    <DashboardWorkspaceOverviewPanel>
-      <div className="@container flex min-w-0 flex-col gap-8">
+    <DashboardWorkspaceOverviewPanel className="pt-4 md:pt-6 md:pb-18" data-earn-embed="">
+      <div className="flex min-w-0 flex-col gap-8">
         {hasEarnApiKey === false ? <ApiKeyNotice /> : null}
         <EmbedCatalogue
           apiBaseUrl={apiBaseUrl}
@@ -135,11 +146,11 @@ function ApiKeyNotice() {
   const href = useProjectHref();
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border-subtle pb-5">
-      <p className="text-body text-secondary">
+      <p className="max-w-[32em] text-body text-secondary">
         {t("DashboardMarkets.embeddedYield.embedNoApiKey")}
       </p>
       {dashboardAccess.capabilities.canManageApiKeys ? (
-        <Button asChild size="sm">
+        <Button asChild className={cn(BUTTON_CLASS, SOLID_BUTTON_CLASS)} size="sm">
           <Link href={href(`${DASHBOARD_SIDE_NAV_HREFS.apiKeys}/new`)}>
             {t("DashboardMarkets.embeddedYield.embedCreateApiKey")}
           </Link>
@@ -237,38 +248,79 @@ function StrategyPicker({
 }) {
   const t = useTranslations();
   const pickerId = useId();
+  const locale = useLocale();
   const hintId = selected?.availability !== "available" ? `${pickerId}-hint` : undefined;
   const strategyIdLabel = t("DashboardMarkets.embeddedYield.strategyId");
+  const rateFor = (strategy: EarnCoreStrategy) =>
+    formatProviderApy(earnStrategyRateValue(strategy), locale);
+  const selectedRate = selected ? rateFor(selected.strategy) : "—";
   return (
     <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
       <div className="flex flex-col gap-1.5 @3xl:pr-12">
-        <label className="text-meta font-medium text-secondary" htmlFor={pickerId}>
+        <label
+          className="text-body leading-none font-medium text-secondary select-none"
+          htmlFor={pickerId}
+        >
           {t("DashboardMarkets.embeddedYield.strategy")}
         </label>
         <Select
           id={pickerId}
           ariaDescribedBy={hintId}
-          textSize="body"
+          className="transition-colors duration-160 hover:[&>span:first-child]:border-tertiary focus-visible:[&>span:first-child]:border-primary focus-visible:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--emph-xh)] data-[popup-open]:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--emph-xh)]"
+          popupClassName="earn-embed-picker w-[var(--anchor-width)] min-w-36 rounded-card bg-surface-sunken shadow-ring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 duration-160"
           onValueChange={onPick}
           placeholder={t("DashboardMarkets.embeddedYield.selectTitle")}
           value={selected?.strategy.id ?? null}
+          valueLabel={
+            selected ? (
+              <span className="block truncate">
+                {selected.strategy.name}
+                {selectedRate !== "—" ? ` · ${selectedRate}` : null}
+              </span>
+            ) : undefined
+          }
         >
-          {options.map(({ strategy }) => (
-            <SelectItem key={strategy.id} value={strategy.id}>
-              {strategy.name}
-            </SelectItem>
-          ))}
+          {options.map(({ availability, strategy }) => {
+            const rate = rateFor(strategy);
+            return (
+              <SelectItem
+                className="min-h-9 rounded-control px-2.5 text-body transition-colors duration-160 data-[highlighted]:bg-surface-tile [&>span:first-child]:flex-1"
+                key={strategy.id}
+                value={strategy.id}
+              >
+                <span className="flex items-baseline gap-4">
+                  <span
+                    className={cn(
+                      "min-w-0 truncate",
+                      availability !== "available" && "text-secondary"
+                    )}
+                  >
+                    {strategy.name}
+                  </span>
+                  {rate !== "—" ? (
+                    <span className="ml-auto shrink-0 text-secondary tabular-nums">{rate}</span>
+                  ) : null}
+                </span>
+              </SelectItem>
+            );
+          })}
         </Select>
         {hintId ? <StrategyHint id={hintId} option={selected} /> : null}
       </div>
       {selected ? (
         <fieldset className="min-w-0">
-          <legend className="mb-1.5 text-meta font-medium text-secondary">{strategyIdLabel}</legend>
-          <div className="-mt-1 flex min-h-9 min-w-0 items-center gap-1.5">
-            <span className="min-w-0 break-all font-mono text-field text-primary">
+          <legend className="mb-1.5 text-body leading-none font-medium text-secondary select-none">
+            {strategyIdLabel}
+          </legend>
+          <div className="-mt-1 flex h-9 min-w-0 items-center gap-1.5">
+            <span
+              className={cn(STRATEGY_ID_CLASS, "min-w-0 truncate text-field text-primary")}
+              title={selected.strategy.id}
+            >
               {selected.strategy.id}
             </span>
             <CopyButton
+              className="rounded-control-inner text-tertiary transition-colors duration-160 hover:bg-transparent hover:text-primary"
               copiedLabel={t("Shared.SharedComponents.copied")}
               key={selected.strategy.id}
               size="md"
@@ -304,15 +356,20 @@ function StrategyReference({
       </div>
       <div className="flex flex-col gap-8">
         <IntegrationCode apiBaseUrl={apiBaseUrl} guideUrl={guideUrl} strategy={strategy} />
-        <RecordBlock title={t("DashboardMarkets.embeddedYield.embedResponsibilities")}>
-          <dl>
+        <RecordBlock
+          className="gap-6 pt-8"
+          title={t("DashboardMarkets.embeddedYield.embedResponsibilities")}
+        >
+          <dl className="flex flex-col">
             {RESPONSIBILITIES.map(([label, description]) => (
               <div
-                className="flex flex-col gap-1 border-b border-border-subtle py-3 last:border-b-0"
+                className="flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0 last:pb-0"
                 key={label}
               >
                 <dt className="text-body font-medium text-primary">{t(label)}</dt>
-                <dd className="max-w-prose text-meta text-secondary">{t(description)}</dd>
+                <dd className="max-w-[32em] text-xs leading-4 tracking-[.01em] text-secondary">
+                  {t(description)}
+                </dd>
               </div>
             ))}
           </dl>
@@ -325,7 +382,7 @@ function StrategyReference({
 function StrategyHint({ id, option }: { id: string; option: StrategyOption | undefined }) {
   const t = useTranslations();
   return (
-    <p className="text-meta text-tertiary" id={id}>
+    <p className="text-xs leading-4 tracking-[.01em] text-tertiary" id={id}>
       {option
         ? earnDepositAvailabilityLabel(option.availability, AVAILABILITY_HINTS, option.strategy, t)
         : t("DashboardMarkets.embeddedYield.unknownStrategyDescription")}
@@ -339,25 +396,41 @@ function StrategyTerms({ apy, strategy }: { apy: string; strategy: EarnCoreStrat
   const timeZone = useTimeZone();
   const timestamp = formatDateTime(locale, timeZone, strategy.rate?.observedAt);
   return (
-    <RecordBlock title={t("DashboardMarkets.embeddedYield.terms")}>
+    <RecordBlock className="gap-6 pt-8" title={t("DashboardMarkets.embeddedYield.terms")}>
       <dl>
-        <RecordRow label={t("DashboardMarkets.embeddedYield.apy")}>
+        <EmbedTerm label={t("DashboardMarkets.embeddedYield.apy")}>
           {apy}
           <span className="text-meta text-tertiary">
             {timestamp
               ? t("DashboardEarn.core.rateObserved", { timestamp })
               : t("DashboardEarn.core.rateObservationUnknown")}
           </span>
-        </RecordRow>
-        <RecordRow label={t("DashboardMarkets.embeddedYield.liquidity")}>
+        </EmbedTerm>
+        <EmbedTerm label={t("DashboardMarkets.embeddedYield.liquidity")}>
           {earnStrategyLiquidityLabel(strategy, t) ??
             t("DashboardMarkets.embeddedYield.valueUnavailable")}
-        </RecordRow>
-        <RecordRow label={t("DashboardMarkets.embeddedYield.embedSource")}>
+        </EmbedTerm>
+        <EmbedTerm label={t("DashboardMarkets.embeddedYield.embedSource")}>
           {earnProviderLabel(strategy.provider)}
-        </RecordRow>
+        </EmbedTerm>
       </dl>
     </RecordBlock>
+  );
+}
+
+function EmbedTerm({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <div
+      className={cn(
+        TERMS_HOVER_CLASS,
+        "flex flex-col gap-1.5 border-b border-border-subtle py-2.5 last:border-0 @2xl:flex-row @2xl:items-baseline @2xl:justify-between @2xl:gap-4"
+      )}
+    >
+      <dt className="shrink-0 text-meta leading-5 text-secondary">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-body text-primary @2xl:justify-end @2xl:text-right">
+        {children}
+      </dd>
+    </div>
   );
 }
 
@@ -392,7 +465,8 @@ function ExamplePreview({
   const switcher = (
     <SegmentedControl
       ariaLabel={t("DashboardMarkets.embeddedYield.embedExample")}
-      optionClassName="px-2.5"
+      className={SWITCHER_CLASS}
+      optionClassName={SWITCHER_OPTION_CLASS}
       options={[
         { value: "before", label: t("DashboardMarkets.embeddedYield.embedBefore") },
         { value: "after", label: t("DashboardMarkets.embeddedYield.embedAfter") },
@@ -403,12 +477,20 @@ function ExamplePreview({
   );
 
   return (
-    <RecordBlock aside={switcher} title={t("DashboardMarkets.embeddedYield.embedExample")}>
-      <p className="-mt-3 text-body text-secondary">
-        {t("DashboardMarkets.embeddedYield.embedExampleHint")}
-      </p>
-      <div className="flex justify-center rounded-lg bg-surface-tile p-4 @md:p-6 dark:bg-surface-sunken">
-        <div className="flex w-full max-w-sm flex-col gap-4 rounded-lg border border-border-default bg-surface-sunken p-5 dark:bg-surface-tile">
+    <section className="flex min-w-0 flex-col gap-4 pt-8">
+      <div className="mb-2">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="text-subheading font-medium text-primary">
+            {t("DashboardMarkets.embeddedYield.embedExample")}
+          </h2>
+          {switcher}
+        </div>
+        <p className="max-w-[32em] text-body text-secondary">
+          {t("DashboardMarkets.embeddedYield.embedExampleHint")}
+        </p>
+      </div>
+      <div className="flex justify-center rounded-card bg-surface-tile p-4 @md:p-6 dark:bg-surface-sunken">
+        <div className="flex w-full max-w-sm flex-col gap-4 rounded-card border border-border-default bg-surface-sunken p-5 dark:bg-surface-tile">
           <p className="flex items-center gap-2 text-body font-medium text-primary">
             {asset ? <TokenMark mint={asset.mint} size="xs" symbol={asset.symbol} /> : null}
             {asset
@@ -423,7 +505,7 @@ function ExamplePreview({
                   : "DashboardMarkets.embeddedYield.embedRate"
               )}
             </p>
-            <p className="text-2xl text-primary tabular-nums">
+            <p className="text-2xl leading-8 tracking-[-.01em] text-primary tabular-nums">
               {afterDeposit
                 ? formatProviderAmount(balance, locale, asset?.symbol, 2, 2, "halfExpand")
                 : annualRate}
@@ -458,7 +540,13 @@ function ExamplePreview({
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button className="disabled:opacity-100" disabled size="sm" type="button">
+            <Button
+              aria-disabled="true"
+              className={cn(BUTTON_CLASS, SOLID_BUTTON_CLASS, "pointer-events-none")}
+              size="sm"
+              tabIndex={-1}
+              type="button"
+            >
               {t(
                 afterDeposit
                   ? "DashboardMarkets.embeddedYield.embedAddMore"
@@ -467,9 +555,10 @@ function ExamplePreview({
             </Button>
             {afterDeposit ? (
               <Button
-                className="disabled:opacity-100"
-                disabled
+                aria-disabled="true"
+                className={cn(BUTTON_CLASS, "pointer-events-none")}
                 size="sm"
+                tabIndex={-1}
                 type="button"
                 variant="outline"
               >
@@ -479,7 +568,7 @@ function ExamplePreview({
           </div>
         </div>
       </div>
-    </RecordBlock>
+    </section>
   );
 }
 
@@ -502,14 +591,15 @@ function IntegrationCode({
   ];
 
   return (
-    <RecordBlock title={t("DashboardMarkets.embeddedYield.embedCode")}>
+    <RecordBlock className="gap-6 pt-8" title={t("DashboardMarkets.embeddedYield.embedCode")}>
       <CodeBlock
         className="@3xl:min-h-100"
         code={earnIntegrationSnippet(operation, strategy, apiBaseUrl ?? undefined)}
         controls={
           <SegmentedControl
             ariaLabel={t("DashboardMarkets.embeddedYield.embedCode")}
-            optionClassName="px-2"
+            className={SWITCHER_CLASS}
+            optionClassName={SWITCHER_OPTION_CLASS}
             options={CODE_TABS.map(({ value, labelKey }) => ({ value, label: t(labelKey) }))}
             value={operation}
             onChange={(value) => {
@@ -518,26 +608,49 @@ function IntegrationCode({
             }}
           />
         }
-        language="typescript"
-        viewportClassName="[&_pre]:min-w-0 [&_pre]:w-auto [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]"
       />
       <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border-subtle pt-4">
         {links.map(({ href, label }) =>
           href ? (
             <a
-              className="inline-flex min-h-6 items-center gap-1 text-body font-medium text-secondary underline-offset-4 hover:text-primary hover:underline focus-visible:underline"
+              className="inline-flex min-h-6 items-center gap-1 rounded-control text-body font-medium text-secondary outline-none transition-colors duration-160 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               href={href}
               key={href}
               rel="noreferrer"
               target="_blank"
             >
               {label}
-              <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.5} />
+              <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
             </a>
           ) : null
         )}
       </div>
     </RecordBlock>
+  );
+}
+
+function HandoffCheckbox({
+  children,
+  className,
+  ...props
+}: Omit<ComponentProps<"input">, "type"> & { children: ReactNode }) {
+  return (
+    <label
+      className={cn(
+        "group flex min-h-11 cursor-pointer items-center gap-3 border-b border-border-subtle py-2",
+        className
+      )}
+    >
+      <input {...props} className="peer sr-only" type="checkbox" />
+      <span
+        aria-hidden="true"
+        className="flex size-4 shrink-0 items-center justify-center rounded-control-inner border border-muted bg-surface-sunken transition-colors duration-160 group-hover:border-tertiary peer-checked:border-primary peer-checked:bg-primary peer-checked:text-on-primary peer-indeterminate:border-primary peer-indeterminate:bg-primary peer-indeterminate:text-on-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary peer-checked:[&>svg:first-child]:block peer-indeterminate:[&>svg:last-child]:block"
+      >
+        <Check className="hidden size-3" strokeWidth={2} />
+        <Minus className="hidden size-3" strokeWidth={2} />
+      </span>
+      {children}
+    </label>
   );
 }
 
@@ -560,11 +673,8 @@ function DeveloperHandoff({
   const [copyError, setCopyError] = useState(false);
   const picked = options.map(({ strategy }) => strategy).filter(({ id }) => pickedIds.has(id));
   const strategyLines = picked.map(({ id, name }) => `${name} (strategyId: ${id})`);
-  const message = [
-    ...strategyLines,
-    ...(guideUrl ? [guideUrl] : []),
-    t("DashboardMarkets.embeddedYield.embedApiKeyInstruction"),
-  ].join("\n");
+  const apiKeyInstruction = t("DashboardMarkets.embeddedYield.embedApiKeyInstruction");
+  const message = [...strategyLines, ...(guideUrl ? [guideUrl] : []), apiKeyInstruction].join("\n");
   const allPicked = picked.length === options.length;
   const didCopy = copied && value === message;
 
@@ -578,35 +688,38 @@ function DeveloperHandoff({
   }
 
   return (
-    <RecordBlock
-      className="border-t border-border-subtle pt-8"
-      title={t("DashboardMarkets.embeddedYield.embedDeveloper")}
-    >
-      <p className="-mt-3 max-w-prose text-body text-secondary">
-        {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}{" "}
-        {inviteHref ? (
-          <Link className="text-primary underline underline-offset-2" href={inviteHref}>
-            {t("DashboardMarkets.embeddedYield.embedInviteDeveloper")}
-          </Link>
-        ) : null}
-      </p>
+    <section className="flex min-w-0 flex-col gap-4 border-t border-border-subtle pt-8">
+      <div className="mb-2">
+        <h2 className="mb-2 text-subheading font-medium text-primary">
+          {t("DashboardMarkets.embeddedYield.embedDeveloper")}
+        </h2>
+        <p className="max-w-[32em] text-body text-secondary">
+          {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}{" "}
+          {inviteHref ? (
+            <Link
+              className="text-primary underline underline-offset-2 transition-colors duration-160 hover:text-secondary"
+              href={inviteHref}
+            >
+              {t("DashboardMarkets.embeddedYield.embedInviteDeveloper")}
+            </Link>
+          ) : null}
+        </p>
+      </div>
       <div className="grid gap-6 @3xl:grid-cols-2 @3xl:gap-x-12 [&>*]:min-w-0">
         <fieldset>
           <legend className="sr-only">
             {t("DashboardMarkets.embeddedYield.embedDeveloperPick")}
           </legend>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border-subtle py-2 text-meta text-secondary">
-            <input
-              checked={allPicked}
-              className="size-4 shrink-0 accent-primary"
-              onChange={() =>
-                setPickedIds(new Set(allPicked ? [] : options.map(({ strategy }) => strategy.id)))
-              }
-              ref={(input) => {
-                if (input) input.indeterminate = !allPicked && picked.length > 0;
-              }}
-              type="checkbox"
-            />
+          <HandoffCheckbox
+            checked={allPicked}
+            className="text-meta tracking-[.01em] text-tertiary"
+            onChange={() =>
+              setPickedIds(new Set(allPicked ? [] : options.map(({ strategy }) => strategy.id)))
+            }
+            ref={(input) => {
+              if (input) input.indeterminate = !allPicked && picked.length > 0;
+            }}
+          >
             <span className="flex-1">{t("DashboardMarkets.embeddedYield.embedAllStrategies")}</span>
             <span className="tabular-nums">
               {t("DashboardMarkets.embeddedYield.embedCheckedCount", {
@@ -614,36 +727,37 @@ function DeveloperHandoff({
                 total: options.length,
               })}
             </span>
-          </label>
+          </HandoffCheckbox>
           {options.map(({ strategy: { id, name } }) => (
-            <label
-              className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border-subtle py-2 text-body text-primary last:border-b-0"
+            <HandoffCheckbox
+              checked={pickedIds.has(id)}
+              className="text-body text-primary last:border-b-0"
               key={id}
+              onChange={(event) => {
+                const { checked } = event.currentTarget;
+                setPickedIds((previous) => {
+                  const next = new Set(previous);
+                  if (checked) next.add(id);
+                  else next.delete(id);
+                  return next;
+                });
+              }}
             >
-              <input
-                checked={pickedIds.has(id)}
-                className="size-4 shrink-0 accent-primary"
-                onChange={(event) => {
-                  const { checked } = event.currentTarget;
-                  setPickedIds((previous) => {
-                    const next = new Set(previous);
-                    if (checked) next.add(id);
-                    else next.delete(id);
-                    return next;
-                  });
-                }}
-                type="checkbox"
-              />
               <span className="min-w-0 break-words">{name}</span>
-            </label>
+            </HandoffCheckbox>
           ))}
         </fieldset>
-        <div className="flex flex-col gap-3 self-start rounded-lg bg-surface-tile p-4 @md:p-5 dark:bg-surface-sunken">
+        <div className="flex flex-col gap-3 self-start rounded-card bg-surface-tile p-4 @md:p-5 dark:bg-surface-sunken">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-meta text-secondary">
+            <h3 className="text-meta tracking-[.01em] text-tertiary">
               {t("DashboardMarkets.embeddedYield.embedMessage")}
             </h3>
             <Button
+              className={cn(
+                BUTTON_CLASS,
+                SOLID_BUTTON_CLASS,
+                "disabled:border disabled:border-border-strong disabled:bg-surface-tile disabled:text-tertiary disabled:opacity-100"
+              )}
               disabled={picked.length === 0}
               onClick={() => void copyMessage()}
               size="sm"
@@ -656,9 +770,21 @@ function DeveloperHandoff({
               )}
             </Button>
           </div>
-          <p className="whitespace-pre-line text-body text-primary [overflow-wrap:anywhere]">
-            {picked.length > 0 ? message : t("DashboardMarkets.embeddedYield.embedEmptyMessage")}
-          </p>
+          {picked.length > 0 ? (
+            <div className="flex flex-col gap-3 text-body text-primary [overflow-wrap:anywhere]">
+              <p className={cn(STRATEGY_ID_CLASS, "whitespace-pre-line")}>
+                {strategyLines.join("\n")}
+              </p>
+              <div>
+                {guideUrl ? <p>{guideUrl}</p> : null}
+                <p>{apiKeyInstruction}</p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-body text-secondary">
+              {t("DashboardMarkets.embeddedYield.embedEmptyMessage")}
+            </p>
+          )}
           {copyError ? (
             <p className="text-meta text-error" role="alert">
               {t("DashboardMarkets.embeddedYield.embedCopyError")}
@@ -666,6 +792,6 @@ function DeveloperHandoff({
           ) : null}
         </div>
       </div>
-    </RecordBlock>
+    </section>
   );
 }

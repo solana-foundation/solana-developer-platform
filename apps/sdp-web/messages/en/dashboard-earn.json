@@ -343,7 +343,7 @@
       "guideWithdrawNavigation": "Withdrawals",
       "embedSource": "Source",
       "embedExample": "Example UI",
-      "embedExampleHint": "One way your app could show it. SDP provides the rate.",
+      "embedExampleHint": "One way your app could show it. SDP sends the figures.",
       "embedBefore": "Before deposit",
       "embedAfter": "After deposit",
       "embedSavings": "Earn",
