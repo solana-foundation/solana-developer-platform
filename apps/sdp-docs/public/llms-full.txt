@@ -26530,7 +26530,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -26674,7 +26674,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions",
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -26801,7 +26801,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -26916,7 +26916,7 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions",
         "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
         "cancelAt": "2025-01-01T00:00:00.000Z",
         "canceledAt": "2025-01-01T00:00:00.000Z",
-        "pausedReason": "failed_attempts",
+        "pausedReason": "custody_policy_refused",
         "createdBy": "example",
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -27053,7 +27053,7 @@ Takes no fields: SDP derives every account.
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -27227,7 +27227,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -27380,7 +27380,7 @@ A prepared transaction the subscriber signed.
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -27564,7 +27564,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -27713,7 +27713,7 @@ Takes no fields: SDP derives every account.
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -27887,7 +27887,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28036,7 +28036,7 @@ Takes no fields: SDP derives every account.
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -28210,7 +28210,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28359,7 +28359,7 @@ Takes no fields.
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -28487,7 +28487,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28620,7 +28620,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -28876,7 +28876,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -29032,7 +29032,7 @@ Takes no fields.
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -29168,7 +29168,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -29287,7 +29287,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         ISO 8601 timestamp.
 
-      - **`pausedReason`** · `string | null` · required · one of `failed_attempts`, `custody_policy_refused`, `custody_approval_required`, `destination_unavailable`
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
         Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
@@ -29395,7 +29395,7 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exam
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
-      "pausedReason": "failed_attempts",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
