@@ -563,6 +563,7 @@ function replayedCollectionOutcome(
       return "failed";
     case "pending":
     case "processing":
+    case "sent":
       return null;
     default: {
       const exhaustive: never = status;

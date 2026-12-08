@@ -2,6 +2,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { getSignatureStatuses, getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import {
+  isAwaitingDelegationPaymentSubscriptionStatus,
   isPaymentSubscriptionPreparedOperationAllowed,
   isRunningPaymentSubscriptionStatus,
 } from "@sdp/types/payments";
@@ -257,8 +258,8 @@ export async function stampReconciled(
 }
 
 /**
- * Brings one direct subscription in line with its delegation on chain: a pending one is settled
- * by the activation rule; a running one picks up a cancel, a resume or an end that happened
+ * Brings one direct subscription in line with its delegation on chain: a pending or authorizing
+ * one is settled by the activation rule; a running one picks up a cancel, a resume or an end that happened
  * outside SDP, from the subscriber's wallet or a lapsed period. A subscription SDP canceled for
  * the merchant is never reopened.
  *
@@ -274,7 +275,7 @@ export async function reconcileDirectSubscription(input: {
 }): Promise<PaymentSubscriptionRow> {
   const { repo, rpc, subscription, plan } = input;
   const now = new Date();
-  if (subscription.status === "pending_authorization") {
+  if (isAwaitingDelegationPaymentSubscriptionStatus(subscription.status)) {
     return settleSubscriptionAuthorization({
       repo,
       rpc,

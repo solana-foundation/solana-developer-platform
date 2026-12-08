@@ -10,11 +10,6 @@ export const organizationAllowlistSchema = z
   })
   .transform((organization) => organization.settings?.allowedIpAddresses ?? []);
 
-/** The organization read; an unset `alertEmails` means alert emails are on. */
-export const organizationAlertEmailsSchema = z
-  .object({ settings: z.object({ alertEmails: z.boolean().optional() }).nullable() })
-  .transform((organization) => organization.settings?.alertEmails !== false);
-
 function saveResultSchema<TValue extends z.ZodType>(valueSchema: TValue) {
   return z.discriminatedUnion("ok", [
     z.object({ ok: z.literal(true), value: valueSchema }),
@@ -22,14 +17,19 @@ function saveResultSchema<TValue extends z.ZodType>(valueSchema: TValue) {
   ]);
 }
 
+/** The organization read, for its name; SDP owns it and Clerk's copy follows a rename. */
+export const organizationNameSchema = z
+  .object({ name: z.string() })
+  .transform((organization) => organization.name);
+
 const allowlistSaveResultSchema = saveResultSchema(z.array(z.string()));
-const alertEmailsSaveResultSchema = saveResultSchema(z.boolean());
+const nameSaveResultSchema = saveResultSchema(z.string());
 
 // `answerSchema` reads sdp-api's organization into the saved setting; `resultSchema` checks that
 // setting as the save's value, so the two never parse each other's shape.
-async function patchOrganizationSettings<TResult extends z.ZodType>(
+async function patchOrganization<TResult extends z.ZodType>(
   organizationId: string,
-  settings: { allowedIpAddresses: string[] } | { alertEmails: boolean },
+  body: { settings: { allowedIpAddresses: string[] } } | { name: string },
   idempotencyKey: string,
   answerSchema: z.ZodType,
   resultSchema: TResult
@@ -39,7 +39,7 @@ async function patchOrganizationSettings<TResult extends z.ZodType>(
     {
       method: "PATCH",
       headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-      body: { settings },
+      body,
     }
   );
   if (!result.ok) return resultSchema.parse({ ok: false, error: result.error });
@@ -60,26 +60,26 @@ export function saveOrganizationIpAllowlist(
   value: string,
   idempotencyKey: string
 ): Promise<z.output<typeof allowlistSaveResultSchema>> {
-  return patchOrganizationSettings(
+  return patchOrganization(
     organizationId,
-    { allowedIpAddresses: parseAllowedIps(value) },
+    { settings: { allowedIpAddresses: parseAllowedIps(value) } },
     idempotencyKey,
     organizationAllowlistSchema,
     allowlistSaveResultSchema
   );
 }
 
-/** Turns every alert email to the organization's admins on or off; the saved value is the API's. */
-export function saveOrganizationAlertEmails(
+/** Renames the organization; the saved name is the API's, which trims it. */
+export function saveOrganizationName(
   organizationId: string,
-  enabled: boolean,
+  name: string,
   idempotencyKey: string
-): Promise<z.output<typeof alertEmailsSaveResultSchema>> {
-  return patchOrganizationSettings(
+): Promise<z.output<typeof nameSaveResultSchema>> {
+  return patchOrganization(
     organizationId,
-    { alertEmails: enabled },
+    { name },
     idempotencyKey,
-    organizationAlertEmailsSchema,
-    alertEmailsSaveResultSchema
+    organizationNameSchema,
+    nameSaveResultSchema
   );
 }

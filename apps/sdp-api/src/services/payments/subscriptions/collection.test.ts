@@ -1,7 +1,7 @@
 import * as solanaRpc from "@sdp/rpc/solana";
 import {
-  COLLECTION_ATTEMPT_STATUS_SOURCES,
   isDirectSubscriptionCollectible,
+  isPaymentSubscriptionCollectionAttemptTransition,
 } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address, createNoopSigner, getBase58Decoder } from "@solana/kit";
@@ -208,6 +208,8 @@ function heldAttempt(
 interface Store {
   subscription: PaymentSubscriptionRow;
   attempts: PaymentSubscriptionCollectionAttemptRow[];
+  /** Every status an attempt was written with, in order. */
+  statusWrites?: string[];
   /** Whether the plan is still `active` when the send is saved. */
   planActive?: boolean;
   /** The Idempotency-Key each attempt carries, by attempt id. */
@@ -251,6 +253,7 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       };
       const current = state();
       current.attempts.push(row);
+      current.statusWrites = [...(current.statusWrites ?? []), row.status];
       if (input.idempotencyKey) {
         current.keys = { ...current.keys, [row.id]: input.idempotencyKey };
       }
@@ -259,9 +262,11 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
     async updateCollectionAttempt(input) {
       const row = state().attempts.find((candidate) => candidate.id === input.attemptId);
       if (row === undefined) return null;
+      if (input.expectedStatus !== undefined && row.status !== input.expectedStatus) return null;
       if (
         input.status !== undefined &&
-        !COLLECTION_ATTEMPT_STATUS_SOURCES[input.status].some((source) => source === row.status)
+        input.status !== row.status &&
+        !isPaymentSubscriptionCollectionAttemptTransition(row.status, input.status)
       ) {
         return null;
       }
@@ -270,11 +275,14 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
           other.id !== row.id &&
           other.subscription_id === row.subscription_id &&
           other.due_at === input.dueAt &&
-          ["pending", "processing", "confirmed"].includes(other.status)
+          ["pending", "processing", "sent", "confirmed"].includes(other.status)
       );
       if (input.dueAt !== undefined && input.dueAt !== row.due_at && periodHeld) return null;
       if (input.dueAt !== undefined) row.due_at = input.dueAt;
-      if (input.status !== undefined) row.status = input.status;
+      if (input.status !== undefined) {
+        row.status = input.status;
+        state().statusWrites = [...(state().statusWrites ?? []), input.status];
+      }
       if (input.signature !== undefined) row.signature = input.signature;
       if (input.lastValidBlockHeight !== undefined) {
         row.last_valid_block_height = input.lastValidBlockHeight;
@@ -306,7 +314,6 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
         row === undefined ||
         row.subscription_id !== input.subscriptionId ||
         row.status !== "processing" ||
-        row.signature !== null ||
         !isDirectSubscriptionCollectible(current.subscription.status) ||
         current.planActive === false ||
         !(await this.isDirectPlanDestinationLive({
@@ -317,6 +324,8 @@ function fakeRepo(state: () => Store): DirectCollectionRepository {
       ) {
         return null;
       }
+      row.status = "sent";
+      current.statusWrites = [...(current.statusWrites ?? []), "sent"];
       row.signature = input.signature;
       row.last_valid_block_height = input.lastValidBlockHeight;
       row.updated_at = input.updatedAt;
@@ -522,7 +531,7 @@ describe("collectDirectSubscription", () => {
       chain.transaction = transaction;
       await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
       expect(store.attempts).toEqual([
-        expect.objectContaining({ status: "processing", signature: "sig_1", due_at: iso(ANCHOR) }),
+        expect.objectContaining({ status: "sent", signature: "sig_1", due_at: iso(ANCHOR) }),
       ]);
       expect(store.subscription).toMatchObject({
         next_collection_due_at: iso(ANCHOR),
@@ -694,7 +703,10 @@ describe("collectDirectSubscription", () => {
       chain.confirmError = null;
       chain.refusal = new AppError("TRANSACTION_FAILED", "preflight refused");
       store.attempts = [];
+      store.statusWrites = [];
       expect((await collectSeeded()).outcome).toBe("failed");
+      // The refused send was cleared back to `processing` before the period failed.
+      expect(store.statusWrites).toEqual(["processing", "sent", "processing", "failed"]);
       expect(store.attempts).toEqual([
         expect.objectContaining({ status: "failed", signature: null }),
       ]);
@@ -703,7 +715,7 @@ describe("collectDirectSubscription", () => {
     it("leaves a send whose confirmation timed out open, counting nothing", async () => {
       chain.confirmError = new Error("confirmation timed out");
       await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
-      expect(store.attempts[0]).toMatchObject({ status: "processing", signature: "sig_1" });
+      expect(store.attempts[0]).toMatchObject({ status: "sent", signature: "sig_1" });
       expect(store.subscription.failed_collection_attempts).toBe(0);
     });
 
@@ -711,7 +723,7 @@ describe("collectDirectSubscription", () => {
       chain.errorAfterSave = new Error("socket hang up");
       await expect(collectSeeded()).rejects.toMatchObject({ code: "CONFLICT" });
       expect(store.attempts).toEqual([
-        expect.objectContaining({ status: "processing", signature: "sig_1" }),
+        expect.objectContaining({ status: "sent", signature: "sig_1" }),
       ]);
       expect(store.subscription.failed_collection_attempts).toBe(0);
     });
@@ -755,6 +767,38 @@ describe("collectDirectSubscription", () => {
       expect(store.subscription.failed_collection_attempts).toBe(0);
     });
 
+    it("fails a stale processing one as never sent, whatever its signature column holds", async () => {
+      // The status decides: an attempt that never moved to `sent` sent nothing.
+      chain.savedSend = "succeeded";
+      store.attempts = [heldAttempt({ updated_at: stale, signature: SIGNATURE })];
+      const result = await collect();
+      expect(result.outcome).toBe("failed");
+      expect(chain.sends).toBe(0);
+      expect(store.attempts).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          error: "The collection was interrupted before it was sent",
+        }),
+      ]);
+    });
+
+    it("fails a stale sent one the chain shows failed, and counts it", async () => {
+      chain.savedSend = "failed";
+      store.attempts = [
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
+      ];
+      const result = await collect();
+      expect(result.outcome).toBe("failed");
+      expect(chain.sends).toBe(0);
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "failed" })]);
+      expect(store.subscription.failed_collection_attempts).toBe(1);
+    });
+
     it("fails a stale one that was never sent, and counts it", async () => {
       store.attempts = [heldAttempt({ updated_at: stale })];
       const result = await collect();
@@ -767,7 +811,12 @@ describe("collectDirectSubscription", () => {
     it("confirms a stale send that landed and moves the due time on, without sending again", async () => {
       store.subscription = subscription({ failed_collection_attempts: 2 });
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       chain.savedSend = "succeeded";
       const result = await collect(store.subscription);
@@ -784,7 +833,12 @@ describe("collectDirectSubscription", () => {
       at(ANCHOR + HOUR + 60n);
       chain.landedAt = ANCHOR + HOUR + 1n;
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       const result = await collect(store.subscription);
       expect(result.outcome).toBe("collected");
@@ -799,11 +853,16 @@ describe("collectDirectSubscription", () => {
     it("keeps a stale send that landed open while its charged period is unreadable", async () => {
       chain.transaction = "no_event";
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
       expect(store.attempts).toEqual([
-        expect.objectContaining({ status: "processing", due_at: iso(ANCHOR) }),
+        expect.objectContaining({ status: "sent", due_at: iso(ANCHOR) }),
       ]);
       expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR));
       // Stamped, so the recovery queue rotates past it.
@@ -814,7 +873,12 @@ describe("collectDirectSubscription", () => {
       at(ANCHOR + HOUR + 60n);
       chain.landedAt = ANCHOR + HOUR + 1n;
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
         heldAttempt({ id: "psca_next", status: "confirmed", due_at: iso(ANCHOR + HOUR) }),
       ];
       await expect(collect()).rejects.toMatchObject({
@@ -822,7 +886,7 @@ describe("collectDirectSubscription", () => {
         message: "The collection landed in a period another collection attempt holds",
       });
       expect(store.attempts).toEqual([
-        expect.objectContaining({ id: "psca_held", status: "processing", due_at: iso(ANCHOR) }),
+        expect.objectContaining({ id: "psca_held", status: "sent", due_at: iso(ANCHOR) }),
         expect.objectContaining({ id: "psca_next", status: "confirmed" }),
       ]);
       expect(store.subscription.next_collection_due_at).toBe(iso(ANCHOR));
@@ -833,7 +897,12 @@ describe("collectDirectSubscription", () => {
       ["expired", "The collection expired without landing on chain"],
     ] as const)("records a stale send that %s as a failed period", async (outcome, error) => {
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       chain.savedSend = outcome;
       expect((await collect()).outcome).toBe("failed");
@@ -843,11 +912,16 @@ describe("collectDirectSubscription", () => {
 
     it("keeps a stale send that may still land open", async () => {
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       chain.savedSend = "pending";
       await expect(collect()).rejects.toMatchObject({ code: "CONFLICT" });
-      expect(store.attempts).toEqual([expect.objectContaining({ status: "processing" })]);
+      expect(store.attempts).toEqual([expect.objectContaining({ status: "sent" })]);
       expect(store.subscription.failed_collection_attempts).toBe(0);
       // Stamped, so the recovery queue rotates past it.
       expect(store.attempts[0]?.updated_at).not.toBe(stale);
@@ -855,7 +929,12 @@ describe("collectDirectSubscription", () => {
 
     it("has a keyed collect adopt the held attempt's key before it recovers it", async () => {
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       expect((await collect(store.subscription, async () => {}, "collect-key")).outcome).toBe(
         "collected"
@@ -865,13 +944,18 @@ describe("collectDirectSubscription", () => {
 
     it("refuses a keyed collect for an attempt another key answers for", async () => {
       store.attempts = [
-        heldAttempt({ updated_at: stale, signature: SIGNATURE, last_valid_block_height: "150" }),
+        heldAttempt({
+          status: "sent",
+          updated_at: stale,
+          signature: SIGNATURE,
+          last_valid_block_height: "150",
+        }),
       ];
       store.keys = { psca_held: "first-key" };
       await expect(collect(store.subscription, async () => {}, "second-key")).rejects.toMatchObject(
         { code: "CONFLICT" }
       );
-      expect(store.attempts[0]).toMatchObject({ status: "processing" });
+      expect(store.attempts[0]).toMatchObject({ status: "sent" });
     });
 
     it("moves the due time on past a confirmed attempt it never left", async () => {
@@ -889,11 +973,12 @@ describe("settleOrphanedDirectCollectionSend", () => {
     ["succeeded", "confirmed"],
     ["failed", "failed"],
     ["expired", "failed"],
-    ["pending", "processing"],
+    ["pending", "sent"],
   ] as const)("records a %s send as %s, writing only the attempt", async (outcome, status) => {
     chain.savedSend = outcome;
     store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
     const attempt = heldAttempt({
+      status: "sent",
       signature: SIGNATURE,
       last_valid_block_height: "150",
       updated_at: "2026-01-01T00:00:00.000Z",
@@ -932,7 +1017,11 @@ describe("settleOrphanedDirectCollectionSend", () => {
     at(ANCHOR + 2n * HOUR);
     chain.landedAt = ANCHOR + HOUR + 1n;
     store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
-    const attempt = heldAttempt({ signature: SIGNATURE, last_valid_block_height: "150" });
+    const attempt = heldAttempt({
+      status: "sent",
+      signature: SIGNATURE,
+      last_valid_block_height: "150",
+    });
     store.attempts = [attempt];
     const settled = await settleOrphanedDirectCollectionSend({
       repo: orphanRepo(),
@@ -946,6 +1035,7 @@ describe("settleOrphanedDirectCollectionSend", () => {
     chain.transaction = "unreadable";
     store.subscription = subscription({ status: "canceled", next_collection_due_at: null });
     const attempt = heldAttempt({
+      status: "sent",
       signature: SIGNATURE,
       last_valid_block_height: "150",
       updated_at: "2026-01-01T00:00:00.000Z",
@@ -956,7 +1046,7 @@ describe("settleOrphanedDirectCollectionSend", () => {
       rpc: {} as never,
       attempt,
     });
-    expect(settled).toMatchObject({ status: "processing", due_at: iso(ANCHOR) });
+    expect(settled).toMatchObject({ status: "sent", due_at: iso(ANCHOR) });
     expect(settled.updated_at).not.toBe("2026-01-01T00:00:00.000Z");
   });
 });

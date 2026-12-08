@@ -128,6 +128,21 @@ export function formatUsd(value: string | undefined, locale: string): string {
 }
 
 /**
+ * A net return as a viewer reads it: the API signs a loss with a leading minus, and each surface
+ * names the loss in its label ("loss", "lost to date") and shows the size alone.
+ *
+ * @param value - The signed net return as a decimal string, or undefined while it is unknown.
+ * @returns Whether it is a loss, and its unsigned size (undefined while unknown).
+ */
+export function netReturnReading(value: string | undefined): {
+  loss: boolean;
+  amount: string | undefined;
+} {
+  const loss = value?.startsWith("-") ?? false;
+  return { loss, amount: loss ? value?.slice(1) : value };
+}
+
+/**
  * A provider-reported dollar total in compact notation ("$32M", "$1.23B"), where cents and whole
  * dollars are noise. It truncates like every Earn figure, so it never overstates.
  *
@@ -153,12 +168,11 @@ function isBelowOneCent(value: string): boolean {
   return /[1-9]/.test(fraction.slice(2));
 }
 
-/** The parts of a table row's detail line, joined by the design's middle dot. */
 /**
  * How each operation status reads, in the design system's status tones. A prepared operation
  * still waits on the user's decision, so it reads as plain text.
  */
-export const EARN_OPERATION_STATUS_TONE: Record<OperationStatus, StatusTone | null> = {
+export const EARN_OPERATION_STATUS_TONE = {
   prepared: null,
   queued: "progress",
   awaiting_signature: "progress",
@@ -167,8 +181,9 @@ export const EARN_OPERATION_STATUS_TONE: Record<OperationStatus, StatusTone | nu
   completed: "positive",
   failed: "critical",
   cancelled: "neutral",
-};
+} as const satisfies Record<OperationStatus, StatusTone | null>;
 
+/** The parts of a table row's detail line, joined by the design's middle dot. */
 export function earnDetailLine(parts: readonly string[]): string {
   return parts.join(" · ");
 }
@@ -214,8 +229,8 @@ export function formatTokenQuantity(
  * guard is what keeps that honest: any other mint renders as a token quantity
  * with its symbol rather than a wrong `$`, and an unresolved mint renders the
  * bare amount rather than guessing a unit. Par, not a price feed: a depeg is
- * not reflected, the same approximation the treasury deployed total and the
- * API's exposure caps make.
+ * not reflected, the same approximation the Strategies summary's deployed
+ * total and the API's exposure caps make.
  */
 export function formatTokenValue(
   value: string | undefined,

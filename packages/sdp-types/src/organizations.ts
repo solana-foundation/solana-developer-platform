@@ -8,6 +8,9 @@ import type { OrganizationProviderOverrides } from "./provider-access";
 import type { SdpPreviewableModule } from "./release-channels";
 import type { OrganizationRole } from "./roles";
 
+/** The longest name an organization may take, at creation or rename; the API trims it first. */
+export const ORGANIZATION_NAME_MAX_LENGTH = 100;
+
 export const ORGANIZATION_TIERS = ["individual", "enterprise"] as const;
 export type OrganizationTier = (typeof ORGANIZATION_TIERS)[number];
 
@@ -158,11 +161,6 @@ export interface OrganizationSettings {
    * Never returned in a response.
    */
   clerkSyncedAt?: number;
-  /**
-   * `false` stops the alert emails admins get when money moves or the organization's
-   * configuration changes (HOO-2299); unset or `true` sends them. Turning it off is itself emailed.
-   */
-  alertEmails?: boolean;
   customRateLimits?: {
     requestsPerMinute?: number;
     requestsPerDay?: number;

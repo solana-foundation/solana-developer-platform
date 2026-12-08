@@ -41,7 +41,7 @@ export type DashboardLoadingRoute =
   | "issuance-create"
   | "issuance-detail"
   | "payments-overview"
-  | "markets-landing"
+  | "markets-overview"
   | "earn"
   | "dvp-trades"
   | "dvp-trade-create"
@@ -91,7 +91,7 @@ function resolveWalletLoadingRoute(pathname: string): DashboardLoadingRoute | nu
 
 function resolveMarketsLoadingRoute(pathname: string): DashboardLoadingRoute | null {
   if (pathname === DASHBOARD_SIDE_NAV_HREFS.markets) {
-    return "markets-landing";
+    return "markets-overview";
   }
   // One route for every Earn tab: the tab is `?tab=`, which the skeleton reads itself.
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) return "earn";

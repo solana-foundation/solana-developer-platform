@@ -1,20 +1,15 @@
 "use client";
 
-import type {
-  EarnVaultPosition,
-  EarnWalletPosition,
-  EarnWalletPositionSummary,
-  EarnWalletTokenTotal,
-} from "@sdp/types/earn";
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
-import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
-import { earnCoreClient } from "@/lib/earn-core-data";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
@@ -74,7 +69,11 @@ export async function fetchEarnStrategies(cluster?: SolanaCluster): Promise<Earn
   const strategies: EarnCoreStrategy[] = [];
 
   for (let page = 1; page <= EARN_PAGE_LIMIT; page += 1) {
-    const discovery = await earnCoreClient.discovery({ page, pageSize: EARN_PAGE_SIZE, cluster });
+    const discovery = await earnDashboardClient.discovery({
+      page,
+      pageSize: EARN_PAGE_SIZE,
+      cluster,
+    });
     const body = { data: discovery };
 
     strategies.push(...body.data.strategies);
@@ -106,8 +105,8 @@ export function useEarnStrategies(options?: {
   // No focus refetch: catalogue figures move only on the five-minute metrics
   // cron, so a focus would re-page the whole shelf for nothing new. A reload
   // or the page's own Refresh reads it again. A surface that must track the
-  // cron between reloads — the Treasury shelves, whose rows carry the vault
-  // composition snapshot — opts into `refreshIntervalMs` instead.
+  // cron between reloads (the Strategies tab's shelves, whose rows carry the
+  // vault composition snapshot) opts into `refreshIntervalMs` instead.
   const { data, error, isLoading, mutate } = useSWR(
     earnQueryKeys.strategies({ cluster: cluster ?? "environment-default" }),
     () => fetchEarnStrategies(cluster),
@@ -185,7 +184,8 @@ async function fetchAllPositionPages<Position>(
   path: (query: URLSearchParams) => string,
   subject: string,
   afterMovementIds: readonly string[] = [],
-  observeMinimumSlot?: (slot: number) => void
+  observeMinimumSlot?: (slot: number) => void,
+  observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<Position[]> {
   return fetchAllCursorPages<Position>({
     subject,
@@ -194,10 +194,15 @@ async function fetchAllPositionPages<Position>(
       const query = new URLSearchParams({ limit: String(EARN_PAGE_SIZE) });
       if (before) query.set("before", before);
       if (afterMovementIds.length > 0) query.set("afterMovementIds", afterMovementIds.join(","));
+      if (!before && observeSummary) query.set("includeSummary", "true");
 
       const body = await requestJsonOk<{
-        data: PositionPage<Position> & { balanceReadContext?: unknown };
+        data: PositionPage<Position> & { balanceReadContext?: unknown; summary?: unknown };
       }>(path(query));
+      if (!before && observeSummary) {
+        const summary = earnCoreSummarySchema.safeParse(body.data.summary);
+        if (summary.success) observeSummary(summary.data);
+      }
       if (afterMovementIds.length > 0) {
         const context = earnBalanceReadContextSchema.safeParse(body.data.balanceReadContext);
         const acknowledgedMovements = new Set(context.success ? context.data.afterMovementIds : []);
@@ -222,13 +227,15 @@ async function fetchAllPositionPages<Position>(
  */
 export async function fetchEarnVaultPositions(
   afterMovementIds: readonly string[] = [],
-  observeMinimumSlot?: (slot: number) => void
+  observeMinimumSlot?: (slot: number) => void,
+  observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnVaultPosition[]> {
   const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
     (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
     "Vault positions",
     afterMovementIds,
-    observeMinimumSlot
+    observeMinimumSlot,
+    observeSummary
   );
   return positions.map((position) => {
     if (!("walletId" in position.source)) throw new Error("Invalid custody position identity");
@@ -244,6 +251,12 @@ export async function fetchEarnVaultPositions(
 /** A positions snapshot and client read times, used to refresh after confirmation. */
 export interface EarnVaultPositionsRead {
   positions: EarnVaultPosition[];
+  summary?: EarnCorePositionSummary;
+  /**
+   * While a targeted or superseded read withholds `summary`, the last one a full read certified,
+   * so a reader can tell whether earned to date only waits on the next full read, which drops it.
+   */
+  lastCertifiedSummary?: EarnCorePositionSummary;
   startedAt: number;
   landedAt: number;
   afterMovementIds?: readonly string[];
@@ -288,7 +301,12 @@ function vaultBalanceReadBatches(
 
 /** At most two portfolio reads at once, even after a prolonged outage. */
 async function readVaultBalanceBatches(batches: readonly string[][]) {
-  const results: { batch: string[]; positions: EarnVaultPosition[]; minimumSlot?: number }[] = [];
+  const results: {
+    batch: string[];
+    positions: EarnVaultPosition[];
+    minimumSlot?: number;
+    summary?: EarnCorePositionSummary;
+  }[] = [];
   let next = 0;
   let stopped = false;
   async function readNext(): Promise<void> {
@@ -298,10 +316,19 @@ async function readVaultBalanceBatches(batches: readonly string[][]) {
     if (!batch) return;
     try {
       let minimumSlot: number | undefined;
-      const positions = await fetchEarnVaultPositions(batch, (slot) => {
-        minimumSlot = Math.max(minimumSlot ?? 0, slot);
-      });
-      results[index] = { batch, positions, minimumSlot };
+      let summary: EarnCorePositionSummary | undefined;
+      const positions = await fetchEarnVaultPositions(
+        batch,
+        (slot) => {
+          minimumSlot = Math.max(minimumSlot ?? 0, slot);
+        },
+        batches.length === 1
+          ? (value) => {
+              summary = value;
+            }
+          : undefined
+      );
+      results[index] = { batch, positions, minimumSlot, summary };
       return readNext();
     } catch (error) {
       stopped = true;
@@ -346,7 +373,14 @@ export async function readEarnVaultPositions(
     }
     positions = [...combined.values()];
   }
-  return { positions, startedAt, landedAt: Date.now(), afterMovementIds, minimumSlot };
+  return {
+    positions,
+    summary: reads[0]?.summary,
+    startedAt,
+    landedAt: Date.now(),
+    afterMovementIds,
+    minimumSlot,
+  };
 }
 
 /** Read only changed positions, preserving the same movement and slot checks as a full read. */
@@ -380,7 +414,7 @@ async function readTargetedVaultPositions(
       let strongestMovementId: string | undefined;
       for (let index = 0; !stopped && index < ids.length; index += 100) {
         const batch = ids.slice(index, index + 100);
-        const position = await earnCoreClient.position(positionId, {
+        const position = await earnDashboardClient.position(positionId, {
           afterMovementIds: batch.join(","),
         });
         const context = earnBalanceReadContextSchema.parse(position.balanceReadContext);
@@ -494,9 +528,27 @@ function retainedMinimumSlot(read: EarnVaultPositionsRead, observed: ReadonlyMap
 }
 
 /**
+ * A read that cannot certify the portfolio withholds its summary and carries the last certified
+ * one.
+ */
+function mergedSummary(
+  incoming: EarnVaultPositionsRead,
+  previous: EarnVaultPositionsRead | undefined,
+  withheld: boolean
+): Pick<EarnVaultPositionsRead, "summary" | "lastCertifiedSummary"> {
+  if (!withheld) return { summary: incoming.summary, lastCertifiedSummary: undefined };
+  return {
+    summary: undefined,
+    lastCertifiedSummary: previous?.summary ?? previous?.lastCertifiedSummary,
+  };
+}
+
+/**
  * Live position values refresh while the surface is mounted, idling while none exists
  * (`earnVaultPositionsRefreshInterval`); `reads` keeps the recent history, newest last. The poll
- * and explicit refreshes share one in-flight read when their requests are identical.
+ * and explicit refreshes share one in-flight read when their requests are identical. A targeted
+ * refresh reads only the changed positions and withholds the summary, carrying the last certified
+ * one, until the next full read.
  */
 export function useEarnVaultPositions() {
   const afterMovementIds = useRef<readonly string[]>([]);
@@ -517,13 +569,19 @@ export function useEarnVaultPositions() {
           position,
         ])
       );
-      // A late collection read cannot erase a newly observed deposit or replace its value.
+      // A partial or superseded read cannot certify the portfolio's aggregate.
+      let withheld = targeted;
       for (const position of latest.current?.positions ?? []) {
-        if ((observedVersions.current.get(position.id) ?? -1) > readVersion)
+        if ((observedVersions.current.get(position.id) ?? -1) > readVersion) {
           positions.set(position.id, position);
+          withheld = true;
+        }
       }
       for (const id of closed.current) {
-        if ((observedVersions.current.get(id) ?? -1) > readVersion) positions.delete(id);
+        if ((observedVersions.current.get(id) ?? -1) > readVersion) {
+          positions.delete(id);
+          withheld = true;
+        }
       }
       const minimumSlot = retainedMinimumSlot(incoming, observedSlots.current);
       for (const position of incoming.positions) {
@@ -541,7 +599,12 @@ export function useEarnVaultPositions() {
         if (slot !== undefined)
           observedSlots.current.set(position.id, Math.max(previousSlot ?? 0, slot));
       }
-      const merged = { ...incoming, minimumSlot, positions: [...positions.values()] };
+      const merged = {
+        ...incoming,
+        ...mergedSummary(incoming, latest.current, withheld),
+        minimumSlot,
+        positions: [...positions.values()],
+      };
       latest.current = merged;
       return merged;
     },
@@ -644,71 +707,8 @@ export function useEarnVaultPositions() {
   return { positions: data?.positions, reads, error, isLoading, refresh };
 }
 
-/** One per-token aggregate; `tokenValue` is absent when any position is unavailable. */
-const earnWalletTokenTotalSchema: z.ZodType<EarnWalletTokenTotal> = z.object({
-  tokenMint: z.string(),
-  walletCount: z.number().int().nonnegative(),
-  positionCount: z.number().int().nonnegative(),
-  unavailablePositionCount: z.number().int().nonnegative(),
-  /** Sum of the positions' `tokenValue` in `tokenMint`, a dollar figure at par; absent when any position is unavailable. */
-  tokenValue: z.string().optional(),
-});
-
-const earnWalletPositionRecordSchema: z.ZodType<EarnWalletPosition> = z.object({
-  id: z.string(),
-  ownerAddress: z.string(),
-  provider: z.string(),
-  providerReference: z.string(),
-  label: z.string(),
-  tokenMint: z.string(),
-  shareMint: z.string(),
-  createdAt: z.string(),
-  closedAt: z.string().nullable(),
-  /** Absent when the live provider read failed; unavailable is never encoded as zero. */
-  shares: z.string().optional(),
-  withdrawableShares: z.string().optional(),
-  unlockTimestamp: z.string().nullable().optional(),
-  /** Provider-reported value in `tokenMint` (rate or exit quote), a dollar figure at par; never a share count. */
-  tokenValue: z.string().optional(),
-  parIntermediate: z
-    .object({
-      mint: z.string(),
-      amount: z.string(),
-      withdrawableAmount: z.string(),
-      tokenValue: z.string(),
-    })
-    .optional(),
-});
-
-/**
- * The per-customer portfolio summary, checked at the boundary like every other
- * seam in this file — the type assert this replaced declared a shape it never
- * looked at, so a malformed envelope (an older API, a drifted contract) would
- * reach the Embedded Yield dashboard's render path and crash it on a
- * non-array `totalsByStrategy` or mis-derive the onboarding/portfolio split
- * from unvalidated counts.
- */
-const earnWalletPositionSummarySchema: z.ZodType<EarnWalletPositionSummary> = z.object({
-  walletCount: z.number().int().nonnegative(),
-  positionCount: z.number().int().nonnegative(),
-  unavailablePositionCount: z.number().int().nonnegative(),
-  totalsByStrategy: z.array(
-    z.object({
-      provider: z.string(),
-      providerReference: z.string(),
-      label: z.string(),
-      ownerAddresses: z.array(z.string()).optional(),
-      positions: z.array(earnWalletPositionRecordSchema).optional(),
-      walletCount: z.number().int().nonnegative(),
-      positionCount: z.number().int().nonnegative(),
-      totalsByToken: z.array(earnWalletTokenTotalSchema),
-    })
-  ),
-  totalsByToken: z.array(earnWalletTokenTotalSchema),
-});
-
-export async function fetchEarnWalletPositionSummary(): Promise<EarnWalletPositionSummary> {
-  const response = await earnCoreClient.positions({
+export async function fetchEarnWalletPositionSummary(): Promise<EarnCorePositionSummary> {
+  const response = await earnDashboardClient.positions({
     sourceType: "address",
     includeSummary: true,
     includeOwnerAddresses: true,
@@ -716,7 +716,7 @@ export async function fetchEarnWalletPositionSummary(): Promise<EarnWalletPositi
     limit: 1,
   });
   if (!response.summary) throw new Error("Missing wallet position summary");
-  return earnWalletPositionSummarySchema.parse(response.summary);
+  return response.summary;
 }
 
 export function earnWalletSummaryRefreshInterval(
@@ -727,23 +727,32 @@ export function earnWalletSummaryRefreshInterval(
   return detailsVisible ? 15_000 : 60_000;
 }
 
-/** Live customer portfolio totals refresh while the Embedded Yield dashboard is mounted. */
+/** Read time moves only when a new customer snapshot lands. */
+async function readCustomerPositions() {
+  const summary = await fetchEarnWalletPositionSummary();
+  return { summary, readAt: Date.now() };
+}
+
+/** Live customer portfolio totals refresh while the Customers tab is mounted. */
 export function useEarnWalletPositionSummary({
   detailsVisible = false,
 }: {
   detailsVisible?: boolean;
 } = {}) {
-  const { data, error, isLoading, mutate } = useSWR(
-    "dashboard-earn-wallet-position-summary",
-    () => fetchEarnWalletPositionSummary(),
+  const { data, error, isLoading, isValidating, mutate } = useSWR(
+    earnQueryKeys.customerPositions(),
+    readCustomerPositions,
     {
       refreshInterval: earnWalletSummaryRefreshInterval(detailsVisible),
     }
   );
   return {
-    summary: data,
+    summary: data?.summary,
+    readAt: data?.readAt,
     error,
     isInitialLoading: isLoading && data === undefined,
-    refresh: () => void mutate(),
+    refresh: async () => {
+      if (!isValidating) await mutate();
+    },
   };
 }

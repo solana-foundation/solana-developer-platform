@@ -5,7 +5,7 @@ import { expectDashboardNoStore } from "@/test/dashboard-response";
 import { translateServerMessagesToKeys } from "@/test/i18n-server";
 
 // The deployment's Issuance flag, read by the loader's module; the spy below stands in for the loader.
-vi.mock("@/flags", () => ({ issuance: vi.fn() }));
+vi.mock("@/flags/modules", () => ({ issuance: vi.fn() }));
 
 import { GET } from "./route";
 

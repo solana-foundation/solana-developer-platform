@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   createSdpApiClient: vi.fn(),
 }));
 
-vi.mock("@/flags", () => ({ issuance: mocks.issuance }));
+vi.mock("@/flags/modules", () => ({ issuance: mocks.issuance }));
 vi.mock("@/app/(session)/dashboard/[projectId]/payments/payments-page.data", () => ({
   fetchDashboardPaymentTransfers: mocks.fetchDashboardPaymentTransfers,
   fetchPaymentsIssuedTokenSymbols: mocks.fetchPaymentsIssuedTokenSymbols,

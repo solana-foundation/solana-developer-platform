@@ -107,8 +107,8 @@ export async function fetchFundingWallets(): Promise<EarnFundingWallet[]> {
  * The collection endpoint intentionally keeps a short API-side cache for
  * normal dashboard reads. That cache is the wrong source immediately after a
  * vault movement settles: both the submit refresh and the settlement refresh
- * can otherwise land inside the same cache window and leave Treasury frozen
- * on the pre-transaction balance.
+ * can otherwise land inside the same cache window and leave the holdings
+ * workspace frozen on the pre-transaction balance.
  */
 export async function fetchLiveFundingWalletBalance(
   walletId: string,
@@ -138,7 +138,8 @@ export async function fetchLiveFundingWalletBalance(
 /**
  * Refresh the requested wallets and every binding of their chain addresses.
  * A complete snapshot refresh omits the ids. Reject a failed selected read so
- * Treasury cannot publish the position side without its verified cash side.
+ * the holdings workspace cannot publish the position side without its
+ * verified cash side.
  */
 export async function refreshFundingWalletBalances(
   wallets: readonly EarnFundingWallet[],
@@ -220,7 +221,7 @@ interface FundingWalletRefreshCoordinator {
 }
 
 // The dashboard replaces its provider on session, organization or project changes.
-// Share coordination between its Treasury and dialog consumers, never across scopes.
+// Share coordination between its holdings and dialog consumers, never across scopes.
 const fundingWalletCoordinators = new WeakMap<
   Cache,
   Map<string, FundingWalletRefreshCoordinator>

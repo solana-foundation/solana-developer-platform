@@ -4,9 +4,8 @@ import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
-/** Lifecycle of one economic intent, independent of its transaction attempts. */
-export const OPERATION_STATUSES = [
-  "prepared",
+/** Lifecycle states included in movement history. */
+export const MOVEMENT_OPERATION_STATUSES = [
   "queued",
   "awaiting_signature",
   "submitted",
@@ -16,6 +15,26 @@ export const OPERATION_STATUSES = [
   "cancelled",
 ] as const;
 
+/** Lifecycle of one economic intent, independent of its transaction attempts. */
+export const OPERATION_STATUSES = ["prepared", ...MOVEMENT_OPERATION_STATUSES] as const;
+
+/** A lifecycle state included in movement history. */
+export type MovementOperationStatus = (typeof MOVEMENT_OPERATION_STATUSES)[number];
+
+const MOVEMENT_STATUS_SET = new Set<OperationStatus>(MOVEMENT_OPERATION_STATUSES);
+
+/** Whether an operation belongs in movement history. */
+export function isMovementOperationStatus(
+  status: OperationStatus
+): status is MovementOperationStatus {
+  return MOVEMENT_STATUS_SET.has(status);
+}
+
+/** The complement keeps the SQL query compatible with the partial movement-history index. */
+export const NON_MOVEMENT_OPERATION_STATUSES = OPERATION_STATUSES.filter(
+  (status) => !isMovementOperationStatus(status)
+);
+
 /** Terminal observations never regress to an executable state. */
 export const TERMINAL_OPERATION_STATUSES = ["completed", "failed", "cancelled"] as const;
 
@@ -24,6 +43,19 @@ const TERMINAL_OPERATION_STATUS_SET = new Set<OperationStatus>(TERMINAL_OPERATIO
 /** Whether an operation status is terminal. */
 export function isTerminalOperationStatus(status: OperationStatus): boolean {
   return TERMINAL_OPERATION_STATUS_SET.has(status);
+}
+
+/** Operations that ended without completing their intent. */
+export const UNSUCCESSFUL_OPERATION_STATUSES = [
+  "failed",
+  "cancelled",
+] as const satisfies readonly OperationStatus[];
+
+const UNSUCCESSFUL_OPERATION_STATUS_SET = new Set<OperationStatus>(UNSUCCESSFUL_OPERATION_STATUSES);
+
+/** Whether an operation ended without completing its intent. */
+export function isUnsuccessfulOperationStatus(status: OperationStatus): boolean {
+  return UNSUCCESSFUL_OPERATION_STATUS_SET.has(status);
 }
 
 /**
@@ -84,8 +116,8 @@ export function projectedOperationStatus(
   return isTerminalOperationStatus(current) ? current : observed;
 }
 
-/** Listing can select one exact state or every nonterminal action. */
-export const operationStatusFilterSchema = z.enum([...OPERATION_STATUSES, "active"]);
+/** Listing can select one exact state, nonterminal work, or movement history. */
+export const operationStatusFilterSchema = z.enum([...OPERATION_STATUSES, "active", "movement"]);
 
 /** The shared legal transition matrix; terminal states cannot reopen. */
 export const OPERATION_TRANSITIONS = {
@@ -400,7 +432,7 @@ export const operationsPageSchema = z.strictObject({
 export type Operation = z.infer<typeof operationSchema>;
 export type OperationKind = Operation["kind"];
 export type OperationStatus = Operation["status"];
-/** Query-only active grouping never becomes an operation lifecycle state. */
+/** List filter groupings never become operation lifecycle states. */
 export type OperationStatusFilter = z.infer<typeof operationStatusFilterSchema>;
 export type OperationIntent = z.infer<typeof operationIntentSchema>;
 export type OperationSource = z.infer<typeof operationSourceSchema>;

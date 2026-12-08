@@ -2,6 +2,10 @@
 
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { OverviewNetworkSkeleton } from "@/app/(session)/dashboard/[projectId]/overview-network";
+import {
+  dashboardOverviewColumnsClassName,
+  dashboardOverviewTilesClassName,
+} from "@/components/dashboard-workspace-panel";
 
 const BALANCE_ROW_IDS = ["overview-balance-1", "overview-balance-2", "overview-balance-3"];
 const TILE_IDS = ["overview-tile-1", "overview-tile-2", "overview-tile-3", "overview-tile-4"];
@@ -18,7 +22,7 @@ export default function DashboardLoading() {
       data-loading-layout="home"
       aria-busy="true"
     >
-      <div className="grid min-w-0 gap-10 lg:grid-cols-2 lg:gap-12" data-loading-home-hero>
+      <div className={dashboardOverviewColumnsClassName} data-loading-home-hero>
         <div className="min-w-0">
           <SkeletonBlock className="h-5 w-24 rounded-sm" />
           <SkeletonBlock className="mt-1 h-11 w-56 max-w-full rounded-md" />
@@ -38,7 +42,7 @@ export default function DashboardLoading() {
             <SkeletonBlock className="h-6 w-72 max-w-full rounded-sm" />
           </div>
         </div>
-        <div className="grid min-w-0 grid-cols-2 content-start gap-2">
+        <div className={dashboardOverviewTilesClassName}>
           {TILE_IDS.map((id) => (
             <SkeletonBlock key={id} className="h-30 rounded-control" />
           ))}

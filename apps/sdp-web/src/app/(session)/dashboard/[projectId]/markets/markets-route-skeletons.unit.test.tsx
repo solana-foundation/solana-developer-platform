@@ -10,7 +10,12 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { TREASURY_POSITIONS_BODY, TREASURY_STRATEGIES_BODY } from "./earn/treasury/treasury-layout";
+import {
+  HOLDINGS_POSITIONS_BODY,
+  HOLDINGS_STRATEGIES_BODY,
+  HOLDINGS_STRATEGIES_SEARCH,
+  HOLDINGS_STRATEGIES_TOOLBAR,
+} from "./earn/holdings/holdings-layout";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
@@ -19,7 +24,7 @@ import {
   EarnMovementsPageSkeleton,
   EarnStrategiesSkeleton,
   EmbeddedYieldPortfolioSkeleton,
-  MarketsLandingSkeleton,
+  MarketsOverviewSkeleton,
 } from "./markets-route-skeletons";
 
 /**
@@ -48,7 +53,7 @@ function textOutsideTags(markup: string): string {
 }
 
 const SKELETONS = [
-  ["MarketsLanding", () => <MarketsLandingSkeleton earn dvp />],
+  ["MarketsOverview", () => <MarketsOverviewSkeleton earn dvp />],
   ["EarnStrategies", EarnStrategiesSkeleton],
   ["EarnMovements", EarnMovementsPageSkeleton],
   ["EmbeddedYieldPortfolio", EmbeddedYieldPortfolioSkeleton],
@@ -86,12 +91,16 @@ describe("Earn tab skeletons", () => {
     expect(html).toContain('data-loading-layout="earn-strategies"');
     expect(html).toContain('data-earn-loading="summary"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(2);
-    expect(html).toContain(TREASURY_POSITIONS_BODY);
-    expect(html).toContain(TREASURY_STRATEGIES_BODY);
-    // The positions and strategies heads, five columns each.
-    expect(occurrences(html, "<th ")).toBe(10);
-    // No Earn tab lists custody wallets.
-    expect(html).not.toContain("data-treasury-loading");
+    expect(html).toContain(HOLDINGS_POSITIONS_BODY);
+    expect(html).toContain(HOLDINGS_STRATEGIES_BODY);
+    // Five position columns and six strategy columns: no Earn tab lists custody wallets.
+    expect(occurrences(html, "<th ")).toBe(11);
+    // The strategies list holds its toolbar's place, so the table does not drop when it loads.
+    // The markup escapes the toolbar class's `&` and `>`.
+    expect(html).toContain(
+      HOLDINGS_STRATEGIES_TOOLBAR.replaceAll("&", "&amp;").replaceAll(">", "&gt;")
+    );
+    expect(html).toContain(HOLDINGS_STRATEGIES_SEARCH);
     expect(html).not.toContain("max-w-[90rem]");
   });
 
@@ -106,21 +115,15 @@ describe("Earn tab skeletons", () => {
   });
 });
 
-// Embedded Yield loads into its populated footprint: the summary Strategies shares, then the
-// strategy table in the columns its rows render into.
-describe("Embedded Yield route skeleton", () => {
+describe("Customers route skeleton", () => {
   const html = renderToStaticMarkup(<EmbeddedYieldPortfolioSkeleton />);
 
-  it("draws the summary and the strategy table in the page column's stack", () => {
+  it("draws the readings, strategy list and four-column wallet table", () => {
     expect(html).toContain('data-embedded-yield-loading="portfolio"');
-    expect(html).toContain('data-earn-loading="summary"');
+    expect(html).toContain('data-earn-loading="customer-readings"');
+    expect(html).toContain('data-earn-loading="customer-strategies"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(1);
-    expect(html).not.toContain("max-w-[90rem]");
-  });
-
-  it("draws the strategy table's six columns and two rows", () => {
-    expect(occurrences(html, "<th ")).toBe(6);
-    expect(occurrences(html, "<tr ")).toBe(3);
+    expect(occurrences(html, "<th ")).toBe(4);
   });
 });
 
@@ -156,21 +159,26 @@ describe("DvP route skeletons", () => {
     expect(occurrences(html, "data-loading-create-leg")).toBe(2);
     expect(html).not.toContain("440px");
     // WizardFrame's default width, on the stepper, the stage and the footer alike.
-    expect(occurrences(html, "max-w-3xl")).toBe(3);
+    expect(occurrences(html, "max-w-flow")).toBe(3);
     expect(html).not.toContain("max-w-6xl");
   });
 
   it.each([
-    [{ earn: true, dvp: true }, 2, 3],
-    [{ earn: true, dvp: false }, 1, 2],
-    [{ earn: false, dvp: true }, 1, 1],
+    [{ earn: true, dvp: true }, 1, 4],
+    [{ earn: true, dvp: false }, 1, 3],
+    [{ earn: false, dvp: true }, 0, 2],
   ])(
-    "draws a landing group and a tile per path the page renders for %o",
-    (modules, groups, tiles) => {
-      const html = renderToStaticMarkup(<MarketsLandingSkeleton {...modules} />);
-      expect(occurrences(html, "<section")).toBe(groups);
+    "draws the overview's hero and a tile per tile a writer gets for %o",
+    (modules, heroes, tiles) => {
+      const html = renderToStaticMarkup(<MarketsOverviewSkeleton {...modules} />);
+      expect(occurrences(html, 'data-markets-loading="hero"')).toBe(heroes);
       // The ActionTile's 120px height and its control corners.
       expect(html.match(/h-30 w-full rounded-control/g)).toHaveLength(tiles);
     }
   );
+
+  it("holds three strategy rows in the hero, whatever the page lists", () => {
+    const html = renderToStaticMarkup(<MarketsOverviewSkeleton dvp earn />);
+    expect(occurrences(html, 'data-markets-loading="strategy"')).toBe(3);
+  });
 });

@@ -29,7 +29,7 @@ This map is generated from the module-boundary check. It records the permitted w
 | `@sdp/helius-rings-sdk` | Helius Rings gateway adapter running the Zolana SDK in process: health, identity provisioning, and shielded balance reads. | `@sdp/helius-rings` | None |
 | `@sdp/ip` | IPv4 and IPv6 address and CIDR range parsing and canonical form. | None | None |
 | `@sdp/issuance` | Token issuance domain services and Mosaic integration. | `@sdp/rpc`, `@sdp/solana`, `@sdp/types` | None |
-| `@sdp/jupiter-lend` | Jupiter Lend Earn USDT deposit/withdraw plans over the official SDK. | `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types` | `@sdp/custody` |
+| `@sdp/jupiter-lend` | Jupiter Lend Earn USDT/USDC deposit/withdraw plans over the official SDK. | `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types` | `@sdp/custody` |
 | `@sdp/kamino` | Kit-native Kamino K-Vault deposit/withdraw instruction plans over klend-sdk. | `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types` | `@sdp/custody` |
 | `@sdp/metadata-server` | Identity tokens between SDP's private Cloud Run services: the calling side fetches one from the metadata server for a checked destination, the receiving side verifies a caller's. | None | None |
 | `@sdp/ondo` | Ondo USDY secondary-market swap plans and position reads over an injected Jupiter port. | `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types` | `@sdp/custody` |
@@ -48,7 +48,7 @@ This map is generated from the module-boundary check. It records the permitted w
 | `@sdp/wisdomtree` | Kit-native WisdomTree Connect transfer plans (on-receipt subscription/redemption legs) and Token-2022 fund position reads. | `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types` | `@sdp/custody` |
 | `bigint-buffer` | Private pure-JavaScript compatibility package replacing bigint-buffer's vulnerable native binding. | None | None |
 | `sdp-docs` | Public documentation site and generated API reference. | `@sdp/api-catalog`, `@sdp/design-tokens`, `@sdp/env-config`, `@sdp/types` | None |
-| `sdp-web` | Dashboard application. | `@sdp/api-catalog`, `@sdp/design-tokens`, `@sdp/ip`, `@sdp/issuance`, `@sdp/private-channels`, `@sdp/redaction`, `@sdp/solana`, `@sdp/types`, `@sdp/ui` | None |
+| `sdp-web` | Dashboard application. | `@sdp/api-catalog`, `@sdp/design-tokens`, `@sdp/ip`, `@sdp/issuance`, `@sdp/payments`, `@sdp/private-channels`, `@sdp/redaction`, `@sdp/solana`, `@sdp/types`, `@sdp/ui` | None |
 
 ## Declared Workspace Graph
 
@@ -85,4 +85,4 @@ This map is generated from the module-boundary check. It records the permitted w
 - `@sdp/wisdomtree` -> `@sdp/custody`, `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types`
 - `bigint-buffer` -> None
 - `sdp-docs` -> `@sdp/api-catalog`, `@sdp/design-tokens`, `@sdp/env-config`, `@sdp/types`
-- `sdp-web` -> `@sdp/api-catalog`, `@sdp/design-tokens`, `@sdp/ip`, `@sdp/issuance`, `@sdp/private-channels`, `@sdp/redaction`, `@sdp/solana`, `@sdp/types`, `@sdp/ui`
+- `sdp-web` -> `@sdp/api-catalog`, `@sdp/design-tokens`, `@sdp/ip`, `@sdp/issuance`, `@sdp/payments`, `@sdp/private-channels`, `@sdp/redaction`, `@sdp/solana`, `@sdp/types`, `@sdp/ui`

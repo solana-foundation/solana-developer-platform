@@ -10,35 +10,10 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 /** Stable identities shared by the core contract examples. */
 export const EARN_EXAMPLE_IDS = {
   strategy: "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
-  mainnetStrategy: "earn_strategy_8d1f0c52-6a3e-4b7e-9f21-3c5d7a9e4b10",
   position: "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
 };
 const IDS = EARN_EXAMPLE_IDS;
 export const EARN_OWNER_ADDRESS_EXAMPLE = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
-
-export const EARN_STRATEGY_EXAMPLE = {
-  ...earnStrategyParticipation("kamino"),
-  id: IDS.mainnetStrategy,
-  provider: "kamino",
-  providerReference: "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2",
-  name: "Steakhouse High Yield USDC",
-  sourceKind: "defi",
-  underlyingSource: "klend",
-  depositMints: [WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address],
-  shareMint: "FU2tGk7tFHEhZiZ516TKgpPqPwXYXHTeRHqvuDwa56UV",
-  apyType: "variable",
-  currentApy: "0.045113",
-  liquidityTerm: "instant",
-  riskMetadata: { managementFeeBps: 0, performanceFeeBps: 500 },
-  status: "active",
-  depositSlippage: { quoteRequired: true, defaultToleranceBps: 10 },
-  withdrawalSlippage: null,
-  hostCluster: "mainnet-beta",
-  fundable: true,
-  feeSponsored: false,
-  createdAt: "2026-11-04T00:17:15.491Z",
-  updatedAt: "2026-11-06T17:52:10.042Z",
-} satisfies EarnStrategy;
 
 /**
  * The example position's vault: Steakhouse USDC on devnet, the sandbox shelf's
@@ -54,6 +29,31 @@ export const EARN_EXAMPLE_VAULT = {
 
 /** Devnet USDC, the deposit token of the example strategy and positions. */
 export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+
+export const EARN_STRATEGY_EXAMPLE = {
+  ...earnStrategyParticipation("kamino"),
+  id: IDS.strategy,
+  provider: "kamino",
+  providerReference: EARN_EXAMPLE_VAULT.providerReference,
+  name: EARN_EXAMPLE_VAULT.label,
+  sourceKind: "defi",
+  underlyingSource: "klend",
+  depositMints: [EARN_DEVNET_USDC_MINT],
+  shareMint: EARN_EXAMPLE_VAULT.shareMint,
+  apyType: "variable",
+  liquidityTerm: "instant",
+  riskMetadata: {},
+  status: "active",
+  // Kamino cannot enforce a deposit share floor on devnet
+  // (`KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT`), so the policy publishes none.
+  depositSlippage: null,
+  withdrawalSlippage: null,
+  hostCluster: "devnet",
+  fundable: true,
+  feeSponsored: false,
+  createdAt: "2026-11-04T00:17:15.491Z",
+  updatedAt: "2026-11-06T17:52:10.042Z",
+} satisfies EarnStrategy;
 
 /**
  * The open position the example deposit created: 100 USDC bought 98.41 shares,
@@ -132,10 +132,10 @@ export const EARN_DISCOVERY_EXAMPLE = {
     {
       ...EARN_STRATEGY_EXAMPLE,
       rate: {
-        value: EARN_STRATEGY_EXAMPLE.currentApy,
+        value: null,
         measure: "apy",
         basis: "provider_reported",
-        observedAt: EARN_STRATEGY_EXAMPLE.updatedAt,
+        observedAt: null,
         source: {
           provider: EARN_STRATEGY_EXAMPLE.provider,
           providerReference: EARN_STRATEGY_EXAMPLE.providerReference,

@@ -115,16 +115,32 @@
   },
   "organizationAlertEmails": {
     "title": "Email alerts",
-    "description": "Email organization admins when money moves, a custody provider's policy blocks a payment, or members, API keys, custody or mainnet access change.",
-    "switchLabel": "Send alert emails",
-    "onHelper": "Every admin gets these emails. Admins still get an email when alerts are turned off and when mainnet access changes.",
-    "offHelper": "Admins only get an email when this setting or mainnet access changes.",
+    "intro": "Choose which alerts you get by email. These settings apply only to you.",
+    "alwaysSent": {
+      "label": "Security and money alerts",
+      "hint": "Member changes, money movement, mainnet access, custody connections and IP allowlist changes."
+    },
+    "alwaysOn": "Always on",
+    "topics": {
+      "apiKeys": {
+        "label": "API keys",
+        "hint": "A mainnet API key is created, rotated or revoked."
+      },
+      "custodyWallets": {
+        "label": "Custody wallets",
+        "hint": "A mainnet custody wallet is created or removed."
+      },
+      "custodyPolicy": {
+        "label": "Custody policy blocks",
+        "hint": "A custody provider's policy blocks a payment, recurring payment or Earn operation."
+      }
+    },
     "stateOn": "On",
     "stateOff": "Off",
-    "savedOn": "Alert emails turned on",
-    "savedOff": "Alert emails turned off",
-    "saveFailed": "Could not save the email alert setting: {error}",
-    "loadFailed": "Could not load the email alert setting: {error}"
+    "savedOn": "{topic} emails turned on",
+    "savedOff": "{topic} emails turned off",
+    "saveFailed": "Could not save your email alert settings: {error}",
+    "loadFailed": "Could not load your email alert settings: {error}"
   },
   "mainnetAccessLock": {
     "title": "{organization} isn't on mainnet yet",
@@ -713,6 +729,12 @@
     },
     "detailsTitle": "Details",
     "name": "Name",
+    "rename": "Rename organization",
+    "cancelRename": "Cancel",
+    "saveRename": "Save",
+    "renamed": "Organization renamed",
+    "renameFailed": "Could not rename the organization: {error}",
+    "nameLoadFailed": "Could not load the organization name: {error}",
     "dangerZoneTitle": "Danger zone"
   },
   "account": {

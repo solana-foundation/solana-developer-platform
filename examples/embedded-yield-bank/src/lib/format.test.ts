@@ -4,6 +4,7 @@ import {
   formatExactDecimal,
   formatExactShares,
   formatQueueTerms,
+  formatSavingsReturn,
   formatTokenAmount,
   roundsToZero,
 } from "./format";
@@ -59,5 +60,17 @@ describe("a queued withdrawal's terms", () => {
     expect(formatQueueTerms(100, 3_600)).toBe(
       "A solver takes a 1% discount and has 1 hour to fill it."
     );
+  });
+});
+
+describe("formatSavingsReturn", () => {
+  it.each([
+    ["-0.000002", "<$0.01 loss"],
+    ["-0.05", "$0.05 loss"],
+    ["0", "Nothing earned yet"],
+    ["0.000002", "<$0.01 earned"],
+    ["0.05", "$0.05 earned"],
+  ])("labels the net result %s", (value, detail) => {
+    expect(formatSavingsReturn(value, "USDC").detail).toBe(detail);
   });
 });

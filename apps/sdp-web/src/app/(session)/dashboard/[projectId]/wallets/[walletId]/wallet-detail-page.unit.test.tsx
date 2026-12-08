@@ -19,7 +19,7 @@ vi.mock("@clerk/nextjs/server", () => ({
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("next/headers", () => import("@/test/next-headers"));
 // The deployment's Issuance flag.
-vi.mock("@/flags", () => ({ issuance: mockIssuanceFlag }));
+vi.mock("@/flags/modules", () => ({ issuance: mockIssuanceFlag }));
 
 import { WalletDetailPage } from "./wallet-detail-page";
 import { WalletDetailView } from "./wallet-detail-view";

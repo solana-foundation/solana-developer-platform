@@ -1,5 +1,7 @@
 import "server-only";
 
+import { z } from "zod";
+
 import {
   coreOperationSchema,
   type EarnOperation,
@@ -18,6 +20,24 @@ interface Page {
   hasMore: boolean;
   nextCursor: string | null;
 }
+
+const strategyNetReturnSchema = z.object({
+  totalsByStrategy: z.array(
+    z.object({
+      provider: z.string(),
+      providerReference: z.string(),
+      totalsByToken: z.array(
+        z.object({
+          tokenMint: z.string(),
+          earned: z
+            .string()
+            .regex(/^-?\d+(?:\.\d+)?$/)
+            .nullable(),
+        })
+      ),
+    })
+  ),
+});
 
 export class SdpApiError extends Error {
   readonly status: number;
@@ -123,6 +143,21 @@ export class EmbeddedYieldClient {
       before = data.nextCursor;
     }
     throw new Error("SDP position pagination exceeded its safety limit");
+  }
+
+  /** Tracked holdings carry cost basis. Wallet discovery is only used for the position list. */
+  async readPositionSummary(ownerAddress: string) {
+    const query = new URLSearchParams({
+      sourceType: "address",
+      ownerAddress,
+      includeSummary: "true",
+      limit: "1",
+    });
+    const { summary } = await this.request<{ summary?: unknown }>(
+      `/v1/earn/positions?${query}`
+    );
+    const parsed = strategyNetReturnSchema.safeParse(summary);
+    return parsed.success ? parsed.data : undefined;
   }
 
   /** Preparation builds terms and unsigned bytes without asking a custodian to sign. */

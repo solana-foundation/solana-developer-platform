@@ -268,7 +268,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     projectId: PLAN_PROJECT_ID,
   });
 
-  it("lets one activation claim a draft at a time, until its claim goes stale", async () => {
+  it("claims a draft into activating one activation at a time, until its claim goes stale", async () => {
     const draft = await seedDraft("psp_direct_claim");
     const first = "2026-12-07T12:00:00.000Z";
     const claimed = required(
@@ -277,9 +277,10 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt: first,
         staleBefore: "2026-12-07T11:45:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
-    expect(claimed.activation_claimed_at).toBe(first);
+    expect(claimed).toMatchObject({ status: "activating", activation_claimed_at: first });
     // A second activation inside the claim's window takes nothing.
     expect(
       await repo.claimPlanActivation({
@@ -287,6 +288,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: claimed.updated_at,
         claimedAt: "2026-12-07T12:01:00.000Z",
         staleBefore: "2026-12-07T11:46:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     ).toBeNull();
     // Only the holder frees it.
@@ -303,8 +305,10 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: claimed.updated_at,
         claimedAt: "2026-12-07T12:20:00.000Z",
         staleBefore: "2026-12-07T12:05:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
+    expect(takenOver).toMatchObject({ status: "activating" });
     expect(
       await repo.recordPlanActivationSend({
         ...key("psp_direct_claim"),
@@ -320,10 +324,10 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_claim"),
         claimedAt: "2026-12-07T12:20:00.000Z",
       })
-    ).toMatchObject({ activation_claimed_at: null });
+    ).toMatchObject({ status: "draft", activation_claimed_at: null });
   });
 
-  it("leaves a draft whose activation is claimed or saved unarchived", async () => {
+  it("archives an activating plan only once its activation settles", async () => {
     const draft = await seedDraft("psp_direct_archive_claim");
     const claimedAt = "2026-12-07T12:00:00.000Z";
     const claimed = required(
@@ -332,16 +336,16 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt,
         staleBefore: "2026-12-07T11:45:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
-    const archive = (claimStaleBefore: string) =>
+    const archive = () =>
       repo.archivePlan({
         ...key("psp_direct_archive_claim"),
         updatedAt: "2026-12-07T12:30:00.000Z",
-        claimStaleBefore,
       });
-    // A live claim holds the draft.
-    expect(await archive("2026-12-07T11:50:00.000Z")).toBeNull();
+    // A claim holds the plan however old: the reconciler settles a stale one.
+    expect(await archive()).toBeNull();
     const saved = required(
       await repo.recordPlanActivationSend({
         ...key("psp_direct_archive_claim"),
@@ -352,14 +356,14 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         updatedAt: "2026-12-07T12:01:00.000Z",
       })
     );
-    // A saved send holds it however old.
-    expect(await archive("2026-12-07T12:20:00.000Z")).toBeNull();
+    expect(saved).toMatchObject({ status: "activating" });
+    expect(await archive()).toBeNull();
     await repo.clearPlanActivationSend({
       ...key("psp_direct_archive_claim"),
       signature: "sig_archive",
       updatedAt: saved.updated_at,
     });
-    expect(await archive("2026-12-07T12:20:00.000Z")).toMatchObject({ status: "archived" });
+    expect(await archive()).toMatchObject({ status: "archived" });
   });
 
   it("saves one activation send at a time and clears only that one", async () => {
@@ -371,6 +375,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: seeded.updated_at,
         claimedAt,
         staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
     const updatedAt = new Date().toISOString();
@@ -396,8 +401,11 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       })
     );
     expect(saved).toMatchObject({
+      status: "activating",
       activation_signature: "sig_one",
       activation_last_valid_block_height: "150",
+      // The claim stays as evidence for the reconciler.
+      activation_claimed_at: claimedAt,
       destination_counterparty_account_id: tenant.counterpartyAccountId,
     });
     expect(
@@ -408,6 +416,16 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         claimedAt,
         expectedUpdatedAt: saved.updated_at,
         updatedAt,
+      })
+    ).toBeNull();
+    // A saved send holds the plan: no claim takes it over, however stale.
+    expect(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_send"),
+        expectedUpdatedAt: saved.updated_at,
+        claimedAt: new Date().toISOString(),
+        staleBefore: "2999-01-01T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     ).toBeNull();
     // A send in flight fixed the plan's terms.
@@ -427,10 +445,33 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         signature: "sig_one",
         updatedAt,
       })
-    ).toMatchObject({ activation_signature: null });
+    ).toMatchObject({ status: "draft", activation_signature: null, activation_claimed_at: null });
   });
 
-  it("activates a draft once, and archives draft or active plans only", async () => {
+  it("activates an activating plan, or a draft already on chain, once", async () => {
+    const seeded = await seedDraft("psp_direct_activating");
+    const claimed = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_activating"),
+        expectedUpdatedAt: seeded.updated_at,
+        claimedAt: new Date().toISOString(),
+        staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
+      })
+    );
+    // The claim saves the collector the activation resolved.
+    expect(claimed.puller_custody_wallet_id).toBe("cwlt_test");
+    expect(
+      await repo.markPlanActive({
+        ...key("psp_direct_activating"),
+        expectedUpdatedAt: claimed.updated_at,
+        planPda: "PlanPda2222222222222222222222222222222222",
+        programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
+        activatedAt: new Date().toISOString(),
+      })
+    ).toMatchObject({ status: "active" });
+
     const draft = await seedDraft("psp_direct_active");
     const activatedAt = new Date().toISOString();
     expect(
@@ -472,21 +513,40 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       })
     ).toBeNull();
     expect(
-      await repo.archivePlan({
-        ...key("psp_direct_active"),
-        updatedAt: activatedAt,
-        claimStaleBefore: activatedAt,
-      })
-    ).toMatchObject({
-      status: "archived",
-    });
+      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
+    ).toMatchObject({ status: "archived" });
     expect(
-      await repo.archivePlan({
-        ...key("psp_direct_active"),
-        updatedAt: activatedAt,
-        claimStaleBefore: activatedAt,
-      })
+      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
     ).toBeNull();
+  });
+
+  it("lists only plans whose activating claim went stale", async () => {
+    const environment = required(
+      await getDb(env)
+        .prepare("SELECT environment FROM projects WHERE id = ?")
+        .bind(PLAN_PROJECT_ID)
+        .first<{ environment: string }>()
+    ).environment;
+    for (const [id, claimedAt] of [
+      ["psp_direct_stale", "2026-12-07T11:00:00.000Z"],
+      ["psp_direct_fresh", "2026-12-07T12:10:00.000Z"],
+    ] as const) {
+      const draft = await seedDraft(id);
+      await repo.claimPlanActivation({
+        ...key(id),
+        expectedUpdatedAt: draft.updated_at,
+        claimedAt,
+        staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
+      });
+    }
+    await seedDraft("psp_direct_idle");
+    const stale = await repo.listStaleActivatingPlans({
+      environment,
+      claimedBefore: "2026-12-07T12:00:00.000Z",
+      limit: 10,
+    });
+    expect(stale.map((plan) => plan.id)).toEqual(["psp_direct_stale"]);
   });
 
   it("changes and clears a draft's destination as one unit", async () => {
@@ -536,9 +596,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     ]);
     const updatedAt = new Date().toISOString();
     expect(await repo.isRecurringPaymentPlan(key(planRow.plan_id))).toBe(true);
-    expect(
-      await repo.archivePlan({ ...key(planRow.plan_id), updatedAt, claimStaleBefore: updatedAt })
-    ).toBeNull();
+    expect(await repo.archivePlan({ ...key(planRow.plan_id), updatedAt })).toBeNull();
     expect(
       await repo.updateDraftPlan({ ...key(planRow.plan_id), metadataUri: "x", updatedAt })
     ).toBeNull();
@@ -731,7 +789,18 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     ).toMatchObject({ status: "confirmed", due_at: NEXT });
   });
 
-  it("saves a send's blockhash expiry with its signature, and clears both", async () => {
+  /** Saves a send on a seeded `processing` attempt, moving it `sent`. */
+  async function recordSend(attemptId: string, subscriptionId: string, signature: string) {
+    return repo.recordDirectCollectionSend({
+      ...attemptKey(attemptId),
+      subscriptionId,
+      signature,
+      lastValidBlockHeight: "150",
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  it("moves processing to sent with the send's signature and blockhash expiry, once", async () => {
     const subscriptionId = await seedDirect();
     await seedDirectAttempt({
       id: "psca_direct_send",
@@ -739,26 +808,115 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
       status: "processing",
       updatedAt: DUE,
     });
+    expect(await recordSend("psca_direct_send", subscriptionId, "sig_direct_send")).toMatchObject({
+      status: "sent",
+      signature: "sig_direct_send",
+      last_valid_block_height: "150",
+    });
+    // Only a `processing` attempt saves a send: a second one matches nothing.
+    expect(await recordSend("psca_direct_send", subscriptionId, "sig_direct_other")).toBeNull();
+  });
+
+  it("clears a refused send back to processing, and refuses an unlisted move", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_clear",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    required(await recordSend("psca_direct_clear", subscriptionId, "sig_direct_clear"));
     const updatedAt = new Date().toISOString();
-    expect(
-      await repo.updateCollectionAttempt({
-        ...attemptKey("psca_direct_send"),
-        signature: "sig_direct_send",
-        lastValidBlockHeight: "150",
+    await expect(
+      repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "skipped",
+        expectedStatus: "sent",
         updatedAt,
       })
-    ).toMatchObject({ signature: "sig_direct_send", last_valid_block_height: "150" });
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    // A sent attempt is never skipped: the period may already be paid.
     expect(
       await repo.updateCollectionAttempt({
-        ...attemptKey("psca_direct_send"),
+        ...attemptKey("psca_direct_clear"),
+        status: "skipped",
+        updatedAt,
+      })
+    ).toBeNull();
+    // A clear names the status it read, so one that moved on matches nothing.
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "processing",
+        expectedStatus: "pending",
+        signature: null,
+        updatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "processing",
+        expectedStatus: "sent",
         signature: null,
         lastValidBlockHeight: null,
         updatedAt,
       })
-    ).toMatchObject({ signature: null, last_valid_block_height: null });
+    ).toMatchObject({ status: "processing", signature: null, last_valid_block_height: null });
   });
 
-  it("offers recovery a stale processing attempt or a confirmed one holding the due period, and only those", async () => {
+  it("settles a sent attempt confirmed or failed", async () => {
+    const subscriptionId = await seedDirect();
+    for (const [id, status, dueAt] of [
+      ["psca_direct_sent_confirmed", "confirmed", DUE],
+      ["psca_direct_sent_failed", "failed", "2026-12-01T01:00:00.000Z"],
+    ] as const) {
+      await seedDirectAttempt({ id, subscriptionId, status: "processing", updatedAt: DUE, dueAt });
+      required(await recordSend(id, subscriptionId, `sig_${id}`));
+      expect(
+        await repo.updateCollectionAttempt({
+          ...attemptKey(id),
+          status,
+          updatedAt: new Date().toISOString(),
+        })
+      ).toMatchObject({ status, signature: `sig_${id}` });
+    }
+  });
+
+  it("refuses a second live attempt for a period or a key while one is sent", async () => {
+    const subscriptionId = await seedDirect();
+    const create = (id: string, dueAt: string, idempotencyKey: string | null) =>
+      repo.createCollectionAttempt({
+        id,
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId,
+        transferId: null,
+        token: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        amount: "1",
+        dueAt,
+        attemptedAt: DUE,
+        status: "processing",
+        signature: null,
+        error: null,
+        // Recurring-shaped, so 0271's direct key index stays out of it: only 0272 and 0273 apply.
+        metadata: { source: "manual", recurringPaymentId: "prp_live_sent", initiatedByKeyId: null },
+        createdAt: DUE,
+        updatedAt: DUE,
+        idempotencyKey,
+      });
+    required(await create("psca_live_sent", DUE, "key_live_sent"));
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET status = 'sent', signature = ? WHERE id = ?",
+      ["sig_live_sent", "psca_live_sent"]
+    );
+    expect(await create("psca_live_same_due", DUE, null)).toBeNull();
+    expect(
+      await create("psca_live_same_key", "2026-12-01T01:00:00.000Z", "key_live_sent")
+    ).toBeNull();
+  });
+
+  it("offers recovery a stale in-flight attempt or a confirmed one holding the due period, and only those", async () => {
     const staleBefore = "2026-12-01T01:00:00.000Z";
     const stale = await seedDirect();
     await seedDirectAttempt({
@@ -767,6 +925,18 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
       status: "processing",
       updatedAt: "2026-12-01T00:30:00.000Z",
     });
+    const staleSent = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_stale_sent",
+      subscriptionId: staleSent,
+      status: "processing",
+      updatedAt: "2026-12-01T00:20:00.000Z",
+    });
+    required(await recordSend("psca_direct_stale_sent", staleSent, "sig_direct_stale_sent"));
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET updated_at = ? WHERE id = ?",
+      ["2026-12-01T00:20:00.000Z", "psca_direct_stale_sent"]
+    );
     const confirmed = await seedDirect();
     await seedDirectAttempt({
       id: "psca_direct_confirmed",
@@ -794,7 +964,7 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
       staleBefore,
       limit: 10,
     });
-    expect(recoverable.map((row) => row.id)).toEqual([stale, confirmed]);
+    expect(recoverable.map((row) => row.id)).toEqual([staleSent, stale, confirmed]);
     // The due list leaves every held period out, and offers the failed one once its backoff ends.
     const due = await repo.listDueDirectSubscriptions({
       environment,
@@ -858,7 +1028,7 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     expect(await send(subscriptionId)).toMatchObject({ signature: "sig_parent" });
   });
 
-  it("lists a stale saved send once its subscription no longer holds the period", async () => {
+  it("lists a stale sent attempt once its subscription no longer holds the period", async () => {
     const subscriptionId = await seedDirect();
     await seedDirectAttempt({
       id: "psca_orphan",
@@ -866,9 +1036,10 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
       status: "processing",
       updatedAt: "2026-12-01T00:10:00.000Z",
     });
+    required(await recordSend("psca_orphan", subscriptionId, "sig_orphan"));
     await getDb(env).execute(
-      "UPDATE payment_subscription_collection_attempts SET signature = 'sig_orphan' WHERE id = ?",
-      ["psca_orphan"]
+      "UPDATE payment_subscription_collection_attempts SET updated_at = ? WHERE id = ?",
+      ["2026-12-01T00:10:00.000Z", "psca_orphan"]
     );
     const listOrphans = async () =>
       (
@@ -1020,7 +1191,7 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
       claimedAt: first,
       staleBefore: "2026-11-17T00:00:00.000Z",
     });
-    expect(claimed).not.toBeNull();
+    expect(claimed).toMatchObject({ status: "submitting", submitted_at: first });
     // A concurrent submit loses while the claim is fresh.
     expect(
       await repo.claimPreparedTransactionSubmission({
@@ -1032,6 +1203,7 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     const save = (claimedAt: string) =>
       repo.recordPreparedTransactionSubmission({
         ...keyOf("pspt_claim"),
+        subscriptionMove: null,
         claimedAt,
         signedTransaction: "AQ==",
         signature: "sig_claim",
@@ -1060,6 +1232,189 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     ).not.toBeNull();
     expect(await save(first)).toBeNull();
     expect(await save(later)).toMatchObject({ status: "submitted", signature: "sig_claim" });
+  });
+
+  const subscriptionKey = () => ({
+    subscriptionId,
+    organizationId: TEST_ORG.id,
+    projectId: BUILD_PROJECT_ID,
+  });
+
+  async function seedAuthorizeBuild(id: string) {
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET status = 'pending_authorization' WHERE id = ?",
+      [subscriptionId]
+    );
+    return required(
+      await repo.createPreparedTransaction({
+        ...keyOf(id),
+        operation: "authorize",
+        subscriberAddress: TEST_SOLANA_ADDRESSES.wallet1,
+        feePayer: TEST_SOLANA_ADDRESSES.wallet2,
+        unsignedTransaction: "AA==",
+        lastValidBlockHeight: "100",
+        createdBy: null,
+        initiatedByKeyId: null,
+        createdAt: "2026-11-17T00:00:00.000Z",
+      })
+    );
+  }
+
+  const submitted = {
+    from: "pending_authorization",
+    to: "authorizing",
+  } as const;
+  const undone = { from: "authorizing", to: "pending_authorization" } as const;
+
+  it("holds an authorize's subscription authorizing from its submit, and returns it when it fails", async () => {
+    await seedAuthorizeBuild("pspt_authorize");
+    const claimedAt = "2026-11-17T00:01:00.000Z";
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_authorize"),
+      claimedAt,
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    const recorded = required(
+      await repo.recordPreparedTransactionSubmission({
+        ...keyOf("pspt_authorize"),
+        subscriptionMove: submitted,
+        claimedAt,
+        signedTransaction: "AQ==",
+        signature: "sig_authorize",
+        requestId: null,
+        submittedAt: "2026-11-17T00:02:00.000Z",
+      })
+    );
+    expect(recorded.status).toBe("submitted");
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({
+      status: "authorizing",
+    });
+    expect(
+      await repo.finishPreparedTransaction({
+        ...keyOf("pspt_authorize"),
+        subscriptionMove: undone,
+        status: "failed",
+        error: "The transaction failed on chain",
+        finishedAt: "2026-11-17T00:03:00.000Z",
+      })
+    ).toMatchObject({ status: "failed" });
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({
+      status: "pending_authorization",
+    });
+  });
+
+  it("records nothing when the authorize's subscription moved on, and finishes it either way", async () => {
+    await seedAuthorizeBuild("pspt_authorize_moved");
+    const claimedAt = "2026-11-17T00:01:00.000Z";
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_authorize_moved"),
+      claimedAt,
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    await getDb(env).execute("UPDATE payment_subscriptions SET status = 'canceled' WHERE id = ?", [
+      subscriptionId,
+    ]);
+    const record = {
+      ...keyOf("pspt_authorize_moved"),
+      claimedAt,
+      signedTransaction: "AQ==",
+      signature: "sig_authorize_moved",
+      requestId: null,
+      submittedAt: "2026-11-17T00:02:00.000Z",
+    };
+    expect(
+      await repo.recordPreparedTransactionSubmission({ ...record, subscriptionMove: submitted })
+    ).toBeNull();
+    expect(await repo.getPreparedTransactionById(keyOf("pspt_authorize_moved"))).toMatchObject({
+      status: "submitting",
+    });
+    // Recorded without the move, a failure still finishes the build, and the canceled
+    // subscription stays as it is.
+    required(await repo.recordPreparedTransactionSubmission({ ...record, subscriptionMove: null }));
+    expect(
+      await repo.finishPreparedTransaction({
+        ...keyOf("pspt_authorize_moved"),
+        subscriptionMove: undone,
+        status: "failed",
+        error: "The transaction expired without landing",
+        finishedAt: "2026-11-17T00:03:00.000Z",
+      })
+    ).toMatchObject({ status: "failed" });
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({ status: "canceled" });
+  });
+
+  it("keeps a submitting build live: it blocks a second build and is the one answered", async () => {
+    await seedBuild("pspt_live");
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_live"),
+      claimedAt: "2026-11-17T00:01:00.000Z",
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    expect(
+      await repo.createPreparedTransaction({
+        ...keyOf("pspt_live_second"),
+        operation: "cancel",
+        subscriberAddress: TEST_SOLANA_ADDRESSES.wallet1,
+        feePayer: TEST_SOLANA_ADDRESSES.wallet2,
+        unsignedTransaction: "AA==",
+        lastValidBlockHeight: "100",
+        createdBy: null,
+        initiatedByKeyId: null,
+        createdAt: "2026-11-17T00:02:00.000Z",
+      })
+    ).toBeNull();
+    expect(
+      await repo.getLivePreparedTransaction({
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+        subscriptionId,
+        operation: "cancel",
+      })
+    ).toMatchObject({ id: "pspt_live", status: "submitting" });
+  });
+
+  it("lists submitting builds whose claim went stale, and expires them", async () => {
+    await seedBuild("pspt_stale_submit");
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_stale_submit"),
+      claimedAt: "2026-11-17T00:01:00.000Z",
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    const environment = required(
+      await getDb(env)
+        .prepare("SELECT environment FROM projects WHERE id = ?")
+        .bind(BUILD_PROJECT_ID)
+        .first<{ environment: string }>()
+    ).environment;
+    const list = (claimedBefore: string) =>
+      repo.listStaleSubmittingPreparedTransactions({ environment, claimedBefore, limit: 10 });
+    expect(await list("2026-11-17T00:00:30.000Z")).toEqual([]);
+    expect((await list("2026-11-17T00:05:00.000Z")).map((row) => row.id)).toEqual([
+      "pspt_stale_submit",
+    ]);
+    expect(
+      await repo.expirePreparedTransaction({
+        ...keyOf("pspt_stale_submit"),
+        updatedAt: "2026-11-17T00:06:00.000Z",
+      })
+    ).toMatchObject({ status: "expired" });
+  });
+
+  it("refuses a subscription status move its table does not list", async () => {
+    await getDb(env).execute("UPDATE payment_subscriptions SET status = 'canceled' WHERE id = ?", [
+      subscriptionId,
+    ]);
+    const update = { ...subscriptionKey(), updatedAt: "2026-11-17T00:01:00.000Z" };
+    // Named from the status it read: a programming error, before any SQL.
+    await expect(
+      repo.updateSubscription({ ...update, status: "active", expectedStatus: "canceled" })
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    // Without it, the row's status must be a listed source.
+    expect(await repo.updateSubscription({ ...update, status: "active" })).toBeNull();
+    // Rewriting the current status is not a move.
+    expect(await repo.updateSubscription({ ...update, status: "canceled" })).toMatchObject({
+      status: "canceled",
+    });
   });
 
   it("writes a build only under its own subscription", async () => {
@@ -1100,6 +1455,27 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
       })
     ).toMatchObject({ status: "canceled", next_collection_due_at: null });
     expect(await repo.getPreparedTransactionById(keyOf("pspt_merchant"))).toMatchObject({
+      status: "expired",
+    });
+  });
+
+  it("expires a build a submit holds when the merchant cancels", async () => {
+    await seedBuild("pspt_merchant_submitting");
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_merchant_submitting"),
+      claimedAt: "2026-11-17T00:01:00.000Z",
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    expect(
+      await repo.cancelSubscriptionForMerchant({
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+        subscriptionId,
+        expectedStatus: "active",
+        canceledAt: "2026-11-17T00:02:00.000Z",
+      })
+    ).toMatchObject({ status: "canceled" });
+    expect(await repo.getPreparedTransactionById(keyOf("pspt_merchant_submitting"))).toMatchObject({
       status: "expired",
     });
   });

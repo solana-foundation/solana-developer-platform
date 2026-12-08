@@ -31,7 +31,7 @@ is in production's release channel.
   `web/components/dashboard-header.tsx` (`get<Area>RoutePageConfig`; a Markets
   sub-module such as DvP is a set of branches in `getMarketsRoutePageConfig`,
   shared with Earn, and shares `markets-route-skeletons.tsx`,
-  `markets-landing.tsx` and the `DashboardMarkets.*` copy). A comment that
+  `markets-overview.tsx` and the `DashboardMarkets.*` copy). A comment that
   justifies a centred title on a detail page predates the design: revisit it.
   - top-level pages: `titlePosition: "left"`, `contentWidthClass: PAGE_WIDTH`
     (`max-w-page`, 852 px; forms and settings use `max-w-flow`, 660 px);
@@ -57,7 +57,7 @@ Rewrite the composition, keep data hooks and trackers single-copy.
 | Bordered `Card` per section, cards inside cards                                               | `RecordStack`, `RecordBlock`, `RecordRow`, `RecordLine`, `StateBand` (`web/components/refresh-record.tsx`)                                                                           |
 | Row of stat cards with big numbers (`text-[32px]`)                                            | One hero figure in `text-amount` plus a stat or summary line (Payments' available balance, Earn's `EarnSummary` in `dash/markets/earn/earn-page-blocks.tsx`)                         |
 | Grid of link cards, eyebrow labels, audience blurbs                                           | `ActionTile` via `web/components/ui/action-tile.tsx` (link only), one short line each                                                                                                |
-| Wide bordered tables with `minWidth: 52-72rem`, 7-8 columns, or `@solana/design-system/table` | Borderless `@sdp/ui/table` no wider than the page column, fewer columns, widths per breakpoint pinned by a layout test (`web/test/table-columns.ts`, `treasury-layout.unit.test.ts`) |
+| Wide bordered tables with `minWidth: 52-72rem`, 7-8 columns, or `@solana/design-system/table` | Borderless `@sdp/ui/table` no wider than the page column, fewer columns, widths per breakpoint pinned by a layout test (`web/test/table-columns.ts`, `holdings-layout.unit.test.ts`) |
 | Raw status strings or provider ids in badges                                                  | `@sdp/ui/status-text`; badges are status-only; provider names via `formatCustodyProviderName` and `WalletProviderMark` (`dash/custody/`)                                             |
 | Hand-built warning banners                                                                    | `@sdp/ui/callout`                                                                                                                                                                    |
 | `ListEmptyState` inside a Card, marketing empty states                                        | `@sdp/ui/list-empty-state` alone; the action sits in the empty state or the header, not both                                                                                         |

@@ -315,7 +315,7 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(KAMINO_KVAULT_PROGRAM_IDS),
   },
   jupiter_lend: {
-    // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT row is
+    // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT and USDC rows are
     // visible in both product catalogues; the sandbox copy is browse-only while
     // production projects may execute against the mainnet program.
     //

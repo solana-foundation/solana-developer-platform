@@ -233,6 +233,43 @@ function vaultPosition(
 }
 
 describe("fetchEarnVaultPositions", () => {
+  it("carries the API's custody summary on the first read without another request", async () => {
+    const summary = {
+      costBasisCoverage: "complete",
+      unknownCostBasisPositionCount: 0,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      totalsByStrategy: [],
+      totalsByToken: [
+        {
+          tokenMint: USDC,
+          walletCount: 1,
+          positionCount: 1,
+          unavailablePositionCount: 0,
+          costBasis: "0.5",
+          earned: "-0.000001",
+        },
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        data: {
+          positions: [vaultPosition("veda", "veda")],
+          summary,
+          hasMore: false,
+          nextCursor: null,
+        },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const read = await readEarnVaultPositions();
+    expect(read.summary).toEqual(summary);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("sourceType=wallet");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("includeSummary=true");
+  });
+
   it("requires the API to acknowledge every confirmed movement on the balance read", async () => {
     const data = { positions: [vaultPosition("vault_1")], hasMore: false, nextCursor: null };
     const fetchMock = vi
@@ -408,63 +445,61 @@ function walletPosition(
 
 describe("wallet position reads", () => {
   it("returns the complete aggregate summary", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              data: {
-                positions: [],
-                hasMore: false,
-                nextCursor: null,
-                coverage: "sdp_tracked_positions",
-                summary: {
-                  costBasisCoverage: "complete",
-                  unknownCostBasisPositionCount: 0,
-                  walletCount: 2,
-                  positionCount: 3,
-                  unavailablePositionCount: 0,
-                  totalsByStrategy: [
-                    {
-                      provider: "kamino",
-                      providerReference: "vault_1",
-                      label: "Vault one",
-                      ownerAddresses: ["9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"],
-                      positions: [walletPosition("p1")],
-                      walletCount: 1,
-                      positionCount: 1,
-                      totalsByToken: [
-                        {
-                          tokenMint: USDC,
-                          walletCount: 1,
-                          positionCount: 1,
-                          unavailablePositionCount: 0,
-                          tokenValue: "1.05",
-                          costBasis: "1",
-                          earned: "0.05",
-                        },
-                      ],
-                    },
-                  ],
-                  totalsByToken: [
-                    {
-                      tokenMint: USDC,
-                      walletCount: 2,
-                      positionCount: 3,
-                      unavailablePositionCount: 0,
-                      tokenValue: "3.15",
-                      costBasis: "3",
-                      earned: "0.15",
-                    },
-                  ],
-                },
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              positions: [],
+              hasMore: false,
+              nextCursor: null,
+              coverage: "sdp_tracked_positions",
+              summary: {
+                costBasisCoverage: "complete",
+                unknownCostBasisPositionCount: 0,
+                walletCount: 2,
+                positionCount: 3,
+                unavailablePositionCount: 0,
+                totalsByStrategy: [
+                  {
+                    provider: "kamino",
+                    providerReference: "vault_1",
+                    label: "Vault one",
+                    ownerAddresses: ["9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"],
+                    positions: [walletPosition("p1")],
+                    walletCount: 1,
+                    positionCount: 1,
+                    totalsByToken: [
+                      {
+                        tokenMint: USDC,
+                        walletCount: 1,
+                        positionCount: 1,
+                        unavailablePositionCount: 0,
+                        tokenValue: "1.05",
+                        costBasis: "1",
+                        earned: "0.05",
+                      },
+                    ],
+                  },
+                ],
+                totalsByToken: [
+                  {
+                    tokenMint: USDC,
+                    walletCount: 2,
+                    positionCount: 3,
+                    unavailablePositionCount: 0,
+                    tokenValue: "3.15",
+                    costBasis: "3",
+                    earned: "0.15",
+                  },
+                ],
               },
-            }),
-            { headers: { "Content-Type": "application/json" } }
-          )
-      )
+            },
+          }),
+          { headers: { "Content-Type": "application/json" } }
+        )
     );
+    vi.stubGlobal("fetch", fetch);
 
     await expect(fetchEarnWalletPositionSummary()).resolves.toMatchObject({
       walletCount: 2,
@@ -472,6 +507,15 @@ describe("wallet position reads", () => {
       totalsByStrategy: [{ provider: "kamino", positions: [{ id: "p1" }] }],
       totalsByToken: [{ tokenMint: USDC, tokenValue: "3.15" }],
     });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/sourceType=address/),
+      expect.any(Object)
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/includePositions=true/),
+      expect.any(Object)
+    );
   });
 
   it.each([
@@ -526,7 +570,11 @@ describe("wallet position reads", () => {
                 hasMore: false,
                 nextCursor: null,
                 coverage: "sdp_tracked_positions",
-                summary,
+                summary: {
+                  costBasisCoverage: "unknown",
+                  unknownCostBasisPositionCount: 0,
+                  ...summary,
+                },
               },
             }),
             {
@@ -567,7 +615,7 @@ describe("earnVaultPositionsRefreshInterval", () => {
   });
 
   it("idles once a read lists no position", () => {
-    // A first position only arrives through a movement Treasury reads directly.
+    // A first position only arrives through a movement the holdings workspace reads directly.
     expect(earnVaultPositionsRefreshInterval(read([]))).toBe(120_000);
   });
 

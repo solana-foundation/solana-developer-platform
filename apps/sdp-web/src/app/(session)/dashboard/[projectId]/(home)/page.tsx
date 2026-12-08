@@ -6,7 +6,7 @@ import {
   fetchPaymentsIssuedTokenSymbols,
   fetchPaymentsWallets,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { issuance } from "@/flags";
+import { issuance } from "@/flags/modules";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import { getTranslations } from "@/i18n/server";
 import { createTimedTrace } from "@/lib/request-tracing";

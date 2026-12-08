@@ -5,6 +5,7 @@ import type {
   PaymentSubscriptionPlanDestination,
   PaymentSubscriptionPlanResponse,
 } from "@sdp/types/payments";
+import { isPaymentSubscriptionPlanTransition } from "@sdp/types/payments";
 import { z } from "zod";
 import type { PaymentSubscriptionPlanRow } from "@/db/repositories/payment-subscriptions.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -19,10 +20,7 @@ import { resolveScope, resolveWallet } from "@/routes/payments/wallets";
 import { normalizePaymentToken } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { assertSubscriptionTokenMint } from "@/services/payments/recurring-payments/shared";
-import {
-  ACTIVATION_CLAIM_TTL_MS,
-  activateSubscriptionPlan,
-} from "@/services/payments/subscriptions/plan-activation";
+import { activateSubscriptionPlan } from "@/services/payments/subscriptions/plan-activation";
 import { parseStaticPaymentAmount } from "@/services/payments/token-amount";
 import {
   type activateSubscriptionPlanSchema,
@@ -245,21 +243,11 @@ export const updateSubscriptionPlan = async (
     if (existing.status === "archived") {
       return success(c, { subscriptionPlan: mapPlan(existing) });
     }
-    const now = new Date();
-    const claimStaleBefore = new Date(now.getTime() - ACTIVATION_CLAIM_TTL_MS);
-    const activating =
-      existing.status === "draft" &&
-      (existing.activation_signature !== null ||
-        (existing.activation_claimed_at !== null &&
-          Date.parse(existing.activation_claimed_at) >= claimStaleBefore.getTime()));
-    if (activating) {
+    // An `activating` plan may still land on chain, so it is archived only once that settles.
+    if (!isPaymentSubscriptionPlanTransition(existing.status, "archived")) {
       throw conflict("This plan is being activated. Retry once that activation settles.");
     }
-    const archived = await repo.archivePlan({
-      ...key,
-      updatedAt: now.toISOString(),
-      claimStaleBefore: claimStaleBefore.toISOString(),
-    });
+    const archived = await repo.archivePlan({ ...key, updatedAt: new Date().toISOString() });
     if (!archived) {
       throw conflict("Subscription plan changed concurrently");
     }

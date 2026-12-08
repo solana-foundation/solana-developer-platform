@@ -197,7 +197,7 @@ describe("strategy details: one view for every vault", () => {
     expect(within(panel).getByText(/Amounts are cumulative, shared by all investors/)).toBeTruthy();
     // The schedule is the specific form of the catalogue term, so the term never joins it.
     expect(within(panel).queryByText("Redemption")).toBeNull();
-    expect(within(panel).queryByText("T+N")).toBeNull();
+    expect(within(panel).queryByText("Delayed")).toBeNull();
   });
 
   it("describes only the provider's published routes on the timing tab", async () => {
@@ -354,7 +354,7 @@ describe("strategy details: gaps inside a shown section", () => {
     const missing = { ...plume, composition: undefined };
     const liquidity = await openDetails(missing, "Liquidity");
     expect(tabNames()).toEqual(["Liquidity", "Timing"]);
-    expect(compositionRows(liquidity.panel)).toEqual([["Redemption", "T+N"]]);
+    expect(compositionRows(liquidity.panel)).toEqual([["Redemption", "Delayed"]]);
     expect(within(liquidity.panel).queryByText("$0")).toBeNull();
     // The provider's guide still links; no read time is claimed.
     expect(within(liquidity.panel).getByRole("link")).toBeTruthy();

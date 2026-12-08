@@ -25,9 +25,9 @@ import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-k
  * - Keyed by REFERENCE, never by name. Kamino's registry is permissionless and
  *   a vault name is free text anyone can copy.
  * - The reference is the vault state account for Kamino and Veda, and the asset
- *   mint for Jupiter Lend (USDT), Ondo (USDY) and Hastra (PRIME).
+ *   mint for Jupiter Lend (USDT/USDC), Ondo (USDY) and Hastra (PRIME).
  * - A strategy shows only if the catalogue sync also indexed it. That is set by
- *   each provider's deployment table (`VEDA_DEPLOYMENTS`, `JUPITER_LEND_USDT`,
+ *   each provider's deployment table (`VEDA_DEPLOYMENTS`, `JUPITER_LEND_MARKETS`,
  *   `ONDO_DEPLOYMENTS`), the deposit-token list and, for Kamino mainnet, the
  *   `KAMINO_MIN_TVL_USD` floor. Those decide what can be indexed, not what is
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
@@ -62,9 +62,6 @@ const EARN_SHELF = {
       // Steakhouse USDC: Steakhouse, USDC, $19M. The conservative USDC pick.
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E",
-      // Steakhouse High Yield USDC: Steakhouse, USDC, $3.6M.
-      // biome-ignore lint/security/noSecrets: vault address constant, not a secret
-      "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2",
       // Kamino Institutional Commodity Yield: Kamino, USDC, $32M (not its USDG twin).
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "B5pjfZAiKjyUEuqB2694NHrsjcaM67uuJaWqjzTVtzR6",
@@ -79,8 +76,10 @@ const EARN_SHELF = {
     // 2026). To hide one, list the others' `vaultStateAddress` instead.
     veda: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
     jupiter_lend: [
-      // The USDT market, the only market the Jupiter Lend client admits.
+      // USDT: the original admitted Jupiter Lend market.
       WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
+      // USDC: the admitted mainnet market with direct deposits and withdrawals.
+      WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address,
     ],
     // Ondo USDY (`WELL_KNOWN_TOKENS.USDY`) is off the shelf since 2026-11-27,
     // while new USDY exposure is paused; existing positions still exit.

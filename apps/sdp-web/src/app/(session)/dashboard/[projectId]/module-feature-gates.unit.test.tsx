@@ -1,7 +1,8 @@
 import type { SdpModule } from "@sdp/types/release-channels";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const flagMocks = vi.hoisted(() => ({
+// Module gates: the release channel and the organization's private preview allowlist decide.
+const moduleMocks = vi.hoisted(() => ({
   earn: vi.fn(),
   issuance: vi.fn(),
 }));
@@ -9,7 +10,8 @@ const flagMocks = vi.hoisted(() => ({
 const channelMocks = vi.hoisted(() => ({
   isModuleInDeploymentReleaseChannel: vi.fn<(module: SdpModule) => boolean>(),
 }));
-vi.mock("@/flags", () => flagMocks);
+
+vi.mock("@/flags/modules", () => moduleMocks);
 vi.mock("@/flags/release-channel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/flags/release-channel")>()),
   ...channelMocks,
@@ -50,16 +52,16 @@ describe("dashboard module feature gates", () => {
     await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).resolves.toBeTruthy();
   });
 
-  it("404s every Issuance route when Issuance is disabled", async () => {
-    flagMocks.issuance.mockResolvedValue(false);
+  it("404s every Issuance route when the organization may not use Issuance", async () => {
+    moduleMocks.issuance.mockResolvedValue(false);
 
     await expect(IssuanceLayout({ children: <div>Issuance</div> })).rejects.toThrow(
       "NEXT_NOT_FOUND"
     );
   });
 
-  it("404s the Earn page, every tab included, when Earn is disabled", async () => {
-    flagMocks.earn.mockResolvedValue(false);
+  it("404s the Earn page, every tab included, when the organization may not use Earn", async () => {
+    moduleMocks.earn.mockResolvedValue(false);
 
     await expect(EarnLayout({ children: <div>Earn</div> })).rejects.toThrow("NEXT_NOT_FOUND");
   });

@@ -1,5 +1,10 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
+import type { SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
+import {
+  isPaymentSubscriptionPlanTransition,
+  PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
+} from "@sdp/types/payments";
 import { type Address, type Signature, signature, type TransactionSigner } from "@solana/kit";
 import {
   fetchMaybePlan,
@@ -13,7 +18,7 @@ import type {
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionsRepository,
 } from "@/db/repositories/payment-subscriptions.repository";
-import { badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
+import { AppError, badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
 import { logEvent } from "@/runtime/money-path-events";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import {
@@ -33,10 +38,12 @@ const DESTINATION_NOT_LIVE =
   "The plan's destination is no longer active. Set a live destination before activating it.";
 const ACTIVATION_CLAIMED = "This plan is being activated. Retry once that activation settles.";
 /**
- * How long an activation holds its claim before another may take it over. It outlasts the
- * custody signing bound, so a claim is only taken from an activation that died holding it.
+ * How long an activation holds its claim before another may take it over, or the reconciler
+ * settle it. It outlasts the custody signing bound, so a claim is only taken from an activation
+ * that died holding it.
  */
-export const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
+export const ACTIVATION_CLAIM_TTL_MS =
+  PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES.activating.staleAfterMs;
 
 /**
  * Activates a direct subscription plan (PRO-2493): SDP signs `createPlan` with the plan's owner
@@ -46,9 +53,13 @@ export const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
  *
  * @param input.plan - The plan, loaded in the caller's project.
  * @param input.ownerWallet - The plan's owner wallet, resolved from the caller's wallet scope.
+ * The plan is `activating` from its claim, just before custody signs, until the plan account
+ * reads back (`active`) or the activation ends without a send that may land (`draft`).
+ *
  * @returns The plan, `active`.
- * @throws AppError `CONFLICT` when the plan is archived or its saved send has not settled yet;
- *   `BAD_REQUEST` when it has no destination, no puller, or a puller that is its owner wallet.
+ * @throws AppError `CONFLICT` when the plan is archived, another activation holds it, or its
+ *   saved send has not settled yet; `BAD_REQUEST` when it has no destination, no puller, or a
+ *   puller that is its owner wallet.
  */
 export async function activateSubscriptionPlan(input: {
   env: Env;
@@ -154,7 +165,8 @@ async function activationTerms(
   ownerWallet: CustodyWallet,
   pullerWallet: CustodyWallet | null
 ) {
-  if (plan.status !== "draft") {
+  // A draft, or one an activation holds: a retry settles that activation's send.
+  if (!isPaymentSubscriptionPlanTransition(plan.status, "active")) {
     throw conflict("Only a draft subscription plan can be activated");
   }
   if (plan.destination_address === null) {
@@ -185,6 +197,105 @@ async function activationTerms(
     puller,
     runtime: await resolvePlanRuntime(plan),
   };
+}
+
+/** What the reconciler did with a plan an activation left `activating`. */
+export type StaleActivationOutcome = "released" | "activated" | "cleared" | "pending" | "changed";
+
+/**
+ * Settles a plan an activation left `activating` past {@link ACTIVATION_CLAIM_TTL_MS} (the
+ * reconciler's turn; it signs nothing). With no saved send, the claim is released to `draft`.
+ * With one, the chain decides: a plan account with the row's terms makes it `active`; an account
+ * absent once the send provably never landed (or landed and failed) clears the send back to
+ * `draft`; anything else leaves it for a later run.
+ *
+ * @returns What it did; `changed` when the row moved on before the write.
+ */
+export async function recoverStaleActivation(input: {
+  repo: PaymentSubscriptionsRepository;
+  rpc: SolanaRpc;
+  plan: PaymentSubscriptionPlanRow;
+}): Promise<StaleActivationOutcome> {
+  const { repo, rpc, plan } = input;
+  const key = planKey(plan);
+  if (plan.activation_claimed_at === null) {
+    throw internalError(`Subscription plan ${plan.id} is activating without a claim`);
+  }
+  if (plan.activation_signature === null) {
+    const released = await repo.releasePlanActivationClaim({
+      ...key,
+      claimedAt: plan.activation_claimed_at,
+    });
+    return released === null ? "changed" : "released";
+  }
+  const { owner, planPda } = await derivePlanAddresses(plan);
+  let onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
+  if (!onChain.exists) {
+    if (plan.activation_last_valid_block_height === null) {
+      throw internalError(`Subscription plan ${plan.id} saved a send without its blockhash window`);
+    }
+    const outcome = await readSavedSend(rpc, {
+      signature: signature(plan.activation_signature),
+      lastValidBlockHeight: BigInt(plan.activation_last_valid_block_height),
+    });
+    switch (outcome) {
+      case "pending":
+        return "pending";
+      case "succeeded":
+        onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
+        if (!onChain.exists) return "pending";
+        break;
+      case "failed":
+      case "expired": {
+        const cleared = await repo.clearPlanActivationSend({
+          ...key,
+          signature: plan.activation_signature,
+          updatedAt: new Date().toISOString(),
+        });
+        return cleared === null ? "changed" : "cleared";
+      }
+      default: {
+        const exhaustive: never = outcome;
+        throw internalError(`Unknown saved send outcome: ${exhaustive}`);
+      }
+    }
+  }
+  if (plan.destination_address === null) {
+    throw internalError(`Subscription plan ${plan.id} is activating without a destination`);
+  }
+  // Saved by the claim. A claim made before it was saved has none: a person's activate retry
+  // resolves the collector and settles the plan, so the reconciler leaves it.
+  if (plan.puller_custody_wallet_id === null) return "pending";
+  const runtime = await resolvePlanRuntime(plan);
+  try {
+    assertOnChainPlanMatches(onChain.data, {
+      owner,
+      mint: runtime.mint,
+      amount: runtime.amountBaseUnits,
+      periodHours: BigInt(plan.period_hours),
+      destination: assertValidAddress(plan.destination_address, "destinationAddress"),
+      puller: assertValidAddress(plan.puller_address ?? plan.owner_address, "pullerAddress"),
+    });
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    // An account with other terms is never adopted: the plan waits for a person.
+    logEvent("error", {
+      event: "sdp_api_subscription_plan_activation_terms_mismatch",
+      organization_id: plan.organization_id,
+      project_id: plan.project_id,
+      plan_id: plan.id,
+    });
+    return "pending";
+  }
+  const activated = await repo.markPlanActive({
+    ...key,
+    expectedUpdatedAt: plan.updated_at,
+    planPda,
+    programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    pullerCustodyWalletId: plan.puller_custody_wallet_id,
+    activatedAt: new Date().toISOString(),
+  });
+  return activated === null ? "changed" : "activated";
 }
 
 /**
@@ -259,6 +370,7 @@ async function sendCreatePlan(input: {
     expectedUpdatedAt: input.expectedUpdatedAt,
     claimedAt: claimToken,
     staleBefore: new Date(claimedAt.getTime() - ACTIVATION_CLAIM_TTL_MS).toISOString(),
+    pullerCustodyWalletId: terms.pullerWallet.id,
   });
   if (claimed === null) {
     throw conflict(ACTIVATION_CLAIMED);

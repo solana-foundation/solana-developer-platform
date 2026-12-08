@@ -22,7 +22,7 @@ import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
   DvpTradesSkeleton,
-  MarketsLandingFlagsSkeleton,
+  MarketsOverviewFlagsSkeleton,
 } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import {
   AccountPageSkeleton,
@@ -99,8 +99,8 @@ function resolveCurrentPageLoadingComponent(
       return CurrentIssuanceDetailSkeleton;
     case "payments-overview":
       return PaymentsPageSkeleton;
-    case "markets-landing":
-      return MarketsLandingFlagsSkeleton;
+    case "markets-overview":
+      return MarketsOverviewFlagsSkeleton;
     case "earn":
       return EarnPageSkeleton;
     case "dvp-trades":

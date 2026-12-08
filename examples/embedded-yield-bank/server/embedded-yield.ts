@@ -55,8 +55,10 @@ export async function loadDashboard(): Promise<DashboardData> {
 
   // Observe durable work before reading either side of the balance.
   const operations = await client.listOperations(owner.address);
-  const [positions, checking] = await Promise.all([
+  const [positions, summary, checking] = await Promise.all([
     client.listPositions(owner.address),
+    // The earnings summary is optional. Balances still come from the live reads.
+    client.readPositionSummary(owner.address).catch(() => undefined),
     readTokenBalance(config.SOLANA_RPC_URL, owner.address, tokenMint),
   ]);
   const strategyPositions = positions.filter((candidate) =>
@@ -68,11 +70,15 @@ export async function loadDashboard(): Promise<DashboardData> {
     strategy.id,
     strategyPositions
   );
+  const netReturn = summary?.totalsByStrategy
+    .find((candidate) => belongsToStrategy(candidate, strategy))
+    ?.totalsByToken.find((total) => total.tokenMint === tokenMint)?.earned;
   const { total, ...savings } = summarizeSavingsOperations(
     checking,
     position,
     strategyOperations,
-    tokenMint
+    tokenMint,
+    netReturn
   );
 
   return {

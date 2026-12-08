@@ -1,4 +1,5 @@
 import { cn } from "@sdp/ui/cn";
+import { ListToolbar } from "@sdp/ui/list-toolbar";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
@@ -10,23 +11,32 @@ import {
 import {
   DashboardWorkspaceCard,
   DashboardWorkspaceOverviewPanel,
+  dashboardOverviewColumnsClassName,
 } from "@/components/dashboard-workspace-panel";
 import { TabRowReadStampHold } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
-import { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./earn/embedded-yield-layout";
 import {
-  TREASURY_POSITION_COLUMNS,
-  TREASURY_POSITIONS_BODY,
-  TREASURY_STRATEGIES_BODY,
-  TREASURY_STRATEGY_COLUMNS,
-} from "./earn/treasury/treasury-layout";
+  CUSTOMER_READINGS,
+  CUSTOMER_STRATEGY_ROW,
+  CUSTOMER_WALLET_COLUMNS,
+} from "./earn/embedded-yield-layout";
+import {
+  HOLDINGS_POSITION_COLUMNS,
+  HOLDINGS_POSITIONS_BODY,
+  HOLDINGS_STRATEGIES_BODY,
+  HOLDINGS_STRATEGIES_SEARCH,
+  HOLDINGS_STRATEGIES_TOOLBAR,
+  HOLDINGS_STRATEGY_COLUMNS,
+} from "./earn/holdings/holdings-layout";
+import { MarketsHeroSkeleton, MarketsTilesSkeleton } from "./markets-overview-frame";
+import { marketsOverviewTiles } from "./markets-overview-layout";
 
-const TREASURY_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
+const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
+const CUSTOMER_READING_IDS = ["wallets", "positions", "held"];
+const CUSTOMER_STRATEGY_SKELETON_ROW_IDS = ["first", "second"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
-const EARN_PATH_SKELETON_IDS = ["treasury", "program"];
-const DVP_PATH_SKELETON_IDS = ["dvp"];
 
 /**
  * The guide intro's lines, each hidden from the paragraph width where the English copy rewraps
@@ -43,41 +53,32 @@ const GUIDE_INTRO_LINES = [
   { id: "six", hidden: "@min-[20.5625rem]:hidden" },
 ] as const satisfies readonly { id: string; hidden: string | undefined }[];
 
-/** A landing group: its 24px heading line, then a tile per path, two to a row. */
-function MarketsPathGroupSkeleton({ paths }: { paths: readonly string[] }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-4">
-      <div className="flex h-6 items-center">
-        <SkeletonBlock className="h-4 w-24" />
-      </div>
-      <div className="grid min-w-0 grid-cols-2 gap-2">
-        {paths.map((id) => (
-          <SkeletonBlock className="h-30 w-full rounded-control" key={id} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
 /**
- * The landing's groups and a tile per path it renders: Earn's two, then DvP's. Markets runs
- * when either sub-module does, so drawing both showed a DvP tile on stage (Earn `beta`, DvP
- * `experimental`) that the page leaves out.
+ * The Markets overview while it loads, in the page's own frame (`markets-overview-frame.tsx`):
+ * with Earn, the hero beside a placeholder per tile a writer gets; with DvP alone, its tiles.
+ * The final tile count depends on member access and the loaded holdings.
  */
-export function MarketsLandingSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
+export function MarketsOverviewSkeleton({ earn, dvp }: { earn: boolean; dvp: boolean }) {
+  const tiles = marketsOverviewTiles({ earn, dvp, canWrite: true, zero: false }).length;
   return (
-    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="markets-landing">
-      <RecordStack>
-        {earn ? <MarketsPathGroupSkeleton paths={EARN_PATH_SKELETON_IDS} /> : null}
-        {dvp ? <MarketsPathGroupSkeleton paths={DVP_PATH_SKELETON_IDS} /> : null}
-      </RecordStack>
+    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="markets-overview">
+      {earn ? (
+        <RecordStack>
+          <div className={dashboardOverviewColumnsClassName}>
+            <MarketsHeroSkeleton />
+            <MarketsTilesSkeleton count={tiles} />
+          </div>
+        </RecordStack>
+      ) : (
+        <MarketsTilesSkeleton count={tiles} />
+      )}
     </DashboardWorkspaceOverviewPanel>
   );
 }
 
 /** The client loading path: the shell's flag snapshot, already capped at the channel. */
-export function MarketsLandingFlagsSkeleton({ flags }: { flags?: DashboardFlags }) {
-  return <MarketsLandingSkeleton earn={flags?.earn ?? false} dvp={flags?.dvp ?? false} />;
+export function MarketsOverviewFlagsSkeleton({ flags }: { flags?: DashboardFlags }) {
+  return <MarketsOverviewSkeleton earn={flags?.earn ?? false} dvp={flags?.dvp ?? false} />;
 }
 
 /**
@@ -124,7 +125,7 @@ export function EarnTableSkeleton({ columns, rows }: { columns: EarnTableColumns
           </TableRow>
         </TableHeader>
         <TableBody>
-          {TREASURY_TABLE_SKELETON_ROW_IDS.slice(0, rows).map((row) => (
+          {HOLDINGS_TABLE_SKELETON_ROW_IDS.slice(0, rows).map((row) => (
             <TableRow key={row}>
               {entries.map(([id, className], index) => (
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, className)} key={id}>
@@ -159,8 +160,27 @@ function EarnSectionSkeleton({ children }: { children: ReactNode }) {
 }
 
 /**
+ * The available strategies while the shelf loads, in the list's own toolbar and table: Filter
+ * and the sort select, the search, then four rows.
+ */
+export function EarnStrategiesListSkeleton() {
+  return (
+    <>
+      <ListToolbar
+        className={HOLDINGS_STRATEGIES_TOOLBAR}
+        filters={<SkeletonBlock className="h-control-sm w-24 rounded-control" />}
+      >
+        <SkeletonBlock className="h-control-sm w-48 shrink-0 rounded-control" />
+        <SkeletonBlock className={cn("h-control-sm rounded-control", HOLDINGS_STRATEGIES_SEARCH)} />
+      </ListToolbar>
+      <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />
+    </>
+  );
+}
+
+/**
  * Earn's Strategies tab while it loads: the read stamp's hold in the tab row, the summary, then
- * the positions and strategy tables.
+ * the positions table and the strategies list.
  */
 export function EarnStrategiesSkeleton() {
   return (
@@ -169,13 +189,13 @@ export function EarnStrategiesSkeleton() {
       <RecordStack>
         <EarnSummarySkeleton />
         <EarnSectionSkeleton>
-          <div className={TREASURY_POSITIONS_BODY}>
-            <EarnTableSkeleton columns={TREASURY_POSITION_COLUMNS} rows={2} />
+          <div className={HOLDINGS_POSITIONS_BODY}>
+            <EarnTableSkeleton columns={HOLDINGS_POSITION_COLUMNS} rows={2} />
           </div>
         </EarnSectionSkeleton>
         <EarnSectionSkeleton>
-          <div className={TREASURY_STRATEGIES_BODY}>
-            <EarnTableSkeleton columns={TREASURY_STRATEGY_COLUMNS} rows={4} />
+          <div className={HOLDINGS_STRATEGIES_BODY}>
+            <EarnStrategiesListSkeleton />
           </div>
         </EarnSectionSkeleton>
       </RecordStack>
@@ -220,17 +240,51 @@ export function EarnMovementsPageSkeleton() {
   );
 }
 
-/**
- * Embedded Yield while its summary loads: the live value and counts, then the strategy table's
- * heading, head and two rows, in the columns the rows render into.
- */
+/** Customers while its summary loads, with space for the readings, strategy list and wallet table. */
 export function EmbeddedYieldPortfolioSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel aria-busy="true" data-embedded-yield-loading="portfolio">
+      <TabRowReadStampHold />
       <RecordStack>
-        <EarnSummarySkeleton />
+        <div className={CUSTOMER_READINGS} data-earn-loading="customer-readings">
+          {CUSTOMER_READING_IDS.map((id) => (
+            <div className="space-y-2" key={id}>
+              <div className="flex h-5 items-center">
+                <SkeletonBlock className="h-3 w-24" />
+              </div>
+              <div className="flex h-7 items-center">
+                <SkeletonBlock className="h-6 w-16" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <section className="flex min-w-0 flex-col gap-4">
+          <div className="flex min-h-6 items-center justify-between gap-4">
+            <SkeletonBlock className="h-4 w-24" />
+            <SkeletonBlock className="h-7 w-32" />
+          </div>
+          <div
+            className="divide-y divide-border-subtle rounded-card border border-border-default"
+            data-earn-loading="customer-strategies"
+          >
+            {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
+              <div className={CUSTOMER_STRATEGY_ROW} key={id}>
+                <SkeletonBlock className="size-8 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <SkeletonBlock className="h-3.5 w-32 max-w-full" />
+                  <SkeletonBlock className="h-3 w-24 max-w-full" />
+                </div>
+                <SkeletonBlock className="h-3.5 w-16 shrink-0" />
+                <SkeletonBlock className="size-4 shrink-0" />
+              </div>
+            ))}
+          </div>
+        </section>
         <EarnSectionSkeleton>
-          <EarnTableSkeleton columns={EMBEDDED_YIELD_STRATEGY_COLUMNS} rows={2} />
+          <ListToolbar filters={<SkeletonBlock className="h-control-sm w-20" />}>
+            <SkeletonBlock className="h-control-sm min-w-0 flex-1 sm:w-56 sm:flex-none" />
+          </ListToolbar>
+          <EarnTableSkeleton columns={CUSTOMER_WALLET_COLUMNS} rows={2} />
         </EarnSectionSkeleton>
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>
@@ -551,10 +605,9 @@ export function DvpCreateSkeleton() {
       className="flex h-full min-h-0 w-full flex-col"
       data-loading-layout="dvp-trade-create"
     >
-      {/* WizardFrame at its default max-w-3xl: two step dots and the progress
-          label, one configuring stage, and the Back / Continue footer. */}
+      {/* Keep the stepper, stage and footer in WizardFrame's flow column. */}
       <div className="shrink-0 px-4 pt-8 pb-6 md:px-6">
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-4">
+        <div className="mx-auto flex w-full max-w-flow items-center gap-4">
           <div className="flex items-center gap-1.5">
             {DVP_CREATE_STEP_IDS.map((id, index) => (
               <span className="flex" data-loading-step key={id}>
@@ -571,7 +624,7 @@ export function DvpCreateSkeleton() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6">
-        <div className="mx-auto w-full max-w-3xl pb-8">
+        <div className="mx-auto w-full max-w-flow pb-8">
           <div className="mb-6 space-y-1">
             <div className="flex h-8 items-center">
               <SkeletonBlock className="h-6 w-72 max-w-full" />
@@ -613,7 +666,7 @@ export function DvpCreateSkeleton() {
       </div>
 
       <div className="shrink-0 border-t border-border-default px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
+        <div className="mx-auto flex w-full max-w-flow items-center justify-between gap-3">
           <SkeletonBlock className="h-10 w-[4.4375rem] rounded-[0.625rem]" />
           <SkeletonBlock className="h-10 w-[6.25rem] rounded-[0.625rem]" />
         </div>
