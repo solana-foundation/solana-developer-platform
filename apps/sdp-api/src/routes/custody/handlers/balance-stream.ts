@@ -26,6 +26,8 @@ import { watchWallet } from "@/services/wallet-watch/stream-hub";
 export const STREAM_LIFETIME_MS = 270_000;
 const HEARTBEAT_MS = 15_000;
 const WATCH_ACK_MS = 10_000;
+/** A failed read is retried after 1 s, 2 s, then 4 s; past that the page polls until one lands. */
+const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 export async function streamWalletBalances(c: AppContext) {
   const { wallet } = await resolveWalletFromParams(c);
@@ -40,6 +42,9 @@ export async function streamWalletBalances(c: AppContext) {
     let pendingSlot: bigint | null = 0n;
     let live: boolean | null = null;
     let announced: boolean | null = null;
+    /** Consecutive failed reads; while it exceeds the retries the page is told to poll. */
+    let failedReads = 0;
+    const retryTimers = new Set<ReturnType<typeof setTimeout>>();
 
     const poke = () => {
       const resolve = wake;
@@ -75,7 +80,10 @@ export async function streamWalletBalances(c: AppContext) {
 
     try {
       while (!closed) {
-        const nowLive: boolean = (live as boolean | null) === true && watch.listening();
+        const nowLive: boolean =
+          (live as boolean | null) === true &&
+          watch.listening() &&
+          failedReads <= READ_RETRY_DELAYS_MS.length;
         if ((live as boolean | null) !== null && nowLive !== announced) {
           announced = nowLive;
           await stream.writeSSE({ event: "status", data: JSON.stringify({ live: nowLive }) });
@@ -101,8 +109,26 @@ export async function streamWalletBalances(c: AppContext) {
                 readMs: Date.now() - startedAt,
               }),
             });
+            failedReads = 0;
           } catch (error) {
             getLogger().warn({ error, walletId: wallet.walletId }, "balance stream: read failed");
+            // A change whose read failed must not be dropped: the page would stay stale until the
+            // next change. Retry it, and tell the page to poll once the retries run out.
+            const delay = READ_RETRY_DELAYS_MS[failedReads];
+            failedReads += 1;
+            if (delay === undefined) {
+              if (announced !== false) {
+                announced = false;
+                await stream.writeSSE({ event: "status", data: JSON.stringify({ live: false }) });
+              }
+            } else {
+              const timer = setTimeout(() => {
+                retryTimers.delete(timer);
+                pendingSlot = pendingSlot === null || slot > pendingSlot ? slot : pendingSlot;
+                poke();
+              }, delay);
+              retryTimers.add(timer);
+            }
           }
           continue;
         }
@@ -118,6 +144,7 @@ export async function streamWalletBalances(c: AppContext) {
     } finally {
       clearTimeout(ackDeadline);
       clearTimeout(lifetime);
+      for (const timer of retryTimers) clearTimeout(timer);
       watch.stop();
     }
   });
