@@ -7,7 +7,7 @@ import {
 } from "@jup-ag/lend/earn";
 import { badRequest } from "@sdp/earn/errors";
 import {
-  type JupiterEarnToken,
+  type JupiterLendCatalogueRead,
   JupiterLendEarnClient,
 } from "@sdp/earn/providers/jupiter_lend/client";
 import type {
@@ -61,7 +61,7 @@ const PINNED_MINT: AccountInfo<Buffer> = {
 };
 
 let catalogueInFlight:
-  | { stamp: number; sentAt: number; read: Promise<JupiterEarnToken[]> }
+  | { stamp: number; sentAt: number; read: Promise<JupiterLendCatalogueRead> }
   | undefined;
 
 function publicKey(field: string, value: string): PublicKey {
@@ -250,7 +250,7 @@ export class JupiterLendVaultDirectClient
    * `canJoinJupiterLendRead` admits: never sent before the caller's read floor,
    * never sent a join window or more ago.
    */
-  protected override listTokens(): Promise<JupiterEarnToken[]> {
+  protected override listTokens(): Promise<JupiterLendCatalogueRead> {
     const inFlight = catalogueInFlight;
     if (inFlight && canJoinJupiterLendRead(inFlight)) return inFlight.read;
     const entry = {

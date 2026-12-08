@@ -15,12 +15,19 @@ export const JUPITER_LEND_API_URL = "https://lite-api.jup.ag/lend/v1";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
- * One row of Jupiter Lend's token catalogue. A row is only found here, by its
- * asset mint: `assetAddress` is the one field that can fail the parse, and a
- * row that fails is dropped, so a malformed row anywhere in the catalogue
- * cannot block a market a caller asks about. The rest of a row is opaque
- * until it is validated strictly against the market it claims.
+ * One read of Jupiter Lend's token catalogue: the rows found by asset mint,
+ * plus how many rows of the envelope could not be parsed at all. A row is
+ * only found here, by its asset mint: `assetAddress` is the one field that
+ * can fail the parse, and a row that fails is counted, never raised, so a
+ * malformed row anywhere cannot block a market a caller asks about. What an
+ * unreadable row means is the caller's decision: an exit validates only its
+ * own market, while discovery fails closed rather than silently report an
+ * unreadable market as delisted.
  */
+export interface JupiterLendCatalogueRead {
+  tokens: JupiterEarnToken[];
+  unreadableRows: number;
+}
 const jupiterEarnTokenSchema = z.object({
   address: z.unknown().optional(),
   assetAddress: z.string(),
@@ -100,12 +107,12 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
 
   /**
    * The raw token catalogue, found by asset mint alone. Only the envelope is
-   * validated here: rows that fail their parse are dropped, never rejected
-   * wholesale. Each caller then validates strictly against the market it is
-   * asking about (`listedTokens` for discovery, below for one market's exit),
-   * so a bad row for one market never blocks another.
+   * validated here: rows that fail their parse are counted, never rejected
+   * wholesale. Each caller then decides what an unreadable row means
+   * (`listedTokens` for discovery, below for one market's exit), so a bad
+   * row for one market never blocks another.
    */
-  protected async listTokens(): Promise<JupiterEarnToken[]> {
+  protected async listTokens(): Promise<JupiterLendCatalogueRead> {
     const response = await providerFetchJson<unknown>(
       this.provider,
       `${JUPITER_LEND_API_URL}/earn/tokens`,
@@ -115,10 +122,16 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
     if (!parsed.success) {
       throw providerUnavailable("Jupiter Lend returned an unreadable token catalogue");
     }
-    return parsed.data.flatMap((row) => {
+    let unreadableRows = 0;
+    const tokens = parsed.data.flatMap((row) => {
       const token = jupiterEarnTokenSchema.safeParse(row);
-      return token.success ? [token.data] : [];
+      if (!token.success) {
+        unreadableRows += 1;
+        return [];
+      }
+      return [token.data];
     });
+    return { tokens, unreadableRows };
   }
 
   /**
@@ -130,7 +143,7 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
   protected async readMarketWithdrawableAssets(market: JupiterLendMarket): Promise<string> {
     // The exit path validates only the market it is exiting: one invalid or
     // duplicate row for another admitted market must never block this read.
-    const matches = (await this.listTokens()).filter(
+    const matches = (await this.listTokens()).tokens.filter(
       (token) => token.assetAddress === market.assetMint
     );
     if (matches.length > 1) {
@@ -155,10 +168,16 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
   /**
    * The catalogue with every admitted market's rows validated against their
    * market. Discovery fails closed: one cross-wired or duplicate row means
-   * the catalogue itself is untrustworthy, so nothing is listed.
+   * the catalogue itself is untrustworthy, so nothing is listed. A row that
+   * cannot be read at all is just as untrustworthy — it may be an admitted
+   * market's only row — and the sync would deprecate that market the moment
+   * discovery answered without it, so the read is rejected instead.
    */
   protected async listedTokens(): Promise<JupiterEarnToken[]> {
-    const tokens = await this.listTokens();
+    const { tokens, unreadableRows } = await this.listTokens();
+    if (unreadableRows > 0) {
+      throw providerUnavailable("Jupiter Lend returned an unreadable token catalogue");
+    }
     for (const market of JUPITER_LEND_MARKETS) {
       const matches = tokens.filter((token) => token.assetAddress === market.assetMint);
       if (matches.length > 1) {
