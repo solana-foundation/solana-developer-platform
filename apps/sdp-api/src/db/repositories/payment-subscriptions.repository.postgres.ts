@@ -1057,12 +1057,32 @@ export function createPostgresPaymentSubscriptionsRepository(
             WHERE p.environment = ? AND plan.status = ANY(?::text[])
               AND plan.activation_claimed_at < ?
               AND NOT ${recurringUsesPlan("plan")}
-            ORDER BY plan.activation_claimed_at ASC, plan.id ASC
+            ORDER BY COALESCE(plan.activation_recovery_checked_at, plan.activation_claimed_at) ASC,
+                     plan.id ASC
             LIMIT ?`
         )
         .bind(environment, IN_FLIGHT_PLAN_STATUSES, claimedBefore, limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapPlanRow);
+    },
+
+    async markPlanActivationRecoveryChecked(params) {
+      // A scheduling stamp: it orders the recovery queue and leaves the claim and updated_at alone.
+      await db
+        .prepare(
+          `UPDATE payment_subscription_plans
+              SET activation_recovery_checked_at = ?
+            WHERE id = ? AND organization_id = ? AND project_id = ?
+              AND status = ANY(?::text[])`
+        )
+        .bind(
+          params.checkedAt,
+          params.planId,
+          params.organizationId,
+          params.projectId,
+          IN_FLIGHT_PLAN_STATUSES
+        )
+        .run();
     },
 
     async listPlans(params: ListPaymentSubscriptionPlansInput) {

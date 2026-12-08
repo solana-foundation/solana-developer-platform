@@ -432,13 +432,24 @@ export interface PaymentSubscriptionsRepository {
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
    * Direct plans in an environment left `activating` or `activation_sent` by a claim older than
-   * `claimedBefore`, oldest claim first, for the reconciler.
+   * `claimedBefore`, for the reconciler: the plan it tried least recently first, so one the chain
+   * cannot decide yet never holds the front of every run.
    */
   listStaleActivatingPlans(params: {
     environment: string;
     claimedBefore: string;
     limit: number;
   }): Promise<PaymentSubscriptionPlanRow[]>;
+  /**
+   * Stamps when the reconciler last tried to settle an in-flight activation, moving the plan to the
+   * back of {@link listStaleActivatingPlans}. Leaves the claim, status and `updated_at` alone.
+   */
+  markPlanActivationRecoveryChecked(params: {
+    planId: string;
+    organizationId: string;
+    projectId: string;
+    checkedAt: string;
+  }): Promise<void>;
   /**
    * Transactions SDP built for a direct subscription's subscriber to sign (migration 0261). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
