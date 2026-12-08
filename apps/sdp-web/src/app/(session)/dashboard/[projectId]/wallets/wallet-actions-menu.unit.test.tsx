@@ -178,4 +178,36 @@ describe("WalletActionsMenu", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
+
+  // The overview mounts the same wallet's menu twice; the hidden layout's copy comes first.
+  it("hands focus back to its own trigger when another menu for the wallet comes first", async () => {
+    render(
+      <>
+        <WalletActionsMenu
+          walletAddress={syntheticWalletAddress(1)}
+          walletId="wallet_1"
+          walletLabel="Ops"
+          isRuntimeExecutionAllowed
+        />
+        <WalletActionsMenu
+          walletAddress={syntheticWalletAddress(1)}
+          walletId="wallet_1"
+          walletLabel="Ops"
+          isRuntimeExecutionAllowed
+        />
+      </>,
+      { wrapper: walletsWorkspace("admin") }
+    );
+    const user = userEvent.setup();
+    const triggers = () => screen.getAllByRole("button", { name: "Wallet actions for Ops" });
+    await waitFor(() => expect(triggers()[1]?.hasAttribute("disabled")).toBe(false));
+
+    await user.click(triggers()[1] as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "Get test funds" }));
+    const dialog = await screen.findByRole("dialog", { name: "Get test funds" });
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(triggers()[1]));
+  });
 });

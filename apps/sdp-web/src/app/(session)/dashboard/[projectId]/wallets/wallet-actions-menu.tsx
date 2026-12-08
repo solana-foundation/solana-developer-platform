@@ -11,7 +11,7 @@ import {
 } from "@sdp/ui/dropdown-menu";
 import { ArrowUpRight, ChevronDown, Ellipsis, EllipsisVertical, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useId, useState } from "react";
 import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallets/get-test-funds-dialog";
 import { TestFundsMenuItem } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-menu-item";
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
@@ -118,6 +118,9 @@ export function WalletActionsMenu({
       supportsSignerCheck,
     });
   const [isTestFundsOpen, setTestFundsOpen] = useState(false);
+  // The overview renders each wallet's menu twice (cards, and the desktop list), so the dialog
+  // hands focus back to this menu's trigger, not the first one carrying the wallet's id.
+  const triggerId = useId();
   const offersTestFundsHere = offersTestFunds && isRuntimeExecutionAllowed;
   const resolvedWalletLabel = formatWalletLabel(walletLabel, walletAddress);
   const resolvedTriggerLabel = triggerLabel ?? t("DashboardCustody.actions");
@@ -132,7 +135,7 @@ export function WalletActionsMenu({
             aria-label={t("DashboardCustody.walletActionsFor", { wallet: resolvedWalletLabel })}
             className={triggerClassName}
             disabled={isBusy}
-            data-test-funds-trigger={walletId}
+            data-test-funds-trigger={triggerId}
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -181,6 +184,7 @@ export function WalletActionsMenu({
           onClose={() => setTestFundsOpen(false)}
           walletId={walletId}
           walletAddress={walletAddress}
+          triggerId={triggerId}
         />
       ) : null}
     </>
