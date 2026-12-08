@@ -1,3 +1,4 @@
+import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import type { CustodySignOnlyPhase, Proposal } from "@sdp/custody/outcome";
 import type { SignRequest, WalletRef } from "@sdp/custody/provider";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
@@ -87,7 +88,6 @@ function assertAccount(access: ProposalAccess, binding: OperationProposalBinding
     access.accountFingerprint !== binding.accountFingerprint ||
     !isV1BoundAccount(access.credential.provider, binding.vaultAccountId, access.wallet.walletId) ||
     access.publicKey !== binding.sourceAddress ||
-    !isFireblocksNativeAsset(access.assetId) ||
     !isFireblocksNativeAsset(binding.assetId)
   )
     throw conflict("Custody transaction proposal account changed");
@@ -184,7 +184,7 @@ export function admittedTransactionProposer(
         connectionId: current.connectionId,
         accountFingerprint: current.accountFingerprint,
         vaultAccountId: v1VaultAccountId(current),
-        assetId: current.assetId,
+        assetId: custodyClusterConfig().fireblocks.nativeAsset,
         sourceAddress: current.publicKey,
       });
       assertAccount(current, binding);

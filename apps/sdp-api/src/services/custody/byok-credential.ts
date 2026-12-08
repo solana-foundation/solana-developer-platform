@@ -1,11 +1,9 @@
 import { createPrivateKey } from "node:crypto";
+import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import { checkFireblocksCredential } from "@sdp/custody/providers/fireblocks/credential";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
-import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { ByokCustodyProvider } from "@sdp/types/custody";
-import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
-import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
@@ -40,31 +38,32 @@ export type ByokCredentialFields = ByokRegistration["fields"];
 export type ByokCredentialSecretFields =
   | z.infer<typeof privyAuthenticationSchema>
   | z.infer<typeof fireblocksAuthenticationSchema>;
-/** What is stored for a Fireblocks credential: its authentication plus the cluster's native asset. */
-const fireblocksStoredCredentialSchema = fireblocksAuthenticationSchema.extend({
-  assetId: z.enum(["SOL", "SOL_TEST"]),
+const privyCredentialSchema = privyAuthenticationSchema.extend({ provider: z.literal("privy") });
+const fireblocksCredentialSchema = fireblocksAuthenticationSchema.extend({
+  provider: z.literal("fireblocks"),
 });
-type FireblocksStoredCredential = z.infer<typeof fireblocksStoredCredentialSchema>;
+export type ByokCredentialAuthentication =
+  | z.infer<typeof privyCredentialSchema>
+  | z.infer<typeof fireblocksCredentialSchema>;
 
-const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
-  privyAuthenticationSchema.extend({ provider: z.literal("privy") }),
-  fireblocksStoredCredentialSchema.extend({ provider: z.literal("fireblocks") }),
+/**
+ * A stored payload. Fireblocks payloads written before the native asset came from the cluster
+ * still carry it as `assetId`; reading one requires it to be the current cluster's native asset.
+ */
+const storedByokCredentialSchema = z.discriminatedUnion("provider", [
+  privyCredentialSchema,
+  fireblocksCredentialSchema.extend({ assetId: z.string().optional() }),
 ]);
-export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
 
 export function credentialPayload(
   provider: ByokCustodyProvider,
-  fields: ByokCredentialSecretFields,
-  environment: SdpEnvironment | undefined
+  fields: ByokCredentialSecretFields
 ): Record<string, string> {
   switch (provider) {
     case "privy":
       return parseCredentialFields(privyAuthenticationSchema, fields);
     case "fireblocks":
-      return fireblocksPayload(
-        parseCredentialFields(fireblocksAuthenticationSchema, fields),
-        environment
-      );
+      return fireblocksPayload(parseCredentialFields(fireblocksAuthenticationSchema, fields));
     default: {
       const unhandled: never = provider;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
@@ -83,10 +82,8 @@ function parseCredentialFields<Schema extends z.ZodTypeAny>(
 
 /** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
 function fireblocksPayload(
-  fields: z.infer<typeof fireblocksAuthenticationSchema>,
-  environment: SdpEnvironment | undefined
-): FireblocksStoredCredential {
-  if (!environment) throw internalError("Project environment is required");
+  fields: z.infer<typeof fireblocksAuthenticationSchema>
+): z.infer<typeof fireblocksAuthenticationSchema> {
   let apiSecretPem: string;
   try {
     const key = createPrivateKey(fields.apiSecretPem.replace(/\\n/g, "\n"));
@@ -96,11 +93,7 @@ function fireblocksPayload(
   } catch {
     throw badRequest("Fireblocks requires an unencrypted RSA private key in PEM format");
   }
-  return {
-    ...fields,
-    apiSecretPem,
-    assetId: CUSTODY_CLUSTER_CONFIG[CLUSTER_BY_SDP_ENVIRONMENT[environment]].fireblocks.nativeAsset,
-  };
+  return { ...fields, apiSecretPem };
 }
 
 /** Never infer a provider from fields or fall back to deployment credentials. */
@@ -109,9 +102,23 @@ export function parseByokCredential(
   payload: Record<string, unknown>
 ): ByokCredentialAuthentication {
   // The stored provider owns dispatch; a payload cannot override its discriminator.
-  const parsed = byokCredentialAuthenticationSchema.safeParse({ ...payload, provider });
-  if (parsed.success) return parsed.data;
-  throw internalError("Custody credential payload is unavailable");
+  const parsed = storedByokCredentialSchema.safeParse({ ...payload, provider });
+  if (!parsed.success) throw internalError("Custody credential payload is unavailable");
+  const stored = parsed.data;
+  switch (stored.provider) {
+    case "privy":
+      return stored;
+    case "fireblocks": {
+      const { assetId, ...credential } = stored;
+      if (assetId !== undefined && assetId !== custodyClusterConfig().fireblocks.nativeAsset)
+        throw internalError("Custody credential does not match this Solana network");
+      return credential;
+    }
+    default: {
+      const unhandled: never = stored;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
 }
 
 type CredentialDisplayMetadata = {
@@ -195,7 +202,7 @@ async function checkFireblocksByokCredential(
   });
   if (result.status !== "success") return result;
   // Vault numbers repeat across workspaces; bind rotation to the actual address.
-  const fingerprint = `sha256:${await hashString(JSON.stringify(["fireblocks", credential.assetId, credential.vaultAccountId, result.address]))}`;
+  const fingerprint = `sha256:${await hashString(JSON.stringify(["fireblocks", custodyClusterConfig().fireblocks.nativeAsset, credential.vaultAccountId, result.address]))}`;
   return {
     status: "success",
     fingerprint,
