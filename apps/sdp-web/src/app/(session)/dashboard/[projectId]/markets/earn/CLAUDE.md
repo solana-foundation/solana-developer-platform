@@ -86,8 +86,9 @@ both shared with the route skeleton.
 - `earn-data.ts` supplies shared discovery and position reads. Activity and
   outstanding exits use current operations.
   Do not add a second history model or obsolete API proxies.
-- `earn-integration-snippets.ts` supplies every guide code tab and Copy all.
-  Keep it on the same core contract as the application.
+- `earn-integration-snippets.ts` renders the three Embed requests from the
+  shared API catalog. The deposit example fills in the selected strategy ID
+  and deposit mint.
 
 ## Operations and recovery
 
@@ -243,10 +244,10 @@ catalogue-only rows. Every surface lists the project's own shelf. The Strategies
 alone adds another cluster: a sandbox project shows the mainnet shelf as a preview
 (`cluster=mainnet-beta`) below its devnet shelf, and the dashboard curates
 neither shelf. Show returned rows even when deposits are unavailable
-(another cluster or adapter). The Strategies tab's rows
-carry their reason; the Embedded Yield picker lists every strategy as a plain
-option and says why the selected one can't be funded under it, code still
-shown. Earn has no organization gate (ADR 0002), so a provider's access entry
+(another cluster or adapter). The Strategies tab's rows carry their reason.
+The Embed picker lists fundable strategies first, then the remaining ones.
+The selected strategy's reason appears below the picker alongside its code.
+Earn has no organization gate (ADR 0002), so a provider's access entry
 refuses a deposit only when the deployment lacks its credentials or doesn't run
 it; `entitled` is never read. The API owns filtering; the dashboard's deposit check
 (`earn-deposit-availability.ts`) follows discovery's `capabilities` and never carries a copy of the shelf. Display APY basis and
