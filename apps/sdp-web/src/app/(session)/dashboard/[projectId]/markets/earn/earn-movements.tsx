@@ -366,10 +366,18 @@ function EarnActivityRowView({
           )}
         >
           <span className="block whitespace-nowrap">{row.amount}</span>
-          {/* On a phone the status column drops out, so the word reads here. */}
-          <StatusText className="block truncate @2xl:hidden" tone={row.status.tone}>
-            {row.status.label}
-          </StatusText>
+          {/* On a phone the status column drops out, so its word and reason read here. The
+              reason reads whole: a phone has no pointer to hover its title. */}
+          <span className="block @2xl:hidden">
+            <StatusText className="block truncate" tone={row.status.tone}>
+              {row.status.label}
+            </StatusText>
+            {row.reason ? (
+              <span className="block whitespace-normal text-pretty break-words text-tertiary">
+                {row.reason}
+              </span>
+            ) : null}
+          </span>
         </TableCell>
         <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
           <StatusText className="block truncate" tone={row.status.tone}>

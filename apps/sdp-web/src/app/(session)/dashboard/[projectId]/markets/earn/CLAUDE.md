@@ -58,6 +58,8 @@ and a row is still a movement. `earn-movements.tsx` lists every movement newest
 first, 25 a page: Movement (token, Deposit or Withdrawal, strategy), Amount (a
 deposit negative, a withdrawal positive; the delivered amount once SDP verifies
 it, the one asked until then), Status (word and reason), Wallet and Created.
+On a phone only Movement and Amount show, so Amount carries the word and the
+whole reason.
 The word comes from `status` and `settlementOutcome` as SDP projects them
 (`earnMovementStatus`), never from which fields are present. A row still under
 way opens its review in `EarnOperationReviewModal`, the workspace's one dialog

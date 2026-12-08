@@ -379,6 +379,23 @@ describe("Activity rows", () => {
     expect(screen.queryByRole("button", { name: "Recovery options" })).toBeNull();
   });
 
+  it("keeps a failure's reason under Amount, where a phone reads the status", () => {
+    feed.operations = [
+      withdrawal("refused", "failed", {
+        error: { code: "SIGNING_REJECTED", message: "The fee sponsor rejected this transaction." },
+        createdAt: at(1),
+      }),
+    ];
+    renderActivity();
+
+    // jsdom draws both; below `@2xl` a browser shows only the Amount cell's copy.
+    const [, amount, status] = within(row("refused")).getAllByRole("cell");
+    for (const cell of [amount, status]) {
+      expect(cell?.textContent).toContain("Withdrawal failed");
+      expect(cell?.textContent).toContain("The fee sponsor rejected this transaction.");
+    }
+  });
+
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {
     const pending = withdrawal("pending", "settling");
     feed.operations = [pending];
