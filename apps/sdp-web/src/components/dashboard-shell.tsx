@@ -7,7 +7,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { ChevronDownIcon, ChevronLeftIcon, LockIcon, PanelLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { integrationTabFamilies } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
 import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
@@ -19,9 +19,11 @@ import {
 } from "@/components/dashboard-header";
 import { DashboardHeaderTabs } from "@/components/dashboard-header-tabs";
 import {
+  type DashboardHeaderTabCount,
+  DashboardHeaderTabsCountContext,
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
-} from "@/components/dashboard-header-tabs-trailing-context";
+} from "@/components/dashboard-header-tabs-context";
 import { DashboardLoadingScreen } from "@/components/dashboard-loading-screen";
 import {
   DASHBOARD_SUBNAV_GROUPS,
@@ -43,6 +45,7 @@ import {
 } from "@/components/dashboard-page-title-context";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { DashboardRouteTabs } from "@/components/dashboard-route-tabs";
+import { ModuleMaturityBadge } from "@/components/module-maturity-badge";
 import { NetworkDebugPanel } from "@/components/network-debug-panel";
 import { SentryUserContext } from "@/components/sentry-user-context";
 import { SidebarUserMenu } from "@/components/sidebar-user-menu";
@@ -52,6 +55,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { useTranslations } from "@/i18n/provider";
 import { resolveDashboardLoadingRoute } from "@/lib/dashboard-navigation-loading";
+import { visibleDashboardTabs } from "@/lib/dashboard-tab-visibility";
 import {
   useDashboardUrlState,
   useSyncDashboardUrlStateWithRouter,
@@ -79,6 +83,15 @@ function SubNavItemLeading({ item }: { item: SubNavItem }) {
   return item.leading ? (
     <span aria-hidden="true" className="inline-flex shrink-0">
       {item.leading}
+    </span>
+  ) : null;
+}
+
+/** The row's maturity badge after its label, kept whole while a long label truncates. */
+function SubNavItemBadge({ item }: { item: SubNavItem }) {
+  return item.maturityBadge ? (
+    <span className="inline-flex shrink-0">
+      <ModuleMaturityBadge module={item.maturityBadge} />
     </span>
   ) : null;
 }
@@ -206,6 +219,7 @@ function SidebarGroup({
                           >
                             <SubNavItemLeading item={child} />
                             <span className="min-w-0 truncate">{child.label}</span>
+                            <SubNavItemBadge item={child} />
                             <LockIcon className="ml-auto h-3 w-3" />
                           </span>
                         ) : (
@@ -220,6 +234,7 @@ function SidebarGroup({
                           >
                             <SubNavItemLeading item={child} />
                             <span className="min-w-0 truncate">{child.label}</span>
+                            <SubNavItemBadge item={child} />
                           </Link>
                         )}
                       </div>
@@ -317,25 +332,30 @@ function DashboardSidebarContent({
 }
 
 /**
- * What the shell hands its pages: the setter a page names itself through, and the slot at the
- * right end of the header tab row that `DashboardHeaderTabsTrailing` portals into.
+ * What the shell hands its pages: the setter a page names itself through, the slot at the
+ * right end of the header tab row that `DashboardHeaderTabsTrailing` portals into, and the
+ * setters that hide header tabs and count beside them.
  */
 function DashboardShellPageContexts({
   setPageTitle,
   headerTabsTrailingSlot,
   setHiddenHeaderTabIds,
+  setHeaderTabCount,
   children,
 }: {
   setPageTitle: (override: DashboardPageTitleOverride | null) => void;
   headerTabsTrailingSlot: HTMLElement | null;
   setHiddenHeaderTabIds: (tabIds: readonly string[] | null) => void;
+  setHeaderTabCount: (tabId: string, count: DashboardHeaderTabCount | null) => void;
   children: ReactNode;
 }) {
   return (
     <DashboardPageTitleContext.Provider value={setPageTitle}>
       <DashboardHeaderTabsTrailingContext.Provider value={headerTabsTrailingSlot}>
         <DashboardHeaderTabsHideContext.Provider value={setHiddenHeaderTabIds}>
-          {children}
+          <DashboardHeaderTabsCountContext.Provider value={setHeaderTabCount}>
+            {children}
+          </DashboardHeaderTabsCountContext.Provider>
         </DashboardHeaderTabsHideContext.Provider>
       </DashboardHeaderTabsTrailingContext.Provider>
     </DashboardPageTitleContext.Provider>
@@ -409,6 +429,22 @@ export function DashboardShell({
   // Set once the header tab row's trailing slot mounts, so a page's controls portal into it.
   const [headerTabsTrailingSlot, setHeaderTabsTrailingSlot] = useState<HTMLElement | null>(null);
   const [hiddenHeaderTabIds, setHiddenHeaderTabIds] = useState<readonly string[] | null>(null);
+  // The counts pages set beside header tabs (`useHeaderTabCount`), by tab id.
+  const [headerTabCounts, setHeaderTabCounts] = useState<
+    ReadonlyMap<string, DashboardHeaderTabCount>
+  >(() => new Map());
+  const setHeaderTabCount = useCallback(
+    (tabId: string, count: DashboardHeaderTabCount | null) =>
+      setHeaderTabCounts((current) => {
+        const held = current.get(tabId);
+        if (held?.count === count?.count && held?.label === count?.label) return current;
+        const next = new Map(current);
+        if (count === null) next.delete(tabId);
+        else next.set(tabId, count);
+        return next;
+      }),
+    []
+  );
   const [openSubnavs, setOpenSubnavs] = useState<Record<DashboardSubnavKey, boolean>>(() => {
     const initial = {} as Record<DashboardSubnavKey, boolean>;
     for (const [key, group] of Object.entries(DASHBOARD_SUBNAV_GROUPS)) {
@@ -470,11 +506,9 @@ export function DashboardShell({
   const hiddenHeaderTabIdSet = new Set(hiddenHeaderTabIds);
   const headerTabs = pageConfig.headerTabs && {
     ...pageConfig.headerTabs,
-    tabs: pageConfig.headerTabs.tabs.filter(
-      (tab) =>
-        (!tab.capability || dashboardAccess.capabilities[tab.capability]) &&
-        !hiddenHeaderTabIdSet.has(tab.id)
-    ),
+    tabs: visibleDashboardTabs(pageConfig.headerTabs.tabs, dashboardAccess.capabilities, flags)
+      .filter((tab) => !hiddenHeaderTabIdSet.has(tab.id))
+      .map((tab) => ({ ...tab, count: headerTabCounts.get(tab.id) })),
   };
   const routeTabs = pageConfig.routeTabs;
   const hasHeaderTabs = Boolean(headerTabs || routeTabs);
@@ -482,6 +516,14 @@ export function DashboardShell({
   // wallet's page has both), as the design does.
   // A page holding work it cannot replay elsewhere locks every way off it, as a modal would.
   const navigationLocked = activeTitleOverride?.navigationLocked === true;
+  // A title the page sets (a record's, the in-shell 404's) brings its own badge or none: the
+  // module's maturity belongs to the module's title.
+  let titleBadge: ReactNode;
+  if (activeTitleOverride) {
+    titleBadge = activeTitleOverride.badge;
+  } else if (pageConfig.maturityBadge) {
+    titleBadge = <ModuleMaturityBadge module={pageConfig.maturityBadge} />;
+  }
   const backAction = pageConfig.backAction ? (
     <HeaderBackAction
       href={pageConfig.backAction.href}
@@ -635,6 +677,7 @@ export function DashboardShell({
         setPageTitle={setPageTitleOverride}
         headerTabsTrailingSlot={headerTabsTrailingSlot}
         setHiddenHeaderTabIds={setHiddenHeaderTabIds}
+        setHeaderTabCount={setHeaderTabCount}
       >
         <SentryUserContext />
         <NetworkDebugPanel />
@@ -769,7 +812,7 @@ export function DashboardShell({
                       above={backAction}
                       mark={activeTitleOverride ? activeTitleOverride.mark : pageConfig.titleMark}
                       description={activeTitleOverride ? undefined : pageConfig.description}
-                      badge={activeTitleOverride?.badge}
+                      badge={titleBadge}
                     />
                   </div>
 

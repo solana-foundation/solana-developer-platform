@@ -1,8 +1,8 @@
-import type { TreasuryTableColumns } from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-layout";
 import type { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./embedded-yield-layout";
+import type { HoldingsTableColumns } from "./holdings/holdings-layout";
 
 /**
- * What Earn's tables share, Treasury's and Embedded Yield's alike: the
+ * What Earn's tables share, the holdings tables and Embedded Yield's alike: the
  * frame each page and its route skeleton set them in. No "use client" directive: the
  * server-rendered loading boundaries read these as values, and a client module would hand them
  * reference proxies instead.
@@ -12,8 +12,8 @@ import type { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./embedded-yield-layout";
  * action is always on screen without scrolling the table sideways.
  */
 
-/** Any Earn table's columns: Treasury's tables and Embedded Yield's. */
-export type EarnTableColumns = TreasuryTableColumns | typeof EMBEDDED_YIELD_STRATEGY_COLUMNS;
+/** Any Earn table's columns: the holdings tables and Embedded Yield's. */
+export type EarnTableColumns = HoldingsTableColumns | typeof EMBEDDED_YIELD_STRATEGY_COLUMNS;
 
 /** Hidden until the work area is 672px wide (`@2xl`). */
 export const EARN_WIDE_ONLY_COLUMN = "hidden @2xl:table-cell";

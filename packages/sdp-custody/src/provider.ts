@@ -4,7 +4,8 @@ import type {
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
-import type { Proposal, SignResult, Transfer } from "#/outcome";
+import type { z } from "zod";
+import type { CustodySignOnlyPhase, ProposalAnswer, SignResult, Transfer } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -12,6 +13,8 @@ export interface ProviderRequest {
   path: string;
   body?: Record<string, unknown>;
   idempotencyKey?: string;
+  /** The largest answer this request may read; unset keeps the sender's 256 KiB cap. */
+  maxResponseBytes?: number;
 }
 
 /** Any HTTP answer, whatever its status. The handler that sent the request reads it. */
@@ -63,11 +66,34 @@ export interface TransferExpectation {
   assetId: string;
 }
 
-/** A Custody Proposal as the provider names it, with no verdict and never a signature. */
+/** A Custody Proposal as the provider names it, with SDP's phase for it and never a signature. */
 export interface ProposalStatus {
   providerId: string;
+  phase: CustodySignOnlyPhase;
   providerStatus: string;
 }
+
+/** The provider's asset for a token, and the decimals its amounts are written in. */
+export interface TransferAsset {
+  assetId: string;
+  decimals: number;
+}
+
+/**
+ * The provider account a proposing wallet acts from, as SDP binds it when a proposal is prepared.
+ * The application stores it without reading it; only the provider's definition parses and
+ * compares it.
+ */
+export interface ProviderAccount<Account> {
+  schema: z.ZodType<Account>;
+  /** The account behind a wallet id as SDP stores it, or null for an id that names none. */
+  fromWallet(walletId: string): Account | null;
+  /** Whether the live account is exactly the one a proposal was bound to. */
+  matches(bound: Account, live: Account): boolean;
+}
+
+/** Whether the provider would already accept a destination for an asset. */
+export type DestinationState = "approved" | "pending" | "not_whitelisted";
 
 export interface ProposalRef {
   by: "provider_id" | "external_id";
@@ -75,43 +101,20 @@ export interface ProposalRef {
 }
 
 export interface CreateWalletRequest {
-  /** SDP's own id for the wallet, sent so an unanswered create can be found again. */
-  externalId?: string;
-  idempotencyKey?: string;
-}
-
-/**
- * A wallet as the provider answered for it, before SDP checks it is the wallet it asked for. A
- * field the answer left out is absent.
- */
-export interface WalletRecord {
-  walletId?: string;
-  address?: string;
-  externalId?: string;
-  chain?: string;
-  archived: boolean;
+  organizationId: string;
+  projectId: string;
+  /** Sent as the provider's idempotency key where it takes one. */
+  idempotencyKey: string | null;
+  /** Lets a retry find the wallet a lost answer created (Privy external_id). */
+  externalId: string | null;
+  /** The name the provider shows for the account it creates (Fireblocks vault name). */
+  displayName: string;
+  /** The caller's label for the wallet, for providers that name each wallet (DFNS, IBM Digital Asset Haven, Utila). */
+  label: string | null;
 }
 
 /** Whether the provider accepted a credential, refused it, or gave no verdict. */
 export type CredentialCheck = Exclude<CustodyConnectionCheckStatus, "running">;
-
-export interface CreateVaultRequest {
-  name: string;
-  customerRefId: string;
-  idempotencyKey?: string;
-}
-
-export interface AddVaultAssetRequest {
-  vaultId: string;
-  assetId: string;
-  idempotencyKey?: string;
-}
-
-/**
- * The addresses a vault lists for one asset: none yet, or the first one listed, null when that
- * entry is not a Solana address.
- */
-export type VaultAddresses = { listed: false } | { listed: true; first: Address | null };
 
 export interface CustodyVault {
   id: string;
@@ -131,21 +134,18 @@ export interface CustodyProviderDefinition {
    */
   walletIdPrefix: string | null;
   getWallet(send: Send, walletId: string): Promise<{ address: Address }>;
+  /** The account a proposing provider binds each proposal to. */
+  account?: ProviderAccount<unknown>;
   /** Direct Signing. */
   sign?(send: Send, request: SignRequest): Promise<SignResult>;
   /** Custody Proposal, sign-only. */
   proposal?: {
-    create(send: Send, request: CreateProposalRequest): Promise<Proposal>;
+    create(send: Send, request: CreateProposalRequest): Promise<ProposalAnswer>;
     /**
      * Null when the provider holds no proposal under that reference. `wallet` is the wallet the
-     * proposal was created for: an answer about any other request is not a verdict.
+     * proposal was created for: an answer about any other request throws.
      */
-    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<Proposal | null>;
-    /**
-     * The proposal's id and status in the provider's own words, for a caller that only records
-     * them. Null when the provider holds none; an answer about another request throws.
-     */
-    status(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalStatus | null>;
+    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalAnswer | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
@@ -156,20 +156,24 @@ export interface CustodyProviderDefinition {
     read(send: Send, ref: ProposalRef, expected: TransferExpectation): Promise<Transfer | null>;
     /** Whether the provider took the cancellation request. That is not proof the transfer is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
+    /**
+     * The provider's asset for a mint on the current cluster (`null` is the native token), or
+     * null when the provider supports no asset, or more than one, under that mint.
+     */
+    asset(send: Send, token: { mint: Address | null }): Promise<TransferAsset | null>;
+    /** Whether the provider would already accept this destination for this asset. Moves nothing. */
+    destination(
+      send: Send,
+      destination: { assetId: string; address: string }
+    ): Promise<DestinationState>;
   };
-  /** Wallets SDP creates under the provider account and finds again. */
-  wallets?: {
-    create(send: Send, request: CreateWalletRequest): Promise<WalletRecord>;
-    /** Null when the provider holds no wallet under that external id. */
-    find(send: Send, externalId: string): Promise<WalletRecord | null>;
-  };
+  /** A new wallet under the provider account. The wallet id is the provider's own. */
+  createWallet?(
+    send: Send,
+    request: CreateWalletRequest
+  ): Promise<{ walletId: string; address: Address }>;
   /** Vault accounts, each holding one wallet per asset. */
   vaults?: {
-    /** The new vault's id. An answer that names none throws: the vault may still exist. */
-    create(send: Send, request: CreateVaultRequest): Promise<string>;
-    /** A vault that already holds the asset's wallet is not an error. */
-    addAsset(send: Send, request: AddVaultAssetRequest): Promise<void>;
-    addresses(send: Send, vaultId: string, assetId: string): Promise<VaultAddresses>;
     /** Throws when the answer is about another vault. */
     read(send: Send, vaultId: string, assetId: string): Promise<CustodyVault>;
   };
@@ -181,4 +185,10 @@ export interface CustodyProviderDefinition {
   policy?: {
     read(send: Send, walletId: string): Promise<Pick<ProviderPolicyCheck, "status" | "reason">>;
   };
+}
+
+/** A wallet the provider created, under the id SDP stores for it. */
+export interface CreatedWallet {
+  walletId: string;
+  address: string;
 }

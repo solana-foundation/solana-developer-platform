@@ -9,7 +9,7 @@ import { env } from "@/test/helpers/env";
 import { countStoredIdempotencyKeys } from "@/test/helpers/idempotency-records";
 import { stubOfframpQuoteReads } from "@/test/helpers/offramp-quote";
 import {
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   installPaymentsRouteTestHooks,
   seedCounterparty,
   sendTransactionMock,
@@ -100,7 +100,7 @@ describe("Payments routes — transfer wallet access", () => {
 
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual(WALLET_PURPOSE_REFUSAL);
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(await countTransferRows()).toBe(0);
     expect(await countStoredIdempotencyKeys(idempotencyKey)).toBe(0);
   });
@@ -178,7 +178,7 @@ describe("Payments routes — transfer wallet access", () => {
       .prepare("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?")
       .bind(TEST_CUSTODY_WALLET_ID)
       .run();
-    createOrgSignerForCustodyWalletMock.mockClear();
+    custodySignerMock.mockClear();
 
     const replay = await postTransfer(body, {
       idempotencyKey: "deactivated-wallet-transfer-replay",
@@ -193,7 +193,7 @@ describe("Payments routes — transfer wallet access", () => {
       code: "CONFLICT",
       details: { reason: "runtime_execution_unavailable" },
     });
-    expect(createOrgSignerForCustodyWalletMock).not.toHaveBeenCalled();
+    expect(custodySignerMock).not.toHaveBeenCalled();
     expect(sendTransactionMock).toHaveBeenCalledOnce();
     expect(await countTransferRows()).toBe(1);
   });
@@ -220,12 +220,13 @@ describe("Payments routes — transfer wallet access", () => {
       wallet_id: TEST_WALLET_ID,
       source_address: TEST_SOLANA_ADDRESSES.wallet1,
     });
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledOnce();
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledWith(
-      env,
-      TEST_ORG.id,
-      TEST_PROJECT.id,
-      TEST_CUSTODY_WALLET_ID,
+    expect(custodySignerMock).toHaveBeenCalledOnce();
+    expect(custodySignerMock).toHaveBeenCalledWith(
+      {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        custodyWalletId: TEST_CUSTODY_WALLET_ID,
+      },
       "payments.transfer"
     );
   });

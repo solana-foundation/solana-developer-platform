@@ -7,7 +7,7 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
-} from "@/components/dashboard-header-tabs-trailing-context";
+} from "@/components/dashboard-header-tabs-context";
 import { setDashboardUrl } from "@/test/dashboard-navigation";
 import { EnglishI18n } from "@/test/i18n";
 import { SANDBOX_PROJECT } from "@/test/projects";

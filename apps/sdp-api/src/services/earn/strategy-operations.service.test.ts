@@ -54,8 +54,8 @@ import {
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import * as executionAudit from "@/services/operation-execution-audit.service";
 import * as operationServices from "@/services/operations.service";
-import * as signers from "@/services/solana/signer";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { spyOnCustodyTransactionHandle } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
 import type { Env } from "@/types/env";
@@ -128,7 +128,7 @@ function spyOnCollaborators() {
     committed: vi.spyOn(idempotency, "markIdempotencyCommitted"),
     sign: vi.spyOn(strategyTransactions, "signPreparedStrategyTransaction"),
     sponsor: vi.spyOn(strategyTransactions, "sponsorPreparedStrategyTransaction"),
-    transactionHandle: vi.spyOn(signers, "createOrgTransactionHandleForCustodyWallet"),
+    transactionHandle: spyOnCustodyTransactionHandle(),
     strategy: vi.mocked(vi.spyOn(strategies, "getStrategyById"), { partial: true }),
     shelf: vi.spyOn(catalogue, "isStrategyRowOnShelf"),
     depositAdmission: vi.spyOn(depositAdmission, "assertRecordedStrategyDepositAdmitted"),
@@ -173,6 +173,7 @@ async function submit(input: SubmitOperation): Promise<Operation> {
 
 const PROPOSAL_STATUS = {
   pending: "PENDING_SIGNATURE",
+  executing: "CANCELLING",
   signed: "SIGNED",
   failed: "REJECTED",
   cancelled: "CANCELLED",
@@ -937,6 +938,30 @@ describe("custody proposal recovery", () => {
       });
       expect(mocks.propose).not.toHaveBeenCalled();
       expect(mocks.sign).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    [false, 50n],
+    [true, 101n],
+  ] as const)(
+    "waits on a proposal the provider is executing without admitting or cancelling it (expired=%s)",
+    async (_expired, height) => {
+      useExistingProposal();
+      mocks.height.mockResolvedValue(height);
+      mocks.readProposal.mockResolvedValue(proposal("executing", null));
+      expect(await advance()).toMatchObject({
+        status: "awaiting_signature",
+        error: null,
+        nextAction: {
+          type: "wait",
+          reason: "Waiting for the provider to finish the signing request",
+        },
+      });
+      expect(mocks.admitProposal).not.toHaveBeenCalled();
+      expect(mocks.cancelProposal).not.toHaveBeenCalled();
+      expect(mocks.recordSigned).not.toHaveBeenCalled();
       expect(mocks.submit).not.toHaveBeenCalled();
     }
   );

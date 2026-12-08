@@ -290,7 +290,7 @@ async function submitRotationCandidate(
         scope: current.credential.scope,
         source: "stored",
         stored,
-        displayMetadata: credentialDisplayMetadata(fields),
+        displayMetadata: credentialDisplayMetadata(current.credential.provider, fields),
         version: await store.nextCredentialVersion(context.organizationId, current.credential.id),
         rotatedFromId: current.credential.id,
         idempotencyKey,

@@ -3,7 +3,6 @@ import {
   connectionProposals,
   neverCreates,
   type ProposalAccess,
-  proposalWallet,
   refuseMismatchedAnswer,
 } from "./admitted-transfer-proposer";
 
@@ -34,10 +33,7 @@ export function signingProposalObserver(
     async status(externalId) {
       const access = await loadAccess();
       return refuseMismatchedAnswer(
-        (await proposalsFor(access)).status(
-          { by: "external_id", id: externalId },
-          proposalWallet(access)
-        ),
+        (await proposalsFor(access)).status({ by: "external_id", id: externalId }, access.wallet),
         ["conflict"],
         "Fireblocks proposal identity changed"
       );

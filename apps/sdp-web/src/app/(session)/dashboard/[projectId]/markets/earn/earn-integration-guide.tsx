@@ -28,13 +28,12 @@ import {
   earnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
-import { earnProviderLabel, earnStrategyLiquidityLabel } from "./earn-format";
+import { earnProviderLabel, earnStrategyLiquidityLabel, formatProviderApy } from "./earn-format";
 import {
   buildEarnIntegrationSections,
   buildEarnServerIntegration,
   type EarnIntegrationSections,
 } from "./earn-integration-snippets";
-import { formatProviderApy } from "./earn-market-presentation";
 import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsModal } from "./strategy-details-modal";
@@ -115,7 +114,7 @@ export function EarnIntegrationGuide({
   const t = useTranslations();
   const locale = useLocale();
   const { sdpEnvironment } = useDashboardWorkspace();
-  // The project's own shelf, as an API key would see it. Only Treasury previews mainnet.
+  // The project's own shelf, as an API key would see it. Only the Strategies tab previews mainnet.
   const { strategies, error, isLoading } = useEarnStrategies();
   const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(
     initialStrategyId ?? null

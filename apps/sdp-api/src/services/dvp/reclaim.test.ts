@@ -33,9 +33,10 @@ import { conflict } from "@/lib/errors";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { acceptTransaction, buildDvpTradeRow, createTestSponsor } from "@/test/fixtures/dvp";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 
-const createOrgSignerForCustodyWallet = vi.hoisted(() => vi.fn());
+const custodySigner = spyOnCustodySigner();
 const sendTransaction = vi.hoisted(() => vi.fn());
 const readDvpAccounts = vi.hoisted(() => vi.fn());
 const verifySwapDvpAccount = vi.hoisted(() => vi.fn());
@@ -53,7 +54,6 @@ const fetchMaybeMint = vi.hoisted(() => vi.fn());
 
 let partySigner: Awaited<ReturnType<typeof generateKeyPairSigner>>;
 
-vi.mock("@/services/solana/signer", () => ({ createOrgSignerForCustodyWallet }));
 vi.mock("./read-chain", () => ({ readDvpAccounts }));
 vi.mock("./funding-receipt", () => ({ readDvpFundingReceipt }));
 vi.mock("@sdp/dvp", async (importOriginal) => ({
@@ -156,7 +156,7 @@ describe("reclaimDvpTradeLeg", () => {
     vi.clearAllMocks();
     const sponsor = await createTestSponsor();
     partySigner = await generateKeyPairSigner();
-    createOrgSignerForCustodyWallet.mockResolvedValue(partySigner);
+    custodySigner.mockResolvedValue(partySigner);
     readDvpAccounts.mockResolvedValue({
       trade: { address: trade().swapDvp, exists: true },
       legA: { exists: true, amount: 1000n, frozen: false },
@@ -354,7 +354,7 @@ describe("reclaimDvpTradeLeg", () => {
       details: { reason: DVP_LEG_REFUSAL.legFundingInProgress },
     });
     expect(readDvpFundingReceipt).not.toHaveBeenCalled();
-    expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+    expect(custodySigner).not.toHaveBeenCalled();
     expect(sendTransaction).not.toHaveBeenCalled();
   });
 
@@ -448,7 +448,7 @@ describe("reclaimDvpTradeLeg", () => {
   // The program only accepts the party. A wallet whose key no longer resolves
   // to that address would build a transaction it refuses.
   it("refuses when the custody signer is not the party address", async () => {
-    createOrgSignerForCustodyWallet.mockResolvedValue(await generateKeyPairSigner());
+    custodySigner.mockResolvedValue(await generateKeyPairSigner());
 
     await expect(reclaimDvpTradeLeg(context, trade(), RECLAIMER_A)).rejects.toMatchObject({
       message: expect.stringMatching(/no longer signs as side a's party/),

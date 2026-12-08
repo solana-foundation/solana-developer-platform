@@ -13,7 +13,7 @@ program creation, allocation configuration or automation.
   rates and execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
   as `catalogue_only`; editing the shelf changes the listing and admission together.
   It answers the project's own cluster. Only a dashboard session may pass
-  `cluster` (the Treasury mainnet preview); an API key that sends it gets 400.
+  `cluster` (the Strategies tab's mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
@@ -195,7 +195,7 @@ Use `awaiting_signature` while configured-wallet signing is pending and
 and approval policy remain custody internals. Do not add an Earn approval
 endpoint, status or second submit call to acknowledge provider-side signing.
 
-Use existing signing and sponsorship waists, `createOrgSignerForCustodyWallet`
+Use existing signing and sponsorship waists, `CustodyRuntimeTargets#signer`
 and `createSponsorshipFeePayment`, with the movement from `MOVEMENTS`. Every
 worker reconstructs the original action principal and rechecks its current
 credential, action grant, wallet binding and admission before a new effect.
@@ -302,6 +302,18 @@ A withdrawal through a selector that names a tracked holding resolves to it,
 as position detail does, and keeps its cost basis. An imported holding stays
 visible and active without a successful movement, so a failed first exit never
 hides it.
+
+`costBasis` (finalized deposits minus observed payouts) and `earned` (holding
+value, `parIntermediate` included, minus `costBasis`) come from one
+`aggregatePositionLedgers` read per request, after every live read. Movements
+are recorded before broadcast, so anything the live value reflects has a row.
+Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
+movement or an open queued request. A ledger change within
+`LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
+withholds `earned` only: the balance may predate it. Only financial transitions
+move `updated_at`, so polling never flaps it. A position uses only its own
+ledger. The summary combines every claim it collapses into one physical
+holding, and its totals are null while `costBasisCoverage` is `unknown`.
 
 Apply `packages/sdp-earn/CLAUDE.md`'s RPC budget: batch independent inputs, share
 identical concurrent work only within exact authorized scope, cache static facts

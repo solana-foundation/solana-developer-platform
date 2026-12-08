@@ -316,18 +316,18 @@ describe("Fireblocks RAW and program-call policy", () => {
     src: { ids },
     ...terms,
   });
-  it("reports both operations missing when no rule governs them", () => {
-    expect(signing([rule([["42", "VAULT"]])])).toEqual({ raw: missing, program_call: missing });
-    expect(signing([])).toEqual({ raw: missing, program_call: missing });
+  it("counts an operation no rule governs as blocked by Fireblocks' default", () => {
+    expect(signing([rule([["42", "VAULT"]])])).toEqual({ raw: present, program_call: present });
+    expect(signing([])).toEqual({ raw: present, program_call: present });
   });
   it("judges each operation on its own rules", () => {
-    expect(signing([vaultRule("RAW", { action: "2-TIER" })])).toEqual({
-      raw: present,
-      program_call: missing,
-    });
-    expect(signing([vaultRule("PROGRAM_CALL", { action: "BLOCK" })])).toEqual({
+    expect(signing([vaultRule("RAW", { action: "ALLOW" })])).toEqual({
       raw: missing,
       program_call: present,
+    });
+    expect(signing([vaultRule("PROGRAM_CALL", { action: "ALLOW" })])).toEqual({
+      raw: present,
+      program_call: missing,
     });
     // A wildcard transaction type governs both.
     expect(signing([vaultRule("*", { action: "2-TIER" })])).toEqual({
@@ -348,11 +348,11 @@ describe("Fireblocks RAW and program-call policy", () => {
     ).toEqual(present);
   });
   it("judges only rules for the Solana asset or any asset", () => {
-    expect(signing([{ ...vaultRule("RAW", { action: "2-TIER" }), asset: "ETH" }]).raw).toEqual(
-      missing
-    );
-    expect(signing([{ ...vaultRule("RAW", { action: "2-TIER" }), asset: "SOL" }]).raw).toEqual(
+    expect(signing([{ ...vaultRule("RAW", { action: "ALLOW" }), asset: "ETH" }]).raw).toEqual(
       present
+    );
+    expect(signing([{ ...vaultRule("RAW", { action: "ALLOW" }), asset: "SOL" }]).raw).toEqual(
+      missing
     );
   });
   it("keeps an ALLOW missing when it names any vault or no signer", () => {
@@ -372,8 +372,8 @@ describe("Fireblocks RAW and program-call policy", () => {
     ).toEqual(missing);
   });
   it("ignores another vault's rules and keeps unreadable matching rules unknown", () => {
-    expect(signing([vaultRule("RAW", { action: "2-TIER" }, [["43", "VAULT"]])]).raw).toEqual(
-      missing
+    expect(signing([vaultRule("RAW", { action: "ALLOW" }, [["43", "VAULT"]])]).raw).toEqual(
+      present
     );
     expect(signing([vaultRule("RAW", { action: "MAYBE" })]).raw).toEqual(unread);
     expect(

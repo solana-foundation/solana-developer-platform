@@ -2,7 +2,7 @@ import {
   Badge as SolanaBadge,
   type BadgeProps as SolanaBadgeProps,
 } from "@solana/design-system/badge";
-import type { PropsWithChildren } from "react";
+import type { CSSProperties, PropsWithChildren } from "react";
 
 import { cn } from "./cn";
 
@@ -22,15 +22,26 @@ const variantClassNames: Record<BadgeVariant, string> = {
   warning: "bg-warning-bg text-warning",
   danger: "bg-error-bg text-error",
   info: "bg-info-bg text-info",
-  outline: "border border-border-default bg-transparent font-medium text-secondary",
+  outline: "bg-transparent font-medium text-secondary",
 };
 
-function Badge({ className, variant = "default", ...props }: BadgeProps) {
+/**
+ * The design system sets every badge's border color inline, at 6% of its text color, over any
+ * border class, and on a dark page that border vanishes. An outline badge is only its border,
+ * so it sets `--border-l` inline: the token behind `border-border-default`, since the inlined
+ * Tailwind theme defines no `--color-border-default` at runtime.
+ */
+const variantStyles: Partial<Record<BadgeVariant, CSSProperties>> = {
+  outline: { borderColor: "var(--border-l)" },
+};
+
+function Badge({ className, style, variant = "default", ...props }: BadgeProps) {
   return (
     <SolanaBadge
       data-variant={variant}
       variant="default"
       className={cn("!rounded-sm font-semibold", variantClassNames[variant], className)}
+      style={{ ...variantStyles[variant], ...style }}
       {...props}
     />
   );

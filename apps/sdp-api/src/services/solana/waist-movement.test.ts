@@ -1,14 +1,20 @@
 import type { MovementId, MovementOf } from "@sdp/types/movements";
 import type { SdpModule } from "@sdp/types/release-channels";
 import { describe, expectTypeOf, it } from "vitest";
+import {
+  CustodyRuntimeTargets,
+  type CustodyWalletRef,
+} from "@/services/custody/signing/custody-runtime-target";
 import { createIssuanceSponsor } from "@/services/issuance/sponsored-submitter";
 import { sendSubscriptionInstructions } from "@/services/payments/recurring-payments/shared";
 import { createPrivateChannelSigner } from "@/services/private-channels/wallet-access";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { createSponsorshipFeePayment, type SponsorshipScope } from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 
 declare const env: Env;
+declare const custody: CustodyRuntimeTargets;
+declare const ref: CustodyWalletRef;
+declare const binding: Parameters<CustodyRuntimeTargets["proposalRecovery"]>[1];
 declare const scope: SponsorshipScope;
 declare const movement: MovementId;
 declare const wallet: Parameters<typeof createPrivateChannelSigner>[3];
@@ -21,13 +27,29 @@ const subject = { custodyWalletId: "wallet" };
  * only; never called.
  */
 function waistMovementTypeChecks(): void {
-  void createOrgSignerForCustodyWallet<"payments">(env, "o", "p", "w", "payments.transfer");
+  void custody.signer<"payments">(ref, "payments.transfer");
   // @ts-expect-error Another module's exit does not compile.
-  void createOrgSignerForCustodyWallet<"payments">(env, "o", "p", "w", "earn.withdraw");
+  void custody.signer<"payments">(ref, "earn.withdraw");
   // @ts-expect-error A call that names no module admits no movement.
-  void createOrgSignerForCustodyWallet(env, "o", "p", "w", "payments.transfer");
+  void custody.signer(ref, "payments.transfer");
   // @ts-expect-error A wide `MovementId` does not narrow to the module.
-  void createOrgSignerForCustodyWallet<"payments">(env, "o", "p", "w", movement);
+  void custody.signer<"payments">(ref, movement);
+
+  void custody.transferHandle<"payments">(ref, "payments.transfer");
+  // @ts-expect-error Another module's exit does not compile.
+  void custody.transferHandle<"payments">(ref, "earn.withdraw");
+  // @ts-expect-error A call that names no module admits no movement.
+  void custody.transferHandle(ref, "payments.transfer");
+
+  void custody.proposalRecovery<"payments">(ref, binding, "payments.transfer");
+  // @ts-expect-error Another module's exit does not compile.
+  void custody.proposalRecovery<"payments">(ref, binding, "earn.withdraw");
+  // @ts-expect-error A call that names no module admits no movement.
+  void custody.proposalRecovery(ref, binding, "payments.transfer");
+
+  void custody.transactionHandle(ref, "earn.deposit");
+  // @ts-expect-error The Earn transaction handle takes only Earn movements.
+  void custody.transactionHandle(ref, "payments.transfer");
 
   createSponsorshipFeePayment<"dvp">(env, scope, "dvp.cancel", subject);
   // @ts-expect-error Another module's exit does not compile.
@@ -54,14 +76,14 @@ describe("signing waist movements", () => {
   });
 
   it("narrows each waist to the named module's movements", () => {
-    expectTypeOf(createOrgSignerForCustodyWallet<"earn">)
-      .parameter(4)
+    expectTypeOf(CustodyRuntimeTargets.prototype.signer<"earn">)
+      .parameter(1)
       .toEqualTypeOf<MovementOf<"earn">>();
     expectTypeOf(createSponsorshipFeePayment<"ramps">)
       .parameter(2)
       .toEqualTypeOf<MovementOf<"ramps">>();
-    expectTypeOf(createOrgSignerForCustodyWallet<SdpModule>)
-      .parameter(4)
+    expectTypeOf(CustodyRuntimeTargets.prototype.signer<SdpModule>)
+      .parameter(1)
       .toEqualTypeOf<MovementId>();
   });
 });

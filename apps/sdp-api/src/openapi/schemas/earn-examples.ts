@@ -57,8 +57,8 @@ export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address
 
 /**
  * The open position the example deposit created: 100 USDC bought 98.41 shares,
- * since worth 100.37 USDC. One state that can really occur, unlike an example
- * assembled field by field.
+ * since worth 100.37 USDC, so 0.37 USDC earned. One state that can really
+ * occur, unlike an example assembled field by field.
  */
 export const EARN_POSITION_EXAMPLE = {
   id: IDS.position,
@@ -76,6 +76,8 @@ export const EARN_POSITION_EXAMPLE = {
   source: { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE },
   strategyId: IDS.strategy,
   costBasisKnown: true,
+  costBasis: "100",
+  earned: "0.37",
 } satisfies EarnCorePosition;
 
 /** The same position read with the deposit's movement ID as `afterMovementIds`. */
@@ -94,6 +96,8 @@ const EXAMPLE_TOKEN_TOTAL = {
   positionCount: 1,
   unavailablePositionCount: 0,
   tokenValue: "100.37",
+  costBasis: "100",
+  earned: "0.37",
 };
 
 /** One wallet's only position, read with `includeSummary=true`. */

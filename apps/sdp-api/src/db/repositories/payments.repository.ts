@@ -1,5 +1,7 @@
 import { PAYMENT_TRANSFER_ID_PREFIX } from "@sdp/payments/ramps/shared";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { CustodyProvider } from "@sdp/types/custody";
+import type { CustodyProposalProviderPhase } from "@sdp/types/custody-proposals";
 import type {
   PaymentTransferStatus,
   PaymentTransferType,
@@ -63,10 +65,21 @@ export interface PaymentTransferRow {
   audit_intent_id: string | null;
   created_at: string;
   updated_at: string;
+  /** The transfer's custody proposal, read in the same statement; null when it proposes none. */
+  proposal: {
+    provider: CustodyProvider;
+    phase: CustodyProposalProviderPhase;
+    providerStatus: string | null;
+    providerSubStatus: string | null;
+  } | null;
 }
 
 /** A transfer row the repository has proven is a ramp transfer. */
 export type RampPaymentTransferRow = PaymentTransferRow & { type: RampTransferType };
+
+export type FireblocksPaymentTransferRow = PaymentTransferRow & {
+  proposal: NonNullable<PaymentTransferRow["proposal"]> & { provider: "fireblocks" };
+};
 
 /** A transfer row the repository has proven carries the signed submission saved before its send. */
 export type SignedSubmissionTransferRow = PaymentTransferRow & {
@@ -117,6 +130,11 @@ export interface CreatePaymentTransferInput {
   initiatedByPrincipal?: MoneyPrincipal | null;
   idempotencyKey?: string | null;
   idempotencyFingerprint?: string | null;
+  /**
+   * The custody proposal a proposing wallet's transfer carries. It is written in the same
+   * statement as the transfer, so a transfer that proposes never exists without its proposal.
+   */
+  custodyProposal: { provider: CustodyProvider; binding: Record<string, unknown> } | null;
 }
 
 export interface UpdatePaymentTransferInput {
@@ -234,13 +252,6 @@ type GetTransferByProviderReferenceInput = {
 );
 
 export interface PaymentsRepository {
-  /** Exactly one provider submission attempt per durable Fireblocks intent. */
-  claimFireblocksTransferSubmission(input: {
-    transferId: string;
-    organizationId: string;
-    projectId: string;
-    now: string;
-  }): Promise<PaymentTransferRow | null>;
   createTransfer(input: CreatePaymentTransferInput): Promise<PaymentTransferRow | null>;
   /**
    * Claims an awaiting off-ramp row for its crypto deposit transaction through

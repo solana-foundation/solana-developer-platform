@@ -5,12 +5,11 @@ import {
 } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
-import { AppError, badRequest, internalError, notFound } from "@/lib/errors";
+import { AppError, badRequest, internalError } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import type { AuthorizeInput } from "@/middleware/authorize";
 import { markIdempotencyRerunnable } from "@/middleware/idempotency";
 import { findProjectOperationalWallet } from "@/routes/custody/handlers/wallets";
-import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import type { AppContext } from "./context";
 
 /**
@@ -27,8 +26,6 @@ function body<T>(input: AuthorizeInput): T {
   // SAFETY: each check is mounted after validateBody with the route's schema.
   return input.body as T;
 }
-
-const walletNotFound = () => notFound("Custody wallet");
 
 /**
  * The named wallet belongs to the caller's project, whatever its status or its
@@ -126,23 +123,6 @@ export async function authorizeWalletFaucet(c: AppContext, input: AuthorizeInput
     true,
     () => new AppError("NOT_FOUND", "Wallet not found")
   );
-}
-
-/** Wallet delete: the wallet the body names. */
-export async function authorizeDeleteWallet(c: AppContext, input: AuthorizeInput): Promise<void> {
-  const walletId = body<{ walletId: string }>(input).walletId;
-  await assertCustodyWalletInProject(c, walletId, false, walletNotFound);
-  // A selected key reaches only the wallets it lists (HOO-2099): the record
-  // the handler would deactivate is checked here, before the key is claimed.
-  const auth = getAuth(c);
-  const owned = await new CustodyRuntimeTargets(getDb(c.env), c.env).findOwnedWalletForMutation({
-    organizationId: auth.organizationId,
-    projectId: requireProjectId(c),
-    walletId,
-  });
-  if (owned && !walletAccessAllows(auth.walletAccess, owned.id)) {
-    throw walletNotFound();
-  }
 }
 
 /**

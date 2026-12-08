@@ -1,6 +1,5 @@
 import type { PreparedStatement } from "@/db/client";
-import { isPostgresUniqueViolation } from "@/db/postgres-utils";
-import { conflict, notFound } from "@/lib/errors";
+import { notFound } from "@/lib/errors";
 import type { SigningProviderType } from "@/services/adapters/signing";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -147,24 +146,6 @@ export class CustodyConfigStore {
     }
 
     return this.mapWalletRow(row);
-  }
-
-  /**
-   * Get the project's active Managed wallets for a provider, oldest first with ID as a tie-break.
-   */
-  async getWallets(scope: ManagedWalletScope): Promise<ManagedCustodyWallet[]> {
-    const { results } = await this.db
-      .prepare(
-        `SELECT * FROM custody_wallets
-         WHERE organization_id = ? AND project_id = ? AND provider = ?
-           AND custody_connection_id IS NULL
-           AND status = 'active'
-         ORDER BY created_at ASC, id ASC`
-      )
-      .bind(scope.organizationId, scope.projectId, scope.provider)
-      .all<CustodyWalletRow>();
-
-    return results.map(this.mapWalletRow);
   }
 
   /**
@@ -327,103 +308,6 @@ export class CustodyConfigStore {
       .first<CustodyWalletLookupRow>();
 
     return row ? this.mapWalletLookupRow(row) : null;
-  }
-
-  /**
-   * Deactivate one of the project's active Managed wallets for a provider.
-   */
-  async deactivateWallet(scope: ManagedWalletScope, walletId: string): Promise<void> {
-    const existing = await this.db
-      .prepare(
-        `SELECT id
-         FROM custody_wallets
-         WHERE organization_id = ? AND project_id = ? AND provider = ?
-           AND custody_connection_id IS NULL
-           AND wallet_id = ? AND status = 'active'
-         LIMIT 1`
-      )
-      .bind(scope.organizationId, scope.projectId, scope.provider, walletId)
-      .first<{ id: string }>();
-
-    if (!existing) {
-      throw notFound("Custody wallet");
-    }
-
-    await this.assertNotLoadBearingDvpAuthority(existing.id);
-
-    // Only the caller whose update moves the row off active goes on to the provider delete.
-    const deactivated = await this.db
-      .prepare(
-        `UPDATE custody_wallets
-         SET status = 'inactive', updated_at = STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ? AND status = 'active'
-         RETURNING id`
-      )
-      .bind(existing.id)
-      .first<{ id: string }>();
-
-    if (!deactivated) {
-      throw notFound("Custody wallet");
-    }
-  }
-
-  /**
-   * Refuses to deactivate a settlement authority that open trades depend on.
-   *
-   * The authority is a PDA seed on every trade created under it, so it cannot
-   * be swapped after the fact: deactivating one with open trades makes each of
-   * them permanently unsettleable and unrefundable BY ANYONE, including the
-   * counterparty who has already paid into an escrow. Nothing recovers that.
-   *
-   * Only trades that are still open block it. Once they are all closed the
-   * wallet is ordinary again and this stops caring.
-   */
-  private async assertNotLoadBearingDvpAuthority(custodyWalletId: string): Promise<void> {
-    const blocking = await this.db
-      .prepare(
-        `SELECT COUNT(*) AS open_trades
-           FROM dvp_settlement_wallets s
-           JOIN dvp_trades t
-             ON t.project_id = s.project_id
-            AND t.status IN ('creating', 'created', 'partially_funded', 'funded', 'expired')
-          WHERE s.custody_wallet_id = ?`
-      )
-      .bind(custodyWalletId)
-      .first<{ open_trades: number | string }>();
-
-    const openTrades = Number(blocking?.open_trades ?? 0);
-    if (openTrades > 0) {
-      throw conflict(
-        `This wallet is the DvP settlement authority for ${openTrades} open trade(s). It is part of each trade's on-chain address, so deactivating it would leave them permanently unsettleable — settle or cancel them first.`
-      );
-    }
-  }
-
-  /**
-   * Reactivate the wallet record a failed external delete just deactivated,
-   * named by its row id so no other inactive record for the same provider
-   * wallet comes back. A Managed wallet that became active under the same
-   * provider wallet id in the meantime holds that id (unique index from
-   * migration 0251), so the record stays inactive and this answers 409.
-   */
-  async reactivateWallet(scope: ManagedWalletScope, custodyWalletId: string): Promise<void> {
-    try {
-      await this.db
-        .prepare(
-          `UPDATE custody_wallets
-           SET status = 'active', updated_at = STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
-           WHERE id = ? AND organization_id = ? AND project_id = ? AND provider = ?
-             AND custody_connection_id IS NULL
-             AND status = 'inactive'`
-        )
-        .bind(custodyWalletId, scope.organizationId, scope.projectId, scope.provider)
-        .run();
-    } catch (error) {
-      if (isPostgresUniqueViolation(error)) {
-        throw conflict("Another active custody wallet holds this provider wallet");
-      }
-      throw error;
-    }
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

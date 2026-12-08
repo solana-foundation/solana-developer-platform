@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
-import { earnCoreClient } from "@/lib/earn-core-data";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
@@ -64,16 +64,21 @@ export function earnVaultPositionsRefreshInterval(
  * Read the complete strategy catalogue for the shelf. Tables sort locally, so
  * every page is required before rendering catalogue totals or ordering.
  *
- * Omit `cluster` everywhere except the Treasury page's mainnet preview. Omitted,
- * the API answers the project's own shelf (the one a caller can act on). Named,
- * it reads that cluster's curated shelf, whose rows arrive `fundable: false`
- * from a sandbox project. The API accepts it from a dashboard session only.
+ * Omit `cluster` everywhere except the mainnet preview on Earn's Strategies
+ * tab. Omitted, the API answers the project's own shelf (the one a caller can
+ * act on). Named, it reads that cluster's curated shelf, whose rows arrive
+ * `fundable: false` from a sandbox project. The API accepts it from a
+ * dashboard session only.
  */
 export async function fetchEarnStrategies(cluster?: SolanaCluster): Promise<EarnCoreStrategy[]> {
   const strategies: EarnCoreStrategy[] = [];
 
   for (let page = 1; page <= EARN_PAGE_LIMIT; page += 1) {
-    const discovery = await earnCoreClient.discovery({ page, pageSize: EARN_PAGE_SIZE, cluster });
+    const discovery = await earnDashboardClient.discovery({
+      page,
+      pageSize: EARN_PAGE_SIZE,
+      cluster,
+    });
     const body = { data: discovery };
 
     strategies.push(...body.data.strategies);
@@ -105,8 +110,8 @@ export function useEarnStrategies(options?: {
   // No focus refetch: catalogue figures move only on the five-minute metrics
   // cron, so a focus would re-page the whole shelf for nothing new. A reload
   // or the page's own Refresh reads it again. A surface that must track the
-  // cron between reloads — the Treasury shelves, whose rows carry the vault
-  // composition snapshot — opts into `refreshIntervalMs` instead.
+  // cron between reloads (the Strategies tab's shelves, whose rows carry the
+  // vault composition snapshot) opts into `refreshIntervalMs` instead.
   const { data, error, isLoading, mutate } = useSWR(
     earnQueryKeys.strategies({ cluster: cluster ?? "environment-default" }),
     () => fetchEarnStrategies(cluster),
@@ -116,7 +121,10 @@ export function useEarnStrategies(options?: {
       refreshInterval: options?.refreshIntervalMs,
     }
   );
-  return { strategies: data, error, isLoading, refresh: () => void mutate() };
+  const refresh = async () => {
+    await mutate();
+  };
+  return { strategies: data, error, isLoading, refresh };
 }
 
 /** The keyset page both live-position collections return. */
@@ -376,7 +384,7 @@ async function readTargetedVaultPositions(
       let strongestMovementId: string | undefined;
       for (let index = 0; !stopped && index < ids.length; index += 100) {
         const batch = ids.slice(index, index + 100);
-        const position = await earnCoreClient.position(positionId, {
+        const position = await earnDashboardClient.position(positionId, {
           afterMovementIds: batch.join(","),
         });
         const context = earnBalanceReadContextSchema.parse(position.balanceReadContext);
@@ -640,30 +648,6 @@ export function useEarnVaultPositions() {
   return { positions: data?.positions, reads, error, isLoading, refresh };
 }
 
-/**
- * Reads every live position for exactly one partner end-user wallet.
- * Kept at the strict dashboard boundary for the planned wallet drill-down.
- */
-export async function fetchEarnWalletPositions(
-  ownerAddress: string
-): Promise<Array<Omit<EarnWalletPosition, "createdAt"> & { createdAt: string | null }>> {
-  const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
-    (query) =>
-      `/api/dashboard/markets/earn/positions?sourceType=address&ownerAddress=${encodeURIComponent(ownerAddress)}&discover=true&${query}`,
-    "Wallet positions"
-  );
-  return positions.map((position) => {
-    if (!("ownerAddress" in position.source) || position.source.ownerAddress !== ownerAddress) {
-      throw new Error("Invalid owner-address position identity");
-    }
-    return {
-      ...position,
-      createdAt: position.createdAt,
-      ownerAddress: position.source.ownerAddress,
-    };
-  });
-}
-
 /** One per-token aggregate; `tokenValue` is absent when any position is unavailable. */
 const earnWalletTokenTotalSchema: z.ZodType<EarnWalletTokenTotal> = z.object({
   tokenMint: z.string(),
@@ -728,7 +712,7 @@ const earnWalletPositionSummarySchema: z.ZodType<EarnWalletPositionSummary> = z.
 });
 
 export async function fetchEarnWalletPositionSummary(): Promise<EarnWalletPositionSummary> {
-  const response = await earnCoreClient.positions({
+  const response = await earnDashboardClient.positions({
     sourceType: "address",
     includeSummary: true,
     includeOwnerAddresses: true,

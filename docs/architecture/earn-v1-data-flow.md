@@ -117,7 +117,7 @@ becomes a payout movement.
 > scoped to the OWN lanes: every non-production environment additionally
 > carries a browse-only MIRROR of production's accepted mainnet shelf, written
 > by the same single writer, delisted within its own cluster sub-shelf, and
-> served only to the dashboard's Treasury page as a preview (`cluster` is a
+> served only to the dashboard's Strategies tab as a preview (`cluster` is a
 > dashboard-session parameter; API keys get 400). Mirrored rows derive
 > `fundable: false` and every provider mutation
 > refuses them, so the gates above are unchanged: the curated mainnet

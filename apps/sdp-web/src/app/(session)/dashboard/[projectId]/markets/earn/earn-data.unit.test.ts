@@ -11,7 +11,6 @@ import {
   fetchEarnStrategies,
   fetchEarnVaultPositions,
   fetchEarnWalletPositionSummary,
-  fetchEarnWalletPositions,
   readEarnVaultPositions,
 } from "./earn-data";
 
@@ -109,7 +108,7 @@ function stubCatalogue(total: number, pageSize = 100) {
   return { calls, fetchMock };
 }
 
-beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/treasury-solutions"));
+beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/earn"));
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -315,6 +314,77 @@ describe("fetchEarnVaultPositions", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("throws when the feed keeps minting fresh cursors past the safety limit", async () => {
+    let page = 0;
+    const fetchMock = vi.fn(async () => {
+      const current = page;
+      page += 1;
+      return new Response(
+        JSON.stringify({
+          data: {
+            positions: Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
+            hasMore: true,
+            nextCursor: `cursor_${current}`,
+          },
+        }),
+        { headers: { "Content-Type": "application/json" } }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchEarnVaultPositions()).rejects.toThrow(
+      "Vault positions pagination exceeded its safety limit"
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(20);
+  });
+
+  it("accepts a twentieth page that ends the feed without a twenty-first request", async () => {
+    // The boundary this pins: the last allowed page may still be the one that
+    // closes the feed. An off-by-one in the loop bound would either reject
+    // this final page or fire an unnecessary extra request.
+    let page = 0;
+    const fetchMock = vi.fn(async () => {
+      const current = page;
+      page += 1;
+      return new Response(
+        JSON.stringify({
+          data: {
+            positions: Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
+            hasMore: current < 19,
+            nextCursor: current < 19 ? `cursor_${current}` : null,
+          },
+        }),
+        { headers: { "Content-Type": "application/json" } }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchEarnVaultPositions()).resolves.toHaveLength(20 * 100);
+    expect(fetchMock).toHaveBeenCalledTimes(20);
+  });
+
+  it("fails loudly when a cursor repeats", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              positions: Array.from({ length: 100 }, () => vaultPosition("vault_1")),
+              hasMore: true,
+              nextCursor: "same_cursor",
+            },
+          }),
+          { headers: { "Content-Type": "application/json" } }
+        )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchEarnVaultPositions()).rejects.toThrow(
+      "Vault positions pagination did not advance"
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 function walletPosition(
@@ -337,102 +407,6 @@ function walletPosition(
 }
 
 describe("wallet position reads", () => {
-  it("pages one wallet to the end", async () => {
-    const pages = [
-      {
-        positions: Array.from({ length: 100 }, () => walletPosition("p1")),
-        hasMore: true,
-        nextCursor: "cursor_1",
-      },
-      { positions: [walletPosition("p2")], hasMore: false, nextCursor: null },
-    ];
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ data: pages.shift() }), {
-          headers: { "Content-Type": "application/json" },
-        })
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      fetchEarnWalletPositions("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
-    ).resolves.toHaveLength(101);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("throws when a wallet feed keeps minting fresh cursors past the safety limit", async () => {
-    let page = 0;
-    const fetchMock = vi.fn(async () => {
-      const current = page;
-      page += 1;
-      return new Response(
-        JSON.stringify({
-          data: {
-            positions: Array.from({ length: 100 }, () => walletPosition(`p${current}`)),
-            hasMore: true,
-            nextCursor: `cursor_${current}`,
-          },
-        }),
-        { headers: { "Content-Type": "application/json" } }
-      );
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      fetchEarnWalletPositions("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
-    ).rejects.toThrow("Wallet positions pagination exceeded its safety limit");
-    expect(fetchMock).toHaveBeenCalledTimes(20);
-  });
-
-  it("accepts a twentieth page that ends the feed without a twenty-first request", async () => {
-    // The boundary this pins: the last allowed page may still be the one that
-    // closes the feed. An off-by-one in the loop bound would either reject
-    // this final page or fire an unnecessary extra request.
-    let page = 0;
-    const fetchMock = vi.fn(async () => {
-      const current = page;
-      page += 1;
-      return new Response(
-        JSON.stringify({
-          data: {
-            positions: Array.from({ length: 100 }, () => walletPosition(`p${current}`)),
-            hasMore: current < 19,
-            nextCursor: current < 19 ? `cursor_${current}` : null,
-          },
-        }),
-        { headers: { "Content-Type": "application/json" } }
-      );
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      fetchEarnWalletPositions("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
-    ).resolves.toHaveLength(20 * 100);
-    expect(fetchMock).toHaveBeenCalledTimes(20);
-  });
-
-  it("fails loudly when a wallet cursor repeats", async () => {
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            data: {
-              positions: Array.from({ length: 100 }, () => walletPosition("p1")),
-              hasMore: true,
-              nextCursor: "same_cursor",
-            },
-          }),
-          { headers: { "Content-Type": "application/json" } }
-        )
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(
-      fetchEarnWalletPositions("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
-    ).rejects.toThrow("Wallet positions pagination did not advance");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
   it("returns the complete aggregate summary", async () => {
     vi.stubGlobal(
       "fetch",
@@ -467,6 +441,8 @@ describe("wallet position reads", () => {
                           positionCount: 1,
                           unavailablePositionCount: 0,
                           tokenValue: "1.05",
+                          costBasis: "1",
+                          earned: "0.05",
                         },
                       ],
                     },
@@ -478,6 +454,8 @@ describe("wallet position reads", () => {
                       positionCount: 3,
                       unavailablePositionCount: 0,
                       tokenValue: "3.15",
+                      costBasis: "3",
+                      earned: "0.15",
                     },
                   ],
                 },
@@ -589,7 +567,7 @@ describe("earnVaultPositionsRefreshInterval", () => {
   });
 
   it("idles once a read lists no position", () => {
-    // A first position only arrives through a movement Treasury reads directly.
+    // A first position only arrives through a movement the holdings workspace reads directly.
     expect(earnVaultPositionsRefreshInterval(read([]))).toBe(120_000);
   });
 
