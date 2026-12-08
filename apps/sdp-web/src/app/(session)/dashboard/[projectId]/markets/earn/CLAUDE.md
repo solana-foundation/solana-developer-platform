@@ -73,8 +73,9 @@ Network failures retain backoff and never count as missing rows.
 The default activity view polls active work and the newest 50 movement history
 entries. The history query excludes preparations before pagination. The active
 query still includes route choices waiting on the project.
-Older pages load on demand and keep their snapshot while expanded; the tab
-row's read stamp returns the list to the newest page. Paging state lives in one
+Older pages load on demand and keep their snapshot while expanded. In that case
+Markets reads a live newest page without changing the saved cursor. The tab
+row's read stamp returns Movements to the newest page. Paging state lives in one
 cache key every reader shares (the stamp refreshes the workspace's reader, not
 the list's), so a refresh clears a failed page, drops one still loading, and
 holds Load more until the newest page is read. Retain a pending row until shared observation

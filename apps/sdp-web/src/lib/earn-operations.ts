@@ -13,6 +13,15 @@ export function isEarnOperationTerminal(operation: Operation): boolean {
 }
 
 const OPERATIONS_HISTORY_PAGE_SIZE = 50;
+const OPERATIONS_POLL_MS = 15_000;
+
+function readMovementHistory(cursor?: string) {
+  return earnDashboardClient.operations({
+    status: "movement",
+    limit: OPERATIONS_HISTORY_PAGE_SIZE,
+    cursor,
+  });
+}
 
 /** One cache owns live work and the history snapshot the user is reading. */
 export interface EarnOperationsFeed {
@@ -191,12 +200,7 @@ export function useEarnOperations() {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
       fetchActiveOperations(),
-      expanded
-        ? undefined
-        : earnDashboardClient.operations({
-            status: "movement",
-            limit: OPERATIONS_HISTORY_PAGE_SIZE,
-          }),
+      expanded ? undefined : readMovementHistory(),
     ]);
     const previous = currentFeed();
     for (const operation of mergeOperations(
@@ -238,7 +242,7 @@ export function useEarnOperations() {
     };
   }
   const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
-    refreshInterval: 15_000,
+    refreshInterval: OPERATIONS_POLL_MS,
     revalidateOnFocus: true,
   });
   async function loadMore(): Promise<void> {
@@ -261,11 +265,7 @@ export function useEarnOperations() {
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
         revalidate: false,
       });
-      const page = await earnDashboardClient.operations({
-        status: "movement",
-        cursor,
-        limit: OPERATIONS_HISTORY_PAGE_SIZE,
-      });
+      const page = await readMovementHistory(cursor);
       if (outrun()) return;
       if (page.nextCursor === cursor) throw new Error("Earn operation pagination did not advance");
       await mutate(
@@ -296,6 +296,7 @@ export function useEarnOperations() {
       (paging?.stage.kind === "failed" ? paging.stage.error : undefined) ??
       progress?.error,
     isLoading,
+    historyExpanded: data?.expanded === true,
     hasMore: data?.nextCursor !== null && data?.nextCursor !== undefined,
     isLoadingMore: paging?.stage.kind === "loading",
     /** A refresh is reading the newest page, so Load more waits for it. */
@@ -319,6 +320,20 @@ export function useEarnOperations() {
       }
     },
   };
+}
+
+/**
+ * Read the newest movement page while the shared feed is pinned to older history.
+ * Markets is the only caller. The ordinary feed already reads this page when
+ * its history is unexpanded.
+ */
+export function useLatestEarnMovementHistory(enabled: boolean) {
+  const { data, isLoading } = useSWR(
+    enabled ? earnQueryKeys.latestMovementHistory() : null,
+    async () => (await readMovementHistory()).operations,
+    { keepPreviousData: false, refreshInterval: OPERATIONS_POLL_MS, revalidateOnFocus: true }
+  );
+  return { operations: data, isLoading };
 }
 
 /**

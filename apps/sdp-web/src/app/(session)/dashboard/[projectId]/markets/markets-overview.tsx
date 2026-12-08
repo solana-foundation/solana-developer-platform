@@ -40,7 +40,11 @@ import {
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
-import { useEarnOperations } from "@/lib/earn-operations";
+import {
+  mergeOperations,
+  useEarnOperations,
+  useLatestEarnMovementHistory,
+} from "@/lib/earn-operations";
 import { earnMovementHref, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import type { EarnCustodyPosition } from "./earn/earn-data";
@@ -488,18 +492,28 @@ function holdingsReadState({
 
 /** The activity sections share one feed and wait for its first answer. */
 function MarketsActivity({
+  historyExpanded,
   operations,
   positions,
   strategies,
 }: Pick<ComponentProps<typeof RecentMovements>, "positions" | "strategies"> & {
+  historyExpanded: boolean;
   operations: readonly Operation[] | undefined;
 }) {
-  const needsYou = useEarnNeedsYouItems(operations);
-  const recent = useMemo(() => recentEarnMovements(operations), [operations]);
+  const { operations: latest, isLoading } = useLatestEarnMovementHistory(historyExpanded);
+  const activity = useMemo(
+    () => (latest ? mergeOperations(operations ?? [], latest) : operations),
+    [operations, latest]
+  );
+  const needsYou = useEarnNeedsYouItems(activity);
+  const recent = useMemo(
+    () => recentEarnMovements(historyExpanded && latest === undefined ? undefined : activity),
+    [activity, historyExpanded, latest]
+  );
   return (
     <>
       <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={strategies} />
-      {recent?.length === 0 ? null : (
+      {isLoading || recent?.length === 0 ? null : (
         <RecentMovements movements={recent} positions={positions} strategies={strategies} />
       )}
     </>
@@ -523,7 +537,12 @@ function EarnMarketsOverview({
   const summary = useHoldingsSummary();
   const { allocation, balances, shelf } = summary;
   const { balancesRefreshing, positions, positionsError } = balances;
-  const { error: feedError, operations, refresh: refreshOperations } = useEarnOperations();
+  const {
+    error: feedError,
+    historyExpanded,
+    operations,
+    refresh: refreshOperations,
+  } = useEarnOperations();
 
   const hero = resolveMarketsHeroState({
     ...holdingsReadState(summary),
@@ -570,6 +589,7 @@ function EarnMarketsOverview({
         </div>
         {lower ? (
           <MarketsActivity
+            historyExpanded={historyExpanded}
             operations={operations}
             positions={positions}
             strategies={shelf.strategies}

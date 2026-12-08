@@ -406,6 +406,20 @@ describe("MarketsOverview", () => {
     ).toEqual([`${PROJECT}/markets/earn?tab=movements&transaction=failed`]);
   });
 
+  it("shows a recent movement that settled after the history snapshot expanded", () => {
+    mocks.feed = feed({ historyExpanded: true });
+    const newlySettled = deposit("newly-settled", "2026-12-07T12:00:00Z");
+    const readLatest = vi
+      .spyOn(earnOperations, "useLatestEarnMovementHistory")
+      .mockReturnValue({ operations: [newlySettled], isLoading: false });
+    renderOverview();
+    expect(readLatest).toHaveBeenCalledWith(true);
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")[1]?.querySelector("a")?.getAttribute("href")).toBe(
+      `${PROJECT}/markets/earn?tab=movements&transaction=newly-settled`
+    );
+  });
+
   it("holds what sits under the hero until the feed answers", () => {
     mocks.feed = feed({ operations: undefined });
     const { container } = renderOverview();

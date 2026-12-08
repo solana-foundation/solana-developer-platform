@@ -46,6 +46,7 @@ export function testEarnOperationsFeed(
     activeIds: [],
     error: undefined,
     isLoading: false,
+    historyExpanded: false,
     hasMore: false,
     isLoadingMore: false,
     isRefreshingHistory: false,
