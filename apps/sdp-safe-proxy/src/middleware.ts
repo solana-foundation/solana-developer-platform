@@ -27,6 +27,7 @@ export const requestLog: MiddlewareHandler<AppEnv> = async (c, next) => {
     cluster: null,
     endpoint: null,
     error: null,
+    store_cause: null,
     status: 0,
     duration_ms: 0,
   };

@@ -765,9 +765,12 @@ export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = PROVIDER_CREDENTIAL_STATUSES
 export const CREDENTIAL_SECRET_VERSION_STATES = ["enabled", "disabled", "destroyed"] as const;
 export type CredentialSecretVersionState = (typeof CREDENTIAL_SECRET_VERSION_STATES)[number];
 
-/** Each state names the states it may be reached from. `destroyed` is terminal. */
+/**
+ * Each state names the states it may be reached from. A version is born enabled; disabling is
+ * one-way (no account holds the permission to re-enable), and `destroyed` is terminal.
+ */
 export const CREDENTIAL_SECRET_VERSION_TRANSITIONS = {
-  enabled: ["disabled"],
+  enabled: [],
   disabled: ["enabled"],
   destroyed: ["enabled", "disabled"],
 } as const satisfies Record<CredentialSecretVersionState, readonly CredentialSecretVersionState[]>;

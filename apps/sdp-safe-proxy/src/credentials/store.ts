@@ -7,26 +7,38 @@ export interface CredentialVersion {
   state: CredentialSecretVersionState;
 }
 
+/** A version is born enabled; these are the states a caller may move it to. */
+export type CredentialVersionTarget = Exclude<CredentialSecretVersionState, "enabled">;
+
 /**
  * Customer credentials, one secret per credential id, named by the store. Payloads are opaque
  * validated JSON text. Every version is addressed exactly; nothing reads "the latest". Reads go to
- * the backing store on every call: nothing here caches a payload.
+ * the backing store on every call: nothing here caches a payload. Every call stops at `signal`,
+ * the deadline of the request it serves.
  */
 export interface CredentialStore {
   /**
    * Returns the first version's ref. Retry contract: a secret that exists with no version (a create
-   * whose answer was lost) is completed; one holding a version refuses with `exists`.
+   * whose answer was lost) is completed; one holding a version refuses with `exists`. When two
+   * creates race, the lowest-numbered version wins and the other answers `exists`.
    */
-  create(credentialId: string, provider: SafeProxyProvider, payload: string): Promise<string>;
-  addVersion(credentialId: string, payload: string): Promise<string>;
-  listVersions(credentialId: string): Promise<CredentialVersion[]>;
+  create(
+    credentialId: string,
+    provider: SafeProxyProvider,
+    payload: string,
+    signal: AbortSignal
+  ): Promise<string>;
+  addVersion(credentialId: string, payload: string, signal: AbortSignal): Promise<string>;
+  /** Oldest first: ascending by version number. */
+  listVersions(credentialId: string, signal: AbortSignal): Promise<CredentialVersion[]>;
   /** The payload of an enabled exact version; a disabled or destroyed one is `not_found`. */
-  read(ref: string): Promise<string>;
+  read(ref: string, signal: AbortSignal): Promise<string>;
   /** Follows `CREDENTIAL_SECRET_VERSION_TRANSITIONS`; a repeated change answers the current state. */
   changeVersionState(
     credentialId: string,
     version: number,
-    to: CredentialSecretVersionState
+    to: CredentialVersionTarget,
+    signal: AbortSignal
   ): Promise<CredentialVersion>;
 }
 
@@ -34,14 +46,37 @@ export const CREDENTIAL_STORE_FAILURES = [
   "invalid_ref",
   "not_found",
   "exists",
+  "version_destroyed",
   "transition_refused",
   "unavailable",
 ] as const;
 export type CredentialStoreFailure = (typeof CREDENTIAL_STORE_FAILURES)[number];
 
 export class CredentialStoreError extends Error {
-  constructor(readonly failure: CredentialStoreFailure) {
+  /**
+   * `storeCause` says why the store could not answer (an HTTP status and Google's status name, a
+   * deadline, a file operation); null for a refusal. It never carries a response body or a payload.
+   */
+  constructor(
+    readonly failure: CredentialStoreFailure,
+    readonly storeCause: string | null
+  ) {
     super(`credential store: ${failure}`);
     this.name = "CredentialStoreError";
   }
+}
+
+export function storeRefusal(
+  failure: Exclude<CredentialStoreFailure, "unavailable">
+): CredentialStoreError {
+  return new CredentialStoreError(failure, null);
+}
+
+/** The refusal for a change `credentialSecretVersionChange` refused from `state`. */
+export function versionChangeRefusal(state: CredentialSecretVersionState): CredentialStoreError {
+  return storeRefusal(state === "destroyed" ? "version_destroyed" : "transition_refused");
+}
+
+export function storeUnavailable(cause: string): CredentialStoreError {
+  return new CredentialStoreError("unavailable", cause);
 }

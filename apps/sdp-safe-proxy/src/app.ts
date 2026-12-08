@@ -2,14 +2,15 @@ import type { CustodyMode } from "@sdp/types/custody";
 import { Hono, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
-import { fromStore } from "./credentials/failures";
+import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "./credentials/failures";
 import { credentialFromPayload } from "./credentials/payload";
 import { credentialRoutes } from "./credentials/routes";
 import type { CredentialStore } from "./credentials/store";
 import { matchEndpoint } from "./endpoints/match";
 import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "./endpoints/protocol";
 import type { SafeProxyProvider } from "./endpoints/providers";
-import { badGateway, forbidden, internal, notFound } from "./errors";
+import { badGateway, credentialUnusable, forbidden, internal, notFound } from "./errors";
+import type { RequestLogLine } from "./logger";
 import { type AppEnv, bodyWithinLimit, requestLog } from "./middleware";
 import {
   authHeaders,
@@ -57,11 +58,16 @@ function platformCredential(
 async function customerCredential(
   provider: SafeProxyProvider,
   store: CredentialStore,
-  ref: string
+  ref: string,
+  line: RequestLogLine
 ): Promise<ProviderCredential> {
-  const payload = await fromStore("forward", store.read(ref));
+  const payload = await fromStore(
+    "forward",
+    line,
+    store.read(ref, AbortSignal.timeout(CREDENTIAL_REQUEST_DEADLINE_MS))
+  );
   const credential = await credentialFromPayload(provider, payload);
-  if (credential === null) throw forbidden("credential_payload_invalid");
+  if (credential === null) throw credentialUnusable();
   return credential;
 }
 
@@ -113,7 +119,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     const credential =
       credentialRef === undefined
         ? platformCredential(match.provider, dependencies.credentials)
-        : await customerCredential(match.provider, dependencies.credentialStore, credentialRef);
+        : await customerCredential(
+            match.provider,
+            dependencies.credentialStore,
+            credentialRef,
+            line
+          );
 
     const headers = new Headers();
     for (const name of endpoint.requestHeaders) {
