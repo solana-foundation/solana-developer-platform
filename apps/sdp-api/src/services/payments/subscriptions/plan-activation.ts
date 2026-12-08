@@ -29,12 +29,14 @@ import type { Env } from "@/types/env";
 
 const ACTIVATION_IN_FLIGHT =
   "This plan's activation was sent and has not landed yet. Retry once it settles.";
+const DESTINATION_NOT_LIVE =
+  "The plan's destination is no longer active. Set a live destination before activating it.";
 const ACTIVATION_CLAIMED = "This plan is being activated. Retry once that activation settles.";
 /**
  * How long an activation holds its claim before another may take it over. It outlasts the
  * custody signing bound, so a claim is only taken from an activation that died holding it.
  */
-const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
+export const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Activates a direct subscription plan (PRO-2493): SDP signs `createPlan` with the plan's owner
@@ -53,13 +55,15 @@ export async function activateSubscriptionPlan(input: {
   repo: PaymentSubscriptionsRepository;
   plan: PaymentSubscriptionPlanRow;
   ownerWallet: CustodyWallet;
+  /** The plan's collector wallet, resolved from the caller's active wallets; null when none. */
+  pullerWallet: CustodyWallet | null;
 }): Promise<PaymentSubscriptionPlanRow> {
   const { env, repo, ownerWallet } = input;
   let plan = input.plan;
   if (plan.status === "active") {
     return plan;
   }
-  const terms = await activationTerms(repo, plan, ownerWallet);
+  const terms = await activationTerms(repo, plan, ownerWallet, input.pullerWallet);
   const rpc = createClusterRpc();
 
   // The row whose terms this activation reads back. A PATCH that lands after this read changes
@@ -144,7 +148,8 @@ type ActivationTerms = Awaited<ReturnType<typeof activationTerms>>;
 async function activationTerms(
   repo: PaymentSubscriptionsRepository,
   plan: PaymentSubscriptionPlanRow,
-  ownerWallet: CustodyWallet
+  ownerWallet: CustodyWallet,
+  pullerWallet: CustodyWallet | null
 ) {
   if (plan.status !== "draft") {
     throw conflict("Only a draft subscription plan can be activated");
@@ -158,6 +163,9 @@ async function activationTerms(
   const { owner, planId, planPda } = await derivePlanAddresses(plan);
   if (ownerWallet.publicKey !== owner) {
     throw conflict("The plan's owner wallet no longer matches its owner address");
+  }
+  if (plan.puller_wallet_id !== null && pullerWallet?.publicKey !== plan.puller_address) {
+    throw conflict("The plan's collector wallet no longer matches its collector address");
   }
   return {
     owner,
@@ -230,6 +238,10 @@ async function sendCreatePlan(input: {
     pullers: [terms.puller],
     tokenProgram: terms.runtime.tokenProgram,
   });
+  // Checked again when the send is saved, so a destination archived while custody signs stops it.
+  if (!(await repo.isDirectPlanDestinationLive(key))) {
+    throw conflict(DESTINATION_NOT_LIVE);
+  }
   const claimedAt = new Date();
   const claimToken = claimedAt.toISOString();
   const claimed = await repo.claimPlanActivation({
@@ -263,7 +275,11 @@ async function sendCreatePlan(input: {
             updatedAt: new Date().toISOString(),
           });
           if (row === null) {
-            throw conflict("Subscription plan changed concurrently");
+            throw conflict(
+              (await repo.isDirectPlanDestinationLive(key))
+                ? "Subscription plan changed concurrently"
+                : DESTINATION_NOT_LIVE
+            );
           }
           expectedUpdatedAt = row.updated_at;
           sendSaved = true;

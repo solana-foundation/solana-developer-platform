@@ -161,6 +161,33 @@ function mapAttemptRow(row: AttemptQueryRow): PaymentSubscriptionCollectionAttem
 }
 
 /**
+ * Whether a direct plan's destination is still live in its project (alias `plan`): an active
+ * counterparty and account still at the plan's address, or an active wallet still at the plan's
+ * address. Collection checks it before signing and again as the saved send's guard, so an
+ * archive that commits while custody signs stops the pull.
+ */
+const DIRECT_PLAN_DESTINATION_LIVE = `(
+  (plan.destination_counterparty_account_id IS NOT NULL AND EXISTS (
+     SELECT 1 FROM counterparty_accounts account
+       JOIN counterparties counterparty
+         ON counterparty.id = account.counterparty_id
+        AND counterparty.organization_id = account.organization_id
+        AND counterparty.project_id = account.project_id
+      WHERE account.id = plan.destination_counterparty_account_id
+        AND account.organization_id = plan.organization_id
+        AND account.project_id = plan.project_id
+        AND account.status = 'active'
+        AND counterparty.status = 'active'
+        AND COALESCE(account.address, account.details ->> 'address') = plan.destination_address))
+  OR (plan.destination_wallet_id IS NOT NULL AND EXISTS (
+     SELECT 1 FROM custody_wallets destination_wallet
+      WHERE destination_wallet.wallet_id = plan.destination_wallet_id
+        AND destination_wallet.organization_id = plan.organization_id
+        AND destination_wallet.project_id = plan.project_id
+        AND destination_wallet.status = 'active'
+        AND destination_wallet.public_key = plan.destination_address)))`;
+
+/**
  * One compare-and-swap on a direct plan: `set` applies only while `guard` holds and no recurring
  * payment uses the plan.
  *
@@ -706,9 +733,21 @@ export function createPostgresPaymentSubscriptionsRepository(
         params,
         "status = 'archived', updated_at = ?",
         [params.updatedAt],
-        "status = ANY(?::text[])",
-        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES]]
+        // A draft whose activation is saved or claimed may still land on chain: it stays.
+        `status = ANY(?::text[]) AND (status <> 'draft' OR (activation_signature IS NULL
+         AND (activation_claimed_at IS NULL OR activation_claimed_at < ?)))`,
+        [[...PAYMENT_SUBSCRIPTION_PLAN_ARCHIVABLE_STATUSES], params.claimStaleBefore]
       );
+    },
+
+    async isDirectPlanDestinationLive(params) {
+      const row = await db.queryOne<{ live: boolean }>(
+        `SELECT ${DIRECT_PLAN_DESTINATION_LIVE} AS live
+           FROM payment_subscription_plans plan
+          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
+        [params.planId, params.organizationId, params.projectId]
+      );
+      return row?.live === true;
     },
 
     claimPlanActivation(params) {
@@ -741,8 +780,9 @@ export function createPostgresPaymentSubscriptionsRepository(
         `activation_signature = ?, activation_last_valid_block_height = ?::numeric,
          activation_claimed_at = NULL, updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
+        // The destination is checked again here, so one archived while custody signed stops it.
         `status = 'draft' AND activation_signature IS NULL AND activation_claimed_at = ?
-         AND updated_at = ?`,
+         AND updated_at = ? AND ${DIRECT_PLAN_DESTINATION_LIVE}`,
         [params.claimedAt, params.expectedUpdatedAt]
       );
     },

@@ -19,7 +19,10 @@ import { resolveScope, resolveWallet } from "@/routes/payments/wallets";
 import { normalizePaymentToken } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { assertSubscriptionTokenMint } from "@/services/payments/recurring-payments/shared";
-import { activateSubscriptionPlan } from "@/services/payments/subscriptions/plan-activation";
+import {
+  ACTIVATION_CLAIM_TTL_MS,
+  activateSubscriptionPlan,
+} from "@/services/payments/subscriptions/plan-activation";
 import { parseStaticPaymentAmount } from "@/services/payments/token-amount";
 import {
   type activateSubscriptionPlanSchema,
@@ -244,7 +247,21 @@ export const updateSubscriptionPlan = async (
     if (existing.status === "archived") {
       return success(c, { subscriptionPlan: mapPlan(existing) });
     }
-    const archived = await repo.archivePlan({ ...key, updatedAt: new Date().toISOString() });
+    const now = new Date();
+    const claimStaleBefore = new Date(now.getTime() - ACTIVATION_CLAIM_TTL_MS);
+    const activating =
+      existing.status === "draft" &&
+      (existing.activation_signature !== null ||
+        (existing.activation_claimed_at !== null &&
+          Date.parse(existing.activation_claimed_at) >= claimStaleBefore.getTime()));
+    if (activating) {
+      throw conflict("This plan is being activated. Retry once that activation settles.");
+    }
+    const archived = await repo.archivePlan({
+      ...key,
+      updatedAt: now.toISOString(),
+      claimStaleBefore: claimStaleBefore.toISOString(),
+    });
     if (!archived) {
       throw conflict("Subscription plan changed concurrently");
     }
@@ -287,12 +304,17 @@ export const activateSubscriptionPlanRoute = async (
   c: ValidatedBodyContext<typeof activateSubscriptionPlanSchema>
 ) => {
   const plan = getAuthorized<PaymentSubscriptionPlanRow>(c);
-  const ownerWallet = resolveWallet((await resolveScope(c)).wallets, plan.owner_wallet_id);
+  const { wallets } = await resolveScope(c);
+  const ownerWallet = resolveWallet(wallets, plan.owner_wallet_id);
+  // The collector must still be one of the project's active wallets.
+  const pullerWallet =
+    plan.puller_wallet_id === null ? null : resolveWallet(wallets, plan.puller_wallet_id);
   const activated = await activateSubscriptionPlan({
     env: c.env,
     repo: getPaymentSubscriptionsRepository(c),
     plan,
     ownerWallet,
+    pullerWallet,
   });
   const response: PaymentSubscriptionPlanResponse = { subscriptionPlan: mapPlan(activated) };
   return success(c, response);
