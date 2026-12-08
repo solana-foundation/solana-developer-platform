@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { type SolanaCluster, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { WELL_KNOWN_TOKENS, type WellKnownToken } from "@sdp/types/well-known-tokens";
 import { logEvent } from "@/runtime/money-path-events";
 import { createDisplayPriceStore } from "@/services/display-price-store";
 import { createMintLookupCache } from "@/services/mint-lookup-cache";
@@ -21,17 +21,14 @@ const priceCache = createMintLookupCache<DisplayPriceAnswer>(PRICE_CACHE_TTL_MS,
   expiresAtOf: (price) => price.expiresAt,
 });
 /**
- * Each off-mainnet mint of a well-known token, keyed `cluster:mint`, mapped to that token's
- * mainnet mint. Only these are priced off mainnet: a devnet mint anyone created has no market.
+ * Each devnet mint of a well-known token mapped to that token's mainnet mint. Only these are
+ * priced off mainnet: a devnet mint anyone created has no market. A token not deployed on devnet
+ * has no devnet mint to map.
  */
-const MAINNET_MINT_BY_CLUSTER_MINT: ReadonlyMap<string, string> = new Map(
-  Object.values(WELL_KNOWN_TOKENS).flatMap(({ mints }) => {
-    const mainnet = mints["mainnet-beta"]?.address;
-    if (!mainnet) return [];
-    return (Object.entries(mints) as [SolanaCluster, { address: string }][])
-      .filter(([cluster]) => cluster !== "mainnet-beta")
-      .map(([cluster, mint]) => [`${cluster}:${mint.address}`, mainnet] as const);
-  })
+const MAINNET_MINT_BY_DEVNET_MINT: ReadonlyMap<string, string> = new Map(
+  Object.values<WellKnownToken>(WELL_KNOWN_TOKENS).flatMap(({ mints }) =>
+    mints.devnet ? [[mints.devnet.address, mints["mainnet-beta"].address] as const] : []
+  )
 );
 let activeRequests = 0;
 const requestWaiters = new Set<() => void>();
@@ -202,9 +199,7 @@ export async function fetchDisplayUsdPrices(
     const trimmed = mint.trim();
     if (trimmed === "") continue;
     const mainnetMint =
-      cluster === "mainnet-beta"
-        ? trimmed
-        : MAINNET_MINT_BY_CLUSTER_MINT.get(`${cluster}:${trimmed}`);
+      cluster === "mainnet-beta" ? trimmed : MAINNET_MINT_BY_DEVNET_MINT.get(trimmed);
     if (mainnetMint) priceAs.set(trimmed, mainnetMint);
   }
   if (priceAs.size === 0) return new Map();
