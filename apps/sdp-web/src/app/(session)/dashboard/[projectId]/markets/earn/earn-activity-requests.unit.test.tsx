@@ -6,8 +6,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { SWRConfig } from "swr";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import * as dashboardFetchModule from "@/lib/dashboard-fetch";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { stubResizeObserver } from "@/test/resize-observer";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
@@ -17,8 +18,7 @@ import type { StrategyForDetails } from "./strategy-details-sections";
 
 // Activity over its real feed, filtered reads and review dialog: only the transport is fake, so
 // every request the tab makes is counted here.
-const transport = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/dashboard-fetch", () => ({ dashboardRequest: transport }));
+let transport: MockInstance<typeof dashboardFetchModule.dashboardRequest>;
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 stubResizeObserver();
@@ -146,7 +146,7 @@ const delivered: NonNullable<Operation["result"]> = {
 };
 
 /** What the API holds. Each test starts from the same project. */
-const server = { operations: [] as Operation[] };
+const server: { operations: Operation[] } = { operations: [] };
 
 function strategyOf(operation: Operation): string | undefined {
   return operation.intent.kind === "earn.deposit"
@@ -286,7 +286,9 @@ beforeEach(() => {
       },
     }),
   ];
-  transport.mockImplementation(async (path: string) => answer(path));
+  transport = vi
+    .spyOn(dashboardFetchModule, "dashboardRequest")
+    .mockImplementation(async (path) => answer(path));
   vi.stubGlobal("matchMedia", () => ({
     matches: true,
     addEventListener: () => undefined,
@@ -297,7 +299,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  vi.resetAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

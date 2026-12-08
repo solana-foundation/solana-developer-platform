@@ -8,22 +8,29 @@ import {
   matchesEarnMovementHistory,
   matchesEarnMovementQuery,
 } from "./earn-movement-list";
-import type { EarnMovement } from "./earn-movement-status";
+import { type EarnMovement, isEarnMovement } from "./earn-movement-status";
 
 const query = (changes: Partial<EarnMovementQuery> = {}): EarnMovementQuery => ({
   search: "",
   ...changes,
 });
 
+/** An operation the list counts, narrowed by the same guard the list uses. */
+function movement(changes: Partial<Operation> = {}): EarnMovement {
+  const operation = testEarnOperation(changes);
+  if (!isEarnMovement(operation)) throw new Error(`A ${operation.status} operation is no movement`);
+  return operation;
+}
+
 /** A withdrawal SDP has not recorded a movement for, so it names no strategy itself. */
 const unrecordedExit = (changes: Partial<Operation> = {}) =>
-  testEarnOperation({
+  movement({
     id: "exit",
     kind: "earn.withdraw",
     status: "settling",
     intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
     ...changes,
-  }) as EarnMovement;
+  });
 
 describe("earnMovementReads", () => {
   it("reads nothing beyond the feed without a filter, or for search alone", () => {
@@ -96,14 +103,14 @@ describe("matchesEarnMovementQuery", () => {
   });
 
   it("matches the word a row reads now, not the stored status a read matched", () => {
-    const landed = testEarnOperation({ status: "completed" }) as EarnMovement;
+    const landed = movement({ status: "completed" });
     expect(matchesEarnMovementQuery(landed, query({ word: "deposited" }), context())).toBe(true);
     expect(matchesEarnMovementQuery(landed, query({ word: "depositing" }), context())).toBe(false);
     expect(matchesEarnMovementHistory(landed, { kind: "earn.withdraw" })).toBe(false);
   });
 
   it("places a row in a strategy by the strategy it names, else by the API's reads", () => {
-    const deposit = testEarnOperation() as EarnMovement;
+    const deposit = movement();
     expect(
       matchesEarnMovementQuery(deposit, query({ strategyId: "strategy-kamino" }), context())
     ).toBe(true);
@@ -120,7 +127,7 @@ describe("matchesEarnMovementQuery", () => {
   });
 
   it("searches what the row shows, ignoring case and surrounding space", () => {
-    const deposit = testEarnOperation() as EarnMovement;
+    const deposit = movement();
     const shown = context([], "Deposit Deposited Treasury USDC Treasury wallet");
     expect(matchesEarnMovementQuery(deposit, query({ search: "  treasury usdc " }), shown)).toBe(
       true

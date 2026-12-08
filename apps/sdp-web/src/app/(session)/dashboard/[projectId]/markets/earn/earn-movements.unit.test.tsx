@@ -12,6 +12,7 @@ import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 import { EarnMovements, type EarnMovementsProps } from "./earn-movements";
 import type { StrategyForDetails } from "./strategy-details-sections";
+import * as movementReads from "./use-earn-movement-reads";
 
 /** The shared feed, as `useEarnOperations` answers it. */
 const feed = vi.hoisted(() => ({
@@ -33,43 +34,25 @@ vi.mock("@/lib/earn-operations", async (importOriginal) => ({
 }));
 
 /** What Activity's filtered reads answer, and every filter it asked them for. */
-const reads = vi.hoisted(() => ({
+const reads: {
+  history: ReturnType<typeof movementReads.useEarnMovementHistory>;
+  active: ReturnType<typeof movementReads.useEarnActiveMovementIds>;
+  historyFilters: (EarnMovementHistoryFilter | null)[];
+  activeFilters: (EarnMovementActiveFilter | null)[];
+} = {
   history: {
-    operations: undefined as Operation[] | undefined,
-    error: undefined as Error | undefined,
+    operations: undefined,
+    error: undefined,
     isLoading: false,
     hasMore: false,
     isLoadingMore: false,
     olderFailed: false,
     loadMore: vi.fn(async () => undefined),
   },
-  active: {
-    ids: undefined as ReadonlySet<string> | undefined,
-    error: undefined as Error | undefined,
-  },
-  historyFilters: [] as (EarnMovementHistoryFilter | null)[],
-  activeFilters: [] as (EarnMovementActiveFilter | null)[],
-}));
-vi.mock("./use-earn-movement-reads", () => ({
-  useEarnMovementHistory: (filter: EarnMovementHistoryFilter | null) => {
-    reads.historyFilters.push(filter);
-    return filter === null
-      ? {
-          operations: undefined,
-          error: undefined,
-          isLoading: false,
-          hasMore: false,
-          isLoadingMore: false,
-          olderFailed: false,
-          loadMore: reads.history.loadMore,
-        }
-      : reads.history;
-  },
-  useEarnActiveMovementIds: (filter: EarnMovementActiveFilter | null) => {
-    reads.activeFilters.push(filter);
-    return filter === null ? { ids: undefined, error: undefined } : reads.active;
-  },
-}));
+  active: { ids: undefined, error: undefined },
+  historyFilters: [],
+  activeFilters: [],
+};
 
 // Strategy details slide their sections open through HeightReveal, which measures itself.
 stubResizeObserver();
@@ -294,6 +277,23 @@ beforeEach(() => {
   vi.spyOn(earnOperations, "useEarnLinkedOperation").mockImplementation((movementId) => {
     linked.lookups.push(movementId);
     return movementId === null ? undefined : linked.operation;
+  });
+  vi.spyOn(movementReads, "useEarnMovementHistory").mockImplementation((filter) => {
+    reads.historyFilters.push(filter);
+    if (filter !== null) return reads.history;
+    return {
+      operations: undefined,
+      error: undefined,
+      isLoading: false,
+      hasMore: false,
+      isLoadingMore: false,
+      olderFailed: false,
+      loadMore: reads.history.loadMore,
+    };
+  });
+  vi.spyOn(movementReads, "useEarnActiveMovementIds").mockImplementation((filter) => {
+    reads.activeFilters.push(filter);
+    return filter === null ? { ids: undefined, error: undefined } : reads.active;
   });
   vi.stubGlobal("matchMedia", () => ({
     matches: true,

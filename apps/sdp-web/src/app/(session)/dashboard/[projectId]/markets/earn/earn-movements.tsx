@@ -1,7 +1,7 @@
 "use client";
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -89,8 +89,6 @@ const DIRECTION_LABELS = {
   "earn.deposit": "DashboardEarn.activity.deposit",
   "earn.withdraw": "DashboardEarn.activity.withdrawal",
 } as const satisfies Record<Operation["kind"], MessageKey>;
-
-const DIRECTIONS = Object.keys(DIRECTION_LABELS) as (keyof typeof DIRECTION_LABELS)[];
 
 /** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
 function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
@@ -230,8 +228,10 @@ function EarnActivityToolbar({
       content: (
         <FilterMenuOptions
           anyLabel={anyLabel}
-          onChange={(value) => onQueryChange({ kind: DIRECTIONS.find((kind) => kind === value) })}
-          options={DIRECTIONS.map((value) => ({ value, label: t(DIRECTION_LABELS[value]) }))}
+          onChange={(value) =>
+            onQueryChange({ kind: OPERATION_KINDS.find((kind) => kind === value) })
+          }
+          options={OPERATION_KINDS.map((value) => ({ value, label: t(DIRECTION_LABELS[value]) }))}
           value={query.kind}
         />
       ),

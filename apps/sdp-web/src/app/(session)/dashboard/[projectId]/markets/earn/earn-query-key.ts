@@ -1,3 +1,5 @@
+import type { Arguments } from "swr";
+
 const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
 
@@ -42,6 +44,6 @@ export const earnQueryKeys = {
  * Whether a cache key is one of Activity's filtered reads, which a feed refresh re-reads with the
  * feed so every list goes back to its newest page together.
  */
-export function isEarnFilteredMovementKey(key: unknown): boolean {
+export function isEarnFilteredMovementKey(key: Arguments): boolean {
   return Array.isArray(key) && (key[0] === MOVEMENT_HISTORY_KEY || key[0] === MOVEMENT_ACTIVE_KEY);
 }
