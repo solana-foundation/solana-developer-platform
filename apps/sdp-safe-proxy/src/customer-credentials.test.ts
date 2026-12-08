@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { it, type TestContext } from "node:test";
+import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
+import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { importSPKI, jwtVerify } from "jose";
 import type { CredentialStore } from "@/credentials/store";
 import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "@/endpoints/protocol";
@@ -14,6 +16,7 @@ import {
   localFileStore,
   NO_DEADLINE,
   VERSION_1,
+  VERSION_2,
 } from "@/test/helpers/credential-store";
 import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
 import { channelOfferingOnlyManaged } from "@/test/helpers/release-channels";
@@ -27,6 +30,13 @@ const PAYLOADS = {
   fireblocks: JSON.stringify(CUSTOMER_FIREBLOCKS),
 } as const satisfies Record<SafeProxyProvider, string>;
 const WITH_REF = { headers: { [CREDENTIAL_REF_HEADER]: VERSION_1 } } as const;
+
+const SERVED_ASSET = CUSTODY_CLUSTER_CONFIG[SERVED_CLUSTER].fireblocks.nativeAsset;
+const otherCluster = SOLANA_CLUSTERS.find(
+  (cluster) => CUSTODY_CLUSTER_CONFIG[cluster].fireblocks.nativeAsset !== SERVED_ASSET
+);
+assert.ok(otherCluster, "every cluster names the same Fireblocks asset");
+const OTHER_ASSET = CUSTODY_CLUSTER_CONFIG[otherCluster].fireblocks.nativeAsset;
 
 async function customerApp(t: TestContext) {
   const { store, path } = await localFileStore(t);
@@ -60,18 +70,23 @@ it("authenticates Privy with the customer credential its ref names, ignoring key
   ]);
 });
 
-it("signs Fireblocks with the customer credential its ref names", async (t) => {
+it("signs Fireblocks with the customer credential its ref names, stored with or without its cluster's asset", async (t) => {
   const forwardApp = await customerApp(t);
+  const legacy = JSON.stringify({ ...CUSTOMER_FIREBLOCKS, assetId: SERVED_ASSET });
   await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", PAYLOADS.fireblocks, NO_DEADLINE);
+  await forwardApp.store.addVersion(CREDENTIAL_ID, legacy, NO_DEADLINE);
   await forwardApp.send(PATHS.fireblocks, WITH_REF);
+  await forwardApp.send(PATHS.fireblocks, { headers: { [CREDENTIAL_REF_HEADER]: VERSION_2 } });
 
-  const [{ headers }] = forwardApp.calls;
-  assert.equal(headers["x-api-key"], "cust-fireblocks-r8m");
-  const bearer = /^Bearer (\S+)$/.exec(headers.authorization);
-  assert.ok(bearer, "the call carries a bearer token");
   const publicKey = await importSPKI(CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM, "RS256");
-  const { payload } = await jwtVerify(bearer[1], publicKey);
-  assert.equal(payload.sub, "cust-fireblocks-r8m");
+  assert.equal(forwardApp.calls.length, 2);
+  for (const { headers } of forwardApp.calls) {
+    assert.equal(headers["x-api-key"], "cust-fireblocks-r8m");
+    const bearer = /^Bearer (\S+)$/.exec(headers.authorization);
+    assert.ok(bearer, "the call carries a bearer token");
+    const { payload } = await jwtVerify(bearer[1], publicKey);
+    assert.equal(payload.sub, "cust-fireblocks-r8m");
+  }
 });
 
 it("reads the customer credential on every request, so a disabled version stops the next one", async (t) => {
@@ -106,6 +121,18 @@ const refusals: {
     arrange: async (store) => {
       const keyOnly = { apiSecretPem: CUSTOMER_FIREBLOCKS.apiSecretPem };
       await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(keyOnly), NO_DEADLINE);
+    },
+    status: 403,
+    error: "credential_unusable",
+    storeCause: null,
+  },
+  {
+    name: "a Fireblocks credential stored for another cluster's asset",
+    path: PATHS.fireblocks,
+    request: WITH_REF,
+    arrange: async (store) => {
+      const stored = JSON.stringify({ ...CUSTOMER_FIREBLOCKS, assetId: OTHER_ASSET });
+      await store.create(CREDENTIAL_ID, "fireblocks", stored, NO_DEADLINE);
     },
     status: 403,
     error: "credential_unusable",
