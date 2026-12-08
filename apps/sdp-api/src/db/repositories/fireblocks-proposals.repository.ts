@@ -1,10 +1,10 @@
+import type { ProposalStatus } from "@sdp/custody/provider";
 import {
   type CustodyProposalEvent,
   canRequestCustodyProposalCancellation,
   createCustodyProposalState,
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
-import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
@@ -169,7 +169,7 @@ export class FireblocksProposalsRepository {
   }
 
   /** Cancellation and signature delivery serialize on the same row and lifecycle CAS. */
-  observe(id: string, providerId: string, status: string): Promise<boolean> {
+  observe(id: string, status: ProposalStatus): Promise<boolean> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
       const stopped =
@@ -179,12 +179,15 @@ export class FireblocksProposalsRepository {
       const row = await this.apply(tx, stopped, {
         type: "observed",
         at,
-        phase: fireblocksSigningPhase(status),
-        providerTransactionId: providerId,
-        providerStatus: status,
+        phase: status.phase,
+        providerTransactionId: status.providerId,
+        providerStatus: status.providerStatus,
         providerSubStatus: null,
       });
-      return row.state.authorizationState === "authorized" && row.state.providerStatus === status;
+      return (
+        row.state.authorizationState === "authorized" &&
+        row.state.providerStatus === status.providerStatus
+      );
     });
   }
 
@@ -249,22 +252,25 @@ export class FireblocksProposalsRepository {
 
   /** A withdrawal records the identity it found, stops the request and claims the cancellation
    * attempt in one CAS, before anything is sent: only the claimant of an attempt cancels it. */
-  claimWithdrawal(id: string, providerTransactionId: string | undefined): Promise<number | null> {
+  claimWithdrawal(
+    id: string,
+    seen: { providerId: string; providerStatus: string } | undefined
+  ): Promise<number | null> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
       // A create response lost before its status arrives leaves the proposal in
-      // submitting although the provider accepted it. Record the status the
-      // create would have reported, with the identity the withdrawal found by
-      // external id, so the withdrawal can claim the cancellation below instead
-      // of reconciliation sending the same cancellation again.
+      // submitting although the provider accepted it. Record the pending status
+      // the withdrawal found, with its identity, so the withdrawal can claim the
+      // cancellation below instead of reconciliation sending the same
+      // cancellation again.
       const stopped =
-        providerTransactionId !== undefined && current.state.providerTransactionId === null
+        seen !== undefined && current.state.providerTransactionId === null
           ? await this.apply(tx, current, {
               type: "observed",
               at,
-              phase: fireblocksSigningPhase("SUBMITTED"),
-              providerTransactionId,
-              providerStatus: "SUBMITTED",
+              phase: "pending",
+              providerTransactionId: seen.providerId,
+              providerStatus: seen.providerStatus,
               providerSubStatus: null,
             })
           : current;

@@ -31,7 +31,11 @@ export function trackFireblocksProposals(
         requestId: getLogContext().request_id ?? null,
       }),
     observe: (externalId, proposal) =>
-      proposals.observe(externalId, proposal.providerId, proposal.providerStatus),
+      proposals.observe(externalId, {
+        providerId: proposal.providerId,
+        phase: proposal.phase,
+        providerStatus: proposal.providerStatus,
+      }),
     stop: async (externalId) => {
       await proposals.requestCancellation(externalId, "request_ended");
     },
@@ -44,7 +48,7 @@ export function trackFireblocksProposals(
           "Fireblocks signing proposal failed before acceptance"
         );
     },
-    claimWithdrawal: (externalId, providerId) => proposals.claimWithdrawal(externalId, providerId),
+    claimWithdrawal: (externalId, seen) => proposals.claimWithdrawal(externalId, seen),
     recordWithdrawal: (externalId, attempt, cancellation) =>
       proposals.recordCancellation(externalId, attempt, cancellation),
   };

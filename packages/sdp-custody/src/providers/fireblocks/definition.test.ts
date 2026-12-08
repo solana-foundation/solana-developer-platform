@@ -1,5 +1,7 @@
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
+import { SOL_MINT, type SolanaCluster, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
+  address,
   blockhash,
   compileTransaction,
   createTransactionMessage,
@@ -13,16 +15,19 @@ import {
   signBytes,
 } from "@solana/kit";
 import { aroundEach, assert, describe, expect, it } from "vitest";
-import { createCustodyClient } from "#/client";
+import { createCustodyClient, custodyAccountOf } from "#/client";
 import { ProviderCallError } from "#/outcome";
 import type {
   CreateTransferRequest,
+  DestinationState,
   ProposalRef,
   ProviderResponse,
   Send,
+  Sender,
   SignRequest,
   TransferExpectation,
 } from "#/provider";
+import { FIREBLOCKS_LIST_MAX_RESPONSE_BYTES } from "#/providers/fireblocks/api";
 import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
@@ -80,8 +85,45 @@ const TRANSFER_READ = {
 };
 const BY_TRANSFER_ID: ProposalRef = { by: "external_id", id: "sdp-transfer-1" };
 
+const USDC = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
+/** Fireblocks' catalogue entry for devnet USDC. */
+const USDC_ASSET = {
+  id: "USDC_SOL_TEST",
+  type: "SOL_ASSET",
+  nativeAsset: "SOL_TEST",
+  issuerAddress: USDC,
+  decimals: 6,
+};
+
+interface AddressBookEntry {
+  id: string;
+  address: string;
+  status: FireblocksAddressStatus;
+  activationTime?: string;
+}
+const PAYEE = { id: "USDC_SOL_TEST", address: recipient };
+const { address: otherAddress } = await generateKeyPairSigner();
+
 function fireblocksAnswering(response: ProviderResponse) {
-  const { sent, sender } = recordingSender(async () => response);
+  return fireblocksSending(async () => response);
+}
+
+/** Each address book holding one wallet with these entries. */
+function addressBooks(external: AddressBookEntry[], internal: AddressBookEntry[]) {
+  return fireblocksSending(async ({ path }) => ({
+    status: 200,
+    body: [
+      {
+        id: "wallet-1",
+        name: "Payee",
+        assets: path === "/v1/external_wallets" ? external : internal,
+      },
+    ],
+  }));
+}
+
+function fireblocksSending(answer: Sender) {
+  const { sent, sender } = recordingSender(answer);
   const client = createCustodyClient("fireblocks", sender, {
     admit: async () => {},
     onCall: () => {},
@@ -123,6 +165,19 @@ describe("fireblocksProvider on each cluster", () => {
         idempotencyKey: "sdp-proposal-1",
       },
     ]);
+  });
+
+  it.each<[SolanaCluster, string]>([
+    ["devnet", "SOL_TEST"],
+    ["mainnet-beta", "SOL"],
+  ])("answers %s's native token as %s with 9 decimals without asking", async (cluster, assetId) => {
+    const { sent, transfer } = fireblocksAnswering({ status: 500, body: null });
+
+    await expect(inClusterScope(cluster, () => transfer.asset({ mint: null }))).resolves.toEqual({
+      assetId,
+      decimals: 9,
+    });
+    expect(sent).toEqual([]);
   });
 });
 
@@ -183,36 +238,12 @@ describe("fireblocksProvider", () => {
     expect(sent).toEqual([{ method: "POST", path: "/v1/transactions/tx-1/cancel" }]);
   });
 
-  it("reads a sign-only request's id and status without a verdict, even past signing", async () => {
-    const { sent, proposal } = fireblocksAnswering({
-      status: 200,
-      body: { ...SIGNED_READ, status: "BROADCASTING", txHash: "not-a-signature" },
-    });
-
-    await expect(
-      proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet)
-    ).resolves.toEqual({ providerId: "tx-1", providerStatus: "BROADCASTING" });
-    expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
-  });
-
   it("reads the status of a proposal Fireblocks does not hold as none", async () => {
     const { proposal } = fireblocksAnswering({ status: 404, body: { code: 1404 } });
 
     await expect(
       proposal.status({ by: "external_id", id: "sdp-proposal-1" }, SIGNED.wallet)
     ).resolves.toBe(null);
-  });
-
-  it("refuses a status answer about another request as a conflict", async () => {
-    const { proposal } = fireblocksAnswering({
-      status: 200,
-      body: { ...SIGNED_READ, operation: "TRANSFER" },
-    });
-
-    const reading = proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet);
-
-    await expect(reading).rejects.toBeInstanceOf(ProviderCallError);
-    await expect(reading).rejects.toMatchObject({ kind: "conflict" });
   });
 
   it("creates a transfer from the vault to a one-time address under SDP's id", async () => {
@@ -330,6 +361,104 @@ describe("fireblocksProvider", () => {
     await expect(creating).rejects.toMatchObject({ kind: "unreadable_answer" });
   });
 
+  it("answers a mint with the one Solana asset on this cluster issued under it", async () => {
+    const { sent, transfer } = fireblocksAnswering({
+      status: 200,
+      body: [
+        { ...USDC_ASSET, id: "USDC_SOL", nativeAsset: "SOL" },
+        { ...USDC_ASSET, id: "USDC_ERC20", type: "ERC20" },
+        { id: "BTC", type: "BASE_ASSET" },
+        {
+          ...USDC_ASSET,
+          id: "USDG_SOL_TEST",
+          issuerAddress: WELL_KNOWN_TOKENS.USDG.mints.devnet.address,
+        },
+        USDC_ASSET,
+      ],
+    });
+
+    await expect(transfer.asset({ mint: USDC })).resolves.toEqual({
+      assetId: "USDC_SOL_TEST",
+      decimals: 6,
+    });
+    expect(sent).toEqual([
+      {
+        method: "GET",
+        path: "/v1/supported_assets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+    ]);
+  });
+
+  it.each<[string, Record<string, unknown>[]]>([
+    ["under another mint only", [{ ...USDC_ASSET, issuerAddress: SOL_MINT }]],
+    ["twice", [USDC_ASSET, { ...USDC_ASSET, id: "USDC_SOL_TEST_2" }]],
+    ["without decimals", [{ ...USDC_ASSET, decimals: undefined }]],
+    ["with more decimals than a token has", [{ ...USDC_ASSET, decimals: 19 }]],
+  ])("answers no asset for a mint the catalogue lists %s", async (_case, catalogue) => {
+    const { transfer } = fireblocksAnswering({ status: 200, body: catalogue });
+
+    await expect(transfer.asset({ mint: USDC })).resolves.toBeNull();
+  });
+
+  it.each<[string, AddressBookEntry[], DestinationState]>([
+    ["an approved entry", [{ ...PAYEE, status: "APPROVED" }], "approved"],
+    [
+      "an approved entry past its activation time",
+      [{ ...PAYEE, status: "APPROVED", activationTime: "2020-01-01T00:00:00.000Z" }],
+      "approved",
+    ],
+    [
+      "an approved entry before its activation time",
+      [{ ...PAYEE, status: "APPROVED", activationTime: "2999-01-01T00:00:00.000Z" }],
+      "pending",
+    ],
+    [
+      "an approved entry with an unreadable activation time",
+      [{ ...PAYEE, status: "APPROVED", activationTime: "soon" }],
+      "pending",
+    ],
+    ["an entry waiting for approval", [{ ...PAYEE, status: "WAITING_FOR_APPROVAL" }], "pending"],
+    ["a rejected entry", [{ ...PAYEE, status: "REJECTED" }], "not_whitelisted"],
+    [
+      "an approved entry for another asset",
+      [{ ...PAYEE, id: "SOL_TEST", status: "APPROVED" }],
+      "not_whitelisted",
+    ],
+    [
+      "an approved entry for another address",
+      [{ ...PAYEE, address: otherAddress, status: "APPROVED" }],
+      "not_whitelisted",
+    ],
+    ["no entry", [], "not_whitelisted"],
+  ])("answers a destination the address book holds as %s as %s", async (_case, entries, state) => {
+    const { transfer } = addressBooks(entries, []);
+
+    await expect(
+      transfer.destination({ assetId: "USDC_SOL_TEST", address: recipient })
+    ).resolves.toBe(state);
+  });
+
+  it("reads both address books for a destination under the list response cap", async () => {
+    const { sent, transfer } = addressBooks([], [{ ...PAYEE, status: "APPROVED" }]);
+
+    await expect(
+      transfer.destination({ assetId: "USDC_SOL_TEST", address: recipient })
+    ).resolves.toBe("approved");
+    expect(sent).toEqual([
+      {
+        method: "GET",
+        path: "/v1/external_wallets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+      {
+        method: "GET",
+        path: "/v1/internal_wallets",
+        maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+      },
+    ]);
+  });
+
   it("reads the vault's Solana address as the wallet's", async () => {
     const { address } = await generateKeyPairSigner();
     const { sent, client } = fireblocksAnswering({
@@ -382,6 +511,47 @@ describe("fireblocksProvider", () => {
     await expect(fireblocksProvider.vaults.read(send, "7", "SOL_TEST")).rejects.toMatchObject({
       code: "CONFLICT",
     });
+  });
+});
+
+describe("fireblocksProvider account", () => {
+  function fireblocksAccount() {
+    const account = custodyAccountOf("fireblocks");
+    assert.isDefined(account);
+    return account;
+  }
+
+  it("binds a stored vault wallet id to its vault account", () => {
+    expect(fireblocksAccount().fromWallet("fb_7")).toEqual({ vaultAccountId: "7" });
+  });
+
+  it.each(["7", "fb_", "fb_vault-7", "fb_7a", "fb_-7", "fb_ 7"])(
+    "binds no account to the wallet id %j",
+    (walletId) => {
+      expect(fireblocksAccount().fromWallet(walletId)).toBeNull();
+    }
+  );
+
+  it.each([
+    ["the same vault account", "7", true],
+    ["another vault account", "8", false],
+    ["the same number written another way", "07", false],
+  ] as const)("matches vault 7's binding against %s as %s", (_case, vaultAccountId, matches) => {
+    expect(fireblocksAccount().matches({ vaultAccountId: "7" }, { vaultAccountId })).toBe(matches);
+  });
+
+  it("reads a binding of exactly one vault account id", () => {
+    expect(fireblocksAccount().schema.parse({ vaultAccountId: "7" })).toEqual({
+      vaultAccountId: "7",
+    });
+  });
+
+  it.each<Record<string, unknown>>([
+    { vaultAccountId: "7", assetId: "SOL_TEST" },
+    { vaultAccountId: "vault-7" },
+    {},
+  ])("refuses the binding %j", (bound) => {
+    expect(fireblocksAccount().schema.safeParse(bound).success).toBe(false);
   });
 });
 

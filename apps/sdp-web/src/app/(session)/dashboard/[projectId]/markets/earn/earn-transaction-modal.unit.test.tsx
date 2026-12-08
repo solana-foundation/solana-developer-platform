@@ -14,8 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
-import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
 import * as fundingWallets from "./earn-funding-wallets";
+import { EarnOperationReview, EarnTransactionModal } from "./earn-transaction-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
 
 const mocks = vi.hoisted(() => ({
@@ -42,8 +42,8 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
-vi.mock("@/lib/earn-core-data", () => ({
-  earnCoreClient: mocks,
+vi.mock("@/lib/earn-dashboard-client", () => ({ earnDashboardClient: mocks }));
+vi.mock("@/lib/earn-operations", () => ({
   isEarnOperationTerminal: (operation: Operation) =>
     ["completed", "failed", "cancelled"].includes(operation.status),
   useEarnOperation: (
@@ -197,7 +197,7 @@ describe("Earn operation review", () => {
   it("visits vault details in the same dialog and keeps the deposit draft when returning", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={onClose} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={onClose} />);
     const dialog = screen.getByRole("dialog", { name: "deposit" });
     await user.click(screen.getByRole("combobox", { name: "wallet" }));
     await user.click(await screen.findByRole("option", { name: "Reserve" }));
@@ -228,7 +228,7 @@ describe("Earn operation review", () => {
     const user = userEvent.setup();
     mocks.deposit.mockResolvedValue(operation());
     mocks.submit.mockRejectedValue(new Error("Submission response unknown"));
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await user.click(screen.getByRole("button", { name: "review" }));
     await user.click(await screen.findByRole("button", { name: "submit" }));
@@ -251,7 +251,7 @@ describe("Earn operation review", () => {
     );
     mocks.withdraw.mockResolvedValueOnce(operation({ kind: "earn.withdraw" }));
     render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         position={escrowedPosition}
         defaultWithdrawAll
@@ -282,7 +282,7 @@ describe("Earn operation review", () => {
   it("keeps an intermediate-All body and key through live balance changes and remounts", async () => {
     mocks.withdraw.mockRejectedValue(new Error("Response outcome unknown"));
     const view = render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         intermediate
         position={intermediatePosition("10")}
@@ -298,7 +298,7 @@ describe("Earn operation review", () => {
       value: "10",
     });
     view.rerender(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         intermediate
         position={intermediatePosition("12")}
@@ -310,7 +310,7 @@ describe("Earn operation review", () => {
     view.unmount();
     resetIdempotencyKeyStoresForTests();
     render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         intermediate
         position={intermediatePosition("14")}
@@ -330,7 +330,7 @@ describe("Earn operation review", () => {
   it("does not rebuild a corrupted retained preparation", async () => {
     mocks.withdraw.mockRejectedValue(new Error("Response outcome unknown"));
     render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         intermediate
         position={intermediatePosition("10")}
@@ -352,7 +352,7 @@ describe("Earn operation review", () => {
   it("retires the saved preparation body only after a successful response", async () => {
     mocks.withdraw.mockResolvedValue(operation());
     const view = render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         intermediate
         position={intermediatePosition("10")}
@@ -363,7 +363,7 @@ describe("Earn operation review", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     view.unmount();
     render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         intermediate
         position={intermediatePosition("12")}
@@ -404,7 +404,7 @@ describe("Earn operation review", () => {
       operation({ ...choice, actionId: "recovery", version: 2, nextAction: { type: "submit" } })
     );
     render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         position={escrowedPosition}
         defaultWithdrawAll
@@ -436,7 +436,7 @@ describe("Earn operation review", () => {
       new Error("No supported withdrawal route is currently available")
     );
     render(
-      <EarnCoreActionModal
+      <EarnTransactionModal
         kind="withdraw"
         position={escrowedPosition}
         defaultWithdrawAll
@@ -454,7 +454,7 @@ describe("Earn operation review", () => {
   });
 
   it("rejects slippage beyond the API limit before preparing a transaction", async () => {
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "501" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
@@ -463,7 +463,7 @@ describe("Earn operation review", () => {
   });
 
   it("names a missing amount before an invalid slippage, and prepares nothing", async () => {
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "501" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(screen.getByText("positiveAmount")).toBeDefined();
@@ -480,7 +480,7 @@ describe("Earn operation review", () => {
       refreshBalances: async () => undefined,
     });
     const view = render(
-      <EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />
+      <EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />
     );
     expect(screen.getByText("walletsEmptyTitle")).toBeTruthy();
     expect(screen.getByRole("link", { name: "createWallet" }).getAttribute("href")).toBe(
@@ -490,14 +490,14 @@ describe("Earn operation review", () => {
 
     view.unmount();
     workspace.dashboardAccess.capabilities.canManageCustody = false;
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     expect(screen.getByText("walletsEmptyDescription")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "createWallet" })).toBeNull();
   });
 
   it("prepares a deposit from the first eligible wallet and the strategy's mint", async () => {
     mocks.deposit.mockResolvedValue(operation());
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "75" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
@@ -514,7 +514,7 @@ describe("Earn operation review", () => {
 
   it("withdraws All without reading the hidden custom amount", async () => {
     mocks.withdraw.mockResolvedValue(operation());
-    render(<EarnCoreActionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "not a number" } });
     await act(async () => fireEvent.click(screen.getByRole("radio", { name: "withdrawAll" })));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
@@ -526,7 +526,7 @@ describe("Earn operation review", () => {
 
   it("prepares a share-denominated withdrawal from the unit picker", async () => {
     mocks.withdraw.mockResolvedValue(operation());
-    render(<EarnCoreActionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("combobox", { name: "amountUnit" }));
     await user.click(await screen.findByRole("option", { name: "shares" }));
@@ -545,7 +545,7 @@ describe("Earn operation review", () => {
         finish = resolve;
       })
     );
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     for (const label of ["wallet", "asset", "amount", "slippage"]) {
@@ -564,7 +564,7 @@ describe("Earn operation review", () => {
         finish = resolve;
       })
     );
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
@@ -582,7 +582,7 @@ describe("Earn operation review", () => {
         finish = resolve;
       })
     );
-    render(<EarnCoreActionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "2" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     const unit = screen.getByRole("combobox", { name: "amountUnit" });
@@ -896,7 +896,7 @@ describe("Earn operation review", () => {
 
   it("prepares live terms before a separate submission confirmation", async () => {
     mocks.deposit.mockResolvedValue(operation());
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(mocks.deposit).toHaveBeenCalledTimes(1);
@@ -928,7 +928,7 @@ describe("Earn operation review", () => {
           finishRefresh = resolve;
         })
       );
-      render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+      render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
       fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
       expect(screen.getByText("0.000005001 SOL")).toBeDefined();
@@ -1187,7 +1187,7 @@ describe("Earn operation review", () => {
     vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("Storage denied");
     });
-    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(mocks.deposit).not.toHaveBeenCalled();

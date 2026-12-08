@@ -20,7 +20,7 @@
 /* ...and the @sdp/ui primitives (packages/sdp-ui), which sit outside the app */
 @source "../../../../packages/sdp-ui/src/**/*.{ts,tsx}";
 
-/* An Earn operation still in flight (earn-core-action-modal.tsx): a soft halo leaves the
+/* An Earn operation still in flight (earn-transaction-modal.tsx): a soft halo leaves the
    status dot while its words breathe, on one beat. Used only through motion-safe:, so
    reduced motion keeps the line still. */
 @keyframes earn-pending-halo {

@@ -5,7 +5,7 @@ import {
   pendingVaultBalanceReads,
   type VaultActivity,
   type VaultPositionsRead,
-} from "./treasury-vault-balance";
+} from "./holdings-vault-balance";
 
 const activity = (
   id = "deposit",
@@ -33,7 +33,7 @@ const read = (
   positions: [{ id: "position", shares, tokenValue: value }],
 });
 
-describe("Treasury confirmed balances", () => {
+describe("Holdings confirmed balances", () => {
   it("requires chain freshness acknowledgment even for a request begun after confirmation", () => {
     expect(displayedVaultBalance([read(5, "10")], "position", [activity()])).toEqual({
       value: undefined,

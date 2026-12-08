@@ -1,25 +1,20 @@
-import type { CustodyClient } from "@sdp/custody/client";
-import { custodyClusterConfig } from "@sdp/custody/cluster-config";
+import { type CustodyClient, custodyAccountOf } from "@sdp/custody/client";
 import { ProviderCallError, type ProviderCallFailure, type Transfer } from "@sdp/custody/outcome";
-import type { WalletRef } from "@sdp/custody/provider";
-import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
-import {
-  type FireblocksAddressEntry,
-  readFireblocksAddressBook,
-} from "@sdp/custody/providers/fireblocks/address-book";
+import type {
+  DestinationState,
+  ProviderAccount,
+  TransferAsset,
+  WalletRef,
+} from "@sdp/custody/provider";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
-import {
-  type FireblocksTransferAccess,
-  resolveFireblocksTransferAsset,
-} from "@sdp/custody/providers/fireblocks/transfers";
-import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { parseDecimalAmount } from "@sdp/solana/amount";
+import type { CustodyProvider } from "@sdp/types/custody";
 import { isFireblocksPaymentMint } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
-import { address } from "@solana/kit";
+import { type Address, address } from "@solana/kit";
 import { z } from "zod";
-import { AppError, badRequest, conflict, serviceUnavailable } from "@/lib/errors";
+import { AppError, badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
 import {
   type CustodyProposals,
@@ -28,6 +23,8 @@ import {
   proposalsOf,
   transfersOf,
 } from "./admitted-signer";
+import type { CustodySenderCredential } from "./custody-sender";
+import { createProviderReadCache } from "./provider-read-cache";
 import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /**
@@ -45,12 +42,22 @@ export const transferProposalIntentSchema = z.object({
 export type TransferProposalIntent = z.infer<typeof transferProposalIntentSchema>;
 
 /** The provider credential and the exact wallet it serves, read fresh inside the waist. */
-export interface ProposalAccess extends FireblocksTransferAccess {
-  vaultAccountId: string;
-  publicKey: string;
-  connectionId: string;
-  accountFingerprint: string;
+export interface ProposalAccess extends ConnectionCredentialRef {
+  credential: CustodySenderCredential;
+  wallet: WalletRef;
+  /** The provider account the wallet acts from, as the provider's definition names it. */
+  account: unknown;
+  /** The network asset the Connection was registered for. */
   assetId: string;
+  publicKey: string;
+  accountFingerprint: string;
+}
+
+/** The exact Connection credential a provider read is made under; it keys that read's cache. */
+export interface ConnectionCredentialRef {
+  connectionId: string;
+  providerCredentialId: string;
+  credentialVersion: number;
 }
 
 export interface TransferProposalRequest {
@@ -110,35 +117,6 @@ export type CustodyTransferHandle =
   | { kind: "signer" }
   | { kind: "transfer_proposer"; proposer: CustodyTransferProposer };
 
-/** Whether the provider's address book already allows a destination for an asset. */
-export type DestinationState = "approved" | "pending" | "not_whitelisted";
-
-/**
- * Approved and active wins; an approved entry still in its activation delay, or one waiting for
- * approval, is pending; anything else (no entry, rejected) is not whitelisted.
- */
-export function destinationState(
-  entries: FireblocksAddressEntry[],
-  assetId: string,
-  address: string,
-  now = Date.now()
-): DestinationState {
-  const matches = entries.filter((entry) => entry.assetId === assetId && entry.address === address);
-  const approved = matches.filter((entry) => entry.status === "APPROVED");
-  if (
-    approved.some(
-      (entry) =>
-        !entry.activationTime ||
-        (Number.isFinite(Date.parse(entry.activationTime)) &&
-          Date.parse(entry.activationTime) <= now)
-    )
-  )
-    return "approved";
-  if (approved.length || matches.some((entry) => entry.status === "WAITING_FOR_APPROVAL"))
-    return "pending";
-  return "not_whitelisted";
-}
-
 /** Read-only recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalReader {
   read(externalId: string): Promise<Transfer | null>;
@@ -188,21 +166,83 @@ export interface CustodyProposalRecovery extends CustodyProposalReader {
   cancel(externalId: string, access: ProposalAccess): Promise<boolean>;
 }
 
-export const proposalRuntime: CustodyProvisioningRuntime = {
-  fetch: (input, init) => globalThis.fetch(input, init),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  now: () => Date.now(),
-};
+/** The account rules of a provider whose wallets propose. Only a proposing wallet reaches here. */
+export function proposingAccountOf(provider: CustodyProvider): ProviderAccount<unknown> {
+  const account = custodyAccountOf(provider);
+  if (!account) throw internalError("Custody provider binds no proposal account");
+  return account;
+}
+
+/**
+ * Bindings keep their v1 shape until they move to the versioned envelope: the account is recorded
+ * as its vault account id. This and {@link isV1BoundAccount} are the only places that read or
+ * build that shape.
+ */
+const v1BindingAccountSchema = z.strictObject({ vaultAccountId: z.string() });
+
+export function v1VaultAccountId(access: ProposalAccess): string {
+  const parsed = v1BindingAccountSchema.safeParse(access.account);
+  if (!parsed.success) throw internalError("Custody proposal account has no v1 binding");
+  return parsed.data.vaultAccountId;
+}
+
+/** Whether a wallet acts from exactly the account a v1 binding recorded, by its provider. */
+export function isV1BoundAccount(
+  provider: CustodyProvider,
+  vaultAccountId: string,
+  walletId: string
+): boolean {
+  const account = proposingAccountOf(provider);
+  const live = account.fromWallet(walletId);
+  const bound = account.schema.safeParse({ vaultAccountId });
+  return live !== null && bound.success && account.matches(bound.data, live);
+}
 
 function assertBoundTo(access: ProposalAccess, intent: TransferProposalIntent, source: string) {
   if (
     access.connectionId !== intent.connectionId ||
     access.accountFingerprint !== intent.accountFingerprint ||
-    access.vaultAccountId !== intent.vaultAccountId ||
+    !isV1BoundAccount(access.credential.provider, intent.vaultAccountId, access.wallet.walletId) ||
     access.publicKey !== source ||
     !isFireblocksNativeAsset(access.assetId)
   )
     throw conflict("Fireblocks connection does not match the payment intent");
+}
+
+/** The asset catalogue is static: an answer is kept five minutes. */
+const transferAssets = createProviderReadCache<TransferAsset | null>(300_000);
+/** Whitelist changes should show soon: an answer is kept thirty seconds. */
+const destinationStates = createProviderReadCache<DestinationState>(30_000);
+
+const credentialKey = (ref: ConnectionCredentialRef) =>
+  `${ref.connectionId}:${ref.providerCredentialId}:${ref.credentialVersion}`;
+
+/** Transfer handlers under a Connection's credential for reads and cancels; they never create. */
+async function nonCreatingTransfers(credential: CustodySenderCredential) {
+  return transfersOf(await proposalClient(credential, neverCreates));
+}
+
+/**
+ * The provider's asset for a mint (`null` is the native token) under a Connection's credential,
+ * or null when the provider supports none, or several, under it. Moves nothing.
+ */
+export function connectionTransferAsset(
+  connection: ConnectionCredentialRef & { credential: CustodySenderCredential },
+  mint: Address | null
+): Promise<TransferAsset | null> {
+  return transferAssets.read(`${credentialKey(connection)}:${mint ?? "native"}`, async () =>
+    (await nonCreatingTransfers(connection.credential)).asset({ mint })
+  );
+}
+
+function connectionDestinationState(
+  access: ProposalAccess,
+  destination: { assetId: string; address: string }
+): Promise<DestinationState> {
+  return destinationStates.read(
+    `${credentialKey(access)}:${destination.assetId}:${destination.address}`,
+    async () => (await nonCreatingTransfers(access.credential)).destination(destination)
+  );
 }
 
 /**
@@ -212,20 +252,22 @@ function assertBoundTo(access: ProposalAccess, intent: TransferProposalIntent, s
  */
 async function resolvePaymentAsset(
   access: ProposalAccess,
-  operation: { token: string; native: boolean },
-  runtime: CustodyProvisioningRuntime
-) {
+  operation: { token: string; native: boolean }
+): Promise<TransferAsset> {
   const network = currentClusterScope().cluster;
   if (!isFireblocksNativeAsset(access.assetId))
     throw badRequest("Fireblocks connection does not match the Solana network");
   if (!operation.native && !isFireblocksPaymentMint(operation.token, network))
     throw badRequest("Fireblocks payments currently support SOL and USDC only");
-  return resolveFireblocksTransferAsset(
-    runtime,
+  const asset = await connectionTransferAsset(
     access,
-    custodyClusterConfig().fireblocks.nativeAsset,
-    operation.native ? null : operation.token
+    operation.native ? null : address(operation.token)
   );
+  if (asset === null)
+    throw badRequest(
+      "The token mint is not uniquely supported by Fireblocks on this Solana network"
+    );
+  return asset;
 }
 
 export interface AdmittedProposerContext {
@@ -250,8 +292,7 @@ export function admittedTransferProposer(
     propose: () => Promise<ProposalAccess>;
   },
   decide: () => Promise<MoneyAdmissionDecision>,
-  context: AdmittedProposerContext,
-  runtime: CustodyProvisioningRuntime = proposalRuntime
+  context: AdmittedProposerContext
 ): CustodyTransferProposer {
   return {
     provider: "fireblocks",
@@ -259,7 +300,7 @@ export function admittedTransferProposer(
     async prepare(operation) {
       const access = await loadAccess.prepare();
       if (access.publicKey !== context.address) throw conflict("Fireblocks source wallet changed");
-      const asset = await resolvePaymentAsset(access, operation, runtime);
+      const asset = await resolvePaymentAsset(access, operation);
       let units: bigint;
       try {
         units = parseDecimalAmount(operation.amount, asset.decimals);
@@ -272,21 +313,24 @@ export function admittedTransferProposer(
         intent: {
           connectionId: access.connectionId,
           accountFingerprint: access.accountFingerprint,
-          vaultAccountId: access.vaultAccountId,
-          assetId: asset.id,
+          vaultAccountId: v1VaultAccountId(access),
+          assetId: asset.assetId,
         },
       };
     },
     async checkDestination(destination) {
       const access = await loadAccess.prepare();
-      const asset = await resolvePaymentAsset(access, destination, runtime);
-      let entries: FireblocksAddressEntry[];
+      const asset = await resolvePaymentAsset(access, destination);
+      let state: DestinationState;
       try {
-        entries = await readFireblocksAddressBook(runtime, access);
+        state = await connectionDestinationState(access, {
+          assetId: asset.assetId,
+          address: destination.address,
+        });
       } catch {
         throw serviceUnavailable("Couldn’t check the Fireblocks address book. Try again later.");
       }
-      return { state: destinationState(entries, asset.id, destination.address), assetId: asset.id };
+      return { state, assetId: asset.assetId };
     },
     async propose(request) {
       let transfers: CustodyTransfers;
@@ -298,8 +342,8 @@ export function admittedTransferProposer(
         assertWalletMovementAdmitted(decision, context);
         assertBoundTo(live, request.intent, request.sourceAddress);
         // Built here, so a credential or wallet that cannot be used refuses before anything is sent.
-        transfers = transfersOf(await proposalClient(live, admitted));
-        wallet = proposalWallet(live);
+        transfers = transfersOf(await proposalClient(live.credential, admitted));
+        wallet = live.wallet;
       } catch (error) {
         throw new ProposalNotSentError(error);
       }
@@ -329,30 +373,15 @@ export async function connectionProposals(
   access: ProposalAccess,
   admit: () => Promise<void>
 ): Promise<CustodyProposals> {
-  return proposalsOf(await proposalClient(access, admit));
+  return proposalsOf(await proposalClient(access.credential, admit));
 }
 
 /** The custody client for a Connection's proposals and transfers, under its BYOK credential. */
 function proposalClient(
-  access: ProposalAccess,
+  credential: CustodySenderCredential,
   admit: () => Promise<void>
 ): Promise<CustodyClient> {
-  return custodyClient({
-    credential: {
-      provider: "fireblocks",
-      apiKey: access.apiKey,
-      apiSecretPem: access.apiSecretPem,
-    },
-    custodyMode: "byok",
-    admit,
-  });
-}
-
-export function proposalWallet(access: ProposalAccess): WalletRef {
-  return {
-    walletId: normalizeFireblocksWalletId(access.vaultAccountId),
-    address: address(access.publicKey),
-  };
+  return custodyClient({ credential, custodyMode: "byok", admit });
 }
 
 /** A provider answer about a request other than the recorded one is a conflict. */
@@ -379,9 +408,9 @@ async function readRecorded(
   externalId: string
 ): Promise<Transfer | null> {
   return refuseMismatchedAnswer(
-    transfersOf(await proposalClient(access, neverCreates)).read(
+    (await nonCreatingTransfers(access.credential)).read(
       { by: "external_id", id: externalId },
-      { wallet: proposalWallet(access), assetId: recorded.assetId }
+      { wallet: access.wallet, assetId: recorded.assetId }
     ),
     ["conflict"],
     "Fireblocks transaction does not match the payment intent"
@@ -419,7 +448,7 @@ export function proposalRecovery(
       // still verified against the recorded intent before the only mutation this can make.
       const transfer = await readRecorded(access, binding, externalId);
       if (transfer === null || transfer.phase !== "pending") return false;
-      return transfersOf(await proposalClient(access, neverCreates)).cancel(transfer.providerId);
+      return (await nonCreatingTransfers(access.credential)).cancel(transfer.providerId);
     },
   };
 }
@@ -454,7 +483,7 @@ export function proposalCanceller(
     },
     prepare: loadAccess,
     async cancel(transactionId, access) {
-      return transfersOf(await proposalClient(access, neverCreates)).cancel(transactionId);
+      return (await nonCreatingTransfers(access.credential)).cancel(transactionId);
     },
   };
 }

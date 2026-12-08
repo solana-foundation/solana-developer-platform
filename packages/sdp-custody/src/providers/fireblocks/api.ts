@@ -1,3 +1,4 @@
+import { FIREBLOCKS_ADDRESS_STATUSES } from "@sdp/types/fireblocks";
 import { getBase64EncodedWireTransaction, isAddress, type Transaction } from "@solana/kit";
 import { z } from "zod";
 import type { CustodyVault, ProposalRef, ProviderResponse } from "#/provider";
@@ -131,6 +132,51 @@ export const fireblocksTransactionSchema = z.object({
 export type FireblocksTransaction = z.infer<typeof fireblocksTransactionSchema>;
 
 export const fireblocksCancelAnswerSchema = z.object({ success: z.boolean() });
+
+/** https://developers.fireblocks.com/reference/getsupportedassets */
+export const FIREBLOCKS_SUPPORTED_ASSETS_PATH = "/v1/supported_assets";
+
+/** The asset catalogue and address books are whole-workspace lists that Fireblocks does not page. */
+export const FIREBLOCKS_LIST_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+export const fireblocksSupportedAssetsSchema = z
+  .array(
+    z.object({
+      id: z.string().min(1).max(256),
+      type: z.string(),
+      nativeAsset: optionalText,
+      issuerAddress: optionalText,
+      decimals: z.number().int().min(0).max(255).optional(),
+    })
+  )
+  .max(100_000);
+export type FireblocksSupportedAsset = z.infer<typeof fireblocksSupportedAssetsSchema>[number];
+
+/**
+ * https://developers.fireblocks.com/reference/getexternalwallets and
+ * https://developers.fireblocks.com/reference/getinternalwallets: the workspace's address book.
+ */
+export const FIREBLOCKS_ADDRESS_BOOK_PATHS = [
+  "/v1/external_wallets",
+  "/v1/internal_wallets",
+] as const;
+
+export const fireblocksAddressBookSchema = z
+  .array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string(),
+      assets: z.array(
+        z.object({
+          id: z.string(),
+          address: z.string(),
+          status: z.enum(FIREBLOCKS_ADDRESS_STATUSES),
+          activationTime: z.string().nullish(),
+        })
+      ),
+    })
+  )
+  .max(10_000);
 
 /** A vault account holds one Solana address; an answer with none or several names no wallet. */
 export const fireblocksVaultAddressesAnswerSchema = z.object({

@@ -17,15 +17,15 @@ import type { DashboardFlags } from "@/flags/dashboard";
 import { EARN_TABLE, EARN_TABLE_FRAME, type EarnTableColumns } from "./earn/earn-table-layout";
 import { EMBEDDED_YIELD_STRATEGY_COLUMNS } from "./earn/embedded-yield-layout";
 import {
-  TREASURY_POSITION_COLUMNS,
-  TREASURY_POSITIONS_BODY,
-  TREASURY_STRATEGIES_BODY,
-  TREASURY_STRATEGY_COLUMNS,
-} from "./earn/treasury/treasury-layout";
+  HOLDINGS_POSITION_COLUMNS,
+  HOLDINGS_POSITIONS_BODY,
+  HOLDINGS_STRATEGIES_BODY,
+  HOLDINGS_STRATEGY_COLUMNS,
+} from "./earn/holdings/holdings-layout";
 
-const TREASURY_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
+const HOLDINGS_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
 const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
-const EARN_PATH_SKELETON_IDS = ["treasury", "program"];
+const EARN_PATH_SKELETON_IDS = ["strategies", "customers"];
 const DVP_PATH_SKELETON_IDS = ["dvp"];
 
 /**
@@ -124,7 +124,7 @@ export function EarnTableSkeleton({ columns, rows }: { columns: EarnTableColumns
           </TableRow>
         </TableHeader>
         <TableBody>
-          {TREASURY_TABLE_SKELETON_ROW_IDS.slice(0, rows).map((row) => (
+          {HOLDINGS_TABLE_SKELETON_ROW_IDS.slice(0, rows).map((row) => (
             <TableRow key={row}>
               {entries.map(([id, className], index) => (
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, className)} key={id}>
@@ -169,13 +169,13 @@ export function EarnStrategiesSkeleton() {
       <RecordStack>
         <EarnSummarySkeleton />
         <EarnSectionSkeleton>
-          <div className={TREASURY_POSITIONS_BODY}>
-            <EarnTableSkeleton columns={TREASURY_POSITION_COLUMNS} rows={2} />
+          <div className={HOLDINGS_POSITIONS_BODY}>
+            <EarnTableSkeleton columns={HOLDINGS_POSITION_COLUMNS} rows={2} />
           </div>
         </EarnSectionSkeleton>
         <EarnSectionSkeleton>
-          <div className={TREASURY_STRATEGIES_BODY}>
-            <EarnTableSkeleton columns={TREASURY_STRATEGY_COLUMNS} rows={4} />
+          <div className={HOLDINGS_STRATEGIES_BODY}>
+            <EarnTableSkeleton columns={HOLDINGS_STRATEGY_COLUMNS} rows={4} />
           </div>
         </EarnSectionSkeleton>
       </RecordStack>

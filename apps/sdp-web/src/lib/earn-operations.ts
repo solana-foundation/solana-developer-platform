@@ -4,26 +4,8 @@ import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations
 import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
-import { dashboardRequest } from "./dashboard-fetch";
-import { createEarnClient } from "./earn-client";
+import { earnDashboardClient } from "./earn-dashboard-client";
 import { type EarnObservationProgress, EarnOperationObserver } from "./earn-operation-observer";
-
-/** Both Earn products use the same project-scoped transport and typed contract. */
-export const earnCoreClient = createEarnClient((path, init) => {
-  let dashboardPath: string;
-  if (path.startsWith("/v1/earn/")) {
-    dashboardPath = path.replace("/v1/earn/", "/api/dashboard/markets/earn/");
-  } else if (
-    path === "/v1/operations" ||
-    path.startsWith("/v1/operations?") ||
-    path.startsWith("/v1/operations/")
-  ) {
-    dashboardPath = path.replace("/v1/operations", "/api/dashboard/operations");
-  } else {
-    throw new Error("Unsupported Earn client path");
-  }
-  return dashboardRequest(dashboardPath, init ?? {});
-});
 
 /** Settlement, rejection and confirmed cancellation stop active operation polling. */
 export function isEarnOperationTerminal(operation: Operation): boolean {
@@ -83,7 +65,14 @@ function currentObservation(
   return observed && observed.id === id ? preferredObservation(fallback, observed) : fallback;
 }
 
-function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
+/**
+ * Operations from several reads as the feed lists them: one row per id, the strongest
+ * observation of each, newest first.
+ *
+ * @param groups - The reads' operations.
+ * @returns The merged rows.
+ */
+export function mergeOperations(...groups: readonly (readonly Operation[])[]): Operation[] {
   const byId = new Map<string, Operation>();
   for (const group of groups) {
     for (const operation of group)
@@ -101,7 +90,7 @@ async function fetchActiveOperations(): Promise<Operation[]> {
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page += 1) {
-    const result = await earnCoreClient.operations({ status: "active", limit: 100, cursor });
+    const result = await earnDashboardClient.operations({ status: "active", limit: 100, cursor });
     operations.push(...result.operations);
     if (result.nextCursor === null) return operations;
     if (seen.has(result.nextCursor)) throw new Error("Earn operation pagination did not advance");
@@ -122,7 +111,7 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
   const observer = new EarnOperationObserver({
     visible: () => !document.hidden,
     read: async (ids) => {
-      const page = await earnCoreClient.operations(
+      const page = await earnDashboardClient.operations(
         { operationIds: ids.join(","), limit: 100 },
         AbortSignal.timeout(10_000)
       );
@@ -189,7 +178,9 @@ export function useEarnOperations() {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
       fetchActiveOperations(),
-      expanded ? undefined : earnCoreClient.operations({ limit: OPERATIONS_HISTORY_PAGE_SIZE }),
+      expanded
+        ? undefined
+        : earnDashboardClient.operations({ limit: OPERATIONS_HISTORY_PAGE_SIZE }),
     ]);
     const previous = currentFeed();
     for (const operation of mergeOperations(
@@ -254,7 +245,7 @@ export function useEarnOperations() {
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
         revalidate: false,
       });
-      const page = await earnCoreClient.operations({
+      const page = await earnDashboardClient.operations({
         cursor,
         limit: OPERATIONS_HISTORY_PAGE_SIZE,
       });
@@ -314,6 +305,34 @@ export function useEarnOperations() {
 }
 
 /**
+ * The operation behind one Earn movement, for a "View in Earn" link whose row the feed has not
+ * loaded. It is one read per movement: never retried, revalidated or written into the feed's
+ * cache, so Needs action and the status watch see only the feed. A failed read names nothing.
+ *
+ * @param movementId - The linked movement, or null when there is nothing to look up.
+ * @returns The operation; null when none is behind the movement or the read failed; undefined
+ *   while it reads or with nothing to look up.
+ */
+export function useEarnLinkedOperation(movementId: string | null): Operation | null | undefined {
+  const { data, error } = useSWR(
+    movementId === null ? null : earnQueryKeys.linkedOperation(movementId),
+    async ([, id]: readonly [string, string]) =>
+      (await earnDashboardClient.operations({ movementId: id, limit: 1 })).operations[0] ?? null,
+    {
+      // The dashboard keeps a key's data while the next key reads, which would mark the last
+      // link's row while a new one loads.
+      keepPreviousData: false,
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    }
+  );
+  if (movementId === null) return undefined;
+  return error ? null : data;
+}
+
+/**
  * Activity rows observe the feed and shared cache without starting individual timers.
  * An open dialog registers recent accepted work with the one bounded observer.
  */
@@ -345,7 +364,7 @@ export function useEarnOperation(
   );
   const { data, error, mutate } = useSWR(
     operationId ? earnQueryKeys.operation(operationId) : null,
-    () => earnCoreClient.operation(operationId ?? ""),
+    () => earnDashboardClient.operation(operationId ?? ""),
     {
       fallbackData: initial,
       revalidateOnMount: initial === undefined,

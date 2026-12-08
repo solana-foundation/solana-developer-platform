@@ -4,7 +4,7 @@ Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
 them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
-Movements are views of one holdings workspace (`TreasuryWorkspace`),
+Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
 Customers is Embedded Yield and Integration is the guide. No Earn tab lists
 custody wallets; the Strategies summary carries their stablecoin total, and the
@@ -21,11 +21,12 @@ program creation and allocation configuration.
 
 - `src/lib/earn-client.ts` is the typed HTTP client with an injected transport.
   `earn-response-schemas.ts` validates reads; shared operation schemas validate
-  writes and polling. `earn-core-data.ts` owns dashboard transport and polling.
-- `earn-core-action-modal.tsx` collects intent, shows current operation terms,
+  writes and polling. `earn-dashboard-client.ts` binds that client to the
+  dashboard's routes, and `earn-operations.ts` polls operations.
+- `earn-transaction-modal.tsx` collects intent, shows current operation terms,
   then requires explicit submission. For a funding swap, show the quoted output
   and encoded deposit amount from the current action's `terms.swap`.
-- `earn-core-operations.tsx` shows requested and verified settled amounts
+- `earn-movements.tsx` shows requested and verified settled amounts
   separately. Queue acceptance or Solana submission never means payout.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
   endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
@@ -65,11 +66,14 @@ the holdings workspace watches the feed (`useEarnOperationStatusChanges`)
 whichever of the two is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
-the loaded row whose operation id or `earn.movement` reference matches. No read
-finds an operation by its ledger row, so the list pages back through older
-history, one page at a time and at most 20, until that row loads, and names
-nothing when it never does. It pages for a link once: after the row has shown,
-a refresh stays on the newest page. Once shown, the row drops
+the row whose operation id or `earn.movement` reference matches. When the
+loaded feed has no such row, one read (`useEarnLinkedOperation`,
+`GET /v1/operations?movementId=`) returns the operation behind the movement, a
+queued payout's withdrawal included, and the list places it by date without
+paging. That row never enters the feed's cache, so Needs action and the status
+watch see only the feed, and a failed or empty read names nothing. The lookup
+turns off the dashboard's `keepPreviousData`, which would mark the last link's
+row while a new one reads. Once shown, the row drops
 `transaction` from the URL and stays marked for that visit, so switching back
 to Movements later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report
@@ -105,8 +109,8 @@ deposit or withdrawal request.
 
 A queued exit that escrows every share drops its position from the holdings
 table while the request stays open, expired included, and its operation stays
-`wait`. Treasury passes those positions as `withdrawalRecovery`, so the settling
-row offers Recovery options: the withdraw dialog with All selected, whose
+`wait`. The holdings workspace passes those positions as `withdrawalRecovery`,
+so the settling row offers Recovery options: the withdraw dialog with All selected, whose
 preparation returns any recovery route or the API's refusal. Active positions
 on Strategies, which no longer lists the position, links to that row by the
 same rule (`firstRecoverableWithdrawal`), unless Needs action already lists a
@@ -163,11 +167,11 @@ Use decimal strings and exact decimal helpers, never `Number` for money.
 
 Strategy visibility, executability and wallet funding are separate decisions.
 Discovery returns the Earn shelf (`@sdp/types/earn-shelf`); the dashboard never asks for
-catalogue-only rows. Every surface lists the project's own shelf. Treasury alone
-adds another cluster: a sandbox project shows the mainnet shelf as a preview
+catalogue-only rows. Every surface lists the project's own shelf. The Strategies tab
+alone adds another cluster: a sandbox project shows the mainnet shelf as a preview
 (`cluster=mainnet-beta`), and neither shelf gets a client-side filter. Show
 returned rows even when deposits are unavailable
-(another cluster or adapter). Treasury rows
+(another cluster or adapter). The Strategies tab's rows
 carry their reason; the Embedded Yield picker lists every strategy as a plain
 option and says why the selected one can't be funded under it, code still
 shown. Earn has no organization gate (ADR 0002), so a provider's access entry
@@ -195,7 +199,7 @@ re-reads the shelves with the holdings.
 
 Only Solana addresses render. Render provider position labels as supplied.
 Keep cluster checks and provider availability at the shared seam, including
-the Treasury preview's mainnet rows, visible but unavailable to a sandbox
+the Strategies tab's mainnet preview rows, visible but unavailable to a sandbox
 project.
 
 ## UI rules
@@ -236,7 +240,7 @@ classes without Tailwind merging, so conflicting parent classes are unsafe.
 
 Use Vitest with a jsdom docblock for DOM tests. Mock the data/client seam and
 cover review before execution, unknown outcomes, retries and refresh behavior.
-Run the Earn and Treasury unit suites, web typecheck and Biome. Browser checks
+Run the Earn unit suites, web typecheck and Biome. Browser checks
 require the app's built-in Browser; report when it is unavailable.
 
 Local setup and RPC rules live in `packages/sdp-earn/CLAUDE.md`. Run SDP-owned

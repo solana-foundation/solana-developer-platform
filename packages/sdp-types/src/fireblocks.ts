@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { CustodyProposalEvent } from "./custody-proposals";
 import { SOL_MINT, type SolanaCluster, wellKnownMint } from "./well-known-tokens";
 
 /** The native TRANSFER path supports only SOL and this cluster's canonical USDC mint. */
@@ -75,12 +74,6 @@ export const FIREBLOCKS_ADDRESS_STATUSES = [
 ] as const;
 export type FireblocksAddressStatus = (typeof FIREBLOCKS_ADDRESS_STATUSES)[number];
 
-/** Signing and provider-broadcast proposals share the same pre-broadcast cancellation rules. */
-export const FIREBLOCKS_CANCELLABLE_PROPOSAL_STATUSES = FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES;
-export function isFireblocksProposalCancellable(status: string): boolean {
-  return isFireblocksTransactionCancellable(status);
-}
-
 /** A recovered signature that must never reach a broadcaster the moment it is cancelled. */
 export const FIREBLOCKS_SIGNATURE_ACCEPTED_STATUSES = ["SIGNED", "COMPLETED"] as const;
 const signatureAccepted: ReadonlySet<string> = new Set(FIREBLOCKS_SIGNATURE_ACCEPTED_STATUSES);
@@ -93,16 +86,6 @@ export const FIREBLOCKS_BROADCAST_STATUSES = ["BROADCASTING", "CONFIRMING", "COM
 const broadcastStatuses: ReadonlySet<string> = new Set(FIREBLOCKS_BROADCAST_STATUSES);
 export function isFireblocksBroadcastStatus(status: string): boolean {
   return broadcastStatuses.has(status);
-}
-
-/** Sign-only proposals stop polling once the signature is accepted or the transaction failed. */
-const signingFinished: ReadonlySet<string> = new Set([
-  "SIGNED",
-  ...FIREBLOCKS_BROADCAST_STATUSES,
-  ...FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
-]);
-export function isFireblocksSigningFinished(status: string): boolean {
-  return signingFinished.has(status);
 }
 
 /** The provider's two spellings of a confirmed cancellation. */
@@ -121,13 +104,3 @@ export const fireblocksProposalSummarySchema = z.object({
   canCancel: z.boolean(),
 });
 export type FireblocksProposalSummary = z.infer<typeof fireblocksProposalSummarySchema>;
-
-/** Unknown status text is retained, but never proves cancellation is possible. */
-export function fireblocksSigningPhase(
-  status: string
-): Extract<CustodyProposalEvent, { type: "observed" }>["phase"] {
-  if (isFireblocksTransactionCancelled(status)) return "cancelled";
-  if (isFireblocksTransactionFailed(status)) return "failed";
-  if (isFireblocksSigningFinished(status)) return "signed";
-  return isFireblocksProposalCancellable(status) ? "pending" : "executing";
-}
