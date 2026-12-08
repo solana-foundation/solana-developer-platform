@@ -1,18 +1,28 @@
 import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
+  isPaymentSubscriptionPlanTransition,
+  isPaymentSubscriptionPreparedTransactionTransition,
+  isPaymentSubscriptionTransition,
+  PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
   PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   PAYMENT_SUBSCRIPTION_RUNNING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
+  type PaymentSubscriptionPlanStatus,
+  type PaymentSubscriptionPreparedTransactionStatus,
+  type PaymentSubscriptionStatus,
   paymentSubscriptionCollectionAttemptMetadataSchema,
   paymentSubscriptionPlanSourcesOf,
+  paymentSubscriptionPreparedTransactionSourcesOf,
+  paymentSubscriptionSourcesOf,
 } from "@sdp/types/payments";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
-import { internalError } from "@/lib/errors";
+import { conflict, internalError } from "@/lib/errors";
 import type {
   CreatePaymentSubscriptionCollectionAttemptInput,
   CreatePaymentSubscriptionInput,
@@ -31,6 +41,7 @@ import type {
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
   PreparedTransactionKey,
+  SubscriptionStatusMove,
   UpdatePaymentSubscriptionCollectionAttemptInput,
   UpdatePaymentSubscriptionInput,
   UpdatePaymentSubscriptionPlanInput,
@@ -186,6 +197,115 @@ const DIRECT_PLAN_DESTINATION_LIVE = `(
         AND destination_wallet.project_id = plan.project_id
         AND destination_wallet.status = 'active'
         AND destination_wallet.public_key = plan.destination_address)))`;
+
+/**
+ * The compare-and-swap guard for a move to `to` from each of `from`, as `status = ANY(?)`. Every
+ * source must be a move its lifecycle's transition table lists; an unlisted one is a programming
+ * error, thrown before any SQL runs.
+ */
+function statusMoveGuard<Status extends string>(
+  lifecycle: string,
+  isMove: (from: Status, to: Status) => boolean,
+  from: readonly Status[],
+  to: Status,
+  column = "status"
+): { sql: string; values: unknown[] } {
+  for (const source of from) {
+    if (!isMove(source, to)) {
+      throw internalError(`A ${lifecycle} cannot move from ${source} to ${to}`);
+    }
+  }
+  return { sql: `${column} = ANY(?::text[])`, values: [[...from]] };
+}
+
+/** The guard for a plan move to `to` from every status its table lists. */
+function planMoveTo(to: PaymentSubscriptionPlanStatus) {
+  return statusMoveGuard(
+    "subscription plan",
+    isPaymentSubscriptionPlanTransition,
+    paymentSubscriptionPlanSourcesOf(to),
+    to,
+    "plan.status"
+  );
+}
+
+/** The guard for a prepared-transaction move to `to` from `from`, or from every listed source. */
+function preparedMoveTo(
+  to: PaymentSubscriptionPreparedTransactionStatus,
+  from: readonly PaymentSubscriptionPreparedTransactionStatus[] = paymentSubscriptionPreparedTransactionSourcesOf(
+    to
+  )
+) {
+  return statusMoveGuard(
+    "prepared transaction",
+    isPaymentSubscriptionPreparedTransactionTransition,
+    from,
+    to
+  );
+}
+
+/** The live-build statuses as SQL literals, for the live index's `ON CONFLICT` inference. */
+const LIVE_PREPARED_TRANSACTION_STATUS_LIST =
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES.map((status) => `'${status}'`).join(", ");
+
+/**
+ * The statuses an update may write `to` over: every listed source, plus `to` itself, since
+ * rewriting a row's current status is not a move.
+ */
+function subscriptionWritableFrom(to: PaymentSubscriptionStatus): PaymentSubscriptionStatus[] {
+  return [...paymentSubscriptionSourcesOf(to), to];
+}
+
+/** Throws before any SQL when the subscription table does not list the move. */
+function assertSubscriptionMove(from: PaymentSubscriptionStatus, to: PaymentSubscriptionStatus) {
+  if (from !== to && !isPaymentSubscriptionTransition(from, to)) {
+    throw internalError(`A subscription cannot move from ${from} to ${to}`);
+  }
+}
+
+/** Runs `run` in one database transaction; already in one when built over a transaction. */
+function inTransaction<T>(
+  db: DatabaseExecutor,
+  run: (executor: DatabaseExecutor) => Promise<T>
+): Promise<T> {
+  // SAFETY: only a DatabaseClient carries `transaction`; a transaction executor has no nested BEGIN.
+  return "transaction" in db ? (db as DatabaseClient).transaction(run) : run(db);
+}
+
+/** A subscription's status move from `from` to `to`, compare-and-swap on `from`. */
+function moveSubscriptionStatus(
+  executor: DatabaseExecutor,
+  key: PreparedTransactionKey,
+  move: SubscriptionStatusMove
+): Promise<PaymentSubscriptionRow | null> {
+  return createPostgresPaymentSubscriptionsRepository(executor).updateSubscription({
+    subscriptionId: key.subscriptionId,
+    organizationId: key.organizationId,
+    projectId: key.projectId,
+    status: move.to,
+    expectedStatus: move.from,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * A build write, then its subscription move in the same database transaction. The build is
+ * written whatever the subscription did meanwhile; the subscription moves only while it still
+ * stands at the move's `from`.
+ */
+function withTrailingSubscriptionMove(
+  db: DatabaseExecutor,
+  key: PreparedTransactionKey,
+  move: SubscriptionStatusMove | null,
+  write: (executor: DatabaseExecutor) => Promise<PaymentSubscriptionPreparedTransactionRow | null>
+): Promise<PaymentSubscriptionPreparedTransactionRow | null> {
+  if (move === null) return write(db);
+  return inTransaction(db, async (executor) => {
+    const row = await write(executor);
+    if (row !== null) await moveSubscriptionStatus(executor, key, move);
+    return row;
+  });
+}
 
 /**
  * One compare-and-swap on a direct plan: `set` applies only while `guard` holds and no recurring
@@ -486,8 +606,14 @@ export function createPostgresPaymentSubscriptionsRepository(
       const row = await db.queryOne<Record<string, unknown>>(
         `SELECT * FROM payment_subscription_prepared_transactions
           WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
-            AND status = 'built'`,
-        [params.organizationId, params.projectId, params.subscriptionId, params.operation]
+            AND status = ANY(?::text[])`,
+        [
+          params.organizationId,
+          params.projectId,
+          params.subscriptionId,
+          params.operation,
+          [...PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES],
+        ]
       );
       return row === null ? null : mapPreparedTransactionRow(row);
     },
@@ -512,8 +638,7 @@ export function createPostgresPaymentSubscriptionsRepository(
         const transaction = await repo.createPreparedTransaction(preparedTransaction);
         return { subscription, transaction };
       };
-      // Already inside a transaction when built over one, which has no nested BEGIN.
-      return "transaction" in db ? (db as DatabaseClient).transaction(run) : run(db);
+      return inTransaction(db, run);
     },
 
     async createPreparedTransaction(input) {
@@ -523,7 +648,8 @@ export function createPostgresPaymentSubscriptionsRepository(
            fee_payer, unsigned_transaction, last_valid_block_height, status, created_by,
            initiated_by_key_id, created_at, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, 'built', ?, ?, ?, ?)
-         ON CONFLICT (subscription_id, operation) WHERE status = 'built' DO NOTHING
+         ON CONFLICT (subscription_id, operation)
+           WHERE status IN (${LIVE_PREPARED_TRANSACTION_STATUS_LIST}) DO NOTHING
          RETURNING *`,
         [
           input.id,
@@ -555,53 +681,71 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     expirePreparedTransaction(params) {
+      const guard = preparedMoveTo("expired");
       return updatePreparedTransaction(
         db,
         params,
         "status = 'expired', updated_at = ?",
         [params.updatedAt],
-        "status = 'built'"
+        guard.sql,
+        guard.values
       );
     },
 
     claimPreparedTransactionSubmission(params) {
+      const guard = preparedMoveTo("submitting");
+      // A claim whose submit died is taken over: still `submitting`, which is not a move.
       return updatePreparedTransaction(
         db,
         params,
-        "submitted_at = ?, updated_at = ?",
+        "status = 'submitting', submitted_at = ?, updated_at = ?",
         [params.claimedAt, params.claimedAt],
-        "status = 'built' AND (submitted_at IS NULL OR submitted_at < ?)",
-        [params.staleBefore]
+        `(${guard.sql} OR (status = 'submitting' AND submitted_at < ?))`,
+        [...guard.values, params.staleBefore]
       );
     },
 
     releasePreparedTransactionClaim(params) {
+      const guard = preparedMoveTo("built", ["submitting"]);
       return updatePreparedTransaction(
         db,
         params,
-        "submitted_at = NULL",
-        [],
-        "status = 'built' AND submitted_at = ?",
-        [params.claimedAt]
+        "status = 'built', submitted_at = NULL, updated_at = ?",
+        [new Date().toISOString()],
+        `${guard.sql} AND submitted_at = ?`,
+        [...guard.values, params.claimedAt]
       );
     },
 
     recordPreparedTransactionSubmission(params) {
-      return updatePreparedTransaction(
-        db,
-        params,
-        `status = 'submitted', signed_transaction = ?, signature = ?, request_id = ?,
-         submitted_at = ?, updated_at = ?`,
-        [
-          params.signedTransaction,
-          params.signature,
-          params.requestId,
-          params.submittedAt,
-          params.submittedAt,
-        ],
-        "status = 'built' AND submitted_at = ?",
-        [params.claimedAt]
-      );
+      const guard = preparedMoveTo("submitted");
+      const record = (executor: DatabaseExecutor) =>
+        updatePreparedTransaction(
+          executor,
+          params,
+          `status = 'submitted', signed_transaction = ?, signature = ?, request_id = ?,
+           submitted_at = ?, updated_at = ?`,
+          [
+            params.signedTransaction,
+            params.signature,
+            params.requestId,
+            params.submittedAt,
+            params.submittedAt,
+          ],
+          `${guard.sql} AND submitted_at = ?`,
+          [...guard.values, params.claimedAt]
+        );
+      const move = params.subscriptionMove;
+      if (move === null) return record(db);
+      // The subscription moves first, so a status that moved on writes nothing; a build another
+      // submit recorded meanwhile rolls the move back.
+      return inTransaction(db, async (executor) => {
+        const moved = await moveSubscriptionStatus(executor, params, move);
+        if (moved === null) return null;
+        const row = await record(executor);
+        if (row === null) throw conflict("This build was submitted concurrently");
+        return row;
+      });
     },
 
     async getConfirmedPreparedTransactionSignature(params) {
@@ -617,6 +761,8 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async cancelSubscriptionForMerchant(params) {
+      assertSubscriptionMove(params.expectedStatus, "canceled");
+      const expire = preparedMoveTo("expired");
       const row = await db.queryOne<Record<string, unknown>>(
         `WITH canceled AS (
            UPDATE payment_subscriptions
@@ -631,7 +777,7 @@ export function createPostgresPaymentSubscriptionsRepository(
             WHERE tx.subscription_id = canceled.id
               AND tx.organization_id = canceled.organization_id
               AND tx.project_id = canceled.project_id
-              AND tx.status = 'built'
+              AND tx.${expire.sql}
          )
          SELECT ${SUBSCRIPTION_COLUMNS} FROM canceled`,
         [
@@ -642,31 +788,53 @@ export function createPostgresPaymentSubscriptionsRepository(
           params.projectId,
           params.expectedStatus,
           params.canceledAt,
+          ...expire.values,
         ]
       );
       return row === null ? null : mapSubscriptionRow(row);
     },
 
     clearPreparedTransactionSubmission(params) {
-      return updatePreparedTransaction(
-        db,
-        params,
-        `status = 'built', signed_transaction = NULL, signature = NULL, request_id = NULL,
-         submitted_at = NULL, updated_at = ?`,
-        [params.updatedAt],
-        "status = 'submitted' AND signature = ?",
-        [params.signature]
+      const guard = preparedMoveTo("built", ["submitted"]);
+      return withTrailingSubscriptionMove(db, params, params.subscriptionMove, (executor) =>
+        updatePreparedTransaction(
+          executor,
+          params,
+          `status = 'built', signed_transaction = NULL, signature = NULL, request_id = NULL,
+           submitted_at = NULL, updated_at = ?`,
+          [params.updatedAt],
+          `${guard.sql} AND signature = ?`,
+          [...guard.values, params.signature]
+        )
       );
     },
 
     finishPreparedTransaction(params) {
-      return updatePreparedTransaction(
-        db,
-        params,
-        "status = ?, error = ?, finished_at = ?, updated_at = ?",
-        [params.status, params.error, params.finishedAt, params.finishedAt],
-        "status = 'submitted'"
+      const guard = preparedMoveTo(params.status, ["submitted"]);
+      return withTrailingSubscriptionMove(db, params, params.subscriptionMove, (executor) =>
+        updatePreparedTransaction(
+          executor,
+          params,
+          "status = ?, error = ?, finished_at = ?, updated_at = ?",
+          [params.status, params.error, params.finishedAt, params.finishedAt],
+          guard.sql,
+          guard.values
+        )
       );
+    },
+
+    async listStaleSubmittingPreparedTransactions({ environment, claimedBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT tx.* FROM payment_subscription_prepared_transactions tx
+             JOIN projects p ON p.id = tx.project_id
+            WHERE p.environment = ? AND tx.status = 'submitting' AND tx.submitted_at < ?
+            ORDER BY tx.submitted_at ASC, tx.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, claimedBefore, limit)
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapPreparedTransactionRow);
     },
 
     async listSubmittedPreparedTransactions({ environment, limit }) {
@@ -690,7 +858,7 @@ export function createPostgresPaymentSubscriptionsRepository(
              JOIN projects p ON p.id = s.project_id
             WHERE p.environment = ?
               AND (s.status = ANY(?::text[])
-                   OR (s.status = 'pending_authorization' AND s.subscription_pda IS NOT NULL))
+                   OR (s.status = ANY(?::text[]) AND s.subscription_pda IS NOT NULL))
               AND NOT EXISTS (
                     SELECT 1 FROM payment_recurring_payments owner
                      WHERE owner.subscription_id = s.id
@@ -704,7 +872,12 @@ export function createPostgresPaymentSubscriptionsRepository(
             ORDER BY s.last_reconciled_at ASC NULLS FIRST, s.id ASC
             LIMIT ?`
         )
-        .bind(environment, [...PAYMENT_SUBSCRIPTION_RUNNING_STATUSES], limit)
+        .bind(
+          environment,
+          [...PAYMENT_SUBSCRIPTION_RUNNING_STATUSES],
+          [...PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES],
+          limit
+        )
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
     },
@@ -737,21 +910,21 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.metadataUri ?? null,
           input.updatedAt,
         ],
-        // A send in flight fixed the terms it carries.
-        "status = 'draft' AND activation_signature IS NULL"
+        // An activation in flight fixed the terms it carries, and holds the plan `activating`.
+        "plan.status = 'draft'"
       );
     },
 
     archivePlan(params) {
+      // An `activating` plan may still land on chain: the table lets it leave only once settled.
+      const guard = planMoveTo("archived");
       return updateDirectPlan(
         db,
         params,
         "status = 'archived', updated_at = ?",
         [params.updatedAt],
-        // A draft whose activation is saved or claimed may still land on chain: it stays.
-        `status = ANY(?::text[]) AND (status <> 'draft' OR (activation_signature IS NULL
-         AND (activation_claimed_at IS NULL OR activation_claimed_at < ?)))`,
-        [paymentSubscriptionPlanSourcesOf("archived"), params.claimStaleBefore]
+        guard.sql,
+        guard.values
       );
     },
 
@@ -766,63 +939,88 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     claimPlanActivation(params) {
+      const guard = planMoveTo("activating");
+      // A claim whose activation died before saving a send is taken over: it stays `activating`,
+      // which is not a move.
       return updateDirectPlan(
         db,
         params,
-        "activation_claimed_at = ?, updated_at = ?",
+        "status = 'activating', activation_claimed_at = ?, updated_at = ?",
         [params.claimedAt, params.claimedAt],
-        `status = 'draft' AND activation_signature IS NULL AND updated_at = ?
-         AND (activation_claimed_at IS NULL OR activation_claimed_at < ?)`,
-        [params.expectedUpdatedAt, params.staleBefore]
+        `plan.updated_at = ? AND (${guard.sql}
+         OR (plan.status = 'activating' AND plan.activation_signature IS NULL
+             AND plan.activation_claimed_at < ?))`,
+        [params.expectedUpdatedAt, ...guard.values, params.staleBefore]
       );
     },
 
     releasePlanActivationClaim(params) {
+      const guard = planMoveTo("draft");
       return updateDirectPlan(
         db,
         params,
-        "activation_claimed_at = NULL",
-        [],
-        "status = 'draft' AND activation_signature IS NULL AND activation_claimed_at = ?",
-        [params.claimedAt]
+        "status = 'draft', activation_claimed_at = NULL, updated_at = ?",
+        [new Date().toISOString()],
+        `${guard.sql} AND plan.activation_signature IS NULL AND plan.activation_claimed_at = ?`,
+        [...guard.values, params.claimedAt]
       );
     },
 
     recordPlanActivationSend(params) {
+      // Not a move: the plan stays `activating`, now holding the send it may land.
       return updateDirectPlan(
         db,
         params,
         `activation_signature = ?, activation_last_valid_block_height = ?::numeric,
-         activation_claimed_at = NULL, updated_at = ?`,
+         updated_at = ?`,
         [params.signature, params.lastValidBlockHeight, params.updatedAt],
         // The destination is checked again here, so one archived while custody signed stops it.
-        `status = 'draft' AND activation_signature IS NULL AND activation_claimed_at = ?
-         AND updated_at = ? AND ${DIRECT_PLAN_DESTINATION_LIVE}`,
+        `plan.status = 'activating' AND plan.activation_signature IS NULL
+         AND plan.activation_claimed_at = ? AND plan.updated_at = ? AND ${DIRECT_PLAN_DESTINATION_LIVE}`,
         [params.claimedAt, params.expectedUpdatedAt]
       );
     },
 
     clearPlanActivationSend(params) {
+      const guard = planMoveTo("draft");
       return updateDirectPlan(
         db,
         params,
-        `activation_signature = NULL, activation_last_valid_block_height = NULL, updated_at = ?`,
+        `status = 'draft', activation_signature = NULL, activation_last_valid_block_height = NULL,
+         activation_claimed_at = NULL, updated_at = ?`,
         [params.updatedAt],
-        "status = 'draft' AND activation_signature = ?",
-        [params.signature]
+        `${guard.sql} AND plan.activation_signature = ?`,
+        [...guard.values, params.signature]
       );
     },
 
     markPlanActive(params) {
+      const guard = planMoveTo("active");
       return updateDirectPlan(
         db,
         params,
         `status = 'active', plan_pda = ?, program_plan_created_at = ?, activated_at = ?,
          updated_at = ?`,
         [params.planPda, params.programPlanCreatedAt, params.activatedAt, params.activatedAt],
-        "status = 'draft' AND updated_at = ?",
-        [params.expectedUpdatedAt]
+        `${guard.sql} AND plan.updated_at = ?`,
+        [...guard.values, params.expectedUpdatedAt]
       );
+    },
+
+    async listStaleActivatingPlans({ environment, claimedBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT ${qualified(PLAN_COLUMNS, "plan")} FROM payment_subscription_plans plan
+             JOIN projects p ON p.id = plan.project_id
+            WHERE p.environment = ? AND plan.status = 'activating'
+              AND plan.activation_claimed_at < ?
+              AND NOT ${recurringUsesPlan("plan")}
+            ORDER BY plan.activation_claimed_at ASC, plan.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, claimedBefore, limit)
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapPlanRow);
     },
 
     async listPlans(params: ListPaymentSubscriptionPlansInput) {
@@ -918,6 +1116,15 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async updateSubscription(input: UpdatePaymentSubscriptionInput) {
+      // A status write is a move the table lists: checked here when the caller names the status
+      // it read, and guarded in SQL otherwise.
+      if (input.status !== undefined && input.expectedStatus !== undefined) {
+        assertSubscriptionMove(input.expectedStatus, input.status);
+      }
+      const writableFrom =
+        input.status !== undefined && input.expectedStatus === undefined
+          ? subscriptionWritableFrom(input.status)
+          : null;
       const existing = await getSubscriptionByIdInternal(db, {
         subscriptionId: input.subscriptionId,
         organizationId: input.organizationId,
@@ -952,6 +1159,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND project_id = ?
               AND (?::boolean = false OR next_collection_due_at IS NOT DISTINCT FROM ?)
               AND (?::boolean = false OR status = ?::text)
+              AND (?::text[] IS NULL OR status = ANY(?::text[]))
           RETURNING ${SUBSCRIPTION_COLUMNS}`
         )
         .bind(
@@ -982,7 +1190,9 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.expectedNextCollectionDueAt !== undefined,
           input.expectedNextCollectionDueAt ?? null,
           input.expectedStatus !== undefined,
-          input.expectedStatus ?? null
+          input.expectedStatus ?? null,
+          writableFrom,
+          writableFrom
         )
         .first<Record<string, unknown>>();
 

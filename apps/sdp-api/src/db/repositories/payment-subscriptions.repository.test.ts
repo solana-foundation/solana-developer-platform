@@ -268,7 +268,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     projectId: PLAN_PROJECT_ID,
   });
 
-  it("lets one activation claim a draft at a time, until its claim goes stale", async () => {
+  it("claims a draft into activating one activation at a time, until its claim goes stale", async () => {
     const draft = await seedDraft("psp_direct_claim");
     const first = "2026-12-07T12:00:00.000Z";
     const claimed = required(
@@ -279,7 +279,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         staleBefore: "2026-12-07T11:45:00.000Z",
       })
     );
-    expect(claimed.activation_claimed_at).toBe(first);
+    expect(claimed).toMatchObject({ status: "activating", activation_claimed_at: first });
     // A second activation inside the claim's window takes nothing.
     expect(
       await repo.claimPlanActivation({
@@ -305,6 +305,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         staleBefore: "2026-12-07T12:05:00.000Z",
       })
     );
+    expect(takenOver).toMatchObject({ status: "activating" });
     expect(
       await repo.recordPlanActivationSend({
         ...key("psp_direct_claim"),
@@ -320,10 +321,10 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_claim"),
         claimedAt: "2026-12-07T12:20:00.000Z",
       })
-    ).toMatchObject({ activation_claimed_at: null });
+    ).toMatchObject({ status: "draft", activation_claimed_at: null });
   });
 
-  it("leaves a draft whose activation is claimed or saved unarchived", async () => {
+  it("archives an activating plan only once its activation settles", async () => {
     const draft = await seedDraft("psp_direct_archive_claim");
     const claimedAt = "2026-12-07T12:00:00.000Z";
     const claimed = required(
@@ -334,14 +335,13 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         staleBefore: "2026-12-07T11:45:00.000Z",
       })
     );
-    const archive = (claimStaleBefore: string) =>
+    const archive = () =>
       repo.archivePlan({
         ...key("psp_direct_archive_claim"),
         updatedAt: "2026-12-07T12:30:00.000Z",
-        claimStaleBefore,
       });
-    // A live claim holds the draft.
-    expect(await archive("2026-12-07T11:50:00.000Z")).toBeNull();
+    // A claim holds the plan however old: the reconciler settles a stale one.
+    expect(await archive()).toBeNull();
     const saved = required(
       await repo.recordPlanActivationSend({
         ...key("psp_direct_archive_claim"),
@@ -352,14 +352,14 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         updatedAt: "2026-12-07T12:01:00.000Z",
       })
     );
-    // A saved send holds it however old.
-    expect(await archive("2026-12-07T12:20:00.000Z")).toBeNull();
+    expect(saved).toMatchObject({ status: "activating" });
+    expect(await archive()).toBeNull();
     await repo.clearPlanActivationSend({
       ...key("psp_direct_archive_claim"),
       signature: "sig_archive",
       updatedAt: saved.updated_at,
     });
-    expect(await archive("2026-12-07T12:20:00.000Z")).toMatchObject({ status: "archived" });
+    expect(await archive()).toMatchObject({ status: "archived" });
   });
 
   it("saves one activation send at a time and clears only that one", async () => {
@@ -396,8 +396,11 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       })
     );
     expect(saved).toMatchObject({
+      status: "activating",
       activation_signature: "sig_one",
       activation_last_valid_block_height: "150",
+      // The claim stays as evidence for the reconciler.
+      activation_claimed_at: claimedAt,
       destination_counterparty_account_id: tenant.counterpartyAccountId,
     });
     expect(
@@ -408,6 +411,15 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         claimedAt,
         expectedUpdatedAt: saved.updated_at,
         updatedAt,
+      })
+    ).toBeNull();
+    // A saved send holds the plan: no claim takes it over, however stale.
+    expect(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_send"),
+        expectedUpdatedAt: saved.updated_at,
+        claimedAt: new Date().toISOString(),
+        staleBefore: "2999-01-01T00:00:00.000Z",
       })
     ).toBeNull();
     // A send in flight fixed the plan's terms.
@@ -427,10 +439,29 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         signature: "sig_one",
         updatedAt,
       })
-    ).toMatchObject({ activation_signature: null });
+    ).toMatchObject({ status: "draft", activation_signature: null, activation_claimed_at: null });
   });
 
-  it("activates a draft once, and archives draft or active plans only", async () => {
+  it("activates an activating plan, or a draft already on chain, once", async () => {
+    const seeded = await seedDraft("psp_direct_activating");
+    const claimed = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_activating"),
+        expectedUpdatedAt: seeded.updated_at,
+        claimedAt: new Date().toISOString(),
+        staleBefore: "2026-11-16T00:00:00.000Z",
+      })
+    );
+    expect(
+      await repo.markPlanActive({
+        ...key("psp_direct_activating"),
+        expectedUpdatedAt: claimed.updated_at,
+        planPda: "PlanPda2222222222222222222222222222222222",
+        programPlanCreatedAt: "1770000000",
+        activatedAt: new Date().toISOString(),
+      })
+    ).toMatchObject({ status: "active" });
+
     const draft = await seedDraft("psp_direct_active");
     const activatedAt = new Date().toISOString();
     expect(
@@ -469,21 +500,39 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       })
     ).toBeNull();
     expect(
-      await repo.archivePlan({
-        ...key("psp_direct_active"),
-        updatedAt: activatedAt,
-        claimStaleBefore: activatedAt,
-      })
-    ).toMatchObject({
-      status: "archived",
-    });
+      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
+    ).toMatchObject({ status: "archived" });
     expect(
-      await repo.archivePlan({
-        ...key("psp_direct_active"),
-        updatedAt: activatedAt,
-        claimStaleBefore: activatedAt,
-      })
+      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
     ).toBeNull();
+  });
+
+  it("lists only plans whose activating claim went stale", async () => {
+    const environment = required(
+      await getDb(env)
+        .prepare("SELECT environment FROM projects WHERE id = ?")
+        .bind(PLAN_PROJECT_ID)
+        .first<{ environment: string }>()
+    ).environment;
+    for (const [id, claimedAt] of [
+      ["psp_direct_stale", "2026-12-07T11:00:00.000Z"],
+      ["psp_direct_fresh", "2026-12-07T12:10:00.000Z"],
+    ] as const) {
+      const draft = await seedDraft(id);
+      await repo.claimPlanActivation({
+        ...key(id),
+        expectedUpdatedAt: draft.updated_at,
+        claimedAt,
+        staleBefore: "2026-11-16T00:00:00.000Z",
+      });
+    }
+    await seedDraft("psp_direct_idle");
+    const stale = await repo.listStaleActivatingPlans({
+      environment,
+      claimedBefore: "2026-12-07T12:00:00.000Z",
+      limit: 10,
+    });
+    expect(stale.map((plan) => plan.id)).toEqual(["psp_direct_stale"]);
   });
 
   it("changes and clears a draft's destination as one unit", async () => {
@@ -533,9 +582,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     ]);
     const updatedAt = new Date().toISOString();
     expect(await repo.isRecurringPaymentPlan(key(planRow.plan_id))).toBe(true);
-    expect(
-      await repo.archivePlan({ ...key(planRow.plan_id), updatedAt, claimStaleBefore: updatedAt })
-    ).toBeNull();
+    expect(await repo.archivePlan({ ...key(planRow.plan_id), updatedAt })).toBeNull();
     expect(
       await repo.updateDraftPlan({ ...key(planRow.plan_id), metadataUri: "x", updatedAt })
     ).toBeNull();
@@ -656,7 +703,7 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
       claimedAt: first,
       staleBefore: "2026-11-17T00:00:00.000Z",
     });
-    expect(claimed).not.toBeNull();
+    expect(claimed).toMatchObject({ status: "submitting", submitted_at: first });
     // A concurrent submit loses while the claim is fresh.
     expect(
       await repo.claimPreparedTransactionSubmission({
@@ -668,6 +715,7 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     const save = (claimedAt: string) =>
       repo.recordPreparedTransactionSubmission({
         ...keyOf("pspt_claim"),
+        subscriptionMove: null,
         claimedAt,
         signedTransaction: "AQ==",
         signature: "sig_claim",
@@ -696,6 +744,189 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     ).not.toBeNull();
     expect(await save(first)).toBeNull();
     expect(await save(later)).toMatchObject({ status: "submitted", signature: "sig_claim" });
+  });
+
+  const subscriptionKey = () => ({
+    subscriptionId,
+    organizationId: TEST_ORG.id,
+    projectId: BUILD_PROJECT_ID,
+  });
+
+  async function seedAuthorizeBuild(id: string) {
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET status = 'pending_authorization' WHERE id = ?",
+      [subscriptionId]
+    );
+    return required(
+      await repo.createPreparedTransaction({
+        ...keyOf(id),
+        operation: "authorize",
+        subscriberAddress: TEST_SOLANA_ADDRESSES.wallet1,
+        feePayer: TEST_SOLANA_ADDRESSES.wallet2,
+        unsignedTransaction: "AA==",
+        lastValidBlockHeight: "100",
+        createdBy: null,
+        initiatedByKeyId: null,
+        createdAt: "2026-11-17T00:00:00.000Z",
+      })
+    );
+  }
+
+  const submitted = {
+    from: "pending_authorization",
+    to: "authorizing",
+  } as const;
+  const undone = { from: "authorizing", to: "pending_authorization" } as const;
+
+  it("holds an authorize's subscription authorizing from its submit, and returns it when it fails", async () => {
+    await seedAuthorizeBuild("pspt_authorize");
+    const claimedAt = "2026-11-17T00:01:00.000Z";
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_authorize"),
+      claimedAt,
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    const recorded = required(
+      await repo.recordPreparedTransactionSubmission({
+        ...keyOf("pspt_authorize"),
+        subscriptionMove: submitted,
+        claimedAt,
+        signedTransaction: "AQ==",
+        signature: "sig_authorize",
+        requestId: null,
+        submittedAt: "2026-11-17T00:02:00.000Z",
+      })
+    );
+    expect(recorded.status).toBe("submitted");
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({
+      status: "authorizing",
+    });
+    expect(
+      await repo.finishPreparedTransaction({
+        ...keyOf("pspt_authorize"),
+        subscriptionMove: undone,
+        status: "failed",
+        error: "The transaction failed on chain",
+        finishedAt: "2026-11-17T00:03:00.000Z",
+      })
+    ).toMatchObject({ status: "failed" });
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({
+      status: "pending_authorization",
+    });
+  });
+
+  it("records nothing when the authorize's subscription moved on, and finishes it either way", async () => {
+    await seedAuthorizeBuild("pspt_authorize_moved");
+    const claimedAt = "2026-11-17T00:01:00.000Z";
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_authorize_moved"),
+      claimedAt,
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    await getDb(env).execute("UPDATE payment_subscriptions SET status = 'canceled' WHERE id = ?", [
+      subscriptionId,
+    ]);
+    const record = {
+      ...keyOf("pspt_authorize_moved"),
+      claimedAt,
+      signedTransaction: "AQ==",
+      signature: "sig_authorize_moved",
+      requestId: null,
+      submittedAt: "2026-11-17T00:02:00.000Z",
+    };
+    expect(
+      await repo.recordPreparedTransactionSubmission({ ...record, subscriptionMove: submitted })
+    ).toBeNull();
+    expect(await repo.getPreparedTransactionById(keyOf("pspt_authorize_moved"))).toMatchObject({
+      status: "submitting",
+    });
+    // Recorded without the move, a failure still finishes the build, and the canceled
+    // subscription stays as it is.
+    required(await repo.recordPreparedTransactionSubmission({ ...record, subscriptionMove: null }));
+    expect(
+      await repo.finishPreparedTransaction({
+        ...keyOf("pspt_authorize_moved"),
+        subscriptionMove: undone,
+        status: "failed",
+        error: "The transaction expired without landing",
+        finishedAt: "2026-11-17T00:03:00.000Z",
+      })
+    ).toMatchObject({ status: "failed" });
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({ status: "canceled" });
+  });
+
+  it("keeps a submitting build live: it blocks a second build and is the one answered", async () => {
+    await seedBuild("pspt_live");
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_live"),
+      claimedAt: "2026-11-17T00:01:00.000Z",
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    expect(
+      await repo.createPreparedTransaction({
+        ...keyOf("pspt_live_second"),
+        operation: "cancel",
+        subscriberAddress: TEST_SOLANA_ADDRESSES.wallet1,
+        feePayer: TEST_SOLANA_ADDRESSES.wallet2,
+        unsignedTransaction: "AA==",
+        lastValidBlockHeight: "100",
+        createdBy: null,
+        initiatedByKeyId: null,
+        createdAt: "2026-11-17T00:02:00.000Z",
+      })
+    ).toBeNull();
+    expect(
+      await repo.getLivePreparedTransaction({
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+        subscriptionId,
+        operation: "cancel",
+      })
+    ).toMatchObject({ id: "pspt_live", status: "submitting" });
+  });
+
+  it("lists submitting builds whose claim went stale, and expires them", async () => {
+    await seedBuild("pspt_stale_submit");
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_stale_submit"),
+      claimedAt: "2026-11-17T00:01:00.000Z",
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    const environment = required(
+      await getDb(env)
+        .prepare("SELECT environment FROM projects WHERE id = ?")
+        .bind(BUILD_PROJECT_ID)
+        .first<{ environment: string }>()
+    ).environment;
+    const list = (claimedBefore: string) =>
+      repo.listStaleSubmittingPreparedTransactions({ environment, claimedBefore, limit: 10 });
+    expect(await list("2026-11-17T00:00:30.000Z")).toEqual([]);
+    expect((await list("2026-11-17T00:05:00.000Z")).map((row) => row.id)).toEqual([
+      "pspt_stale_submit",
+    ]);
+    expect(
+      await repo.expirePreparedTransaction({
+        ...keyOf("pspt_stale_submit"),
+        updatedAt: "2026-11-17T00:06:00.000Z",
+      })
+    ).toMatchObject({ status: "expired" });
+  });
+
+  it("refuses a subscription status move its table does not list", async () => {
+    await getDb(env).execute("UPDATE payment_subscriptions SET status = 'canceled' WHERE id = ?", [
+      subscriptionId,
+    ]);
+    const update = { ...subscriptionKey(), updatedAt: "2026-11-17T00:01:00.000Z" };
+    // Named from the status it read: a programming error, before any SQL.
+    await expect(
+      repo.updateSubscription({ ...update, status: "active", expectedStatus: "canceled" })
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    // Without it, the row's status must be a listed source.
+    expect(await repo.updateSubscription({ ...update, status: "active" })).toBeNull();
+    // Rewriting the current status is not a move.
+    expect(await repo.updateSubscription({ ...update, status: "canceled" })).toMatchObject({
+      status: "canceled",
+    });
   });
 
   it("writes a build only under its own subscription", async () => {
@@ -736,6 +967,27 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
       })
     ).toMatchObject({ status: "canceled", next_collection_due_at: null });
     expect(await repo.getPreparedTransactionById(keyOf("pspt_merchant"))).toMatchObject({
+      status: "expired",
+    });
+  });
+
+  it("expires a build a submit holds when the merchant cancels", async () => {
+    await seedBuild("pspt_merchant_submitting");
+    await repo.claimPreparedTransactionSubmission({
+      ...keyOf("pspt_merchant_submitting"),
+      claimedAt: "2026-11-17T00:01:00.000Z",
+      staleBefore: "2026-11-17T00:00:00.000Z",
+    });
+    expect(
+      await repo.cancelSubscriptionForMerchant({
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+        subscriptionId,
+        expectedStatus: "active",
+        canceledAt: "2026-11-17T00:02:00.000Z",
+      })
+    ).toMatchObject({ status: "canceled" });
+    expect(await repo.getPreparedTransactionById(keyOf("pspt_merchant_submitting"))).toMatchObject({
       status: "expired",
     });
   });

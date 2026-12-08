@@ -886,13 +886,32 @@ export function isPaymentSubscriptionPreparedOperationAllowed(
 
 /**
  * The statuses of a running direct subscription whose delegation can change on chain, so the
- * reconciler reads it. A pending one is read too once its build saved the delegation's address.
+ * reconciler reads it. One awaiting its delegation is read too once its build saved the
+ * delegation's address; see {@link PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES}.
  */
 export const PAYMENT_SUBSCRIPTION_RUNNING_STATUSES = [
   "active",
   "paused",
   "canceling",
 ] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/**
+ * A direct subscription in these has no delegation SDP has read yet: pending its subscriber's
+ * authorization, or `authorizing` while the one submitted through SDP settles. The delegation
+ * on chain settles it.
+ */
+export const PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES = [
+  "pending_authorization",
+  "authorizing",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+export function isAwaitingDelegationPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES)[number] {
+  return PAYMENT_SUBSCRIPTION_AWAITING_DELEGATION_STATUSES.some(
+    (candidate) => candidate === status
+  );
+}
 
 export function isRunningPaymentSubscriptionStatus(
   status: PaymentSubscriptionStatus
@@ -933,8 +952,9 @@ export interface SubscriptionInFlightStatusOwner {
  * The moves a subscription plan's status makes (PRO-2493). A direct draft is claimed into
  * `activating` while SDP sends `createPlan`, and leaves it for `active` once the plan account
  * reads back with its terms, or back to `draft` when the claim is released or its send is proven
- * never to land. A recurring payment's plan goes from `draft` to `active` in its own activation,
- * which its recurring row claims. Nothing leaves `archived`.
+ * never to land. A draft goes straight to `active` when its plan account is already on chain, and
+ * a recurring payment's plan does so in its own activation, which its recurring row claims.
+ * Nothing leaves `archived`.
  */
 export const PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS = {
   draft: ["activating", "active", "archived"],

@@ -343,6 +343,30 @@ describe("Payments routes — subscriptions", () => {
     expect(archived).toMatchObject({ id: plan.id, status: "archived" });
   });
 
+  it("refuses to archive a plan while an activation holds it activating", async () => {
+    const plan = await createPlan();
+    const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+    const key = { planId: plan.id, organizationId: TEST_ORG.id, projectId: TEST_PROJECT.id };
+    const draft = required(await repo.getPlanById(key));
+    required(
+      await repo.claimPlanActivation({
+        ...key,
+        expectedUpdatedAt: draft.updated_at,
+        claimedAt: new Date().toISOString(),
+        staleBefore: "2026-01-01T00:00:00.000Z",
+      })
+    );
+
+    const res = await send("PATCH", `${PLANS}/${plan.id}`, { status: "archived" }, null);
+
+    expect(res.status).toBe(409);
+    expect(await errorOf(res)).toEqual({
+      code: "CONFLICT",
+      message: "This plan is being activated. Retry once that activation settles.",
+    });
+    expect((await getPlan(plan.id)).status).toBe("activating");
+  });
+
   it("replays a plan update with the same key and refuses the key with a different payload", async () => {
     const plan = await createPlan();
     const path = `${PLANS}/${plan.id}`;
