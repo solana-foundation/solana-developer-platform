@@ -1,5 +1,5 @@
-import { decimalScale, parseDecimalAmount } from "@sdp/solana/amount";
-import { isPositiveDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
+import { decimalScale, formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
+import { isPositiveDecimal, sortByOptionalDecimal } from "./earn-decimal";
 
 export interface EarnBreakdownItem {
   id: string;
@@ -17,36 +17,49 @@ const OTHER_COLOR = "var(--border-m)";
 const DISPLAY_UNITS = 1000n;
 const RING_UNITS = 1000000n;
 
+type ReadableBreakdownItem = EarnBreakdownItem & { value: string };
+
+type EarnBreakdownSlice = ReadableBreakdownItem & {
+  units: bigint;
+  key: string;
+  color: string;
+  other: boolean;
+};
+
+function hasPositiveValue(item: EarnBreakdownItem): item is ReadableBreakdownItem {
+  return item.value !== undefined && isPositiveDecimal(item.value);
+}
+
 /** Four named slices, an optional Other slice, then legend rows with no slice. */
 export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
-  const withValue = sortByOptionalDecimal(
-    items.filter((item) => item.value !== undefined && isPositiveDecimal(item.value)),
+  const readable = sortByOptionalDecimal(
+    items.filter(hasPositiveValue),
     (item) => item.value,
     "descending"
   );
-  const first = withValue.slice(0, SERIES_COLORS.length);
-  const rest = withValue.slice(SERIES_COLORS.length);
-  const scale = withValue.reduce((max, item) => Math.max(max, decimalScale(item.value ?? "0")), 0);
-  const slices: (EarnBreakdownItem & {
-    units: bigint;
-    key: string;
-    color: string;
-    other: boolean;
-  })[] = first.map((item, index) => ({
-    ...item,
-    key: `item:${item.id}`,
-    units: parseDecimalAmount(item.value ?? "0", scale),
-    color: SERIES_COLORS[index] ?? OTHER_COLOR,
-    other: false,
-  }));
+  const scale = readable.reduce((max, item) => Math.max(max, decimalScale(item.value)), 0);
+  const slices = SERIES_COLORS.flatMap<EarnBreakdownSlice>((color, index) => {
+    const item = readable[index];
+    if (item === undefined) return [];
+    return [
+      {
+        ...item,
+        key: `item:${item.id}`,
+        units: parseDecimalAmount(item.value, scale),
+        color,
+        other: false,
+      },
+    ];
+  });
+  const rest = readable.slice(SERIES_COLORS.length);
   if (rest.length > 0) {
-    const value = sumDecimalStrings(rest.map((item) => item.value ?? "0")) ?? "0";
+    const units = rest.reduce((total, item) => total + parseDecimalAmount(item.value, scale), 0n);
     slices.push({
       id: "other",
       key: "group:other",
       name: "",
-      value,
-      units: parseDecimalAmount(value, scale),
+      value: formatDecimalAmount(units, scale),
+      units,
       color: OTHER_COLOR,
       other: true,
     });
@@ -70,8 +83,9 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
 
   // Give the unassigned tenths to the largest remainders so the legend adds to 100.0%.
   const assigned = shares.reduce((sum, slice) => sum + slice.tenths, 0);
-  const remainderOrder = [...shares].sort((a, b) =>
-    a.remainder === b.remainder ? 0 : a.remainder < b.remainder ? 1 : -1
+  const remainderOrder = [...shares].sort(
+    (left, right) =>
+      Number(right.remainder > left.remainder) - Number(left.remainder > right.remainder)
   );
   for (const slice of remainderOrder.slice(0, Number(DISPLAY_UNITS) - assigned)) {
     slice.tenths += 1;
@@ -79,8 +93,6 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
 
   return {
     slices: shares,
-    withoutSlice: items.filter(
-      (item) => item.value === undefined || !isPositiveDecimal(item.value)
-    ),
+    withoutSlice: items.filter((item) => !hasPositiveValue(item)),
   };
 }

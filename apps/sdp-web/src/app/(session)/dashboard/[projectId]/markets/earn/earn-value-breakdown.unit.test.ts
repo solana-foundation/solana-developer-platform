@@ -29,8 +29,9 @@ describe("Earn value breakdown", () => {
     const { slices, withoutSlice } = earnValueBreakdown([
       { id: "unread", name: "Unread", value: undefined },
       { id: "zero", name: "Zero", value: "0" },
+      { id: "invalid", name: "Invalid", value: "unreadable" },
     ]);
     expect(slices).toEqual([]);
-    expect(withoutSlice.map((row) => row.id)).toEqual(["unread", "zero"]);
+    expect(withoutSlice.map((row) => row.id)).toEqual(["unread", "zero", "invalid"]);
   });
 });

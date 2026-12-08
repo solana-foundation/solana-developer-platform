@@ -10,13 +10,14 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { StatusText } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { CheckIcon, CircleAlertIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CopyIcon, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useCopy } from "@/lib/use-copy";
 import { usePagedList } from "@/lib/use-paged-list";
@@ -26,12 +27,31 @@ import { CUSTOMER_WALLET_COLUMNS } from "./embedded-yield-layout";
 
 const WALLETS_PER_PAGE = 25;
 
+type CopyStatus = "idle" | "copied" | "failed";
+
+function copyFeedback(status: CopyStatus): { Icon: LucideIcon; label?: MessageKey } {
+  switch (status) {
+    case "idle":
+      return { Icon: CopyIcon };
+    case "copied":
+      return { Icon: CheckIcon, label: "DashboardMarkets.customers.copied" };
+    case "failed":
+      return { Icon: CircleAlertIcon, label: "DashboardMarkets.customers.copyFailed" };
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled copy status: ${exhaustive}`);
+    }
+  }
+}
+
 export function CustomerWalletAddress({ address }: { address: string }) {
   const t = useTranslations();
   const { copied, copy } = useCopy();
   const [failed, setFailed] = useState(false);
 
-  const Icon = failed ? CircleAlertIcon : copied ? CheckIcon : CopyIcon;
+  const clipboardStatus = copied ? "copied" : "idle";
+  const { Icon, label } = copyFeedback(failed ? "failed" : clipboardStatus);
+  const feedback = label === undefined ? undefined : t(label);
 
   return (
     <span className="inline-flex max-w-full items-center gap-0.5">
@@ -41,7 +61,7 @@ export function CustomerWalletAddress({ address }: { address: string }) {
       <Button
         aria-label={t("DashboardMarkets.customers.copyAddress", { address })}
         className="shrink-0"
-        title={failed ? t("DashboardMarkets.customers.copyFailed") : undefined}
+        title={failed ? feedback : undefined}
         onClick={async () => {
           setFailed(false);
           try {
@@ -57,8 +77,7 @@ export function CustomerWalletAddress({ address }: { address: string }) {
         <Icon aria-hidden="true" />
       </Button>
       <span className="sr-only" role="status">
-        {failed ? t("DashboardMarkets.customers.copyFailed") : null}
-        {!failed && copied ? t("DashboardMarkets.customers.copied") : null}
+        {feedback}
       </span>
     </span>
   );
