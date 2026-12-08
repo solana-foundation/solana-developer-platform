@@ -138,6 +138,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
   const destination = { live: true };
   const repo = {
     isDirectPlanDestinationLive: async () => destination.live,
+    getPlanById: async () => row,
     claimPlanActivation: async (input: { claimedAt: string; staleBefore: string }) => {
       if (row.status !== "draft" || row.activation_signature !== null) return null;
       if (row.activation_claimed_at !== null && row.activation_claimed_at >= input.staleBefore) {
@@ -318,6 +319,26 @@ describe("activateSubscriptionPlan", () => {
         pullerWallet: null,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("answers the plan a concurrent activation already made active", async () => {
+    chain.plan = onChainPlan();
+    const { repo, current } = repoFor(draftPlan());
+    const markPlanActive = repo.markPlanActive.bind(repo);
+    // Another request activates it first, so this one's compare-and-swap matches nothing.
+    repo.markPlanActive = async (input) => {
+      await markPlanActive(input);
+      return null;
+    };
+    const activated = await activateSubscriptionPlan({
+      env,
+      repo,
+      plan: current(),
+      ownerWallet,
+      pullerWallet: null,
+    });
+    expect(activated.status).toBe("active");
     expect(chain.sends).toEqual([]);
   });
 

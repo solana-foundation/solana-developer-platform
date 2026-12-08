@@ -133,6 +133,9 @@ export async function activateSubscriptionPlan(input: {
     activatedAt: new Date().toISOString(),
   });
   if (activated === null) {
+    // A concurrent activation of the same send may have won: its answer is this one's too.
+    const current = await repo.getPlanById(planKey(plan));
+    if (current?.status === "active" && current.plan_pda === terms.planPda) return current;
     throw conflict("Subscription plan changed concurrently");
   }
   return activated;
