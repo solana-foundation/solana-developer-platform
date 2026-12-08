@@ -1,5 +1,5 @@
 import type { FetchResult } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { issuance } from "@/flags";
+import { issuance } from "@/flags/modules";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import {
   buildWalletActivityRows,
