@@ -25,21 +25,11 @@ import {
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { type AuditIntent, AuditService } from "@/services/audit.service";
-import * as credentialSecretStore from "@/services/credential-secret-store";
-import {
-  type CredentialSecretPayload,
-  type CredentialSecretStore,
-  CredentialSecretStoreError,
-  type StoredCredentialSecret,
-} from "@/services/credential-secret-store";
 import {
   type ByokAccountFields,
-  byokAccountFields,
   byokCredentialRef,
   checkByokCredential,
-  parseByokCredential,
 } from "@/services/custody/byok-credential";
-import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import {
   createWalletWithCredential,
   providerCheckSender,
@@ -354,11 +344,7 @@ export async function completeProviderCredentialInstallation(
   let failureCode = "credential_storage_failed";
 
   try {
-    const secretStore = createPersistedSecretStore(
-      context.c.env,
-      loaded.target.credential_storage_backend
-    );
-    const credential = await readByokCredential(secretStore, context.organizationId, loaded.target);
+    const credential = installationCredential(loaded.target);
     failureCode = "completion_failed";
     const leaseToken = await acquireCompletionLease(context, loaded.target);
     if (!leaseToken) {
@@ -689,32 +675,17 @@ function installationConflict(reason?: InstallationConflictReason): AppError {
   return conflict(INSTALLATION_UNAVAILABLE_MESSAGE, reason ? { reason } : undefined);
 }
 
-function createPersistedSecretStore(
-  env: Env,
-  backend: InstallationConnectionState["credential_storage_backend"]
-): CredentialSecretStore {
-  try {
-    return credentialSecretStore.createCredentialSecretStore(env, backend);
-  } catch {
-    throw internalError();
-  }
-}
-
 /**
- * The credential reference an installation's requests go out under, and the provider-account
- * fields its fingerprint and checks need. A Fireblocks Connection holds its vault; a Privy app id
- * is held only in the stored payload, which is read for it and its secret dropped here.
+ * The credential reference an installation's requests go out under, and the provider account its
+ * fingerprint and checks bind to: the vault a Fireblocks Connection holds, or the Privy account
+ * fingerprint the credential row recorded at submission.
  */
 interface InstallationCredential {
   credential: CustodyCredential;
   account: ByokAccountFields;
 }
 
-async function readByokCredential(
-  store: CredentialSecretStore,
-  organizationId: string,
-  row: InstallationConnectionState
-): Promise<InstallationCredential> {
+function installationCredential(row: InstallationConnectionState): InstallationCredential {
   const credential = byokCredentialRef({
     storageBackend: row.credential_storage_backend,
     secretVersionRef: row.credential_secret_version_ref,
@@ -727,32 +698,19 @@ async function readByokCredential(
         account: { provider: "fireblocks", vaultAccountId: row.fireblocks_vault_account_id },
       };
     case "privy":
-      break;
+      if (row.credential_provider_account_fingerprint === null) throw internalError();
+      return {
+        credential,
+        account: {
+          provider: "privy",
+          accountFingerprint: row.credential_provider_account_fingerprint,
+        },
+      };
     default: {
       const unhandled: never = row.provider;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
-  let payload: CredentialSecretPayload;
-  try {
-    payload = await store.read({ orgId: organizationId, stored: toStoredCredentialSecret(row) });
-  } catch (error) {
-    if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
-      throw providerUnavailable("Credential storage is temporarily unavailable");
-    }
-    throw internalError();
-  }
-
-  return { credential, account: byokAccountFields(parseByokCredential(row.provider, payload)) };
-}
-
-function toStoredCredentialSecret(row: InstallationConnectionState): StoredCredentialSecret {
-  return {
-    storageBackend: row.credential_storage_backend,
-    secretRef: row.credential_secret_ref ?? undefined,
-    secretVersionRef: row.credential_secret_version_ref ?? undefined,
-    encryptedSecretPayload: row.credential_encrypted_secret_payload ?? undefined,
-  };
 }
 
 async function verifySelectedFireblocksVaults(
@@ -870,7 +828,7 @@ async function executeCompletionMode(
   if (account.provider === "fireblocks")
     return completeFireblocksInstallation(context, target, credential, account, leaseToken);
   const externalId = `sdp_${target.id}`;
-  const fingerprint = await getPrivyProviderAccountFingerprint(account.appId);
+  const fingerprint = account.accountFingerprint;
   if (target.provider_account_fingerprint && target.provider_account_fingerprint !== fingerprint) {
     return { kind: "failed", code: "wallet_conflict" };
   }

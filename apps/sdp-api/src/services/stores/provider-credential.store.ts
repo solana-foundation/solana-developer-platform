@@ -46,6 +46,8 @@ export interface LifecycleCredentialWithSecretRow extends LifecycleCredentialRow
   secret_ref: string | null;
   secret_version_ref: string | null;
   encrypted_secret_payload: string | null;
+  /** The Privy account fingerprint recorded at submission; null for Fireblocks. */
+  provider_account_fingerprint: string | null;
 }
 
 export interface CredentialReferenceRow {
@@ -118,6 +120,8 @@ export interface InstallationConnectionState extends CustodyConnectionRow {
   credential_secret_version_ref: string | null;
   credential_encrypted_secret_payload: string | null;
   credential_display_metadata: unknown;
+  /** The Privy account fingerprint the credential row recorded at submission. */
+  credential_provider_account_fingerprint: string | null;
   credential_created_at: string;
   has_owned_wallet: boolean;
   has_sibling_unfinished: boolean;
@@ -251,7 +255,8 @@ export class ProviderCredentialStore {
     return this.db.queryOne<LifecycleCredentialWithSecretRow>(
       `SELECT id, organization_id, project_id, provider, label, scope, scope_key,
               source, storage_backend, secret_ref, secret_version_ref,
-              encrypted_secret_payload, display_metadata, status, credential_version,
+              encrypted_secret_payload, provider_account_fingerprint,
+              display_metadata, status, credential_version,
               rotated_from_provider_credential_id, idempotency_key,
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
@@ -764,6 +769,7 @@ export class ProviderCredentialStore {
               pc.secret_version_ref AS credential_secret_version_ref,
               pc.encrypted_secret_payload AS credential_encrypted_secret_payload,
               pc.display_metadata AS credential_display_metadata,
+              pc.provider_account_fingerprint AS credential_provider_account_fingerprint,
               pc.created_at AS credential_created_at,
               EXISTS (
                 SELECT 1 FROM custody_wallets owned
@@ -1100,6 +1106,8 @@ export class ProviderCredentialStore {
     status?: "creating" | "pending";
     stored: StoredCredentialSecret;
     displayMetadata: Record<string, string>;
+    /** Required for Privy: the account fingerprint of the submitted fields. */
+    providerAccountFingerprint: string | null;
     version: number;
     rotatedFromId: string | null;
     idempotencyKey: string;
@@ -1112,12 +1120,12 @@ export class ProviderCredentialStore {
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source,
          storage_backend, secret_ref, secret_version_ref, encrypted_secret_payload,
-         display_metadata, status, credential_version,
+         display_metadata, provider_account_fingerprint, status, credential_version,
          rotated_from_provider_credential_id, idempotency_key,
          idempotency_fingerprint, created_by, secret_next_scan_at
        ) VALUES (
          ?, ?, ?, ?, ?, ?, ?,
-         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END
        )
        RETURNING id, organization_id, project_id, provider, label, scope, scope_key,
                  display_metadata, status, credential_version,
@@ -1136,6 +1144,7 @@ export class ProviderCredentialStore {
         params.stored.secretVersionRef ?? null,
         params.stored.encryptedSecretPayload ?? null,
         JSON.stringify(params.displayMetadata),
+        params.providerAccountFingerprint,
         params.status ?? "pending",
         params.version,
         params.rotatedFromId,

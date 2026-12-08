@@ -43,25 +43,6 @@ export type ByokCredentialFields = ByokRegistration["fields"];
 export type ByokCredentialSecretFields =
   | z.infer<typeof privyAuthenticationSchema>
   | z.infer<typeof fireblocksAuthenticationSchema>;
-const privyCredentialSchema = privyAuthenticationSchema.extend({ provider: z.literal("privy") });
-const fireblocksCredentialSchema = fireblocksAuthenticationSchema.extend({
-  provider: z.literal("fireblocks"),
-});
-const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
-  privyCredentialSchema,
-  fireblocksCredentialSchema,
-]);
-export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
-
-/**
- * A stored payload. Fireblocks payloads written before the native asset came from the cluster
- * still carry it as `assetId`; reading one requires it to be the current cluster's native asset.
- */
-const storedByokCredentialSchema = z.discriminatedUnion("provider", [
-  privyCredentialSchema,
-  fireblocksCredentialSchema.extend({ assetId: z.string().optional() }),
-]);
-
 export function credentialPayload(
   provider: ByokCustodyProvider,
   fields: ByokCredentialSecretFields
@@ -101,31 +82,6 @@ function fireblocksPayload(
     throw badRequest("Fireblocks requires an unencrypted RSA private key in PEM format");
   }
   return { ...fields, apiSecretPem };
-}
-
-/** Never infer a provider from fields or fall back to deployment credentials. */
-export function parseByokCredential(
-  provider: string,
-  payload: Record<string, unknown>
-): ByokCredentialAuthentication {
-  // The stored provider owns dispatch; a payload cannot override its discriminator.
-  const parsed = storedByokCredentialSchema.safeParse({ ...payload, provider });
-  if (!parsed.success) throw internalError("Custody credential payload is unavailable");
-  const stored = parsed.data;
-  switch (stored.provider) {
-    case "privy":
-      return stored;
-    case "fireblocks": {
-      const { assetId, ...credential } = stored;
-      if (assetId !== undefined && assetId !== custodyClusterConfig().fireblocks.nativeAsset)
-        throw internalError("Custody credential does not match this Solana network");
-      return credential;
-    }
-    default: {
-      const unhandled: never = stored;
-      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
-    }
-  }
 }
 
 type CredentialDisplayMetadata = {
@@ -172,21 +128,29 @@ export const byokCredentialCheckSchema = z.discriminatedUnion("status", [
 export type ByokCredentialCheck = z.infer<typeof byokCredentialCheckSchema>;
 
 /**
- * The fields of a stored credential that name the provider account, without its secret. The
- * provider check and the account fingerprint need them; the secret only ever reaches Safe Proxy.
+ * The provider account a stored credential is checked against, without its secret: the Privy
+ * account fingerprint its credential row records, or the vault its Fireblocks Connection holds.
  */
 export type ByokAccountFields =
-  | { provider: "privy"; appId: string }
+  | { provider: "privy"; accountFingerprint: string }
   | { provider: "fireblocks"; vaultAccountId: string };
 
-export function byokAccountFields(credential: ByokCredentialAuthentication): ByokAccountFields {
-  switch (credential.provider) {
+/**
+ * The account fingerprint a credential row records, computed from the submitted fields before
+ * they are stored. Fireblocks binds its account to the vault address a check returns instead.
+ */
+export async function credentialAccountFingerprint(
+  provider: ByokCustodyProvider,
+  fields: ByokCredentialFields
+): Promise<string | null> {
+  switch (provider) {
     case "privy":
-      return { provider: "privy", appId: credential.appId };
+      if (!("appId" in fields)) throw internalError("Privy credential fields are unavailable");
+      return getPrivyProviderAccountFingerprint(fields.appId);
     case "fireblocks":
-      return { provider: "fireblocks", vaultAccountId: credential.vaultAccountId };
+      return null;
     default: {
-      const unhandled: never = credential;
+      const unhandled: never = provider;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
@@ -232,9 +196,7 @@ async function checkPrivyByokCredential(
   account: Extract<ByokAccountFields, { provider: "privy" }>
 ): Promise<ByokCredentialCheck> {
   const status = await checkPrivyCredential(sender);
-  return status === "success"
-    ? { status, fingerprint: await getPrivyProviderAccountFingerprint(account.appId) }
-    : { status };
+  return status === "success" ? { status, fingerprint: account.accountFingerprint } : { status };
 }
 
 async function checkFireblocksByokCredential(
