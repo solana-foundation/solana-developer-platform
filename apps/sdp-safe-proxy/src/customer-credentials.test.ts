@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { it, type TestContext } from "node:test";
 import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
+import {
+  SAFE_PROXY_CREDENTIAL_REF_HEADER,
+  SAFE_PROXY_FROM_PROVIDER_HEADER,
+  type SafeProxyErrorCode,
+  type SafeProxyProvider,
+} from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { importSPKI, jwtVerify } from "jose";
 import type { CredentialStore } from "@/credentials/store";
-import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "@/endpoints/protocol";
-import type { SafeProxyProvider } from "@/endpoints/providers";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
 import {
   CREDENTIAL_ID,
@@ -29,7 +33,7 @@ const PAYLOADS = {
   privy: JSON.stringify(CUSTOMER_PRIVY),
   fireblocks: JSON.stringify(CUSTOMER_FIREBLOCKS),
 } as const satisfies Record<SafeProxyProvider, string>;
-const WITH_REF = { headers: { [CREDENTIAL_REF_HEADER]: VERSION_1 } } as const;
+const WITH_REF = { headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: VERSION_1 } } as const;
 
 const SERVED_ASSET = CUSTODY_CLUSTER_CONFIG[SERVED_CLUSTER].fireblocks.nativeAsset;
 const otherCluster = SOLANA_CLUSTERS.find(
@@ -45,7 +49,7 @@ async function customerApp(t: TestContext) {
 
 const answerOf = async (response: Response) => ({
   status: response.status,
-  fromProvider: response.headers.get(FROM_PROVIDER_HEADER),
+  fromProvider: response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER),
   body: await response.text(),
 });
 
@@ -76,7 +80,9 @@ it("signs Fireblocks with the customer credential its ref names, stored with or 
   await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", PAYLOADS.fireblocks, NO_DEADLINE);
   await forwardApp.store.addVersion(CREDENTIAL_ID, legacy, NO_DEADLINE);
   await forwardApp.send(PATHS.fireblocks, WITH_REF);
-  await forwardApp.send(PATHS.fireblocks, { headers: { [CREDENTIAL_REF_HEADER]: VERSION_2 } });
+  await forwardApp.send(PATHS.fireblocks, {
+    headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: VERSION_2 },
+  });
 
   const publicKey = await importSPKI(CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM, "RS256");
   assert.equal(forwardApp.calls.length, 2);
@@ -111,7 +117,7 @@ const refusals: {
   request: ForwardRequest;
   arrange: (store: CredentialStore, path: string) => Promise<void>;
   status: number;
-  error: string;
+  error: SafeProxyErrorCode;
   storeCause: string | null;
 }[] = [
   {
@@ -123,7 +129,7 @@ const refusals: {
       await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(keyOnly), NO_DEADLINE);
     },
     status: 403,
-    error: "credential_unusable",
+    error: "sdp_safe_proxy_credential_unusable",
     storeCause: null,
   },
   {
@@ -135,7 +141,7 @@ const refusals: {
       await store.create(CREDENTIAL_ID, "fireblocks", stored, NO_DEADLINE);
     },
     status: 403,
-    error: "credential_unusable",
+    error: "sdp_safe_proxy_credential_unusable",
     storeCause: null,
   },
   {
@@ -146,7 +152,7 @@ const refusals: {
       await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
     },
     status: 403,
-    error: "credential_unusable",
+    error: "sdp_safe_proxy_credential_unusable",
     storeCause: null,
   },
   {
@@ -155,18 +161,20 @@ const refusals: {
     request: WITH_REF,
     arrange: async () => {},
     status: 403,
-    error: "credential_not_found",
+    error: "sdp_safe_proxy_credential_not_found",
     storeCause: null,
   },
   {
     name: "a ref outside the store's project",
     path: PATHS.privy,
-    request: { headers: { [CREDENTIAL_REF_HEADER]: VERSION_1.replace("sdp-test-", "other-") } },
+    request: {
+      headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: VERSION_1.replace("sdp-test-", "other-") },
+    },
     arrange: async (store) => {
       await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
     },
     status: 403,
-    error: "credential_ref_invalid",
+    error: "sdp_safe_proxy_credential_ref_invalid",
     storeCause: null,
   },
   {
@@ -175,7 +183,7 @@ const refusals: {
     request: WITH_REF,
     arrange: (_, path) => rm(path),
     status: 503,
-    error: "credential_store_unavailable",
+    error: "sdp_safe_proxy_credential_store_unavailable",
     storeCause: "file read",
   },
   {
@@ -184,7 +192,7 @@ const refusals: {
     request: { ...WITH_REF, token: "cron" },
     arrange: (_, path) => rm(path),
     status: 403,
-    error: "caller_not_allowed",
+    error: "sdp_safe_proxy_caller_not_allowed",
     storeCause: null,
   },
 ];
@@ -195,7 +203,7 @@ for (const { name, path, request, arrange, status, error, storeCause } of refusa
     assert.deepEqual(await answerOf(await forwardApp.send(path, request)), {
       status,
       fromProvider: null,
-      body: JSON.stringify({ error: `sdp_safe_proxy_${error}` }),
+      body: JSON.stringify({ error }),
     });
     assert.equal(forwardApp.calls.length, 0);
     assert.deepEqual(
