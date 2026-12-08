@@ -10,8 +10,8 @@ import { matchEndpoint } from "./endpoints/match";
 import { CREDENTIAL_REF_HEADER, FROM_PROVIDER_HEADER } from "./endpoints/protocol";
 import type { SafeProxyProvider } from "./endpoints/providers";
 import { badGateway, credentialUnusable, forbidden, internal, notFound } from "./errors";
-import type { RequestLogLine } from "./logger";
-import { type AppEnv, bodyWithinLimit, requestLog } from "./middleware";
+import type { RequestLogEntry } from "./logger";
+import { type AppEnv, bodyWithinLimit, logRequest } from "./middleware";
 import {
   authHeaders,
   type FireblocksCredential,
@@ -59,11 +59,11 @@ async function customerCredential(
   provider: SafeProxyProvider,
   store: CredentialStore,
   ref: string,
-  line: RequestLogLine
+  requestLogEntry: RequestLogEntry
 ): Promise<ProviderCredential> {
   const payload = await fromStore(
     "forward",
-    line,
+    requestLogEntry,
     store.read(ref, AbortSignal.timeout(CREDENTIAL_REQUEST_DEADLINE_MS))
   );
   const credential = await credentialFromPayload(provider, payload);
@@ -86,7 +86,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
 
   app.use(requestId());
 
-  app.use(requestLog);
+  app.use(logRequest);
 
   app.route(
     "/credentials",
@@ -94,9 +94,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   );
 
   app.all("/:provider/:cluster/*", bodyWithinLimit, dependencies.caller, async (c) => {
-    const line = c.get("line");
+    const requestLogEntry = c.get("requestLogEntry");
     const caller = c.get("caller");
-    line.caller = caller;
+    requestLogEntry.caller = caller;
 
     const { provider, cluster } = c.req.param();
     const target = providerTarget(c.req.url, provider, cluster);
@@ -106,9 +106,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     const match = matchEndpoint({ provider, cluster, method: c.req.method, path: target, body });
     if (!match.allowed) throw forbidden(match.code);
     const { endpoint } = match;
-    line.provider = match.provider;
-    line.cluster = match.cluster;
-    line.endpoint = `${endpoint.method} ${endpoint.path}`;
+    requestLogEntry.provider = match.provider;
+    requestLogEntry.cluster = match.cluster;
+    requestLogEntry.endpoint = `${endpoint.method} ${endpoint.path}`;
 
     const credentialRef = c.req.header(CREDENTIAL_REF_HEADER);
     const mode: CustodyMode = credentialRef === undefined ? "managed" : "byok";
@@ -123,7 +123,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
             match.provider,
             dependencies.credentialStore,
             credentialRef,
-            line
+            requestLogEntry
           );
 
     const headers = new Headers();
@@ -156,12 +156,13 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
 
   app.notFound((c) => {
     const error = notFound();
-    c.get("line").error = error.message;
+    c.get("requestLogEntry").error = error.message;
     return error.getResponse();
   });
 
   app.onError((error, c) => {
-    c.get("line").error = error instanceof HTTPException ? error.message : error.constructor.name;
+    c.get("requestLogEntry").error =
+      error instanceof HTTPException ? error.message : error.constructor.name;
     return error instanceof HTTPException ? error.getResponse() : internal().getResponse();
   });
 
