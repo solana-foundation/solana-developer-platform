@@ -55,8 +55,9 @@ subscriptionPlans.post(
   validateParams(subscriptionPlanIdParamsSchema),
   validateBody(activateSubscriptionPlanSchema),
   authorize(authorizeSubscriptionPlanActivate),
-  // Activation settles a saved send before it makes another, so a 5xx re-runs safely.
-  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  // It signs and sends, so a retry needs the key. Activation settles a saved send before it
+  // makes another, so a 5xx re-runs safely.
+  idempotent({ key: "required", serverErrors: "rerun" }),
   // Meters only new work: a replay has answered by now (ADR 0009).
   meteredQuota(PLAN_ACTIVATION_QUOTA),
   activateSubscriptionPlanRoute
