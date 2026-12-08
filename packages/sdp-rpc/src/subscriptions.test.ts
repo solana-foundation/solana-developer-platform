@@ -50,6 +50,7 @@ function fakeConnector(): { connector: AccountWatchConnector; sockets: FakeSocke
       open: () => {
         const socket = new FakeSocket();
         sockets.push(socket);
+        // SAFETY: the watcher uses only addEventListener, send and close, which FakeSocket implements.
         return socket as unknown as WebSocket;
       },
     },
@@ -71,7 +72,8 @@ describe("createClusterAccountWatcher", () => {
       )
     );
     await sleep(0);
-    const socket = sockets[0] as FakeSocket;
+    const socket = sockets[0];
+    assert.ok(socket, "socket opened");
     socket.emit("open");
     watcher.watch("a", { accounts: ["acct1"] });
     watcher.watch("b", { accounts: ["acct1"] });
@@ -111,15 +113,16 @@ describe("createClusterAccountWatcher", () => {
       )
     );
     await sleep(0);
-    const first = sockets[0] as FakeSocket;
+    const first = sockets[0];
+    assert.ok(first, "socket opened");
     first.emit("open");
     watcher.watch("wallet", { accounts: ["acct1"], mentions: ["owner"] });
     first.confirmAll();
     first.emit("close");
     assert.equal(failures, 1);
     await sleep(1_050);
-    const second = sockets[1] as FakeSocket;
-    assert.ok(second, "reconnected");
+    const second = sockets[1];
+    assert.ok(second, "socket opened");
     second.emit("open");
     assert.deepEqual(
       second
@@ -144,6 +147,42 @@ describe("createClusterAccountWatcher", () => {
     assert.equal(watcher.watch("b", { accounts: ["z"] }), false);
     assert.equal(watcher.watch("b", { accounts: ["x"] }), true);
     assert.equal(watcher.subscriptionCount(), 2);
+    watcher.close();
+  });
+
+  it("retries a refused subscribe and reports the key watched only once confirmed", async () => {
+    const { connector, sockets } = fakeConnector();
+    const watched: string[] = [];
+    const watcher = inDevnetScope(() =>
+      createClusterAccountWatcher(
+        {
+          changed: () => {},
+          watched: (key) => watched.push(key),
+          resynced: () => {},
+          failed: () => {},
+        },
+        { connector }
+      )
+    );
+    await sleep(0);
+    const socket = sockets[0];
+    assert.ok(socket, "socket opened");
+    socket.emit("open");
+    watcher.watch("wallet", { accounts: ["acct1"] });
+    const [first] = socket.subscribes();
+    assert.ok(first);
+    socket.emit(
+      "message",
+      JSON.stringify({ jsonrpc: "2.0", id: first.id, error: { code: -32602, message: "no" } })
+    );
+    assert.equal(watcher.watching("wallet"), false);
+    await sleep(1_050);
+    const retried = socket.subscribes().at(-1);
+    assert.ok(retried && retried.id !== first.id, "re-sent after a refusal");
+    socket.emit("message", JSON.stringify({ jsonrpc: "2.0", id: retried.id, result: 7 }));
+    assert.equal(watcher.watching("wallet"), true);
+    assert.deepEqual(watched, ["wallet"]);
+    socket.emit("message", "null");
     watcher.close();
   });
 });

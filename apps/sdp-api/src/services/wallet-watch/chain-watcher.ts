@@ -6,9 +6,11 @@
  * `LEASE_TTL_MS` after its last renewal. Leases live only in memory: after a restart they return
  * with the next renewal. For each leased wallet the watcher subscribes to the wallet's address
  * (SOL), a `logsSubscribe` mentioning it (new token accounts), and every associated token
- * account it holds or a well-known mint would open. Each change becomes `sdp_wallet_changed`; a
- * resync after a reconnect sends one for every leased wallet, so no missed notification goes
- * unread. Observations only: nothing here signs, sends or writes a row.
+ * account it holds or a well-known mint would open. Each change becomes `sdp_wallet_changed`.
+ * A wallet is reported live only once the provider confirmed every one of its subscriptions, so
+ * a page stops polling only when its changes will arrive. A resync after a reconnect re-lists
+ * each leased wallet's token accounts and sends a change for it, so nothing missed goes unread.
+ * Observations only: nothing here signs, sends or writes a row.
  */
 
 import { createClusterRpc } from "@sdp/rpc/factory";
@@ -16,8 +18,13 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { type ClusterAccountWatcher, createClusterAccountWatcher } from "@sdp/rpc/subscriptions";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import type { Address } from "@solana/kit";
+import {
+  isWellKnownTokenSymbol,
+  SPL_TOKEN_PROGRAMS,
+  WELL_KNOWN_TOKENS,
+  wellKnownMint,
+} from "@sdp/types/well-known-tokens";
+import { address } from "@solana/kit";
 import type { DatabaseBindings } from "@/db/client";
 import {
   listenOnWalletChannel,
@@ -29,12 +36,11 @@ import {
   walletWatchLeaseSchema,
 } from "@/db/wallet-watch-notifications";
 import { readOwnerAssociatedTokenAccounts } from "@/routes/payments/token-accounts";
-import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { getLogger } from "@/runtime/logger";
 
 export const LEASE_TTL_MS = 180_000;
 const LEASE_SWEEP_MS = 30_000;
-/** A wallet's token accounts are re-listed at most this often, after a change. */
+/** A wallet's token accounts are re-listed at most this often; a later change waits its turn. */
 const RESCAN_MIN_INTERVAL_MS = 10_000;
 /** Per-socket subscription ceiling, under every provider's published per-connection limit. */
 const MAX_SUBSCRIPTIONS = 1_000;
@@ -43,60 +49,53 @@ interface Lease {
   address: string;
   expiresAt: number;
   accounts: Set<string>;
+  /** Whether the watcher took this wallet's subscriptions (false at the ceiling). */
+  accepted: boolean;
   lastScanAt: number;
   scan: Promise<void> | null;
+  /** A rescan queued for the end of the current `RESCAN_MIN_INTERVAL_MS` window. */
+  trailingScan: ReturnType<typeof setTimeout> | null;
 }
 
 interface EnvironmentWatch {
   environment: SdpEnvironment;
   watcher: ClusterAccountWatcher;
   leases: Map<string, Lease>;
-  wasLive: boolean;
 }
 
 export interface WalletChainWatcherHandle {
   stop: () => Promise<void>;
 }
 
-export interface WalletChainWatcherCounters {
-  leases: number;
-  subscriptions: number;
-  changes: number;
-  rescans: number;
-}
-
-/** Process-wide counters, for the surfpool harness and logs. */
-export const walletChainWatcherCounters: WalletChainWatcherCounters = {
-  leases: 0,
-  subscriptions: 0,
-  changes: 0,
-  rescans: 0,
-};
+/**
+ * Runs work inside an environment's cluster scope. The cron runner owns scopes (ADR 0007), so
+ * it hands the watcher this instead of the watcher opening one.
+ */
+export type EnvironmentScopeRunner = <T>(environment: SdpEnvironment, work: () => T) => T;
 
 async function wellKnownTokenAccounts(owner: string): Promise<string[]> {
   const cluster = currentClusterScope().cluster;
-  const mints = Object.values(WELL_KNOWN_TOKENS).flatMap((token) => {
-    const mint = (token.mints as Partial<Record<typeof cluster, { address: string }>>)[cluster];
-    return mint && token.symbol !== "SOL"
-      ? [{ mint: mint.address, program: token.tokenProgram }]
-      : [];
+  const symbols = Object.keys(WELL_KNOWN_TOKENS).filter(isWellKnownTokenSymbol);
+  const accounts = symbols.flatMap((symbol) => {
+    const mint = wellKnownMint(symbol, cluster);
+    if (!mint || symbol === "SOL") return [];
+    const program = SPL_TOKEN_PROGRAMS[WELL_KNOWN_TOKENS[symbol].tokenProgram];
+    return [deriveAssociatedTokenAddress(owner, mint, program)];
   });
-  return Promise.all(
-    mints.map(({ mint, program }) =>
-      deriveAssociatedTokenAddress(owner, mint, SPL_TOKEN_PROGRAMS[program])
-    )
-  );
+  return Promise.all(accounts);
 }
 
 /**
- * Start one watcher per environment inside its cluster scope, and the lease listener.
+ * Start the lease listener; each environment's watcher opens on its first lease.
  *
  * @param env - Database bindings for LISTEN and NOTIFY.
  * @param environments - The environments this cron service serves.
+ * @param runInScope - The runner's way into an environment's cluster scope.
  */
 export function startWalletChainWatcher(
   env: DatabaseBindings & { DATABASE_LISTENER_URL?: string | null },
-  environments: readonly SdpEnvironment[]
+  environments: readonly SdpEnvironment[],
+  runInScope: EnvironmentScopeRunner
 ): WalletChainWatcherHandle {
   const watches = new Map<SdpEnvironment, EnvironmentWatch>();
   const logger = getLogger();
@@ -107,26 +106,34 @@ export function startWalletChainWatcher(
     );
   }
 
-  function updateCounters(): void {
-    let leases = 0;
-    let subscriptions = 0;
-    for (const watch of watches.values()) {
-      leases += watch.leases.size;
-      subscriptions += watch.watcher.subscriptionCount();
-    }
-    walletChainWatcherCounters.leases = leases;
-    walletChainWatcherCounters.subscriptions = subscriptions;
+  function publishWatching(watch: EnvironmentWatch, walletId: string, lease: Lease): void {
+    publish({
+      kind: "watching",
+      environment: watch.environment,
+      walletId,
+      live: lease.accepted && lease.scan === null && watch.watcher.watching(walletId),
+    });
+  }
+
+  /** Hand the wallet's targets to the socket; refused at the ceiling, retried on later sweeps. */
+  function subscribeLease(watch: EnvironmentWatch, walletId: string, lease: Lease): void {
+    lease.accepted = watch.watcher.watch(walletId, {
+      accounts: [...lease.accounts],
+      mentions: [lease.address],
+    });
+    if (!lease.accepted) logger.warn({ walletId }, "wallet watch: subscription ceiling reached");
+    publishWatching(watch, walletId, lease);
   }
 
   /** List the wallet's token accounts (2 RPC reads) and watch them with the well-known ones. */
   function scan(watch: EnvironmentWatch, walletId: string, lease: Lease): Promise<void> {
     if (lease.scan) return lease.scan;
     lease.lastScanAt = Date.now();
-    walletChainWatcherCounters.rescans += 1;
-    lease.scan = runInEnvironmentClusterScope(watch.environment, async () => {
+    lease.scan = runInScope(watch.environment, async () => {
+      const owner = address(lease.address);
       const [held, wellKnown] = await Promise.all([
-        readOwnerAssociatedTokenAccounts(createClusterRpc(), lease.address as Address).then(
-          (accounts) => accounts.map(({ tokenAccount }) => String(tokenAccount))
+        readOwnerAssociatedTokenAccounts(createClusterRpc(), owner).then((accounts) =>
+          accounts.map(({ tokenAccount }) => String(tokenAccount))
         ),
         wellKnownTokenAccounts(lease.address),
       ]);
@@ -138,52 +145,47 @@ export function startWalletChainWatcher(
       })
       .finally(() => {
         lease.scan = null;
-        if (watch.leases.get(walletId) !== lease) return;
-        const accepted = watch.watcher.watch(walletId, {
-          accounts: [...lease.accounts],
-          mentions: [lease.address],
-        });
-        updateCounters();
-        publish({
-          kind: "watching",
-          environment: watch.environment,
-          walletId,
-          live: accepted && watch.watcher.live(),
-        });
+        if (watch.leases.get(walletId) === lease) subscribeLease(watch, walletId, lease);
       });
     return lease.scan;
   }
 
-  /** The environment's watcher, opened on its first lease so an idle cron holds no socket. */
-  function watchFor(environment: SdpEnvironment): EnvironmentWatch | null {
-    if (!environments.includes(environment)) return null;
-    const existing = watches.get(environment);
-    if (existing) return existing;
+  /** Re-list after a change, at most once per window; a change inside it queues one at its end. */
+  function rescanSoon(watch: EnvironmentWatch, walletId: string, lease: Lease): void {
+    const wait = lease.lastScanAt + RESCAN_MIN_INTERVAL_MS - Date.now();
+    if (wait <= 0) {
+      void scan(watch, walletId, lease);
+      return;
+    }
+    if (lease.trailingScan !== null) return;
+    lease.trailingScan = setTimeout(() => {
+      lease.trailingScan = null;
+      if (watch.leases.get(walletId) === lease) void scan(watch, walletId, lease);
+    }, wait);
+    lease.trailingScan.unref();
+  }
+
+  function createWatch(environment: SdpEnvironment): EnvironmentWatch {
     const leases = new Map<string, Lease>();
-    const watch: EnvironmentWatch = {
-      environment,
-      leases,
-      wasLive: false,
-      // Assigned inside the environment's cluster scope just below.
-      watcher: undefined as unknown as ClusterAccountWatcher,
-    };
-    watches.set(environment, watch);
-    void runInEnvironmentClusterScope(environment, async () => {
-      watch.watcher = createClusterAccountWatcher(
+    const watcher = runInScope(environment, () =>
+      createClusterAccountWatcher(
         {
           changed(walletId, slot) {
-            walletChainWatcherCounters.changes += 1;
             publish({ kind: "changed", environment, walletId, slot: slot.toString() });
             const lease = leases.get(walletId);
-            // A change can be a new token account: re-list them, at most every 10 s.
-            if (lease && Date.now() - lease.lastScanAt >= RESCAN_MIN_INTERVAL_MS)
-              void scan(watch, walletId, lease);
+            // A change can be a new token account for a mint the watch does not cover yet.
+            if (lease) rescanSoon(watch, walletId, lease);
+          },
+          watched(walletId) {
+            const lease = leases.get(walletId);
+            if (lease) publishWatching(watch, walletId, lease);
           },
           resynced(walletIds) {
-            watch.wasLive = true;
+            // The socket missed whatever happened while it was down, new token accounts included.
             for (const walletId of walletIds) {
-              publish({ kind: "watching", environment, walletId, live: true });
               publish({ kind: "changed", environment, walletId, slot: "0" });
+              const lease = leases.get(walletId);
+              if (lease) void scan(watch, walletId, lease);
             }
           },
           connected(provider, subscriptions) {
@@ -191,16 +193,24 @@ export function startWalletChainWatcher(
           },
           failed(error) {
             logger.warn({ environment, error }, "wallet watch: socket unavailable");
-            if (!watch.wasLive) return;
-            watch.wasLive = false;
-            for (const walletId of leases.keys())
-              publish({ kind: "watching", environment, walletId, live: false });
+            for (const [walletId, lease] of leases) publishWatching(watch, walletId, lease);
           },
         },
         { maxSubscriptions: MAX_SUBSCRIPTIONS }
-      );
-    });
+      )
+    );
+    const watch: EnvironmentWatch = { environment, watcher, leases };
     return watch;
+  }
+
+  /** The environment's watcher, opened on its first lease so an idle cron holds no socket. */
+  function watchFor(environment: SdpEnvironment): EnvironmentWatch | null {
+    if (!environments.includes(environment)) return null;
+    const existing = watches.get(environment);
+    if (existing) return existing;
+    const created = createWatch(environment);
+    watches.set(environment, created);
+    return created;
   }
 
   function renew(lease: WalletWatchLease): void {
@@ -209,20 +219,22 @@ export function startWalletChainWatcher(
     const existing = watch.leases.get(lease.walletId);
     if (existing && existing.address === lease.address) {
       existing.expiresAt = Date.now() + LEASE_TTL_MS;
-      publish({
-        kind: "watching",
-        environment: lease.environment,
-        walletId: lease.walletId,
-        live: watch.watcher.live() && existing.scan === null,
-      });
+      // A wallet refused at the ceiling tries again; space may have opened since.
+      if (!existing.accepted && existing.scan === null) {
+        subscribeLease(watch, lease.walletId, existing);
+      } else {
+        publishWatching(watch, lease.walletId, existing);
+      }
       return;
     }
     const fresh: Lease = {
       address: lease.address,
       expiresAt: Date.now() + LEASE_TTL_MS,
       accounts: new Set(),
+      accepted: false,
       lastScanAt: 0,
       scan: null,
+      trailingScan: null,
     };
     watch.leases.set(lease.walletId, fresh);
     void scan(watch, lease.walletId, fresh);
@@ -234,10 +246,13 @@ export function startWalletChainWatcher(
       for (const [walletId, lease] of watch.leases) {
         if (lease.expiresAt > now) continue;
         watch.leases.delete(walletId);
+        if (lease.trailingScan !== null) clearTimeout(lease.trailingScan);
         watch.watcher.unwatch(walletId);
       }
+      for (const [walletId, lease] of watch.leases) {
+        if (!lease.accepted && lease.scan === null) subscribeLease(watch, walletId, lease);
+      }
     }
-    updateCounters();
   }, LEASE_SWEEP_MS);
   sweep.unref();
 
@@ -250,7 +265,12 @@ export function startWalletChainWatcher(
     async stop() {
       clearInterval(sweep);
       await listener.stop();
-      for (const watch of watches.values()) watch.watcher.close();
+      for (const watch of watches.values()) {
+        for (const lease of watch.leases.values()) {
+          if (lease.trailingScan !== null) clearTimeout(lease.trailingScan);
+        }
+        watch.watcher.close();
+      }
       watches.clear();
     },
   };

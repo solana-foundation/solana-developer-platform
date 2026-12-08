@@ -22,13 +22,7 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 
 /** A promise `use()` reads without suspending: React honours a thenable's `status` field. */
 function fulfilled(value: WalletBalancesResult): Promise<WalletBalancesResult> {
-  const promise = Promise.resolve(value) as Promise<WalletBalancesResult> & {
-    status?: string;
-    value?: WalletBalancesResult;
-  };
-  promise.status = "fulfilled";
-  promise.value = value;
-  return promise;
+  return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 }
 
 /** One SSE block (`event:` and `data:` lines) as `{ event, data }`, or null without data. */
@@ -74,6 +68,8 @@ const balancesMessageSchema = z.object({
         amount: z.string(),
         uiAmount: z.string(),
         decimals: z.number(),
+        usdPrice: z.number().optional(),
+        usdValue: z.number().optional(),
       })
       .loose()
   ),
@@ -103,7 +99,7 @@ async function consumeBalanceStream(
       if (status) handlers.status(status.live);
     } else if (message.event === "balances") {
       const update = parseMessage(message.data, balancesMessageSchema);
-      if (update) handlers.balances(update.balances as CustodyWalletTokenBalance[]);
+      if (update) handlers.balances(update.balances);
     }
   }
 }
@@ -178,6 +174,8 @@ export function watchWalletBalances(
       }
       reconnectDelay = 1_000;
       await consumeBalanceStream(response.body, { status: setLive, balances: handlers.balances });
+      // A stream that ended is no longer pushing: poll until the next one says it is live.
+      if (!stopped) setLive(false);
     } catch {
       if (stopped) return;
       setLive(false);
@@ -198,6 +196,9 @@ export function watchWalletBalances(
     if (document.visibilityState === "hidden") disconnect();
   };
 
+  // Poll from the start: a stream that never connects or never says live must not leave the
+  // page on its first read. The poll stands down once a stream reports live.
+  schedulePoll();
   void connect();
   document.addEventListener("visibilitychange", onVisibility);
   return () => {

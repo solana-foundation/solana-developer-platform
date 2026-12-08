@@ -10,6 +10,7 @@
  */
 
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
 import {
   proveSubscriptionEndpoint,
   type SubscriptionEndpoint,
@@ -28,6 +29,8 @@ export interface AccountWatchTargets {
 export interface AccountWatchHandlers {
   /** A target of `key` changed at `slot` (confirmed). Debounced per key by `debounceMs`. */
   changed: (key: string, slot: bigint) => void;
+  /** Every subscription of `key` is confirmed on the open socket: its changes now arrive. */
+  watched?: (key: string) => void;
   /** The socket (re)connected and every watch is subscribed again; re-read every key. */
   resynced: (keys: readonly string[]) => void;
   /** The socket opened on `provider` (a provider name, never a URL). */
@@ -68,8 +71,10 @@ export interface ClusterAccountWatcher {
    */
   watch: (key: string, targets: AccountWatchTargets) => boolean;
   unwatch: (key: string) => void;
-  /** Whether the socket is open and subscribed. */
+  /** Whether the socket is open. */
   live: () => boolean;
+  /** Whether every subscription `key` asked for is confirmed on the open socket. */
+  watching: (key: string) => boolean;
   /** Live subscriptions, for telemetry and the ceiling. */
   subscriptionCount: () => number;
   close: () => void;
@@ -83,6 +88,8 @@ interface Subscription {
   keys: Set<string>;
   /** The id the socket gave it; null until confirmed on the current socket. */
   id: number | null;
+  /** Refusals since it was last confirmed; past `MAX_SUBSCRIBE_RETRIES` the socket is replaced. */
+  refusals: number;
 }
 
 const DEFAULT_MAX_SUBSCRIPTIONS = 1_000;
@@ -90,6 +97,19 @@ const DEFAULT_DEBOUNCE_MS = 250;
 const DEFAULT_KEEP_ALIVE_MS = 30_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+/** A refused subscribe is re-sent after 1 s, 2 s, then 4 s; then the watcher moves endpoints. */
+const MAX_SUBSCRIBE_RETRIES = 3;
+
+/** A reply to one of our requests: a subscription id, or an error. */
+const replySchema = z.object({ id: z.number(), result: z.unknown().optional() });
+/** An `accountNotification` or `logsNotification`: which subscription, at which slot. */
+const notificationSchema = z.object({
+  method: z.string().endsWith("Notification"),
+  params: z.object({
+    subscription: z.number(),
+    result: z.object({ context: z.object({ slot: z.number().int().nonnegative() }) }),
+  }),
+});
 
 const UNSUBSCRIBE: Record<SubscriptionMethod, string> = {
   accountSubscribe: "accountUnsubscribe",
@@ -102,10 +122,13 @@ function subscriptionParams(method: SubscriptionMethod, address: string): unknow
     : [{ mentions: [address] }, { commitment: "confirmed" }];
 }
 
-function notificationSlot(message: unknown): bigint | null {
-  const slot = (message as { params?: { result?: { context?: { slot?: unknown } } } }).params
-    ?.result?.context?.slot;
-  return typeof slot === "number" ? BigInt(slot) : null;
+/** A socket frame as JSON, or undefined when it is not JSON. */
+function parseFrame(raw: unknown): unknown {
+  try {
+    return JSON.parse(String(raw));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -184,42 +207,62 @@ export function createClusterAccountWatcher(
     }
   }
 
+  /** Whether every target `key` watches is confirmed on the open socket. */
+  function keyConfirmed(key: string): boolean {
+    if (!open) return false;
+    for (const target of targetsByKey.get(key) ?? []) {
+      if (subscriptions.get(target)?.id == null) return false;
+    }
+    return true;
+  }
+
+  function confirm(subscription: Subscription, id: number): void {
+    // A target dropped while its subscribe was in flight is unsubscribed on arrival.
+    if (subscriptions.get(`${subscription.method} ${subscription.address}`) !== subscription) {
+      if (open) send(UNSUBSCRIBE[subscription.method], [id]);
+      return;
+    }
+    subscription.id = id;
+    subscription.refusals = 0;
+    subscriptionById.set(id, subscription);
+    for (const key of subscription.keys) if (keyConfirmed(key)) handlers.watched?.(key);
+  }
+
+  function refused(subscription: Subscription): void {
+    subscription.refusals += 1;
+    handlers.failed(new Error(`${subscription.method} refused`));
+    if (subscription.refusals > MAX_SUBSCRIBE_RETRIES) {
+      // This endpoint will not take it: move to the next one, which re-sends every subscription.
+      subscription.refusals = 0;
+      dropSocket(new Error(`${subscription.method} refused ${MAX_SUBSCRIBE_RETRIES + 1} times`));
+      return;
+    }
+    const retry = setTimeout(
+      () => {
+        const current = subscriptions.get(`${subscription.method} ${subscription.address}`);
+        if (current === subscription && subscription.id === null) subscribe(subscription);
+      },
+      1_000 * 2 ** (subscription.refusals - 1)
+    );
+    retry.unref?.();
+  }
+
   function onMessage(raw: unknown): void {
-    let message: {
-      id?: unknown;
-      result?: unknown;
-      error?: unknown;
-      method?: unknown;
-      params?: { subscription?: unknown };
-    };
-    try {
-      message = JSON.parse(String(raw));
-    } catch {
-      return;
-    }
-    if (typeof message.id === "number") {
-      const subscription = pending.get(message.id);
+    const frame = parseFrame(raw);
+    const reply = replySchema.safeParse(frame);
+    if (reply.success) {
+      const subscription = pending.get(reply.data.id);
       if (!subscription) return;
-      pending.delete(message.id);
-      if (typeof message.result === "number") {
-        // A target dropped while its subscribe was in flight is unsubscribed on arrival.
-        if (subscriptions.get(`${subscription.method} ${subscription.address}`) !== subscription) {
-          if (open) send(UNSUBSCRIBE[subscription.method], [message.result]);
-          return;
-        }
-        subscription.id = message.result;
-        subscriptionById.set(message.result, subscription);
-      } else {
-        handlers.failed(new Error(`${subscription.method} refused`));
-      }
+      pending.delete(reply.data.id);
+      const id = reply.data.result;
+      if (typeof id === "number") confirm(subscription, id);
+      else refused(subscription);
       return;
     }
-    if (typeof message.method === "string" && message.method.endsWith("Notification")) {
-      const id = message.params?.subscription;
-      const subscription = typeof id === "number" ? subscriptionById.get(id) : undefined;
-      const slot = notificationSlot(message);
-      if (subscription && slot !== null) notify(subscription, slot);
-    }
+    const notification = notificationSchema.safeParse(frame);
+    if (!notification.success) return;
+    const subscription = subscriptionById.get(notification.data.params.subscription);
+    if (subscription) notify(subscription, BigInt(notification.data.params.result.context.slot));
   }
 
   function dropSocket(cause: unknown): void {
@@ -262,7 +305,8 @@ export function createClusterAccountWatcher(
       dropSocket(new Error(`No ${cluster} endpoint serves websocket subscriptions`));
       return;
     }
-    const endpoint = endpoints[endpointIndex % endpoints.length] as SubscriptionEndpoint;
+    const endpoint = endpoints[endpointIndex % endpoints.length];
+    if (endpoint === undefined) return;
     try {
       await connector.prove(cluster, endpoint);
     } catch (cause) {
@@ -316,26 +360,36 @@ export function createClusterAccountWatcher(
 
   return {
     watch(key, targets) {
-      const wanted = new Set<string>([
-        ...targets.accounts.map((address) => `accountSubscribe ${address}`),
-        ...(targets.mentions ?? []).map((address) => `logsSubscribe ${address}`),
-      ]);
+      const wanted = new Map<string, { method: SubscriptionMethod; address: string }>();
+      for (const address of targets.accounts) {
+        wanted.set(`accountSubscribe ${address}`, { method: "accountSubscribe", address });
+      }
+      for (const address of targets.mentions ?? []) {
+        wanted.set(`logsSubscribe ${address}`, { method: "logsSubscribe", address });
+      }
       const had = targetsByKey.get(key) ?? new Set<string>();
-      const added = [...wanted].filter((target) => !had.has(target) && !subscriptions.has(target));
+      const added = [...wanted.keys()].filter(
+        (target) => !had.has(target) && !subscriptions.has(target)
+      );
       if (subscriptions.size + added.length > maxSubscriptions) return false;
       for (const target of had) if (!wanted.has(target)) release(key, target);
-      for (const target of wanted) {
+      for (const [target, { method, address }] of wanted) {
         const existing = subscriptions.get(target);
         if (existing) {
           existing.keys.add(key);
           continue;
         }
-        const [method, address] = target.split(" ") as [SubscriptionMethod, string];
-        const subscription: Subscription = { method, address, keys: new Set([key]), id: null };
+        const subscription: Subscription = {
+          method,
+          address,
+          keys: new Set([key]),
+          id: null,
+          refusals: 0,
+        };
         subscriptions.set(target, subscription);
         subscribe(subscription);
       }
-      targetsByKey.set(key, wanted);
+      targetsByKey.set(key, new Set(wanted.keys()));
       return true;
     },
     unwatch(key) {
@@ -346,6 +400,7 @@ export function createClusterAccountWatcher(
       debounces.delete(key);
     },
     live: () => open,
+    watching: keyConfirmed,
     subscriptionCount: () => subscriptions.size,
     close() {
       closed = true;

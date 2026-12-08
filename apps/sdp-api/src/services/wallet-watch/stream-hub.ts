@@ -62,9 +62,15 @@ function openHub(bindings: DatabaseBindings) {
       for (const notify of entry.listeners) notify(change);
     },
     connected() {
-      // A fresh LISTEN session may have missed changes and watching notices: re-lease, which
-      // makes the watcher answer with its state.
-      for (const entry of entries.values()) lease(bindings, entry.wallet);
+      // A fresh LISTEN session may have missed changes and watching notices. Each open stream
+      // re-reads its wallet (slot 0: any slot), and the re-lease makes the watcher answer again.
+      for (const entry of entries.values()) {
+        const { environment, walletId } = entry.wallet;
+        for (const notify of entry.listeners) {
+          notify({ kind: "changed", environment, walletId, slot: "0" });
+        }
+        lease(bindings, entry.wallet);
+      }
     },
     failed: (error) => getLogger().warn({ error }, "wallet watch: change listener unavailable"),
   });

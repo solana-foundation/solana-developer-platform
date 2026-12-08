@@ -36,3 +36,19 @@ export async function runInEachClusterScope(work: () => Promise<void>): Promise<
   if (reasons.length === 1) throw reasons[0];
   if (reasons.length > 1) throw new AggregateError(reasons, "per-cluster job runs failed");
 }
+
+/**
+ * `runInEnvironmentClusterScope` for synchronous work: a long-lived job that builds a watcher
+ * inside the scope needs it back at once, not on a later tick. The runner hands this to the
+ * job so the job never opens a scope itself.
+ *
+ * @param environment - The environment whose cluster the work runs on.
+ * @param work - The work; anything it schedules keeps the scope (async context).
+ * @returns What the work returns.
+ */
+export function runInEnvironmentClusterScopeSync<TResult>(
+  environment: SdpEnvironment,
+  work: () => TResult
+): TResult {
+  return runInClusterScope({ projectId: null, environment }, work);
+}

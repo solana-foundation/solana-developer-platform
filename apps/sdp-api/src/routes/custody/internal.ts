@@ -43,5 +43,8 @@ internalWallets.get(
   "/:walletId/balance-stream",
   requireAction("wallets.read"),
   validateParams(walletIdParamsSchema),
+  // Each stream reads the chain on connect and after every change: cap opens per actor and org.
+  // A tab reconnects about every 4.5 min, so this leaves room for many tabs and retries.
+  meteredQuota({ name: "wallet-balance-stream", actorMax: 20, orgMax: 120 }),
   streamWalletBalances
 );

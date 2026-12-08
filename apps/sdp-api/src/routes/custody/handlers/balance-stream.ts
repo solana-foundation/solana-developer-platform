@@ -67,6 +67,14 @@ export async function streamWalletBalances(c: AppContext) {
       wake = null;
       resolve?.();
     };
+    // Callbacks change these between awaits, so the loop reads them through functions: a direct
+    // read would keep the narrowing TypeScript took before the await.
+    const takePendingSlot = (): bigint | null => {
+      const slot = pendingSlot;
+      pendingSlot = null;
+      return slot;
+    };
+    const hasPendingSlot = (): boolean => pendingSlot !== null;
     const raise = (slot: bigint) => {
       pendingSlot = pendingSlot === null || slot > pendingSlot ? slot : pendingSlot;
     };
@@ -129,9 +137,8 @@ export async function streamWalletBalances(c: AppContext) {
     try {
       while (!closed) {
         await announce();
-        const slot = pendingSlot as bigint | null;
+        const slot = takePendingSlot();
         if (slot !== null) {
-          pendingSlot = null;
           await send(slot);
           continue;
         }
@@ -139,7 +146,7 @@ export async function streamWalletBalances(c: AppContext) {
           wake = resolve;
           setTimeout(resolve, HEARTBEAT_MS).unref?.();
         });
-        if (!closed && (pendingSlot as bigint | null) === null) {
+        if (!closed && !hasPendingSlot()) {
           await stream.write(": keep-alive\n\n");
         }
       }
