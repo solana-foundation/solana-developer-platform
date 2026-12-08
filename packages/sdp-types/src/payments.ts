@@ -1132,9 +1132,7 @@ export const FAILED_COLLECTION_ATTEMPT_STATUSES = [
  */
 export const COLLECTION_ATTEMPT_STATUSES_SETTLING_TO = {
   confirmed: ["pending", "processing", "confirmed"],
-  // A failure is settled once: a second worker that read the same unfinished attempt matches
-  // nothing, so it never counts the failure again.
-  failed: ["pending", "processing"],
+  failed: ["pending", "processing", "failed"],
 } as const satisfies Record<string, readonly PaymentSubscriptionCollectionAttemptStatus[]>;
 /**
  * The statuses each collection-attempt status may be written from: the compare-and-swap
