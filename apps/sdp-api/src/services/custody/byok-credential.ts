@@ -42,9 +42,11 @@ const privyCredentialSchema = privyAuthenticationSchema.extend({ provider: z.lit
 const fireblocksCredentialSchema = fireblocksAuthenticationSchema.extend({
   provider: z.literal("fireblocks"),
 });
-export type ByokCredentialAuthentication =
-  | z.infer<typeof privyCredentialSchema>
-  | z.infer<typeof fireblocksCredentialSchema>;
+const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
+  privyCredentialSchema,
+  fireblocksCredentialSchema,
+]);
+export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
 
 /**
  * A stored payload. Fireblocks payloads written before the native asset came from the cluster
