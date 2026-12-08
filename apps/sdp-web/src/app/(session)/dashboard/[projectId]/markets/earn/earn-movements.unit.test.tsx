@@ -14,6 +14,7 @@ import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 import { EarnMovements, type EarnMovementsProps } from "./earn-movements";
 import type { StrategyForDetails } from "./strategy-details-sections";
+import { useEarnActivityLink } from "./use-earn-activity-link";
 import * as movementReads from "./use-earn-movement-reads";
 
 /** The shared feed, as `useEarnOperations` answers it. */
@@ -209,11 +210,18 @@ function row(id: string): HTMLElement {
   return found;
 }
 
-function renderActivity(props: Partial<EarnMovementsProps> = {}) {
+type ActivityProps = Omit<EarnMovementsProps, "link">;
+
+/** Activity as the holdings workspace mounts it, on the link the URL names. */
+function LinkedActivity(props: ActivityProps) {
+  return <EarnMovements link={useEarnActivityLink(true, feed.operations)} {...props} />;
+}
+
+function renderActivity(props: Partial<ActivityProps> = {}) {
   const onReview = vi.fn();
   const element = () => (
     <EnglishTestI18n>
-      <EarnMovements
+      <LinkedActivity
         onReview={onReview}
         positions={[treasuryPosition, reservePosition]}
         shelf={[treasury, reserve]}
@@ -677,31 +685,27 @@ describe("View in Earn links", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledOnce();
   });
 
-  it("opens the review of linked work under way once, beside its marked row", () => {
+  it("marks linked work under way and leaves its review to the workspace", () => {
     window.history.replaceState(null, "", "/?tab=movements&transaction=pending");
-    const pending = withdrawal("pending", "settling");
-    feed.operations = [pending];
+    feed.operations = [withdrawal("pending", "settling")];
     feed.activeIds = ["pending"];
-    const view = renderActivity();
-
-    expect(row("pending").getAttribute("aria-current")).toBe("true");
-    expect(view.onReview).toHaveBeenCalledExactlyOnceWith(pending);
-    feed.operations = [{ ...pending, updatedAt: at(31) }];
-    view.rerender();
-    expect(view.onReview).toHaveBeenCalledOnce();
-  });
-
-  it("opens a linked preparation's review, which Activity never lists, and spends the link", () => {
-    window.history.replaceState(null, "", "/?tab=movements&transaction=route-choice");
-    const choice = withdrawal("route-choice", "prepared", {
-      nextAction: { type: "select_option" },
-    });
-    feed.operations = [choice, withdrawal("other", "completed")];
-    feed.activeIds = ["route-choice"];
     const { onReview } = renderActivity();
 
-    expect(onReview).toHaveBeenCalledExactlyOnceWith(choice);
+    expect(row("pending").getAttribute("aria-current")).toBe("true");
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("spends a link to a preparation, which Activity never lists", () => {
+    window.history.replaceState(null, "", "/?tab=movements&transaction=route-choice");
+    feed.operations = [
+      withdrawal("route-choice", "prepared", { nextAction: { type: "select_option" } }),
+      withdrawal("other", "completed"),
+    ];
+    feed.activeIds = ["route-choice"];
+    renderActivity();
+
     expect(rowIds()).toEqual(["other"]);
+    expect(document.querySelectorAll('tr[aria-current="true"]')).toHaveLength(0);
     expect(window.location.search).toBe("?tab=movements");
   });
 
@@ -719,6 +723,23 @@ describe("View in Earn links", () => {
     expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
     expect(rowIds()).toEqual(Array.from({ length: 5 }, (_, index) => `deposit-${index + 25}`));
     expect(row("deposit-27").getAttribute("aria-current")).toBe("true");
+  });
+
+  it("turns to the linked row's page in the cleared list, not the one its Filter showed", async () => {
+    feed.operations = Array.from({ length: 60 }, (_, index) =>
+      (index % 2 === 0 ? deposit : withdrawal)(`move-${index}`, "completed", {
+        createdAt: at(59 - index),
+      })
+    );
+    const view = renderActivity();
+    await choose(userEvent.setup(), "Deposit");
+    // move-30 is the 16th deposit, on the Filter's first page, and the 31st movement.
+    expect(rowIds()).toContain("move-30");
+
+    window.history.replaceState(null, "", "/?tab=movements&transaction=move-30");
+    view.rerender();
+    expect(rowIds()).toEqual(Array.from({ length: 25 }, (_, index) => `move-${index + 25}`));
+    expect(row("move-30").getAttribute("aria-current")).toBe("true");
   });
 
   it("looks up a link the feed lacks once it has read, then lists the row by date and marks it", () => {

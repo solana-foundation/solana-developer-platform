@@ -1,4 +1,3 @@
-import type { Operation } from "@sdp/types/operations";
 import type { Arguments } from "swr";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 
@@ -37,23 +36,10 @@ export const earnQueryKeys = {
   receiptTokens: (projectId: string) => ["dashboard-earn-receipt-tokens", projectId] as const,
 };
 
-/** What a filtered history key holds: the rows read so far and where the next page starts. */
-export interface EarnMovementHistoryPages {
-  operations: Operation[];
-  nextCursor: string | null;
-  /** Which read of the key this is: a page or a failure begun under an earlier one is dropped. */
-  generation: number;
-}
-
 /**
  * Whether a cache key is one of Activity's filtered reads, which a feed refresh re-reads with the
  * feed so every list goes back to its newest page together.
  */
 export function isEarnFilteredMovementKey(key: Arguments): boolean {
   return Array.isArray(key) && (key[0] === MOVEMENT_HISTORY_KEY || key[0] === MOVEMENT_ACTIVE_KEY);
-}
-
-/** Whether a cache key is a filtered history read, whose data is `EarnMovementHistoryPages`. */
-export function isEarnMovementHistoryKey(key: Arguments): boolean {
-  return Array.isArray(key) && key[0] === MOVEMENT_HISTORY_KEY;
 }

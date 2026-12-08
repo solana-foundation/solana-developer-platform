@@ -25,13 +25,22 @@ import {
   firstRecoverableWithdrawal,
   recoverableWithdrawalPosition,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
+import {
+  type EarnActivityLink,
+  useEarnActivityLink,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-activity-link";
 import { useHeaderTabCount } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { TabRowReadStamp } from "@/components/read-stamp";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
-import { type EarnOperationsFeed, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
+import {
+  type EarnOperationsFeed,
+  isEarnOperationTerminal,
+  observeInEarnFeed,
+  useEarnOperations,
+} from "@/lib/earn-operations";
 import type { EarnTabId } from "@/lib/earn-routes";
 import { isOpenVaultPosition } from "./holdings-allocation";
 import { EarnHoldingsWorkspaceContent } from "./holdings-workspace-content";
@@ -185,6 +194,49 @@ function useHoldingsCatalogueShelves(
 }
 
 /**
+ * The workspace's one dialog: an exit opened from a holding row never inherits a recovery's All,
+ * and Recovery options replaces the review it was pressed in. A "View in Earn" link to work still
+ * under way opens its review, once per link: a preparation, which Activity never lists, is
+ * reached only that way.
+ *
+ * @param link - The link Activity is open on.
+ * @returns The open dialog and what opens or closes it.
+ */
+function useEarnHoldingsDialog(link: EarnActivityLink) {
+  const [dialog, setDialog] = useState<EarnHoldingsDialog | null>(null);
+  const [linkReviewed, setLinkReviewed] = useState<string | null>(null);
+  if (
+    link.movementId !== linkReviewed &&
+    (link.movementId === null || link.operation !== undefined)
+  ) {
+    setLinkReviewed(link.movementId);
+    if (link.operation !== undefined && !isEarnOperationTerminal(link.operation)) {
+      setDialog({ kind: "review", operation: link.operation });
+    }
+  }
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const openDeposit = useCallback(
+    (strategy: EarnStrategy) => setDialog({ kind: "deposit", strategy }),
+    []
+  );
+  const openVaultExit = useCallback(
+    (position: EarnVaultPosition, parSource: EarnVaultParRedemptionSource = "shares") =>
+      setDialog({ kind: "withdraw", position, parSource, withdrawAll: false }),
+    []
+  );
+  const openWithdrawalRecovery = useCallback(
+    (position: EarnVaultPosition) =>
+      setDialog({ kind: "withdraw", position, parSource: "shares", withdrawAll: true }),
+    []
+  );
+  const openReview = useCallback(
+    (operation: Operation) => setDialog({ kind: "review", operation }),
+    []
+  );
+  return { dialog, closeDialog, openDeposit, openVaultExit, openWithdrawalRecovery, openReview };
+}
+
+/**
  * Earn's custody-wallet tabs over one set of reads. Switching between Strategies and Activity
  * keeps this workspace mounted, so its reads, an open dialog and the completion watch carry
  * across the switch; only the blocks drawn change.
@@ -226,28 +278,12 @@ export function EarnHoldingsWorkspace({
     devnetCatalogueLoading,
     refreshCatalogue,
   } = useHoldingsCatalogueShelves(sdpEnvironment, shelf);
-  // One dialog at a time: an exit opened from a holding row never inherits a recovery's All, and
-  // Recovery options replaces the review it was pressed in.
-  const [dialog, setDialog] = useState<EarnHoldingsDialog | null>(null);
-  const closeDialog = useCallback(() => setDialog(null), []);
-  const openDeposit = useCallback(
-    (strategy: EarnStrategy) => setDialog({ kind: "deposit", strategy }),
-    []
-  );
-  const openVaultExit = useCallback(
-    (position: EarnVaultPosition, parSource: EarnVaultParRedemptionSource = "shares") =>
-      setDialog({ kind: "withdraw", position, parSource, withdrawAll: false }),
-    []
-  );
-  const openWithdrawalRecovery = useCallback(
-    (position: EarnVaultPosition) =>
-      setDialog({ kind: "withdraw", position, parSource: "shares", withdrawAll: true }),
-    []
-  );
-  const openReview = useCallback(
-    (operation: Operation) => setDialog({ kind: "review", operation }),
-    []
-  );
+  // One read of the feed the activity list reads: what waits on the owner, the escrowed exit
+  // Strategies links to, and the operation behind a "View in Earn" link.
+  const { operations, refresh: refreshOperations } = useEarnOperations();
+  const link = useEarnActivityLink(view === "movements", operations);
+  const { dialog, closeDialog, openDeposit, openVaultExit, openWithdrawalRecovery, openReview } =
+    useEarnHoldingsDialog(link);
   const canWrite = useCanWrite();
   const {
     positions,
@@ -269,12 +305,7 @@ export function EarnHoldingsWorkspace({
       observedCoreResults.current.set(operation.id, observation);
       void mutateCore<EarnOperationsFeed>(
         earnQueryKeys.operations(),
-        (current) => ({
-          activeIds: current?.activeIds ?? [],
-          nextCursor: current?.nextCursor ?? null,
-          expanded: current?.expanded ?? false,
-          operations: mergeOperations(current?.operations ?? [], [operation]),
-        }),
+        (current) => observeInEarnFeed(current, [operation]),
         { revalidate: false }
       );
       refreshSettledHoldings(operation);
@@ -298,9 +329,6 @@ export function EarnHoldingsWorkspace({
         : undefined,
     [canWrite, openWithdrawalRecovery, positions]
   );
-  // One read of the feed the activity list reads: what waits on the owner, and the escrowed
-  // exit Strategies links to.
-  const { operations, refresh: refreshOperations } = useEarnOperations();
   const needsYou = useEarnNeedsYouItems(operations);
   // The Strategies tab counts what Needs action lists, on Strategies and Activity alike: the
   // other tabs never read the feed, so they show no count.
@@ -393,6 +421,7 @@ export function EarnHoldingsWorkspace({
     case "movements":
       panel = (
         <EarnMovements
+          link={link}
           onReview={openReview}
           positions={positions}
           shelf={shelf.strategies}

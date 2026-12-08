@@ -70,14 +70,14 @@ narrowed on the server and a page at a time on Load more
 (`useEarnMovementHistory`). A strategy also walks its active ids
 (`useEarnActiveMovementIds`) once, then only when the feed names active work no
 walk has seen, so a completion reads nothing and its row stays listed. Neither
-read polls or writes the feed's cache, so the list stays one batched poll. The
-feed hands what it observes, polled or batched, to each history snapshot that
-lists the same row (`isEarnMovementHistoryKey`), with no request, so a movement
-that ends past the feed's newest page keeps its row and final word under a
-filter. The read stamp re-reads them (`isEarnFilteredMovementKey`), and Load
-more belongs to the read it started under, so a refresh clears a failed page
-and drops one still loading. A row's word is the feed's projection, never the
-stored status a read matched.
+read polls, so the list stays one batched poll, and the feed and these reads
+never write each other's caches: SWR drops a read in flight when its key is
+mutated. The feed keeps the last 100 operations it watched end (`ended`),
+which Activity lists, so a movement that ends past the feed's newest page keeps
+its row and final word under a filter. The read stamp re-reads the filtered
+reads (`isEarnFilteredMovementKey`), and Load more belongs to the read it
+started under, so a refresh clears a failed page and drops one still loading.
+A row's word is the feed's projection, never the stored status a read matched.
 `earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
 and review dialog with only the transport mocked, and pins every request it
 makes: a change to any of them updates those counts.
@@ -155,11 +155,13 @@ either feed or detail must refresh holdings on Strategies and Activity alike:
 refreshes what a settlement changed (`refreshSettledHoldings`), so the holdings
 workspace, whichever tab is open, and the Markets overview get it by calling it.
 A transaction's View in Earn (`earnMovementHref`) opens
-`?tab=movements&transaction=<earn movement id>`; the list clears its Filter and
+`?tab=movements&transaction=<earn movement id>`. The holdings workspace reads it
+(`useEarnActivityLink`) and hands it to the list, which clears its Filter and
 search, turns to the page of the row whose operation id or `earn.movement`
-reference matches, marks it and scrolls to it. A link to work still under way
-also opens its review, once: a preparation, which Activity never lists (a route
-choice Needs action names), is reached only that way. When the
+reference matches (`usePagedList`'s landing), marks it and scrolls to it. The
+workspace's dialog state opens the review of linked work still under way, once
+per link: a preparation, which Activity never lists (a route choice Needs action
+names), is reached only that way. When the
 loaded feed has no such row, one read (`useEarnLinkedOperation`,
 `GET /v1/operations?movementId=`) returns the operation behind the movement, a
 queued payout's withdrawal included, and the list places it by date without

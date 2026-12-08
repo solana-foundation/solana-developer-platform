@@ -12,13 +12,21 @@ import {
   matchesEarnMovementHistory,
 } from "./earn-movement-list";
 import { isEarnMovement } from "./earn-movement-status";
-import { type EarnMovementHistoryPages, earnQueryKeys } from "./earn-query-key";
+import { earnQueryKeys } from "./earn-query-key";
 
 /**
  * Pages one filtered read takes while few of its rows carry the word asked: Expired and Deposit
  * failed share a stored status, so a page of failures can name no expiry at all.
  */
 const HISTORY_PAGE_BUDGET = 4;
+
+/** A filtered history read: the rows so far, where the next page starts, and which read it is. */
+interface EarnMovementHistoryPages {
+  operations: Operation[];
+  nextCursor: string | null;
+  /** Which read of the key this is: a page or a failure begun under an earlier one is dropped. */
+  generation: number;
+}
 
 /** Filtered history reads so far, so each snapshot names the read it came from. */
 let historyReads = 0;
@@ -69,10 +77,9 @@ const READ_ONCE = {
 
 /**
  * Activity's history for a filter, narrowed on the server and read a page at a time on request.
- * It never polls and never writes the shared feed's cache: live work comes from the feed, which
- * watches it and hands this read what it later observes of the same rows
- * (`isEarnMovementHistoryKey`), and a feed refresh re-reads this one's newest page
- * (`isEarnFilteredMovementKey`).
+ * It never polls, and the feed and this read never write each other's cache: live work comes
+ * from the feed, which watches it and keeps what it watched end (`ended`), and a feed refresh
+ * re-reads this one's newest page (`isEarnFilteredMovementKey`).
  *
  * @param filter - The server filter, or null when the feed answers the query alone.
  * @returns The rows read so far (undefined until the first page lands), whether older ones

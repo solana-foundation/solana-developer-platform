@@ -8,6 +8,7 @@ import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/ear
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
 import {
   type EarnOperationsFeed,
+  observeInEarnFeed,
   useEarnLinkedOperation,
   useEarnOperation,
   useEarnOperations,
@@ -793,3 +794,32 @@ it.each(["queued", "settling"] as const)(
     expect(revokedReads()).toBe(4);
   }
 );
+
+it("keeps what the feed watched end, latest first, up to a hundred", () => {
+  const underWay = (id: string): Operation => ({ ...prepared, id, status: "settling" });
+  const final = (operation: Operation, version = operation.version + 1): Operation => ({
+    ...operation,
+    status: "completed",
+    nextAction: null,
+    version,
+  });
+  const held = Array.from({ length: 101 }, (_, index) => underWay(`exit-${index}`));
+  let feed = observeInEarnFeed(undefined, held);
+  expect(feed.ended).toEqual([]);
+
+  // Final when first seen: nothing the feed watched has ended.
+  feed = observeInEarnFeed(feed, [final(underWay("done"))]);
+  expect(feed.ended).toEqual([]);
+
+  for (const operation of held) feed = observeInEarnFeed(feed, [final(operation)]);
+  expect(feed.ended).toHaveLength(100);
+  expect(feed.ended[0]?.id).toBe("exit-100");
+  expect(feed.ended.at(-1)?.id).toBe("exit-1");
+
+  // A later read of one kept replaces it where it stands.
+  const exit = held[50];
+  if (exit === undefined) throw new Error("Expected a held exit");
+  feed = observeInEarnFeed(feed, [final(exit, 3)]);
+  expect(feed.ended.find(({ id }) => id === "exit-50")?.version).toBe(3);
+  expect(feed.ended[0]?.id).toBe("exit-100");
+});

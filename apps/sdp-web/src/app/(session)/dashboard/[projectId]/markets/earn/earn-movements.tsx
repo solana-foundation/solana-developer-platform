@@ -13,7 +13,7 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   EarnMovementsSkeleton,
   EarnTableSkeleton,
@@ -26,14 +26,9 @@ import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link"
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
+import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
-import {
-  isEarnOperationTerminal,
-  mergeOperations,
-  useEarnLinkedOperation,
-  useEarnOperations,
-} from "@/lib/earn-operations";
+import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
 import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
@@ -72,6 +67,7 @@ import {
 } from "./holdings/holdings-layout";
 import { StrategyDetailsModal } from "./strategy-details-modal";
 import { hasStrategyDetails, type StrategyForDetails } from "./strategy-details-sections";
+import { type EarnActivityLink, isLinkedMovement } from "./use-earn-activity-link";
 import { useEarnActiveMovementIds, useEarnMovementHistory } from "./use-earn-movement-reads";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
@@ -89,15 +85,6 @@ const DIRECTION_LABELS = {
   "earn.deposit": "DashboardEarn.activity.deposit",
   "earn.withdraw": "DashboardEarn.activity.withdrawal",
 } as const satisfies Record<Operation["kind"], MessageKey>;
-
-/** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
-function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
-  return (
-    movementId !== null &&
-    (operation.id === movementId ||
-      (operation.resourceRef?.kind === "earn.movement" && operation.resourceRef.id === movementId))
-  );
-}
 
 /** One Activity row, worked out once per read: what it shows and what search reads in it. */
 interface EarnActivityRow {
@@ -663,6 +650,11 @@ function EarnActivityBody({
 }
 
 export interface EarnMovementsProps {
+  /**
+   * The movement a "View in Earn" link opened Activity on (`useEarnActivityLink`): the list
+   * clears its Filter and search, turns to the row's page and marks it.
+   */
+  link: EarnActivityLink;
   /** Opens a movement still under way in the review dialog. */
   onReview: (operation: Operation) => void;
   positions?: readonly EarnVaultPosition[];
@@ -675,46 +667,22 @@ export interface EarnMovementsProps {
 }
 
 /**
- * Earn's Activity: every movement, newest first, 25 a page, narrowed by Filter (Direction, Status,
- * Strategy) and search. The shared feed holds all active work and the newest history, and polls
- * it; a filter reads its history from the API a page at a time and the strategy's active ids
- * once per change in the feed, never on a timer, so the list stays one batched poll. A row's
- * word comes from the feed's projection, never from the stored status a read matched.
- *
- * A "View in Earn" link (`?transaction=`) clears the filter, turns to its row's page, marks it and
- * scrolls it into view; one the feed has not loaded is read once by movement and placed by date.
- * A link to work still under way opens its review too, once, which is the only way to a
- * preparation, since Activity lists none.
+ * What a query reads and lists: the feed answers no filter and an in-flight word whole, and any
+ * other filter reads its own history and active ids. Every row is worked out once per read,
+ * newest first, with the linked operation placed by date.
  */
-export function EarnMovements({
-  onReview,
-  positions,
-  shelf,
-  strategies,
-  wallets,
-}: EarnMovementsProps) {
+function useEarnActivityRows(
+  feed: ReturnType<typeof useEarnOperations>,
+  query: EarnMovementQuery,
+  linked: Operation | undefined,
+  {
+    positions,
+    strategies,
+    wallets,
+  }: Pick<EarnMovementsProps, "positions" | "strategies" | "wallets">
+) {
   const t = useTranslations();
   const locale = useLocale();
-  const feed = useEarnOperations();
-  const [query, setQuery] = useState<EarnMovementQuery>({ search: "" });
-  const linkedParam = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
-  // The mark outlives the param, which its row drops once shown, and follows a newer link,
-  // which lands on an unfiltered list.
-  const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
-  if (linkedParam !== null && linkedParam !== linkedMovementId) {
-    setLinkedMovementId(linkedParam);
-    setQuery({ search: "" });
-  }
-  const feedLinked = feed.operations?.find((operation) =>
-    isLinkedMovement(operation, linkedMovementId)
-  );
-  // The feed holds the newest history, so once it has loaded without the link one read asks for
-  // the operation behind the movement. The row joins this list only, in date order.
-  const linkedOperation = useEarnLinkedOperation(
-    feed.operations !== undefined && feedLinked === undefined ? linkedMovementId : null
-  );
-  const linkedTarget = feedLinked ?? linkedOperation ?? undefined;
-
   const reads = earnMovementReads(query);
   const history = useEarnMovementHistory(reads.history);
   const active = useEarnActiveMovementIds(reads.active, feed.activeIds);
@@ -724,18 +692,18 @@ export function EarnMovements({
     if (historyStrategyId !== undefined) for (const { id } of history.operations ?? []) ids.add(id);
     return ids;
   }, [active.ids, history.operations, historyStrategyId]);
-
   const walletById = useMemo(
     () => new Map(wallets?.map((wallet) => [wallet.id, wallet] as const)),
     [wallets]
   );
   const described = useMemo(() => {
     // A filtered read's rows still under way only say which strategy they belong to: the feed
-    // holds every active row as SDP projects it now.
+    // holds every active row as SDP projects it now, and keeps what it watched end.
     const loaded = mergeOperations(
       feed.operations ?? [],
+      feed.ended ?? [],
       history.operations?.filter(isEarnOperationTerminal) ?? [],
-      linkedOperation ? [linkedOperation] : []
+      linked ? [linked] : []
     );
     return loaded
       .filter(isEarnMovement)
@@ -743,9 +711,10 @@ export function EarnMovements({
         earnActivityRow(operation, { strategies, positions, walletById, locale, t })
       );
   }, [
+    feed.ended,
     feed.operations,
     history.operations,
-    linkedOperation,
+    linked,
     locale,
     positions,
     strategies,
@@ -760,38 +729,76 @@ export function EarnMovements({
           searchText: () => row.searchText,
         })
       );
-  const { page, pageCount, visible, setPage, reset } = usePagedList(
+  return {
+    reads,
+    history,
     listed,
-    EARN_MOVEMENTS_PAGE_SIZE
+    filterFailed: history.error !== undefined || active.error !== undefined,
+    filterLoading:
+      history.isLoading ||
+      (reads.active !== null &&
+        feed.activeIds !== undefined &&
+        active.ids === undefined &&
+        active.error === undefined),
+  };
+}
+
+/**
+ * Earn's Activity: every movement, newest first, 25 a page, narrowed by Filter (Direction, Status,
+ * Strategy) and search. The shared feed holds all active work and the newest history, and polls
+ * it; a filter reads its history from the API a page at a time and the strategy's active ids
+ * once per change in the feed, never on a timer, so the list stays one batched poll. A row's
+ * word comes from the feed's projection, never from the stored status a read matched.
+ *
+ * A "View in Earn" link clears the filter, turns to its row's page, marks it and scrolls it into
+ * view; a row the feed has not loaded goes by date. The workspace reads the link and opens its
+ * review.
+ */
+export function EarnMovements({
+  link,
+  onReview,
+  positions,
+  shelf,
+  strategies,
+  wallets,
+}: EarnMovementsProps) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const feed = useEarnOperations();
+  const [query, setQuery] = useState<EarnMovementQuery>({ search: "" });
+  // A newer link lands on an unfiltered list.
+  const [queriedFor, setQueriedFor] = useState(link.movementId);
+  if (link.movementId !== queriedFor) {
+    setQueriedFor(link.movementId);
+    if (link.movementId !== null) setQuery({ search: "" });
+  }
+  const { reads, history, listed, filterFailed, filterLoading } = useEarnActivityRows(
+    feed,
+    query,
+    link.operation,
+    { positions, strategies, wallets }
   );
   const linkedIds = new Set(
     listed
       .filter(
         ({ operation }) =>
-          isLinkedMovement(operation, linkedMovementId) || operation.id === linkedOperation?.id
+          isLinkedMovement(operation, link.movementId) || operation.id === link.operation?.id
       )
       .map(({ operation }) => operation.id)
   );
-  // A link lands on its row's page once; paging away later is the reader's.
-  const [turnedFor, setTurnedFor] = useState<string | null>(null);
-  const linkedIndex = listed.findIndex(({ operation }) => linkedIds.has(operation.id));
-  if (linkedMovementId !== null && linkedIndex >= 0 && turnedFor !== linkedMovementId) {
-    setTurnedFor(linkedMovementId);
-    setPage(Math.floor(linkedIndex / EARN_MOVEMENTS_PAGE_SIZE) + 1);
-  }
-  // Once per link: work still under way opens its review, and a preparation, which has no row
-  // to show, spends the link here.
-  const openedFor = useRef<string | null>(null);
-  const openLinkedReview = useEffectEvent((operation: Operation) => {
-    if (!isEarnOperationTerminal(operation)) onReview(operation);
-    if (!isEarnMovement(operation)) replaceDashboardSearchParams({ [EARN_MOVEMENT_PARAM]: null });
-  });
-  useEffect(() => {
-    if (linkedTarget === undefined || linkedMovementId === null) return;
-    if (openedFor.current === linkedMovementId) return;
-    openedFor.current = linkedMovementId;
-    openLinkedReview(linkedTarget);
-  }, [linkedMovementId, linkedTarget]);
+  // A link lands on its row's page once; paging away later is the reader's. Until the reset
+  // above applies, the list is still the old filter's, so the landing waits for it.
+  const { page, pageCount, visible, setPage, reset } = usePagedList(
+    listed,
+    EARN_MOVEMENTS_PAGE_SIZE,
+    {
+      key: link.movementId,
+      index:
+        link.movementId === queriedFor
+          ? listed.findIndex(({ operation }) => linkedIds.has(operation.id))
+          : -1,
+    }
+  );
 
   const strategyOptions = useMemo(() => {
     const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
@@ -810,12 +817,6 @@ export function EarnMovements({
     reset();
   };
   const older = earnActivityOlder(reads, query, history, feed);
-  const filterLoading =
-    history.isLoading ||
-    (reads.active !== null &&
-      feed.activeIds !== undefined &&
-      active.ids === undefined &&
-      active.error === undefined);
   const queryActive = isEarnMovementQueryActive(query);
   // Nothing has moved yet, so there is nothing to narrow. A failed filtered read needs a query.
   const nothingYet = listed.length === 0 && !queryActive && older?.hasMore !== true;
@@ -834,7 +835,7 @@ export function EarnMovements({
       ) : null}
       <EarnActivityBody
         failed={feed.operations === undefined}
-        filterFailed={history.error !== undefined || active.error !== undefined}
+        filterFailed={filterFailed}
         filterLoading={filterLoading}
         linkedIds={linkedIds}
         older={older}

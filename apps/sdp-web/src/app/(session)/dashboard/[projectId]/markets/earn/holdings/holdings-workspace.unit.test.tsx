@@ -743,6 +743,14 @@ function renderWorkspace(view?: EarnHoldingsView) {
   return render(workspaceElement(view));
 }
 
+/** Opens Activity from a "View in Earn" link to `movementId`, over a feed of `operations`. */
+function renderLinkedActivity(movementId: string, operations: Operation[]) {
+  window.history.replaceState(null, "", `/?tab=movements&transaction=${movementId}`);
+  feed.active = operations.filter((operation) => !isEarnOperationTerminal(operation));
+  feed.recent = operations;
+  return renderWorkspace("movements");
+}
+
 /** The summary's hero figure: what is in strategies the shelf lists. */
 /** The live position's strategy summary: its live value beside `earned` and `costBasis`. */
 function liveStrategySummary(
@@ -901,6 +909,7 @@ afterEach(() => {
   vi.useRealTimers();
   cleanup();
   tabRow.remove();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("EarnHoldingsWorkspace", () => {
@@ -2097,6 +2106,32 @@ describe("EarnHoldingsWorkspace", () => {
     ]);
     expect(mocks.review?.operation.status).toBe("completed");
     act(() => mocks.review?.onClose());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a link's work under way in its review once", async () => {
+    renderLinkedActivity("live-exit", [liveExit()]);
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review live-exit"));
+    expect(coreFeed?.link.movementId).toBe("live-exit");
+    expect(coreFeed?.link.operation?.id).toBe("live-exit");
+
+    // Closing it spends the link: a newer read of the movement opens nothing.
+    act(() => mocks.review?.onClose());
+    await publishFeed([liveExit({ updatedAt: "2026-11-18T00:05:00Z" })]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a linked preparation's review, which Activity never lists, and spends the link", async () => {
+    renderLinkedActivity("route-choice", [
+      liveExit({ id: "route-choice", status: "prepared", nextAction: { type: "select_option" } }),
+    ]);
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review route-choice"));
+    expect(window.location.search).toBe("?tab=movements");
+  });
+
+  it("opens no review for a link to a movement that has ended", async () => {
+    renderLinkedActivity("live-exit", [liveExit({ status: "completed", nextAction: null })]);
+    await waitFor(() => expect(coreFeed?.link.operation?.status).toBe("completed"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

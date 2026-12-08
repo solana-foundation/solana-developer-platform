@@ -17,6 +17,7 @@ import type { EarnFundingWallet } from "./earn-funding-wallets";
 import { EarnMovements } from "./earn-movements";
 import { EarnOperationReviewModal } from "./earn-transaction-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
+import type { EarnActivityLink } from "./use-earn-activity-link";
 
 // Activity over its real feed, filtered reads and review dialog: only the transport is fake, so
 // every request the tab makes is counted here.
@@ -73,11 +74,10 @@ function position(id: string, strategyId: string, label: string): EarnVaultPosit
   };
 }
 
-/** Which strategy each position holds: the API knows it before SDP records a withdrawal's. */
-const POSITION_STRATEGY: Record<string, string> = {
-  "treasury-position": "treasury",
-  "reserve-position": "reserve",
-};
+const positions = [
+  position("treasury-position", "treasury", "Treasury vault"),
+  position("reserve-position", "reserve", "Reserve vault"),
+];
 
 const wallet: EarnFundingWallet = {
   id: "cwlt_treasury",
@@ -149,10 +149,12 @@ const delivered: NonNullable<Operation["result"]> = {
 /** What the API holds. Each test starts from the same project. */
 const server: { operations: Operation[] } = { operations: [] };
 
+/** The API places a withdrawal by its position's vault before SDP records which strategy. */
 function strategyOf(operation: Operation): string | undefined {
-  return operation.intent.kind === "earn.deposit"
-    ? operation.intent.strategyId
-    : POSITION_STRATEGY[operation.intent.positionId];
+  if (operation.intent.kind === "earn.deposit") return operation.intent.strategyId;
+  const { positionId } = operation.intent;
+  const vault = positions.find(({ id }) => id === positionId)?.providerReference;
+  return [treasury, reserve].find(({ providerReference }) => providerReference === vault)?.id;
 }
 
 function matchesStatus(operation: Operation, status: string | null): boolean {
@@ -254,17 +256,18 @@ function rowText(id: string): string {
   return document.querySelector(`tr[data-earn-movement-id="${id}"]`)?.textContent ?? "";
 }
 
+/** Activity opened from its tab, not a "View in Earn" link. */
+const NO_LINK: EarnActivityLink = { movementId: null, operation: undefined };
+
 /** Activity as the holdings workspace mounts it: a pending row opens the one review dialog. */
 function Activity() {
   const [reviewing, setReviewing] = useState<Operation | null>(null);
   return (
     <>
       <EarnMovements
+        link={NO_LINK}
         onReview={setReviewing}
-        positions={[
-          position("treasury-position", "treasury", "Treasury vault"),
-          position("reserve-position", "reserve", "Reserve vault"),
-        ]}
+        positions={positions}
         shelf={[treasury, reserve]}
         strategies={[treasury, reserve]}
         wallets={[wallet]}
@@ -466,6 +469,26 @@ describe("Activity requests", () => {
     expect(newRequests()).toEqual([]);
     expect(rowIds()).toEqual(["old-exit"]);
     expect(rowText("old-exit")).toContain("Withdrawn");
+  });
+
+  it("lets a filtered read land while the feed polls around it", async () => {
+    const { choose } = await renderActivity();
+    newRequests();
+    // The Deposited read stays open past the feed's next poll.
+    const held = Promise.withResolvers<void>();
+    transport.mockImplementation(async (path) => {
+      if (path.includes("status=completed")) await held.promise;
+      return answer(path);
+    });
+
+    await choose("Deposited");
+    await advance(POLL_MS);
+    expect(newRequests()).toEqual([...FEED_POLL, "?kind=earn.deposit&status=completed"].sort());
+
+    held.resolve();
+    await advance(0);
+    expect(rowIds()).toEqual(["landed", "reserve-landed"]);
+    expect(newRequests()).toEqual([]);
   });
 
   it("re-reads the feed on focus, never Activity's filtered reads", async () => {
