@@ -5,7 +5,7 @@ import type {
 } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
 import type { z } from "zod";
-import type { CustodySignOnlyPhase, Proposal, SignResult, Transfer } from "#/outcome";
+import type { CustodySignOnlyPhase, ProposalAnswer, SignResult, Transfer } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -13,6 +13,8 @@ export interface ProviderRequest {
   path: string;
   body?: Record<string, unknown>;
   idempotencyKey?: string;
+  /** The largest answer this request may read; unset keeps the sender's 256 KiB cap. */
+  maxResponseBytes?: number;
 }
 
 /** Any HTTP answer, whatever its status. The handler that sent the request reads it. */
@@ -138,17 +140,12 @@ export interface CustodyProviderDefinition {
   sign?(send: Send, request: SignRequest): Promise<SignResult>;
   /** Custody Proposal, sign-only. */
   proposal?: {
-    create(send: Send, request: CreateProposalRequest): Promise<Proposal>;
+    create(send: Send, request: CreateProposalRequest): Promise<ProposalAnswer>;
     /**
      * Null when the provider holds no proposal under that reference. `wallet` is the wallet the
-     * proposal was created for: an answer about any other request is not a verdict.
+     * proposal was created for: an answer about any other request throws.
      */
-    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<Proposal | null>;
-    /**
-     * The proposal's id and status in the provider's own words, for a caller that only records
-     * them. Null when the provider holds none; an answer about another request throws.
-     */
-    status(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalStatus | null>;
+    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalAnswer | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
   };

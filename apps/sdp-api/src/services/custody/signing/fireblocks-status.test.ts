@@ -2,7 +2,6 @@ import {
   FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES,
   FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES,
   FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
-  isFireblocksProposalCancellable,
   isFireblocksTransactionCancellable,
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
@@ -27,7 +26,6 @@ describe("Fireblocks cancellation states", () => {
     "offers a cancellation request in the pre-broadcast state %s",
     (status) => {
       expect(isFireblocksTransactionCancellable(status)).toBe(true);
-      expect(isFireblocksProposalCancellable(status)).toBe(true);
     }
   );
 
@@ -41,7 +39,6 @@ describe("Fireblocks cancellation states", () => {
     "never offers a cancellation request in the terminal state %s",
     (status) => {
       expect(isFireblocksTransactionCancellable(status)).toBe(false);
-      expect(isFireblocksProposalCancellable(status)).toBe(false);
     }
   );
 
@@ -49,7 +46,6 @@ describe("Fireblocks cancellation states", () => {
     "never offers a cancellation request in %s",
     (status) => {
       expect(isFireblocksTransactionCancellable(status)).toBe(false);
-      expect(isFireblocksProposalCancellable(status)).toBe(false);
     }
   );
 });

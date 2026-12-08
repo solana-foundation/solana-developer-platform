@@ -6,18 +6,20 @@ import {
 } from "@sdp/types/fireblocks";
 import { getBase58Decoder, signature } from "@solana/kit";
 import { assert, describe, expect, it } from "vitest";
-import { type Proposal, ProviderCallError, type Transfer } from "#/outcome";
+import { type ProposalAnswer, ProviderCallError, type Transfer } from "#/outcome";
 import { fireblocksTransactionSchema } from "./api";
 import { fireblocksProposal, fireblocksTransfer } from "./status";
 
 const SIGNED_MESSAGE = { signature: { fullSig: "ab".repeat(64) } };
+const OTHER_SIGNED_MESSAGE = { signature: { fullSig: "cd".repeat(64) } };
+const BROADCAST_HASH = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz";
 const TX_SIGNATURE = signature(getBase58Decoder().decode(new Uint8Array(64).fill(7)));
 /** Transfer tx-1 as reported with no sub-status. */
 const TX_1 = { providerId: "tx-1", providerSubStatus: null } as const;
 const cancelled: ReadonlySet<string> = new Set(FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES);
 
-/** SDP's verdict on Fireblocks' answer about sign-only request tx-1. */
-function verdictOn(answer: Record<string, unknown>): Proposal {
+/** What Fireblocks said about sign-only request tx-1. */
+function verdictOn(answer: Record<string, unknown>): ProposalAnswer {
   return fireblocksProposal(fireblocksTransactionSchema.parse({ id: "tx-1", ...answer }));
 }
 
@@ -26,7 +28,7 @@ function transferOn(answer: Record<string, unknown>): Transfer {
   return fireblocksTransfer(fireblocksTransactionSchema.parse({ id: "tx-1", ...answer }));
 }
 
-function failureOf(read: () => Proposal | Transfer): ProviderCallError {
+function failureOf(read: () => Transfer): ProviderCallError {
   try {
     read();
   } catch (error) {
@@ -37,16 +39,23 @@ function failureOf(read: () => Proposal | Transfer): ProviderCallError {
 }
 
 describe("fireblocksProposal", () => {
-  it("reads SIGNED with one signed message as that signature", () => {
-    expect(verdictOn({ status: "SIGNED", signedMessages: [SIGNED_MESSAGE] })).toEqual({
+  it.each<[string, Record<string, unknown>, readonly Uint8Array[]]>([
+    ["no signed message as no signatures", { status: "SIGNED" }, []],
+    [
+      "two signed messages as both signatures, in order",
+      { status: "SIGNED", signedMessages: [SIGNED_MESSAGE, OTHER_SIGNED_MESSAGE] },
+      [new Uint8Array(64).fill(0xab), new Uint8Array(64).fill(0xcd)],
+    ],
+  ])("reads SIGNED with %s", (_case, answer, signatures) => {
+    expect(verdictOn(answer)).toEqual({
       phase: "signed",
       providerId: "tx-1",
       providerStatus: "SIGNED",
-      signature: new Uint8Array(64).fill(0xab),
+      signatures,
     });
   });
 
-  it.each<[string, Record<string, unknown>, Proposal]>([
+  it.each<[string, Record<string, unknown>, ProposalAnswer]>([
     [
       "BLOCKED by policy as a policy refusal",
       { status: "BLOCKED", subStatus: "BLOCKED_BY_POLICY" },
@@ -68,9 +77,9 @@ describe("fireblocksProposal", () => {
       { phase: "failed", providerId: "tx-1", providerStatus: "BLOCKED", reason: "blocked" },
     ],
     [
-      "an unrecognised status as pending",
+      "an unrecognised status as executing",
       { status: "SOME_FUTURE_STATUS" },
-      { phase: "pending", providerId: "tx-1", providerStatus: "SOME_FUTURE_STATUS" },
+      { phase: "executing", providerId: "tx-1", providerStatus: "SOME_FUTURE_STATUS" },
     ],
     [
       "an empty transaction hash as no broadcast",
@@ -110,35 +119,22 @@ describe("fireblocksProposal", () => {
     });
   });
 
-  it.each<[string, Record<string, unknown>]>([
-    ["SIGNED without a signed message", { status: "SIGNED" }],
-    ["SIGNED with no signed messages", { status: "SIGNED", signedMessages: [] }],
-    [
-      "SIGNED with two signed messages",
-      { status: "SIGNED", signedMessages: [SIGNED_MESSAGE, SIGNED_MESSAGE] },
-    ],
-    ...FIREBLOCKS_BROADCAST_STATUSES.map((status): [string, Record<string, unknown>] => [
-      status,
-      { status, signedMessages: [SIGNED_MESSAGE] },
-    ]),
-    [
-      "SIGNED with a transaction hash",
-      {
-        status: "SIGNED",
-        signedMessages: [SIGNED_MESSAGE],
-        txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz",
-      },
-    ],
-    [
-      "a pending status with a transaction hash",
-      { status: "PENDING_SIGNATURE", txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz" },
-    ],
-  ])("returns no verdict on %s", (_case, answer) => {
-    expect(failureOf(() => verdictOn(answer))).toMatchObject({
-      kind: "conflict",
-      httpStatus: null,
+  it.each(FIREBLOCKS_BROADCAST_STATUSES)("reads %s as submitted by Fireblocks", (status) => {
+    expect(verdictOn({ status, signedMessages: [SIGNED_MESSAGE] })).toEqual({
+      phase: "submitted",
+      providerId: "tx-1",
+      providerStatus: status,
     });
   });
+
+  it.each(["SIGNED", "PENDING_SIGNATURE"])(
+    "reads %s with a transaction hash as submitted by Fireblocks",
+    (status) => {
+      expect(
+        verdictOn({ status, signedMessages: [SIGNED_MESSAGE], txHash: BROADCAST_HASH })
+      ).toEqual({ phase: "submitted", providerId: "tx-1", providerStatus: status });
+    }
+  );
 });
 
 describe("fireblocksTransfer", () => {

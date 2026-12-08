@@ -136,6 +136,9 @@ export const fireblocksCancelAnswerSchema = z.object({ success: z.boolean() });
 /** https://developers.fireblocks.com/reference/getsupportedassets */
 export const FIREBLOCKS_SUPPORTED_ASSETS_PATH = "/v1/supported_assets";
 
+/** The asset catalogue and address books are whole-workspace lists that Fireblocks does not page. */
+export const FIREBLOCKS_LIST_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
 export const fireblocksSupportedAssetsSchema = z
   .array(
     z.object({

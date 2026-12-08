@@ -7,17 +7,15 @@ import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
 import { testRuntime } from "#/test/runtime";
-import { readFireblocksAddressBook } from "./address-book";
 import { FireblocksApiError } from "./http";
 import { isFireblocksNativeAsset } from "./native-asset";
 import { createFireblocksVaultWallet } from "./provisioning";
-import { createFireblocksSender } from "./sender";
-import { type FireblocksTransferAccess, resolveFireblocksTransferAsset } from "./transfers";
+import { createFireblocksSender, type FireblocksCredential } from "./sender";
 import { listFireblocksVaults } from "./vaults";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const { address: VAULT_ADDRESS } = await generateKeyPairSigner();
-function access(): FireblocksTransferAccess {
+function access(): FireblocksCredential {
   return {
     apiKey: crypto.randomUUID(),
     apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
@@ -163,45 +161,6 @@ describe("Fireblocks vault provisioning", () => {
 describe("Fireblocks provider boundaries", () => {
   aroundEach((runTest) => inClusterScope("devnet", runTest));
 
-  it("allows unrelated catalogue assets without optional metadata, requiring the selected token's decimals", async () => {
-    const token = { id: "USDC_SOL", type: "SOL_ASSET", nativeAsset: "SOL", issuerAddress: "mint" };
-    const catalogue = (decimals: number | undefined) =>
-      testRuntime(async () =>
-        Response.json([
-          { id: "BTC", type: "BASE_ASSET" },
-          { ...token, decimals },
-        ])
-      );
-    await expect(
-      resolveFireblocksTransferAsset(catalogue(6), access(), "SOL", "mint")
-    ).resolves.toEqual({ id: "USDC_SOL", decimals: 6 });
-    await expect(
-      resolveFireblocksTransferAsset(catalogue(undefined), access(), "SOL", "mint")
-    ).rejects.toThrow("not uniquely supported");
-  });
-  it("does not cache malformed address-book replies", async () => {
-    let malformed = true;
-    let reads = 0;
-    const rt = testRuntime(async () => {
-      reads++;
-      return Response.json([
-        {
-          id: "wallet",
-          name: "Recipient",
-          assets: [
-            { id: "SOL", address: "address", status: malformed ? "UNRECOGNIZED" : "APPROVED" },
-          ],
-        },
-      ]);
-    });
-    const credential = access();
-    await expect(readFireblocksAddressBook(rt, credential)).rejects.toThrow(
-      "Invalid Fireblocks address book response"
-    );
-    malformed = false;
-    expect(await readFireblocksAddressBook(rt, credential)).toHaveLength(2);
-    expect(reads).toBe(4);
-  });
   it("rejects malformed vault IDs and pagination without following provider URLs", async () => {
     for (const page of [
       { accounts: [{ id: "../other", name: "Vault", assets: [] }] },

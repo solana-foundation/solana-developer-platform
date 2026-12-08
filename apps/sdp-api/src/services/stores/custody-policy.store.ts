@@ -25,6 +25,7 @@ export interface PolicyCheckTarget {
   custody_connection_id: string;
   provider: ByokCustodyProvider;
   provider_credential_id: string;
+  credential_version: number;
   source: "stored" | "runtime";
   storage_backend: CredentialSecretStorageBackend;
   secret_ref: string | null;
@@ -68,7 +69,8 @@ export class CustodyPolicyStore {
         FROM due WHERE w.id = due.id RETURNING w.*
       )
       SELECT w.id, w.wallet_id, c.organization_id, c.project_id, w.custody_connection_id,
-        c.provider, c.provider_credential_id, pc.source, pc.storage_backend, pc.secret_ref,
+        c.provider, c.provider_credential_id, pc.credential_version, pc.source,
+        pc.storage_backend, pc.secret_ref,
         pc.secret_version_ref, pc.encrypted_secret_payload, w.policy_check_claimed_at::text AS claim,
         w.provider_policy->>'status' AS previous_status,
         w.provider_policy->>'reason' AS previous_reason,

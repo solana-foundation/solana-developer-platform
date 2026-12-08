@@ -1597,7 +1597,12 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
 
   it("keeps a request's acknowledged withdrawal without another reconciler cancellation", async () => {
     const fixture = await tracked();
-    const attempt = required(await fixture.tracking.claimWithdrawal(fixture.id, "proposal-1"));
+    const attempt = required(
+      await fixture.tracking.claimWithdrawal(fixture.id, {
+        providerId: "proposal-1",
+        providerStatus: "PENDING_AUTHORIZATION",
+      })
+    );
     await fixture.tracking.recordWithdrawal(fixture.id, attempt, "cancel_accepted");
     await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
       reconcileFireblocksProposals(testEnv)
