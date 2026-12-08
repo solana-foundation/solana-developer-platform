@@ -335,7 +335,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `manage` | Create and edit records reversibly: drafts, pausing, canceling |
 | `execute` | Anything irreversible or that leaves SDP: onchain transactions, provider calls, moving money, and changing where money goes, such as a payout destination or a recurring amount |
 
-`manage` and `execute` each include the same module's `read`. Nothing else implies another action: `execute` doesn't include `manage`, and a grant on one module gives nothing on another. Some modules add verbs of their own. These are the actions a key can be granted on this deployment:
+`manage` and `execute` each include the same module's `read`. Nothing else implies another action: `execute` doesn't include `manage`, and a grant on one module gives nothing on another. Not every module has every verb: `subscriptions` has no `manage`, so drafting a plan and stopping a subscription need `subscriptions.execute`. Some modules add verbs of their own. These are the actions a key can be granted on this deployment:
 
 | Module | Actions | Covers |
 | --- | --- | --- |
@@ -381,11 +381,15 @@ The scope narrows what a key may sign with, not what it may read. A `selected` k
 
 For recurring payments the scope also bounds writes that sign nothing. A `selected` key may create, change, cancel, activate, collect, or resume only a recurring payment whose source wallet it lists, and may move one only to another listed wallet, because whoever activates a pending payment signs the terms it was last given. Anything else is refused with `wallet_out_of_scope` before it is recorded. Reading and listing recurring payments still cover the whole project.
 
+For direct subscriptions the scope bounds the wallets that sign for them. A `selected` key may activate a subscription plan only when it lists both the plan's owner wallet and its collector wallet, and may collect or unpause a subscription only when it lists the plan's collector wallet. Anything else is refused with `wallet_out_of_scope` before anything is recorded or signed.
+
 The dashboard starts a key that holds any `execute` action on **Selected wallets**. Leave the selection empty when your app supplies owner-signed transactions: the key can request no SDP wallet signatures. Add specific wallets for provider signing, or choose **All wallets** to widen it.
 
-## Recurring payments outlive the key
+## Recurring payments and subscriptions outlive the key
 
 A recurring payment is collected on schedule as its own mandate, not as the key or member that activated it. SDP checks that the payment is active, that it pays from its own source wallet, that its counterparty and account are active in the project, and that the organization may move money. Revoking or narrowing the key that activated it doesn't stop it, so rotating a key never interrupts a customer's schedule.
+
+A direct subscription works the same way: SDP collects it on schedule with its plan's collector wallet, whichever key activated the plan or last collected it. Revoking that key doesn't stop its collections; to stop one, cancel the subscription.
 
 Archiving the counterparty archives its active accounts too, and new transfers
 and batches can't use them. Archival that commits before a new collection is
@@ -440,6 +444,8 @@ Open the key's **Actions** menu and click **Delete key**. Type the key's name to
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.
 
+This option cancels recurring payments only. Direct subscriptions keep collecting, so cancel each one with `POST /v1/payments/subscriptions/{subscriptionId}/cancel`.
+
 ---
 
 ### Idempotency
@@ -470,6 +476,9 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
 - `POST /v1/payments/recurring-payments/{id}/cancel`
 - `POST /v1/payments/recurring-payments/{id}/collect`
 - `POST /v1/payments/recurring-payments/{id}/resume`
+- `POST /v1/payments/subscription-plans/{planId}/activate`
+- `POST /v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit`
+- `POST /v1/payments/subscriptions/{subscriptionId}/collect`
 
 **Accepted.** The key is optional, and honored when sent.
 
@@ -25281,9 +25290,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List subscription plans
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-subscription-plans
 
-> Lists recurring-payment subscription plans.
+> Lists the project's direct subscription plans.
 
 `GET /v1/payments/subscription-plans`
+
+A plan a recurring payment created is not listed.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -25838,9 +25849,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Get subscription plan
 Source: https://platform.solana.com/docs/reference/api/payments/get-payment-subscription-plan
 
-> Retrieves a recurring-payment subscription plan record.
+> Retrieves a direct subscription plan.
 
 `GET /v1/payments/subscription-plans/{planId}`
+
+A plan a recurring payment created answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -26093,7 +26106,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/update-payment-s
 
 `PATCH /v1/payments/subscription-plans/{planId}`
 
-An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`. A plan a recurring payment created answers 409.
+An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`. A plan being activated (`activating` or `activation_sent`) may still land on chain, so archiving it answers 409 until that activation settles. A plan a recurring payment created answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -26432,7 +26445,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Create subscription
 Source: https://platform.solana.com/docs/reference/api/payments/create-payment-subscription
 
-> Creates a recurring-payment subscription record tied to a counterparty.
+> Creates a direct subscription to an active plan, tied to a counterparty.
 
 `POST /v1/payments/subscriptions`
 
@@ -26715,9 +26728,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List subscriptions
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-subscriptions
 
-> Lists recurring-payment subscriptions.
+> Lists the project's direct subscriptions.
 
 `GET /v1/payments/subscriptions`
+
+A subscription a recurring payment owns is not listed.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -27085,7 +27100,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -27416,7 +27431,7 @@ A prepared transaction the subscriber signed.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -27749,7 +27764,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -28076,7 +28091,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `built`, `submitting`, `submitted`, `confirmed`, `failed`, `expired`
 
-        `built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.
+        `built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.
 
       - **`transaction`** · `string` · required
 
@@ -28283,7 +28298,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/cancel-payment-s
 
 `POST /v1/payments/subscriptions/{subscriptionId}/cancel`
 
-It signs nothing: the subscriber's delegation stays on chain until they cancel it, but SDP's wallet is the plan's only collector. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.
+It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -28830,6 +28845,10 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
   Same fields as `400`.
 
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -28952,11 +28971,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Unpause subscription
 Source: https://platform.solana.com/docs/reference/api/payments/unpause-payment-subscription
 
-> Resumes collections on a subscription SDP paused, after five failed collections in a row (across periods, until one succeeds) or a custody policy refusal.
+> Resumes collections on a subscription SDP paused.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/unpause`
 
-The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.
+Its `pausedReason` says why: `failed_attempts` (five failed collections in a row, across periods, until one succeeds), `custody_policy_refused` (the collector's custody policy refused to sign), `custody_approval_required` (the same limit, reached when the collector's custody did not sign in time because it was waiting for a person to approve) or `destination_unavailable` (the plan's destination was archived). One paused for its destination answers 409 while that destination stays unavailable: archive the plan and create a new one. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -29122,10 +29141,6 @@ Takes no fields.
 
   Same fields as `400`.
 
-- **`429`** Too Many Requests
-
-  Same fields as `400`.
-
 - **`500`** Internal Server Error
 
   Same fields as `400`.
@@ -29221,9 +29236,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Get subscription
 Source: https://platform.solana.com/docs/reference/api/payments/get-payment-subscription
 
-> Retrieves a recurring-payment subscription record.
+> Retrieves a direct subscription.
 
 `GET /v1/payments/subscriptions/{subscriptionId}`
+
+A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
@@ -29448,9 +29465,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List subscription collection attempts
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-subscription-collection-attempts
 
-> Lists collection attempts for a recurring-payment subscription.
+> Lists a direct subscription's collection attempts.
 
 `GET /v1/payments/subscriptions/{subscriptionId}/collection-attempts`
+
+A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 

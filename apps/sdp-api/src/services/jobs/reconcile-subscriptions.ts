@@ -283,7 +283,9 @@ async function recoverStaleActivations(
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
       const outcome = await recoverStaleActivation({ repo, rpc: rpcFor(), plan });
       if (outcome !== "pending" && outcome !== "changed") result.plansRecovered += 1;
+      if (outcome === "pending") await stampRecoveryChecked(repo, plan);
     } catch (error) {
+      await stampRecoveryChecked(repo, plan);
       result.errors += 1;
       logEvent("warn", {
         event: "sdp_api_subscription_plan_activation_recovery_failed",
@@ -294,6 +296,19 @@ async function recoverStaleActivations(
       });
     }
   }
+}
+
+/** Sends a plan the chain could not settle this run to the back of the recovery queue. */
+async function stampRecoveryChecked(
+  repo: PaymentSubscriptionsRepository,
+  plan: PaymentSubscriptionPlanRow
+): Promise<void> {
+  await repo.markPlanActivationRecoveryChecked({
+    planId: plan.id,
+    organizationId: plan.organization_id,
+    projectId: plan.project_id,
+    checkedAt: new Date().toISOString(),
+  });
 }
 
 /**

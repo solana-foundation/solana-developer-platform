@@ -619,6 +619,21 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       ["psp_direct_stale", "activating"],
       ["psp_direct_stale_sent", "activation_sent"],
     ]);
+
+    const before = required(stale.find((plan) => plan.id === "psp_direct_stale"));
+    await repo.markPlanActivationRecoveryChecked({
+      ...key("psp_direct_stale"),
+      checkedAt: "2026-12-07T12:30:00.000Z",
+    });
+    const rotated = await repo.listStaleActivatingPlans({
+      environment,
+      claimedBefore: "2026-12-07T12:00:00.000Z",
+      limit: 10,
+    });
+    expect(rotated.map((plan) => plan.id)).toEqual(["psp_direct_stale_sent", "psp_direct_stale"]);
+    const after = required(rotated.find((plan) => plan.id === "psp_direct_stale"));
+    expect(after.activation_claimed_at).toBe(before.activation_claimed_at);
+    expect(after.updated_at).toBe(before.updated_at);
   });
 
   it("changes and clears a draft's destination as one unit", async () => {

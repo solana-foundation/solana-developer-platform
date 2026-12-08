@@ -1376,7 +1376,7 @@ const paymentSubscriptionPreparedTransactionSchema = z
     operation: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS),
     status: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES).openapi({
       description:
-        "`built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.",
+        "`built` until a submit claims it, then `submitting` while SDP signs and broadcasts it. A claim released before anything was sent, or a send the RPC refused, returns to `built`. Once sent it is `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before it was sent is `expired`; build again. `confirmed`, `failed` and `expired` are final.",
     }),
     transaction: z.string().openapi({
       description: "Base64 wire transaction with empty signature slots. Sign it as it is.",

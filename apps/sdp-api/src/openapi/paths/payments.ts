@@ -711,7 +711,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "List subscription plans",
     operationId: "listPaymentSubscriptionPlans",
-    description: "Lists recurring-payment subscription plans.",
+    description:
+      "Lists the project's direct subscription plans. A plan a recurring payment created is not listed.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionPlansQuerySchema,
@@ -759,7 +760,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Get subscription plan",
     operationId: "getPaymentSubscriptionPlan",
-    description: "Retrieves a recurring-payment subscription plan record.",
+    description:
+      "Retrieves a direct subscription plan. A plan a recurring payment created answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionPlanIdParamsSchema,
@@ -781,7 +783,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Update subscription plan",
     operationId: "updatePaymentSubscriptionPlan",
     description:
-      "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`. A plan a recurring payment created answers 409.",
+      "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`. A plan being activated (`activating` or `activation_sent`) may still land on chain, so archiving it answers 409 until that activation settles. A plan a recurring payment created answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -808,7 +810,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription",
     operationId: "createPaymentSubscription",
     description:
-      "Creates a recurring-payment subscription record tied to a counterparty. The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.",
+      "Creates a direct subscription to an `active` plan, tied to a counterparty. The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -833,7 +835,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
-    description: "Lists recurring-payment subscriptions.",
+    description:
+      "Lists the project's direct subscriptions. A subscription a recurring payment owns is not listed.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,
@@ -966,7 +969,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Cancel subscription",
     operationId: "cancelPaymentSubscription",
     description:
-      "Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires. It signs nothing: the subscriber's delegation stays on chain until they cancel it, but SDP's wallet is the plan's only collector. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.",
+      "Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires. It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -1008,7 +1011,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Collect result",
         content: jsonContent(paymentSubscriptionCollectionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -1020,7 +1023,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Unpause subscription",
     operationId: "unpausePaymentSubscription",
     description:
-      "Resumes collections on a subscription SDP paused, after five failed collections in a row (across periods, until one succeeds) or a custody policy refusal. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
+      "Resumes collections on a subscription SDP paused. Its `pausedReason` says why: `failed_attempts` (five failed collections in a row, across periods, until one succeeds), `custody_policy_refused` (the collector's custody policy refused to sign), `custody_approval_required` (the same limit, reached when the collector's custody did not sign in time because it was waiting for a person to approve) or `destination_unavailable` (the plan's destination was archived). One paused for its destination answers 409 while that destination stays unavailable: archive the plan and create a new one. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedRerunHeaders,
@@ -1035,7 +1038,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription active",
         content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 429, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
     },
   });
 
@@ -1046,7 +1049,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "Get subscription",
     operationId: "getPaymentSubscription",
-    description: "Retrieves a recurring-payment subscription record.",
+    description:
+      "Retrieves a direct subscription. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -1067,7 +1071,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscription collection attempts",
     operationId: "listPaymentSubscriptionCollectionAttempts",
-    description: "Lists collection attempts for a recurring-payment subscription.",
+    description:
+      "Lists a direct subscription's collection attempts. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
