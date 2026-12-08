@@ -65,3 +65,14 @@ export async function organizationModulePredicate(): Promise<(module: SdpModule)
   return (module) =>
     isModuleOpenToOrganization(channel, module, previewModules, SDP_RAMP_PROVIDER_MATURITY);
 }
+
+/**
+ * Whether the signed-in organization may use `module` on this deployment: the same check the
+ * API makes, with no Vercel flag over it. Markets, Earn and DvP show by this alone, so an
+ * organization the API serves always sees the module, and one it refuses never does.
+ *
+ * @param module - The module.
+ */
+export async function isModuleOpenToSignedInOrganization(module: SdpModule): Promise<boolean> {
+  return (await organizationModulePredicate())(module);
+}

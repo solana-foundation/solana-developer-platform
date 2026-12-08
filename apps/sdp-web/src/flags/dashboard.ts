@@ -1,14 +1,6 @@
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
-import {
-  assetProfiles,
-  dvp,
-  earn,
-  heliusRings,
-  issuance,
-  markets,
-  privateChannels,
-  sandboxOnBeta,
-} from "@/flags";
+import { assetProfiles, heliusRings, issuance, privateChannels, sandboxOnBeta } from "@/flags";
+import { isModuleOpenToSignedInOrganization } from "@/flags/organization-preview";
 import {
   deploymentReleaseChannel,
   isModuleInDeploymentReleaseChannel,
@@ -57,11 +49,11 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     sandboxOnBetaEnabled,
   ] = await Promise.all([
     assetProfiles(),
-    dvp(),
-    earn(),
+    isModuleOpenToSignedInOrganization("dvp"),
+    isModuleOpenToSignedInOrganization("earn"),
     heliusRings(),
     issuance(),
-    markets(),
+    isModuleOpenToSignedInOrganization("markets"),
     privateChannels(),
     isRampsEnabled(),
     sandboxOnBeta(),

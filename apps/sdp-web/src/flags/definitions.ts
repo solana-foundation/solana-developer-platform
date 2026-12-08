@@ -51,7 +51,8 @@ export interface DashboardFlagDependencies {
 /**
  * Declares every dashboard flag. Module flags are capped at the release channel by their
  * module's stage, ramp provider flags by each provider's own stage; the rest are uncapped.
- * `index.ts` calls this once with the real dependencies; tests inject their own.
+ * Markets, Earn and DvP have no flag: the release channel and the organization's private preview
+ * allowlist alone decide them (`isModuleOpenToSignedInOrganization`). `index.ts` calls this once with the real dependencies; tests inject their own.
  */
 export function defineDashboardFlags({
   releaseChannel,
@@ -199,45 +200,6 @@ export function defineDashboardFlags({
     ],
   });
 
-  const markets = flag<boolean, DashboardFlagEntities>({
-    key: "markets",
-    adapter: moduleAdapter("markets"),
-    identify,
-    defaultValue: true,
-    description:
-      "Show the Markets module — Earn today, further market workspaces later. Off hides every Markets surface at once, whatever the sub-module flags say.",
-    options: [
-      { value: false, label: "Hidden" },
-      { value: true, label: "Enabled" },
-    ],
-  });
-
-  const dvp = flag<boolean, DashboardFlagEntities>({
-    key: "dvp",
-    adapter: moduleAdapter("dvp"),
-    identify,
-    defaultValue: true,
-    description:
-      "Show the DvP workspace (atomic delivery-versus-payment trades). A sub-module of Markets, so it also requires the markets flag. The swap program is deployed on devnet only, so the API answers 403 everywhere else regardless of this flag.",
-    options: [
-      { value: false, label: "Hidden" },
-      { value: true, label: "Enabled" },
-    ],
-  });
-
-  const earn = flag<boolean, DashboardFlagEntities>({
-    key: "earn",
-    adapter: moduleAdapter("earn"),
-    identify,
-    defaultValue: true,
-    description:
-      "Show the Earn workspace (strategy catalogue, deposits, withdrawals). A sub-module of Markets, so it also requires the markets flag.",
-    options: [
-      { value: false, label: "Hidden" },
-      { value: true, label: "Enabled" },
-    ],
-  });
-
   const rampProviderMoonpay = rampProviderFlag("moonpay", "MoonPay");
   const rampProviderStripe = rampProviderFlag("stripe", "Stripe");
 
@@ -249,9 +211,6 @@ export function defineDashboardFlags({
     assetProfiles,
     privateChannels,
     heliusRings,
-    markets,
-    dvp,
-    earn,
     rampProviderMoonpay,
     rampProviderStripe,
   };

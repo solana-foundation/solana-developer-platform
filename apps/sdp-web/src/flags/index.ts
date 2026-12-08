@@ -52,9 +52,6 @@ export const {
   assetProfiles,
   privateChannels,
   heliusRings,
-  markets,
-  dvp,
-  earn,
   rampProviderMoonpay,
   rampProviderStripe,
 } = flags;

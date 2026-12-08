@@ -2,8 +2,11 @@ import type { SdpModule } from "@sdp/types/release-channels";
 import { describe, expect, it, vi } from "vitest";
 
 const flagMocks = vi.hoisted(() => ({
-  earn: vi.fn(),
   issuance: vi.fn(),
+}));
+// Markets, Earn and DvP have no flag: the organization's module access alone decides.
+const accessMocks = vi.hoisted(() => ({
+  isModuleOpenToSignedInOrganization: vi.fn<(module: SdpModule) => Promise<boolean>>(),
 }));
 // Custody has no flag of its own: the release channel alone decides (HOO-1956).
 const channelMocks = vi.hoisted(() => ({
@@ -12,6 +15,7 @@ const channelMocks = vi.hoisted(() => ({
 
 vi.mock("@/flags", () => flagMocks);
 vi.mock("@/flags/release-channel", () => channelMocks);
+vi.mock("@/flags/organization-preview", () => accessMocks);
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 import IssuanceLayout from "./issuance/layout";
@@ -44,8 +48,10 @@ describe("dashboard module feature gates", () => {
     );
   });
 
-  it("404s the Earn page, every tab included, when Earn is disabled", async () => {
-    flagMocks.earn.mockResolvedValue(false);
+  it("404s the Earn page, every tab included, when the organization may not use Earn", async () => {
+    accessMocks.isModuleOpenToSignedInOrganization.mockImplementation(
+      async (module) => module !== "earn"
+    );
 
     await expect(EarnLayout({ children: <div>Earn</div> })).rejects.toThrow("NEXT_NOT_FOUND");
   });

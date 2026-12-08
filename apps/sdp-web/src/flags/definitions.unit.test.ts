@@ -27,9 +27,6 @@ const FLAG_CAPS = {
   assetProfiles: { module: "issuance" },
   privateChannels: { module: "private_channels" },
   heliusRings: { module: "helius_rings" },
-  markets: { module: "markets" },
-  dvp: { module: "dvp" },
-  earn: { module: "earn" },
   rampProviderMoonpay: { rampProvider: "moonpay" },
   rampProviderStripe: { rampProvider: "stripe" },
 } as const satisfies Record<keyof DashboardFlags, FlagCap>;
@@ -102,20 +99,11 @@ describe("defineDashboardFlags", () => {
     expect(values[name]).toBe(false);
   });
 
-  it("serves a private preview module on stable only to an organization allowlisted for it", async () => {
+  it("never opens an experimental module on stable, whatever the allowlist names", async () => {
     const allowlisted = await decideAll(
       defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY, ["earn", "issuance"])
     );
-    expect({ earn: allowlisted.earn, markets: allowlisted.markets }).toEqual({
-      earn: true,
-      markets: true,
-    });
-    // An experimental module is never a preview, whatever the allowlist names.
     expect(allowlisted.issuance).toBe(false);
-    expect(allowlisted.dvp).toBe(false);
-
-    const other = await decideAll(defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY, ["dvp"]));
-    expect({ earn: other.earn, markets: other.markets }).toEqual({ earn: false, markets: false });
   });
 
   it("never asks for the allowlist where nothing is a private preview", async () => {
