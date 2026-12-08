@@ -1,4 +1,4 @@
-import { ProviderCallError } from "#/outcome";
+import { UnattributedCallError } from "#/outcome";
 import type { ProviderResponse, Sender } from "#/provider";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024;
@@ -44,7 +44,7 @@ async function readJsonBody(
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel();
-      throw new ProviderCallError("unreadable_answer", response.status);
+      throw new UnattributedCallError({ kind: "unreadable_answer" }, response.status);
     }
     chunks.push(value);
   }

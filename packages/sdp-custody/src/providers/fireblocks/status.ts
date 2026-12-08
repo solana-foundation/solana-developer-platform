@@ -9,7 +9,7 @@ import {
 } from "@sdp/types/fireblocks";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
-import { type Failed, type ProposalAnswer, ProviderCallError, type Transfer } from "#/outcome";
+import { type Failed, type ProposalAnswer, type Transfer, UnattributedCallError } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
 /**
@@ -64,7 +64,7 @@ export function fireblocksTransfer(transaction: FireblocksTransaction): Transfer
   const verdict = { providerId, providerStatus, providerSubStatus };
   const signature = txHash === undefined || txHash === "" ? null : txHash;
   if (signature !== null && !isSignature(signature)) {
-    throw new ProviderCallError("unreadable_answer", null);
+    throw new UnattributedCallError({ kind: "unreadable_answer" }, null);
   }
   if (providerStatus === "COMPLETED" && signature !== null) {
     const { amountInfo, feeCurrency, feeInfo } = transaction;
