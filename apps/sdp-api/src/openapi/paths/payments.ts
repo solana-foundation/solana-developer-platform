@@ -900,36 +900,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit",
-    tags: ["Payments"],
-    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Submit subscriber cancel transaction",
-    operationId: "submitPaymentSubscriptionCancelTransaction",
-    description:
-      "Submits a cancel the subscriber signed, exactly as the prepared-transaction submit does, for a key that may manage subscriptions without executing them: a cancel is an exit, so it never needs more than the cancel build did. Any build other than a cancel answers 404 here.",
-    security: [{ apiKeyAuth: [] }],
-    request: {
-      headers: keyAcceptedHeaders,
-      params: z.object({
-        subscriptionId: z.string().openapi({ example: "psub_example" }),
-        transactionId: z.string().openapi({ example: "pspt_example" }),
-      }),
-      body: {
-        required: true,
-        content: jsonContent(submitSubscriptionTransactionRequestSchema),
-      },
-    },
-    responses: {
-      200: {
-        description: "Cancel submitted",
-        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
-      },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
-    },
-  });
-
-  registry.registerPath({
-    method: "post",
     path: "/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,

@@ -139,8 +139,6 @@ const WALLET_SCOPE_ROUTES = {
   "POST /v1/payments/subscriptions/:subscriptionId/prepared-transactions/:transactionId/submit": {
     exempt: "submits the subscriber's signed transaction; SDP signs only as fee sponsor",
   },
-  "POST /v1/payments/subscriptions/:subscriptionId/cancel/prepared-transactions/:transactionId/submit":
-    { exempt: "submits the subscriber's signed cancel; SDP signs only as fee sponsor" },
   "POST /v1/payments/subscriptions/:subscriptionId/cancel/build-unsigned-transaction": {
     exempt: "builds a transaction the subscriber signs; no custody wallet signs it",
   },

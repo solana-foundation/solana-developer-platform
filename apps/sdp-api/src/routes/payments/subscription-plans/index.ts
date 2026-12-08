@@ -32,7 +32,7 @@ export const subscriptionPlans = new Hono<{ Bindings: Env }>();
 
 subscriptionPlans.post(
   "/",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateBody(createSubscriptionPlanSchema),
   authorize(authorizeSubscriptionPlanCreate),
   idempotent({ key: "accepted", serverErrors: "store", canonicalize: canonicalizePaymentBody }),
@@ -42,7 +42,7 @@ subscriptionPlans.get("/", requireAction("subscriptions.read"), listSubscription
 subscriptionPlans.get("/:planId", requireAction("subscriptions.read"), getSubscriptionPlan);
 subscriptionPlans.patch(
   "/:planId",
-  requireAction("subscriptions.manage"),
+  requireAction("subscriptions.execute"),
   validateParams(subscriptionPlanIdParamsSchema),
   validateBody(updateSubscriptionPlanSchema),
   authorize(authorizeSubscriptionPlanUpdate),

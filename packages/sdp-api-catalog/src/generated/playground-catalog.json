@@ -7,7 +7,7 @@
       "Wallets": 8,
       "Integrations": 1,
       "Issuance": 37,
-      "Payments": 44,
+      "Payments": 43,
       "Compliance": 1,
       "Counterparties": 12,
       "Asset Profiles": 7,
@@ -15,7 +15,7 @@
     },
     "modules": {
       "wallets": 8,
-      "payments": 44,
+      "payments": 43,
       "counterparties": 12,
       "issuance": 37
     }
@@ -3215,83 +3215,6 @@
         "title": "Submit subscriber transaction",
         "method": "POST",
         "path": "/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit",
-        "pathFields": [
-          {
-            "key": "subscriptionId",
-            "label": "{subscriptionId}",
-            "defaultValue": "psub_example",
-            "required": true
-          },
-          {
-            "key": "transactionId",
-            "label": "{transactionId}",
-            "defaultValue": "pspt_example",
-            "required": true
-          }
-        ],
-        "bodyFields": [
-          {
-            "key": "$body",
-            "label": "JSON request body",
-            "description": "Generated from this operation's public OpenAPI request schema.",
-            "kind": "textarea",
-            "valueType": "json",
-            "defaultValue": "{\n  \"signedTransaction\": \"example\"\n}",
-            "required": true
-          }
-        ],
-        "expectedResponse": {
-          "data": {
-            "subscription": {
-              "id": "psub_example",
-              "organizationId": "org_example",
-              "projectId": "prj_example",
-              "planId": "plan_example",
-              "counterpartyId": "counterparty_example",
-              "subscriberAddress": "So11111111111111111111111111111111111111112",
-              "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
-              "subscriptionPda": "So11111111111111111111111111111111111111112",
-              "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
-              "authorizationSignature": "example",
-              "status": "active",
-              "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
-              "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
-              "cancelAt": "2025-01-01T00:00:00.000Z",
-              "canceledAt": "2025-01-01T00:00:00.000Z",
-              "createdBy": "example",
-              "createdAt": "2025-01-01T00:00:00.000Z",
-              "updatedAt": "2025-01-01T00:00:00.000Z"
-            },
-            "preparedTransaction": {
-              "id": "pspt_example",
-              "subscriptionId": "subscription_example",
-              "operation": "authorize",
-              "status": "built",
-              "transaction": "example",
-              "lastValidBlockHeight": "example",
-              "requiredSigners": ["So11111111111111111111111111111111111111112"],
-              "signature": "example",
-              "error": "example",
-              "submittedAt": "2025-01-01T00:00:00.000Z",
-              "finishedAt": "2025-01-01T00:00:00.000Z",
-              "createdAt": "2025-01-01T00:00:00.000Z"
-            }
-          },
-          "meta": {
-            "requestId": "req_example",
-            "timestamp": "2025-01-01T00:00:00.000Z"
-          }
-        },
-        "takesIdempotencyKey": true,
-        "releaseModule": "subscriptions",
-        "shadowedBy": []
-      },
-      {
-        "id": "submit-payment-subscription-cancel-transaction",
-        "operationId": "submitPaymentSubscriptionCancelTransaction",
-        "title": "Submit subscriber cancel transaction",
-        "method": "POST",
-        "path": "/v1/payments/subscriptions/{subscriptionId}/cancel/prepared-transactions/{transactionId}/submit",
         "pathFields": [
           {
             "key": "subscriptionId",
@@ -8890,9 +8813,6 @@
       "module": "recurring_payments"
     },
     "subscriptions.read": {
-      "module": "subscriptions"
-    },
-    "subscriptions.manage": {
       "module": "subscriptions"
     },
     "subscriptions.execute": {
