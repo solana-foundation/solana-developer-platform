@@ -10,7 +10,7 @@ import {
 const flags = vi.hoisted(() => ({ issuance: vi.fn() }));
 
 // The deployment's Issuance flag, the one ambient input the loader reads.
-vi.mock("@/flags", () => ({ issuance: flags.issuance }));
+vi.mock("@/flags/modules", () => ({ issuance: flags.issuance }));
 
 import { loadWalletActivity } from "./wallet-activity.server";
 

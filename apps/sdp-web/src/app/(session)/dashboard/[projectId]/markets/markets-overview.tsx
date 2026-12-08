@@ -583,8 +583,8 @@ function EarnMarketsOverview({
 /**
  * The Markets overview. With Earn running it opens on what the project has at work
  * (`EarnMarketsOverview`); with only DvP, on DvP's own tiles, reading nothing. Markets runs when
- * either does, and each part shows only where its flag (capped at the release channel) is on: the
- * same check its segment layout 404s on, so a page without DvP names no trade.
+ * either does, and each part uses the signed-in organization’s module access snapshot,
+ * which comes from the same gates as the segment layouts.
  *
  * @returns The overview.
  */

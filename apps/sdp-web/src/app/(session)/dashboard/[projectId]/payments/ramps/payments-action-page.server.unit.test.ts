@@ -37,7 +37,7 @@ vi.mock("@/flags/ramps", () => ({
   getEnabledRampProviders: mocks.getEnabledRampProviders,
   isRampsEnabled: mocks.isRampsEnabled,
 }));
-vi.mock("@/flags", () => ({ privateChannels: mocks.privateChannels }));
+vi.mock("@/flags/modules", () => ({ privateChannels: mocks.privateChannels }));
 vi.mock("@/flags/release-channel", () => ({
   isModuleInDeploymentReleaseChannel: mocks.isModuleInDeploymentReleaseChannel,
 }));

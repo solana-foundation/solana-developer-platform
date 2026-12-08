@@ -7,7 +7,7 @@ import {
   isKnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { formatWalletPurposeLabel } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
-import { issuance } from "@/flags";
+import { issuance } from "@/flags/modules";
 import { getTranslations } from "@/i18n/server";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { createSdpApiClient, requestMemberRole, type SdpApiClient } from "@/lib/sdp-api";

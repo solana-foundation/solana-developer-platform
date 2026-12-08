@@ -3,10 +3,9 @@ import { projectHref } from "@/lib/dashboard-project-path";
 import { test } from "@/playwright/support/test";
 import { provisionLinkedOrgProjects } from "../support/local-dashboard-bootstrap";
 
-// The dashboard gates on the `private-channels` Vercel flag, whose default falls
-// back to PRIVATE_CHANNELS_ENABLED. Local Playwright runs have no Vercel provider,
-// so the env var alone decides. Mirror the flagDefault() truthiness vocabulary
-// from src/flags.ts so "1"/"yes"/"on" behave the same as "true".
+// The dashboard shows Private Channels where the release channel runs it and
+// PRIVATE_CHANNELS_ENABLED is on, as the API does. Mirror the truthiness vocabulary
+// of src/flags/modules.ts so "1"/"yes"/"on" behave the same as "true".
 const privateChannelsEnabled = ["1", "true", "yes", "on"].includes(
   process.env.PRIVATE_CHANNELS_ENABLED?.trim().toLowerCase() ?? ""
 );
