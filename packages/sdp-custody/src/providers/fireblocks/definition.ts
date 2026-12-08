@@ -2,7 +2,7 @@ import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type ProposalAnswer, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
+import { type ProposalAnswer, parseAnswer, type Transfer, UnattributedCallError } from "#/outcome";
 import type {
   CustodyProviderDefinition,
   CustodyVault,
@@ -136,7 +136,10 @@ export const fireblocksProvider = {
       if (response.status === 404) return null;
       const transaction = parseAnswer(fireblocksTransactionSchema, response);
       if (!isRequestOf(transaction, ref, FIREBLOCKS_TRANSFER_OPERATION, assetId, wallet)) {
-        throw new ProviderCallError("conflict", response.status);
+        throw new UnattributedCallError(
+          { kind: "conflict", reason: "other_request" },
+          response.status
+        );
       }
       return fireblocksTransfer(transaction);
     },
@@ -201,7 +204,7 @@ async function signingRequest(
   const transaction = parseAnswer(fireblocksTransactionSchema, response);
   const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
   if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, nativeAsset, wallet)) {
-    throw new ProviderCallError("conflict", response.status);
+    throw new UnattributedCallError({ kind: "conflict", reason: "other_request" }, response.status);
   }
   return transaction;
 }

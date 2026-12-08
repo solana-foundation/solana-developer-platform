@@ -1,6 +1,6 @@
 import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type ProviderCallError, parseAnswer, unexpectedAnswer } from "#/outcome";
+import { parseAnswer, type UnattributedCallError, unexpectedAnswer } from "#/outcome";
 import type { CreateWalletRequest, ProviderRequest, ProviderResponse, Send } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
@@ -72,7 +72,7 @@ export async function createFireblocksVaultWallet(
 }
 
 /** A 5xx leaves the create's outcome unknown: the vault may exist, so it is not a refusal. */
-function createAnswerError(response: ProviderResponse): ProviderCallError | FireblocksApiError {
+function createAnswerError(response: ProviderResponse): UnattributedCallError | FireblocksApiError {
   return response.status >= 500 ? unexpectedAnswer(response) : fireblocksApiError(response);
 }
 
