@@ -9,7 +9,7 @@ import { type AppDependencies, createApp, type ProviderCredentials } from "@/app
 import type { CredentialStore } from "@/credentials/store";
 import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@/endpoints/callers";
 import { providerSchema } from "@/endpoints/match";
-import { logger, type RequestLogLine } from "@/logger";
+import { logger, type RequestLogEntry } from "@/logger";
 import { googleCaller } from "@/middleware";
 import { EVERY_PROVIDER_CHANNEL } from "./release-channels";
 
@@ -60,7 +60,7 @@ const LogLine = z.strictObject({
   store_cause: z.string().nullable(),
   status: z.number(),
   duration_ms: z.number(),
-}) satisfies z.ZodType<RequestLogLine>;
+}) satisfies z.ZodType<RequestLogEntry>;
 
 const LOG_LEVELS = ["info", "warn", "error"] as const;
 
