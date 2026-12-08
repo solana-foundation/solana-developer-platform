@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
+  RecordActionRow,
   RecordList,
   RecordRow,
   RecordSection,
@@ -18,24 +19,10 @@ import { refreshKeepingDashboardUrl } from "@/lib/dashboard-url-state";
 import { saveOrganizationName } from "./organization-settings";
 import type { OrganizationNameLoad } from "./organization-settings-load";
 
-/**
- * The organization's name and ID; with `rename`, the name row carries a pencil that edits it.
- *
- * @param props - The component props.
- * @param props.rename - SDP's name for an admin, or its load error; null for everyone else.
- */
+/** `rename` is SDP's name for an admin, or its load error; null for everyone else. */
 export function OrganizationDetails({ rename }: { rename: OrganizationNameLoad | null }) {
   const t = useTranslations();
   const { organization } = useOrganization();
-  // A save shows at once and gives way to the next name the server sends: the save itself after
-  // the refresh, or another admin's rename, even one back to the name this save replaced.
-  const serverName = rename?.ok ? rename.name : null;
-  const [savedName, setSavedName] = useState<string | null>(null);
-  const [seenServerName, setSeenServerName] = useState(serverName);
-  if (serverName !== seenServerName) {
-    setSeenServerName(serverName);
-    setSavedName(null);
-  }
 
   if (!organization) {
     return null;
@@ -51,13 +38,17 @@ export function OrganizationDetails({ rename }: { rename: OrganizationNameLoad |
               return <RecordRow label={label}>{organization.name}</RecordRow>;
             case true:
               return (
+                // A save shows at once; the next name the server sends remounts the row, so it
+                // gives way to that name, even another admin's rename back to the old one.
                 <OrganizationNameRow
+                  key={rename.name}
                   organizationId={rename.organizationId}
-                  name={savedName ?? rename.name}
-                  onSaved={(name) => {
-                    setSavedName(name);
+                  serverName={rename.name}
+                  onSaved={() => {
                     // The switcher reads Clerk's copy, which the API renamed after its commit.
-                    void organization.reload();
+                    organization.reload().catch((error: unknown) => {
+                      console.error("Could not reload the organization after a rename", error);
+                    });
                   }}
                 />
               );
@@ -85,15 +76,16 @@ export function OrganizationDetails({ rename }: { rename: OrganizationNameLoad |
 
 function OrganizationNameRow({
   organizationId,
-  name,
+  serverName,
   onSaved,
 }: {
   organizationId: string;
-  name: string;
-  onSaved: (name: string) => void;
+  serverName: string;
+  onSaved: () => void;
 }) {
   const t = useTranslations();
   const router = useRouter();
+  const [name, setName] = useState(serverName);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
   // One key per intended name: a retried save repeats it, another name gets a new one.
@@ -139,7 +131,8 @@ function OrganizationNameRow({
         return;
       }
       pendingSave.current = null;
-      onSaved(result.value);
+      setName(result.value);
+      onSaved();
       setEditing(false);
       refreshKeepingDashboardUrl(router);
       toast.success(t("Shared.organizationSettings.renamed"));
@@ -147,39 +140,40 @@ function OrganizationNameRow({
   };
 
   return (
-    <form
-      onSubmit={submit}
-      className="flex flex-col gap-2 border-b border-border-subtle py-2.5 last:border-b-0 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-4"
-    >
-      <label htmlFor="organization-name" className="shrink-0 text-meta leading-5 text-secondary">
-        {label}
-      </label>
-      <div className="flex min-w-0 items-center gap-2">
-        <Input
-          id="organization-name"
-          value={draft}
-          maxLength={ORGANIZATION_NAME_MAX_LENGTH}
-          autoFocus
-          disabled={isPending}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setEditing(false);
-          }}
-          className="min-w-0 @xl:w-72"
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={isPending}
-          onClick={() => setEditing(false)}
-        >
-          {t("Shared.organizationSettings.cancelRename")}
-        </Button>
-        <Button type="submit" size="sm" loading={isPending} disabled={trimmed.length === 0}>
-          {t("Shared.organizationSettings.saveRename")}
-        </Button>
-      </div>
-    </form>
+    <RecordActionRow
+      label={
+        <label htmlFor="organization-name" className="text-meta font-normal text-secondary">
+          {label}
+        </label>
+      }
+      control={
+        <form onSubmit={submit} className="flex min-w-0 items-center gap-2">
+          <Input
+            id="organization-name"
+            value={draft}
+            maxLength={ORGANIZATION_NAME_MAX_LENGTH}
+            autoFocus
+            disabled={isPending}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setEditing(false);
+            }}
+            className="min-w-0 @xl:w-72"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={isPending}
+            onClick={() => setEditing(false)}
+          >
+            {t("Shared.organizationSettings.cancelRename")}
+          </Button>
+          <Button type="submit" size="sm" loading={isPending} disabled={trimmed.length === 0}>
+            {t("Shared.organizationSettings.saveRename")}
+          </Button>
+        </form>
+      }
+    />
   );
 }

@@ -10,7 +10,7 @@ import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
 import { getAuth } from "@/lib/auth";
-import { AppError, badRequest, notFound } from "@/lib/errors";
+import { AppError, badRequest, forbidden, notFound } from "@/lib/errors";
 import {
   projectOrganizationSettings,
   retainedOrganizationSettings,
@@ -117,7 +117,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
   const auth = getAuth(c);
 
   if (auth?.organizationId !== orgId) {
-    throw new AppError("FORBIDDEN", "Access denied to this organization");
+    throw forbidden("Access denied to this organization");
   }
 
   const body = c.req.valid("json");

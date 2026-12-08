@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { z } from "zod";
 import { createOrgSdpApiClient } from "@/lib/sdp-api";
 import { readableApiError } from "@/lib/sdp-api-error";
@@ -28,14 +29,20 @@ const organizationNameLoadSchema = z.discriminatedUnion("ok", [
 /** SDP's name for an admin to rename, or why it could not be read. */
 export type OrganizationNameLoad = z.infer<typeof organizationNameLoadSchema>;
 
-async function readOrganization<T>(
-  settingSchema: z.ZodType<T>
-): Promise<{ organizationId: string; setting: T }> {
+/** One organization read per server render, shared by every settings section. */
+const fetchOrganization = cache(async () => {
   const client = await createOrgSdpApiClient();
   const organizationId = await resolveOrganizationId(client);
   const organization = await client.fetch<unknown>(
     `/v1/organizations/${encodeURIComponent(organizationId)}`
   );
+  return { organizationId, organization };
+});
+
+async function readOrganization<T>(
+  settingSchema: z.ZodType<T>
+): Promise<{ organizationId: string; setting: T }> {
+  const { organizationId, organization } = await fetchOrganization();
   return { organizationId, setting: settingSchema.parse(organization) };
 }
 
@@ -63,7 +70,6 @@ export async function loadOrganizationAlertEmails(): Promise<
   }
 }
 
-/** The organization's SDP id and name, for renaming it. */
 export async function loadOrganizationName(): Promise<OrganizationNameLoad> {
   try {
     const { organizationId, setting } = await readOrganization(organizationNameSchema);

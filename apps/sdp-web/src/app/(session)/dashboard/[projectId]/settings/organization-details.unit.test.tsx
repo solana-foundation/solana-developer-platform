@@ -43,7 +43,7 @@ beforeEach(() => {
   mocks.save.mockReset();
   mocks.toast.success.mockClear();
   mocks.toast.error.mockClear();
-  organization.reload.mockReset();
+  organization.reload.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -74,6 +74,29 @@ describe("OrganizationDetails", () => {
     expect(mocks.save).toHaveBeenCalledWith("org_sdp", "Acme Holdings", expect.any(String));
     expect(organization.reload).toHaveBeenCalled();
     expect(mocks.toast.success).toHaveBeenCalledWith("Organization renamed");
+  });
+
+  it("keeps the saved name and logs it when Clerk's copy fails to reload", async () => {
+    mocks.save.mockResolvedValue({ ok: true, value: "Acme Holdings" });
+    const failure = new Error("offline");
+    organization.reload.mockRejectedValueOnce(failure);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderDetails({ ok: true, organizationId: "org_sdp", name: "Acme Labs" });
+
+    await user.click(screen.getByRole("button", { name: "Rename organization" }));
+    await user.clear(screen.getByLabelText("Name"));
+    await user.type(screen.getByLabelText("Name"), "Acme Holdings");
+    await user.click(screen.getByRole("button", { name: /^Save/ }));
+
+    await waitFor(() =>
+      expect(consoleError).toHaveBeenCalledWith(
+        "Could not reload the organization after a rename",
+        failure
+      )
+    );
+    screen.getByText("Acme Holdings");
+    consoleError.mockRestore();
   });
 
   it("keeps the draft open and retries with the same key after a failed save", async () => {

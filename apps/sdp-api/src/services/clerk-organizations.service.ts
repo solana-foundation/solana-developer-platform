@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError } from "@/lib/errors";
+import { AppError, internalError } from "@/lib/errors";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
 import { ClerkRequestError, describeClerkFailure } from "./clerk-error";
@@ -289,10 +289,7 @@ export class ClerkOrganizationsService {
       const name = await params.readName();
       if (name === landed) return;
       if (writes === CLERK_RENAME_MAX_WRITES) {
-        throw new AppError(
-          "INTERNAL_ERROR",
-          "The organization name kept changing while it was pushed to Clerk"
-        );
+        throw internalError("The organization name kept changing while it was pushed to Clerk");
       }
       try {
         writes += 1;
