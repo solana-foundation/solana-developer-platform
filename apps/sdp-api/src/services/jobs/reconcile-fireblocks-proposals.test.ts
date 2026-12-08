@@ -108,7 +108,13 @@ describe("Fireblocks reconciliation queue", () => {
     await seedTransfers(1, "sandbox", "confirmed");
     const signingId = await seedSigningProposal();
     const finishedId = await seedSigningProposal();
-    expect(await signing().observe(finishedId, "fb_finished", "SIGNED")).toBe(true);
+    expect(
+      await signing().observe(finishedId, {
+        providerId: "fb_finished",
+        phase: "signed",
+        providerStatus: "SIGNED",
+      })
+    ).toBe(true);
     const selected = await queue().list("sandbox", 100);
     const stats = await queue().stats("sandbox", Date.now());
     expect(selected.map((row) => row.id).sort()).toEqual(

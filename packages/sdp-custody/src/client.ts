@@ -1,5 +1,4 @@
 import type { CustodyProvider } from "@sdp/types/custody";
-import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
 import {
   type Address,
   getAbortablePromise,
@@ -10,8 +9,10 @@ import {
   verifySignature,
 } from "@solana/kit";
 import {
+  type CustodySignOnlyPhase,
   type CustodyTransferPhase,
   type Proposal,
+  type ProposalAnswer,
   ProviderCallError,
   type SignResult,
   type Transfer,
@@ -21,11 +22,14 @@ import type {
   CreateTransferRequest,
   CreateWalletRequest,
   CustodyProviderDefinition,
+  DestinationState,
   ProposalRef,
   ProposalStatus,
+  ProviderAccount,
   Send,
   Sender,
   SignRequest,
+  TransferAsset,
   TransferExpectation,
   WalletRef,
 } from "#/provider";
@@ -65,6 +69,16 @@ export function proposesInsteadOfSigning(provider: CustodyProvider): boolean {
   );
 }
 
+/**
+ * The account a proposing provider binds each proposal to, read without a credential: a binding
+ * is checked before any credential is decrypted. Undefined for a provider that binds none.
+ */
+export function custodyAccountOf(provider: CustodyProvider): ProviderAccount<unknown> | undefined {
+  if (!hasCustodyDefinition(provider)) return undefined;
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
+  return definition.account;
+}
+
 /** How long one provider request may take, the answer's body included. */
 const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -78,6 +92,8 @@ export const CUSTODY_OPERATIONS = [
   "transfer.create",
   "transfer.read",
   "transfer.cancel",
+  "transfer.asset",
+  "transfer.destination",
 ] as const;
 export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
@@ -95,10 +111,12 @@ const ASKS_ADMISSION = {
   "transfer.create": true,
   "transfer.read": false,
   "transfer.cancel": false,
+  "transfer.asset": false,
+  "transfer.destination": false,
 } as const satisfies Record<CustodyOperation, boolean>;
 
 interface Verdict {
-  phase: CustodySigningPhase | CustodyTransferPhase;
+  phase: CustodySignOnlyPhase | CustodyTransferPhase;
   providerStatus: string;
 }
 
@@ -154,6 +172,11 @@ export interface CustodyClient {
           signal?: AbortSignal
         ): Promise<Transfer | null>;
         cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
+        asset(token: { mint: Address | null }, signal?: AbortSignal): Promise<TransferAsset | null>;
+        destination(
+          destination: { assetId: string; address: string },
+          signal?: AbortSignal
+        ): Promise<DestinationState>;
       }
     | undefined;
 }
@@ -181,17 +204,76 @@ export async function isSignatureOver(
 }
 
 /** Passes a result through unless it carries a signature that is not the wallet's over the transaction. */
-async function withVerifiedSignature<T extends SignResult | Proposal | null>(
-  result: T,
+async function withVerifiedSignature(
+  result: SignResult,
   { wallet, transaction }: SignRequest
-): Promise<T> {
+): Promise<SignResult> {
   if (
-    result?.phase === "signed" &&
+    result.phase === "signed" &&
     !(await isSignatureOver(wallet.address, result.signature, transaction.messageBytes))
   ) {
     throw new ProviderCallError("invalid_signature", null);
   }
   return result;
+}
+
+/**
+ * A provider's answer about a sign-only request, believed only where it fits the request SDP made:
+ * the provider never put the transaction on chain itself, and a signed answer carries exactly one
+ * signature, which verifies against the wallet address and transaction the caller named.
+ */
+async function verifyProposalAnswer(
+  answer: ProposalAnswer,
+  { wallet, transaction }: SignRequest
+): Promise<Proposal> {
+  switch (answer.phase) {
+    case "submitted":
+      throw new ProviderCallError("conflict", null);
+    case "signed": {
+      const signature = onlySignature(answer.signatures);
+      if (!(await isSignatureOver(wallet.address, signature, transaction.messageBytes)))
+        throw new ProviderCallError("invalid_signature", null);
+      const { providerId, providerStatus } = answer;
+      return { phase: "signed", providerId, providerStatus, signature };
+    }
+    case "pending":
+    case "executing":
+    case "cancelled":
+    case "failed":
+      return answer;
+    default: {
+      const unhandled: never = answer;
+      return unhandled;
+    }
+  }
+}
+
+/** The status of a proposal answer that fits its request, for a caller that has no transaction to verify a signature over. */
+function verifiedProposalStatus(answer: ProposalAnswer): ProposalStatus {
+  const { providerId, providerStatus } = answer;
+  switch (answer.phase) {
+    case "submitted":
+      throw new ProviderCallError("conflict", null);
+    case "signed":
+      onlySignature(answer.signatures);
+      return { providerId, phase: answer.phase, providerStatus };
+    case "pending":
+    case "executing":
+    case "cancelled":
+    case "failed":
+      return { providerId, phase: answer.phase, providerStatus };
+    default: {
+      const unhandled: never = answer;
+      return unhandled;
+    }
+  }
+}
+
+/** A sign-only request is signed once; any other count is not an answer to trust. */
+function onlySignature(signatures: readonly SignatureBytes[]): SignatureBytes {
+  const [signature, ...others] = signatures;
+  if (signature === undefined || others.length > 0) throw new ProviderCallError("conflict", null);
+  return signature;
 }
 
 /**
@@ -318,25 +400,27 @@ export function createCustodyClient(
               "proposal.create",
               signal,
               async (send) =>
-                withVerifiedSignature(await proposal.create(send, forProvider(request)), request),
+                verifyProposalAnswer(await proposal.create(send, forProvider(request)), request),
               verdictOf
             ),
           read: (ref, signed, signal) =>
             call(
               "proposal.read",
               signal,
-              async (send) =>
-                withVerifiedSignature(
-                  await proposal.read(send, ref, forProvider(signed).wallet),
-                  signed
-                ),
+              async (send) => {
+                const answer = await proposal.read(send, ref, forProvider(signed).wallet);
+                return answer && verifyProposalAnswer(answer, signed);
+              },
               (proposal) => (proposal ? verdictOf(proposal) : null)
             ),
           status: (ref, wallet, signal) =>
             call(
               "proposal.read",
               signal,
-              (send) => proposal.status(send, ref, forProviderWallet(wallet)),
+              async (send) => {
+                const answer = await proposal.read(send, ref, forProviderWallet(wallet));
+                return answer && verifiedProposalStatus(answer);
+              },
               () => null
             ),
           cancel: (providerId, signal) =>
@@ -369,6 +453,20 @@ export function createCustodyClient(
               "transfer.cancel",
               signal,
               (send) => transfer.cancel(send, providerId),
+              () => null
+            ),
+          asset: (token, signal) =>
+            call(
+              "transfer.asset",
+              signal,
+              (send) => transfer.asset(send, token),
+              () => null
+            ),
+          destination: (destination, signal) =>
+            call(
+              "transfer.destination",
+              signal,
+              (send) => transfer.destination(send, destination),
               () => null
             ),
         }

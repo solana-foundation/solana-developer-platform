@@ -173,6 +173,7 @@ async function submit(input: SubmitOperation): Promise<Operation> {
 
 const PROPOSAL_STATUS = {
   pending: "PENDING_SIGNATURE",
+  executing: "CANCELLING",
   signed: "SIGNED",
   failed: "REJECTED",
   cancelled: "CANCELLED",
@@ -937,6 +938,30 @@ describe("custody proposal recovery", () => {
       });
       expect(mocks.propose).not.toHaveBeenCalled();
       expect(mocks.sign).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    [false, 50n],
+    [true, 101n],
+  ] as const)(
+    "waits on a proposal the provider is executing without admitting or cancelling it (expired=%s)",
+    async (_expired, height) => {
+      useExistingProposal();
+      mocks.height.mockResolvedValue(height);
+      mocks.readProposal.mockResolvedValue(proposal("executing", null));
+      expect(await advance()).toMatchObject({
+        status: "awaiting_signature",
+        error: null,
+        nextAction: {
+          type: "wait",
+          reason: "Waiting for the provider to finish the signing request",
+        },
+      });
+      expect(mocks.admitProposal).not.toHaveBeenCalled();
+      expect(mocks.cancelProposal).not.toHaveBeenCalled();
+      expect(mocks.recordSigned).not.toHaveBeenCalled();
       expect(mocks.submit).not.toHaveBeenCalled();
     }
   );

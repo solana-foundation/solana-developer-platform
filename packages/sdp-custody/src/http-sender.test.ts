@@ -10,6 +10,20 @@ const send = createHttpSender({
   idempotencyKeyHeader: "Idempotency-Key",
 });
 const REQUEST: ProviderRequest = { method: "GET", path: "/wallets/wallet-1" };
+/** A JSON string of 262,145 bytes, one past the default cap, in two chunks each under it. */
+const PAST_DEFAULT_CAP = [`"${"x".repeat(131_072)}`, `${"x".repeat(131_071)}"`];
+
+function streamed(...chunks: string[]): Response {
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    })
+  );
+}
 
 describe("createHttpSender", () => {
   it("asks fetch to refuse a redirect rather than follow it", async () => {
@@ -22,13 +36,29 @@ describe("createHttpSender", () => {
     expect(new Request(...call).redirect).toBe("error");
   });
 
-  it("refuses an answer body past the size cap as unreadable", async () => {
-    stubProviderFetch().mockResolvedValueOnce(new Response("x".repeat(1024 * 1024)));
+  it("refuses an answer body past the 256 KiB default cap as unreadable", async () => {
+    stubProviderFetch().mockResolvedValueOnce(streamed(...PAST_DEFAULT_CAP));
 
     const sending = send(REQUEST, new AbortController().signal);
 
     await expect(sending).rejects.toBeInstanceOf(ProviderCallError);
     await expect(sending).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
+  });
+
+  it("reads and parses a body up to the cap a request raises", async () => {
+    stubProviderFetch().mockResolvedValueOnce(streamed(...PAST_DEFAULT_CAP));
+
+    await expect(
+      send({ ...REQUEST, maxResponseBytes: 262_145 }, new AbortController().signal)
+    ).resolves.toEqual({ status: 200, body: "x".repeat(262_143) });
+  });
+
+  it("refuses a body past the cap a request lowers as unreadable", async () => {
+    stubProviderFetch().mockResolvedValueOnce(streamed('"ok"'));
+
+    await expect(
+      send({ ...REQUEST, maxResponseBytes: 3 }, new AbortController().signal)
+    ).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
   });
 
   it("reads a body that is not JSON as null, keeping the status", async () => {

@@ -1,5 +1,7 @@
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   type Address,
+  address,
   blockhash,
   compileTransaction,
   createKeyPairFromPrivateKeyBytes,
@@ -26,7 +28,14 @@ import {
   type ProviderCallRecord,
 } from "#/client";
 import { type Proposal, ProviderCallError, type SignResult, type Transfer } from "#/outcome";
-import type { ProposalStatus, ProviderResponse, Sender, SignRequest } from "#/provider";
+import type {
+  DestinationState,
+  ProposalStatus,
+  ProviderResponse,
+  Sender,
+  SignRequest,
+  TransferAsset,
+} from "#/provider";
 import { createLocalSender } from "#/providers/local/sender";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
@@ -88,13 +97,20 @@ const PROPOSAL_READ = {
   assetId: "SOL_TEST",
   source: { type: "VAULT_ACCOUNT", id: "7" },
 };
-function proposalSigned(signature: SignatureBytes): ProviderResponse {
+function signedMessage(signature: SignatureBytes) {
+  return { signature: { fullSig: Buffer.from(signature).toString("hex") } };
+}
+function proposalSigned(
+  signature: SignatureBytes,
+  patch: Record<string, unknown>
+): ProviderResponse {
   return {
     status: 200,
     body: {
       ...PROPOSAL_READ,
       status: "SIGNED",
-      signedMessages: [{ signature: { fullSig: Buffer.from(signature).toString("hex") } }],
+      signedMessages: [signedMessage(signature)],
+      ...patch,
     },
   };
 }
@@ -102,6 +118,7 @@ const VAULT_ADDRESSES: ProviderResponse = {
   status: 200,
   body: { addresses: [{ address: walletAddress }] },
 };
+const USDC = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 /** The vault create, its asset add, and its address read. */
 const FIREBLOCKS_WALLET_CREATED: readonly ProviderResponse[] = [
   { status: 200, body: { id: "7" } },
@@ -118,7 +135,7 @@ const SCENARIOS = {
     provider: "fireblocks",
     answers: [{ status: 200, body: { id: "tx-1", status: "SUBMITTED" } }],
   },
-  "proposal.read": { provider: "fireblocks", answers: [proposalSigned(walletSignature)] },
+  "proposal.read": { provider: "fireblocks", answers: [proposalSigned(walletSignature, {})] },
   "proposal.cancel": {
     provider: "fireblocks",
     answers: [{ status: 200, body: { success: true } }],
@@ -146,6 +163,39 @@ const SCENARIOS = {
   "transfer.cancel": {
     provider: "fireblocks",
     answers: [{ status: 200, body: { success: true } }],
+  },
+  "transfer.asset": {
+    provider: "fireblocks",
+    answers: [
+      {
+        status: 200,
+        body: [
+          {
+            id: "USDC_SOL_TEST",
+            type: "SOL_ASSET",
+            nativeAsset: "SOL_TEST",
+            issuerAddress: USDC,
+            decimals: 6,
+          },
+        ],
+      },
+    ],
+  },
+  "transfer.destination": {
+    provider: "fireblocks",
+    answers: [
+      {
+        status: 200,
+        body: [
+          {
+            id: "wallet-1",
+            name: "Payee",
+            assets: [{ id: "USDC_SOL_TEST", address: walletAddress, status: "APPROVED" }],
+          },
+        ],
+      },
+      { status: 200, body: [] },
+    ],
   },
 } as const satisfies Record<
   CustodyOperation,
@@ -206,6 +256,8 @@ type ClientAnswer =
   | Proposal
   | Transfer
   | ProposalStatus
+  | TransferAsset
+  | DestinationState
   | null
   | boolean;
 
@@ -270,10 +322,36 @@ const INVOKE = {
     assert.isDefined(client.transfer);
     return client.transfer.cancel("t-1", signal);
   },
+  "transfer.asset": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.asset({ mint: USDC }, signal);
+  },
+  "transfer.destination": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.destination(
+      { assetId: "USDC_SOL_TEST", address: walletAddress },
+      signal
+    );
+  },
 } as const satisfies Record<
   CustodyOperation,
   (client: CustodyClient, signal?: AbortSignal) => Promise<ClientAnswer>
 >;
+
+/** Each client call that reads a provider's answer about a sign-only request. */
+const READ_PROPOSAL = {
+  "proposal.create": INVOKE["proposal.create"],
+  "proposal.read": INVOKE["proposal.read"],
+  "proposal status": (client: CustodyClient) => {
+    assert.isDefined(client.proposal);
+    return client.proposal.status(
+      { by: "provider_id", id: "tx-1" },
+      FIREBLOCKS_SIGN_REQUEST.wallet
+    );
+  },
+} as const;
+const WALLET_SIGNED = signedMessage(walletSignature);
+const BROADCAST_HASH = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz";
 
 async function providerCallError(call: Promise<ClientAnswer>): Promise<ProviderCallError> {
   const thrown = await call.then(
@@ -313,7 +391,7 @@ describe("createCustodyClient", () => {
 
   it.each([
     ["wallet.sign", localSigned(otherKey)],
-    ["proposal.read", proposalSigned(otherBytes)],
+    ["proposal.read", proposalSigned(otherBytes, {})],
   ] as const)(
     "refuses a %s answer whose signature is not the wallet's over the transaction",
     async (operation, answer) => {
@@ -326,6 +404,24 @@ describe("createCustodyClient", () => {
       expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
     }
   );
+
+  it.each([
+    ["proposal.create", "put on chain by the provider", { txHash: BROADCAST_HASH }],
+    ["proposal.read", "put on chain by the provider", { txHash: BROADCAST_HASH }],
+    ["proposal.read", "signed with no signature", { signedMessages: [] }],
+    ["proposal.read", "signed twice", { signedMessages: [WALLET_SIGNED, WALLET_SIGNED] }],
+    ["proposal status", "put on chain by the provider", { txHash: BROADCAST_HASH }],
+    ["proposal status", "signed with no signature", { signedMessages: [] }],
+    ["proposal status", "signed twice", { signedMessages: [WALLET_SIGNED, WALLET_SIGNED] }],
+  ] as const)("refuses a %s answer %s as a conflict", async (call, _case, patch) => {
+    const { client } = answeringClient("fireblocks", recorder(ADMITTED).hooks, [
+      proposalSigned(walletSignature, patch),
+    ]);
+
+    const error = await providerCallError(READ_PROPOSAL[call](client));
+
+    expect(error).toMatchObject({ kind: "conflict", httpStatus: null });
+  });
 
   it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
@@ -360,6 +456,8 @@ describe("createCustodyClient", () => {
       },
     ],
     ["transfer.cancel", true],
+    ["transfer.asset", { assetId: "USDC_SOL_TEST", decimals: 6 }],
+    ["transfer.destination", "approved"],
   ] as const)("runs %s without asking for admission", async (operation, answer) => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
@@ -380,6 +478,8 @@ describe("createCustodyClient", () => {
     ["transfer.create", { phase: "pending", providerStatus: "SUBMITTED" }],
     ["transfer.read", { phase: "pending", providerStatus: "PENDING_AUTHORIZATION" }],
     ["transfer.cancel", null],
+    ["transfer.asset", null],
+    ["transfer.destination", null],
   ] as const)("records one succeeded %s call with verdict %j", async (operation, verdict) => {
     const { records, hooks } = recorder(ADMITTED);
     const { client } = scenarioClient(operation, hooks);
@@ -399,19 +499,21 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
   });
 
-  it("records a proposal status read as a proposal.read without a verdict or admission", async () => {
+  it("reads a signed proposal's status without its signature, recorded as a proposal.read without a verdict or admission", async () => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
     });
     const { records, hooks } = recorder(admit);
-    const { client } = answeringClient("fireblocks", hooks, [
-      { status: 200, body: { ...PROPOSAL_READ, status: "BROADCASTING" } },
+    const { sent, client } = answeringClient("fireblocks", hooks, [
+      proposalSigned(walletSignature, {}),
     ]);
-    assert.isDefined(client.proposal);
 
-    await expect(
-      client.proposal.status({ by: "provider_id", id: "tx-1" }, FIREBLOCKS_SIGN_REQUEST.wallet)
-    ).resolves.toEqual({ providerId: "tx-1", providerStatus: "BROADCASTING" });
+    await expect(READ_PROPOSAL["proposal status"](client)).resolves.toStrictEqual({
+      providerId: "tx-1",
+      phase: "signed",
+      providerStatus: "SIGNED",
+    });
+    expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
     expect(admit).not.toHaveBeenCalled();
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
   });

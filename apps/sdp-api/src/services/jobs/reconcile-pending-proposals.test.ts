@@ -22,12 +22,12 @@ import { rootLogger } from "@/runtime/logger";
 import type { AuditLogEntry } from "@/services/audit.service";
 import {
   type CustodyProposalRecovery,
-  type ProposalAccess,
   ProposalAdmissionRefusedError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import * as ledgerFactory from "@/services/jobs/proposal-recovery-ledger";
 import type { ProposalLedger } from "@/services/payments/custody-proposal-ledger";
 import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
+import { fireblocksProposalAccess } from "@/test/helpers/fireblocks-transfers";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import type { Env } from "@/types/env";
 import { reconcilePendingProposals } from "./reconcile-pending-proposals";
@@ -44,15 +44,11 @@ const binding = {
 };
 const NOW = "2026-11-12T00:00:00.000Z";
 /** The account-bound access the recovery's prepare resolves before the durable claim. */
-const access: ProposalAccess = {
-  apiKey: "key_access",
-  apiSecretPem: "secret",
-  vaultAccountId: "0",
-  publicKey: "access-public-key",
+const access = fireblocksProposalAccess({
+  publicKey: syntheticAddress(9),
   connectionId: "cconn_original",
   accountFingerprint: "account_original",
-  assetId: "SOL_TEST",
-};
+});
 const DESTINATION = syntheticAddress(1);
 function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferRow {
   return {
@@ -156,7 +152,7 @@ const completion: Transfer = {
     amount: "1",
     netAmount: "1",
     requestedAmount: "1",
-    networkFee: null,
+    networkFeeLamports: null,
   },
 };
 
