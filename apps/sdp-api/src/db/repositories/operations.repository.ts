@@ -65,6 +65,8 @@ export interface OperationListFilters {
   ownerAddress?: string;
   walletId?: string;
   positionId?: string;
+  /** Deposits into the strategy and withdrawals from its positions. */
+  strategyId?: string;
   movementId?: string;
   operationIds?: readonly string[];
   allowedWalletIds?: readonly string[];
@@ -657,26 +659,62 @@ export function createOperationsRepository(db: DatabaseClient) {
         filters.push(`${wallet} = ?`);
         values.push(input.walletId);
       }
-      if (input.positionId !== undefined) {
-        const scopedReference = (alias: string, reference: "build_ref" | "resource_ref") =>
+      /**
+       * The position an operation moves, as its intent, build, movement or provider request
+       * names it, each row in the operation's own scope. `matches` tests a position id column;
+       * `matchesBuild` tests a build, which for a discovered holding names a strategy instead.
+       */
+      const positionRoutes = (
+        matches: (column: string) => string,
+        matchesBuild: (build: string) => string = (build) => matches(`${build}.position_id`)
+      ) => {
+        const referenced = (alias: string, reference: "build_ref" | "resource_ref") =>
           `${alias}.id = operations.${reference} ->> 'id'
             AND ${alias}.organization_id = operations.organization_id
             AND ${alias}.project_id = operations.project_id
-            AND ${alias}.environment = operations.environment AND ${alias}.position_id = ?`;
-        filters.push(`(intent ->> 'positionId' = ?
+            AND ${alias}.environment = operations.environment`;
+        return `(${matches("intent ->> 'positionId'")}
           OR EXISTS (SELECT 1 FROM earn_wallet_transactions build
             WHERE operations.build_ref ->> 'kind' = 'earn.strategy_transaction'
-              AND ${scopedReference("build", "build_ref")})
+              AND ${referenced("build", "build_ref")} AND ${matchesBuild("build")})
           OR EXISTS (SELECT 1 FROM earn_wallet_withdrawal_request_transactions build
             WHERE operations.build_ref ->> 'kind' = 'earn.queued_transaction'
-              AND ${scopedReference("build", "build_ref")})
+              AND ${referenced("build", "build_ref")} AND ${matchesBuild("build")})
           OR EXISTS (SELECT 1 FROM earn_movements movement
             WHERE operations.resource_ref ->> 'kind' = 'earn.movement'
-              AND ${scopedReference("movement", "resource_ref")})
+              AND ${referenced("movement", "resource_ref")} AND ${matches("movement.position_id")})
           OR EXISTS (SELECT 1 FROM earn_vault_withdrawal_requests request
             WHERE operations.resource_ref ->> 'kind' = 'earn.withdrawal_request'
-              AND ${scopedReference("request", "resource_ref")}))`);
+              AND ${referenced("request", "resource_ref")} AND ${matches("request.position_id")}))`;
+      };
+      if (input.positionId !== undefined) {
+        filters.push(positionRoutes((column) => `${column} = ?`));
         values.push(...Array.from({ length: 5 }, () => input.positionId));
+      }
+      let strategyPositions: { sql: string; values: unknown[] } | null = null;
+      if (input.strategyId !== undefined) {
+        // The strategy's positions are read once. One without a recorded strategy matches by
+        // instrument, as position reads name it. No project predicate: custody positions can
+        // carry a null or sibling project stamp.
+        strategyPositions = {
+          sql: `WITH strategy_positions AS (SELECT position.id FROM earn_positions position
+              LEFT JOIN earn_strategies strategy
+                ON strategy.id = ? AND strategy.environment = position.environment
+            WHERE position.organization_id = ? AND position.environment = ?
+              AND (position.strategy_id = ? OR (position.strategy_id IS NULL
+                AND strategy.provider = position.provider
+                AND strategy.provider_reference = position.vault_address
+                AND strategy.share_mint = position.share_mint
+                AND strategy.deposit_mints @> jsonb_build_array(position.token_mint)))) `,
+          values: [input.strategyId, scope.organizationId, scope.environment, input.strategyId],
+        };
+        const inStrategy = (column: string) => `${column} IN (SELECT id FROM strategy_positions)`;
+        filters.push(`((kind = 'earn.deposit' AND intent ->> 'strategyId' = ?)
+          OR (kind = 'earn.withdraw' AND ${positionRoutes(
+            inStrategy,
+            (build) => `(${inStrategy(`${build}.position_id`)} OR ${build}.strategy_id = ?)`
+          )}))`);
+        values.push(input.strategyId, input.strategyId, input.strategyId);
       }
       if (input.movementId !== undefined) {
         // RLS keeps `->>` (not leakproof) out of index conditions, so matching resource_ref
@@ -704,8 +742,8 @@ export function createOperationsRepository(db: DatabaseClient) {
       }
       values.push(input.limit);
       const rows = await db.queryMany(
-        `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${filters.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
-        values
+        `${strategyPositions?.sql ?? ""}SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${filters.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`,
+        [...(strategyPositions?.values ?? []), ...values]
       );
       return rows.map(parseRecord);
     },

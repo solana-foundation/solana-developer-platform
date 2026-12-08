@@ -11,6 +11,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
+  HOLDINGS_MOVEMENTS_BODY,
+  HOLDINGS_MOVEMENTS_SEARCH,
+  HOLDINGS_MOVEMENTS_TOOLBAR,
   HOLDINGS_POSITIONS_BODY,
   HOLDINGS_STRATEGIES_BODY,
   HOLDINGS_STRATEGIES_SEARCH,
@@ -83,7 +86,7 @@ function occurrences(markup: string, needle: string): number {
 }
 
 // Each Earn tab loads into the footprint it ends with, so nothing under it moves when the reads
-// land: Strategies the summary and both tables, Movements the list.
+// land: Strategies the summary and both tables, Activity its toolbar and table.
 describe("Earn tab skeletons", () => {
   it("draws Strategies as the summary, then the positions and strategy tables", () => {
     const html = renderToStaticMarkup(<EarnStrategiesSkeleton />);
@@ -104,14 +107,19 @@ describe("Earn tab skeletons", () => {
     expect(html).not.toContain("max-w-[90rem]");
   });
 
-  it("draws Movements as the list's heading over three ruled rows, the stamp its refresh", () => {
+  it("draws Activity as its toolbar over the table's five columns, the stamp its refresh", () => {
     const html = renderToStaticMarkup(<EarnMovementsPageSkeleton />);
 
     expect(html).toContain('data-loading-layout="earn-movements"');
     expect(html).toContain('data-earn-loading="movements"');
+    expect(html).toContain(HOLDINGS_MOVEMENTS_BODY);
+    // Filter and search hold their places, so the table does not drop when the list loads.
+    expect(html).toContain(HOLDINGS_MOVEMENTS_TOOLBAR);
+    expect(html).toContain(HOLDINGS_MOVEMENTS_SEARCH);
+    expect(occurrences(html, "<th ")).toBe(5);
+    expect(occurrences(html, "<tr ")).toBe(5);
     // The tab row's read stamp is the list's refresh, so no button holds a place here.
     expect(html).not.toContain("h-[var(--button-height-md)]");
-    expect(occurrences(html, "border-b border-[var(--table-border)] pb-5")).toBe(3);
   });
 });
 

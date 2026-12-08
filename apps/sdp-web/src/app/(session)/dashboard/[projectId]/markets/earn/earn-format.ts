@@ -273,6 +273,28 @@ export function formatShareAmount(
 }
 
 /**
+ * An amount in an operation's terms. A strategy's share token carries no symbol, so an amount in
+ * the strategy's own share mint reads as shares; every other mint formats as itself, an unknown
+ * one as its shortened address rather than a unit it might not be.
+ *
+ * @param amount - The quoted mint and decimal value.
+ * @param shareMint - The strategy's share mint, when the caller knows it.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount as the review and the activity list show it.
+ */
+export function formatOperationAmount(
+  amount: { mint: string; value: string },
+  shareMint: string | undefined,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  return amount.mint === shareMint
+    ? formatShareAmount(amount.value, locale, t)
+    : formatTokenValue(amount.value, amount.mint, locale);
+}
+
+/**
  * The amount an operation's intent asks to move: the deposit, or the withdrawal as requested.
  *
  * @param intent - The operation's intent.

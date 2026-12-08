@@ -2771,6 +2771,19 @@ describe("Earn core operation HTTP flow", () => {
     expect(await foreign.json()).toMatchObject({ data: { operations: [] } });
   });
 
+  it("lists a strategy's operations by strategyId", async () => {
+    const operation = await prepare();
+    const listed = async (id: string) =>
+      (
+        await request(`operations?ownerAddress=${owner}&strategyId=${encodeURIComponent(id)}`)
+      ).json();
+    expect(await listed(strategyId)).toMatchObject({
+      data: { operations: [{ id: operation.id }], nextCursor: null },
+    });
+    expect(await listed("strategy_other")).toMatchObject({ data: { operations: [] } });
+    expect((await request("operations?strategyId=")).status).toBe(400);
+  });
+
   it.each(["", "a".repeat(1025)])("rejects an invalid movement ID (%#)", async (movementId) => {
     expect((await request(`operations?movementId=${encodeURIComponent(movementId)}`)).status).toBe(
       400

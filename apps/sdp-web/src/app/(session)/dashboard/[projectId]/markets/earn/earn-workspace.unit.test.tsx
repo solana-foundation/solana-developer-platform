@@ -83,7 +83,7 @@ describe("EarnWorkspace", () => {
 
   // One holdings workspace serves both tabs, so an open deposit or withdrawal dialog and the
   // reads behind it survive a tab switch.
-  it("keeps the holdings workspace mounted across Strategies and Movements", () => {
+  it("keeps the holdings workspace mounted across Strategies and Activity", () => {
     const container = renderAt("");
 
     act(() => replaceDashboardSearchParams({ tab: "movements" }));

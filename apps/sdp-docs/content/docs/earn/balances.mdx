@@ -149,6 +149,8 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 - `status=movement` for movement history. Preparations are excluded before
   pagination, so they never take a slot on a page of movements.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
+- `strategyId` for deposits into one strategy and withdrawals from its
+  positions.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
 - `movementId` for the operation behind one Earn movement, such as an Earn

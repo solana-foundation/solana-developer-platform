@@ -8,6 +8,7 @@ import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/ear
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
 import {
   type EarnOperationsFeed,
+  observeInEarnFeed,
   useEarnLinkedOperation,
   useEarnOperation,
   useEarnOperations,
@@ -241,7 +242,7 @@ it("keeps an old pending exit mounted when it disappears outside recent history"
   expect(result.current.operations?.some(({ id }) => id === pending.id)).toBe(false);
 });
 
-it("keeps Markets history live without disturbing expanded Movements pages", async () => {
+it("keeps Markets history live without disturbing expanded Activity pages", async () => {
   let latest = historyOperation("snapshot");
   transport.mockImplementation(async (path: string) => {
     const query = new URL(path, "https://dashboard.test").searchParams;
@@ -338,7 +339,7 @@ it("freezes expanded history before More and refuses a late poll's replacement s
   expect(String(transport.mock.calls.at(-1)?.[0])).toContain("status=active");
 });
 
-/** Two readers of one feed cache: the workspace's (the read stamp's) and the Movements list's. */
+/** Two readers of one feed cache: the workspace's (the read stamp's) and the Activity list's. */
 function renderReaders() {
   const cache = new Map();
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -408,6 +409,34 @@ it("drops an older page that lands after a refresh, so polls keep reading new hi
   const before = transport.mock.calls.length;
   await act(() => result.current.poll());
   expect(transport.mock.calls).toHaveLength(before + 2);
+});
+
+it("counts each refresh as it starts, and never a poll", async () => {
+  const refreshed = deferred<Response>();
+  let historyReads = 0;
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    historyReads += 1;
+    return historyReads === 3 ? refreshed.promise : page([historyOperation("recent")]);
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.operations).toBeDefined());
+  await act(() => result.current.poll());
+  expect(historyReads).toBe(2);
+  expect(result.current.list.refreshes).toBe(0);
+
+  let refreshing: Promise<unknown> | undefined;
+  act(() => {
+    refreshing = result.current.stamp.refresh();
+  });
+  await waitFor(() => expect(result.current.list.refreshes).toBe(1));
+  expect(result.current.list.isRefreshingHistory).toBe(true);
+  await act(async () => {
+    refreshed.resolve(page([historyOperation("recent")]));
+    await refreshing;
+  });
+  expect(result.current.list.refreshes).toBe(1);
 });
 
 it("holds Load more while a refresh reads the newest page, then pages from it", async () => {
@@ -793,3 +822,32 @@ it.each(["queued", "settling"] as const)(
     expect(revokedReads()).toBe(4);
   }
 );
+
+it("keeps what the feed watched end, latest first, up to a hundred", () => {
+  const underWay = (id: string): Operation => ({ ...prepared, id, status: "settling" });
+  const final = (operation: Operation, version = operation.version + 1): Operation => ({
+    ...operation,
+    status: "completed",
+    nextAction: null,
+    version,
+  });
+  const held = Array.from({ length: 101 }, (_, index) => underWay(`exit-${index}`));
+  let feed = observeInEarnFeed(undefined, held);
+  expect(feed.ended).toEqual([]);
+
+  // Final when first seen: nothing the feed watched has ended.
+  feed = observeInEarnFeed(feed, [final(underWay("done"))]);
+  expect(feed.ended).toEqual([]);
+
+  for (const operation of held) feed = observeInEarnFeed(feed, [final(operation)]);
+  expect(feed.ended).toHaveLength(100);
+  expect(feed.ended[0]?.id).toBe("exit-100");
+  expect(feed.ended.at(-1)?.id).toBe("exit-1");
+
+  // A later read of one kept replaces it where it stands.
+  const exit = held[50];
+  if (exit === undefined) throw new Error("Expected a held exit");
+  feed = observeInEarnFeed(feed, [final(exit, 3)]);
+  expect(feed.ended.find(({ id }) => id === "exit-50")?.version).toBe(3);
+  expect(feed.ended[0]?.id).toBe("exit-100");
+});

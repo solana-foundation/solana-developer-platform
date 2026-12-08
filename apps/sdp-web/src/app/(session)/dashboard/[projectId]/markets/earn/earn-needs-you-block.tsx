@@ -62,7 +62,7 @@ export function useEarnNeedsYouItems(
 
 /**
  * Earn's Needs action block: each waiting item named by its strategy or position, why it waits, its
- * amount and how long, opening its Movements row, where its failure or review lives. Waits are
+ * amount and how long, opening its Activity row, where its failure or review lives. Waits are
  * counted from a clock kept out of render, so the block draws once mounted.
  *
  * @param props - The block's props.

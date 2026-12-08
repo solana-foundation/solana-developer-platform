@@ -47,7 +47,7 @@ export const MARKETS_HELD_STRATEGY_LIMIT = MARKETS_HELD_ROW_SLOT_IDS.length;
 export const MARKETS_HELD_ROW = "flex h-13 min-w-0 items-center gap-4";
 
 /**
- * Recent movements' columns, in the frame every Earn table shares (`earn-table-layout.ts`). On a
+ * Recent activity's columns, in the frame every Earn table shares (`earn-table-layout.ts`). On a
  * phone the status drops out and reads under the strategy's name instead.
  */
 export const MARKETS_MOVEMENT_COLUMNS = {

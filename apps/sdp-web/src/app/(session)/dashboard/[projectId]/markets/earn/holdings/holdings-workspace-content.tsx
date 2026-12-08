@@ -556,7 +556,7 @@ function HoldingsPositions({
 
   return (
     <RecordBlock
-      // The escrowed position is off this list; its Movements row holds the way back.
+      // The escrowed position is off this list; its Activity row's review holds the way back.
       aside={
         recoverableWithdrawalId === undefined ? undefined : (
           <Button asChild size="sm" variant="outline">

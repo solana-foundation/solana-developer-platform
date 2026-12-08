@@ -64,6 +64,8 @@ import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStatus,
+  movementAmountSign,
+  movementTokenAmount,
 } from "./earn/earn-movement-status";
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
 import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
@@ -78,8 +80,6 @@ import {
   heldStrategies,
   type MarketsHeldStrategy,
   type MarketsHeroState,
-  movementAmountSign,
-  movementTokenAmount,
   recentEarnMovements,
   resolveMarketsHeroState,
 } from "./markets-overview.data";
@@ -320,7 +320,7 @@ function MarketsZero({ custody, dvp }: { custody: boolean; dvp: boolean }) {
   );
 }
 
-/** One recent movement, opening its row on Movements. */
+/** One recent movement, opening its row on Activity. */
 function RecentMovementRow({
   operation,
   positions,
@@ -390,7 +390,7 @@ function RecentMovementRow({
   );
 }
 
-/** The newest movements, each opening its Movements row, and the way to all of them. */
+/** The newest movements, each opening its Activity row, and the way to all of them. */
 function RecentMovements({
   movements,
   positions,
