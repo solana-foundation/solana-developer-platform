@@ -1,6 +1,7 @@
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import { z } from "zod";
 import type { ProviderResponse, Sender } from "#/provider";
+import { isFireblocksSuccess } from "./api";
 
 export type PolicyResult = Pick<ProviderPolicyCheck, "status" | "reason">;
 const sourceSchema = z.union([
@@ -378,7 +379,7 @@ export async function readFireblocksPolicy(
   }
   if ([401, 403].includes(response.status))
     return { error: { status: "unknown", reason: "access_denied" } };
-  if (response.status < 200 || response.status >= 300)
+  if (!isFireblocksSuccess(response))
     return { error: { status: "unknown", reason: "provider_unavailable" } };
   const parsed = parseFireblocksPolicy(response.body);
   return parsed

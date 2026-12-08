@@ -1,3 +1,4 @@
+import { getAbortablePromise } from "@solana/kit";
 import { UnattributedCallError } from "#/outcome";
 import type { ProviderResponse, Sender } from "#/provider";
 
@@ -9,15 +10,19 @@ export interface HttpSenderTarget {
   idempotencyKeyHeader: string;
   /**
    * The error for an answer that is not the provider's own (one the service in between gave), or
-   * null for the provider's answer. Read before the body, which is then left unread.
+   * null for the provider's answer, which it leaves unread. It may read the body of an answer
+   * that is not the provider's; one it leaves unread is discarded.
    */
-  refusal: (response: Response) => UnattributedCallError | null;
+  refusal: (response: Response) => Promise<UnattributedCallError | null>;
 }
 
 export function createHttpSender(target: HttpSenderTarget): Sender {
   return async (request, signal) => {
     const body = request.body === undefined ? "" : JSON.stringify(request.body);
-    const headers = { ...(await target.headers({ path: request.path, body })) };
+    // Bounded like the request itself: fetching the headers (an identity token) can hang too.
+    const headers = {
+      ...(await getAbortablePromise(target.headers({ path: request.path, body }), signal)),
+    };
     if (request.body !== undefined) headers["Content-Type"] = "application/json";
     if (request.idempotencyKey !== undefined)
       headers[target.idempotencyKeyHeader] = request.idempotencyKey;
@@ -28,9 +33,9 @@ export function createHttpSender(target: HttpSenderTarget): Sender {
       redirect: "error",
       signal,
     });
-    const refusal = target.refusal(response);
+    const refusal = await target.refusal(response);
     if (refusal !== null) {
-      await response.body?.cancel();
+      if (!response.bodyUsed) await response.body?.cancel();
       throw refusal;
     }
     return {
@@ -40,7 +45,8 @@ export function createHttpSender(target: HttpSenderTarget): Sender {
   };
 }
 
-async function readJsonBody(
+/** Reads a JSON body up to `maxBytes`; a body that is not JSON reads as null. */
+export async function readJsonBody(
   response: Response,
   maxBytes: number
 ): Promise<ProviderResponse["body"]> {

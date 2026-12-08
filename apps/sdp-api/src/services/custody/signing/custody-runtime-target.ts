@@ -560,7 +560,7 @@ export class CustodyRuntimeTargets {
       throw internalError("Custody Connection provider is unsupported");
     }
 
-    const access = this.byokAccess(target, credential);
+    const access = byokAccess(credential);
     const custodyWalletId = `cwlt_${crypto.randomUUID()}`;
     const audit = new AuditService(this.db);
     const intent = await audit.beginCritical(params.auditContext, {
@@ -1044,7 +1044,7 @@ export class CustodyRuntimeTargets {
       route: {
         env: this.env,
         provider: row.provider,
-        credential: this.byokCredential(target, row),
+        credential: storedCredential(row),
       },
       providerCredentialId: row.provider_credential_id,
       credentialVersion: row.credential_version,
@@ -1221,7 +1221,7 @@ export class CustodyRuntimeTargets {
       throw internalError();
     }
 
-    const access = this.byokAccess(target, row);
+    const access = byokAccess(row);
     const makeSigner = walletSignerFactory({
       env: this.env,
       access,
@@ -1429,30 +1429,6 @@ export class CustodyRuntimeTargets {
       },
       "custody_wallet_orphan_risk"
     );
-  }
-
-  /** The Connection's provider and the stored secret version Safe Proxy authenticates with. */
-  private byokAccess(
-    target: ConnectionRuntimeTarget,
-    row: ConnectionCredentialRow
-  ): Extract<CustodyAccess, { provider: SafeProxyProvider }> {
-    if (!isByokCustodyProvider(row.provider)) throw internalError();
-    return { provider: row.provider, credential: this.byokCredential(target, row) };
-  }
-
-  private byokCredential(
-    target: ConnectionRuntimeTarget,
-    row: ConnectionCredentialRow
-  ): CustodyCredential {
-    try {
-      return byokCredentialRef({
-        storageBackend: row.storage_backend,
-        secretVersionRef: row.secret_version_ref,
-      });
-    } catch {
-      this.logUnavailable(target, "credential_secret_unavailable");
-      throw providerUnavailable("Custody credential is temporarily unavailable");
-    }
   }
 
   private mapManagedWalletTarget(row: ManagedWalletRow): ManagedRuntimeTarget {
@@ -1679,8 +1655,7 @@ export class CustodyRuntimeTargets {
       | "not_in_release_channel"
       | "runtime_execution_unavailable"
       | "connection_unusable"
-      | "connection_changed"
-      | "credential_secret_unavailable",
+      | "connection_changed",
     custodyWalletId?: string
   ): void {
     logEvent("warn", {
@@ -1788,4 +1763,19 @@ function isUsableCredentialOwner<
     row.credential_status === "active" &&
     row.provider_account_fingerprint !== null
   );
+}
+
+/** The Connection's provider and the stored secret version Safe Proxy authenticates with. */
+function byokAccess(
+  row: ConnectionCredentialRow
+): Extract<CustodyAccess, { provider: SafeProxyProvider }> {
+  if (!isByokCustodyProvider(row.provider)) throw internalError();
+  return { provider: row.provider, credential: storedCredential(row) };
+}
+
+function storedCredential(row: ConnectionCredentialRow): CustodyCredential {
+  return byokCredentialRef({
+    storageBackend: row.storage_backend,
+    secretVersionRef: row.secret_version_ref,
+  });
 }

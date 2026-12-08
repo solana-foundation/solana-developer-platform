@@ -232,10 +232,11 @@ async function walletSigner({
 }
 
 /**
- * Only a provider that did not answer in time becomes the signing timeout's `CUSTODY_ERROR`: the
- * client's per-request deadline (a `no_answer` with no cause) or this batch's signal ending the
- * send. A connection failure, and every other failure, answers as an unexpected error, as it did
- * before SDP had its own client. Read before the batch is aborted.
+ * Only a provider that did not answer becomes the signing timeout's `CUSTODY_ERROR`: a `no_answer`
+ * with no cause (the client's per-request deadline, or an answer Safe Proxy gave itself instead of
+ * the provider's, such as its own 5xx) or this batch's signal ending the send. A connection
+ * failure, and every other failure, answers as an unexpected error, as it did before SDP had its
+ * own client. Read before the batch is aborted.
  */
 function throwApiError(cause: unknown, signal: AbortSignal): never {
   if (

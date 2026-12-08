@@ -1,16 +1,19 @@
-import { createHttpSender } from "@sdp/custody/http-sender";
+import { createHttpSender, readJsonBody } from "@sdp/custody/http-sender";
 import { UnattributedCallError } from "@sdp/custody/outcome";
 import type { Sender } from "@sdp/custody/provider";
 import { PROVIDER_WIRE } from "@sdp/custody/provider-wire";
 import { createIdentityTokenProvider } from "@sdp/metadata-server/caller";
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
+  SAFE_PROXY_ERROR_CODES,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
   type SafeProxyCaller,
+  type SafeProxyErrorCode,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
 import { isCronDisabled } from "@/cron/cron-process";
 import type { Env } from "@/types/env";
 
@@ -39,6 +42,9 @@ interface SafeProxyRoute {
   origin: string;
   callerHeaders: () => Promise<Record<string, string>>;
 }
+
+/** Bounds the read of a refusal's body: Safe Proxy's own is a few bytes of JSON. */
+const REFUSAL_MAX_RESPONSE_BYTES = 64 * 1024;
 
 /** Safe Proxy's own refusals: nothing reached the provider. */
 const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413]);
@@ -101,16 +107,32 @@ function credentialHeaders(credential: CustodyCredential): CredentialHeaders {
   }
 }
 
+const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
+
 /**
  * An answer Safe Proxy gave itself, rather than passed on from the provider. A refusal it makes
- * before forwarding (401, 403, 404, 413) proves the provider was never sent the request; any other
- * answer of its own leaves that unknown.
+ * before forwarding (401, 403, 404, 413) proves the provider was never sent the request, and names
+ * Safe Proxy's error code when its body carries one; any other answer of its own leaves that
+ * unknown.
  */
-function proxyAnswer(response: Response): UnattributedCallError | null {
+async function proxyAnswer(response: Response): Promise<UnattributedCallError | null> {
   if (response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER) === "1") return null;
-  return REFUSED_BEFORE_PROVIDER.has(response.status)
-    ? new UnattributedCallError({ kind: "refused_by_proxy" }, response.status)
-    : new UnattributedCallError({ kind: "no_answer" }, response.status);
+  if (!REFUSED_BEFORE_PROVIDER.has(response.status)) {
+    return new UnattributedCallError({ kind: "no_answer" }, response.status);
+  }
+  const proxyCode = await refusalCode(response);
+  return new UnattributedCallError(
+    proxyCode === null ? { kind: "refused_by_proxy" } : { kind: "refused_by_proxy", proxyCode },
+    response.status
+  );
+}
+
+/** Safe Proxy's error code, or null for a body that does not name one. */
+async function refusalCode(response: Response): Promise<SafeProxyErrorCode | null> {
+  const parsed = safeProxyErrorSchema.safeParse(
+    await readJsonBody(response, REFUSAL_MAX_RESPONSE_BYTES)
+  );
+  return parsed.success ? parsed.data.error : null;
 }
 
 /** Sends one provider's requests through Safe Proxy, under the credential the target names. */

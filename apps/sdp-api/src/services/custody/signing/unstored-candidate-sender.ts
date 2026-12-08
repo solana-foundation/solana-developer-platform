@@ -29,7 +29,7 @@ export async function createUnstoredCandidateSender(candidate: UnstoredCandidate
         origin: () => custodyClusterConfig().privy.origin,
         headers: async () => headers,
         idempotencyKeyHeader: "privy-idempotency-key",
-        refusal: () => null,
+        refusal: async () => null,
       });
     }
     case "fireblocks": {
@@ -52,7 +52,7 @@ export async function createUnstoredCandidateSender(candidate: UnstoredCandidate
           return { Authorization: `Bearer ${token}`, "X-API-Key": apiKey };
         },
         idempotencyKeyHeader: "Idempotency-Key",
-        refusal: () => null,
+        refusal: async () => null,
       });
     }
     default: {

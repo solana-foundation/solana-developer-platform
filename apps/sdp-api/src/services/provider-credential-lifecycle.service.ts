@@ -529,9 +529,25 @@ export async function completeRotationCandidate(
     case "active":
     case "failed_validation":
     case "retired":
-    case "deactivated":
-      await closeRejectedIntent(context, auditIntent, "provider_credential_rotation_not_committed");
-      throw conflict(ROTATION_UNAVAILABLE);
+    case "deactivated": {
+      // Another request settled this candidate first: answer with its outcome.
+      let replay: ProviderCredentialRotationResult;
+      try {
+        replay = await replayRotationCandidate(
+          c,
+          await loadAuthorizedCandidate(context, loaded.candidate.id, true)
+        );
+      } catch (error) {
+        await closeRejectedIntent(
+          context,
+          auditIntent,
+          "provider_credential_rotation_not_committed"
+        );
+        throw error;
+      }
+      await closeRejectedIntent(context, auditIntent, "provider_credential_rotation_replayed");
+      return replay;
+    }
     default: {
       const unhandled: never = candidateSecret.status;
       throw new Error(`Unhandled provider credential status: ${String(unhandled)}`);
@@ -699,9 +715,19 @@ export async function rollbackProviderCredential(
     switch (predecessorSecret.status) {
       case "retired":
         break;
+      case "active":
+        // Another request may have committed this same rollback first: answer with its outcome.
+        if ((await rollbackCommitIsVisible(context, current, predecessor)) === true) {
+          await loadAuthorizedCurrent(context, predecessor.id, ROLLBACK_UNAVAILABLE);
+          await closeRejectedIntent(context, auditIntent, "provider_credential_rollback_replayed");
+          return {
+            providerCredential: mapProviderCredential({ ...predecessor, status: "active" }),
+          };
+        }
+        failureCode = "rollback_target_changed";
+        throw conflict(ROLLBACK_UNAVAILABLE);
       case "creating":
       case "pending":
-      case "active":
       case "failed_validation":
       case "deactivated":
         failureCode = "rollback_target_changed";
@@ -1651,8 +1677,7 @@ function replacementAccount(
 /** The one vault a credential's Fireblocks Connections hold; null when they name no single one. */
 function connectionsVaultAccountId(references: readonly CredentialReferenceRow[]): string | null {
   const vaults = new Set(references.map((reference) => reference.fireblocks_vault_account_id));
-  const [vaultAccountId = null] = vaults;
-  return vaults.size === 1 ? vaultAccountId : null;
+  return vaults.size === 1 ? [...vaults][0] : null;
 }
 
 /**

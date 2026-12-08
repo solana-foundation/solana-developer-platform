@@ -167,12 +167,6 @@ export interface Env extends ManagedRpcEnv {
   | "ibm_haven"
   | "utila";
 
-  FIREBLOCKS_API_KEY?: string;
-  FIREBLOCKS_API_SECRET?: string;
-
-  PRIVY_APP_ID?: string;
-  PRIVY_APP_SECRET?: string;
-
   // Coinbase CDP Server Wallet configuration (Solana)
   COINBASE_CDP_API_KEY_ID?: string;
   COINBASE_CDP_API_KEY_SECRET?: string;

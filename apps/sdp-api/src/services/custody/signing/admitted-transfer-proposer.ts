@@ -11,6 +11,7 @@ import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { CustodyProvider } from "@sdp/types/custody";
 import { isFireblocksPaymentMint } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Address, address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
@@ -42,7 +43,7 @@ export const transferProposalIntentSchema = z.object({
 export type TransferProposalIntent = z.infer<typeof transferProposalIntentSchema>;
 
 /** The provider and credential a Connection's requests name, and the settings that send them. */
-export type CustodyRoute = { env: Env } & CustodyAccess;
+export type CustodyRoute = { env: Env } & Extract<CustodyAccess, { provider: SafeProxyProvider }>;
 
 /** The provider credential and the exact wallet it serves, read fresh inside the waist. */
 export interface ProposalAccess extends ConnectionCredentialRef {

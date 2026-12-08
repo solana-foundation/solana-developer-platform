@@ -192,12 +192,9 @@ SIGNING_PROVIDER=coinbase_cdp
 COINBASE_CDP_API_KEY_ID=your_key_id
 COINBASE_CDP_API_KEY_SECRET=your_secret
 COINBASE_CDP_WALLET_SECRET=base64_secret
-
-# Privy
-SIGNING_PROVIDER=privy
-PRIVY_APP_ID=your_app_id
-PRIVY_APP_SECRET=your_app_secret
 ```
+
+Privy and Fireblocks requests leave through Safe Proxy, which holds the platform's credentials for them.
 
 See `.env.local.example` for all available options.
 
