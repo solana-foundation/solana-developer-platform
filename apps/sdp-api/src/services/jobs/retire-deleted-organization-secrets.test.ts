@@ -143,7 +143,11 @@ async function pendingSigningProposal() {
     deadline: new Date(Date.now() + 75_000).toISOString(),
     requestId: "req_deleted",
   });
-  await signingProposals().observe(id, "provider-id", "PENDING_AUTHORIZATION");
+  await signingProposals().observe(id, {
+    providerId: "provider-id",
+    phase: "pending",
+    providerStatus: "PENDING_AUTHORIZATION",
+  });
   return id;
 }
 
@@ -364,7 +368,11 @@ describe("retireOrganizationSecrets", () => {
     const claimed = await signingProposals().claimCancellation(id);
     if (!claimed) throw new Error("Expected the refused request to be cancellable");
     await signingProposals().recordCancellation(id, claimed.state.cancelAttempt, "cancel_accepted");
-    await signingProposals().observe(id, "provider-id", "CANCELLED");
+    await signingProposals().observe(id, {
+      providerId: "provider-id",
+      phase: "cancelled",
+      providerStatus: "CANCELLED",
+    });
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
     expect(await credentials()).toContainEqual(
       expect.objectContaining({ id: "cred_fb", status: "deactivated" })
