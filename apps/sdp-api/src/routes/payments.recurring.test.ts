@@ -4053,10 +4053,11 @@ describe("Payments routes — recurring", () => {
   });
 
   it.each([
+    ["cancel/build-unsigned-transaction", {}],
     ["resume/build-unsigned-transaction", {}],
     ["collect/build-unsigned-transaction", { receiverTokenAccount: TEST_SOLANA_ADDRESSES.wallet3 }],
   ] as const)(
-    "refuses the standalone %s route for a recurring payment's subscription",
+    "answers 404 on the standalone %s route for a recurring payment's subscription",
     async (route, body) => {
       const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
 
@@ -4066,15 +4067,7 @@ describe("Payments routes — recurring", () => {
         env
       );
 
-      expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({
-        error: {
-          code: "CONFLICT",
-          message:
-            "This subscription belongs to a recurring payment. Manage it through /v1/payments/recurring-payments instead.",
-        },
-        meta: { requestId: expect.stringMatching(/^req_/) },
-      });
+      expect(res.status).toBe(404);
     }
   );
 
@@ -4998,6 +4991,7 @@ describe("Payments routes — recurring", () => {
     const delayedTokenAccount = TEST_SOLANA_ADDRESSES.wallet3;
 
     await repo.createPlan({
+      recurringOwned: false,
       id: planId,
       organizationId: TEST_ORG.id,
       projectId: TEST_PROJECT.id,
@@ -5018,6 +5012,7 @@ describe("Payments routes — recurring", () => {
       updatedAt: now,
     });
     await repo.createSubscription({
+      recurringOwned: false,
       id: subscriptionId,
       organizationId: TEST_ORG.id,
       projectId: TEST_PROJECT.id,

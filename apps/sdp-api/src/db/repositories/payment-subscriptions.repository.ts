@@ -120,6 +120,8 @@ export interface CreatePaymentSubscriptionPlanInput {
   pullerAddress: string | null;
   metadataUri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /** A recurring payment creates it: the direct routes never show or change it. */
+  recurringOwned: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -162,6 +164,8 @@ export interface CreatePaymentSubscriptionInput {
   status: PaymentSubscriptionStatus;
   currentPeriodStartAt: string | null;
   nextCollectionDueAt: string | null;
+  /** A recurring payment creates it: the direct routes never show or change it. */
+  recurringOwned: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

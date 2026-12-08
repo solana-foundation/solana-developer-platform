@@ -807,11 +807,19 @@ export type PaymentSubscriptionCollectionAttemptStatus =
   (typeof PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES)[number];
 
 /** Why SDP paused a direct subscription; mirrors `payment_subscriptions_paused_reason_check`. */
-export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
-  "failed_attempts",
+export const RECURRING_PAYMENT_PAUSE_REASONS = [
   "custody_policy_refused",
-  "custody_approval_required",
+  "failed_attempts",
   "destination_unavailable",
+] as const;
+export type RecurringPaymentPauseReason = (typeof RECURRING_PAYMENT_PAUSE_REASONS)[number];
+/**
+ * Why SDP paused a direct subscription: a recurring payment's reasons, plus
+ * `custody_approval_required` when the collector's signing kept waiting for a person.
+ */
+export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
+  ...RECURRING_PAYMENT_PAUSE_REASONS,
+  "custody_approval_required",
 ] as const;
 export type PaymentSubscriptionPauseReason = (typeof PAYMENT_SUBSCRIPTION_PAUSE_REASONS)[number];
 
@@ -883,12 +891,6 @@ export type UnpausedRecurringPaymentStatus = Exclude<PaymentRecurringPaymentStat
  * collection failures, or an unavailable counterparty or account. The database
  * checks these values and requires a reason exactly while the row is paused.
  */
-export const RECURRING_PAYMENT_PAUSE_REASONS = [
-  "custody_policy_refused",
-  "failed_attempts",
-  "destination_unavailable",
-] as const;
-export type RecurringPaymentPauseReason = (typeof RECURRING_PAYMENT_PAUSE_REASONS)[number];
 
 export const PAYMENT_RECURRING_PAYMENT_ATTEMPT_STATUSES = [
   "processing",

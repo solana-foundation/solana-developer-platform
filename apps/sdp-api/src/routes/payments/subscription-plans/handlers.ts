@@ -121,6 +121,7 @@ export const createSubscriptionPlan = async (
   const repo = getPaymentSubscriptionsRepository(c);
 
   const plan = await repo.createPlan({
+    recurringOwned: false,
     id,
     organizationId: scope.auth.organizationId,
     projectId,
