@@ -1,6 +1,6 @@
 import { type Address, isAddress } from "@solana/kit";
 import type { z } from "zod";
-import { ProviderCallError, parseAnswer } from "#/outcome";
+import { parseAnswer, UnattributedCallError } from "#/outcome";
 import type { CreateWalletRequest, ProviderRequest, Send } from "#/provider";
 import { SigningError, type SigningErrorCode } from "#/signing";
 import {
@@ -131,7 +131,7 @@ async function privyRequest<T>(request: () => Promise<T>): Promise<T> {
 }
 
 function privyCallError(cause: unknown): SigningError {
-  const status = cause instanceof ProviderCallError ? cause.httpStatus : null;
+  const status = cause instanceof UnattributedCallError ? cause.httpStatus : null;
   if (status !== null && (status < 200 || status >= 300)) {
     return new SigningError(`Privy API error: ${status}`, privyErrorStatusCode(status));
   }

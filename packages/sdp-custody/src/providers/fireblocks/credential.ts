@@ -1,6 +1,6 @@
 import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
-import { ProviderCallError } from "#/outcome";
+import { UnattributedCallError } from "#/outcome";
 import type { Sender } from "#/provider";
 import { fireblocksProvider } from "./definition";
 import { createFireblocksSender, type FireblocksCredential } from "./sender";
@@ -24,7 +24,7 @@ export async function checkFireblocksCredential(
   } catch (error) {
     // Fireblocks answers 404 for a vault account the API user cannot see.
     const refused =
-      error instanceof ProviderCallError &&
+      error instanceof UnattributedCallError &&
       (error.kind === "credential" || error.httpStatus === 404);
     return { status: refused ? "failed" : "retry_unknown" };
   }
