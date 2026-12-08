@@ -20,7 +20,7 @@ Done when the exact committed change set and target base are known.
 
 ## 1b. Self-check before review
 
-Most change requests on SDP PRs come from a few rules in [`docs/contributing/code-standards.md`](../../../docs/contributing/code-standards.md). Check the diff against these before writing the body, and fix what you find in the code, not the description:
+Most change requests on SDP PRs come from a few rules in [`docs/contributing/code-standards.md`](../../../docs/contributing/code-standards.md). Check the diff against these before writing the body:
 
 1. **Stages.** For every status, stage or step the diff adds or moves: is it one named value with a transition table in `@sdp/types` (or a discriminated union in UI code), never read off nullable columns, timestamps, booleans or `if` order? Does every status write carry a status guard? (Correctness: "No inferred stages"; Concurrency: "Compare-and-set every transition".)
 2. **In-flight movers.** For every state SDP is in the middle of acting on: which cron finishes or undoes it, and after how long? An action that races it (archive, cancel) is refused or waits. (Concurrency: "Every intermediate state has a terminal rule".)
@@ -28,7 +28,7 @@ Most change requests on SDP PRs come from a few rules in [`docs/contributing/cod
 4. **Shared values.** Status sets, reason strings and helpers come from `@sdp/types` or the existing shared module, never a local copy. Money-moving routes require an `Idempotency-Key`.
 5. **Merge state.** The branch is current with `main`, migration numbers don't collide with `main`, no merged migration is edited, and generated docs are regenerated.
 
-Report anything left unfixed under the preview's blockers.
+Report each finding under the preview's blockers, with the fix. Change code only if the user approves, and never paper over a finding in the PR description.
 
 ## 2. Build the title and body
 
