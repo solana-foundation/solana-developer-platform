@@ -1,8 +1,4 @@
-import {
-  JUPITER_LEND_MARKETS,
-  JUPITER_LEND_USDT,
-  type JupiterLendMarket,
-} from "@sdp/types/jupiter-lend-programs";
+import { JUPITER_LEND_MARKETS, type JupiterLendMarket } from "@sdp/types/jupiter-lend-programs";
 import { z } from "zod";
 import { providerUnavailable } from "#/errors";
 import { providerFetchJson } from "#/fetch";
@@ -16,14 +12,20 @@ import type {
 } from "#/types";
 
 export const JUPITER_LEND_API_URL = "https://lite-api.jup.ag/lend/v1";
-export const JUPITER_LEND_USDT_MINT = JUPITER_LEND_USDT.assetMint;
 const REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * One row of Jupiter Lend's token catalogue. A row is only found here, by its
+ * asset mint: `assetAddress` is the one field that can fail the parse, so a
+ * malformed row anywhere in the catalogue cannot block a market a caller asks
+ * about. The rest of a row is opaque until it is validated strictly against
+ * the market it claims.
+ */
 const jupiterEarnTokenSchema = z.object({
-  address: z.string(),
+  address: z.unknown().optional(),
   assetAddress: z.string(),
-  decimals: z.number().int().nonnegative(),
-  liquiditySupplyData: z.object({ withdrawable: z.unknown().optional() }).optional(),
+  decimals: z.unknown().optional(),
+  liquiditySupplyData: z.object({ withdrawable: z.unknown() }).optional().catch(undefined),
   totalAssets: z.unknown().optional(),
   totalRate: z.unknown().optional(),
 });
@@ -57,11 +59,28 @@ export function jupiterRateFromBps(value: unknown): string | undefined {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
-function atomicStablecoinToUsd(value: unknown): number | undefined {
+/** Convert provider atoms to a USD number at the market's own decimals. */
+function atomicStablecoinToUsd(value: unknown, decimals: number): number | undefined {
   const digits = integerString(value);
   if (digits === undefined) return undefined;
-  const result = Number(digits) / 1_000_000;
+  const result = Number(digits) / 10 ** decimals;
   return Number.isFinite(result) ? result : undefined;
+}
+
+/**
+ * The volatile metrics one catalogue row carries for its market, normalized
+ * once for both the shelf and the metrics refresh: APY from basis points, TVL
+ * in the market's own configured decimals. Both conversions read the same
+ * row the same way, so the two surfaces never drift.
+ */
+function marketMetrics(
+  token: JupiterEarnToken,
+  market: JupiterLendMarket
+): { currentApy: string | undefined; tvlUsd: number | undefined } {
+  return {
+    currentApy: jupiterRateFromBps(token.totalRate),
+    tvlUsd: atomicStablecoinToUsd(token.totalAssets, market.decimals),
+  };
 }
 
 function assertMarketIdentity(token: JupiterEarnToken, market: JupiterLendMarket): void {
@@ -79,6 +98,12 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
     depositTokens: JUPITER_LEND_MARKETS.map((market) => market.symbol),
   };
 
+  /**
+   * The raw token catalogue, found by asset mint alone. Rows are not validated
+   * here: each caller validates strictly against the market it is asking
+   * about (`listedTokens` for discovery, below for one market's exit), so a
+   * bad row for one market never blocks another.
+   */
   protected async listTokens(): Promise<JupiterEarnToken[]> {
     const response = await providerFetchJson<unknown>(
       this.provider,
@@ -89,7 +114,47 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
     if (!parsed.success) {
       throw providerUnavailable("Jupiter Lend returned an unreadable token catalogue");
     }
-    const tokens = parsed.data;
+    return parsed.data;
+  }
+
+  /**
+   * Current protocol-wide market liquidity available for an immediate redeem,
+   * in underlying-token atoms. This is deliberately the provider's
+   * `liquiditySupplyData.withdrawable`, not TVL or the looser withdrawal-limit
+   * headroom: a vault-direct surface may only advertise what can leave now.
+   */
+  protected async readMarketWithdrawableAssets(market: JupiterLendMarket): Promise<string> {
+    // The exit path validates only the market it is exiting: one invalid or
+    // duplicate row for another admitted market must never block this read.
+    const matches = (await this.listTokens()).filter(
+      (token) => token.assetAddress === market.assetMint
+    );
+    if (matches.length > 1) {
+      throw providerUnavailable(`Jupiter Lend returned duplicate ${market.symbol} markets`);
+    }
+    const token = matches[0];
+    if (!token) {
+      throw providerUnavailable(
+        `Jupiter Lend no longer lists the admitted ${market.symbol} market`
+      );
+    }
+    assertMarketIdentity(token, market);
+    const withdrawable = integerString(token.liquiditySupplyData?.withdrawable);
+    if (withdrawable === undefined) {
+      throw providerUnavailable(
+        `Jupiter Lend returned unreadable ${market.symbol} withdrawal liquidity`
+      );
+    }
+    return withdrawable;
+  }
+
+  /**
+   * The catalogue with every admitted market's rows validated against their
+   * market. Discovery fails closed: one cross-wired or duplicate row means
+   * the catalogue itself is untrustworthy, so nothing is listed.
+   */
+  protected async listedTokens(): Promise<JupiterEarnToken[]> {
+    const tokens = await this.listTokens();
     for (const market of JUPITER_LEND_MARKETS) {
       const matches = tokens.filter((token) => token.assetAddress === market.assetMint);
       if (matches.length > 1) {
@@ -100,40 +165,16 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
     return tokens;
   }
 
-  /**
-   * Current protocol-wide market liquidity available for an immediate redeem,
-   * in underlying-token atoms. This is deliberately the provider's
-   * `liquiditySupplyData.withdrawable`, not TVL or the looser withdrawal-limit
-   * headroom: a vault-direct surface may only advertise what can leave now.
-   */
-  protected async readMarketWithdrawableAssets(market: JupiterLendMarket): Promise<string> {
-    const token = (await this.listTokens()).find(
-      (token) => token.assetAddress === market.assetMint
-    );
-    if (!token) {
-      throw providerUnavailable(
-        `Jupiter Lend no longer lists the admitted ${market.symbol} market`
-      );
-    }
-    const withdrawable = integerString(token.liquiditySupplyData?.withdrawable);
-    if (withdrawable === undefined) {
-      throw providerUnavailable(
-        `Jupiter Lend returned unreadable ${market.symbol} withdrawal liquidity`
-      );
-    }
-    return withdrawable;
-  }
-
   override async listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> {
     if (ctx.environment !== "production") return [];
-    const tokens = await this.listTokens();
+    const tokens = await this.listedTokens();
     return tokens.flatMap((token) => {
       const market = JUPITER_LEND_MARKETS.find((market) => market.assetMint === token.assetAddress);
       if (!market) return [];
+      const { currentApy, tvlUsd } = marketMetrics(token, market);
       const riskMetadata: NonNullable<ProviderStrategySnapshot["riskMetadata"]> = {
         curator: "jupiter",
       };
-      const tvlUsd = atomicStablecoinToUsd(token.totalAssets);
       if (tvlUsd !== undefined) riskMetadata.tvlUsd = tvlUsd;
       return [
         {
@@ -145,7 +186,7 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
           shareMint: market.shareMint,
           hostCluster: market.cluster,
           apyType: "variable" as const,
-          currentApy: jupiterRateFromBps(token.totalRate),
+          currentApy,
           liquidityTerm: "instant" as const,
           riskMetadata,
         },
@@ -155,15 +196,15 @@ export class JupiterLendEarnClient extends StubEarnClient implements EarnLiveMet
 
   async listStrategyMetrics(ctx: EarnRuntimeContext): Promise<ProviderStrategyMetrics[]> {
     if (ctx.environment !== "production") return [];
-    const tokens = await this.listTokens();
+    const tokens = await this.listedTokens();
     return tokens.flatMap((token) => {
       const market = JUPITER_LEND_MARKETS.find((market) => market.assetMint === token.assetAddress);
       if (!market) return [];
-      const tvlUsd = atomicStablecoinToUsd(token.totalAssets);
+      const { currentApy, tvlUsd } = marketMetrics(token, market);
       return [
         {
           providerReference: market.assetMint,
-          currentApy: jupiterRateFromBps(token.totalRate),
+          currentApy,
           riskMetadata: tvlUsd === undefined ? {} : { tvlUsd },
         },
       ];
