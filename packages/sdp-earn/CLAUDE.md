@@ -432,8 +432,8 @@ cluster's shelf (fundable) plus a browse-only MIRROR of the production mainnet
 shelf, written by the sync as two cluster-scoped lanes so each sub-shelf
 converges independently (`apps/sdp-api/src/cron/earn-catalogue-sync.ts`). List
 reads answer the environment's own cluster; only a dashboard session reads the
-mirrored shelf (`cluster`, the Treasury preview). A mirrored row names a live
-mainnet strategy and mint, but cannot receive devnet funds.
+mirrored shelf (`cluster`, the Strategies tab's preview). A mirrored row names
+a live mainnet strategy and mint, but cannot receive devnet funds.
 `isClusterFundableInEnvironment` (src/support.ts) owns that comparison.
 `mapToEarnStrategy` calls it to emit the per-request `fundable` field, which
 clients consume. The core deposit

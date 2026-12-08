@@ -12,8 +12,8 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
@@ -21,17 +21,17 @@ import {
   DashboardHeaderTabsCountContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-context";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import {
-  earnCoreClient,
   isEarnOperationTerminal,
   useEarnOperation,
   useEarnOperations,
-} from "@/lib/earn-core-data";
+} from "@/lib/earn-operations";
 import {
+  type EarnHoldingsView,
+  EarnHoldingsWorkspace,
   EarnTransactionModalLoading,
-  type TreasuryView,
-  TreasuryWorkspace,
-} from "./treasury-workspace";
+} from "./holdings-workspace";
 
 /** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
 function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
@@ -191,7 +191,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
     withDiscoveryCapabilities(
       (() => {
         mocks.strategiesClusterRequests.push(options?.cluster);
-        // The Treasury preview's mainnet shelf. Rows arrive `fundable: false`,
+        // The Strategies tab's mainnet preview shelf. Rows arrive `fundable: false`,
         // exactly as the API derives them for a sandbox project.
         if (options?.cluster === "mainnet-beta") {
           const mainnetUnavailable =
@@ -469,8 +469,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   },
 }));
 
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-action-modal", () => ({
-  EarnCoreActionModal: (props: {
+vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-transaction-modal", () => ({
+  EarnTransactionModal: (props: {
     kind: "deposit" | "withdraw";
     intermediate?: boolean;
     defaultWithdrawAll?: boolean;
@@ -525,7 +525,7 @@ function coreOperation(status: Operation["status"]): Operation {
 }
 
 /** The activity list's props, read off the spy that stands in for it. */
-let coreFeed: Parameters<typeof coreOperations.EarnCoreOperations>[0] | undefined;
+let coreFeed: Parameters<typeof coreOperations.EarnMovements>[0] | undefined;
 
 /** What the shared operation feed's next active and history reads return. */
 const feed: { active: Operation[]; recent: Operation[] } = { active: [], recent: [] };
@@ -553,8 +553,8 @@ function CaptureMutate() {
   return null;
 }
 
-/** The operations an `earnCoreClient.operations` read of the stubbed feed returns. */
-function feedRead(query: Parameters<typeof earnCoreClient.operations>[0]): Operation[] {
+/** The operations an `earnDashboardClient.operations` read of the stubbed feed returns. */
+function feedRead(query: Parameters<typeof earnDashboardClient.operations>[0]): Operation[] {
   let readCase: "selected" | "active" | "recent" = "recent";
   if (query?.operationIds) readCase = "selected";
   else if (query?.status === "active") readCase = "active";
@@ -638,13 +638,13 @@ async function publishFeed(operations: Operation[]) {
 // A fresh element per call: React bails out of re-rendering a subtree handed
 // the identical element instance, which would leave the mocked hooks unread.
 // Rerendering with another view is a tab switch: the same workspace stays mounted.
-const workspaceElement = (view: TreasuryView = "strategies", beside?: ReactNode) => (
+const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactNode) => (
   <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
     <CaptureMutate />
     <EnglishTestI18n>
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
-          <TreasuryWorkspace
+          <EarnHoldingsWorkspace
             providerAccess={{
               kamino: { entitled: true, configured: true, enabled: true },
             }}
@@ -687,7 +687,7 @@ function LiveOperationsFeed({
   );
 }
 
-function renderWorkspace(view?: TreasuryView) {
+function renderWorkspace(view?: EarnHoldingsView) {
   return render(workspaceElement(view));
 }
 
@@ -757,11 +757,11 @@ beforeEach(() => {
   mocks.corruptStableShareMint = false;
   mocks.composition = undefined;
   vi.clearAllMocks();
-  vi.spyOn(coreOperations, "EarnCoreOperations").mockImplementation((props) => {
+  vi.spyOn(coreOperations, "EarnMovements").mockImplementation((props) => {
     coreFeed = props;
     return <div hidden />;
   });
-  vi.spyOn(earnCoreClient, "operations").mockImplementation(async (query) => ({
+  vi.spyOn(earnDashboardClient, "operations").mockImplementation(async (query) => ({
     operations: feedRead(query),
     nextCursor: null,
   }));
@@ -773,7 +773,7 @@ afterEach(() => {
   tabRow.remove();
 });
 
-describe("TreasuryWorkspace", () => {
+describe("EarnHoldingsWorkspace", () => {
   it("waits for an operation outcome before refreshing balances", async () => {
     renderWorkspace();
     await observe(coreOperation("submitted"));
@@ -875,7 +875,7 @@ describe("TreasuryWorkspace", () => {
     const response = new Promise<Operation>((resolve) => {
       finish = resolve;
     });
-    const list = vi.spyOn(earnCoreClient, "operations").mockImplementation(async (query) => {
+    const list = vi.spyOn(earnDashboardClient, "operations").mockImplementation(async (query) => {
       let responseCase: "selected" | "active" | "recent" = "recent";
       if (query?.operationIds) responseCase = "selected";
       else if (query?.status === "active") responseCase = "active";
@@ -1244,7 +1244,7 @@ describe("TreasuryWorkspace", () => {
       .closest("section");
     const activeTable = activeSection?.querySelector("table");
     const strategiesTable = strategiesSection?.querySelector("table");
-    if (!activeTable || !strategiesTable) throw new Error("Expected both Treasury tables");
+    if (!activeTable || !strategiesTable) throw new Error("Expected both holdings tables");
 
     const firstColumn = (table: HTMLTableElement) =>
       within(table)
@@ -1427,7 +1427,7 @@ describe("TreasuryWorkspace", () => {
     expect(screen.queryByText("$0.00")).toBeNull();
     expect(screen.queryByText("No active position")).toBeNull();
     // No bar without a share: an empty track would read as 0% deployed.
-    expect(screen.queryByTestId("treasury-allocation-bar")).toBeNull();
+    expect(screen.queryByTestId("holdings-allocation-bar")).toBeNull();
   });
 
   it("never reads held cash as vault shares when a catalogue row claims a stable mint", () => {
@@ -1447,13 +1447,13 @@ describe("TreasuryWorkspace", () => {
     mocks.livePositionTokenValue = undefined;
     renderWorkspace();
 
-    expect(screen.queryByTestId("treasury-allocation-bar")).toBeNull();
+    expect(screen.queryByTestId("holdings-allocation-bar")).toBeNull();
   });
 
   it("renders the summary hero and stat line without the legacy allocation bar", () => {
     renderWorkspace();
 
-    expect(screen.queryByTestId("treasury-allocation-bar")).toBeNull();
+    expect(screen.queryByTestId("holdings-allocation-bar")).toBeNull();
     expect(screen.getByText("Deposited")).toBeTruthy();
     expect(screen.getByText("available cash")).toBeTruthy();
     expect(screen.getByText("est. APY")).toBeTruthy();
@@ -1810,7 +1810,7 @@ describe("TreasuryWorkspace", () => {
     mocks.environment = "production";
     render(
       <EnglishTestI18n>
-        <TreasuryWorkspace
+        <EarnHoldingsWorkspace
           providerAccess={{
             kamino: { entitled: true, configured: true, enabled: true },
             veda: { entitled: true, configured: true, enabled: true },
@@ -1830,7 +1830,7 @@ describe("TreasuryWorkspace", () => {
   });
 });
 
-describe("TreasuryWorkspace — combined strategy catalogue (PRO-1742)", () => {
+describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () => {
   it("shows both networks in sandbox while keeping mainnet deposits disabled", async () => {
     const user = userEvent.setup();
     renderWorkspace();
@@ -1988,7 +1988,7 @@ describe("TreasuryWorkspace — combined strategy catalogue (PRO-1742)", () => {
     expect(mocks.refreshPositions).toHaveBeenCalledOnce();
     expect(mocks.refreshStrategies).toHaveBeenCalledTimes(2);
     // The activity feed reads again too, so Movements needs no Refresh of its own.
-    await waitFor(() => expect(earnCoreClient.operations).toHaveBeenCalled());
+    await waitFor(() => expect(earnDashboardClient.operations).toHaveBeenCalled());
     // The stamp is the shelf's one refresh now.
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
@@ -2013,7 +2013,7 @@ describe("TreasuryWorkspace — combined strategy catalogue (PRO-1742)", () => {
   });
 });
 
-describe("TreasuryWorkspace: provider access", () => {
+describe("EarnHoldingsWorkspace: provider access", () => {
   const available = { entitled: true, configured: true, enabled: true };
   const everyProvider: EarnProviderAccess = Object.fromEntries(
     VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
@@ -2022,7 +2022,7 @@ describe("TreasuryWorkspace: provider access", () => {
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
       <EnglishTestI18n>
-        <TreasuryWorkspace providerAccess={providerAccess} view="strategies" />
+        <EarnHoldingsWorkspace providerAccess={providerAccess} view="strategies" />
       </EnglishTestI18n>
     );
   }

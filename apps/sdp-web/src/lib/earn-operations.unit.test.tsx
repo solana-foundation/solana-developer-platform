@@ -11,7 +11,7 @@ import {
   useEarnLinkedOperation,
   useEarnOperation,
   useEarnOperations,
-} from "./earn-core-data";
+} from "./earn-operations";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("./dashboard-fetch", () => ({ dashboardRequest: transport }));

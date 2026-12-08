@@ -10,7 +10,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { TREASURY_POSITIONS_BODY, TREASURY_STRATEGIES_BODY } from "./earn/treasury/treasury-layout";
+import { HOLDINGS_POSITIONS_BODY, HOLDINGS_STRATEGIES_BODY } from "./earn/holdings/holdings-layout";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
@@ -86,12 +86,10 @@ describe("Earn tab skeletons", () => {
     expect(html).toContain('data-loading-layout="earn-strategies"');
     expect(html).toContain('data-earn-loading="summary"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(2);
-    expect(html).toContain(TREASURY_POSITIONS_BODY);
-    expect(html).toContain(TREASURY_STRATEGIES_BODY);
-    // The positions and strategies heads, five columns each.
+    expect(html).toContain(HOLDINGS_POSITIONS_BODY);
+    expect(html).toContain(HOLDINGS_STRATEGIES_BODY);
+    // The positions and strategies heads, five columns each: no Earn tab lists custody wallets.
     expect(occurrences(html, "<th ")).toBe(10);
-    // No Earn tab lists custody wallets.
-    expect(html).not.toContain("data-treasury-loading");
     expect(html).not.toContain("max-w-[90rem]");
   });
 

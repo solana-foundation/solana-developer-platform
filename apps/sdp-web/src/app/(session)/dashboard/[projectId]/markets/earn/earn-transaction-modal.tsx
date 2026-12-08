@@ -34,7 +34,8 @@ import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-co
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
-import { earnCoreClient, isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-core-data";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { createIdempotencyKeyStore } from "@/lib/idempotency-key-store";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useModalFocus } from "@/lib/use-modal-focus";
@@ -143,11 +144,11 @@ function sendOperationAction(
   const reviewed = { actionId: operation.actionId, version: operation.version };
   switch (action) {
     case "submit":
-      return earnCoreClient.submit(operation.id, reviewed, key);
+      return earnDashboardClient.submit(operation.id, reviewed, key);
     case "cancel":
-      return earnCoreClient.cancel(operation.id, key);
+      return earnDashboardClient.cancel(operation.id, key);
     case "refresh":
-      return earnCoreClient.refresh(
+      return earnDashboardClient.refresh(
         operation.id,
         optionId ? { ...reviewed, optionId } : reviewed,
         key
@@ -309,10 +310,10 @@ function useEarnPreparation(props: ActionProps) {
       let operation: Operation;
       if (retained.intent.kind === "earn.deposit") {
         const { kind: _, ...body } = retained.intent;
-        operation = await earnCoreClient.deposit(body, retained.key);
+        operation = await earnDashboardClient.deposit(body, retained.key);
       } else {
         const { kind: _, ...body } = retained.intent;
-        operation = await earnCoreClient.withdraw(body, retained.key);
+        operation = await earnDashboardClient.withdraw(body, retained.key);
       }
       operationKeys.release(fingerprint, kept);
       setPrepared(operation);
@@ -344,7 +345,7 @@ function useEarnPreparation(props: ActionProps) {
 }
 
 /** Preparation reviews terms; only the following explicit action can request wallet signing. */
-export function EarnCoreActionModal(props: ActionProps) {
+export function EarnTransactionModal(props: ActionProps) {
   const t = useTranslations();
   const details = useStrategyDisclosure();
   const title =
@@ -361,13 +362,13 @@ export function EarnCoreActionModal(props: ActionProps) {
       onClose={details.isOpen ? details.close : props.onClose}
       closeLabel={details.isOpen ? t("DashboardMarkets.strategyDetails.backToDeposit") : undefined}
     >
-      <EarnCoreActionContent action={props} details={details} title={title} />
+      <EarnTransactionContent action={props} details={details} title={title} />
     </Modal>
   );
 }
 
 /** Keep the form and operation mounted while details replace the visible content. */
-function EarnCoreActionContent({
+function EarnTransactionContent({
   action: props,
   details,
   title,
@@ -1108,9 +1109,9 @@ function EarnFundingSourceFields({
         <EarnNoFundingWallets />
       ) : (
         <div className="space-y-2">
-          <Label htmlFor="earn-core-wallet">{t("DashboardEarn.core.wallet")}</Label>
+          <Label htmlFor="earn-funding-wallet">{t("DashboardEarn.core.wallet")}</Label>
           <Select
-            id="earn-core-wallet"
+            id="earn-funding-wallet"
             value={selectedWallet}
             disabled={busy}
             onValueChange={(walletId) => form.setField("walletId", walletId)}
@@ -1125,9 +1126,9 @@ function EarnFundingSourceFields({
         </div>
       )}
       <div className="space-y-2">
-        <Label htmlFor="earn-core-token">{t("DashboardEarn.core.asset")}</Label>
+        <Label htmlFor="earn-funding-token">{t("DashboardEarn.core.asset")}</Label>
         <Select
-          id="earn-core-token"
+          id="earn-funding-token"
           value={tokenMint}
           disabled={busy}
           onValueChange={(mint) => form.setField("mint", mint)}
