@@ -465,6 +465,9 @@ function IntegrationCode({
 }) {
   const [tab, setTab] = useState<(typeof CODE_TABS)[number]>(CODE_TABS[0]);
   const t = useTranslations();
+  const linkArrow = (
+    <ArrowUpRight aria-hidden="true" className="size-3 shrink-0 text-tertiary" strokeWidth={1.5} />
+  );
 
   return (
     <RecordBlock title={t("DashboardMarkets.embeddedYield.embedCode")}>
@@ -488,12 +491,12 @@ function IntegrationCode({
         title={t(tab.labelKey)}
       />
       <div className="flex flex-wrap gap-2">
-        <Button asChild iconRight={<ArrowUpRight />} size="sm" variant="outline">
+        <Button asChild iconRight={linkArrow} size="sm" variant="outline">
           <a href={guideUrl} rel="noreferrer" target="_blank">
             {t("DashboardMarkets.embeddedYield.embedReadDocs")}
           </a>
         </Button>
-        <Button asChild iconRight={<ArrowUpRight />} size="sm" variant="outline">
+        <Button asChild iconRight={linkArrow} size="sm" variant="outline">
           <a href={EXAMPLE_APP_URL} rel="noreferrer" target="_blank">
             {t("DashboardMarkets.embeddedYield.embedOpenExample")}
           </a>
