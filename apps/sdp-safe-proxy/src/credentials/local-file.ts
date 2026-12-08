@@ -66,7 +66,7 @@ export function createLocalFileStore(options: {
   const { path, location } = options;
   // One operation at a time, so a read-modify-write never loses a concurrent one. That also
   // means two creates never race here, unlike in Secret Manager.
-  let queue: Promise<unknown> = Promise.resolve();
+  let queue: Promise<void> = Promise.resolve();
 
   function exclusive<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
     const run = queue.then(() => {
