@@ -7,7 +7,7 @@ vi.mock("next/headers", () => import("@/test/next-headers"));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 import {
-  loadOrganizationAlertEmails,
+  loadAlertEmailPreferences,
   loadOrganizationIpAllowlist,
 } from "./organization-settings-load";
 
@@ -50,25 +50,23 @@ describe("loadOrganizationIpAllowlist", () => {
   });
 });
 
-describe("loadOrganizationAlertEmails", () => {
-  it.each([
-    [{ settings: {} }, true],
-    [{ settings: null }, true],
-    [{ settings: { alertEmails: true } }, true],
-    [{ settings: { alertEmails: false } }, false],
-  ])("reads %j as enabled=%s, on unless turned off", async (organization, enabled) => {
-    answer(organization);
+describe("loadAlertEmailPreferences", () => {
+  it("reads the caller's muted topics, dropping one this dashboard does not know", async () => {
+    answer({ mutedTopics: ["custody_policy", "a_newer_topic", "api_keys"] });
 
-    expect(await loadOrganizationAlertEmails()).toEqual({
+    expect(await loadAlertEmailPreferences()).toEqual({
       ok: true,
-      organizationId: "org_sdp",
-      enabled,
+      mutedTopics: ["api_keys", "custody_policy"],
     });
+    const urls = fetchMock.mock.calls.map(([input]) =>
+      input instanceof Request ? input.url : String(input)
+    );
+    expect(urls).toContain("https://api.sdp.test/v1/members/me/alert-emails");
   });
 
-  it("refuses a response it cannot read rather than showing alerts as on", async () => {
-    answer({ settings: { alertEmails: "no" } });
+  it("refuses a response it cannot read rather than showing every alert as on", async () => {
+    answer({ mutedTopics: "api_keys" });
 
-    expect((await loadOrganizationAlertEmails()).ok).toBe(false);
+    expect((await loadAlertEmailPreferences()).ok).toBe(false);
   });
 });

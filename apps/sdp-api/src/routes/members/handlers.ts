@@ -1,3 +1,4 @@
+import { ALERT_EMAIL_TOPICS } from "@sdp/types/admin-alerts";
 import { INVITATION_STATUSES, INVITEE_NOT_ALLOWED_REASON } from "@sdp/types/organizations";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
 import type { Context } from "hono";
@@ -34,7 +35,12 @@ import {
   type MembershipChange,
 } from "@/services/organization-membership.service";
 import type { Env } from "@/types/env";
-import type { inviteSchema, memberParamsSchema, updateMemberRoleSchema } from "./schemas";
+import type {
+  alertEmailPreferencesSchema,
+  inviteSchema,
+  memberParamsSchema,
+  updateMemberRoleSchema,
+} from "./schemas";
 
 type AppContext = Context<{ Bindings: Env }>;
 
@@ -147,6 +153,56 @@ export const getCurrentMember = async (c: AppContext) => {
     throw unauthorized("Organization membership is inactive");
   }
   return success(c, { memberId: member.memberId, userId, organizationId, role: member.role });
+};
+
+const mutedTopicsRowSchema = z.object({
+  member_id: z.string(),
+  muted_alert_topics: z.array(z.enum(ALERT_EMAIL_TOPICS)).catch([]),
+});
+
+/** The caller's alert email preferences in their organization (topics an old revision never knew are dropped). */
+export const getAlertEmailPreferences = async (c: AppContext) => {
+  const { organizationId, userId } = resolveActor(c);
+  const row = await getDb(c.env).queryOne<Record<string, unknown>>(
+    `SELECT id AS member_id, muted_alert_topics FROM organization_members
+      WHERE organization_id = ? AND user_id = ? AND status = 'active'`,
+    [organizationId, userId]
+  );
+  if (!row) throw unauthorized("Organization membership is inactive");
+  return success(c, { mutedTopics: mutedTopicsRowSchema.parse(row).muted_alert_topics });
+};
+
+/**
+ * Replaces the caller's muted alert email topics, and records the change. It raises no alert: it
+ * changes only what the caller is sent.
+ */
+export const setAlertEmailPreferences = async (
+  c: ValidatedBodyContext<typeof alertEmailPreferencesSchema>
+) => {
+  const { organizationId, userId } = resolveActor(c);
+  const { mutedTopics } = c.req.valid("json");
+  const saved = await new AuditService(getDb(c.env)).logWithin(c, async (tx) => {
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `UPDATE organization_members SET muted_alert_topics = ?::text[]
+        WHERE organization_id = ? AND user_id = ? AND status = 'active'
+        RETURNING id AS member_id, muted_alert_topics`,
+      [mutedTopics, organizationId, userId]
+    );
+    if (!row) throw unauthorized("Organization membership is inactive");
+    const member = mutedTopicsRowSchema.parse(row);
+    return {
+      entry: {
+        action: "update",
+        resourceType: "alert_email_preferences",
+        resourceId: member.member_id,
+        metadata: { mutedTopics: member.muted_alert_topics },
+        organizationId,
+        userId,
+      },
+      result: member.muted_alert_topics,
+    };
+  });
+  return success(c, { mutedTopics: saved });
 };
 
 export const listMembers = async (c: AppContext) => {
