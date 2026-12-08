@@ -1,6 +1,7 @@
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { hashString } from "@sdp/payments/hash";
 import { createClusterRpc } from "@sdp/rpc/factory";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import {
@@ -36,9 +37,11 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import { createSystemPaymentRequestsRepository } from "@/db/repositories/repository-factory";
+import { notifyWalletChannel, WALLET_WATCH_CHANNEL } from "@/db/wallet-watch-notifications";
 import { badRequest, rateLimited } from "@/lib/errors";
 import { enforceRateLimit } from "@/middleware/rate-limit";
 import { buildSplTransferInstructions } from "@/routes/payments/token-accounts";
+import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import { isPaymentRequestExpired } from "@/services/payments/payment-requests";
 import { assertNoSolRentShortfall } from "@/services/payments/sol-rent-minimum";
@@ -344,7 +347,25 @@ export async function issuePaymentRequestTransaction(
     throw rateLimited("Another payer holds this payment request's sponsored transaction");
   }
 
-  return signAndStore(unsignedBase64);
+  const signed = await signAndStore(unsignedBase64);
+  leaseDestinationWatch(c.env, request);
+  return signed;
+}
+
+/**
+ * Ask the cron chain watcher to watch the request's destination wallet while its sponsored
+ * transaction can land, so the payment wakes the hot lane about a second after it confirms
+ * instead of on the lane's next 30 s slot. One lease outlives the blockhash window; a lost one
+ * costs only that latency. The wake reads the chain like any slot and authorizes nothing.
+ */
+function leaseDestinationWatch(env: Env, request: PaymentRequestRow): void {
+  notifyWalletChannel(env, WALLET_WATCH_CHANNEL, {
+    environment: currentClusterScope().environment,
+    walletId: request.wallet_id,
+    address: request.destination_address,
+  }).catch((error) =>
+    getLogger().warn({ error, paymentRequestId: request.id }, "pay: destination watch lease failed")
+  );
 }
 
 /**

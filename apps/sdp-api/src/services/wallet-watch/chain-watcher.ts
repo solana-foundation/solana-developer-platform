@@ -143,12 +143,15 @@ function defaultDeps(
  * @param env - Database bindings for LISTEN and NOTIFY.
  * @param environments - The environments this cron service serves.
  * @param runInScope - The runner's way into an environment's cluster scope.
+ * @param walletChanged - Called in this process for each change, so the cron service can wake
+ *   the jobs that settle against that wallet early (a hint: the jobs read the chain themselves).
  * @param deps - The database and provider collaborators; the real ones unless a test passes its own.
  */
 export function startWalletChainWatcher(
   env: DatabaseBindings & { DATABASE_LISTENER_URL?: string | null },
   environments: readonly SdpEnvironment[],
   runInScope: EnvironmentScopeRunner,
+  walletChanged: (environment: SdpEnvironment, walletId: string) => void = () => {},
   deps: WalletChainWatcherDeps = defaultDeps(env)
 ): WalletChainWatcherHandle {
   const watches = new Map<SdpEnvironment, EnvironmentWatch>();
@@ -225,6 +228,7 @@ export function startWalletChainWatcher(
         {
           changed(walletId, slot) {
             publish({ kind: "changed", environment, walletId, slot: slot.toString() });
+            walletChanged(environment, walletId);
             const lease = leases.get(walletId);
             // A change can be a new token account for a mint the watch does not cover yet.
             if (lease) rescanSoon(watch, walletId, lease);

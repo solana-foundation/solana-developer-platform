@@ -7,5 +7,5 @@ export const paymentRequestsHotCron = defineCron({
   scope: "cluster",
   effect: "observes",
   enabled: alwaysEnabled,
-  run: reconcileHotPaymentRequests,
+  run: (env) => reconcileHotPaymentRequests(env),
 });

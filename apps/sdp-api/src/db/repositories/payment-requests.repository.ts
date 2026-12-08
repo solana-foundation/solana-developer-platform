@@ -202,11 +202,16 @@ export interface PaymentRequestsRepository {
    * lane's only candidates, so the lane reads the cluster's block height only when there is a
    * window to compare it against.
    */
-  hasHotPaymentRequests(params: { environment: SdpEnvironment }): Promise<boolean>;
+  hasHotPaymentRequests(params: {
+    environment: SdpEnvironment;
+    walletId?: string;
+  }): Promise<boolean>;
   listHotPaymentRequests(params: {
     environment: SdpEnvironment;
     minLastValidBlockHeight: bigint;
     limit: number;
+    /** Only requests paying into this wallet: a chain watcher saw it change. */
+    walletId?: string;
   }): Promise<PaymentRequestRow[]>;
   listPaymentRequestsDueForCheck(params: {
     environment: SdpEnvironment;

@@ -39,17 +39,27 @@ interface LaneRun {
   failed: number;
 }
 
-export async function reconcileHotPaymentRequests(env: Env): Promise<void> {
+/**
+ * Check every request with a live sponsored window: every 30 s, and early for one wallet when the
+ * chain watcher sees that wallet change (`walletId`), so a payment settles about a second after
+ * it lands instead of on the next slot. The wake is a hint only: the check reads the chain as the
+ * scheduled run does, and the request settles only on what that read finds.
+ *
+ * @param env - Process environment.
+ * @param walletId - Only requests paying into this wallet; omitted, every hot request.
+ */
+export async function reconcileHotPaymentRequests(env: Env, walletId?: string): Promise<void> {
   const { environment } = currentClusterScope();
   const repo = createSystemPaymentRequestsRepository(env);
   let rows: PaymentRequestRow[] = [];
   // The block height only bounds a live sponsored window, so with no window open the cluster
   // is not asked at all: this lane runs every 30 s in every environment.
-  if (await repo.hasHotPaymentRequests({ environment })) {
+  if (await repo.hasHotPaymentRequests({ environment, walletId })) {
     rows = await repo.listHotPaymentRequests({
       environment,
       minLastValidBlockHeight: await readLiveClaimFloor(),
       limit: HOT_BATCH_SIZE,
+      walletId,
     });
   }
   throwIfEveryCheckFailed(await checkEach(env, rows, checkAwaitingPaymentRequest, "hot"));

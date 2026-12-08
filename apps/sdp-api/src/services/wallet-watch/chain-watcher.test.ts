@@ -56,6 +56,7 @@ describe("startWalletChainWatcher", () => {
       { DATABASE_URL: "postgresql://unused" },
       ["sandbox"],
       (_environment, work) => work(),
+      () => {},
       deps
     ).stop;
   });
