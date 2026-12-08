@@ -1332,7 +1332,7 @@ const paymentSubscriptionSchema = z
     canceledAt: isoDateTimeSchema.nullable(),
     pausedReason: z.enum(PAYMENT_SUBSCRIPTION_PAUSE_REASONS).nullable().openapi({
       description:
-        "Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.",
+        "Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.",
     }),
     createdBy: z.string().nullable(),
     createdAt: isoDateTimeSchema,

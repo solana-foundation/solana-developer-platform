@@ -1703,7 +1703,7 @@
         "active": "Next collection is due {date}.",
         "activeNothingDue": "Nothing is due yet.",
         "lastFailed": "The last collection failed. SDP retries it, and pauses the subscription after repeated failures.",
-        "pausedFailedAttempts": "SDP paused collections after five failed collections in one period. Fix the cause, for example the customer's balance, then unpause.",
+        "pausedFailedAttempts": "SDP paused collections after five failed collections in a row. Fix the cause, for example the customer's balance, then unpause.",
         "pausedCustodyPolicy": "SDP paused collections because the collector wallet's custody policy refused one. Update the policy, then unpause.",
         "pausedCustodyApproval": "SDP paused collections because the collecting wallet kept waiting for a person to approve. Add a custody rule that lets it sign subscription collections, then unpause.",
         "pausedDestination": "SDP paused collections because the plan's destination is no longer in your address book. Restore it, then unpause.",

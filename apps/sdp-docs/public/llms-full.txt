@@ -26536,7 +26536,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -26807,7 +26807,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -27059,7 +27059,7 @@ Takes no fields: SDP derives every account.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -27390,7 +27390,7 @@ A prepared transaction the subscriber signed.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -27723,7 +27723,7 @@ Takes no fields: SDP derives every account.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -28050,7 +28050,7 @@ Takes no fields: SDP derives every account.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -28377,7 +28377,7 @@ Takes no fields.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -28638,7 +28638,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -29050,7 +29050,7 @@ Takes no fields.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -29305,7 +29305,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
 
-        Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -43928,7 +43928,7 @@ Periods run back to back from the moment the customer subscribed. A period that 
 is skipped, not charged later: the program never pulls more than one period's amount, in the period
 it is in.
 
-If a period fails to collect five times, your custody policy refuses the collection, or the
+If five collections in a row fail, across periods, your custody policy refuses the collection, or the
 collecting wallet's custody keeps waiting for approval, SDP pauses the subscription and records why
 in `pausedReason`. Fix the cause, for example a customer with too
 little balance, then resume collections with `POST /v1/payments/subscriptions/{subscriptionId}/unpause`.

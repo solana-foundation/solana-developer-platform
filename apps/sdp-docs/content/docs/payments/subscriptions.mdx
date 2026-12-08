@@ -167,7 +167,7 @@ Periods run back to back from the moment the customer subscribed. A period that 
 is skipped, not charged later: the program never pulls more than one period's amount, in the period
 it is in.
 
-If a period fails to collect five times, your custody policy refuses the collection, or the
+If five collections in a row fail, across periods, your custody policy refuses the collection, or the
 collecting wallet's custody keeps waiting for approval, SDP pauses the subscription and records why
 in `pausedReason`. Fix the cause, for example a customer with too
 little balance, then resume collections with `POST /v1/payments/subscriptions/{subscriptionId}/unpause`.
