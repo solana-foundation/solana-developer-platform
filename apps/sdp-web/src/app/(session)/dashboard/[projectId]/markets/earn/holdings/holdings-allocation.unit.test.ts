@@ -162,14 +162,21 @@ describe("holdingsEarnedPending", () => {
     }
   });
 
-  it("waits through a withheld summary only while the last certified one stated earned", () => {
-    const stated = summary([known]);
-    expect(holdingsEarnedPending(undefined, undefined, stated)).toBe(true);
-    expect(holdingsEarnedPending(undefined, undefined, summary([settling()]))).toBe(true);
-    expect(holdingsEarnedPending(undefined, undefined, summary([unsettled]))).toBe(false);
-    expect(holdingsEarnedPending(undefined, undefined, summary([known], "unknown"))).toBe(false);
+  it("waits through a withheld summary unless the last certified one had a lasting reason", () => {
+    // The carried summary predates the movement behind the targeted read, so one read while that
+    // movement settled (a null cost basis) waits as well.
+    for (const carried of [summary([known]), summary([settling()]), summary([unsettled])]) {
+      expect(holdingsEarnedPending(undefined, undefined, carried)).toBe(true);
+    }
+    for (const lasting of [
+      summary([unavailable]),
+      summary([settling(UNKNOWN_MINT)]),
+      summary([known], "unknown"),
+    ]) {
+      expect(holdingsEarnedPending(undefined, undefined, lasting)).toBe(false);
+    }
     // A summary of its own decides, whatever the last certified one stated.
-    expect(holdingsEarnedPending(summary([unsettled]), undefined, stated)).toBe(false);
+    expect(holdingsEarnedPending(summary([unsettled]), undefined, summary([known]))).toBe(false);
   });
 
   it("counts only strategies the shelf lists", () => {

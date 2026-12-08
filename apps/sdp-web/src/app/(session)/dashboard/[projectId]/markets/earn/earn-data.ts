@@ -260,7 +260,7 @@ export interface EarnVaultPositionsRead {
   summary?: EarnCorePositionSummary;
   /**
    * While a targeted or superseded read withholds `summary`, the last one a full read certified,
-   * so a reader can tell whether earned to date was showing. The next full read drops it.
+   * so a reader can tell whether earned to date only waits on the next full read, which drops it.
    */
   lastCertifiedSummary?: EarnCorePositionSummary;
   startedAt: number;

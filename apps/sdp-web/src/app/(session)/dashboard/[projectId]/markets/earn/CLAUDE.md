@@ -7,10 +7,11 @@ naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
 Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
 Customers is Embedded Yield and Integration is the guide. No Earn tab lists
-custody wallets; the Strategies summary carries their stablecoins to deposit, and
-the deposit dialog tells a project with none, offering Create wallet to a custody
-manager. The server renders the requested tab, so a page opened on Customers or
-Integration never mounts the holdings workspace or starts its RPC-backed reads.
+custody wallets; the Strategies summary carries their stablecoins to deposit,
+and the deposit dialog tells a project with none, offering Create wallet to a
+custody manager. The server renders the requested tab, so a page opened on
+Customers or Integration never mounts the holdings workspace or starts its
+RPC-backed reads.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
@@ -212,9 +213,9 @@ until the next poll (15 s once any position exists) and carries the last
 certified one as `lastCertifiedSummary`; it never adds a read. The API also
 withholds `earned` for 30 s after a movement settles, and only then does a
 token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
-reads both waits, the carried summary only if it stated earned or was itself
-waiting, so earned alone shows refreshing. Any other withheld total reads as a
-dash. Retain one `minimumSlotMovementId` proof per position plus still-pending
+reads both waits, and a null `costBasis` in the carried summary as one too (it
+predates the movement behind the targeted read), so earned alone shows
+refreshing. Any other withheld total reads as a dash. Retain one `minimumSlotMovementId` proof per position plus still-pending
 movements, never all completed movements. Keep polling single-flight and quiet.
 Missing shares or token value remain unavailable and cannot acknowledge a
 paired refresh.

@@ -748,15 +748,18 @@ function renderWorkspace(view?: EarnHoldingsView) {
 }
 
 /** The summary's hero figure: what is in strategies the shelf lists. */
-/** The live position's strategy summary, its live value and cost basis stated beside `earned`. */
-function liveStrategySummary(earned: string | null): EarnCorePositionSummary {
+/** The live position's strategy summary: its live value beside `earned` and `costBasis`. */
+function liveStrategySummary(
+  earned: string | null,
+  costBasis: string | null = "125"
+): EarnCorePositionSummary {
   const total = {
     tokenMint: USDC_MINT,
     walletCount: 1,
     positionCount: 1,
     unavailablePositionCount: 0,
     tokenValue: "125.25",
-    costBasis: "125",
+    costBasis,
     earned,
   };
   return {
@@ -1697,10 +1700,10 @@ describe("EarnHoldingsWorkspace", () => {
     expect(section("In strategies").querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  it("holds earned to date while a targeted read withholds the summary that showed it", () => {
-    // A targeted read withholds the summary until the next full read and carries the last
-    // certified one, which showed earned to date.
-    mocks.positionLastCertifiedSummary = liveStrategySummary("0.25");
+  it("holds earned to date while a targeted read withholds a summary read mid-deposit", () => {
+    // A poll landed while the deposit settled, so the last certified summary has no cost basis;
+    // the deposit's targeted read then withholds the summary until the next full read.
+    mocks.positionLastCertifiedSummary = liveStrategySummary(null, null);
     renderWorkspace();
 
     const earned = screen.getByText("earned to date").closest("div");

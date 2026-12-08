@@ -697,32 +697,30 @@ export function holdingsEarnedUsd(
 /**
  * Whether earned to date is on its way, so the reading shows as refreshing, not unavailable. The
  * API withholds `earned` for 30 seconds after a movement settles, and a total it withholds for
- * that alone still states its `costBasis` and `tokenValue`; every lasting reason drops one of
- * them. A targeted read withholds the whole summary until the next full read, so then earned
- * waits only if the last certified summary stated it or was itself waiting.
+ * that alone still states its `costBasis` and `tokenValue`. A targeted read withholds the whole
+ * summary until the next full read, and the last certified one predates the movement behind it,
+ * so there a null `costBasis` (a movement settling then) waits too. A missing `tokenValue`,
+ * unknown coverage or a mint not valued at par is lasting.
  *
  * @param summary - The latest read's summary, undefined while a targeted read withholds it.
  * @param strategyKeys - The shelf's strategies (`HoldingsShelfScope`), undefined while unknown.
  * @param lastCertified - The last summary a full read certified, while `summary` is withheld.
- * @returns True while every counted total withheld from `holdingsEarnedUsd` is only settling.
+ * @returns True while every counted total withheld from `holdingsEarnedUsd` is only waiting.
  */
 export function holdingsEarnedPending(
   summary: EarnedSummary | undefined,
   strategyKeys: ReadonlySet<string> | undefined,
   lastCertified?: EarnedSummary
 ): boolean {
-  if (summary === undefined)
-    return (
-      lastCertified !== undefined &&
-      (holdingsEarnedUsd(lastCertified, strategyKeys) !== undefined ||
-        holdingsEarnedPending(lastCertified, strategyKeys))
-    );
-  if (summary.costBasisCoverage !== "complete") return false;
-  let pending = false;
-  for (const total of countedTokenTotals(summary, strategyKeys)) {
+  const withheld = summary === undefined;
+  const read = summary ?? lastCertified;
+  if (read?.costBasisCoverage !== "complete") return false;
+  // A withheld summary waits on the next full read even where the last one stated every figure.
+  let pending = withheld;
+  for (const total of countedTokenTotals(read, strategyKeys)) {
     if (!isWellKnownUsdStableMint(total.tokenMint)) return false;
     if (total.earned !== null) continue;
-    if (total.costBasis === null || total.tokenValue === undefined) return false;
+    if (total.tokenValue === undefined || (total.costBasis === null && !withheld)) return false;
     pending = true;
   }
   return pending;
