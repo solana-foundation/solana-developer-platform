@@ -124,7 +124,7 @@ export function EarnIntegrationGuide({
   if (isLoading) return <EarnIntegrationGuideSkeleton />;
 
   return (
-    <DashboardWorkspaceOverviewPanel className="pt-4 md:pt-6 md:pb-18" data-earn-embed="">
+    <DashboardWorkspaceOverviewPanel className="pt-4 md:pt-6 md:pb-18">
       <div className="flex min-w-0 flex-col gap-8">
         {hasEarnApiKey === false ? <ApiKeyNotice /> : null}
         <EmbedCatalogue
@@ -267,7 +267,7 @@ function StrategyPicker({
           id={pickerId}
           ariaDescribedBy={hintId}
           className="transition-colors duration-160 hover:[&>span:first-child]:border-tertiary focus-visible:[&>span:first-child]:border-primary focus-visible:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--emph-xh)] data-[popup-open]:[&>span:first-child]:shadow-[inset_0_-1px_0_var(--emph-xh)]"
-          popupClassName="earn-embed-picker w-[var(--anchor-width)] min-w-36 rounded-card bg-surface-sunken shadow-ring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 duration-160"
+          popupClassName="w-[var(--anchor-width)] min-w-36 rounded-card bg-surface-sunken shadow-ring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 duration-160"
           onValueChange={onPick}
           placeholder={t("DashboardMarkets.embeddedYield.selectTitle")}
           value={selected?.strategy.id ?? null}

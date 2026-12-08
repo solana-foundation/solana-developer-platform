@@ -251,19 +251,3 @@ input[type="week"]::-webkit-calendar-picker-indicator:hover {
     transition: none;
   }
 }
-
-/* The Embed work area and its portaled picker use the current prototype's dark
-   papers, ink and rules. The light papers already match the shared tokens. */
-:root.dark :is([data-dashboard-work-area]:has([data-earn-embed]), .earn-embed-picker) {
-  --surface-raised: oklch(20.5% 0.0055 285.7);
-  --surface-sunken: oklch(23.5% 0.006 285.7);
-  --surface-tile: oklch(26.2% 0.0065 285.7);
-  --emph-xh: oklch(94.5% 0.002 67.8);
-  --emph-m: oklch(76% 0.014 298.96);
-  --emph-l: oklch(68% 0.017 299.86);
-  --emph-xl: oklch(56% 0.0094 286.05);
-  --on-primary: var(--surface-raised);
-  --border-l: oklch(100% 0 0 / 0.1);
-  --border-m: oklch(100% 0 0 / 0.15);
-  --chip: oklch(30.5% 0.007 285.7);
-}

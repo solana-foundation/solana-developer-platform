@@ -282,7 +282,6 @@ export function EarnIntegrationGuideSkeleton() {
     <DashboardWorkspaceOverviewPanel
       aria-busy="true"
       className="pt-4 md:pt-6 md:pb-18"
-      data-earn-embed=""
       data-embedded-yield-loading="integrate"
     >
       <div className="flex min-w-0 flex-col gap-8">
