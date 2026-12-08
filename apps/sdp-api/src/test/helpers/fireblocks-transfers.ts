@@ -65,7 +65,6 @@ export function fireblocksProposalAccess(seed: FireblocksProposalAccessSeed): Pr
     credentialVersion: access.credentialVersion,
     wallet: { walletId: `fb_${access.vaultAccountId}`, address: access.publicKey },
     account: { vaultAccountId: access.vaultAccountId },
-    assetId: TEST_FIREBLOCKS_INTENT.assetId,
     publicKey: access.publicKey,
     connectionId: access.connectionId,
     accountFingerprint: access.accountFingerprint,

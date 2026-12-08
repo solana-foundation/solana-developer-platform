@@ -17,7 +17,10 @@ import {
 } from "@solana/kit";
 import { describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
-import { fireblocksProposalAccess } from "@/test/helpers/fireblocks-transfers";
+import {
+  fireblocksProposalAccess,
+  TEST_FIREBLOCKS_INTENT,
+} from "@/test/helpers/fireblocks-transfers";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
 import type { CustodyProposals } from "./admitted-signer";
@@ -45,7 +48,7 @@ const binding: OperationProposalBinding = {
   connectionId: access.connectionId,
   accountFingerprint: access.accountFingerprint,
   vaultAccountId: "42",
-  assetId: access.assetId,
+  assetId: TEST_FIREBLOCKS_INTENT.assetId,
   sourceAddress: owner,
 };
 const context = {
