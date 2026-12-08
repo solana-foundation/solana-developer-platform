@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import type { CustodyOperation } from "@sdp/custody/client";
 import {
   PROVIDER_CALL_FAILURES,
+  type ProviderCallConflictReason,
   ProviderCallError,
   type ProviderCallFailure,
+  type ProviderCallFault,
 } from "@sdp/custody/outcome";
 import { SigningError, type SigningErrorCode } from "@sdp/custody/signing";
 import { SdpEarnError, type SdpEarnErrorCode } from "@sdp/earn/errors";
@@ -14,6 +17,7 @@ import {
   SdpRpcError,
   type SdpRpcErrorCode,
 } from "@sdp/rpc/errors";
+import type { CustodyProvider } from "@sdp/types/custody";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { HTTPException } from "hono/http-exception";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -684,45 +688,102 @@ const HANDLED_ERRORS: HandledError[] = [
 
 const errorCodeBody = z.object({ error: z.object({ code: z.string() }) });
 
-// Each kind with the provider HTTP status it carries here, and what the caller and the log see.
+/** The provider and operation every failure below is thrown under. */
+const TRANSFER_READ = { provider: "fireblocks", operation: "transfer.read" } as const;
+
+// Each kind with the fault and provider HTTP status it carries here, and what the caller and the log see.
 const PROVIDER_CALL_ANSWERS = {
-  no_answer: { providerStatus: null, status: 502, code: "CUSTODY_ERROR", logged: "no_answer" },
+  no_answer: {
+    fault: { kind: "no_answer" },
+    providerStatus: null,
+    status: 502,
+    code: "CUSTODY_ERROR",
+    message: "Fireblocks did not answer. Check provider status and try again.",
+    details: TRANSFER_READ,
+    logged: "no_answer",
+  },
   provider_fault: {
+    fault: { kind: "provider_fault" },
     providerStatus: 503,
     status: 502,
     code: "CUSTODY_ERROR",
+    message: "Fireblocks could not complete the request. Check provider status and try again.",
+    details: TRANSFER_READ,
     logged: "provider_fault_503",
   },
   unreadable_answer: {
+    fault: { kind: "unreadable_answer" },
     providerStatus: 207,
     status: 502,
     code: "CUSTODY_ERROR",
+    message: "Fireblocks returned an answer SDP could not read.",
+    details: TRANSFER_READ,
     logged: "unreadable_answer_207",
   },
   invalid_signature: {
+    fault: { kind: "invalid_signature" },
     providerStatus: 201,
     status: 502,
     code: "CUSTODY_ERROR",
+    message: "Fireblocks returned a signature SDP could not accept.",
+    details: TRANSFER_READ,
     logged: "invalid_signature_201",
   },
-  conflict: { providerStatus: 409, status: 409, code: "CONFLICT", logged: "conflict_409" },
-  credential: { providerStatus: 401, status: 400, code: "BAD_REQUEST", logged: "credential_401" },
+  conflict: {
+    fault: { kind: "conflict", reason: "provider_reported" },
+    providerStatus: 409,
+    status: 409,
+    code: "CONFLICT",
+    message:
+      "Fireblocks reports a conflicting request. Check the request's status before trying again.",
+    details: { ...TRANSFER_READ, reason: "provider_reported" },
+    logged: "conflict_provider_reported_409",
+  },
+  credential: {
+    fault: { kind: "credential" },
+    providerStatus: 401,
+    status: 400,
+    code: "BAD_REQUEST",
+    message: "Fireblocks refused this credential. Check the provider API user and try again.",
+    details: TRANSFER_READ,
+    logged: "credential_401",
+  },
   rate_limited: {
+    fault: { kind: "rate_limited" },
     providerStatus: 429,
     status: 503,
     code: "PROVIDER_UNAVAILABLE",
+    message: "Fireblocks is limiting requests. Try again shortly.",
+    details: TRANSFER_READ,
     logged: "rate_limited_429",
   },
-  rejected: { providerStatus: 422, status: 502, code: "CUSTODY_ERROR", logged: "rejected_422" },
+  rejected: {
+    fault: { kind: "rejected" },
+    providerStatus: 422,
+    status: 502,
+    code: "CUSTODY_ERROR",
+    message: "Fireblocks rejected the request.",
+    details: TRANSFER_READ,
+    logged: "rejected_422",
+  },
 } as const satisfies Record<
   ProviderCallFailure,
-  { providerStatus: number | null; status: number; code: ErrorCode; logged: string }
+  {
+    fault: ProviderCallFault;
+    providerStatus: number | null;
+    status: number;
+    code: ErrorCode;
+    message: string;
+    details:
+      | { provider: CustodyProvider; operation: CustodyOperation }
+      | {
+          provider: CustodyProvider;
+          operation: CustodyOperation;
+          reason: ProviderCallConflictReason;
+        };
+    logged: string;
+  }
 >;
-
-/** The whole error object, so a field the handler adds (details, provider wording) fails the parse. */
-const providerCallErrorBody = z.object({
-  error: z.strictObject({ code: z.string(), message: z.string() }),
-});
 
 describe("createApp onError error codes", () => {
   beforeEach(async () => {
@@ -755,10 +816,11 @@ describe("createApp onError error codes", () => {
       Object.hasOwn(PROVIDER_CALL_FAILURES, kind)
     )
   )(
-    "answers a %s provider call failure with its code and none of the provider's answer",
+    "answers a %s provider call failure with its code, naming the provider and operation, and none of the provider's answer",
     async (kind) => {
-      const { providerStatus, status, code, logged } = PROVIDER_CALL_ANSWERS[kind];
-      const thrown = new ProviderCallError(kind, providerStatus, {
+      const { fault, providerStatus, status, code, message, details, logged } =
+        PROVIDER_CALL_ANSWERS[kind];
+      const thrown = new ProviderCallError("fireblocks", "transfer.read", fault, providerStatus, {
         cause: new Error("Fireblocks answered: vault account frozen"),
       });
       const vendorErrors = recordLoggedEvents(["sdp_api_vendor_error"]);
@@ -773,15 +835,13 @@ describe("createApp onError error codes", () => {
       const res = await app.request(HANDLED_ERROR_PATH, {}, baseEnv);
 
       expect(res.status).toBe(status);
-      const { error } = providerCallErrorBody.parse(await res.json());
-      expect(error.code).toBe(code);
-      const answered = JSON.stringify(error);
-      expect(answered.toLowerCase()).not.toContain("fireblocks");
-      expect(answered).not.toContain("vault account frozen");
-      expect(answered).not.toContain(thrown.message);
-      if (providerStatus !== null) expect(answered).not.toContain(String(providerStatus));
+      // The whole body, so provider wording or the provider's HTTP status in any field fails it.
+      expect(await res.json()).toStrictEqual({
+        error: { code, message, details },
+        meta: { requestId: expect.any(String) },
+      });
       expect(vendorErrors()).toEqual([
-        ["error", expect.objectContaining({ vendor: "custody", code: logged, status })],
+        ["error", expect.objectContaining({ vendor: "fireblocks", code: logged, status })],
       ]);
     }
   );

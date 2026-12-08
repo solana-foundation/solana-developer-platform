@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it, vi } from "vitest";
-import { ProviderCallError } from "#/outcome";
+import { type ProviderCallFailure, UnattributedCallError } from "#/outcome";
 import type { CreateWalletRequest } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { inClusterScope } from "#/test/cluster-scope";
@@ -129,31 +129,43 @@ describe("Fireblocks vault provisioning", () => {
     await expect(provisioning).rejects.toMatchObject({ status, code, providerCode: 1234 });
   });
 
-  it.each<[string, Response[], Response]>([
-    ["a vault create answered HTTP 503", [], Response.json({ code: 1234 }, { status: 503 })],
-    ["a vault create answered a success with no body", [], new Response(null)],
-    ["a vault create answered a success with no vault id", [], Response.json({})],
+  it.each<[string, Response[], Response, ProviderCallFailure]>([
+    [
+      "a vault create answered HTTP 503",
+      [],
+      Response.json({ code: 1234 }, { status: 503 }),
+      "provider_fault",
+    ],
+    ["a vault create answered a success with no body", [], new Response(null), "unreadable_answer"],
+    [
+      "a vault create answered a success with no vault id",
+      [],
+      Response.json({}),
+      "unreadable_answer",
+    ],
     [
       "an asset add answered HTTP 503",
       [Response.json({ id: "0" })],
       Response.json({ code: 1234 }, { status: 503 }),
+      "provider_fault",
     ],
     [
       "an address read answered HTTP 503",
       [Response.json({ id: "0" }), Response.json({})],
       Response.json({ code: 1234 }, { status: 503 }),
+      "provider_fault",
     ],
-  ])("leaves the create's outcome unknown on %s", async (_case, before, answer) => {
+  ])("leaves the create's outcome unknown on %s", async (_case, before, answer, kind) => {
     const fetch = stubProviderFetch();
     for (const earlier of before) fetch.mockResolvedValueOnce(earlier);
     fetch.mockResolvedValueOnce(answer);
 
     const provisioning = provision(noSleep);
 
-    await expect(provisioning).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(provisioning).rejects.toBeInstanceOf(UnattributedCallError);
     await expect(provisioning).rejects.toMatchObject({
+      fault: { kind },
       httpStatus: answer.status,
-      outcome: "unknown",
     });
   });
 });
