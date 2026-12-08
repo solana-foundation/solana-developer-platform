@@ -20,7 +20,7 @@ export type EarnTabId = (typeof EARN_TABS)[number]["id"];
  */
 export const EARN_MOVEMENT_PARAM = "transaction";
 
-/** The query parameter that preselects a strategy on the Integration tab. */
+/** The query parameter that preselects a strategy on the Embed tab. */
 export const EARN_STRATEGY_PARAM = "strategy";
 
 /**

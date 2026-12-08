@@ -235,7 +235,7 @@ describe("Earn in the shell", () => {
       const container = renderEarn({ ...dashboardFlagsAt("beta"), custody });
 
       const tabs = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-      expect(tabs).toEqual(["Strategies", "Movements", "Customers", "Integration"]);
+      expect(tabs).toEqual(["Strategies", "Movements", "Customers", "Embed"]);
     }
   );
 

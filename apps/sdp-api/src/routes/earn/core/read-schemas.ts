@@ -1,5 +1,7 @@
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
+import { withOpenApi } from "@/openapi/schemas/base";
+import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
 import {
   earnVaultPositionsQuerySchema,
   earnWalletPositionsQuerySchema,
@@ -106,11 +108,14 @@ export const earnPositionsQuerySchema = z
       .max(128)
       .describe("One SDP custody wallet's positions. Can't be combined with ownerAddress.")
       .optional(),
-    ownerAddress: earnWalletPositionsQuerySchema.shape.ownerAddress
-      .describe(
-        "One owner address's positions, never a custody wallet's. Can't be combined with walletId."
-      )
-      .optional(),
+    ownerAddress: withOpenApi(
+      earnWalletPositionsQuerySchema.shape.ownerAddress
+        .describe(
+          "One owner address's positions, never a custody wallet's. Can't be combined with walletId."
+        )
+        .optional(),
+      { param: { example: EARN_OWNER_ADDRESS_EXAMPLE } }
+    ),
     sourceType: z
       .enum(["wallet", "address"])
       .describe(
