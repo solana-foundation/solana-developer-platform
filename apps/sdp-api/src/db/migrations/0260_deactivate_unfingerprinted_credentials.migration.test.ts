@@ -24,6 +24,9 @@ const ORG = "org_0260";
 const SANDBOX = "proj_0260";
 const PRODUCTION = "proj_0260_production";
 const FINGERPRINT_CHECK = "provider_credentials_credential_fingerprint_check";
+const VAULT_CHECK = "custody_connections_fireblocks_vault_check";
+/** A rollback window still open when the migration runs. */
+const OPEN_WINDOW = "2999-01-01T00:00:00.000Z";
 let client: Client;
 
 /** A credential held in Secret Manager; a `creating` one has no version yet. */
@@ -94,6 +97,21 @@ async function seedConnection(
       status,
       accountFingerprint,
     ]
+  );
+}
+
+/** Records `metadata` on a credential, as its setup did. */
+async function setDisplayMetadata(credentialId: string, metadata: Record<string, string>) {
+  await client.query("UPDATE provider_credentials SET display_metadata = $1 WHERE id = $2", [
+    JSON.stringify(metadata),
+    credentialId,
+  ]);
+}
+
+async function clearVault(connectionId: string) {
+  await client.query(
+    "UPDATE custody_connections SET fireblocks_vault_account_id = NULL WHERE id = $1",
+    [connectionId]
   );
 }
 
@@ -229,6 +247,82 @@ describe("0260 deactivate unfingerprinted credentials", () => {
     expect(rows).toEqual([["cw_inactive", "conn_privy_active", "inactive"]]);
   });
 
+  it("fills a Fireblocks Connection still without a vault from its credential, keeping one already set", async () => {
+    await setDisplayMetadata("pcred_fireblocks_pending", { primaryVaultId: "8" });
+    await seedStored("pcred_fireblocks_fingerprinted", "fireblocks", PRODUCTION);
+    await client.query(
+      "UPDATE provider_credentials SET credential_fingerprint = 'sha256:api-user' WHERE id = $1",
+      ["pcred_fireblocks_fingerprinted"]
+    );
+    await setDisplayMetadata("pcred_fireblocks_fingerprinted", { primaryVaultId: "9" });
+    await seedConnection(
+      "conn_fireblocks_unfilled",
+      "pcred_fireblocks_fingerprinted",
+      "fireblocks",
+      PRODUCTION,
+      "pending",
+      null
+    );
+    await clearVault("conn_fireblocks_unfilled");
+
+    await client.query(migrationSql);
+
+    const { rows } = await client.query({
+      text: "SELECT id, fireblocks_vault_account_id FROM custody_connections ORDER BY id",
+      rowMode: "array",
+    });
+    expect(rows).toEqual([
+      ["conn_fireblocks_checking", "7"],
+      ["conn_fireblocks_unfilled", "9"],
+      ["conn_privy_active", null],
+      ["conn_privy_fingerprinted", null],
+      ["conn_privy_pending", null],
+    ]);
+  });
+
+  it("ends the rollback window of a retired credential without a fingerprint, and only its", async () => {
+    await seedStored("pcred_privy_retired_fingerprinted", "privy", PRODUCTION);
+    await client.query(
+      `UPDATE provider_credentials
+          SET status = 'retired', credential_fingerprint = 'sha256:retired-app'
+        WHERE id = $1`,
+      ["pcred_privy_retired_fingerprinted"]
+    );
+    await client.query(
+      "UPDATE provider_credentials SET secret_retention_expires_at = $1 WHERE id = ANY($2)",
+      [OPEN_WINDOW, ["pcred_privy_retired", "pcred_privy_retired_fingerprinted"]]
+    );
+
+    await client.query(migrationSql);
+
+    const { rows } = await client.query({
+      text: `SELECT id, secret_retention_expires_at = $1, secret_retention_expires_at <= sdp_iso_now()
+               FROM provider_credentials
+              WHERE id = ANY($2) ORDER BY id`,
+      values: [OPEN_WINDOW, ["pcred_privy_retired", "pcred_privy_retired_fingerprinted"]],
+      rowMode: "array",
+    });
+    expect(rows).toEqual([
+      ["pcred_privy_retired", false, true],
+      ["pcred_privy_retired_fingerprinted", true, false],
+    ]);
+  });
+
+  it("then refuses a vault on a Connection that is not Fireblocks", async () => {
+    await client.query(migrationSql);
+
+    await expectSqlstate(
+      client,
+      () =>
+        client.query(
+          "UPDATE custody_connections SET fireblocks_vault_account_id = '7' WHERE id = $1",
+          ["conn_privy_fingerprinted"]
+        ),
+      CHECK_VIOLATION,
+      VAULT_CHECK
+    );
+  });
+
   it("then requires a fingerprint on a live Privy or Fireblocks credential, and none on another provider's", async () => {
     await client.query(migrationSql);
 
@@ -268,5 +362,20 @@ describe("0260 on a Connection it cannot deactivate", () => {
     if (status === "active") await seedWallet("cw_active", "conn_privy", "active");
 
     await expectSqlstate(client, () => client.query(migrationSql), RAISE_EXCEPTION);
+  });
+
+  it("fails the migration for a Fireblocks Connection whose credential recorded no vault", async () => {
+    await seedStored("pcred_fireblocks_active", "fireblocks", SANDBOX);
+    await seedConnection(
+      "conn_fireblocks",
+      "pcred_fireblocks_active",
+      "fireblocks",
+      SANDBOX,
+      "pending",
+      null
+    );
+    await clearVault("conn_fireblocks");
+
+    await expectSqlstate(client, () => client.query(migrationSql), CHECK_VIOLATION, VAULT_CHECK);
   });
 });
