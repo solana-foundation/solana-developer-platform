@@ -26518,7 +26518,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -26724,7 +26724,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 - **`status`** · `string` · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-  Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+  Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
 - **`dueBefore`** · `string` · format `date-time`
 
@@ -26784,7 +26784,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -27031,7 +27031,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -27357,7 +27357,7 @@ A prepared transaction the subscriber signed.
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -27685,7 +27685,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -28007,7 +28007,7 @@ Takes no fields: SDP derives every account.
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -28329,7 +28329,7 @@ Takes no fields.
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -28585,7 +28585,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -29242,7 +29242,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
       - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. `expired` is legacy: SDP no longer sets it.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
