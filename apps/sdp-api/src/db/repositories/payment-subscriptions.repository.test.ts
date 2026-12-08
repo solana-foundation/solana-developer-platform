@@ -323,6 +323,45 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     ).toMatchObject({ activation_claimed_at: null });
   });
 
+  it("leaves a draft whose activation is claimed or saved unarchived", async () => {
+    const draft = await seedDraft("psp_direct_archive_claim");
+    const claimedAt = "2026-12-07T12:00:00.000Z";
+    const claimed = required(
+      await repo.claimPlanActivation({
+        ...key("psp_direct_archive_claim"),
+        expectedUpdatedAt: draft.updated_at,
+        claimedAt,
+        staleBefore: "2026-12-07T11:45:00.000Z",
+      })
+    );
+    const archive = (claimStaleBefore: string) =>
+      repo.archivePlan({
+        ...key("psp_direct_archive_claim"),
+        updatedAt: "2026-12-07T12:30:00.000Z",
+        claimStaleBefore,
+      });
+    // A live claim holds the draft.
+    expect(await archive("2026-12-07T11:50:00.000Z")).toBeNull();
+    const saved = required(
+      await repo.recordPlanActivationSend({
+        ...key("psp_direct_archive_claim"),
+        signature: "sig_archive",
+        lastValidBlockHeight: "150",
+        claimedAt,
+        expectedUpdatedAt: claimed.updated_at,
+        updatedAt: "2026-12-07T12:01:00.000Z",
+      })
+    );
+    // A saved send holds it however old.
+    expect(await archive("2026-12-07T12:20:00.000Z")).toBeNull();
+    await repo.clearPlanActivationSend({
+      ...key("psp_direct_archive_claim"),
+      signature: "sig_archive",
+      updatedAt: saved.updated_at,
+    });
+    expect(await archive("2026-12-07T12:20:00.000Z")).toMatchObject({ status: "archived" });
+  });
+
   it("saves one activation send at a time and clears only that one", async () => {
     const seeded = await seedDraft("psp_direct_send");
     const claimedAt = new Date().toISOString();
@@ -433,12 +472,20 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
       })
     ).toBeNull();
     expect(
-      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
+      await repo.archivePlan({
+        ...key("psp_direct_active"),
+        updatedAt: activatedAt,
+        claimStaleBefore: activatedAt,
+      })
     ).toMatchObject({
       status: "archived",
     });
     expect(
-      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
+      await repo.archivePlan({
+        ...key("psp_direct_active"),
+        updatedAt: activatedAt,
+        claimStaleBefore: activatedAt,
+      })
     ).toBeNull();
   });
 
@@ -489,7 +536,9 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     ]);
     const updatedAt = new Date().toISOString();
     expect(await repo.isRecurringPaymentPlan(key(planRow.plan_id))).toBe(true);
-    expect(await repo.archivePlan({ ...key(planRow.plan_id), updatedAt })).toBeNull();
+    expect(
+      await repo.archivePlan({ ...key(planRow.plan_id), updatedAt, claimStaleBefore: updatedAt })
+    ).toBeNull();
     expect(
       await repo.updateDraftPlan({ ...key(planRow.plan_id), metadataUri: "x", updatedAt })
     ).toBeNull();
@@ -1001,5 +1050,21 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     expect(await repo.getPreparedTransactionById(keyOf("pspt_merchant"))).toMatchObject({
       status: "expired",
     });
+  });
+
+  it("cancels a paused subscription for the merchant, clearing its pause reason", async () => {
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET status = 'paused', paused_reason = 'destination_unavailable' WHERE id = ?",
+      [subscriptionId]
+    );
+    expect(
+      await repo.cancelSubscriptionForMerchant({
+        organizationId: TEST_ORG.id,
+        projectId: BUILD_PROJECT_ID,
+        subscriptionId,
+        expectedStatus: "paused",
+        canceledAt: "2026-11-17T00:01:00.000Z",
+      })
+    ).toMatchObject({ status: "canceled", paused_reason: null });
   });
 });

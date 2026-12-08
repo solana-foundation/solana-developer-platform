@@ -607,12 +607,23 @@ describe("Payments routes — subscriptions", () => {
     ).parse(await (await build()).json()).data;
     expect(rebuilt.preparedTransaction.id).toBe(built.preparedTransaction.id);
 
+    const submitPath = `${SUBSCRIPTIONS}/${created.id}/prepared-transactions/${built.preparedTransaction.id}/submit`;
+    // Submit broadcasts, so it refuses a request without a key before reading it.
+    const unkeyed = await send(
+      "POST",
+      submitPath,
+      { signedTransaction: built.preparedTransaction.transaction },
+      null
+    );
+    expect(unkeyed.status).toBe(400);
+    expect((await errorOf(unkeyed)).code).toBe("IDEMPOTENCY_KEY_REQUIRED");
+
     // The unsigned build itself is refused at submit: the subscriber's signature is missing.
     const submitRes = await send(
       "POST",
-      `${SUBSCRIPTIONS}/${created.id}/prepared-transactions/${built.preparedTransaction.id}/submit`,
+      submitPath,
       { signedTransaction: built.preparedTransaction.transaction },
-      null
+      crypto.randomUUID()
     );
     expect(submitRes.status).toBe(400);
     expect((await errorOf(submitRes)).message).toBe(

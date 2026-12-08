@@ -29,12 +29,14 @@ import type { Env } from "@/types/env";
 
 const ACTIVATION_IN_FLIGHT =
   "This plan's activation was sent and has not landed yet. Retry once it settles.";
+const DESTINATION_NOT_LIVE =
+  "The plan's destination is no longer active. Set a live destination before activating it.";
 const ACTIVATION_CLAIMED = "This plan is being activated. Retry once that activation settles.";
 /**
  * How long an activation holds its claim before another may take it over. It outlasts the
  * custody signing bound, so a claim is only taken from an activation that died holding it.
  */
-const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
+export const ACTIVATION_CLAIM_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Activates a direct subscription plan (PRO-2493): SDP signs `createPlan` with the plan's owner
@@ -248,6 +250,10 @@ async function sendCreatePlan(input: {
     pullers: [terms.puller],
     tokenProgram: terms.runtime.tokenProgram,
   });
+  // Checked again when the send is saved, so a destination archived while custody signs stops it.
+  if (!(await repo.isDirectPlanDestinationLive(key))) {
+    throw conflict(DESTINATION_NOT_LIVE);
+  }
   const claimedAt = new Date();
   const claimToken = claimedAt.toISOString();
   const claimed = await repo.claimPlanActivation({
@@ -281,7 +287,11 @@ async function sendCreatePlan(input: {
             updatedAt: new Date().toISOString(),
           });
           if (row === null) {
-            throw conflict("Subscription plan changed concurrently");
+            throw conflict(
+              (await repo.isDirectPlanDestinationLive(key))
+                ? "Subscription plan changed concurrently"
+                : DESTINATION_NOT_LIVE
+            );
           }
           expectedUpdatedAt = row.updated_at;
           sendSaved = true;

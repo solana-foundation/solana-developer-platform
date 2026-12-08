@@ -373,10 +373,19 @@ export interface PaymentSubscriptionsRepository {
   updateDraftPlan(
     input: UpdateDraftSubscriptionPlanInput
   ): Promise<PaymentSubscriptionPlanRow | null>;
-  /** Archives a `draft` or `active` plan. */
+  /**
+   * Archives a `draft` or `active` plan. A draft whose activation send is saved, or claimed
+   * since `claimStaleBefore`, is left as it is: that send may still land on chain.
+   */
   archivePlan(
-    params: DirectPlanKey & { updatedAt: string }
+    params: DirectPlanKey & { updatedAt: string; claimStaleBefore: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
+  /**
+   * Whether a direct plan's destination is still live: an active counterparty and account, or an
+   * active wallet still at the plan's address. Activation checks it before signing, and
+   * collection pauses the subscription when it is not.
+   */
+  isDirectPlanDestinationLive(params: DirectPlanKey): Promise<boolean>;
   /**
    * Claims a draft's activation before its owner wallet signs: while no send is saved, the row
    * is the version the activation read, and no claim is newer than `staleBefore`.
@@ -390,8 +399,9 @@ export interface PaymentSubscriptionsRepository {
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
    * Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved,
-   * this activation still holds its claim, and the row is still the version the send was built
-   * from. The saved send then holds the plan, so the claim clears.
+   * this activation still holds its claim, the row is still the version the send was built
+   * from, and its destination is still live. The saved send then holds the plan, so the claim
+   * clears.
    */
   recordPlanActivationSend(
     params: DirectPlanKey & {
@@ -597,11 +607,6 @@ export interface PaymentSubscriptionsRepository {
   updateCollectionAttempt(
     input: UpdatePaymentSubscriptionCollectionAttemptInput
   ): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
-  /**
-   * Whether a direct plan's destination is still live: an active counterparty and account, or an
-   * active wallet still at the plan's address. Collection pauses the subscription when it is not.
-   */
-  isDirectPlanDestinationLive(params: DirectPlanKey): Promise<boolean>;
   /**
    * Saves a direct collection's signed send before it is broadcast, only while the attempt is
    * `processing` with no send saved, its subscription is still collectible, its plan still
