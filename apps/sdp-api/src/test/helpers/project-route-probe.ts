@@ -13,6 +13,7 @@ export const NO_PROJECT_ROUTES: readonly (readonly [RegExp, string])[] = [
   [/^\/admin\//, "operator routes behind their own credential"],
   [/^\/v1\/(organizations|onboarding|places)(\/|$)/, "organization-scoped, no project"],
   [/^\/v1\/members(\/me)?$/, "membership reads and leaving, no project (ADR 0012)"],
+  [/^\/v1\/members\/me\/alert-emails$/, "the caller's own alert email preferences, no project"],
   [
     /^\/v1\/members\/:memberId\/api-keys$/,
     "reads one member's keys across every project, so no single project (HOO-2301)",

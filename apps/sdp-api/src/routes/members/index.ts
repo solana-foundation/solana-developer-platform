@@ -10,11 +10,11 @@ import { idempotent } from "@/middleware/idempotency";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { publicRoute, requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
+import { alertEmailPreferences } from "@/routes/alert-email-preferences";
 import type { Env } from "@/types/env";
 import {
   authorizeOrganizationInvitation,
   authorizeOrganizationMember,
-  getAlertEmailPreferences,
   getCurrentMember,
   inviteMember,
   leaveOrganization,
@@ -22,15 +22,9 @@ import {
   listMembers,
   removeMember,
   revokeInvitation,
-  setAlertEmailPreferences,
   updateMemberRole,
 } from "./handlers";
-import {
-  alertEmailPreferencesSchema,
-  inviteSchema,
-  memberParamsSchema,
-  updateMemberRoleSchema,
-} from "./schemas";
+import { inviteSchema, memberParamsSchema, updateMemberRoleSchema } from "./schemas";
 
 export const members = new Hono<{ Bindings: Env }>();
 
@@ -44,19 +38,8 @@ members.use("*", requireHumanSession());
 // project context because idempotency keys are scoped to a project.
 members.get("/", requireAction("members.read"), listMembers);
 members.get("/me", requireAction("members.read"), getCurrentMember);
-// A person's own alert email preferences: only they read or set them, and a PUT replaces the whole
-// list, so a repeat sets the same value and needs no Idempotency-Key.
-members.get(
-  "/me/alert-emails",
-  publicRoute("signed-in members only: reads the caller's own alert email preferences"),
-  getAlertEmailPreferences
-);
-members.put(
-  "/me/alert-emails",
-  publicRoute("signed-in members only: sets the caller's own alert email preferences"),
-  validateBody(alertEmailPreferencesSchema),
-  setAlertEmailPreferences
-);
+// The caller's own alert email preferences, a child of their membership (routes/alert-email-preferences).
+members.route("/me/alert-emails", alertEmailPreferences);
 members.post(
   "/invitations",
   projectContextMiddleware(),

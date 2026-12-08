@@ -4,8 +4,8 @@ import { MAINNET_ACCESS_STATES } from "@sdp/types/mainnet-access";
 import { ORGANIZATION_STATUSES, ORGANIZATION_TIERS } from "@sdp/types/organizations";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
 import { z } from "zod";
+import { alertEmailPreferencesSchema as alertEmailPreferencesSchemaBase } from "@/routes/alert-email-preferences/schemas";
 import {
-  alertEmailPreferencesSchema as alertEmailPreferencesSchemaBase,
   inviteSchema as inviteSchemaBase,
   updateMemberRoleSchema as updateMemberRoleSchemaBase,
 } from "@/routes/members/schemas";

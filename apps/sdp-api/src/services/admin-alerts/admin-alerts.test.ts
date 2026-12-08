@@ -766,6 +766,26 @@ describe("admin alert emails (HOO-2299)", () => {
       expect(stored?.muted_alert_topics).toEqual([]);
     });
 
+    it("keeps a topic a newer revision stored, and reads only the ones it knows", async () => {
+      await muteTopics(TEST_USER.id, ["api_keys", "from_a_newer_revision"]);
+      const read = await app.request(
+        "/v1/members/me/alert-emails",
+        { headers: { Authorization: `Bearer ${adminToken}` } },
+        env
+      );
+      expect((await read.json()).data).toEqual({ mutedTopics: ["api_keys"] });
+
+      const response = await setPreferences(["custody_policy"]);
+      expect((await response.json()).data).toEqual({ mutedTopics: ["custody_policy"] });
+      const stored = await asWorker(() =>
+        getDb(env).queryOne<{ muted_alert_topics: string[] }>(
+          "SELECT muted_alert_topics FROM organization_members WHERE user_id = ?",
+          [TEST_USER.id]
+        )
+      );
+      expect(stored?.muted_alert_topics).toEqual(["custody_policy", "from_a_newer_revision"]);
+    });
+
     it("refuses a topic that is always sent or unknown", async () => {
       expect((await setPreferences(["money_movement"])).status).toBe(400);
       expect((await setPreferences(["members"])).status).toBe(400);
