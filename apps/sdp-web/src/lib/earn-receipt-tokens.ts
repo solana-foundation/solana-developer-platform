@@ -1,5 +1,6 @@
 "use client";
 
+import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { useParams } from "next/navigation";
@@ -169,7 +170,9 @@ export function withReceiptHoldingValues(
     // such), else a dollar for a well-known USD stablecoin; anything else stays out.
     const unitPrice = resolveUsdUnitPrice(holding.tokenMint, balances);
     if (unitPrice === null) return balance;
-    const usdValue = Number(value) * unitPrice;
+    // `receiptHoldingValue` vouched for `value` as a decimal, and the price is finite. The
+    // product is exact; it turns into a number only for the display total.
+    const usdValue = Number(multiplyDecimalAmounts(value, decimalStringFromNumber(unitPrice)));
     return Number.isFinite(usdValue) ? { ...balance, usdValue } : balance;
   });
 }
