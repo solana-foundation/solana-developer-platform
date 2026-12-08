@@ -84,7 +84,7 @@ Per-balance fields:
 
 ## Pricing freshness
 
-SDP prices balances only on mainnet. In a sandbox project on devnet, `usdPrice` and `usdValue` are always absent.
+In a sandbox project on devnet, SDP prices only well-known tokens (SOL and the listed stablecoins), at their mainnet price, so a devnet balance reads like its production counterpart. Devnet tokens have no market value, and any other devnet mint has no `usdPrice` or `usdValue`.
 
 `usdPrice` is a display estimate from Tokens.xyz. SDP caches each price for up to 60 seconds. Some source snapshots refresh hourly; SDP omits snapshots older than two hours or without a timestamp. The snapshot timestamp doesn't prove when its underlying price was observed.
 

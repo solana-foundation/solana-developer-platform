@@ -45,8 +45,9 @@ the web server resolves (`http://sdp-api:8787` in Docker).
 Dollar totals come from `payments/payments-overview.utils.ts`:
 `resolveTotalBalance` sums held rows only and is null when nothing held has a
 price, `formatTotalBalance` shows that null as a dash, and
-`UnpricedHoldingsHint` sits beside a total that leaves holdings out. Off
-mainnet the API prices no mint, so SOL arrives unpriced on devnet. Value a
+`UnpricedHoldingsHint` sits beside a total that leaves holdings out. On
+devnet the API prices only well-known tokens, at their mainnet price (SOL is
+priced; a mint anyone created stays unpriced). Value a
 token by its market price or, for a well-known USD stablecoin, by its mint;
 never by its symbol, since anyone can mint a "USDC".
 

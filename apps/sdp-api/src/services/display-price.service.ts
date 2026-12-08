@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { type SolanaCluster, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { logEvent } from "@/runtime/money-path-events";
 import { createDisplayPriceStore } from "@/services/display-price-store";
 import { createMintLookupCache } from "@/services/mint-lookup-cache";
@@ -19,6 +20,19 @@ const MAX_REQUESTS_IN_FLIGHT = 2;
 const priceCache = createMintLookupCache<DisplayPriceAnswer>(PRICE_CACHE_TTL_MS, {
   expiresAtOf: (price) => price.expiresAt,
 });
+/**
+ * Each off-mainnet mint of a well-known token, keyed `cluster:mint`, mapped to that token's
+ * mainnet mint. Only these are priced off mainnet: a devnet mint anyone created has no market.
+ */
+const MAINNET_MINT_BY_CLUSTER_MINT: ReadonlyMap<string, string> = new Map(
+  Object.values(WELL_KNOWN_TOKENS).flatMap(({ mints }) => {
+    const mainnet = mints["mainnet-beta"]?.address;
+    if (!mainnet) return [];
+    return (Object.entries(mints) as [SolanaCluster, { address: string }][])
+      .filter(([cluster]) => cluster !== "mainnet-beta")
+      .map(([cluster, mint]) => [`${cluster}:${mint.address}`, mainnet] as const);
+  })
+);
 let activeRequests = 0;
 const requestWaiters = new Set<() => void>();
 let nextMissingKeyReportAt = 0;
@@ -162,7 +176,11 @@ async function fetchMissingPrices(
 }
 
 /**
- * Display-only USD estimates from Tokens.xyz, keyed by mainnet mint.
+ * Display-only USD estimates from Tokens.xyz, keyed by the requested mint.
+ *
+ * On mainnet every mint is looked up. Off mainnet only a well-known token's mint is priced, at
+ * its mainnet mint's price (devnet SOL at SOL's), so a sandbox wallet reads like the production
+ * one it rehearses; any other devnet mint stays unpriced. Both read the same mainnet cache.
  *
  * Prices and confirmed absences are cached for 60 seconds across replicas.
  * Shared mint leases collapse concurrent misses; a shared per-key quota bounds
@@ -178,7 +196,18 @@ export async function fetchDisplayUsdPrices(
   mints: string[]
 ): Promise<Map<string, number>> {
   const { cluster } = currentClusterScope();
-  if (cluster !== "mainnet-beta") return new Map();
+  // The mainnet mint each requested mint is priced as, by requested mint.
+  const priceAs = new Map<string, string>();
+  for (const mint of mints) {
+    const trimmed = mint.trim();
+    if (trimmed === "") continue;
+    const mainnetMint =
+      cluster === "mainnet-beta"
+        ? trimmed
+        : MAINNET_MINT_BY_CLUSTER_MINT.get(`${cluster}:${trimmed}`);
+    if (mainnetMint) priceAs.set(trimmed, mainnetMint);
+  }
+  if (priceAs.size === 0) return new Map();
   const apiKey = env.TOKENS_XYZ_API_KEY?.trim();
   if (!apiKey) {
     const now = Date.now();
@@ -190,14 +219,17 @@ export async function fetchDisplayUsdPrices(
     return new Map();
   }
   nextMissingKeyReportAt = 0;
-  const snapshots = await priceCache.lookup(cluster, mints, (missing) =>
-    fetchMissingPrices(env, apiKey, missing)
+  const snapshots = await priceCache.lookup(
+    "mainnet-beta",
+    [...new Set(priceAs.values())],
+    (missing) => fetchMissingPrices(env, apiKey, missing)
   );
   const prices = new Map<string, number>();
   const now = Date.now();
-  for (const [mint, price] of snapshots) {
+  for (const [mint, mainnetMint] of priceAs) {
+    const price = snapshots.get(mainnetMint);
     if (
-      price.kind === "priced" &&
+      price?.kind === "priced" &&
       price.expiresAt > now &&
       snapshotAgeIsAllowed(price.snapshotFetchedAt, now)
     ) {

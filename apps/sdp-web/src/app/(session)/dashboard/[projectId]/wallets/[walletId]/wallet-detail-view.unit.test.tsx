@@ -34,7 +34,7 @@ import { WalletDetailView } from "./wallet-detail-view";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const USDC = WELL_KNOWN_TOKENS.USDC;
-// A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
+// The balances below carry no API price, so USDC is valued by its mint.
 const USDC_MINT = requiredWellKnownMint("USDC", "devnet");
 const WALLET_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets/wallet_one`;
 const ACTIVITY_PATH = "/api/dashboard/wallets/wallet_one/activity";
