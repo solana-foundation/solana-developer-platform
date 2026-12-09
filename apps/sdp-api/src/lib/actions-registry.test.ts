@@ -152,13 +152,14 @@ describe("implication", () => {
 });
 
 describe("API key limits", () => {
-  it("never lets a key hold key, member, organization administration, projects, feedback, or configure", () => {
+  it("never lets a key hold keys, members, organizations, projects, feedback, or configure", () => {
     expect([...API_KEY_FORBIDDEN_ACTIONS].sort()).toEqual(
       [
         "api_keys.read",
         "api_keys.manage",
         "members.read",
         "members.manage",
+        "organizations.read",
         "organizations.manage",
         "projects.read",
         "projects.manage",

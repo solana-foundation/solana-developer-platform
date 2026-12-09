@@ -83,7 +83,7 @@ describe("API key grants schema", () => {
   it.each([
     "api_keys.manage",
     "members.read",
-    "organizations.manage",
+    "organizations.read",
     "projects.read",
     "wallets.configure",
   ])("refuses %s, which no API key may hold", (grant) => {

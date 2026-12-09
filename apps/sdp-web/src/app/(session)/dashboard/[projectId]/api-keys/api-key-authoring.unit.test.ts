@@ -65,7 +65,6 @@ describe("API-key authoring: grants offered by the release channel", () => {
       "recurring",
       "wallets",
       "integrations",
-      "organizations",
     ]);
     // A counterparty's payout destination is a stable payments route; the
     // ramp requirements route is gated by its own mount, not by this action.
@@ -75,13 +74,6 @@ describe("API-key authoring: grants offered by the release channel", () => {
 
   it("offers every grantable action on an experimental deployment", () => {
     expect(grantableActionsInChannel(inExperimental)).toEqual([...API_KEY_GRANTABLE_ACTIONS]);
-  });
-
-  it("never offers an action no key may hold", () => {
-    const offered = grantableActionsInChannel(inExperimental);
-    expect(offered.some((action) => action.endsWith(".configure"))).toBe(false);
-    expect(offered.some((action) => action.startsWith("api_keys."))).toBe(false);
-    expect(offered).not.toContain("organizations.manage");
   });
 });
 

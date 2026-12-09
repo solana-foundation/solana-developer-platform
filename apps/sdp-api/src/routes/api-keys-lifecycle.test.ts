@@ -692,28 +692,27 @@ describe("API key lifecycle", () => {
     }
   );
 
-  it("refuses to create a key holding projects.read, and stores none", async () => {
-    const response = await app.request(
-      "/v1/api-keys",
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          name: "Project reader",
-          grants: ["projects.read"],
-          walletScope: "all",
-        }),
-      },
-      env
-    );
+  it.each(["projects.read", "organizations.read"])(
+    "refuses to create a key holding %s, and stores none",
+    async (grant) => {
+      const response = await app.request(
+        "/v1/api-keys",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ name: "Forbidden reader", grants: [grant], walletScope: "all" }),
+        },
+        env
+      );
 
-    expect(response.status).toBe(400);
-    const body = z
-      .object({ error: z.object({ message: z.string() }) })
-      .parse(await response.json());
-    expect(body.error.message).toContain("API keys cannot hold: projects.read");
-    expect(
-      await getDb(env).queryMany("SELECT id FROM api_keys WHERE name = 'Project reader'")
-    ).toEqual([]);
-  });
+      expect(response.status).toBe(400);
+      const body = z
+        .object({ error: z.object({ message: z.string() }) })
+        .parse(await response.json());
+      expect(body.error.message).toContain(`API keys cannot hold: ${grant}`);
+      expect(
+        await getDb(env).queryMany("SELECT id FROM api_keys WHERE name = 'Forbidden reader'")
+      ).toEqual([]);
+    }
+  );
 });

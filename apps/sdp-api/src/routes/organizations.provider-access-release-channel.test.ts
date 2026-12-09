@@ -7,8 +7,8 @@ import { app } from "@/index";
 import { env } from "@/test/helpers/env";
 import {
   installPaymentsRouteTestHooks,
-  TEST_API_KEY,
   TEST_ORG,
+  testAdminSessionHeaders,
 } from "@/test/helpers/payments-routes";
 
 // provider-access must evaluate the same ramp provider stages as the ramp routes:
@@ -27,7 +27,7 @@ const providerAccessSchema = z.object({
 async function rampsEnabled(on: typeof app, releaseChannel: string) {
   const response = await on.request(
     `/v1/organizations/${TEST_ORG.id}/provider-availability`,
-    { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+    { headers: await testAdminSessionHeaders() },
     { ...env, SDP_RELEASE_CHANNEL: releaseChannel }
   );
   expect(response.status).toBe(200);
