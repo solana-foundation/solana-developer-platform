@@ -73,6 +73,7 @@ export const ACTION_MODULES = {
   // Core administration
   api_keys: { owner: "core", verbs: ["read", "manage"] },
   projects: { owner: "core", verbs: ["read", "manage"] },
+  integrations: { owner: "core", verbs: ["read"] },
   members: { owner: "core", verbs: ["read", "manage"] },
   organizations: { owner: "core", verbs: ["read", "manage"] },
   // Dashboard feedback to the SDP team (an email through Iterable): a person, never a key.
@@ -180,14 +181,14 @@ function isApiKeyForbiddenAction(action: Action): boolean {
     module === "members" ||
     module === "feedback" ||
     action === "organizations.manage" ||
-    action === "projects.manage" ||
+    module === "projects" ||
     actionVerbOf(action) === "configure"
   );
 }
 
 /**
  * Actions an API key may never hold: key, member, organization and project
- * administration, dashboard feedback, and every provider or credential setup. Key create and
+ * administration, project reads, dashboard feedback, and every provider or credential setup. Key create and
  * update refuse them, and authorization refuses them for a key even when a
  * stored row names one.
  */

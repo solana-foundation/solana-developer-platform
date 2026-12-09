@@ -58,14 +58,16 @@ function named(
 
 /**
  * What an organization a mainnet-only deployment does not admit may still do: read its own
- * organization, projects (it has none it can see) and members. Two routes go further, each
- * marking itself exempt (`organizationAdmissionExempt`): requesting mainnet access, and the Earn
- * exits and reads a production project keeps after losing the entitlement. Everything else,
+ * organization, projects (it has none it can see), the integrations catalog and members. Two
+ * routes go further, each marking itself exempt (`organizationAdmissionExempt`): requesting
+ * mainnet access, and the Earn exits and reads a production project keeps after losing the
+ * entitlement. Everything else,
  * changing the organization's settings and inviting members included, waits for approval.
  */
 const NOT_ADMITTED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   "organizations.read",
   "projects.read",
+  "integrations.read",
   "members.read",
 ]);
 

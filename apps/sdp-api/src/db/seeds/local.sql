@@ -51,7 +51,7 @@ INSERT INTO api_keys (
       'payment_requests.read', 'payment_requests.manage', 'counterparties.read',
       'counterparties.manage', 'counterparties.execute', 'transactions.read', 'recurring.read',
       'recurring.manage', 'recurring.execute', 'wallets.read', 'wallets.manage', 'wallets.execute',
-      'compliance.execute', 'projects.read', 'organizations.read'
+      'compliance.execute', 'integrations.read', 'organizations.read'
     ])),
     'standard',
     'active'
