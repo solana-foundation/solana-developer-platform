@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { aroundEach, describe, expect, it } from "vitest";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
@@ -6,14 +5,8 @@ import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
 import { fromProvider } from "@/test/helpers/safe-proxy";
-import { checkByokCredential, credentialFingerprint, credentialPayload } from "./byok-credential";
+import { checkByokCredential, credentialFingerprint } from "./byok-credential";
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const fields = {
-  apiKey: "tenant-api-key",
-  apiSecretPem: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
-  vaultAccountId: "0",
-};
 const address = syntheticAddress(1);
 const CREDENTIAL = { mode: "byok", ref: "projects/sdp-test/secrets/pcred_1/versions/1" } as const;
 const VAULT_0 = { provider: "fireblocks", vaultAccountId: "0" } as const;
@@ -48,16 +41,6 @@ describe("credentialFingerprint", () => {
 });
 
 describe("Fireblocks BYOK credentials", () => {
-  it("stores an RSA key in PKCS#8 form and refuses anything else", () => {
-    expect(credentialPayload("fireblocks", fields)).toMatchObject({
-      apiKey: fields.apiKey,
-      vaultAccountId: fields.vaultAccountId,
-      apiSecretPem: expect.stringContaining("BEGIN PRIVATE KEY"),
-    });
-    expect(() => credentialPayload("fireblocks", { ...fields, apiSecretPem: "invalid" })).toThrow();
-    expect(() => credentialPayload("fireblocks", { appId: "app", appSecret: "secret" })).toThrow();
-  });
-
   it("checks with one address read through Safe Proxy under the stored credential, proposing nothing", async () => {
     const fetch = stubProviderFetch().mockResolvedValueOnce(
       fromProvider({ addresses: [{ address }] })

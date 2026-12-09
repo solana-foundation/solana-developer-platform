@@ -1,22 +1,26 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PROVIDER_CREDENTIAL_STATUSES } from "@sdp/types/custody";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { rootLogger } from "@/runtime/logger";
-import type { CredentialSecretStore } from "@/services/credential-secret-store";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
-import { env } from "@/test/helpers/env";
+import { env as baseEnv } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { cleanupRetiredProviderCredentialSecrets } from "./cleanup-provider-credential-secrets";
 
-const createCredentialSecretStore = vi.hoisted(() => vi.fn());
-const destroyVersion = vi.hoisted(() => vi.fn());
-const listVersions = vi.hoisted(() => vi.fn());
-
-vi.mock("@/services/credential-secret-store", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/services/credential-secret-store")>()),
-  createCredentialSecretStore,
-}));
+const env = { ...baseEnv, GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test" };
+const secretRefOf = (id: string) => `projects/sdp-test/secrets/sdp-provider-credentials-${id}`;
+const versionRefOf = (id: string) => `${secretRefOf(id)}/versions/1`;
+const credentialStateSchema = z.object({
+  status: z.enum(PROVIDER_CREDENTIAL_STATUSES),
+  encrypted_secret_payload: z.string().nullable(),
+  secret_retention_expires_at: z.string().nullable(),
+});
+let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 
 const ORGANIZATION_ID = "org_credential_cleanup";
 const PROJECT_ID = "prj_credential_cleanup";
@@ -49,10 +53,8 @@ async function insertCredential(params: {
       ORGANIZATION_ID,
       PROJECT_ID,
       backend,
-      gcp ? `projects/p/secrets/sdp-provider-credentials-${params.id}` : null,
-      gcp && status !== "creating"
-        ? `projects/p/secrets/sdp-provider-credentials-${params.id}/versions/7`
-        : null,
+      gcp ? secretRefOf(params.id) : null,
+      gcp && status !== "creating" ? versionRefOf(params.id) : null,
       gcp ? null : "v2.ciphertext",
       `sha256:${params.id}`,
       status,
@@ -66,24 +68,14 @@ async function insertCredential(params: {
     .run();
 }
 
-async function credentialState(id: string): Promise<{
-  status: string;
-  encrypted_secret_payload: string | null;
-  secret_retention_expires_at: string | null;
-}> {
-  const row = await getDb(env)
-    .prepare(
+async function credentialState(id: string) {
+  return credentialStateSchema.parse(
+    await getDb(env).queryOne(
       `SELECT status, encrypted_secret_payload, secret_retention_expires_at
-       FROM provider_credentials WHERE id = ?`
+       FROM provider_credentials WHERE id = ?`,
+      [id]
     )
-    .bind(id)
-    .first<{
-      status: string;
-      encrypted_secret_payload: string | null;
-      secret_retention_expires_at: string | null;
-    }>();
-  if (!row) throw new Error(`Missing test Credential: ${id}`);
-  return row;
+  );
 }
 
 async function makeCleanupDue(id: string): Promise<void> {
@@ -106,16 +98,9 @@ async function insertConnection(id: string, credentialId: string): Promise<void>
 }
 
 describe("cleanupRetiredProviderCredentialSecrets", () => {
+  afterEach(() => vi.restoreAllMocks());
   beforeEach(async () => {
-    vi.clearAllMocks();
-    createCredentialSecretStore.mockReset().mockReturnValue({
-      predictFirstVersionRef: () => null,
-      storageBackend: "gcp_secret_manager",
-      write: vi.fn(),
-      read: vi.fn(),
-      destroyVersion: destroyVersion.mockReset().mockResolvedValue(undefined),
-      listVersions: listVersions.mockReset().mockResolvedValue({ versions: [] }),
-    } satisfies CredentialSecretStore);
+    safeProxy = stubSafeProxyCredentials();
     await seedTestDatabase(env);
     await getDb(env).batch([
       getDb(env)
@@ -151,32 +136,25 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         deadlineMs: performance.now() - 1,
       })
     ).resolves.toMatchObject({ cleaned: 0, deadlineReached: true });
-    expect(destroyVersion).not.toHaveBeenCalled();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
     expect(logWarning).not.toHaveBeenCalled();
     expect((await credentialState("pcred_no_budget")).secret_retention_expires_at).not.toBeNull();
   });
 
   it("retries destruction after failed initial validation despite its failed connection", async () => {
     const id = "pcred_rejected_initial";
-    const versionRef = `projects/p/secrets/sdp-provider-credentials-${id}/versions/7`;
     await insertCredential({ id, status: "failed_validation", backend: "gcp_secret_manager" });
+    safeProxy.seedVersion(secretRefOf(id));
     await insertConnection("ccn_rejected_initial", id);
     await getDb(env).execute(
       "UPDATE custody_connections SET status = 'failed', last_check_status = 'failed', last_check_at = sdp_iso_now(), last_check_failure_code = 'invalid_credentials' WHERE id = ?",
       ["ccn_rejected_initial"]
     );
-    listVersions.mockResolvedValue({
-      versions: [{ secretVersionRef: versionRef, state: "ENABLED" }],
-    });
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
       cleaned: 1,
     });
-    expect(destroyVersion).toHaveBeenCalledExactlyOnceWith({
-      secretVersionRef: versionRef,
-      signal: expect.any(AbortSignal),
-      requireDestroyed: true,
-    });
+    expect(safeProxy.destroyed).toEqual([versionRefOf(id)]);
   });
 
   it("defers a slow in-flight deletion and the rest of the batch without losing work", async () => {
@@ -187,11 +165,14 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         backend: "gcp_secret_manager",
         retentionExpiresAt: "2020-01-01T00:00:00.000Z",
       });
+      safeProxy.seedVersion(secretRefOf(id));
     }
-    destroyVersion.mockImplementationOnce(
-      ({ signal }: { signal: AbortSignal }) =>
+    safeProxy.spies.destroy.mockImplementationOnce(
+      (_env, _versionRef, signal) =>
         new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          required(signal).addEventListener("abort", () => reject(required(signal).reason), {
+            once: true,
+          });
         })
     );
     await expect(
@@ -199,7 +180,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         deadlineMs: performance.now() + 500,
       })
     ).resolves.toMatchObject({ cleaned: 0, failed: 0, deferred: 2, deadlineReached: true });
-    expect(destroyVersion).toHaveBeenCalledOnce();
+    expect(safeProxy.spies.destroy).toHaveBeenCalledOnce();
     expect(logWarning).toHaveBeenCalledWith(
       {
         organizationId: ORGANIZATION_ID,
@@ -214,8 +195,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     expect(logWarning).toHaveBeenCalledWith(
       expect.objectContaining({
         organizationId: ORGANIZATION_ID,
-        secretVersionRef:
-          "projects/p/secrets/sdp-provider-credentials-pcred_budget_first/versions/7",
+        secretVersionRef: versionRefOf("pcred_budget_first"),
         outcome: "destruction_unconfirmed",
       }),
       "provider_credential_secret_destruction_unconfirmed"
@@ -231,6 +211,10 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
       cleaned: 2,
     });
+    expect(safeProxy.destroyed).toEqual([
+      versionRefOf("pcred_budget_first"),
+      versionRefOf("pcred_budget_second"),
+    ]);
   });
 
   it("atomically clears an expired encrypted-db secret and its retention marker", async () => {
@@ -249,7 +233,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       encrypted_secret_payload: null,
       secret_retention_expires_at: null,
     });
-    expect(createCredentialSecretStore).not.toHaveBeenCalled();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
   });
 
   it("retains a future rollback target only while its direct child is active", async () => {
@@ -330,19 +314,14 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
+    safeProxy.seedVersion(secretRefOf("pcred_expired_gcp"));
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
       cleaned: 1,
       skipped: 0,
       failed: 0,
     });
-    expect(createCredentialSecretStore).toHaveBeenCalledOnce();
-    expect(createCredentialSecretStore).toHaveBeenCalledWith(env, "gcp_secret_manager");
-    expect(destroyVersion).toHaveBeenCalledWith({
-      secretVersionRef: "projects/p/secrets/sdp-provider-credentials-pcred_expired_gcp/versions/7",
-      signal: expect.any(AbortSignal),
-      requireDestroyed: true,
-    });
+    expect(safeProxy.destroyed).toEqual([versionRefOf("pcred_expired_gcp")]);
     expect((await credentialState("pcred_expired_gcp")).secret_retention_expires_at).toBeNull();
   });
 
@@ -391,22 +370,22 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
           id: predecessorId,
           provider: "privy",
           organization_id: ORGANIZATION_ID,
-          secret_ref: `projects/p/secrets/sdp-provider-credentials-${predecessorId}`,
+          secret_ref: secretRefOf(predecessorId),
         },
         25
       )
     ).resolves.toEqual([expect.objectContaining({ id: predecessorId })]);
     const fenced = cleanupStore.fenceGcpCleanupCandidate({
       id: predecessorId,
-      expectedSecretVersionRef: `projects/p/secrets/sdp-provider-credentials-${predecessorId}/versions/7`,
+      expectedSecretVersionRef: versionRefOf(predecessorId),
     });
     await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    expect(destroyVersion).not.toHaveBeenCalled();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
 
     releaseRollback?.();
     await rollback;
     await expect(fenced).resolves.toBeNull();
-    expect(destroyVersion).not.toHaveBeenCalled();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
     await expect(credentialState(predecessorId)).resolves.toMatchObject({
       status: "active",
       secret_retention_expires_at: null,
@@ -424,6 +403,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     });
     await insertCredential({ id: currentId, status: "active", rotatedFromId: predecessorId });
     await insertConnection(connectionId, currentId);
+    safeProxy.seedVersion(secretRefOf(predecessorId));
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
       cleaned: 1,
@@ -442,7 +422,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         if (!changed) throw new Error("Rollback is no longer eligible");
       })
     ).rejects.toThrow("Rollback is no longer eligible");
-    expect(destroyVersion).toHaveBeenCalledOnce();
+    expect(safeProxy.destroyed).toEqual([versionRefOf(predecessorId)]);
     expect(
       await getDb(env).queryOne<{ provider_credential_id: string }>(
         "SELECT provider_credential_id FROM custody_connections WHERE id = ?",
@@ -452,9 +432,8 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
   });
 
   it("isolates GCP failures, keeps their marker, and rejects once with redacted telemetry", async () => {
-    const rawFailure =
-      "raw upstream detail for projects/p/secrets/sdp-provider-credentials-pcred_a_failure/versions/7";
-    destroyVersion.mockRejectedValueOnce(new Error(rawFailure)).mockResolvedValueOnce(undefined);
+    const rawFailure = `raw upstream detail for ${versionRefOf("pcred_a_failure")}`;
+    safeProxy.spies.destroy.mockRejectedValueOnce(new Error(rawFailure));
     const logError = vi.spyOn(rootLogger, "error").mockImplementation(() => rootLogger);
     await insertCredential({
       id: "pcred_a_failure",
@@ -466,13 +445,14 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
+    safeProxy.seedVersion(secretRefOf("pcred_b_success"));
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).rejects.toThrow(
       "Provider Credential secret cleanup failed for 1 row(s)"
     );
 
-    expect(destroyVersion).toHaveBeenCalledTimes(2);
-    expect(createCredentialSecretStore).toHaveBeenCalledOnce();
+    expect(safeProxy.spies.destroy).toHaveBeenCalledTimes(2);
+    expect(safeProxy.destroyed).toEqual([versionRefOf("pcred_b_success")]);
     expect((await credentialState("pcred_a_failure")).secret_retention_expires_at).not.toBeNull();
     expect((await credentialState("pcred_b_success")).secret_retention_expires_at).toBeNull();
     expect(logError).toHaveBeenCalledExactlyOnceWith(
@@ -480,7 +460,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         containerOwnerCredentialId: "pcred_a_failure",
         provider: "privy",
         storageBackend: "gcp_secret_manager",
-        secretVersionRef: "projects/p/secrets/sdp-provider-credentials-pcred_a_failure/versions/7",
+        secretVersionRef: versionRefOf("pcred_a_failure"),
         reason: "secret_cleanup_failed",
       }),
       "provider_credential_orphan_risk"
@@ -498,7 +478,8 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       backend: "gcp_secret_manager",
       retentionExpiresAt,
     });
-    destroyVersion.mockRejectedValueOnce(new Error("transient GCP failure"));
+    safeProxy.seedVersion(secretRefOf(id));
+    safeProxy.spies.destroy.mockRejectedValueOnce(new Error("transient Safe Proxy failure"));
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).rejects.toThrow(
       "Provider Credential secret cleanup failed for 1 row(s)"
@@ -514,12 +495,8 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       skipped: 0,
       failed: 0,
     });
-    expect(destroyVersion).toHaveBeenCalledTimes(2);
-    expect(destroyVersion).toHaveBeenLastCalledWith({
-      secretVersionRef: `projects/p/secrets/sdp-provider-credentials-${id}/versions/7`,
-      signal: expect.any(AbortSignal),
-      requireDestroyed: true,
-    });
+    expect(safeProxy.spies.destroy).toHaveBeenCalledTimes(2);
+    expect(safeProxy.destroyed).toEqual([versionRefOf(id)]);
     await expect(credentialState(id)).resolves.toMatchObject({
       status: "deactivated",
       secret_retention_expires_at: null,
@@ -551,7 +528,8 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       expect(transitioned).toBe(true);
       const retentionExpiresAt = (await credentialState(candidateId)).secret_retention_expires_at;
       expect(retentionExpiresAt).toEqual(expect.any(String));
-      destroyVersion.mockRejectedValueOnce(new Error("transient GCP failure"));
+      safeProxy.seedVersion(secretRefOf(candidateId));
+      safeProxy.spies.destroy.mockRejectedValueOnce(new Error("transient Safe Proxy failure"));
 
       await expect(cleanupRetiredProviderCredentialSecrets(env)).rejects.toThrow(
         "Provider Credential secret cleanup failed for 1 row(s)"
@@ -567,12 +545,8 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         skipped: 0,
         failed: 0,
       });
-      expect(destroyVersion).toHaveBeenCalledTimes(2);
-      expect(destroyVersion).toHaveBeenLastCalledWith({
-        secretVersionRef: `projects/p/secrets/sdp-provider-credentials-${candidateId}/versions/7`,
-        signal: expect.any(AbortSignal),
-        requireDestroyed: true,
-      });
+      expect(safeProxy.spies.destroy).toHaveBeenCalledTimes(2);
+      expect(safeProxy.destroyed).toEqual([versionRefOf(candidateId)]);
       await expect(credentialState(candidateId)).resolves.toMatchObject({
         status,
         secret_retention_expires_at: null,
@@ -596,7 +570,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       skipped: 0,
       failed: 0,
     });
-    expect(destroyVersion).not.toHaveBeenCalled();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
     await expect(credentialState(id)).resolves.toMatchObject({
       status: "deactivated",
       secret_retention_expires_at: retentionExpiresAt,
@@ -612,10 +586,10 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       backend: "gcp_secret_manager",
       retentionExpiresAt,
     });
-    destroyVersion.mockImplementationOnce(async () => {
+    safeProxy.spies.destroy.mockImplementationOnce(async () => {
       await getDb(env).execute(
         "UPDATE provider_credentials SET secret_version_ref = ? WHERE id = ?",
-        [`projects/p/secrets/sdp-provider-credentials-${id}/versions/8`, id]
+        [`${secretRefOf(id)}/versions/8`, id]
       );
     });
 
@@ -636,7 +610,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
-    destroyVersion.mockImplementationOnce(async () => {
+    safeProxy.spies.destroy.mockImplementationOnce(async () => {
       await getDb(env)
         .prepare(`UPDATE provider_credentials SET secret_retention_expires_at = ? WHERE id = ?`)
         .bind("2020-01-02T00:00:00.000Z", "pcred_gcp_cas")
@@ -666,17 +640,15 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       skipped: 0,
       failed: 0,
     });
-    const remaining = await getDb(env)
-      .prepare(
-        `SELECT COUNT(*) AS count FROM provider_credentials
-         WHERE secret_retention_expires_at IS NOT NULL`
-      )
-      .first<{ count: number }>();
-    expect(remaining?.count).toBe(1);
+    const remaining = await getDb(env).queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM provider_credentials
+       WHERE secret_retention_expires_at IS NOT NULL`
+    );
+    expect(required(remaining).count).toBe(1);
   });
 
   it("does not let 25 persistently failing rows starve later cleanup", async () => {
-    destroyVersion.mockRejectedValue(new Error("persistent GCP failure"));
+    safeProxy.spies.destroy.mockRejectedValue(new Error("persistent Safe Proxy failure"));
     for (let index = 0; index < 25; index += 1) {
       const id = `pcred_failure_${index.toString().padStart(2, "0")}`;
       await insertCredential({

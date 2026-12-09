@@ -9,7 +9,6 @@ import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey, type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
-import { stubCredentialSecretStore } from "@/test/helpers/credential-secret-store";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   type CustodyProviderAnswer,
@@ -23,6 +22,7 @@ import { env } from "@/test/helpers/env";
 import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { required } from "@/test/helpers/required";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -182,8 +182,12 @@ async function submittedConnectionId(response: Response): Promise<string> {
 }
 
 /** Privy's answers to an installation's completion: its credential check, then the wallet create. */
+const PRIVY_CHECK: CustodyProviderAnswer = () => ({
+  status: 200,
+  body: { data: [], next_cursor: null },
+});
 const PRIVY_INSTALLATION: CustodyProviderAnswer[] = [
-  () => ({ status: 200, body: { data: [], next_cursor: null } }),
+  PRIVY_CHECK,
   privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS }),
 ];
 
@@ -272,32 +276,29 @@ function refusalLog(
 
 describe("Custody setup by project environment", () => {
   const original = {
-    backend: env.CREDENTIAL_SECRET_STORE_BACKEND,
     gcpProjectId: env.GCP_SECRET_MANAGER_PROJECT_ID,
     fingerprintPepper: env.CREDENTIAL_FINGERPRINT_PEPPER,
     deploymentMode: env.SDP_DEPLOYMENT_MODE,
     custodyPrivateKey: env.CUSTODY_PRIVATE_KEY,
   };
-  let secretStore: ReturnType<typeof stubCredentialSecretStore>;
+  let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
     custodyReleaseChannel.stageOverride = null;
     vi.clearAllMocks();
-    env.CREDENTIAL_SECRET_STORE_BACKEND = "gcp_secret_manager";
     env.GCP_SECRET_MANAGER_PROJECT_ID = "sdp-setup-gate";
     env.CREDENTIAL_FINGERPRINT_PEPPER = "custody-setup-gate-fingerprint-pepper";
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
     vi.stubGlobal("fetch", vi.fn<typeof fetch>());
-    secretStore = stubCredentialSecretStore(env);
+    safeProxy = stubSafeProxyCredentials();
   });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    secretStore.factory.mockRestore();
-    env.CREDENTIAL_SECRET_STORE_BACKEND = original.backend;
+    for (const spy of Object.values(safeProxy.spies)) spy.mockRestore();
     env.GCP_SECRET_MANAGER_PROJECT_ID = original.gcpProjectId;
     env.CREDENTIAL_FINGERPRINT_PEPPER = original.fingerprintPepper;
     env.SDP_DEPLOYMENT_MODE = original.deploymentMode;
@@ -325,17 +326,16 @@ describe("Custody setup by project environment", () => {
   });
 
   it("submits and completes BYOK Privy in a Production project", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+    const sent = stubCustodyProvider(PRIVY_CHECK, ...PRIVY_INSTALLATION);
     const connectionId = await submittedConnectionId(await submit("production", "gate-prod-byok"));
-    const sent = stubCustodyProvider(...PRIVY_INSTALLATION);
 
     const response = await complete("production", connectionId);
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(completionBody("production", connectionId));
     const byok = await byokAccess(connectionId);
-    expect(sent.map(({ access }) => access)).toEqual([byok, byok]);
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(sent.map(({ access }) => access)).toEqual([byok, byok, byok]);
+    expect(fetch).not.toHaveBeenCalled();
     expect(
       await getDb(env).queryOne(
         "SELECT project_id, provider, status, provider_account_fingerprint FROM custody_connections WHERE id = ?",
@@ -356,13 +356,13 @@ describe("Custody setup by project environment", () => {
         id: "wallet_setup_gate_managed",
         address: TEST_SOLANA_ADDRESSES.wallet2,
       }),
+      PRIVY_CHECK,
       ...PRIVY_INSTALLATION
     );
 
     const managed = await createManagedWallet("sandbox", "privy", "gate-privy-first");
 
     expect(managed.status).toBe(201);
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
     const connectionId = await submittedConnectionId(await submit("sandbox", "gate-sandbox-byok"));
     const completed = await complete("sandbox", connectionId);
 
@@ -370,6 +370,7 @@ describe("Custody setup by project environment", () => {
     const byok = await byokAccess(connectionId);
     expect(sent.map(({ access }) => access)).toEqual([
       { provider: "privy", credential: { mode: "managed" } },
+      byok,
       byok,
       byok,
     ]);
@@ -578,7 +579,7 @@ describe("Custody setup by project environment", () => {
     });
 
     it("reads a Production installation the gate refuses without logging, and logs its refused completion exactly once", async () => {
-      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+      stubCustodyProvider(PRIVY_CHECK);
       const connectionId = await submittedConnectionId(
         await submit("production", "gate-prod-read-then-complete")
       );
@@ -615,7 +616,7 @@ describe("Custody setup by project environment", () => {
     });
 
     it("replays a Production submission the gate refuses without logging, and logs a refused new submission exactly once", async () => {
-      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+      stubCustodyProvider(PRIVY_CHECK);
       await submittedConnectionId(await submit("production", "gate-prod-log-replay"));
       custodyReleaseChannel.outOfChannelMode = "byok";
 

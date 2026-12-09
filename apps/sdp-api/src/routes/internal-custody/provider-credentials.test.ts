@@ -1,3 +1,4 @@
+import { PROVIDER_CREDENTIAL_STATUSES } from "@sdp/types/custody";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,20 +9,28 @@ import { mapErrorStatusCode } from "@/lib/response";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { rootLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import type { CredentialSecretStore } from "@/services/credential-secret-store";
-import * as credentialSecretStoreModule from "@/services/credential-secret-store";
+import { CredentialSecretStoreError } from "@/services/credential-secret-store";
+import * as custodySender from "@/services/custody/signing/custody-sender";
 import { cleanupRetiredProviderCredentialSecrets } from "@/services/jobs/cleanup-provider-credential-secrets";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { activateTestCustodyConnection } from "@/test/helpers/custody-connections";
+import {
+  providerStatus,
+  type SentCustodyRequest,
+  stubCustodyProvider,
+} from "@/test/helpers/custody-provider";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 import { internalCustody } from "./index";
 
 let clerkToken: string;
+let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
+let privyChecks: SentCustodyRequest[];
 
 const ORGANIZATION_ID = "org_test_provider_credential_submit";
 const PROJECT_ID = "prj_provider_credential_submit";
@@ -42,8 +51,39 @@ const VALID_BODY = {
   },
 } as const;
 
-function testEncryptionKey(): string {
-  return Buffer.alloc(32, 7).toString("base64");
+const SECRET_PREFIX = "projects/sdp-submission-test/secrets/sdp-provider-credentials-";
+const credentialRowSchema = z.object({
+  status: z.enum(PROVIDER_CREDENTIAL_STATUSES),
+  last_failure_code: z.string().nullable(),
+  secret_version_ref: z.string().nullable(),
+});
+
+function acceptPrivyChecks(): SentCustodyRequest[] {
+  const sent: SentCustodyRequest[] = [];
+  vi.spyOn(custodySender, "createCustodySender").mockImplementation(
+    async (_env, access) => async (request) => {
+      sent.push({ access, request });
+      return { status: 200, body: { data: [] } };
+    }
+  );
+  return sent;
+}
+
+async function credentialRow(idempotencyKey: string) {
+  return credentialRowSchema.parse(
+    await getDb(env).queryOne(
+      `SELECT status, last_failure_code, secret_version_ref
+       FROM provider_credentials WHERE idempotency_key = ?`,
+      [idempotencyKey]
+    )
+  );
+}
+
+function lostWriteAnswer() {
+  return new CredentialSecretStoreError(
+    "Safe Proxy credential request failed before an answer",
+    "UPSTREAM_ERROR"
+  );
 }
 
 function buildApp() {
@@ -215,64 +255,11 @@ async function markInitialValidationFailed(
   ]);
 }
 
-function mockSubmissionGcp(addVersion?: (versionRef: string) => Promise<Response>) {
-  env.CREDENTIAL_SECRET_STORE_BACKEND = "gcp_secret_manager";
-  env.GCP_SECRET_MANAGER_PROJECT_ID = "sdp-submission-test";
-  env.GCP_SECRET_MANAGER_SECRET_PREFIX = "sdp-provider-credentials";
-  env.GCP_SECRET_MANAGER_API_BASE_URL = "https://gcp-submission.test";
-  const requests: string[] = [];
-  const writes: string[] = [];
-  const destroys: string[] = [];
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const url = new URL(String(input));
-    if (url.hostname === "api.privy.io") return Response.json({ data: [] });
-    requests.push(url.href);
-    if (url.hostname === "metadata.google.internal") {
-      return url.pathname.endsWith("/numeric-project-id")
-        ? new Response("1234567890")
-        : Response.json({ access_token: "dummy-test-token", expires_in: 300 });
-    }
-    if (url.searchParams.has("secretId")) return Response.json({});
-    if (url.pathname.endsWith(":addVersion")) {
-      const parent = url.pathname
-        .slice(4, -":addVersion".length)
-        .replace("projects/sdp-submission-test/", "projects/1234567890/");
-      const version = writes.filter((ref) => ref.startsWith(`${parent}/versions/`)).length + 1;
-      const versionRef = `${parent}/versions/${version}`;
-      writes.push(versionRef);
-      return addVersion ? addVersion(versionRef) : Response.json({ name: versionRef });
-    }
-    if (url.pathname.endsWith(":destroy")) {
-      const versionRef = url.pathname
-        .slice(4, -":destroy".length)
-        .replace("projects/sdp-submission-test/", "projects/1234567890/");
-      destroys.push(versionRef);
-      return Response.json({ name: versionRef, state: "DESTROYED" });
-    }
-    if (url.pathname.endsWith("/versions")) {
-      const parent = url.pathname
-        .slice(4)
-        .replace("projects/sdp-submission-test/", "projects/1234567890/");
-      return Response.json({
-        versions: writes
-          .filter((ref) => ref.startsWith(`${parent}/`) && !destroys.includes(ref))
-          .map((name) => ({ name, state: "ENABLED" })),
-      });
-    }
-    throw new Error("Unexpected provider request");
-  });
-  return { requests, writes, destroys };
-}
-
 describe("POST /internal/dashboard/custody/provider-credentials", () => {
   const original = {
     deploymentMode: env.SDP_DEPLOYMENT_MODE,
-    backend: env.CREDENTIAL_SECRET_STORE_BACKEND,
-    encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
     fingerprintPepper: env.CREDENTIAL_FINGERPRINT_PEPPER,
     gcpProjectId: env.GCP_SECRET_MANAGER_PROJECT_ID,
-    gcpSecretPrefix: env.GCP_SECRET_MANAGER_SECRET_PREFIX,
-    gcpApiBaseUrl: env.GCP_SECRET_MANAGER_API_BASE_URL,
   };
 
   beforeEach(async () => {
@@ -285,21 +272,17 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       tier: "individual",
     });
     env.SDP_DEPLOYMENT_MODE = "managed";
-    env.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
-    env.CUSTODY_ENCRYPTION_KEY = testEncryptionKey();
+    env.GCP_SECRET_MANAGER_PROJECT_ID = "sdp-submission-test";
     env.CREDENTIAL_FINGERPRINT_PEPPER = "test-credential-fingerprint-pepper-for-unit-tests";
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ data: [] }));
+    safeProxy = stubSafeProxyCredentials();
+    privyChecks = acceptPrivyChecks();
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
     env.SDP_DEPLOYMENT_MODE = original.deploymentMode;
-    env.CREDENTIAL_SECRET_STORE_BACKEND = original.backend;
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
     env.CREDENTIAL_FINGERPRINT_PEPPER = original.fingerprintPepper;
     env.GCP_SECRET_MANAGER_PROJECT_ID = original.gcpProjectId;
-    env.GCP_SECRET_MANAGER_SECRET_PREFIX = original.gcpSecretPrefix;
-    env.GCP_SECRET_MANAGER_API_BASE_URL = original.gcpApiBaseUrl;
     await clearKVStores(env);
   });
 
@@ -363,52 +346,105 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       credential_fingerprint:
         "sha256:227b73d3e3e9e6717d2c6f6500f88386b11130922ae7320de715a6ca237f3296",
     });
+    const written = `${SECRET_PREFIX}${data.providerCredential.id}/versions/1`;
+    expect(safeProxy.writes).toEqual([
+      { operation: "create", ref: written, appId: "privy-app-1234", appSecret: " exact secret " },
+    ]);
+    expect(privyChecks).toEqual([
+      {
+        access: { provider: "privy", credential: { mode: "byok", ref: written } },
+        request: { method: "GET", path: "/wallets" },
+      },
+    ]);
+    expect(await credentialRow("submit-privy-credentials-1")).toEqual({
+      status: "pending",
+      last_failure_code: null,
+      secret_version_ref: written,
+    });
   });
 
   it.each([
     [
       "rejects",
-      () =>
-        Promise.resolve(
-          Response.json({ code: "missing_or_invalid_privy_app_id" }, { status: 400 })
-        ),
+      401,
       "The provider rejected these credentials. Check the credential fields, then connect again.",
       "invalid_credentials",
     ],
     [
       "cannot confirm",
-      () => Promise.reject(new Error("network failure")),
+      503,
       "Privy did not confirm these credentials, so nothing was saved. Try again.",
       "provider_unconfirmed",
     ],
   ])(
-    "stores nothing when Privy %s the submitted credentials",
-    async (_case, privyOutcome, message, reason) => {
-      vi.spyOn(globalThis, "fetch").mockImplementation(privyOutcome);
-      const factory = vi.spyOn(credentialSecretStoreModule, "createCredentialSecretStore");
+    "abandons the credential and destroys its version when Privy %s it, and answers a same-key retry with 409",
+    async (_case, privyStatus, message, reason) => {
+      stubCustodyProvider(providerStatus(privyStatus));
       const { app, token } = buildApp();
+      const key = `submission-refused-${reason}`;
 
-      const response = await submit(app, token, {
-        projectId: PROJECT_ID,
-        key: `submission-preflight-${reason}`,
-        body: VALID_BODY,
-      });
+      const response = await submit(app, token, { projectId: PROJECT_ID, key, body: VALID_BODY });
 
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({
         error: { code: "BAD_REQUEST", message, details: { reason } },
         meta: { requestId: "req_provider_credential_submit" },
       });
-      expect(factory).not.toHaveBeenCalled();
-      expect(await getDomainCounts()).toEqual({ credentials: 0, connections: 0, wallets: 0 });
+      const [write] = safeProxy.writes;
+      expect(safeProxy.writes).toHaveLength(1);
+      expect(safeProxy.destroyed).toEqual([required(write).ref]);
+      expect(await credentialRow(key)).toEqual({
+        status: "deactivated",
+        last_failure_code: "secret_creation_abandoned",
+        secret_version_ref: required(write).ref,
+      });
+      expect(await getDomainCounts()).toEqual({ credentials: 1, connections: 0, wallets: 0 });
       expect(
         await getDb(env).queryMany(
           `SELECT status, metadata::jsonb ->> 'reason' AS reason
            FROM audit_logs WHERE action = 'submit_failed'`
         )
       ).toEqual([{ status: "failure", reason: "provider_preflight_refused" }]);
+
+      const retry = await submit(app, token, { projectId: PROJECT_ID, key, body: VALID_BODY });
+
+      expect(retry.status).toBe(409);
+      expect(await retry.json()).toMatchObject({
+        error: {
+          code: "CONFLICT",
+          message: "Credential creation was cancelled; start a new attempt",
+        },
+      });
+      expect(safeProxy.writes).toHaveLength(1);
     }
   );
+
+  it("abandons the credential and keeps its version for the scan when the Privy check cannot run", async () => {
+    vi.spyOn(custodySender, "createCustodySender").mockRejectedValueOnce(
+      new Error("Safe Proxy is unreachable")
+    );
+    const { app, token } = buildApp();
+
+    const response = await submit(app, token, {
+      projectId: PROJECT_ID,
+      key: "submission-check-failed",
+      body: VALID_BODY,
+    });
+
+    expect(response.status).toBe(500);
+    expect(safeProxy.destroyed).toEqual([]);
+    expect(await credentialRow("submission-check-failed")).toEqual({
+      status: "deactivated",
+      last_failure_code: "secret_creation_abandoned",
+      secret_version_ref: required(safeProxy.writes[0]).ref,
+    });
+    expect(
+      await getDb(env).queryMany(
+        `SELECT metadata::jsonb ->> 'reason' AS reason
+         FROM audit_logs WHERE action = 'submit_failed'`
+      )
+    ).toEqual([{ reason: "provider_check_failed" }]);
+  });
 
   it("keeps the failed Connection's credential when Privy rejects its replacement", async () => {
     const { app, token } = buildApp();
@@ -422,9 +458,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       credentialId: data.providerCredential.id,
       connectionId: data.connectionId,
     });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ code: "missing_or_invalid_privy_app_id" }, { status: 400 })
-    );
+    stubCustodyProvider(providerStatus(401));
 
     const response = await replace(app, token, data.connectionId, {
       projectId: PROJECT_ID,
@@ -442,19 +476,21 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       },
       meta: { requestId: "req_provider_credential_submit" },
     });
-    expect(await getDomainCounts()).toEqual({ credentials: 1, connections: 1, wallets: 0 });
+    expect(await getDomainCounts()).toEqual({ credentials: 2, connections: 1, wallets: 0 });
     expect(await getConnectionForCredential(data.providerCredential.id)).toMatchObject({
       id: data.connectionId,
       status: "failed",
     });
+    const replacementRef = `${SECRET_PREFIX}${data.providerCredential.id}/versions/2`;
+    expect(safeProxy.writes.map(({ operation, ref }) => [operation, ref])).toEqual([
+      ["create", `${SECRET_PREFIX}${data.providerCredential.id}/versions/1`],
+      ["add", replacementRef],
+    ]);
+    expect(safeProxy.destroyed).toEqual([replacementRef]);
   });
 
   it("refuses a user's sixth Privy credential check in a window without contacting Privy", async () => {
-    const providerFetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async () =>
-        Response.json({ code: "missing_or_invalid_privy_app_id" }, { status: 400 })
-      );
+    const checks = stubCustodyProvider(...Array.from({ length: 5 }, () => providerStatus(401)));
     const { app, token } = buildApp();
     for (const attempt of [1, 2, 3, 4, 5]) {
       const refused = await submit(app, token, {
@@ -464,7 +500,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       });
       expect(refused.status).toBe(400);
     }
-    providerFetch.mockClear();
 
     const response = await submit(app, token, {
       projectId: PROJECT_ID,
@@ -477,11 +512,12 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       error: { code: "RATE_LIMITED", message: expect.stringMatching(/^Rate limit exceeded/) },
       meta: { requestId: "req_provider_credential_submit" },
     });
-    expect(providerFetch).not.toHaveBeenCalled();
+    expect(checks).toHaveLength(5);
+    expect(safeProxy.writes).toHaveLength(5);
   });
 
-  it("answers an unknown replacement Connection with 404 before contacting Privy", async () => {
-    const providerFetch = vi.spyOn(globalThis, "fetch");
+  it("answers an unknown replacement Connection with 404 before storing or checking a credential", async () => {
+    stubCustodyProvider();
     const { app, token } = buildApp();
 
     const response = await replace(app, token, "cconn_unknown_replacement_target", {
@@ -491,7 +527,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
 
     expect(response.status).toBe(404);
-    expect(providerFetch).not.toHaveBeenCalled();
+    expect(safeProxy.writes).toEqual([]);
     expect(await getDomainCounts()).toEqual({ credentials: 0, connections: 0, wallets: 0 });
   });
 
@@ -532,7 +568,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
 
   it("does not write a secret when the submission audit intent cannot be persisted", async () => {
     vi.spyOn(AuditService.prototype, "beginCritical").mockRejectedValue(internalError());
-    const factory = vi.spyOn(credentialSecretStoreModule, "createCredentialSecretStore");
     const { app, token } = buildApp();
 
     const response = await submit(app, token, {
@@ -542,7 +577,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
 
     expect(response.status).toBe(500);
-    expect(factory).not.toHaveBeenCalled();
+    expect(safeProxy.writes).toEqual([]);
     expect(await getDomainCounts()).toEqual({ credentials: 0, connections: 0, wallets: 0 });
   });
 
@@ -883,9 +918,8 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
   });
 
-  it("reuses the GCP container on replacement and keeps one scan owner", async () => {
+  it("adds the replacement as a version of its predecessor's secret and keeps one scan owner", async () => {
     const { app, token } = buildApp();
-    const gcp = mockSubmissionGcp();
     const first = await submit(app, token, {
       projectId: PROJECT_ID,
       body: VALID_BODY,
@@ -908,11 +942,14 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     );
     expect(required(rows[1]).secret_ref).toBe(required(rows[0]).secret_ref);
     expect(rows.map((row) => row.owns_scan)).toEqual([true, false]);
-    expect(gcp.requests.filter((url) => url.includes("?secretId="))).toHaveLength(1);
-    expect(new Set(gcp.writes).size).toBe(2);
+    const secretRef = `${SECRET_PREFIX}${original.data.providerCredential.id}`;
+    expect(safeProxy.writes.map(({ operation, ref }) => [operation, ref])).toEqual([
+      ["create", `${secretRef}/versions/1`],
+      ["add", `${secretRef}/versions/2`],
+    ]);
   });
 
-  it("finalizes its own GCP replacement reservation on the same failed Connection", async () => {
+  it("finalizes its own replacement reservation on the same failed Connection", async () => {
     const { app, token } = buildApp();
     const first = await submit(app, token, {
       projectId: PROJECT_ID,
@@ -925,7 +962,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       credentialId: original.data.providerCredential.id,
       connectionId: original.data.connectionId,
     });
-    const gcp = mockSubmissionGcp();
     const request = {
       key: "gcp-replacement-candidate",
       body: {
@@ -949,8 +985,8 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       label: "Replacement GCP",
     });
     expect(created.data.providerCredential.id).not.toBe(original.data.providerCredential.id);
-    expect(gcp.writes).toHaveLength(1);
-    expect(gcp.destroys).toEqual([]);
+    expect(safeProxy.writes.map(({ operation }) => operation)).toEqual(["create", "add"]);
+    expect(safeProxy.destroyed).toEqual([]);
     const replay = await replace(app, token, original.data.connectionId, {
       projectId: PROJECT_ID,
       ...request,
@@ -967,11 +1003,11 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       connectionId: original.data.connectionId,
       providerCredential: { ...original.data.providerCredential, status: "failed_validation" },
     });
-    expect(gcp.writes).toHaveLength(1);
+    expect(safeProxy.writes).toHaveLength(2);
     expect(await getDomainCounts()).toEqual({ credentials: 2, connections: 1, wallets: 0 });
   });
 
-  it("does not reuse the version of an abandoned GCP replacement", async () => {
+  it("does not reuse the credential version of an abandoned replacement", async () => {
     const { app, token } = buildApp();
     const first = await submit(app, token, {
       projectId: PROJECT_ID,
@@ -984,11 +1020,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       credentialId: original.providerCredential.id,
       connectionId: original.connectionId,
     });
-    let failWrite = true;
-    mockSubmissionGcp(async (versionRef) => {
-      if (failWrite) throw new Error("Lost addVersion response");
-      return Response.json({ name: versionRef });
-    });
+    safeProxy.spies.add.mockRejectedValueOnce(lostWriteAnswer());
     expect(
       await replace(app, token, original.connectionId, {
         projectId: PROJECT_ID,
@@ -996,7 +1028,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         key: "version-allocation-abandoned",
       })
     ).toMatchObject({ status: 503 });
-    failWrite = false;
     const replacement = await replace(app, token, original.connectionId, {
       projectId: PROJECT_ID,
       body: VALID_BODY,
@@ -1190,7 +1221,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
 
       const stateBefore = await readSafeSetupState();
       const countsBefore = await getDomainCounts();
-      const factory = vi.spyOn(credentialSecretStoreModule, "createCredentialSecretStore");
+      const writesBefore = safeProxy.writes.length;
       const newKey = `blocked-${key}-new`;
 
       const response = await submit(app, token, {
@@ -1208,7 +1239,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         },
         meta: { requestId: "req_provider_credential_submit" },
       });
-      expect(factory).not.toHaveBeenCalled();
+      expect(safeProxy.writes).toHaveLength(writesBefore);
       expect(await readSafeSetupState()).toEqual(stateBefore);
       expect(await getDomainCounts()).toEqual(countsBefore);
       const newIntentCount = await db
@@ -1442,7 +1473,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     "fails closed before secret storage when CREDENTIAL_FINGERPRINT_PEPPER is %s",
     async (_case, value) => {
       env.CREDENTIAL_FINGERPRINT_PEPPER = value;
-      const factory = vi.spyOn(credentialSecretStoreModule, "createCredentialSecretStore");
       const { app, token } = buildApp();
 
       const response = await submit(app, token, {
@@ -1454,7 +1484,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       expect(await response.json()).toMatchObject({
         error: { code: "INTERNAL_ERROR" },
       });
-      expect(factory).not.toHaveBeenCalled();
+      expect(safeProxy.writes).toEqual([]);
       expect(await getDomainCounts()).toEqual({
         credentials: 0,
         connections: 0,
@@ -1463,7 +1493,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     }
   );
 
-  it("keeps an in-flight GCP creation replayable without a second external write", async () => {
+  it("keeps an in-flight creation replayable without a second write", async () => {
     let started: () => void = () => undefined;
     let release: () => void = () => undefined;
     const writing = new Promise<void>((resolve) => {
@@ -1472,12 +1502,11 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     const released = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const gcp = mockSubmissionGcp(async (versionRef) => {
-      if (gcp.writes.length === 1) {
-        started();
-        await released;
-      }
-      return Response.json({ name: versionRef });
+    const create = required(safeProxy.spies.create.getMockImplementation());
+    safeProxy.spies.create.mockImplementationOnce(async (...args) => {
+      started();
+      await released;
+      return create(...args);
     });
     const { app, token } = buildApp();
     const first = submit(app, token, {
@@ -1493,14 +1522,14 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         key: "gcp-in-flight",
       });
       expect(replay.status).toBe(503);
-      expect(gcp.writes).toHaveLength(1);
+      expect(safeProxy.spies.create).toHaveBeenCalledOnce();
       const competing = await submit(app, token, {
         projectId: PROJECT_ID,
         body: VALID_BODY,
         key: "gcp-in-flight-other",
       });
       expect(competing.status).toBe(409);
-      expect(gcp.writes).toHaveLength(1);
+      expect(safeProxy.spies.create).toHaveBeenCalledOnce();
     } finally {
       release();
       await first;
@@ -1515,11 +1544,10 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
     expect(replay.status).toBe(201);
     expect(submissionSchema.parse(await replay.json()).data).toEqual(committedBody.data);
-    expect(gcp.writes).toHaveLength(1);
+    expect(safeProxy.writes).toHaveLength(1);
   });
 
-  it("replays a successfully created GCP credential after installation cancellation", async () => {
-    const gcp = mockSubmissionGcp();
+  it("replays a successfully created credential after installation cancellation", async () => {
     const { app, token } = buildApp();
     const response = await submit(app, token, {
       projectId: PROJECT_ID,
@@ -1544,16 +1572,12 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       connectionId: created.data.connectionId,
       providerCredential: { ...created.data.providerCredential, status: "deactivated" },
     });
-    expect(gcp.writes).toHaveLength(1);
+    expect(safeProxy.writes).toHaveLength(1);
     expect(await getDomainCounts()).toEqual({ credentials: 1, connections: 1, wallets: 0 });
   });
 
-  it("maps an upstream secret-store failure to a safe 503 and orphan alert", async () => {
-    let loseResponse = true;
-    const gcp = mockSubmissionGcp(async (versionRef) => {
-      if (loseResponse) throw new Error("raw upstream detail");
-      return Response.json({ name: versionRef });
-    });
+  it("abandons the credential on a lost write answer with a safe 503 and an orphan alert", async () => {
+    safeProxy.spies.create.mockRejectedValueOnce(lostWriteAnswer());
     const consoleError = vi.spyOn(rootLogger, "error").mockImplementation(() => undefined);
     const { app, token } = buildApp();
 
@@ -1571,7 +1595,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         message: "Credential storage is temporarily unavailable",
       },
     });
-    expect(JSON.stringify(body)).not.toContain("raw upstream detail");
     expect(await getDomainCounts()).toEqual({
       credentials: 1,
       connections: 0,
@@ -1593,8 +1616,8 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       last_failure_code: "secret_creation_abandoned",
       secret_retention_expires_at: expect.any(String),
     });
-    expect(gcp.writes).toHaveLength(1);
-    expect(gcp.destroys).toEqual([]);
+    expect(safeProxy.destroyed).toEqual([]);
+    expect(privyChecks).toEqual([]);
     expect(consoleError).toHaveBeenCalledOnce();
     expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1605,7 +1628,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       }),
       "provider_credential_orphan_risk"
     );
-    expect(JSON.stringify(consoleError.mock.calls)).not.toContain("raw upstream detail");
     expect(JSON.stringify(consoleError.mock.calls)).not.toContain("exact secret");
     const criticalOutcomes = await getDb(env)
       .prepare(
@@ -1627,8 +1649,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         })
       ).status
     ).toBe(409);
-    expect(gcp.writes).toHaveLength(1);
-    loseResponse = false;
+    expect(safeProxy.spies.create).toHaveBeenCalledOnce();
     expect(
       (
         await submit(app, token, {
@@ -1638,12 +1659,10 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         })
       ).status
     ).toBe(201);
-    expect(gcp.writes).toHaveLength(2);
-    expect(new Set(gcp.writes).size).toBe(2);
+    expect(safeProxy.writes).toHaveLength(1);
   });
 
-  it("does not contact GCP when the credential reservation rolls back", async () => {
-    const gcp = mockSubmissionGcp();
+  it("does not write to Safe Proxy when the credential reservation rolls back", async () => {
     const db = getDb(env);
     await db.execute(`ALTER TABLE provider_credentials ADD CONSTRAINT sdp_test_reject_gcp_reservation
       CHECK (status <> 'creating')`);
@@ -1655,7 +1674,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         key: "gcp-reservation-rollback",
       });
       expect(response.status).toBe(500);
-      expect(gcp.requests).toEqual([]);
+      expect(safeProxy.spies.create).not.toHaveBeenCalled();
     } finally {
       await db.execute(
         "ALTER TABLE provider_credentials DROP CONSTRAINT sdp_test_reject_gcp_reservation"
@@ -1669,7 +1688,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
   });
 
   it.each(["submission", "replacement"] as const)(
-    "destroys the acknowledged GCP version after $0 SQL finalization rolls back",
+    "destroys the acknowledged version after $0 SQL finalization rolls back",
     async (operation) => {
       const db = getDb(env);
       const { app, token } = buildApp();
@@ -1687,7 +1706,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
           connectionId: original.connectionId,
         });
       }
-      const gcp = mockSubmissionGcp();
+      const writesBefore = safeProxy.writes.length;
       const request = () =>
         original
           ? replace(app, token, original.connectionId, {
@@ -1705,8 +1724,9 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       try {
         const response = await request();
         expect(response.status).toBe(500);
-        expect(gcp.writes).toHaveLength(1);
-        expect(gcp.destroys).toEqual([]);
+        expect(safeProxy.writes).toHaveLength(writesBefore + 1);
+        const written = required(safeProxy.writes.at(-1)).ref;
+        expect(safeProxy.destroyed).toEqual([]);
         expect(await getDomainCounts()).toEqual({
           credentials: original ? 2 : 1,
           connections: original ? 1 : 0,
@@ -1733,20 +1753,17 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
           secret_ref: expect.stringMatching(
             /^projects\/sdp-submission-test\/secrets\/sdp-provider-credentials-pcred_/
           ),
-          secret_version_ref: required(gcp.writes[0]).replace(
-            "projects/1234567890/",
-            "projects/sdp-submission-test/"
-          ),
+          secret_version_ref: written,
           last_failure_code: "secret_creation_abandoned",
           secret_retention_expires_at: expect.any(String),
         });
         expect((await request()).status).toBe(409);
-        expect(gcp.writes).toHaveLength(1);
+        expect(safeProxy.writes).toHaveLength(writesBefore + 1);
         await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
           cleaned: 1,
           failed: 0,
         });
-        expect(gcp.destroys).toEqual(gcp.writes);
+        expect(safeProxy.destroyed).toEqual([written]);
       } finally {
         await db.execute(
           "ALTER TABLE custody_connections DROP CONSTRAINT sdp_test_reject_gcp_connection"
@@ -1755,8 +1772,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     }
   );
 
-  it("reconciles a committed GCP finalization after a lost COMMIT response without destroying", async () => {
-    const gcp = mockSubmissionGcp();
+  it("reconciles a committed finalization after a lost COMMIT response without destroying", async () => {
     const db = getDb(env);
     const runTransaction = db.transaction.bind(db);
     let transactions = 0;
@@ -1775,8 +1791,8 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
 
     expect(response.status).toBe(201);
-    expect(gcp.writes).toHaveLength(1);
-    expect(gcp.destroys).toEqual([]);
+    expect(safeProxy.writes).toHaveLength(1);
+    expect(safeProxy.destroyed).toEqual([]);
     const committedBody = submissionSchema.parse(await response.json());
     const replay = await submit(app, token, {
       projectId: PROJECT_ID,
@@ -1785,7 +1801,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
     expect(replay.status).toBe(201);
     expect(submissionSchema.parse(await replay.json()).data).toEqual(committedBody.data);
-    expect(gcp.writes).toHaveLength(1);
+    expect(safeProxy.writes).toHaveLength(1);
     expect(await getDomainCounts()).toEqual({
       credentials: 1,
       connections: 1,
@@ -1802,38 +1818,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     expect(required(auditCount).count).toBe(1);
   });
 
-  it("discards uncommitted encrypted ciphertext without destroyVersion", async () => {
-    const destroyVersion = vi.fn();
-    const store: CredentialSecretStore = {
-      storageBackend: "encrypted_db",
-      predictFirstVersionRef: () => null,
-      write: vi.fn().mockResolvedValue({
-        storageBackend: "encrypted_db",
-        // Missing ciphertext forces a database rollback.
-      }),
-      read: vi.fn(),
-      destroyVersion,
-    };
-    vi.spyOn(credentialSecretStoreModule, "createCredentialSecretStore").mockReturnValue(store);
-    const { app, token } = buildApp();
-
-    const response = await submit(app, token, {
-      projectId: PROJECT_ID,
-      body: VALID_BODY,
-      key: "encrypted-db-rollback",
-    });
-
-    expect(response.status).toBe(500);
-    expect(destroyVersion).not.toHaveBeenCalled();
-    expect(await getDomainCounts()).toEqual({
-      credentials: 0,
-      connections: 0,
-      wallets: 0,
-    });
-  });
-
-  it("does not write to GCP after an unknown reservation COMMIT and keeps the key in progress", async () => {
-    const gcp = mockSubmissionGcp();
+  it("does not write to Safe Proxy after an unknown reservation COMMIT and keeps the key in progress", async () => {
     const db = getDb(env);
     const runTransaction = db.transaction.bind(db);
     vi.spyOn(db, "transaction").mockImplementationOnce(async (callback) => {
@@ -1849,7 +1834,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     });
     expect(response.status).toBe(503);
     expect((await response.json()).error.code).toBe("PROVIDER_UNAVAILABLE");
-    expect(gcp.requests).toEqual([]);
+    expect(safeProxy.spies.create).not.toHaveBeenCalled();
     expect(await getDomainCounts()).toEqual({ credentials: 1, connections: 0, wallets: 0 });
     expect(
       await db
@@ -1865,7 +1850,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
       key: "gcp-reservation-unknown",
     });
     expect(replay.status).toBe(503);
-    expect(gcp.requests).toEqual([]);
+    expect(safeProxy.spies.create).not.toHaveBeenCalled();
     const outcome = await db
       .prepare(
         `SELECT COUNT(*) AS count FROM audit_logs WHERE metadata::jsonb ->> 'auditPhase' = 'outcome'`
@@ -1874,20 +1859,23 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     expect(required(outcome).count).toBe(0);
   });
 
-  it("converges concurrent same-key submissions into one submitted event", async () => {
+  it("converges concurrent same-key submissions into one credential and one submitted event", async () => {
     const info = vi.spyOn(rootLogger, "info").mockImplementation(() => undefined);
     const { app, token } = buildApp();
     const key = "concurrent-same-key";
-    const [left, right] = await Promise.all([
+    const answers = await Promise.all([
       submit(app, token, { projectId: PROJECT_ID, key, body: VALID_BODY }),
       submit(app, token, { projectId: PROJECT_ID, key, body: VALID_BODY }),
     ]);
+    const committed = required(answers.find((answer) => answer.status === 201));
+    const replay = await submit(app, token, { projectId: PROJECT_ID, key, body: VALID_BODY });
 
-    expect(left.status).toBe(201);
-    expect(right.status).toBe(201);
-    expect(submissionSchema.parse(await right.json()).data).toEqual(
-      submissionSchema.parse(await left.json()).data
+    expect(answers.filter((answer) => ![201, 503].includes(answer.status))).toEqual([]);
+    expect(replay.status).toBe(201);
+    expect(submissionSchema.parse(await replay.json()).data).toEqual(
+      submissionSchema.parse(await committed.json()).data
     );
+    expect(safeProxy.writes).toHaveLength(1);
     expect(await getDomainCounts()).toEqual({
       credentials: 1,
       connections: 1,
@@ -1919,8 +1907,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     ]);
   });
 
-  it("writes only the winning secret when concurrent fresh GCP installations race", async () => {
-    const gcp = mockSubmissionGcp();
+  it("writes only the winning secret when concurrent fresh installations race", async () => {
     const { app, token } = buildApp();
 
     const responses = await Promise.all([
@@ -1939,8 +1926,8 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         details: { reason: "unfinished_installation_exists" },
       },
     });
-    expect(gcp.writes).toHaveLength(1);
-    expect(gcp.destroys).toEqual([]);
+    expect(safeProxy.writes).toHaveLength(1);
+    expect(safeProxy.destroyed).toEqual([]);
     expect(await getDomainCounts()).toEqual({ credentials: 1, connections: 1, wallets: 0 });
   });
 });

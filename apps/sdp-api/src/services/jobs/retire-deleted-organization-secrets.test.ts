@@ -1,8 +1,7 @@
 import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
-import { beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
-import { GcpSecretManagerCredentialSecretStore } from "@/services/credential-secret-store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
 import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env as baseEnv } from "@/test/helpers/env";
@@ -11,6 +10,7 @@ import {
   TEST_FIREBLOCKS_INTENT,
 } from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { cleanupRetiredProviderCredentialSecrets } from "./cleanup-provider-credential-secrets";
 import {
@@ -19,8 +19,6 @@ import {
 } from "./retire-deleted-organization-secrets";
 import { retireOrphanedSecrets } from "./retire-orphaned-secrets";
 
-// The real Secret Manager store, built from the deployment's settings; only its
-// two network calls are stubbed.
 const env = { ...baseEnv, GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test-project" };
 
 const ORG = "org_deleted_secrets";
@@ -29,7 +27,7 @@ const USER = "usr_deleted_secrets";
 const db = () => getDb(env);
 
 function secretRef(id: string) {
-  return `projects/p/secrets/sdp-provider-credentials-${id}`;
+  return `projects/sdp-test-project/secrets/sdp-provider-credentials-${id}`;
 }
 function versionRef(id: string) {
   return `${secretRef(id)}/versions/1`;
@@ -129,10 +127,11 @@ async function seedSecrets() {
   );
   await db().execute(
     `INSERT INTO fireblocks_csr_requests
-       (id, organization_id, project_id, idempotency_key, csr_pem, encrypted_private_key,
-        created_by, expires_at)
-     VALUES ('csr_deleted', ?, ?, 'csr-key', 'pem', 'v2.key', ?, '2999-01-01T00:00:00.000Z')`,
-    [ORG, PROJECT, USER]
+       (id, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
+        key_version_ref, created_by, expires_at)
+     VALUES ('csr_deleted', ?, ?, 'csr-key', 'pem', 'pcred_csr_deleted', ?, ?,
+             '2999-01-01T00:00:00.000Z')`,
+    [ORG, PROJECT, versionRef("pcred_csr_deleted"), USER]
   );
   await db().execute(
     `INSERT INTO private_channel_users (id, organization_id, project_id, spc_credential_ciphertext)
@@ -236,19 +235,19 @@ async function holdRetirementPastItsCheck() {
   };
 }
 
-let destroyVersion: MockInstance<GcpSecretManagerCredentialSecretStore["destroyVersion"]>;
+const csrRow = () =>
+  db().queryOne(
+    `SELECT status, provider_credential_id, key_version_ref, expires_at
+     FROM fireblocks_csr_requests WHERE id = 'csr_deleted'`
+  );
+let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 
 beforeEach(async () => {
   vi.restoreAllMocks();
-  destroyVersion = vi
-    .spyOn(GcpSecretManagerCredentialSecretStore.prototype, "destroyVersion")
-    .mockResolvedValue(undefined);
-  // Secret Manager lists each container's one live version.
-  vi.spyOn(GcpSecretManagerCredentialSecretStore.prototype, "listVersions").mockImplementation(
-    async ({ secretRef: ref }) => ({
-      versions: [{ secretVersionRef: `${ref}/versions/1`, state: "ENABLED" }],
-    })
-  );
+  safeProxy = stubSafeProxyCredentials();
+  for (const id of ["cred_fb", "cred_privy_retired", "cred_rings"]) {
+    safeProxy.seedVersion(secretRef(id));
+  }
   await seedTestDatabase(env);
   await db().execute(
     `INSERT INTO organizations (id, name, slug, tier, status)
@@ -335,9 +334,15 @@ describe("retireOrganizationSecrets", () => {
     ).toEqual({ status: "deactivated", is_default: false });
     expect(
       await db().queryOne(
-        "SELECT status, encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_deleted'"
+        `SELECT status, provider_credential_id, key_version_ref, expires_at <= sdp_iso_now() AS expired
+         FROM fireblocks_csr_requests WHERE id = 'csr_deleted'`
       )
-    ).toEqual({ status: "archived", encrypted_private_key: null });
+    ).toEqual({
+      status: "active",
+      provider_credential_id: "pcred_csr_deleted",
+      key_version_ref: versionRef("pcred_csr_deleted"),
+      expired: true,
+    });
     expect(
       await db().queryOne(
         `SELECT spc_credential_ciphertext, disabled_at IS NOT NULL AS disabled
@@ -354,8 +359,7 @@ describe("retireOrganizationSecrets", () => {
     // The existing jobs destroy what the retirement handed them.
     await cleanupRetiredProviderCredentialSecrets(env);
     expect(await retireOrphanedSecrets(env)).toEqual({ retired: 1, failed: 0 });
-    const destroyed = destroyVersion.mock.calls.map(([input]) => input.secretVersionRef);
-    expect(destroyed.sort()).toEqual(
+    expect([...safeProxy.destroyed].sort()).toEqual(
       [versionRef("cred_fb"), versionRef("cred_privy_retired"), versionRef("cred_rings")].sort()
     );
     expect((await credentials()).filter((row) => row.secret_retention_expires_at !== null)).toEqual(
@@ -380,6 +384,7 @@ describe("retireOrganizationSecrets", () => {
         "SELECT id, status FROM custody_connections WHERE organization_id = ? ORDER BY id",
         [ORG]
       ),
+      csr: await csrRow(),
     };
     // The private channel write is the retirement's last; fail it after every
     // Credential, Connection and queued version has moved.
@@ -402,11 +407,7 @@ describe("retireOrganizationSecrets", () => {
       )
     ).toEqual(before.connections);
     expect(await db().queryMany("SELECT id FROM secret_retirements")).toEqual([]);
-    expect(
-      await db().queryOne(
-        "SELECT encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_deleted'"
-      )
-    ).toEqual({ encrypted_private_key: "v2.key" });
+    expect(await csrRow()).toEqual(before.csr);
   });
 
   it("stops a pending Fireblocks request and waits until it can no longer be cancelled", async () => {

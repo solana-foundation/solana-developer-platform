@@ -9,7 +9,7 @@ import { mapErrorStatusCode } from "@/lib/response";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import * as credentialSecretStore from "@/services/credential-secret-store";
+import * as safeProxyCredentials from "@/services/custody/safe-proxy-credentials";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
@@ -828,20 +828,15 @@ describe("exact Custody Connection installation routes", () => {
   });
 
   it("destroys a rejected GCP secret version only after terminal state is committed", async () => {
-    const destroyVersion = vi.fn(async () => {
-      expect(await getState(CONNECTION_ID)).toMatchObject({
-        credential_status: "failed_validation",
-        connection_status: "failed",
-        last_check_status: "failed",
+    const destroy = vi
+      .spyOn(safeProxyCredentials, "destroyCredentialVersion")
+      .mockImplementation(async () => {
+        expect(await getState(CONNECTION_ID)).toMatchObject({
+          credential_status: "failed_validation",
+          connection_status: "failed",
+          last_check_status: "failed",
+        });
       });
-    });
-    const factory = vi.spyOn(credentialSecretStore, "createCredentialSecretStore").mockReturnValue({
-      storageBackend: "gcp_secret_manager",
-      write: vi.fn(),
-      read: vi.fn(),
-      destroyVersion,
-      predictFirstVersionRef: vi.fn(() => null),
-    });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(privyJson({ error: "invalid" }, 401)));
     const { app, token } = buildApp();
 
@@ -851,9 +846,7 @@ describe("exact Custody Connection installation routes", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(factory).toHaveBeenCalledWith(env, "gcp_secret_manager");
-    expect(destroyVersion).toHaveBeenCalledOnce();
-    expect(destroyVersion).toHaveBeenCalledWith({ secretVersionRef: CREDENTIAL_REF });
+    expect(destroy.mock.calls).toEqual([[env, CREDENTIAL_REF]]);
   });
 
   it("rejects a current completion lease with a stable reason before Provider access", async () => {
