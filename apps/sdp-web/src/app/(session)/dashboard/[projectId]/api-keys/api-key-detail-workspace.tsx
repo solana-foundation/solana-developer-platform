@@ -524,10 +524,11 @@ export function ApiKeyDetailWorkspace({
 
   const badge = useMemo(() => {
     const nameView = sectionView(stage, "name");
+    if (nameView.kind === "form") return undefined;
     return (
       <>
         <Badge variant={STATUS_BADGE[status]}>{statusLabel(status, t)}</Badge>
-        {controls.edit && nameView.kind === "view" ? (
+        {controls.edit ? (
           <PencilButton
             label={t("DashboardCustody.apiKeyDetail.renameKey")}
             disabled={nameView.editDisabled}

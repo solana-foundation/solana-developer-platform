@@ -132,7 +132,7 @@ export function ApiKeyNameEditor({ apiKey, stage, onSave, onCancel }: EditorProp
           aria-label={t("DashboardCustody.nameLabel")}
           size="md"
           className="min-w-0 flex-1"
-          inputClassName="text-page-title font-medium"
+          inputClassName="!text-page-title font-medium"
           value={name}
           onChange={(event) => setName(event.currentTarget.value)}
           onKeyDown={(event) => {
