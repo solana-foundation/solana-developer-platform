@@ -75,8 +75,9 @@ test.describe
       await expect(keyRow).toHaveCount(1, { timeout: 120_000 });
       await expect(keyRow).toContainText("Transfers: Read, Execute");
 
-      // Revoking the replacement returns to the list, without the key.
+      // Revoking the replacement, from its Configuration tab, returns to the list without the key.
       await keyRow.getByRole("link", { name: keyName }).click();
+      await page.getByRole("tab", { name: "Configuration", exact: true }).click();
       await page.getByRole("button", { name: "Revoke key…" }).click();
       await page.getByLabel("Confirm key name").fill(keyName);
       await page.getByRole("button", { name: "Revoke key", exact: true }).click();
