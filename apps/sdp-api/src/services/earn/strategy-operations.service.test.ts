@@ -1065,6 +1065,51 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("reports a refusal recorded this pass while the provider is executing the signing request", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(proposal("executing", null));
+    // The claimed operation still carries no error; the refusal this pass
+    // recorded must reach the customer instead of a stale (or null) one.
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.cancelProposal).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass when the provider already ended the signing request", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(proposal("failed", null));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      resourceRef: { kind: "custody.proposal", id: "proposal" },
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass while reconciling a proposal the provider has lost", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.propose).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("yields before creating a proposal when the remaining action budget is exhausted", async () => {
     let elapsed = 0;
     vi.spyOn(performance, "now").mockImplementation(() => elapsed);

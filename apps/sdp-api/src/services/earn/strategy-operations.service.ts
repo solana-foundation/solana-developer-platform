@@ -887,7 +887,9 @@ export async function advanceEarnOperation(
       return update({
         status: "awaiting_signature",
         resourceRef: null,
-        error: recordedDepositRefusal(claim.operation),
+        // A refusal recorded this pass is not in the claimed operation's
+        // error yet; every branch below reports it, never the stale error.
+        error: refusal ?? recordedDepositRefusal(claim.operation),
         nextAction: { type: "wait", reason: "Reconciling the original signing request" },
       });
     const expired =
@@ -900,7 +902,7 @@ export async function advanceEarnOperation(
         return update({
           status: "awaiting_signature",
           resourceRef: null,
-          error: recordedDepositRefusal(claim.operation),
+          error: refusal ?? recordedDepositRefusal(claim.operation),
           nextAction: {
             type: "wait",
             reason: "Waiting for the provider to finish the signing request",
@@ -912,12 +914,13 @@ export async function advanceEarnOperation(
         return update({
           status: cancelled ? "cancelled" : "failed",
           resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
-          // A deposit refusal recorded while the proposal was pending stays
-          // the reason the operation ends; the generic signing outcomes only
-          // apply when no refusal was recorded.
+          // A deposit refusal recorded this pass or while the proposal was
+          // pending stays the reason the operation ends; the generic signing
+          // outcomes only apply when no refusal was recorded.
           error: cancelled
             ? null
-            : (recordedDepositRefusal(claim.operation) ?? {
+            : (refusal ??
+              recordedDepositRefusal(claim.operation) ?? {
                 code: expired ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED",
                 message: expired ? "The signing request expired" : "The signing request ended",
               }),
