@@ -9,6 +9,7 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
+import { API_KEY_DETAIL_TABS } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
 import {
   INTEGRATION_FAMILY_COPY_KEYS,
   type IntegrationSectionFamily,
@@ -80,6 +81,11 @@ type DashboardPageConfig = {
    * member with `capability`: on a phone they take a row of their own under the title.
    */
   actionPlaceholder?: { node: ReactNode; capability: keyof DashboardCapabilities };
+  /**
+   * Holds the place of the line a page sets under its title (a key's facts) until the page names
+   * itself, so the tabs under it never move.
+   */
+  subline?: ReactNode;
   /** One line under a marked title saying what the page's subject is (a provider's purpose). */
   description?: string;
   /** The module whose maturity badge sits after the title (Earn's Beta), from its release maturity. */
@@ -943,14 +949,24 @@ function getAccessControlPageConfig(
       contentWidthClass: "max-w-none",
     });
   }
-  // One key's page: it names itself with the key's name; "API key" holds the place until it does.
+  // One key's page: it names itself with the key's name and facts; "API key" and a facts-sized
+  // block hold the place until it does.
   if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {
     return {
       title: t("Shared.dashboardShell.apiKey"),
+      subline: (
+        <span className="flex h-5 items-center">
+          <SkeletonBlock className="h-4 w-72 max-w-full" />
+        </span>
+      ),
       contentWidthClass: "max-w-flow",
       backAction: {
         href: "/dashboard/api-keys",
         label: t("Shared.dashboardShell.apiKeys"),
+      },
+      headerTabs: {
+        tabs: API_KEY_DETAIL_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
+        hideOnMobile: false,
       },
     };
   }

@@ -29,9 +29,11 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { selectActiveDashboardTab, useDashboardTab } from "@/lib/dashboard-url-state";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { grantModuleRows, heldGrantsNotOffered } from "./api-key-authoring";
+import { API_KEY_DETAIL_TABS } from "./api-key-detail-tabs";
 import { grantModuleLabel, grantVerbLabel } from "./api-key-grant-labels";
 import {
   apiKeyDisplayStatus,
@@ -325,6 +327,7 @@ export function ApiKeyDetailWorkspace({
   const { mutate } = useSWRConfig();
   const { dashboardAccess } = useDashboardWorkspace();
   const [openDialog, setOpenDialog] = useState<OpenDialog>("none");
+  const activeTab = selectActiveDashboardTab(API_KEY_DETAIL_TABS, useDashboardTab());
 
   const { data: apiKey } = useSWR(
     apiKeysQueryKeys.detail(initialKey.id),
@@ -372,70 +375,100 @@ export function ApiKeyDetailWorkspace({
     <DashboardWorkspaceOverviewPanel className="flex flex-col">
       <DashboardPageTitle title={apiKey.name} badge={badge} actions={actions} subline={subline} />
       <div className="@container flex min-w-0 flex-col gap-8" data-api-key-detail={apiKey.id}>
-        <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
-          <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
-        </RecordSection>
-
-        <WalletsSection apiKey={apiKey} walletsById={walletsById} canEdit={controls.edit} t={t} />
-
-        <RecordSection title={t("DashboardCustody.apiKeyDetail.allowedIpsTitle")}>
-          {apiKey.allowedIps === null ? (
-            <p className="text-body text-secondary">{t("DashboardCustody.apiKeyDetail.anyIp")}</p>
-          ) : (
-            <RecordList>
-              {apiKey.allowedIps.map((address, index) => (
-                <RecordRow
-                  key={address}
-                  label={t("DashboardCustody.apiKeyDetail.allowedIpRow", { index: index + 1 })}
-                  copy={address}
+        {(() => {
+          switch (activeTab.id) {
+            case "details":
+              return (
+                <RecordSection
+                  title={t("DashboardCustody.apiKeyDetail.detailsTitle")}
+                  aside={controls.edit ? <EditLink keyId={apiKey.id} t={t} /> : undefined}
                 >
-                  {address}
-                </RecordRow>
-              ))}
-            </RecordList>
-          )}
-        </RecordSection>
+                  <RecordList>
+                    <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
+                      {apiKey.keyPrefix}
+                    </RecordRow>
+                    <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
+                      {apiKey.id}
+                    </RecordRow>
+                    <RecordRow label={t("DashboardCustody.apiKeyDetail.expires")}>
+                      {apiKey.expiresAt === null
+                        ? t("DashboardCustody.apiKeysPage.expiryNone")
+                        : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
+                    </RecordRow>
+                    <RecordRow label={t("DashboardCustody.created")}>
+                      {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
+                    </RecordRow>
+                    {apiKey.description === null ? null : (
+                      <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
+                        {apiKey.description}
+                      </RecordRow>
+                    )}
+                  </RecordList>
+                </RecordSection>
+              );
+            case "access":
+              return (
+                <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
+                  <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
+                </RecordSection>
+              );
+            case "configuration":
+              return (
+                <>
+                  <WalletsSection
+                    apiKey={apiKey}
+                    walletsById={walletsById}
+                    canEdit={controls.edit}
+                    t={t}
+                  />
 
-        <RecordSection
-          title={t("DashboardCustody.apiKeyDetail.detailsTitle")}
-          aside={controls.edit ? <EditLink keyId={apiKey.id} t={t} /> : undefined}
-        >
-          <RecordList>
-            <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
-              {apiKey.keyPrefix}
-            </RecordRow>
-            <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
-              {apiKey.id}
-            </RecordRow>
-            <RecordRow label={t("DashboardCustody.apiKeyDetail.expires")}>
-              {apiKey.expiresAt === null
-                ? t("DashboardCustody.apiKeysPage.expiryNone")
-                : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
-            </RecordRow>
-            <RecordRow label={t("DashboardCustody.created")}>
-              {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
-            </RecordRow>
-            {apiKey.description === null ? null : (
-              <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
-                {apiKey.description}
-              </RecordRow>
-            )}
-          </RecordList>
-        </RecordSection>
+                  <RecordSection title={t("DashboardCustody.apiKeyDetail.allowedIpsTitle")}>
+                    {apiKey.allowedIps === null ? (
+                      <p className="text-body text-secondary">
+                        {t("DashboardCustody.apiKeyDetail.anyIp")}
+                      </p>
+                    ) : (
+                      <RecordList>
+                        {apiKey.allowedIps.map((address, index) => (
+                          <RecordRow
+                            key={address}
+                            label={t("DashboardCustody.apiKeyDetail.allowedIpRow", {
+                              index: index + 1,
+                            })}
+                            copy={address}
+                          >
+                            {address}
+                          </RecordRow>
+                        ))}
+                      </RecordList>
+                    )}
+                  </RecordSection>
 
-        {controls.revoke ? (
-          <RecordSection title={t("DashboardCustody.dangerZoneTitle")}>
-            <RecordActionRow
-              label={t("DashboardCustody.apiKeyDetail.revokeTitle")}
-              hint={t("DashboardCustody.apiKeyDetail.revokeDescription")}
-              control={
-                <Button variant="destructive" size="sm" onClick={() => setOpenDialog("revoke")}>
-                  {t("DashboardCustody.apiKeyDetail.revokeAction")}
-                </Button>
-              }
-            />
-          </RecordSection>
-        ) : null}
+                  {controls.revoke ? (
+                    <RecordSection title={t("DashboardCustody.dangerZoneTitle")}>
+                      <RecordActionRow
+                        label={t("DashboardCustody.apiKeyDetail.revokeTitle")}
+                        hint={t("DashboardCustody.apiKeyDetail.revokeDescription")}
+                        control={
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => setOpenDialog("revoke")}
+                          >
+                            {t("DashboardCustody.apiKeyDetail.revokeAction")}
+                          </Button>
+                        }
+                      />
+                    </RecordSection>
+                  ) : null}
+                </>
+              );
+            default: {
+              const unknownTab: never = activeTab;
+              throw new Error(`Unhandled API key tab: ${JSON.stringify(unknownTab)}`);
+            }
+          }
+        })()}
       </div>
 
       {openDialog === "rotate" ? (

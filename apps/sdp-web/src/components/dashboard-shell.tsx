@@ -816,7 +816,9 @@ export function DashboardShell({
                       mark={activeTitleOverride ? activeTitleOverride.mark : pageConfig.titleMark}
                       description={activeTitleOverride ? undefined : pageConfig.description}
                       badge={titleBadge}
-                      subline={activeTitleOverride?.subline}
+                      subline={
+                        activeTitleOverride ? activeTitleOverride.subline : pageConfig.subline
+                      }
                     />
                   </div>
 

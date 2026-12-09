@@ -888,6 +888,11 @@
       "statusExpired": "Expired",
       "statusDeactivated": "Deactivated",
       "statusRevoked": "Revoked",
+      "tabs": {
+        "details": "Details",
+        "access": "Access",
+        "configuration": "Configuration"
+      },
       "rotate": "Rotate key…",
       "lastUsed": "Last used {time}",
       "accessTitle": "Access",
