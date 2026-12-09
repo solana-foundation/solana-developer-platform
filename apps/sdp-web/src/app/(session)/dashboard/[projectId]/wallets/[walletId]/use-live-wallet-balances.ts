@@ -128,6 +128,8 @@ export function watchWalletBalances(
   let polling = false;
   let reconnectDelay = 1_000;
   let live = false;
+  /** Bumped by each pushed read, so a poll that was in flight when one landed is dropped. */
+  let pushes = 0;
 
   const later = (delay: number, run: () => void) => {
     const timer = setTimeout(() => {
@@ -144,12 +146,17 @@ export function watchWalletBalances(
       polling = false;
       if (stopped || live) return;
       if (document.visibilityState === "visible") {
+        const pushesBefore = pushes;
+        const superseded = () => stopped || live || pushes !== pushesBefore;
         await fetchWalletBalance(walletId).then(
           (balances) => {
+            if (superseded()) return;
             handlers.refreshFailed(false);
             handlers.balances(balances);
           },
-          () => handlers.refreshFailed(true)
+          () => {
+            if (!superseded()) handlers.refreshFailed(true);
+          }
         );
       }
       schedulePoll();
@@ -182,6 +189,7 @@ export function watchWalletBalances(
       await consumeBalanceStream(response.body, {
         status: setLive,
         balances: (balances) => {
+          pushes += 1;
           handlers.refreshFailed(false);
           handlers.balances(balances);
         },

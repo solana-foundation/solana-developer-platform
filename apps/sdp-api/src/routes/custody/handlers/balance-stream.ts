@@ -30,19 +30,17 @@ const WATCH_ACK_MS = 10_000;
 const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 /**
- * The wallet's balances at `slot`, or at any slot when the pool's node lags the watcher's.
+ * The wallet's balances at `slot` or later; `0n` reads at any slot. A node behind the watcher's
+ * fails the read rather than answering from before the change, so the retry keeps the slot.
  *
- * @throws AppError `SERVICE_UNAVAILABLE` when neither read lands.
+ * @throws AppError `SERVICE_UNAVAILABLE` when the read does not land.
  */
 function readAtSlot(
   c: AppContext,
   wallet: { walletId: string; publicKey: string },
   slot: bigint
 ): ReturnType<typeof readWalletBalanceSnapshot> {
-  if (slot === 0n) return readWalletBalanceSnapshot(c, wallet);
-  return readWalletBalanceSnapshot(c, wallet, Number(slot)).catch(() =>
-    readWalletBalanceSnapshot(c, wallet)
-  );
+  return readWalletBalanceSnapshot(c, wallet, slot === 0n ? undefined : Number(slot));
 }
 
 export async function streamWalletBalances(c: AppContext) {
@@ -120,7 +118,8 @@ export async function streamWalletBalances(c: AppContext) {
     });
     const watch = watchWallet(
       c.env,
-      { environment, walletId: wallet.walletId, address: wallet.publicKey },
+      // SDP's own wallet id: a provider's id (`walletId`) can repeat across connections.
+      { environment, walletId: wallet.id, address: wallet.publicKey },
       (change: WalletChange) => {
         if (change.kind === "watching") live = change.live;
         else raise(BigInt(change.slot));

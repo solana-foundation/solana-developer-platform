@@ -52,6 +52,11 @@ interface Lease {
   /** Whether the watcher took this wallet's subscriptions (false at the ceiling). */
   accepted: boolean;
   lastScanAt: number;
+  /**
+   * Whether the last token-account listing landed. Until it does the wallet is not live: a
+   * transfer into a token account the watch does not hold need not mention the owner.
+   */
+  discovered: boolean;
   scan: Promise<void> | null;
   /** A rescan queued for the end of the current `RESCAN_MIN_INTERVAL_MS` window. */
   trailingScan: ReturnType<typeof setTimeout> | null;
@@ -111,7 +116,11 @@ export function startWalletChainWatcher(
       kind: "watching",
       environment: watch.environment,
       walletId,
-      live: lease.accepted && lease.scan === null && watch.watcher.watching(walletId),
+      live:
+        lease.accepted &&
+        lease.discovered &&
+        lease.scan === null &&
+        watch.watcher.watching(walletId),
     });
   }
 
@@ -138,9 +147,12 @@ export function startWalletChainWatcher(
         wellKnownTokenAccounts(lease.address),
       ]);
       lease.accounts = new Set([lease.address, ...held, ...wellKnown]);
+      lease.discovered = true;
     })
       .catch((error) => {
+        // Keep watching what is known, report not live, and let the sweep list again.
         logger.warn({ error, walletId }, "wallet watch: token account scan failed");
+        lease.discovered = false;
         if (lease.accounts.size === 0) lease.accounts = new Set([lease.address]);
       })
       .finally(() => {
@@ -233,6 +245,7 @@ export function startWalletChainWatcher(
       accounts: new Set(),
       accepted: false,
       lastScanAt: 0,
+      discovered: false,
       scan: null,
       trailingScan: null,
     };
@@ -250,7 +263,9 @@ export function startWalletChainWatcher(
         watch.watcher.unwatch(walletId);
       }
       for (const [walletId, lease] of watch.leases) {
-        if (!lease.accepted && lease.scan === null) subscribeLease(watch, walletId, lease);
+        if (lease.scan !== null) continue;
+        if (!lease.discovered) void scan(watch, walletId, lease);
+        else if (!lease.accepted) subscribeLease(watch, walletId, lease);
       }
     }
   }, LEASE_SWEEP_MS);
