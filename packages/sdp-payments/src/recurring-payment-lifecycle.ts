@@ -9,6 +9,10 @@ import {
   RECURRING_PAYMENT_UPDATE_TRANSITION,
 } from "@sdp/types/payments";
 import { z } from "zod";
+import {
+  firstCollectionBoundaryAfterMs,
+  resolveRequestedCollectionScheduleMs,
+} from "./recurring-schedule-math";
 
 export const RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS = 15 * 60 * 1000;
 
@@ -117,8 +121,7 @@ export function firstRecurringPaymentDueAfter(
   }
   const periodMs = periodHours * 60 * 60 * 1000;
   const dueMs = new Date(dueAt).getTime();
-  const periods = Math.max(1, Math.floor((now.getTime() - dueMs) / periodMs) + 1);
-  return new Date(dueMs + periods * periodMs).toISOString();
+  return new Date(firstCollectionBoundaryAfterMs(dueMs, periodMs, now.getTime())).toISOString();
 }
 
 export function hasRecurringPaymentAdvancedPastDueAt(
@@ -136,25 +139,23 @@ export function resolveRecurringPaymentCollectionSchedule(input: {
   periodHours: number;
 }): RecurringPaymentScheduleResolution {
   const minimumDueAt = nextRecurringPaymentCollectionDueAt(input.periodStartAt, input.periodHours);
-  const requested = input.request.kind === "requested" ? input.request.dueAt : minimumDueAt;
-  if (new Date(requested).getTime() < new Date(minimumDueAt).getTime()) {
-    if (input.request.kind === "requested" && input.request.clampToMinimum) {
-      return {
-        kind: "scheduled",
-        nextCollectionDueAt: minimumDueAt,
-        minimumDueAt,
-        clamped: true,
-      };
+  if (input.request.kind === "requested") {
+    const decision = resolveRequestedCollectionScheduleMs(
+      new Date(input.request.dueAt).getTime(),
+      input.request.clampToMinimum,
+      new Date(minimumDueAt).getTime()
+    );
+    if (decision === "too_early") {
+      return { kind: "too_early", minimumDueAt };
     }
-    return { kind: "too_early", minimumDueAt };
+    return {
+      kind: "scheduled",
+      nextCollectionDueAt: decision === "scheduled_minimum" ? minimumDueAt : input.request.dueAt,
+      minimumDueAt,
+      clamped: decision === "scheduled_minimum",
+    };
   }
-
-  return {
-    kind: "scheduled",
-    nextCollectionDueAt: requested,
-    minimumDueAt,
-    clamped: false,
-  };
+  return { kind: "scheduled", nextCollectionDueAt: minimumDueAt, minimumDueAt, clamped: false };
 }
 
 export function generateProgramPlanId(): string {
