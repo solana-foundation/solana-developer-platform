@@ -82,7 +82,8 @@ async function csrOfSecret(secretRef: string) {
   );
 }
 
-async function reserveCsr(id: string) {
+async function reserveCsr() {
+  const id = `fbcsr_${crypto.randomUUID()}`;
   return required(
     await new FireblocksCsrRepository(getDb(env)).reserve(
       { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID },
@@ -1030,7 +1031,7 @@ describe("Fireblocks CSR security", () => {
         providerCredentialId: `pcred_${crypto.randomUUID()}`,
       });
     }
-    await reserveCsr("fbcsr_generating");
+    await reserveCsr();
 
     const atCap = await request("/fireblocks/csr", {});
 
@@ -1093,7 +1094,7 @@ describe("Fireblocks CSR security", () => {
 
   it("answers registration and discovery naming a CSR still generating as not found, before any provider call", async () => {
     const fetch = providerResponse();
-    const { id: signingKeyId } = await reserveCsr("fbcsr_generating");
+    const { id: signingKeyId } = await reserveCsr();
 
     expect(
       (await request("/fireblocks/vaults/discover", { apiKey: fields.apiKey, signingKeyId })).status
