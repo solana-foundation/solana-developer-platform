@@ -528,14 +528,6 @@ export function DashboardShell({
       locked={navigationLocked}
     />
   ) : null;
-  const topBarBackAction = pageConfig.topBarBackAction ? (
-    <HeaderBackAction
-      href={pageConfig.topBarBackAction.href}
-      label={pageConfig.topBarBackAction.label}
-      compactOnMobile
-      locked={navigationLocked}
-    />
-  ) : null;
   const shouldClipHorizontalOverflow = clipsDashboardHorizontalOverflow(pathname);
   const shouldLockViewportScroll = usesWorkspaceViewport(pathname);
   const shouldLockShellViewport = shouldLockViewportScroll || isMobileSidebarOpen;
@@ -817,7 +809,7 @@ export function DashboardShell({
                       }
                       title={pageTitle}
                       titlePosition={backAction ? "left" : pageConfig.titlePosition}
-                      topBarLeadingContent={topBarBackAction}
+                      topBarLeadingContent={pageConfig.topBarLeadingContent}
                       hasHeaderTabs={hasHeaderTabs}
                       action={headerAction}
                       above={backAction}

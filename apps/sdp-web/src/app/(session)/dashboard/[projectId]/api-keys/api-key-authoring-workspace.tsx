@@ -13,7 +13,6 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import useSWR, { useSWRConfig } from "swr";
-import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
@@ -727,16 +726,6 @@ export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Back and the sidebar follow the footer's lock: leaving unmounts the only answer that
-          carries a new key's secret. */}
-      <DashboardPageTitle
-        title={
-          mode === "create"
-            ? t("Shared.dashboardShell.newApiKey")
-            : t("Shared.dashboardShell.editApiKey")
-        }
-        navigationLocked={isPending ? true : undefined}
-      />
       <div className="shrink-0 px-4 pt-2 pb-5 md:px-6">
         <div className="mx-auto w-full max-w-6xl">
           <WizardProgress currentStep={currentStep} />

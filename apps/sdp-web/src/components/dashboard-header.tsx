@@ -51,11 +51,7 @@ type DashboardPageConfig = {
   titlePosition?: "left" | "center";
   headerTabs?: DashboardHeaderTabsConfig;
   routeTabs?: DashboardRouteTabsConfig;
-  /** An action page's way back, in the top bar row beside its centred title. */
-  topBarBackAction?: {
-    href: string;
-    label: string;
-  };
+  topBarLeadingContent?: ReactNode;
   contentWidthClass?: string;
   /**
    * Pages set the title and tabs in the page's column; this names that column when it
@@ -642,7 +638,9 @@ function actionPageConfig(config: {
   return {
     title: config.title,
     titlePosition: "center",
-    topBarBackAction: { href: config.backHref, label: config.backLabel },
+    topBarLeadingContent: (
+      <HeaderBackAction href={config.backHref} label={config.backLabel} compactOnMobile />
+    ),
     contentWidthClass: config.contentWidthClass,
   };
 }
