@@ -2,6 +2,7 @@ import { isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES, API_KEY_WALLET_SCOPES, SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
 import { z } from "zod";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
+import type { SdpApiClient } from "@/lib/sdp-api";
 
 const timestampSchema = z
   .string()
@@ -48,4 +49,15 @@ export async function fetchApiKeyClient(keyId: string): Promise<ApiKeyDetail> {
   const result = await dashboardFetch<unknown>(apiKeyRoute(keyId));
   if (!result.ok) throw new Error(result.error);
   return z.object({ data: apiKeyDetailSchema }).parse(result.data).data;
+}
+
+/** The key, read on the server; null when the Project has no key with this id. */
+export async function fetchApiKey(
+  client: SdpApiClient,
+  keyId: string
+): Promise<ApiKeyDetail | null> {
+  const response = await client.request(`/v1/api-keys/${encodeURIComponent(keyId)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Unable to load API key (${response.status})`);
+  return z.object({ data: apiKeyDetailSchema }).parse(await response.json()).data;
 }

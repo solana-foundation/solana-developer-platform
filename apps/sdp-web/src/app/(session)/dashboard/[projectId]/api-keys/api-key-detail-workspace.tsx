@@ -36,18 +36,18 @@ import { grantModuleLabel, grantVerbLabel } from "./api-key-grant-labels";
 import {
   apiKeyDisplayStatus,
   apiKeyExpiry,
+  CLOCK_TICK_MS,
   formatKeyDateTime,
   formatLastUsed,
+  lastUsedFact,
   walletDisplayName,
 } from "./api-key-presentation";
 import { API_KEYS_PAGE_PATH, type ApiKeyDetail, fetchApiKeyClient } from "./api-keys.data";
-import { apiKeysQueryKeys } from "./api-keys-query-key";
+import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { DeleteApiKeyModal } from "./delete-api-key-modal";
 import { RotateApiKeyModal } from "./rotate-api-key-modal";
 
 type Translate = ReturnType<typeof useTranslations>;
-
-const CLOCK_TICK_MS = 30_000;
 
 type OpenDialog = "none" | "rotate" | "revoke";
 
@@ -75,7 +75,6 @@ function statusLabel(status: ApiKeyStatus, t: Translate): string {
   }
 }
 
-/** What the page may change: an ended key is a record only, and an active one alone rotates. */
 interface KeyControls {
   rotate: boolean;
   edit: boolean;
@@ -99,7 +98,6 @@ function keyControls(status: ApiKeyStatus, canManage: boolean): KeyControls {
   }
 }
 
-/** A module × verb cell: held, offered but not held, or a verb the module does not have. */
 type AccessCell = "held" | "notHeld" | "notOffered";
 
 function AccessCellMark({ cell }: { cell: AccessCell }) {
@@ -107,7 +105,7 @@ function AccessCellMark({ cell }: { cell: AccessCell }) {
     case "held":
       return <CheckIcon className="size-4 text-primary" />;
     case "notHeld":
-      return <span className="block size-[3px] rounded-full bg-tertiary" />;
+      return <span className="block size-0.5 rounded-full bg-tertiary" />;
     case "notOffered":
       return null;
     default: {
@@ -157,11 +155,14 @@ function AccessGrid({
               style={columns}
             >
               <span className="min-w-0 truncate">
-                {moduleLabel}
+                <span aria-hidden="true">{moduleLabel}</span>
                 <span className="sr-only">
                   {held.length === 0
-                    ? t("DashboardCustody.apiKeyDetail.accessRowNone")
-                    : t("DashboardCustody.apiKeyDetail.accessRowVerbs", {
+                    ? t("DashboardCustody.apiKeyDetail.accessRowModuleNone", {
+                        module: moduleLabel,
+                      })
+                    : t("DashboardCustody.apiKeyDetail.accessRowModuleVerbs", {
+                        module: moduleLabel,
                         verbs: listFormat.format(
                           held.map((verb) => grantVerbLabel(verb, t).toLowerCase())
                         ),
@@ -223,9 +224,7 @@ function WalletsSection({
       case "all":
         return (
           <div className="flex flex-col gap-1">
-            <p className="text-body font-medium text-primary">
-              {t("DashboardCustody.apiKeysPage.allWallets")}
-            </p>
+            <p className="text-body font-medium text-primary">{t("DashboardCustody.allWallets")}</p>
             <p className="text-meta text-secondary">
               {t("DashboardCustody.apiKeyAllWalletsHelper")}
             </p>
@@ -291,11 +290,6 @@ function WalletsSection({
   );
 }
 
-/**
- * One key's page, read through the key's SWR entry the server seeds. Rotating shows the
- * replacement's secret once, then moves to the replacement; revoking returns to the list. Both
- * refresh the list's and this key's entries.
- */
 export function ApiKeyDetailWorkspace({
   initialKey,
   wallets,
@@ -347,22 +341,11 @@ export function ApiKeyDetailWorkspace({
     [controls.rotate, t]
   );
 
-  const refreshKeys = async (keyIds: readonly string[]) => {
-    await Promise.all([
-      mutate(apiKeysQueryKeys.list()),
-      ...keyIds.map((keyId) => mutate(apiKeysQueryKeys.detail(keyId))),
-    ]);
-  };
-
-  const lastUsed = formatLastUsed(apiKey.lastUsedAt, now, locale, timeZone, t);
-  const lastUsedFact =
-    apiKey.lastUsedAt === null || lastUsed === null
-      ? lastUsed
-      : t("DashboardCustody.apiKeyDetail.lastUsed", { time: lastUsed });
+  const lastUsed = lastUsedFact(formatLastUsed(apiKey.lastUsedAt, now, locale, timeZone), t);
   const environment = t(`DashboardCustody.${apiKey.environment}`);
   const subline = useMemo(
-    () => <RecordFacts facts={[apiKey.keyPrefix, environment, lastUsedFact]} />,
-    [apiKey.keyPrefix, environment, lastUsedFact]
+    () => <RecordFacts facts={[apiKey.keyPrefix, environment, lastUsed]} />,
+    [apiKey.keyPrefix, environment, lastUsed]
   );
 
   return (
@@ -409,7 +392,7 @@ export function ApiKeyDetailWorkspace({
                 ? t("DashboardCustody.apiKeysPage.expiryNone")
                 : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
             </RecordRow>
-            <RecordRow label={t("DashboardCustody.apiKeyDetail.created")}>
+            <RecordRow label={t("DashboardCustody.created")}>
               {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
             </RecordRow>
             {apiKey.description === null ? null : (
@@ -441,7 +424,7 @@ export function ApiKeyDetailWorkspace({
           keyName={apiKey.name}
           onCancel={() => setOpenDialog("none")}
           onDone={(replacementKeyId) => {
-            void refreshKeys([apiKey.id]);
+            void evictApiKeys(mutate, [apiKey.id, replacementKeyId]);
             router.push(href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(replacementKeyId)}`));
           }}
         />
@@ -452,7 +435,7 @@ export function ApiKeyDetailWorkspace({
           keyName={apiKey.name}
           onCancel={() => setOpenDialog("none")}
           onRevoked={() => {
-            void refreshKeys([apiKey.id]);
+            void evictApiKeys(mutate, [apiKey.id]);
             router.push(href(API_KEYS_PAGE_PATH));
           }}
         />

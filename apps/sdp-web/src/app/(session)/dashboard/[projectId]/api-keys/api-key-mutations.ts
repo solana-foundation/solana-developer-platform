@@ -1,13 +1,23 @@
 import { z } from "zod";
-import type { useTranslations } from "@/i18n/provider";
 import { type DashboardFetchResult, dashboardFetch } from "@/lib/dashboard-fetch";
+import { type ApiAnswer, fetchResultAnswer, isOutcomeUnknownAnswer } from "@/lib/idempotency";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { type ApiKeyAuthoringDraft, buildEndpointWalletPayload } from "./api-key-authoring";
 import { API_KEYS_ROUTE, apiKeyRoute } from "./api-keys.data";
 
-type Translate = ReturnType<typeof useTranslations>;
+/**
+ * Why a request did not land. `outcomeUnknown` is an answer that says nothing about the write
+ * (none, a 5xx, an unreadable body, or a 409 `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`): it may have run.
+ */
+export type ApiKeyRequestFailure =
+  | { kind: "refused"; error: string }
+  | { kind: "outcomeUnknown"; error: string; answer: ApiAnswer };
 
-export type ApiKeyMutationResult<T> = { ok: true; value: T } | { ok: false; error: string };
+export type ApiKeyDraftFailure = ApiKeyRequestFailure | { kind: "invalidExpiration" };
+
+export type ApiKeyMutationResult<T, F = ApiKeyRequestFailure> =
+  | { ok: true; value: T }
+  | { ok: false; failure: F };
 
 const issuedKeySchema = z.object({
   id: z.string(),
@@ -31,16 +41,38 @@ const revokeAnswerSchema = z.object({
   }),
 });
 
+/** How many of the key's recurring payments a revoke canceled; null when none were asked to be. */
+export type RevokedRecurringPayments = { canceled: number; failed: number } | null;
+
+function isUnknownOutcome(apiAnswer: ApiAnswer): boolean {
+  return apiAnswer.status === null || apiAnswer.status >= 500 || isOutcomeUnknownAnswer(apiAnswer);
+}
+
 function answer<S extends z.ZodType, T>(
   result: DashboardFetchResult<unknown>,
   schema: S,
   pick: (data: z.output<S>) => T
 ): ApiKeyMutationResult<T> {
-  if (!result.ok) return { ok: false, error: result.error };
+  if (!result.ok) {
+    const apiAnswer = fetchResultAnswer(result);
+    return {
+      ok: false,
+      failure: isUnknownOutcome(apiAnswer)
+        ? { kind: "outcomeUnknown", error: result.error, answer: apiAnswer }
+        : { kind: "refused", error: result.error },
+    };
+  }
   const parsed = schema.safeParse(result.data);
-  return parsed.success
-    ? { ok: true, value: pick(parsed.data) }
-    : { ok: false, error: z.prettifyError(parsed.error) };
+  if (parsed.success) return { ok: true, value: pick(parsed.data) };
+  // A success whose body is not the answer: the write ran, but what it made cannot be read.
+  return {
+    ok: false,
+    failure: {
+      kind: "outcomeUnknown",
+      error: z.prettifyError(parsed.error),
+      answer: fetchResultAnswer({ ...result, unreadable: true }),
+    },
+  };
 }
 
 function parseOptionalExpiration(value: string): string | null | "invalid" {
@@ -50,35 +82,16 @@ function parseOptionalExpiration(value: string): string | null | "invalid" {
   return parsed.toISOString();
 }
 
-type DraftFields = { name: string; expiresAt: string | null; allowedIps: string[] };
-
-function validateAuthoringDraft(
-  draft: ApiKeyAuthoringDraft,
-  t: Translate
-): ApiKeyMutationResult<DraftFields> {
-  const name = draft.name.trim();
-  if (!name) return { ok: false, error: t("DashboardCustody.apiKeyNameRequired") };
-  if (draft.grants.length === 0) {
-    return { ok: false, error: t("DashboardCustody.apiKeyGrantsRequired") };
-  }
-  const expiresAt = parseOptionalExpiration(draft.expiresAt);
-  if (expiresAt === "invalid") {
-    return { ok: false, error: t("DashboardCustody.invalidExpirationDate") };
-  }
-  return { ok: true, value: { name, expiresAt, allowedIps: parseAllowedIps(draft.allowedIps) } };
-}
-
 export async function createApiKey(
-  draft: ApiKeyAuthoringDraft,
-  t: Translate
-): Promise<ApiKeyMutationResult<IssuedApiKey>> {
-  const fields = validateAuthoringDraft(draft, t);
-  if (!fields.ok) return fields;
-  const { name, expiresAt, allowedIps } = fields.value;
+  draft: ApiKeyAuthoringDraft
+): Promise<ApiKeyMutationResult<IssuedApiKey, ApiKeyDraftFailure>> {
+  const expiresAt = parseOptionalExpiration(draft.expiresAt);
+  if (expiresAt === "invalid") return { ok: false, failure: { kind: "invalidExpiration" } };
+  const allowedIps = parseAllowedIps(draft.allowedIps);
   const result = await dashboardFetch<unknown>(API_KEYS_ROUTE, {
     method: "POST",
     body: {
-      name,
+      name: draft.name.trim(),
       grants: draft.grants,
       ...buildEndpointWalletPayload(draft),
       // JSON drops an undefined field: no expiry or allowlist is sent as none.
@@ -92,16 +105,15 @@ export async function createApiKey(
 export async function updateApiKey(
   keyId: string,
   draft: ApiKeyAuthoringDraft,
-  grantsTouched: boolean,
-  t: Translate
-): Promise<ApiKeyMutationResult<null>> {
-  const fields = validateAuthoringDraft(draft, t);
-  if (!fields.ok) return fields;
-  const { name, expiresAt, allowedIps } = fields.value;
+  grantsTouched: boolean
+): Promise<ApiKeyMutationResult<null, ApiKeyDraftFailure>> {
+  const expiresAt = parseOptionalExpiration(draft.expiresAt);
+  if (expiresAt === "invalid") return { ok: false, failure: { kind: "invalidExpiration" } };
+  const allowedIps = parseAllowedIps(draft.allowedIps);
   const result = await dashboardFetch<unknown>(apiKeyRoute(keyId), {
     method: "PATCH",
     body: {
-      name,
+      name: draft.name.trim(),
       expiresAt,
       // An empty allowlist clears it: the key may be used from any address.
       allowedIps: allowedIps.length > 0 ? allowedIps : null,
@@ -124,34 +136,22 @@ export async function rotateApiKey(keyId: string): Promise<ApiKeyMutationResult<
   return answer(result, issuedKeyAnswerSchema, (data) => data.data.apiKey);
 }
 
-export async function revokeApiKey(
-  input: {
-    keyId: string;
-    keyName: string;
-    confirmation: string;
-    cancelRecurringPayments: boolean;
-  },
-  t: Translate
-): Promise<ApiKeyMutationResult<string>> {
-  const keyName = input.keyName.trim();
-  const confirmation = input.confirmation.trim();
-  if (confirmation !== keyName) {
-    return { ok: false, error: t("DashboardCustody.apiKeyConfirmationMismatch") };
-  }
+export async function revokeApiKey(input: {
+  keyId: string;
+  confirmation: string;
+  cancelRecurringPayments: boolean;
+}): Promise<ApiKeyMutationResult<RevokedRecurringPayments>> {
   const result = await dashboardFetch<unknown>(apiKeyRoute(input.keyId), {
     method: "DELETE",
-    body: { confirmation, cancelRecurringPayments: input.cancelRecurringPayments },
+    body: {
+      confirmation: input.confirmation.trim(),
+      cancelRecurringPayments: input.cancelRecurringPayments,
+    },
   });
   return answer(result, revokeAnswerSchema, (data) => {
-    const deactivated = t("DashboardCustody.apiKeyDeactivated", { name: keyName });
     const recurring = data.data.recurringPayments;
-    // The key is revoked either way; a payment that could not be canceled is
-    // reported so it can be canceled on its own.
     return recurring === null
-      ? deactivated
-      : `${deactivated} ${t("DashboardCustody.apiKeyRecurringCanceled", {
-          canceled: recurring.canceled.length,
-          failed: recurring.failed.length,
-        })}`;
+      ? null
+      : { canceled: recurring.canceled.length, failed: recurring.failed.length };
   });
 }

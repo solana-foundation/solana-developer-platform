@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { useTranslations } from "@/i18n/provider";
 import { useZodForm } from "@/lib/use-zod-form";
-import { revokeApiKey } from "./api-key-mutations";
+import { type RevokedRecurringPayments, revokeApiKey } from "./api-key-mutations";
 
 type RevokeStage =
   | { kind: "confirming" }
@@ -20,6 +20,19 @@ const deleteApiKeyFormSchema = z.object({
   confirmation: z.string(),
   cancelRecurringPayments: z.boolean(),
 });
+
+function revokedMessage(
+  keyName: string,
+  recurring: RevokedRecurringPayments,
+  t: ReturnType<typeof useTranslations>
+): string {
+  const deactivated = t("DashboardCustody.apiKeyDeactivated", { name: keyName.trim() });
+  // The key is revoked either way; a payment that could not be canceled is reported so it can
+  // be canceled on its own.
+  return recurring === null
+    ? deactivated
+    : `${deactivated} ${t("DashboardCustody.apiKeyRecurringCanceled", recurring)}`;
+}
 
 /** Revokes a key once its name is typed. Mount it only while open: each mount starts empty. */
 export function DeleteApiKeyModal({
@@ -48,20 +61,16 @@ export function DeleteApiKeyModal({
     if (!parsed.ok || !canSubmit || submitting) return;
 
     setStage({ kind: "submitting" });
-    const result = await revokeApiKey(
-      {
-        keyId,
-        keyName,
-        confirmation: parsed.data.confirmation,
-        cancelRecurringPayments: parsed.data.cancelRecurringPayments,
-      },
-      t
-    );
+    const result = await revokeApiKey({
+      keyId,
+      confirmation: parsed.data.confirmation,
+      cancelRecurringPayments: parsed.data.cancelRecurringPayments,
+    });
     if (!result.ok) {
-      setStage({ kind: "failed", error: result.error });
+      setStage({ kind: "failed", error: result.failure.error });
       return;
     }
-    toast.success(result.value, { position: "bottom-right" });
+    toast.success(revokedMessage(keyName, result.value, t), { position: "bottom-right" });
     onRevoked();
   };
 
@@ -69,14 +78,18 @@ export function DeleteApiKeyModal({
     <Modal
       isOpen
       onClose={onCancel}
-      ariaLabel={t("DashboardCustody.deleteApiKey")}
+      ariaLabel={t("DashboardCustody.apiKeyDetail.revokeTitle")}
       closeLabel={t("DashboardCustody.closeConfirmationModal")}
       closeDisabled={submitting}
       contentClassName="rounded-xl p-5 text-left"
       size="sm"
     >
-      <p className="pr-10 text-sm font-medium text-primary">{t("DashboardCustody.deleteApiKey")}</p>
-      <p className="mt-2 text-sm text-secondary">{t("DashboardCustody.deleteApiKeyDescription")}</p>
+      <p className="pr-10 text-sm font-medium text-primary">
+        {t("DashboardCustody.apiKeyDetail.revokeTitle")}
+      </p>
+      <p className="mt-2 text-sm text-secondary">
+        {t("DashboardCustody.apiKeyDetail.revokeDescription")}
+      </p>
       <p className="mt-2 text-sm">
         {t("DashboardCustody.typeKeyNameToConfirm", { name: keyName })}
       </p>
@@ -130,7 +143,7 @@ export function DeleteApiKeyModal({
             disabled={!canSubmit || submitting}
             loading={submitting}
           >
-            {t("DashboardCustody.deleteKey")}
+            {t("DashboardCustody.apiKeyDetail.revokeConfirm")}
           </Button>
         </div>
       </form>

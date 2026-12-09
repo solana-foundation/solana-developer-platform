@@ -12,9 +12,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/u
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import useSWR from "swr";
-import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import {
+  PAYMENTS_TABLE_CELL,
+  PAYMENTS_TABLE_HEAD,
+} from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
@@ -24,17 +27,22 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { useDebounce } from "@/lib/use-debounce";
+import { useUrlSearchInput } from "@/lib/use-url-search-input";
+import { ApiKeysTableSkeleton } from "./api-key-page-skeletons";
 import {
   API_KEY_EXPIRY_KINDS,
   type ApiKeyExpiry,
   type ApiKeyExpiryKind,
   ApiKeyExpiryText,
+  type ApiKeyHintLine,
+  type ApiKeyLastUsed,
   apiKeyExpiry,
   apiKeyGrantsSummary,
   apiKeyWalletScopeSummary,
+  CLOCK_TICK_MS,
   expiryKindLabel,
   formatLastUsed,
+  lastUsedFact,
 } from "./api-key-presentation";
 import { API_KEYS_PAGE_PATH, type ApiKeyListItem, fetchApiKeysClient } from "./api-keys.data";
 import { apiKeysQueryKeys } from "./api-keys-query-key";
@@ -43,7 +51,6 @@ type Translate = ReturnType<typeof useTranslations>;
 
 const SEARCH_PARAM = "q";
 const EXPIRY_PARAM = "expiry";
-const CLOCK_TICK_MS = 30_000;
 
 const LAST_USED_COLUMN = "hidden w-36 text-right @2xl/api-keys:table-cell";
 const EXPIRES_COLUMN = "hidden w-44 text-right @2xl/api-keys:table-cell";
@@ -52,12 +59,20 @@ type SortColumn = "key" | "lastUsed" | "expires";
 type SortDirection = "asc" | "desc";
 type ApiKeySort = { column: SortColumn; direction: SortDirection } | null;
 
-/** The direction a column sorts in first: names A to Z, the latest use and the nearest expiry. */
 const FIRST_DIRECTION = {
   key: "asc",
   lastUsed: "desc",
   expires: "asc",
 } as const satisfies Record<SortColumn, SortDirection>;
+
+const ARIA_SORT = {
+  asc: "ascending",
+  desc: "descending",
+} as const satisfies Record<SortDirection, "ascending" | "descending">;
+
+function trimSearch(raw: string): string {
+  return raw.trim();
+}
 
 function parseExpiryKinds(value: string | null): ApiKeyExpiryKind[] {
   if (value === null) return [];
@@ -139,7 +154,7 @@ function ApiKeysToolbar({
                     value: kind,
                     label: expiryKindLabel(kind, t),
                   }))}
-                  onChange={(values) => onExpiryKindsChange(parseExpiryKinds(values.join(",")))}
+                  onChange={onExpiryKindsChange}
                 />
               ),
             },
@@ -177,11 +192,12 @@ function SortableHead({
 }) {
   const t = useTranslations();
   const direction = sort?.column === column ? sort.direction : null;
-  const ariaSort =
-    direction === null ? undefined : direction === "asc" ? "ascending" : "descending";
   const Icon = direction === "desc" ? ArrowDownIcon : ArrowUpIcon;
   return (
-    <TableHead aria-sort={ariaSort} className={cn("text-meta font-normal", className)}>
+    <TableHead
+      aria-sort={direction === null ? undefined : ARIA_SORT[direction]}
+      className={cn(PAYMENTS_TABLE_HEAD, className)}
+    >
       <button
         type="button"
         onClick={() => onSort(column)}
@@ -204,27 +220,60 @@ function SortableHead({
   );
 }
 
-/** A short phrase whose full list shows on hover, above the row's stretched link. */
-function HintedPhrase({ label, lines }: { label: string; lines: readonly string[] | null }) {
+/**
+ * A short phrase whose full list shows on hover or focus. It sits above the row's stretched
+ * link, so a click on it does not open the key; a screen reader reads the list in place.
+ */
+function HintedPhrase({
+  label,
+  lines,
+}: {
+  label: string;
+  lines: readonly ApiKeyHintLine[] | null;
+}) {
+  const locale = useLocale();
   if (lines === null) return <span>{label}</span>;
+  const spoken = new Intl.ListFormat(locale, { type: "conjunction" }).format(
+    lines.map((line) => line.text)
+  );
   return (
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="relative z-10 cursor-default underline decoration-border-strong decoration-dotted underline-offset-2">
+          <span
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: the tooltip opens on focus, so a keyboard reaches the list.
+            tabIndex={0}
+            className="relative z-10 cursor-default rounded-sm underline decoration-border-strong decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
+          >
             {label}
+            <span className="sr-only"> {spoken}</span>
           </span>
         </TooltipTrigger>
         <TooltipContent side="top" className="max-w-72 text-xs">
-          <span className="flex flex-col gap-0.5">
+          <span aria-hidden="true" className="flex flex-col gap-0.5">
             {lines.map((line) => (
-              <span key={line}>{line}</span>
+              <span key={line.id}>{line.text}</span>
             ))}
           </span>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );
+}
+
+function lastUsedCell(lastUsed: ApiKeyLastUsed, t: Translate): string | null {
+  switch (lastUsed.kind) {
+    case "never":
+      return t("DashboardCustody.apiKeysPage.neverUsed");
+    case "pending":
+      return null;
+    case "at":
+      return lastUsed.label;
+    default: {
+      const unknownLastUsed: never = lastUsed;
+      throw new Error(`Unknown last use: ${JSON.stringify(unknownLastUsed)}`);
+    }
+  }
 }
 
 function ApiKeyRow({
@@ -245,7 +294,8 @@ function ApiKeyRow({
   const href = useProjectHref();
   const grants = apiKeyGrantsSummary(apiKey.grants, t);
   const wallets = apiKeyWalletScopeSummary(apiKey, walletsById, t);
-  const lastUsed = formatLastUsed(apiKey.lastUsedAt, now, locale, timeZone, t);
+  const lastUsed = formatLastUsed(apiKey.lastUsedAt, now, locale, timeZone);
+  const lastUsedPhrase = lastUsedFact(lastUsed, t);
   const expiryText =
     expiry === null ? null : (
       <ApiKeyExpiryText expiry={expiry} locale={locale} timeZone={timeZone} t={t} />
@@ -275,8 +325,8 @@ function ApiKeyRow({
           <span className="@2xl/api-keys:hidden">{` · ${apiKey.keyPrefix}`}</span>
         </span>
         <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1 text-meta text-secondary @2xl/api-keys:hidden">
-          {lastUsed === null ? null : <span>{lastUsed}</span>}
-          {lastUsed !== null && expiry !== null ? <span aria-hidden="true">·</span> : null}
+          {lastUsedPhrase === null ? null : <span>{lastUsedPhrase}</span>}
+          {lastUsedPhrase !== null && expiry !== null ? <span aria-hidden="true">·</span> : null}
           {expiry === null ? null : (
             <ApiKeyExpiryText expiry={expiry} locale={locale} timeZone={timeZone} t={t} prefixed />
           )}
@@ -289,7 +339,7 @@ function ApiKeyRow({
           "align-top py-3 text-secondary tabular-nums"
         )}
       >
-        {lastUsed}
+        {lastUsedCell(lastUsed, t)}
       </TableCell>
       <TableCell
         className={cn(PAYMENTS_TABLE_CELL, EXPIRES_COLUMN, "align-top py-3 text-secondary")}
@@ -335,13 +385,9 @@ export function ApiKeysWorkspace({
     fallbackData: initialApiKeys,
   });
 
-  const [search, setSearch] = useState(() => searchParams.get(SEARCH_PARAM) ?? "");
-  const debouncedSearch = useDebounce(search.trim(), 300);
-  useEffect(() => {
-    replaceSearchParams({ [SEARCH_PARAM]: debouncedSearch || null });
-  }, [debouncedSearch, replaceSearchParams]);
-
-  const expiryKinds = parseExpiryKinds(searchParams.get(EXPIRY_PARAM));
+  const search = useUrlSearchInput(SEARCH_PARAM, 300, trimSearch);
+  const rawExpiryKinds = searchParams.get(EXPIRY_PARAM);
+  const expiryKinds = useMemo(() => parseExpiryKinds(rawExpiryKinds), [rawExpiryKinds]);
   const [sort, setSort] = useState<ApiKeySort>(null);
 
   const walletsById = useMemo(
@@ -350,8 +396,10 @@ export function ApiKeysWorkspace({
   );
   const collator = useMemo(() => new Intl.Collator(locale, { sensitivity: "base" }), [locale]);
 
+  // An expiry filter needs the clock: until it is read, the rows wait rather than match none.
+  const awaitingClock = now === null && expiryKinds.length > 0;
   const rows = useMemo(() => {
-    const needle = search.trim().toLowerCase();
+    const needle = search.value.trim().toLowerCase();
     return sortKeys(apiKeys, sort, collator)
       .map((apiKey) => ({
         apiKey,
@@ -362,7 +410,7 @@ export function ApiKeysWorkspace({
           (needle === "" || matchesSearch(apiKey, needle)) &&
           (expiryKinds.length === 0 || (expiry !== null && expiryKinds.includes(expiry.kind)))
       );
-  }, [apiKeys, collator, expiryKinds, now, search, sort]);
+  }, [apiKeys, collator, expiryKinds, now, search.value, sort]);
 
   const onSort = (column: SortColumn) => {
     setSort((current) =>
@@ -373,8 +421,8 @@ export function ApiKeysWorkspace({
   };
 
   const clearFilters = () => {
-    setSearch("");
-    replaceSearchParams({ [SEARCH_PARAM]: null, [EXPIRY_PARAM]: null });
+    search.clear();
+    replaceSearchParams({ [EXPIRY_PARAM]: null });
   };
 
   return (
@@ -384,15 +432,17 @@ export function ApiKeysWorkspace({
       ) : (
         <>
           <ApiKeysToolbar
-            search={search}
-            onSearchChange={setSearch}
+            search={search.value}
+            onSearchChange={search.update}
             expiryKinds={expiryKinds}
             onExpiryKindsChange={(kinds) =>
               replaceSearchParams({ [EXPIRY_PARAM]: kinds.length > 0 ? kinds.join(",") : null })
             }
           />
           <div className="@container/api-keys min-w-0">
-            {rows.length === 0 ? (
+            {awaitingClock ? (
+              <ApiKeysTableSkeleton />
+            ) : rows.length === 0 ? (
               <ListEmptyState
                 message={t("DashboardCustody.apiKeysPage.noMatches")}
                 action={
@@ -425,7 +475,7 @@ export function ApiKeysWorkspace({
                       label={t("DashboardCustody.apiKeysPage.columnExpires")}
                       className={EXPIRES_COLUMN}
                     />
-                    <TableHead className="w-10">
+                    <TableHead className={cn(PAYMENTS_TABLE_HEAD, "w-10")}>
                       <span className="sr-only">{t("DashboardCustody.apiKeysPage.openKey")}</span>
                     </TableHead>
                   </TableRow>

@@ -10,8 +10,9 @@ import {
   isActionInReleaseChannel,
   normalizeGrants,
 } from "@sdp/types/actions";
-import type { ApiKeyEnvironment, ApiKeyWalletScope } from "@sdp/types/api-keys";
+import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { SdpModule } from "@sdp/types/release-channels";
+import type { ApiKeyDetail } from "./api-keys.data";
 
 export const API_KEY_AUTHORING_STEPS = ["details", "permissions", "wallets", "review"] as const;
 
@@ -30,18 +31,17 @@ export interface ApiKeyAuthoringDraft {
   allowedIps: string;
 }
 
-export interface ApiKeyAuthoringExistingKey {
-  id: string;
-  name: string;
-  environment: ApiKeyEnvironment;
-  grants: Action[];
-  expiresAt: string | null;
-  walletScope: ApiKeyWalletScope;
-  /** Custody wallet ids a selected key lists. */
-  walletIds: string[];
-  /** Null: the key may be used from any address. */
-  allowedIps: string[] | null;
-}
+export type ApiKeyAuthoringExistingKey = Pick<
+  ApiKeyDetail,
+  | "id"
+  | "name"
+  | "environment"
+  | "grants"
+  | "expiresAt"
+  | "walletScope"
+  | "walletIds"
+  | "allowedIps"
+>;
 
 export function createApiKeyAuthoringDraft(): ApiKeyAuthoringDraft {
   return {

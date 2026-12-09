@@ -3,8 +3,11 @@
 import { Button } from "@sdp/ui/button";
 import { Modal } from "@sdp/ui/modal";
 import { useState } from "react";
+import { useSWRConfig } from "swr";
 import { useTranslations } from "@/i18n/provider";
-import { type IssuedApiKey, rotateApiKey } from "./api-key-mutations";
+import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
+import { type ApiKeyRequestFailure, type IssuedApiKey, rotateApiKey } from "./api-key-mutations";
+import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { GeneratedApiKeyModal } from "./generated-key-modal";
 
 type RotateStage =
@@ -30,16 +33,38 @@ export function RotateApiKeyModal({
   onDone: (replacementKeyId: string) => void;
 }) {
   const t = useTranslations();
+  const { mutate } = useSWRConfig();
+  const notice = useOutcomeUnknownNotice(apiKeysQueryKeys.isApiKeysKey);
   const [stage, setStage] = useState<RotateStage>({ kind: "confirming" });
+
+  const failedStage = (failure: ApiKeyRequestFailure): RotateStage => {
+    switch (failure.kind) {
+      case "refused":
+        return { kind: "failed", error: failure.error };
+      case "outcomeUnknown":
+        // A replacement may exist, so the list is read afresh.
+        void evictApiKeys(mutate, []);
+        return notice(failure.answer)
+          ? { kind: "confirming" }
+          : { kind: "failed", error: t("Shared.idempotency.outcomeUnknownCheckList") };
+      default: {
+        const unknownFailure: never = failure;
+        throw new Error(`Unknown API key failure: ${JSON.stringify(unknownFailure)}`);
+      }
+    }
+  };
 
   const rotate = async () => {
     setStage({ kind: "submitting" });
     const result = await rotateApiKey(keyId);
-    setStage(
-      result.ok
-        ? { kind: "showingSecret", apiKey: result.value }
-        : { kind: "failed", error: result.error }
-    );
+    if (result.ok) {
+      setStage({ kind: "showingSecret", apiKey: result.value });
+      return;
+    }
+    // The key's page is mounted behind the dialog: reading it again shows a key an earlier,
+    // unanswered rotation already deactivated.
+    void mutate(apiKeysQueryKeys.detail(keyId));
+    setStage(failedStage(result.failure));
   };
 
   switch (stage.kind) {

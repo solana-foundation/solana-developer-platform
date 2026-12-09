@@ -18,6 +18,7 @@ import { useTranslations } from "@/i18n/provider";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { useStepFade } from "@/lib/use-step-fade";
 import {
   API_KEY_AUTHORING_STEPS,
@@ -31,9 +32,15 @@ import {
 } from "./api-key-authoring";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import { ApiKeyGrantPicker } from "./api-key-grant-picker";
-import { createApiKey, type IssuedApiKey, updateApiKey } from "./api-key-mutations";
+import {
+  type ApiKeyDraftFailure,
+  createApiKey,
+  type IssuedApiKey,
+  updateApiKey,
+} from "./api-key-mutations";
+import { walletDisplayName } from "./api-key-presentation";
 import { API_KEYS_PAGE_PATH } from "./api-keys.data";
-import { apiKeysQueryKeys } from "./api-keys-query-key";
+import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { GeneratedApiKeyModal } from "./generated-key-modal";
 
 type SubmitStage =
@@ -85,10 +92,6 @@ function draftFromInitialKey(initialKey?: ApiKeyAuthoringExistingKey): ApiKeyAut
     grants: initialKey.grants,
     allowedIps: (initialKey.allowedIps ?? []).join("\n"),
   };
-}
-
-function walletLabel(wallet: PaymentsDashboardWallet): string {
-  return wallet.label?.trim() || wallet.walletId;
 }
 
 /** The wallets the key's scope reaches: every wallet, or the selected ones. */
@@ -299,7 +302,7 @@ function WalletRow({
   onToggle: () => void;
 }) {
   const t = useTranslations();
-  const label = walletLabel(wallet);
+  const label = walletDisplayName(wallet);
   return (
     <div className="flex items-center gap-3 border-b border-border-subtle px-3 py-3 last:border-b-0">
       <input
@@ -334,7 +337,7 @@ function AccessStep({
   const filteredWallets = wallets.filter((wallet) => {
     const query = search.trim().toLowerCase();
     if (!query) return true;
-    return `${walletLabel(wallet)} ${wallet.walletId} ${wallet.publicKey}`
+    return `${walletDisplayName(wallet)} ${wallet.walletId} ${wallet.publicKey}`
       .toLowerCase()
       .includes(query);
   });
@@ -490,7 +493,9 @@ function ReviewStep({
           {draft.walletScope === "selected" ? (
             <ReviewLine
               label={t("DashboardCustody.selectedWallets")}
-              value={selectedWallets.map(walletLabel).join(", ") || t("DashboardCustody.none")}
+              value={
+                selectedWallets.map(walletDisplayName).join(", ") || t("DashboardCustody.none")
+              }
             />
           ) : null}
         </WorkSection>
@@ -593,6 +598,7 @@ export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
   const router = useRouter();
   const href = useProjectHref();
   const { mutate } = useSWRConfig();
+  const notice = useOutcomeUnknownNotice(apiKeysQueryKeys.isApiKeysKey);
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");
   const [draft, setDraft] = useState(() => draftFromInitialKey(initialKey));
@@ -627,39 +633,59 @@ export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
 
   const keyHref = (keyId: string) => href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}`);
 
+  const failedStage = (failure: ApiKeyDraftFailure): SubmitStage => {
+    switch (failure.kind) {
+      case "invalidExpiration":
+        return { kind: "failed", error: t("DashboardCustody.invalidExpirationDate") };
+      case "refused":
+        return {
+          kind: "failed",
+          error: t("DashboardCustody.apiKeySaveFailed", { error: failure.error }),
+        };
+      case "outcomeUnknown": {
+        if (props.mode === "edit") {
+          return {
+            kind: "failed",
+            error: t("DashboardCustody.apiKeySaveFailed", { error: failure.error }),
+          };
+        }
+        // The key may exist, so the list is read afresh.
+        void evictApiKeys(mutate, []);
+        return notice(failure.answer)
+          ? { kind: "editing" }
+          : { kind: "failed", error: t("Shared.idempotency.outcomeUnknownCheckList") };
+      }
+      default: {
+        const unknownFailure: never = failure;
+        throw new Error(`Unknown API key failure: ${JSON.stringify(unknownFailure)}`);
+      }
+    }
+  };
+
   const submit = async () => {
     setStage({ kind: "submitting" });
     switch (props.mode) {
       case "create": {
-        const created = await createApiKey(draft, t);
+        const created = await createApiKey(draft);
         setStage(
           created.ok
             ? { kind: "showingSecret", apiKey: created.value }
-            : {
-                kind: "failed",
-                error: t("DashboardCustody.apiKeySaveFailed", { error: created.error }),
-              }
+            : failedStage(created.failure)
         );
         return;
       }
       case "edit": {
         const keyId = props.initialKey.id;
-        const updated = await updateApiKey(keyId, draft, grantsTouched, t);
+        const updated = await updateApiKey(keyId, draft, grantsTouched);
         if (!updated.ok) {
-          setStage({
-            kind: "failed",
-            error: t("DashboardCustody.apiKeySaveFailed", { error: updated.error }),
-          });
+          setStage(failedStage(updated.failure));
           return;
         }
         setStage({ kind: "leaving" });
         toast.success(t("DashboardCustody.apiKeyUpdated", { name: draft.name.trim() }), {
           position: "bottom-right",
         });
-        await Promise.all([
-          mutate(apiKeysQueryKeys.list()),
-          mutate(apiKeysQueryKeys.detail(keyId)),
-        ]);
+        await evictApiKeys(mutate, [keyId]);
         router.push(keyHref(keyId));
         return;
       }
@@ -675,7 +701,7 @@ export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
     if (selectedProjectId) {
       invalidateQuickStartStatus();
     }
-    void mutate(apiKeysQueryKeys.list());
+    void evictApiKeys(mutate, []);
     router.push(keyHref(apiKey.id));
   };
 

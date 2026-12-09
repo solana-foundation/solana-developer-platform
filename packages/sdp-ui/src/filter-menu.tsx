@@ -134,8 +134,8 @@ export function FilterMenu({
   );
 }
 
-export interface FilterMenuOption {
-  value: string;
+export interface FilterMenuOption<T extends string = string> {
+  value: T;
   label: string;
 }
 
@@ -179,14 +179,14 @@ export function FilterMenuOptions({
  * A filter's choices as a multi-select list: each option toggles on its own, and none checked
  * means the filter is off. The menu stays open while options are toggled.
  */
-export function FilterMenuChecks({
+export function FilterMenuChecks<T extends string>({
   values,
   options,
   onChange,
 }: {
-  values: readonly string[];
-  options: readonly FilterMenuOption[];
-  onChange: (values: string[]) => void;
+  values: readonly T[];
+  options: readonly FilterMenuOption<T>[];
+  onChange: (values: T[]) => void;
 }) {
   return (
     <>

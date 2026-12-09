@@ -1,11 +1,9 @@
 import { auth } from "@clerk/nextjs/server";
 import { notFound, redirect } from "next/navigation";
 import { grantableActionsInChannel } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring";
-import {
-  fetchApiKeyAuthoringWallets,
-  fetchApiKeyForAuthoring,
-} from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring.data";
+import { fetchApiKeyAuthoringWallets } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring.data";
 import { ApiKeyAuthoringWorkspace } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring-workspace";
+import { fetchApiKey } from "@/app/(session)/dashboard/[projectId]/api-keys/api-keys.data";
 import { organizationModulePredicate } from "@/flags/organization-preview";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { createSdpApiClient, requestMemberRole, requestProjectHref } from "@/lib/sdp-api";
@@ -23,7 +21,7 @@ export default async function EditApiKeyPage({ params }: { params: Promise<{ key
 
   const client = await createSdpApiClient();
   const [apiKey, wallets] = await Promise.all([
-    fetchApiKeyForAuthoring(client, decodeURIComponent(keyId)),
+    fetchApiKey(client, decodeURIComponent(keyId)),
     fetchApiKeyAuthoringWallets(client),
   ]);
   if (!apiKey) {

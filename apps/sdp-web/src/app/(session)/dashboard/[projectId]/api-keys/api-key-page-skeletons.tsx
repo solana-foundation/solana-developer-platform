@@ -22,6 +22,32 @@ const API_KEY_SUMMARY_ROW_IDS = [
   "api-key-summary-row-8",
 ];
 
+/** The keys table while it loads; it sits inside the `@container/api-keys` wrapper. */
+export function ApiKeysTableSkeleton() {
+  return (
+    <div aria-busy="true" data-loading-api-key-table>
+      <div className="flex items-center gap-4 border-b border-border-default py-3">
+        <SkeletonBlock className="h-3 w-10" />
+        <SkeletonBlock className="ml-auto hidden h-3 w-16 @2xl/api-keys:block" />
+        <SkeletonBlock className="hidden h-3 w-14 @2xl/api-keys:ml-24 @2xl/api-keys:block @2xl/api-keys:mr-14" />
+      </div>
+      <div className="divide-y divide-border-default">
+        {API_KEY_ROW_IDS.map((id) => (
+          <div key={id} className="flex min-h-16 items-start gap-4 py-3" data-loading-table-row>
+            <div className="min-w-0 flex-1 space-y-2">
+              <SkeletonBlock className="h-4 w-full max-w-48" />
+              <SkeletonBlock className="h-3 w-2/3 max-w-56" />
+            </div>
+            <SkeletonBlock className="hidden h-3 w-16 @2xl/api-keys:block" />
+            <SkeletonBlock className="hidden h-3 w-24 @2xl/api-keys:ml-8 @2xl/api-keys:block" />
+            <SkeletonBlock className="size-4 shrink-0" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ApiKeysListSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel
@@ -33,25 +59,8 @@ export function ApiKeysListSkeleton() {
         <SkeletonBlock className="h-control-sm w-20 rounded-control" />
         <SkeletonBlock className="h-control-sm min-w-0 flex-1 rounded-control sm:w-56 sm:flex-none" />
       </div>
-      <div className="@container/api-keys min-w-0" data-loading-api-key-table>
-        <div className="flex items-center gap-4 border-b border-border-default py-3">
-          <SkeletonBlock className="h-3 w-10" />
-          <SkeletonBlock className="ml-auto hidden h-3 w-16 @2xl/api-keys:block" />
-          <SkeletonBlock className="hidden h-3 w-14 @2xl/api-keys:ml-24 @2xl/api-keys:block @2xl/api-keys:mr-14" />
-        </div>
-        <div className="divide-y divide-border-default">
-          {API_KEY_ROW_IDS.map((id) => (
-            <div key={id} className="flex min-h-16 items-start gap-4 py-3" data-loading-table-row>
-              <div className="min-w-0 flex-1 space-y-2">
-                <SkeletonBlock className="h-4 w-full max-w-48" />
-                <SkeletonBlock className="h-3 w-2/3 max-w-56" />
-              </div>
-              <SkeletonBlock className="hidden h-3 w-16 @2xl/api-keys:block" />
-              <SkeletonBlock className="hidden h-3 w-24 @2xl/api-keys:ml-8 @2xl/api-keys:block" />
-              <SkeletonBlock className="size-4 shrink-0" />
-            </div>
-          ))}
-        </div>
+      <div className="@container/api-keys min-w-0">
+        <ApiKeysTableSkeleton />
       </div>
     </DashboardWorkspaceOverviewPanel>
   );
@@ -95,12 +104,19 @@ export function ApiKeyDetailSkeleton() {
             ))}
           </div>
         </section>
-        <section className="flex flex-col gap-3.5 pt-5.5">
-          <SkeletonBlock className="h-5 w-24" />
-          <SkeletonBlock className="h-4 w-40" />
+        <section className="flex flex-col gap-3.5 pt-5.5" data-loading-section="wallets">
+          <SkeletonBlock className="h-5 w-20" />
+          <div className="flex flex-col gap-1">
+            <SkeletonBlock className="h-4 w-40" />
+            <SkeletonBlock className="h-3 w-56 max-w-full" />
+          </div>
         </section>
-        <section className="flex flex-col gap-3.5 pt-5.5">
+        <section className="flex flex-col gap-3.5 pt-5.5" data-loading-section="allowed-ips">
           <SkeletonBlock className="h-5 w-24" />
+          <SkeletonBlock className="h-4 w-16" />
+        </section>
+        <section className="flex flex-col gap-3.5 pt-5.5" data-loading-section="details">
+          <SkeletonBlock className="h-5 w-16" />
           <div className="flex flex-col">
             {API_KEY_DETAIL_ROW_IDS.map((id) => (
               <div
@@ -111,6 +127,16 @@ export function ApiKeyDetailSkeleton() {
                 <SkeletonBlock className="h-4 w-32" />
               </div>
             ))}
+          </div>
+        </section>
+        <section className="flex flex-col gap-3.5 pt-5.5" data-loading-section="danger-zone">
+          <SkeletonBlock className="h-5 w-24" />
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0 space-y-2">
+              <SkeletonBlock className="h-4 w-24" />
+              <SkeletonBlock className="h-3 w-64 max-w-full" />
+            </div>
+            <SkeletonBlock className="h-control-sm w-24 shrink-0 rounded-control" />
           </div>
         </section>
       </div>
