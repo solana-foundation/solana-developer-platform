@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   CREDENTIAL_ID,
   CUSTOMER_FIREBLOCKS,
+  CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM,
   CUSTOMER_PRIVY,
   localFileStore,
   NO_DEADLINE,
@@ -195,19 +196,24 @@ function derChildren(element: Buffer): Buffer[] {
   return children;
 }
 
+function csrParts(csrPem: string) {
+  const csr = Buffer.from(csrPem.replace(/-----[A-Z ]+-----|\s/g, ""), "base64");
+  const [info, , signature] = derChildren(csr);
+  const [, subject, publicKeyInfo] = derChildren(info);
+  return { info, signature, subject, publicKeyInfo };
+}
+
+const generated = z.strictObject({ ref: z.string(), csrPem: z.string() });
+
 it("issues a CSR for a 4096-bit key it keeps as the first version, and answers a repeat with the same ref and CSR while the version listing lags", async (t) => {
   const { google, store } = secretManagerStore();
   const { post } = appOver(t, store);
   const issued = await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" });
   assert.equal(issued.status, 201);
-  const { ref, csrPem } = z
-    .strictObject({ ref: z.string(), csrPem: z.string() })
-    .parse(issued.body);
+  const { ref, csrPem } = generated.parse(issued.body);
   assert.equal(ref, VERSION_1);
 
-  const csr = Buffer.from(csrPem.replace(/-----[A-Z ]+-----|\s/g, ""), "base64");
-  const [info, , signature] = derChildren(csr);
-  const [, subject, publicKeyInfo] = derChildren(info);
+  const { info, signature, subject, publicKeyInfo } = csrParts(csrPem);
   const publicKey = createPublicKey({ key: publicKeyInfo, format: "der", type: "spki" });
   assert.ok(verify("sha256", info, publicKey, derElement(signature, 0).content.subarray(1)));
   assert.deepEqual(publicKey.asymmetricKeyDetails, {
@@ -227,6 +233,36 @@ it("issues a CSR for a 4096-bit key it keeps as the first version, and answers a
   google.lagListing();
   assert.deepEqual(await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" }), issued);
   assert.equal(await storeAnswer(store.read(VERSION_2, NO_DEADLINE)), "not_found");
+});
+
+it("answers generate with version 1's ref and the CSR of version 1's key when its own key lands as a later version", async (t) => {
+  const { store: files } = await localFileStore(t);
+  const { store, post } = appOver(t, {
+    ...files,
+    async create(credentialId, provider, payload, signal) {
+      await files.create(credentialId, provider, KEY_ONLY, signal);
+      return files.addVersion(credentialId, payload, signal);
+    },
+  });
+  const issued = await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" });
+  const { ref, csrPem } = generated.parse(issued.body);
+
+  assert.deepEqual([issued.status, ref], [201, VERSION_1]);
+  const versionOneKey = createPublicKey(CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM).export({
+    type: "spki",
+    format: "der",
+  });
+  assert.ok(csrParts(csrPem).publicKeyInfo.equals(versionOneKey), "the CSR names version 1's key");
+  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
+});
+
+it("answers 500 when version 1 is still absent after generate's create succeeds", async (t) => {
+  const { store: files } = await localFileStore(t);
+  const { post } = appOver(t, { ...files, readFirst: async () => ({ kind: "absent" }) });
+  assert.deepEqual(await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" }), {
+    status: 500,
+    body: error("internal"),
+  });
 });
 
 it("refuses to generate for a credential holding a whole credential or a first version no longer enabled", async (t) => {
