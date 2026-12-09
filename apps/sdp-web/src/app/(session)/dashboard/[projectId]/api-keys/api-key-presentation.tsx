@@ -123,7 +123,8 @@ export function lastUsedFact(lastUsed: ApiKeyLastUsed, t: Translate): string | n
 function expiresSoonLabel(remainingMs: number, t: Translate): string {
   if (remainingMs < DAY_MS) {
     return t("DashboardCustody.apiKeysPage.expiresInHours", {
-      count: Math.ceil(remainingMs / HOUR_MS),
+      // A key at its exact expiry instant still works, so it reads as the last hour.
+      count: Math.max(1, Math.ceil(remainingMs / HOUR_MS)),
     });
   }
   const days = Math.floor(remainingMs / DAY_MS);

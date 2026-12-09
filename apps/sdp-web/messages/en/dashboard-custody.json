@@ -203,6 +203,7 @@
     "walletAddress": "Wallet address",
     "walletMetadataCopied": "{label} copied.",
     "unableToCopy": "Unable to copy {label}.",
+    "apiKeyCopyFailed": "Couldn’t copy the key. Select it and copy it by hand.",
     "copy": "Copy {label}",
     "recentActivity": "Recent activity",
     "recentActivityDescription": "Transfer and token operation activity for this wallet.",

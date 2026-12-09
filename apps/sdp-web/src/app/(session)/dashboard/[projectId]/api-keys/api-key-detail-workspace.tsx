@@ -42,7 +42,12 @@ import {
   lastUsedFact,
   walletDisplayName,
 } from "./api-key-presentation";
-import { API_KEYS_PAGE_PATH, type ApiKeyDetail, fetchApiKeyClient } from "./api-keys.data";
+import {
+  API_KEYS_PAGE_PATH,
+  type ApiKeyDetail,
+  fetchApiKeyClient,
+  fetchApiKeyWalletsClient,
+} from "./api-keys.data";
 import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { DeleteApiKeyModal } from "./delete-api-key-modal";
 import { RotateApiKeyModal } from "./rotate-api-key-modal";
@@ -292,11 +297,11 @@ function WalletsSection({
 
 export function ApiKeyDetailWorkspace({
   initialKey,
-  wallets,
+  initialWallets,
   offeredActions,
 }: {
   initialKey: ApiKeyDetail;
-  wallets: PaymentsDashboardWallet[];
+  initialWallets: PaymentsDashboardWallet[];
   offeredActions: Action[];
 }) {
   const t = useTranslations();
@@ -314,6 +319,9 @@ export function ApiKeyDetailWorkspace({
     ([, keyId]) => fetchApiKeyClient(keyId),
     { fallbackData: initialKey }
   );
+  const { data: wallets } = useSWR(apiKeysQueryKeys.wallets(), fetchApiKeyWalletsClient, {
+    fallbackData: initialWallets,
+  });
 
   const expiry = now === null ? null : apiKeyExpiry(apiKey.expiresAt, now);
   const status = apiKeyDisplayStatus(apiKey.status, expiry);

@@ -23,7 +23,7 @@ export default async function NewApiKeyPage() {
   return (
     <ApiKeyAuthoringWorkspace
       mode="create"
-      wallets={wallets}
+      initialWallets={wallets}
       offeredActions={grantableActionsInChannel(await organizationModulePredicate())}
     />
   );

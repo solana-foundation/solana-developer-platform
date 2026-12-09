@@ -434,7 +434,7 @@ Deploy the new secret to every caller right after you rotate. To switch callers 
 
 ## Revoke a key
 
-Open the key's **Actions** menu and click **Delete key**. Type the key's name to confirm, then click **Delete key**. The key stops working on its next request and can't be restored.
+Open the key's page and click **Revoke key…** under **Danger zone**. Type the key's name to confirm, then click **Revoke key**. The key stops working on its next request and can't be restored.
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.
 

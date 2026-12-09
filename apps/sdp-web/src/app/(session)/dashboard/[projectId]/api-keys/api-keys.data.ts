@@ -1,6 +1,8 @@
 import { isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES, API_KEY_WALLET_SCOPES, SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
+import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { z } from "zod";
+import { paymentsWalletsResponseSchema } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import type { SdpApiClient } from "@/lib/sdp-api";
 
@@ -43,6 +45,13 @@ export async function fetchApiKeysClient(): Promise<ApiKeyListItem[]> {
   const result = await dashboardFetch<unknown>(API_KEYS_ROUTE);
   if (!result.ok) throw new Error(result.error);
   return z.object({ data: apiKeyListSchema }).parse(result.data).data.apiKeys;
+}
+
+/** The wallets a key can be bound to, as `fetchApiKeyAuthoringWallets` reads them: no balances. */
+export async function fetchApiKeyWalletsClient(): Promise<PaymentsDashboardWallet[]> {
+  const result = await dashboardFetch<unknown>("/api/dashboard/wallets");
+  if (!result.ok) throw new Error(result.error);
+  return paymentsWalletsResponseSchema.parse(result.data).data.wallets;
 }
 
 export async function fetchApiKeyClient(keyId: string): Promise<ApiKeyDetail> {

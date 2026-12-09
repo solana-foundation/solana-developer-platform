@@ -4,8 +4,9 @@ import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
-import { useState } from "react";
+import { toast } from "sonner";
 import { useTranslations } from "@/i18n/provider";
+import { useCopy } from "@/lib/use-copy";
 import type { IssuedApiKey } from "./api-key-mutations";
 import { GeneratedApiKeyInput } from "./generated-key-input";
 
@@ -18,16 +19,13 @@ interface GeneratedApiKeyModalProps {
 
 function GeneratedApiKeyModal({ apiKey, message, onDone }: GeneratedApiKeyModalProps) {
   const t = useTranslations();
-  const [copyLabel, setCopyLabel] = useState(() => t("DashboardCustody.copyValue"));
+  const { copied, copy } = useCopy(1200);
 
-  const copy = async () => {
+  const copyKey = async () => {
     try {
-      await navigator.clipboard.writeText(apiKey.key);
-      setCopyLabel(t("DashboardCustody.copied"));
-      window.setTimeout(() => setCopyLabel(t("DashboardCustody.copyValue")), 1200);
+      await copy(apiKey.key);
     } catch {
-      setCopyLabel(t("DashboardCustody.unableToCopy", { label: "" }));
-      window.setTimeout(() => setCopyLabel(t("DashboardCustody.copyValue")), 1600);
+      toast.error(t("DashboardCustody.apiKeyCopyFailed"));
     }
   };
 
@@ -61,8 +59,8 @@ function GeneratedApiKeyModal({ apiKey, message, onDone }: GeneratedApiKeyModalP
       </div>
 
       <div className="mt-5 flex items-center justify-end gap-2">
-        <Button type="button" onClick={copy} variant="outline">
-          {copyLabel}
+        <Button type="button" onClick={() => void copyKey()} variant="outline">
+          {copied ? t("DashboardCustody.copied") : t("DashboardCustody.copyValue")}
         </Button>
         <Button type="button" onClick={onDone}>
           {t("Shared.SharedComponents.done")}

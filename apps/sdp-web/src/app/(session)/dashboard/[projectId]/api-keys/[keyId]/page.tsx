@@ -28,7 +28,7 @@ export default async function ApiKeyDetailPage({ params }: { params: Promise<{ k
   return (
     <ApiKeyDetailWorkspace
       initialKey={apiKey}
-      wallets={wallets}
+      initialWallets={wallets}
       offeredActions={grantableActionsInChannel(isModuleInChannel)}
     />
   );

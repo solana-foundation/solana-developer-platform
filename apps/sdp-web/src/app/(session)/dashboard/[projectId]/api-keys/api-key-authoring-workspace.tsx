@@ -12,7 +12,7 @@ import { CircleCheck, FileText, Globe, KeyRound, Layers, Search, Wallet } from "
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
-import { useSWRConfig } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
@@ -39,7 +39,7 @@ import {
   updateApiKey,
 } from "./api-key-mutations";
 import { walletDisplayName } from "./api-key-presentation";
-import { API_KEYS_PAGE_PATH } from "./api-keys.data";
+import { API_KEYS_PAGE_PATH, fetchApiKeyWalletsClient } from "./api-keys.data";
 import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { GeneratedApiKeyModal } from "./generated-key-modal";
 
@@ -67,7 +67,7 @@ function submitLocked(stage: SubmitStage): boolean {
 }
 
 type ApiKeyAuthoringWorkspaceProps = {
-  wallets: PaymentsDashboardWallet[];
+  initialWallets: PaymentsDashboardWallet[];
   /** The actions this deployment's release channel lets a key hold. */
   offeredActions: Action[];
 } & ({ mode: "create" } | { mode: "edit"; initialKey: ApiKeyAuthoringExistingKey });
@@ -592,12 +592,15 @@ function primaryActionLabel(
 }
 
 export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
-  const { mode, wallets, offeredActions } = props;
+  const { mode, initialWallets, offeredActions } = props;
   const initialKey = props.mode === "edit" ? props.initialKey : undefined;
   const t = useTranslations();
   const router = useRouter();
   const href = useProjectHref();
   const { mutate } = useSWRConfig();
+  const { data: wallets } = useSWR(apiKeysQueryKeys.wallets(), fetchApiKeyWalletsClient, {
+    fallbackData: initialWallets,
+  });
   const notice = useOutcomeUnknownNotice(apiKeysQueryKeys.isApiKeysKey);
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");

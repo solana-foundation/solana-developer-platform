@@ -36,5 +36,5 @@ export default async function ApiKeysPage() {
     throw error;
   }
 
-  return <ApiKeysWorkspace initialApiKeys={apiKeys} wallets={wallets} />;
+  return <ApiKeysWorkspace initialApiKeys={apiKeys} initialWallets={wallets} />;
 }

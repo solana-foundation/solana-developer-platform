@@ -6,6 +6,7 @@ const DETAIL_KEY = "dashboard-api-key";
 export const apiKeysQueryKeys = {
   list: () => LIST_KEY,
   detail: (keyId: string) => [DETAIL_KEY, keyId] as const,
+  wallets: () => "dashboard-api-key-wallets",
   isApiKeysKey: (key: Arguments) =>
     key === LIST_KEY || (Array.isArray(key) && key[0] === DETAIL_KEY),
 };

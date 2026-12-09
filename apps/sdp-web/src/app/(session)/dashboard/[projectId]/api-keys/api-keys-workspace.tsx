@@ -44,7 +44,12 @@ import {
   formatLastUsed,
   lastUsedFact,
 } from "./api-key-presentation";
-import { API_KEYS_PAGE_PATH, type ApiKeyListItem, fetchApiKeysClient } from "./api-keys.data";
+import {
+  API_KEYS_PAGE_PATH,
+  type ApiKeyListItem,
+  fetchApiKeysClient,
+  fetchApiKeyWalletsClient,
+} from "./api-keys.data";
 import { apiKeysQueryKeys } from "./api-keys-query-key";
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -372,10 +377,10 @@ function EmptyApiKeys() {
  */
 export function ApiKeysWorkspace({
   initialApiKeys,
-  wallets,
+  initialWallets,
 }: {
   initialApiKeys: ApiKeyListItem[];
-  wallets: PaymentsDashboardWallet[];
+  initialWallets: PaymentsDashboardWallet[];
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -383,6 +388,9 @@ export function ApiKeysWorkspace({
   const { searchParams, replaceSearchParams } = useDashboardUrlState();
   const { data: apiKeys } = useSWR(apiKeysQueryKeys.list(), fetchApiKeysClient, {
     fallbackData: initialApiKeys,
+  });
+  const { data: wallets } = useSWR(apiKeysQueryKeys.wallets(), fetchApiKeyWalletsClient, {
+    fallbackData: initialWallets,
   });
 
   const search = useUrlSearchInput(SEARCH_PARAM, 300, trimSearch);

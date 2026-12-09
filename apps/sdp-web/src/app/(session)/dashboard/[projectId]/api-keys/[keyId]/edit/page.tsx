@@ -31,7 +31,7 @@ export default async function EditApiKeyPage({ params }: { params: Promise<{ key
   return (
     <ApiKeyAuthoringWorkspace
       mode="edit"
-      wallets={wallets}
+      initialWallets={wallets}
       offeredActions={grantableActionsInChannel(await organizationModulePredicate())}
       initialKey={apiKey}
     />
