@@ -526,10 +526,11 @@ export class ApiKeyService {
    * rotation, revocation or update of the same key waits for this one and then
    * judges the row it left (APE-345, APE-723).
    *
-   * Refuses a target that is no longer active or has expired (409), so a
-   * dead predecessor whose replacement was revoked is never revived
-   * (APE-354), and a retried or concurrent rotation of one key never mints a
-   * second replacement.
+   * Refuses a target that already has a live replacement (409 naming it), so
+   * a retried or concurrent rotation of one key never mints a second
+   * replacement, and a target that is no longer active or has expired (409),
+   * so a dead predecessor whose replacement was revoked is never revived
+   * (APE-354).
    */
   async rotateApiKey(
     keyId: string,
@@ -578,15 +579,28 @@ export class ApiKeyService {
     // Rotation is a create, not an idempotent update: every attempt mints a
     // live credential whose secret exists only in that attempt's response. A
     // retry after a lost response, or a second concurrent attempt, waited on
-    // the row lock above and reads the key as the first attempt left it:
-    // deactivated, so it mints nothing.
+    // the row lock above and finds the first one's replacement here, so it
+    // mints nothing.
+    const replacement = await this.db.queryOne<{ id: string }>(
+      `SELECT id FROM api_keys
+        WHERE rotated_from = $1 AND organization_id = $2 AND status = 'active'
+        LIMIT 1`,
+      [keyId, organizationId]
+    );
+    if (replacement) {
+      throw conflict(
+        `This API key was already rotated; its replacement is ${replacement.id}. If that rotation's response was lost, revoke the replacement and create a new key.`,
+        { replacementKeyId: replacement.id }
+      );
+    }
+
     const now = Date.now();
     const status = apiKeyLifecycleStatus(target, now);
     if (!apiKeyAllows(status, "rotate")) {
       throw conflict(
         status === "expired"
           ? "This API key has expired and cannot be rotated; create a new key instead"
-          : "This API key is no longer active, so it can't be rotated. If a rotation's response was lost, revoke the replacement and create a new key."
+          : "This API key is no longer active, so it can't be rotated; create a new key instead"
       );
     }
 
