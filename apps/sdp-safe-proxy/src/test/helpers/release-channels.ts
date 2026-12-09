@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import type { ByokCustodyProvider, CustodyProvider } from "@sdp/types/custody";
 import {
   isCustodyProviderInReleaseChannel,
+  SDP_BYOK_CUSTODY_PROVIDER_MATURITY,
+  SDP_MANAGED_CUSTODY_PROVIDER_MATURITY,
   SDP_RELEASE_CHANNEL_NAMES,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 
 export const EVERY_PROVIDER_CHANNEL: SdpReleaseChannel = SDP_RELEASE_CHANNEL_NAMES[0];
 
@@ -22,15 +27,10 @@ export function channelOfferingOne() {
   assert.fail("no release channel offers one provider without the other");
 }
 
-/** A release channel offering a provider with the platform's credentials but not a customer's. */
-export function channelOfferingOnlyManaged() {
-  for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
-    const provider = (["fireblocks", "privy"] as const).find(
-      (candidate) =>
-        isCustodyProviderInReleaseChannel(releaseChannel, candidate, "managed") &&
-        !isCustodyProviderInReleaseChannel(releaseChannel, candidate, "byok")
-    );
-    if (provider !== undefined) return { releaseChannel, provider };
-  }
-  assert.fail("no release channel offers a provider's platform credentials without its customers'");
+export function offerOnlyManaged(t: TestContext, provider: SafeProxyProvider): SdpReleaseChannel {
+  const managed: Record<CustodyProvider, SdpReleaseChannel> = SDP_MANAGED_CUSTODY_PROVIDER_MATURITY;
+  const byok: Record<ByokCustodyProvider, SdpReleaseChannel> = SDP_BYOK_CUSTODY_PROVIDER_MATURITY;
+  t.mock.property(managed, provider, "stable");
+  t.mock.property(byok, provider, "beta");
+  return "stable";
 }

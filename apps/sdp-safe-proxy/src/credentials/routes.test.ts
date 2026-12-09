@@ -16,7 +16,7 @@ import {
   VERSION_2,
 } from "@/test/helpers/credential-store";
 import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
-import { channelOfferingOnlyManaged } from "@/test/helpers/release-channels";
+import { offerOnlyManaged } from "@/test/helpers/release-channels";
 import { secretManagerStore } from "@/test/helpers/secret-manager";
 import type { CredentialStore } from "./store";
 
@@ -339,10 +339,8 @@ it("joins an API key only to an enabled key-only first version of the same crede
 });
 
 it("stores only credentials of providers whose customer credentials are in the release channel", async (t) => {
-  const { releaseChannel, provider } = channelOfferingOnlyManaged();
-  const { store, post } = await credentialsApp(t, releaseChannel);
-  const write = { privy: PRIVY_WRITE, fireblocks: FIREBLOCKS_WRITE }[provider];
-  assert.deepEqual(await post(CREDENTIAL, write), {
+  const { store, post } = await credentialsApp(t, offerOnlyManaged(t, "privy"));
+  assert.deepEqual(await post(CREDENTIAL, PRIVY_WRITE), {
     status: 403,
     body: error("provider_not_in_release_channel"),
   });

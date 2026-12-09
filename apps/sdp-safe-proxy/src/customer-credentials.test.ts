@@ -23,7 +23,7 @@ import {
   VERSION_2,
 } from "@/test/helpers/credential-store";
 import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
-import { channelOfferingOnlyManaged } from "@/test/helpers/release-channels";
+import { offerOnlyManaged } from "@/test/helpers/release-channels";
 
 const PATHS = {
   privy: `/privy/${SERVED_CLUSTER}/v1/wallets`,
@@ -214,15 +214,15 @@ for (const { name, path, request, arrange, status, error, storeCause } of refusa
 }
 
 it("checks the release channel for a customer credential, not the platform's", async (t) => {
-  const { releaseChannel, provider } = channelOfferingOnlyManaged();
+  const releaseChannel = offerOnlyManaged(t, "privy");
   const { store } = await localFileStore(t);
   const forwardApp = createForwardApp(t, { releaseChannel, credentialStore: store });
-  await store.create(CREDENTIAL_ID, provider, PAYLOADS[provider], NO_DEADLINE);
+  await store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
 
   assert.deepEqual(
     [
-      await answerOf(await forwardApp.send(PATHS[provider], WITH_REF)),
-      (await forwardApp.send(PATHS[provider])).status,
+      await answerOf(await forwardApp.send(PATHS.privy, WITH_REF)),
+      (await forwardApp.send(PATHS.privy)).status,
     ],
     [
       {
