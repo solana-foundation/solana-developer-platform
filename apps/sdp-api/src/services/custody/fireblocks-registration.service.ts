@@ -1,4 +1,5 @@
 import { FireblocksApiError } from "@sdp/custody/providers/fireblocks/http";
+import { listFireblocksVaults } from "@sdp/custody/providers/fireblocks/vaults";
 import {
   type ByokCustodyProvider,
   isProviderCredentialCreationInProgress,
@@ -36,7 +37,7 @@ import {
   fireblocksRegistrationSchema,
 } from "./byok-credential";
 import { generateFireblocksCsr } from "./fireblocks-csr";
-import { listFireblocksVaults } from "./provisioning";
+import { providerCheckSender } from "./signing/admitted-signer";
 
 type AppContext = Context<{ Bindings: Env }>;
 export interface FireblocksCsr {
@@ -227,10 +228,15 @@ export async function discoverFireblocksVaults(
   )
     throw internalError("Fireblocks registration key is unavailable");
   try {
-    return await listFireblocksVaults(
-      { apiKey: input.apiKey, apiSecretPem: secret.privateKeyPem },
-      { after: input.after, namePrefix: input.namePrefix }
-    );
+    const sender = await providerCheckSender({
+      provider: "fireblocks",
+      apiKey: input.apiKey,
+      apiSecretPem: secret.privateKeyPem,
+    });
+    return await listFireblocksVaults(sender, {
+      after: input.after,
+      namePrefix: input.namePrefix,
+    });
   } catch (error) {
     if (error instanceof FireblocksApiError && [401, 403].includes(error.status))
       throw badRequest(

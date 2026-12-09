@@ -1,7 +1,8 @@
 import { custodyClusterConfig } from "#/cluster-config";
 import { createHttpSender } from "#/http-sender";
 import type { Sender } from "#/provider";
-import { fireblocksIdempotencyKey, importFireblocksKey, signFireblocksJwt } from "./http";
+import { PROVIDER_WIRE } from "#/provider-wire";
+import { importFireblocksKey, signFireblocksJwt } from "./http";
 
 export interface FireblocksCredential {
   apiKey: string;
@@ -23,13 +24,8 @@ export async function createFireblocksSender({
       Authorization: `Bearer ${await signFireblocksJwt(privateKey, apiKey, path, body, Date.now())}`,
       "X-API-Key": apiKey,
     }),
-    idempotencyKeyHeader: "Idempotency-Key",
+    idempotencyKeyHeader: PROVIDER_WIRE.fireblocks.idempotencyKeyHeader,
+    refusal: async () => null,
   });
-  return async (request, signal) =>
-    send(
-      request.idempotencyKey === undefined
-        ? request
-        : { ...request, idempotencyKey: await fireblocksIdempotencyKey(request.idempotencyKey) },
-      signal
-    );
+  return async (request, signal) => send(await PROVIDER_WIRE.fireblocks.prepare(request), signal);
 }

@@ -7,6 +7,12 @@ export interface HttpSenderTarget {
   origin: () => string;
   headers: (sent: { path: string; body: string }) => Promise<Record<string, string>>;
   idempotencyKeyHeader: string;
+  /**
+   * The error for an answer that is not the provider's own (one the service in between gave), or
+   * null for the provider's answer, which it leaves unread. It may read the body of an answer
+   * that is not the provider's; one it leaves unread is discarded.
+   */
+  refusal: (response: Response) => Promise<UnattributedCallError | null>;
 }
 
 export function createHttpSender(target: HttpSenderTarget): Sender {
@@ -23,6 +29,11 @@ export function createHttpSender(target: HttpSenderTarget): Sender {
       redirect: "error",
       signal,
     });
+    const refusal = await target.refusal(response);
+    if (refusal !== null) {
+      if (!response.bodyUsed) await response.body?.cancel();
+      throw refusal;
+    }
     return {
       status: response.status,
       body: await readJsonBody(response, request.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES),

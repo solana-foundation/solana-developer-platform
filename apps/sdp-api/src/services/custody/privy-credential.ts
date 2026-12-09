@@ -1,6 +1,7 @@
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
 import { badRequest } from "@/lib/errors";
+import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 
 const PRIVY_CREDENTIALS_REJECTED_MESSAGE =
   "The provider rejected these credentials. Check the credential fields, then connect again.";
@@ -16,10 +17,13 @@ export async function getPrivyProviderAccountFingerprint(appId: string): Promise
   return `sha256:${await hashString(appId.trim())}`;
 }
 
+/** Checks a Privy credential before it is stored, so nothing is saved for one Privy refuses. */
 export async function assertPrivyCredentialAccepted(
   credential: PrivyCredentialAuthentication
 ): Promise<void> {
-  const result = await checkPrivyCredential(credential);
+  const result = await checkPrivyCredential(
+    await providerCheckSender({ provider: "privy", ...credential })
+  );
   if (result === "failed") {
     throw badRequest(PRIVY_CREDENTIALS_REJECTED_MESSAGE, { reason: "invalid_credentials" });
   }

@@ -1,5 +1,6 @@
 import { createPrivateKey } from "node:crypto";
 import { custodyClusterConfig } from "@sdp/custody/cluster-config";
+import type { Sender } from "@sdp/custody/provider";
 import { checkFireblocksCredential } from "@sdp/custody/providers/fireblocks/credential";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
@@ -7,6 +8,7 @@ import type { ByokCustodyProvider } from "@sdp/types/custody";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
+import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 
 export const privyAuthenticationSchema = z
   .object({
@@ -185,10 +187,7 @@ export async function checkByokCredential(
 async function checkPrivyByokCredential(
   credential: Extract<ByokCredentialAuthentication, { provider: "privy" }>
 ): Promise<ByokCredentialCheck> {
-  const status = await checkPrivyCredential({
-    appId: credential.appId,
-    appSecret: credential.appSecret,
-  });
+  const status = await checkPrivyCredential(await providerCheckSender(credential));
   return status === "success"
     ? { status, fingerprint: await getPrivyProviderAccountFingerprint(credential.appId) }
     : { status };
@@ -197,11 +196,14 @@ async function checkPrivyByokCredential(
 async function checkFireblocksByokCredential(
   credential: Extract<ByokCredentialAuthentication, { provider: "fireblocks" }>
 ): Promise<ByokCredentialCheck> {
-  const result = await checkFireblocksCredential({
-    apiKey: credential.apiKey,
-    apiSecretPem: credential.apiSecretPem,
-    vaultAccountId: credential.vaultAccountId,
-  });
+  let sender: Sender;
+  try {
+    sender = await providerCheckSender(credential);
+  } catch {
+    // The stored key is not a usable private key.
+    return { status: "failed" };
+  }
+  const result = await checkFireblocksCredential(sender, credential.vaultAccountId);
   if (result.status !== "success") return result;
   // Vault numbers repeat across workspaces; bind rotation to the actual address.
   const fingerprint = `sha256:${await hashString(JSON.stringify(["fireblocks", custodyClusterConfig().fireblocks.nativeAsset, credential.vaultAccountId, result.address]))}`;

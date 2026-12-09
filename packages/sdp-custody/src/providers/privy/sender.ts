@@ -1,6 +1,7 @@
 import { custodyClusterConfig } from "#/cluster-config";
 import { createHttpSender } from "#/http-sender";
 import type { Sender } from "#/provider";
+import { PROVIDER_WIRE } from "#/provider-wire";
 
 export interface PrivyCredential {
   appId: string;
@@ -16,6 +17,7 @@ export function createPrivySender({ appId, appSecret }: PrivyCredential): Sender
   return createHttpSender({
     origin: () => custodyClusterConfig().privy.origin,
     headers: async () => headers,
-    idempotencyKeyHeader: "privy-idempotency-key",
+    idempotencyKeyHeader: PROVIDER_WIRE.privy.idempotencyKeyHeader,
+    refusal: async () => null,
   });
 }

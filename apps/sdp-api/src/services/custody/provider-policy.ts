@@ -12,7 +12,6 @@ import {
   worstPolicyResult,
 } from "@sdp/custody/providers/fireblocks/policy";
 import { readPrivyWalletPolicy } from "@sdp/custody/providers/privy/policy";
-import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
@@ -22,6 +21,7 @@ import { mapWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { createSystemAuditService } from "@/services/audit.service";
 import { createCredentialSecretStore } from "@/services/credential-secret-store";
+import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 import { connectionTransferAsset } from "@/services/custody/signing/admitted-transfer-proposer";
 import {
   CustodyPolicyStore,
@@ -30,12 +30,6 @@ import {
 } from "@/services/stores/custody-policy.store";
 import type { Env } from "@/types/env";
 import { parseByokCredential } from "./byok-credential";
-
-const policyRuntime: CustodyProvisioningRuntime = {
-  fetch: (input, init) => globalThis.fetch(input, init),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  now: () => Date.now(),
-};
 
 /** A batch claims up to 25 wallets; at most this many provider reads run at once. */
 const PROVIDER_READ_CONCURRENCY = 5;
@@ -121,11 +115,12 @@ async function inspectBatch(
       }
       const credential = await credentialRead;
       if (credential.provider === "privy") {
-        return { result: await readPrivyWalletPolicy(credential, target.wallet_id) };
+        const sender = await providerCheckSender(credential);
+        return { result: await readPrivyWalletPolicy(sender, target.wallet_id) };
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {
-        policyRead = readFireblocksPolicy(policyRuntime, credential);
+        policyRead = providerCheckSender(credential).then(readFireblocksPolicy);
         policies.set(target.provider_credential_id, policyRead);
       }
       const policy = await policyRead;
