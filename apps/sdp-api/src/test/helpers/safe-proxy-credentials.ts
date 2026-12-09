@@ -78,7 +78,7 @@ export function stubSafeProxyCredentials() {
       .mockImplementation(async (env, secretRef, write) => {
         const existing = secrets.get(heldSecret(env, secretRef));
         if (existing !== undefined && existing.length > 0) {
-          throw refused("Safe Proxy refused the credential request (409)", "UPSTREAM_ERROR");
+          throw refused("Safe Proxy already holds this credential (409)", "SECRET_EXISTS");
         }
         secrets.set(secretRef, []);
         const ref = append(secretRef, { kind: "privy", ...write.payload });
@@ -99,10 +99,15 @@ export function stubSafeProxyCredentials() {
         const existing = secrets.get(heldSecret(env, secretRef));
         const csrPem = stubbedCsrPem(secretRef);
         if (existing !== undefined && existing.length > 0) {
-          if (existing.length === 1 && required(existing[0]).stored.kind === "fireblocks_key") {
+          const [first] = existing;
+          if (
+            existing.length === 1 &&
+            first?.stored.kind === "fireblocks_key" &&
+            !first.destroyed
+          ) {
             return { ref: `${secretRef}/versions/1`, csrPem };
           }
-          throw refused("Safe Proxy refused the credential request (409)", "UPSTREAM_ERROR");
+          throw refused("Safe Proxy already holds this credential (409)", "SECRET_EXISTS");
         }
         secrets.set(secretRef, []);
         const ref = append(secretRef, { kind: "fireblocks_key" });

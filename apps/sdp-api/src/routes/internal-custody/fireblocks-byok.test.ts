@@ -1032,6 +1032,47 @@ describe("Fireblocks CSR security", () => {
     expect(safeProxy.destroyed).toEqual([generated.ref]);
   });
 
+  it("answers a same-key CSR retry after its refused attempt discarded the key with 409, generating no second key", async () => {
+    await clearKVStores(env);
+    const errorLog = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
+    for (const index of [1, 2, 3]) {
+      await insertCsr({
+        id: `fbcsr_pending_${index}`,
+        key: `pending-${index}`,
+        providerCredentialId: `pcred_${crypto.randomUUID()}`,
+      });
+    }
+    const generate = required(safeProxy.spies.generate.getMockImplementation());
+    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
+      await insertCsr({
+        id: "fbcsr_pending_4",
+        key: "pending-4",
+        providerCredentialId: `pcred_${crypto.randomUUID()}`,
+      });
+      return generate(callEnv, secretRef);
+    });
+    const key = crypto.randomUUID();
+    expect((await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key)).status).toBe(409);
+    const generated = required(safeProxy.writes.at(-1));
+    expect(safeProxy.destroyed).toEqual([generated.ref]);
+    await getDb(env).execute(
+      "UPDATE fireblocks_csr_requests SET status = 'archived' WHERE id LIKE 'fbcsr_pending_%'"
+    );
+    errorLog.mockClear();
+    const writesBefore = safeProxy.writes.length;
+
+    const retried = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
+
+    expect(retried.status).toBe(409);
+    expect((await retried.json()).error.message).toBe(
+      "This Idempotency-Key belongs to a CSR request that did not complete; retry with a new key"
+    );
+    const [first, retry] = safeProxy.spies.generate.mock.calls.slice(-2).map(([, ref]) => ref);
+    expect(retry).toBe(first);
+    expect(safeProxy.writes).toHaveLength(writesBefore);
+    expect(errorLog).not.toHaveBeenCalledWith(expect.anything(), "provider_credential_orphan_risk");
+  });
+
   it("erases CSRs expired over an hour ago: destroys every live version of an unused key, archives a registered one without a destroy, and leaves a recent one", async () => {
     await clearKVStores(env);
     providerResponse();
