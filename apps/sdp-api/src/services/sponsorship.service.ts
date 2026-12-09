@@ -75,7 +75,7 @@ export interface SponsorshipFeePayment extends FeePaymentPort {
 }
 
 /**
- * Self-hosted sponsorship: checks money admission before each sponsor
+ * Local sponsorship: checks money admission before each sponsor
  * signature (one organization read; none for an exit).
  */
 function withOwnedSubmissionLifecycle(
@@ -196,7 +196,7 @@ function withRefusalEvents(
 
 /**
  * The only sponsor that can sign: binds the scope to its movement, then wraps the adapter in money
- * admission and the budget (managed) or the owned submission lifecycle (self-hosted).
+ * admission and the budget (managed) or the owned submission lifecycle (local).
  *
  * @param env - API environment for provider, database and Redis access.
  * @param scope - Who is sponsored.

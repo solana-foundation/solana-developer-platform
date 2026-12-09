@@ -89,8 +89,8 @@ export interface Env extends ManagedRpcEnv {
   CORS_EXTRA_ORIGIN?: string;
 
   // Credential secret store selection for BYO custody credentials.
-  // Managed SDP should use GCP Secret Manager. Self-hosted deployments default
-  // to encrypted DB storage.
+  // Managed SDP should use GCP Secret Manager. Local deployments default to
+  // encrypted DB storage.
   CREDENTIAL_SECRET_STORE_BACKEND?: "gcp_secret_manager" | "encrypted_db";
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
   GCP_SECRET_MANAGER_SECRET_PREFIX?: string;

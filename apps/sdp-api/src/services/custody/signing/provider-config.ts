@@ -21,7 +21,7 @@ export function managedFireblocksCredential(
 
 /**
  * The deployment's own signing key, the only key a `local` wallet signs with. It exists only in a
- * self-hosted deployment, and is checked for that before it is read.
+ * local deployment, and is checked for that before it is read.
  */
 export function managedLocalCredential(
   env: Env

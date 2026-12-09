@@ -150,7 +150,7 @@ const walletSignerFactories = {
 /**
  * Builds what signs for a Managed provider's wallets from the deployment's credentials. The one
  * function every Managed signing path passes through, so it refuses a (provider, managed) pair
- * the release channel leaves out, and `local` outside a self-hosted deployment, before any
+ * the release channel leaves out, and `local` outside a local deployment, before any
  * credential is read.
  *
  * @throws 403 when the pair is outside the release channel.
