@@ -55,7 +55,12 @@ const earnStrategySchema = z
         "identifies the instrument. Never send funds to it.",
       example: EARN_EXAMPLE_VAULT.providerReference,
     }),
-    name: z.string().openapi({ example: EARN_EXAMPLE_VAULT.label }),
+    name: z.string().openapi({
+      description:
+        "Display title. Kamino vaults use a saved title from the provider website when " +
+        "available, otherwise the provider-supplied catalogue name. Titles are not updated automatically.",
+      example: EARN_EXAMPLE_VAULT.label,
+    }),
     sourceKind: z.enum(["defi", "rwa"]).openapi({
       description: "Where the yield comes from: onchain DeFi or real-world assets.",
     }),
@@ -167,7 +172,12 @@ export const earnWalletPositionSchema = z
       description: "The strategy's onchain address.",
       example: EARN_EXAMPLE_VAULT.providerReference,
     }),
-    label: z.string().openapi({ example: EARN_EXAMPLE_VAULT.label }),
+    label: z.string().openapi({
+      description:
+        "Display title. Kamino holdings use a saved website title when available, " +
+        "otherwise the stored position label.",
+      example: EARN_EXAMPLE_VAULT.label,
+    }),
     tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
     shareMint: z.string().openapi({ example: EARN_EXAMPLE_VAULT.shareMint }),
     createdAt: isoDateTimeSchema,
@@ -239,7 +249,12 @@ const earnWalletStrategyTotalSchema = z.object({
   providerReference: z.string().openapi({
     example: EARN_EXAMPLE_VAULT.providerReference,
   }),
-  label: z.string().openapi({ example: EARN_EXAMPLE_VAULT.label }),
+  label: z.string().openapi({
+    description:
+      "Display title. Kamino holdings use a saved website title when available, " +
+      "otherwise the stored position label.",
+    example: EARN_EXAMPLE_VAULT.label,
+  }),
   ownerAddresses: z
     .array(earnOwnerAddressSchema)
     .optional()

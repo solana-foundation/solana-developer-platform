@@ -20,6 +20,7 @@ import type {
   UpsertEarnStrategyInput,
 } from "./earn.repository";
 import { generateEarnStrategyId } from "./earn.repository";
+import { earnTitleColumnsSql } from "./earn-title-overrides";
 
 /**
  * `host_cluster` is NULLABLE in the schema on purpose (migration 0057 is the
@@ -61,6 +62,10 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
   };
 }
 
+// Titles are curated reference data, independent of catalogue syncs. Keep the
+// provider name stored as-is so an unmapped or archived override uses it again.
+const STRATEGY_COLUMNS_SQL = earnTitleColumnsSql("earn_strategies");
+
 const NEWEST_FIRST = "created_at DESC, id DESC";
 
 /** Count and page strategies using an internal order with an id tiebreaker. */
@@ -76,7 +81,7 @@ async function selectStrategyPage(
   const [page, countRow] = await Promise.all([
     db
       .prepare(
-        `SELECT * FROM earn_strategies
+        `SELECT ${STRATEGY_COLUMNS_SQL} FROM earn_strategies
            WHERE ${where}
            ORDER BY ${ordering}
            LIMIT ? OFFSET ?`
@@ -206,7 +211,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
              risk_metadata, status, host_cluster, environment
            ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
            ${STRATEGY_UPSERT_CONFLICT_SQL}
-           RETURNING *`
+           RETURNING ${STRATEGY_COLUMNS_SQL}`
         )
         .bind(
           id,
@@ -360,7 +365,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
 
     async getStrategyById(strategyId: string) {
       const row = await db
-        .prepare(`SELECT * FROM earn_strategies WHERE id = ?`)
+        .prepare(`SELECT ${STRATEGY_COLUMNS_SQL} FROM earn_strategies WHERE id = ?`)
         .bind(strategyId)
         .first<Record<string, unknown>>();
       return row ? mapStrategyRow(row) : null;
@@ -369,7 +374,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     async getStrategyByReference(input) {
       const row = await db
         .prepare(
-          `SELECT * FROM earn_strategies
+          `SELECT ${STRATEGY_COLUMNS_SQL} FROM earn_strategies
             WHERE provider = ? AND provider_reference = ? AND environment = ?`
         )
         .bind(input.provider, input.providerReference, input.environment)
@@ -380,7 +385,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     async listShareMintedStrategies(params) {
       const result = await db
         .prepare(
-          `SELECT * FROM earn_strategies
+          `SELECT ${STRATEGY_COLUMNS_SQL} FROM earn_strategies
              WHERE environment = ?
                AND host_cluster = ?
                AND share_mint IS NOT NULL

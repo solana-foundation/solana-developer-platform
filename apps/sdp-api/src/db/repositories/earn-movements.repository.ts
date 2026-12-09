@@ -31,6 +31,7 @@ import {
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
+import { earnTitleColumnsSql } from "./earn-title-overrides";
 
 /**
  * The unified Earn movement ledger (PRO-1705, migrations 0062-0065).
@@ -1040,6 +1041,9 @@ const CUSTODY_VAULT_CLAIM_VISIBILITY_SQL = `organization_id = ?
                AND custody_wallet_id = ANY (?::text[])
                AND ${VISIBLE_VAULT_POSITION_SQL}`;
 
+const POSITION_COLUMNS_SQL = `${earnTitleColumnsSql("earn_positions")},
+  COALESCE(strategy_reference, vault_address) AS strategy_reference`;
+
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
     async getMovementById(params) {
@@ -1054,7 +1058,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     async getPositionById(params) {
       return db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions
+          `SELECT ${POSITION_COLUMNS_SQL} FROM earn_positions
              WHERE id = ? AND organization_id = ? AND environment = ?`
         )
         .bind(params.positionId, params.organizationId, params.environment)
@@ -1078,7 +1082,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       if (params.positionIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference
+          `SELECT ${POSITION_COLUMNS_SQL}
          FROM earn_positions WHERE organization_id = ? AND environment = ?
            AND id = ANY(?::text[])`
         )
@@ -1090,7 +1094,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     async getReadablePositionById(params) {
       return db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference
+          `SELECT ${POSITION_COLUMNS_SQL}
              FROM earn_positions
             WHERE id = ? AND organization_id = ? AND environment = ?
               AND (custody_wallet_id = ANY (?::text[])
@@ -1122,7 +1126,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           : [params.source.ownerAddress, params.projectId];
       return db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference
+          `SELECT ${POSITION_COLUMNS_SQL}
            FROM earn_positions
           WHERE organization_id = ? AND environment = ?
             AND provider = ? AND vault_address = ? AND token_mint = ? AND share_mint = ?
@@ -1150,7 +1154,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
       const result = await db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions
+          `SELECT ${POSITION_COLUMNS_SQL} FROM earn_positions
              WHERE ${CUSTODY_VAULT_CLAIM_VISIBILITY_SQL}
                ${beforeClause}
              ORDER BY created_at DESC, id DESC
@@ -1175,7 +1179,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const ownerValues = params.ownerAddress ? [params.ownerAddress] : [];
       const result = await db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions
+          `SELECT ${POSITION_COLUMNS_SQL} FROM earn_positions
              WHERE organization_id = ?
                AND project_id = ?
                AND environment = ?
@@ -2253,7 +2257,7 @@ async function requireMovementPosition(
 ): Promise<EarnPositionRow> {
   const position = await db
     .prepare(
-      `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions WHERE id = ? AND organization_id = ? AND environment = ?`
+      `SELECT ${POSITION_COLUMNS_SQL} FROM earn_positions WHERE id = ? AND organization_id = ? AND environment = ?`
     )
     .bind(movement.position_id, movement.organization_id, movement.environment)
     .first<EarnPositionRow>();
