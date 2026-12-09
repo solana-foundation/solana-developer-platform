@@ -246,8 +246,8 @@ describe("sponsored queued withdrawal packet size", () => {
   );
 
   it("binds a redemption release the same way, compact when the full binding doesn't fit", async () => {
-    // The release binds whatever plan its provider built, so this oversized
-    // one stands in for any: 1247 bytes with the full cancel binding.
+    // The release binds whatever plan its provider built, so the request plan
+    // stands in for one past the limit with the full cancel binding.
     const request: Partial<EarnVaultWithdrawalRequestRow> = {
       organization_id: ACTOR.organizationId,
       project_id: ACTOR.projectId,
