@@ -5,7 +5,8 @@ import type {
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { VEDA_DEVNET_TEST_VAULT_ADDRESS } from "@sdp/types/veda-programs";
+import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 
 /** Stable identities shared by the core contract examples. */
 export const EARN_EXAMPLE_IDS = {
@@ -80,7 +81,27 @@ export const EARN_POSITION_EXAMPLE = {
   earned: "0.37",
 } satisfies EarnCorePosition;
 
-/** The same position read with the deposit's movement ID as `afterMovementIds`. */
+/** A tracked Veda position with all shares in the expired request's escrow. */
+export const EARN_QUEUED_POSITION_EXAMPLE = {
+  id: "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+  provider: "veda",
+  providerReference: VEDA_DEVNET_TEST_VAULT_ADDRESS,
+  label: "Veda Test Vault",
+  tokenMint: EARN_DEVNET_USDC_MINT,
+  shareMint: VEDA_DEVNET_USDC_SHARE_MINT,
+  createdAt: "2026-11-20T16:00:41.000Z",
+  closedAt: null,
+  feeSponsored: false,
+  shares: "0",
+  withdrawableShares: "0",
+  tokenValue: "0",
+  source: { walletId: "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a" },
+  costBasisKnown: true,
+  costBasis: null,
+  earned: null,
+} satisfies EarnCorePosition;
+
+/** The Kamino position read with the deposit's movement ID as `afterMovementIds`. */
 export const EARN_POSITION_DETAIL_EXAMPLE = {
   ...EARN_POSITION_EXAMPLE,
   balanceReadContext: {
@@ -100,9 +121,9 @@ const EXAMPLE_TOKEN_TOTAL = {
   earned: "0.37",
 };
 
-/** One wallet's only position, read with `includeSummary=true`. */
+/** Both positions stay listed while only the Kamino holding contributes to the totals. */
 export const EARN_POSITIONS_EXAMPLE = {
-  positions: [EARN_POSITION_EXAMPLE],
+  positions: [EARN_QUEUED_POSITION_EXAMPLE, EARN_POSITION_EXAMPLE],
   hasMore: false,
   nextCursor: null,
   summary: {

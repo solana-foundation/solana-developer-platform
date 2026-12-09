@@ -188,6 +188,31 @@ describe("Earn position examples", () => {
       expect(strategy.rate.value).toBe(strategy.currentApy ?? null);
   });
 
+  it("links the expired queued withdrawal to its Veda position", () => {
+    const { operation } = operationResponseSchema.parse(
+      publishedExample("/v1/operations/{operationId}")
+    );
+    const { intent, result, terms } = operation;
+    if (
+      intent.kind !== "earn.withdraw" ||
+      result?.withdrawalRequest?.status !== "expired_cancelable"
+    )
+      throw new Error("The operation example needs an expired queued withdrawal");
+
+    const { positions } = earnPositionsResponseSchema.shape.data.parse(
+      publishedExample("/v1/earn/positions")
+    );
+    expect(intent.positionId).toBe(result.positionId);
+    expect(positions).toContainEqual(
+      expect.objectContaining({
+        id: intent.positionId,
+        provider: "veda",
+        shareMint: terms.inputAmount?.mint,
+        source: result.source,
+      })
+    );
+  });
+
   it("only shows states the API can return", () => {
     const page: EarnPositionsResponse = EARN_POSITIONS_EXAMPLE;
     const detail: EarnCorePosition = EARN_POSITION_DETAIL_EXAMPLE;

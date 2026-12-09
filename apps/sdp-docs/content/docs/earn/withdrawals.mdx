@@ -176,14 +176,19 @@ automatically. An unknown outcome isn't a failure, so keep tracking it.
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue
 withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
-to tell what the customer can do while the operation reads `settling`.
+to show its progress and when to offer recovery.
 
 | Request status | What it means |
 | --- | --- |
+| `creating` | SDP is waiting to confirm the request was created. |
 | `pending` | The request is waiting for its payment window to open. |
 | `fulfillable` | The solver can pay during this window. |
 | `expired_cancelable` | The window elapsed. [Prepare recovery](#recoveries) to check that the request still holds shares. |
+| `cancelling` | Recovery of the escrowed shares is in progress. |
 | `closed_or_unknown` | SDP is still verifying the outcome. Keep polling. |
+| `fulfilled` | SDP verified the payout. |
+| `cancelled` | SDP verified that the shares were returned. |
+| `failed` | Request creation failed. |
 
 `paymentCanStartAt` is the earliest time the solver can pay.
 `sharesRecoverableAfter` is the deadline after which the owner can recover

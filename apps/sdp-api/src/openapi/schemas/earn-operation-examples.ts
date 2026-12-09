@@ -3,13 +3,14 @@ import {
   type Operation,
   operationResponseSchema,
 } from "@sdp/types/operations";
-import { SOL_MINT, VEDA_DEVNET_USDC_SHARE_MINT } from "@sdp/types/well-known-tokens";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
   EARN_DEVNET_USDC_MINT,
   EARN_EXAMPLE_IDS,
   EARN_EXAMPLE_VAULT,
   EARN_OWNER_ADDRESS_EXAMPLE,
+  EARN_QUEUED_POSITION_EXAMPLE,
 } from "./earn-examples";
 
 /** Devnet USDC and the example position's share mint, as in the positions examples. */
@@ -195,21 +196,19 @@ const WITHDRAWAL_CANCELLED: Operation = {
   updatedAt: "2026-11-21T09:31:05.000Z",
 };
 
-const VEDA_POSITION = "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c";
-
 /** A devnet Veda request past its payment window with its shares still in escrow. */
 const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   ...WITHDRAWAL_ROUTE_SWITCHED,
   id: "op_9300c970-88b6-4d86-bbaa-a096d3903869",
   intent: {
     kind: "earn.withdraw",
-    positionId: VEDA_POSITION,
+    positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
     amount: { kind: "all" },
     route: "solver_queue",
   },
   terms: {
     ...WITHDRAWAL_ROUTE_SWITCHED.terms,
-    inputAmount: { mint: VEDA_DEVNET_USDC_SHARE_MINT, value: "25.42" },
+    inputAmount: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
   },
   status: "settling",
   nextAction: { type: "wait", reason: "Waiting for provider settlement" },
@@ -219,8 +218,8 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   },
   canCancel: false,
   result: {
-    positionId: VEDA_POSITION,
-    source: { walletId: "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a" },
+    positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
+    source: EARN_QUEUED_POSITION_EXAMPLE.source,
     signature:
       "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
     settledAmount: null,

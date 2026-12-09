@@ -1997,14 +1997,19 @@ automatically. An unknown outcome isn't a failure, so keep tracking it.
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue
 withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
-to tell what the customer can do while the operation reads `settling`.
+to show its progress and when to offer recovery.
 
 | Request status | What it means |
 | --- | --- |
+| `creating` | SDP is waiting to confirm the request was created. |
 | `pending` | The request is waiting for its payment window to open. |
 | `fulfillable` | The solver can pay during this window. |
 | `expired_cancelable` | The window elapsed. [Prepare recovery](#recoveries) to check that the request still holds shares. |
+| `cancelling` | Recovery of the escrowed shares is in progress. |
 | `closed_or_unknown` | SDP is still verifying the outcome. Keep polling. |
+| `fulfilled` | SDP verified the payout. |
+| `cancelled` | SDP verified that the shares were returned. |
+| `failed` | Request creation failed. |
 
 `paymentCanStartAt` is the earliest time the solver can pay.
 `sharesRecoverableAfter` is the deadline after which the owner can recover
@@ -2110,7 +2115,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/deposit", {
 ### Balances
 
 ```typescript
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?includeSummary=true", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -35753,7 +35758,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   One SDP custody wallet's positions. Can't be combined with ownerAddress.
 
-- **`ownerAddress`** · `string` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
+- **`ownerAddress`** · `string`
 
   One owner address's positions, never a custody wallet's. Can't be combined with walletId.
 
@@ -35773,7 +35778,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Up to 100 comma-separated earn.movement ids, each an operation's resourceRef.id. Balances are read at or after the slot where they confirmed, and balanceReadContext reports it.
 
-- **`includeSummary`** · `string` · one of `true`, `false`
+- **`includeSummary`** · `string` · one of `true`, `false` · example `true`
 
   true adds summary, which totals every position the filter selects, across all pages, by strategy and by token.
 
@@ -36104,12 +36109,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' \
+curl 'https://sdp-api.solana.com/v1/earn/positions?includeSummary=true' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?includeSummary=true", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36120,7 +36125,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddre
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions?includeSummary=true",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36130,6 +36135,26 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzD
 {
   "data": {
     "positions": [
+      {
+        "id": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+        "provider": "veda",
+        "providerReference": "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU",
+        "label": "Veda Test Vault",
+        "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        "shareMint": "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
+        "createdAt": "2026-11-20T16:00:41.000Z",
+        "closedAt": null,
+        "feeSponsored": false,
+        "shares": "0",
+        "withdrawableShares": "0",
+        "tokenValue": "0",
+        "source": {
+          "walletId": "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a"
+        },
+        "costBasisKnown": true,
+        "costBasis": null,
+        "earned": null
+      },
       {
         "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "provider": "kamino",
