@@ -190,11 +190,6 @@ export function EarnSlippageField({
   const labelId = `${id}-label`;
   const valueId = `${id}-value`;
   const panelId = `${id}-panel`;
-  const rangeId = `${id}-range`;
-  const bounds = {
-    min: formatBasisPoints(range.min, locale),
-    max: formatBasisPoints(range.max, locale),
-  };
   return (
     <div className="py-3.5">
       <div className="flex items-center justify-between gap-4">
@@ -228,65 +223,111 @@ export function EarnSlippageField({
         </button>
       </div>
       {expanded ? (
-        // The choices sit under the value they set, as a summary row's value does.
-        <div id={panelId} className="mt-3 flex flex-col items-end gap-2">
-          <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
-            <SegmentedControl
-              ariaLabel={label}
-              disabled={disabled}
-              options={[
-                ...presets.map((preset) => ({
-                  value: String(preset),
-                  label: formatBasisPoints(preset, locale),
-                })),
-                { value: CUSTOM_SLIPPAGE, label: t("DashboardEarn.core.slippageCustom") },
-              ]}
-              value={choice.kind === "preset" ? String(choice.bps) : CUSTOM_SLIPPAGE}
-              onChange={(value) => {
-                if (value === CUSTOM_SLIPPAGE) {
-                  // Custom starts from the tolerance on screen, so switching never changes it.
-                  if (choice.kind === "preset") {
-                    onChange({ kind: "custom", text: bpsToPercentText(choice.bps) });
-                  }
-                  return;
-                }
-                const preset = presets.find((candidate) => String(candidate) === value);
-                if (preset !== undefined) onChange({ kind: "preset", bps: preset });
-              }}
-            />
-            {choice.kind === "custom" ? (
-              <Input
-                id={`${id}-custom`}
-                size="md"
-                inputMode="decimal"
-                autoComplete="off"
-                className="w-24 shrink-0"
-                inputClassName="text-right tabular-nums"
-                aria-label={t("DashboardEarn.core.slippageCustomLabel", { label })}
-                aria-invalid={bps === undefined ? true : undefined}
-                aria-describedby={rangeId}
-                value={choice.text}
-                disabled={disabled}
-                action={
-                  <span aria-hidden="true" className="text-body text-tertiary">
-                    %
-                  </span>
-                }
-                onChange={(event) => onChange({ kind: "custom", text: event.target.value })}
-              />
-            ) : null}
-          </div>
-          <p
-            id={rangeId}
-            role={bps === undefined ? "alert" : undefined}
-            className={cn("text-meta", bps === undefined ? "text-error" : "text-tertiary")}
-          >
-            {bps === undefined
-              ? t("DashboardEarn.core.slippageOutOfRange", bounds)
-              : t("DashboardEarn.core.slippageAllowed", bounds)}
-          </p>
-        </div>
+        <EarnSlippagePanel
+          id={id}
+          label={label}
+          choice={choice}
+          bps={bps}
+          range={range}
+          presets={presets}
+          onChange={onChange}
+          disabled={disabled}
+        />
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The slippage row's panel: the presets and Custom, then the range a tolerance must fall in,
+ * read out as an error while the choice is outside it.
+ *
+ * @param props.bps - The choice in basis points; undefined while it is outside the range.
+ */
+function EarnSlippagePanel({
+  id,
+  label,
+  choice,
+  bps,
+  range,
+  presets,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  choice: EarnSlippageChoice;
+  bps: number | undefined;
+  range: EarnSlippageRange;
+  presets: readonly number[];
+  onChange: (choice: EarnSlippageChoice) => void;
+  disabled: boolean;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const rangeId = `${id}-range`;
+  const bounds = {
+    min: formatBasisPoints(range.min, locale),
+    max: formatBasisPoints(range.max, locale),
+  };
+  return (
+    // The choices sit under the value they set, as a summary row's value does.
+    <div id={`${id}-panel`} className="mt-3 flex flex-col items-end gap-2">
+      <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+        <SegmentedControl
+          ariaLabel={label}
+          disabled={disabled}
+          options={[
+            ...presets.map((preset) => ({
+              value: String(preset),
+              label: formatBasisPoints(preset, locale),
+            })),
+            { value: CUSTOM_SLIPPAGE, label: t("DashboardEarn.core.slippageCustom") },
+          ]}
+          value={choice.kind === "preset" ? String(choice.bps) : CUSTOM_SLIPPAGE}
+          onChange={(value) => {
+            if (value === CUSTOM_SLIPPAGE) {
+              // Custom starts from the tolerance on screen, so switching never changes it.
+              if (choice.kind === "preset") {
+                onChange({ kind: "custom", text: bpsToPercentText(choice.bps) });
+              }
+              return;
+            }
+            const preset = presets.find((candidate) => String(candidate) === value);
+            if (preset !== undefined) onChange({ kind: "preset", bps: preset });
+          }}
+        />
+        {choice.kind === "custom" ? (
+          <Input
+            id={`${id}-custom`}
+            size="md"
+            inputMode="decimal"
+            autoComplete="off"
+            className="w-24 shrink-0"
+            inputClassName="text-right tabular-nums"
+            aria-label={t("DashboardEarn.core.slippageCustomLabel", { label })}
+            aria-invalid={bps === undefined ? true : undefined}
+            aria-describedby={rangeId}
+            value={choice.text}
+            disabled={disabled}
+            action={
+              <span aria-hidden="true" className="text-body text-tertiary">
+                %
+              </span>
+            }
+            onChange={(event) => onChange({ kind: "custom", text: event.target.value })}
+          />
+        ) : null}
+      </div>
+      <p
+        id={rangeId}
+        role={bps === undefined ? "alert" : undefined}
+        className={cn("text-meta", bps === undefined ? "text-error" : "text-tertiary")}
+      >
+        {bps === undefined
+          ? t("DashboardEarn.core.slippageOutOfRange", bounds)
+          : t("DashboardEarn.core.slippageAllowed", bounds)}
+      </p>
     </div>
   );
 }

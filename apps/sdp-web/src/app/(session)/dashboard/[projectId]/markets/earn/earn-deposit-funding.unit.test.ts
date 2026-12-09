@@ -1,7 +1,12 @@
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { testTokenBalance } from "@/test/earn-funding-wallets";
-import { fundingMintDecimals, walletFundingMints, walletSpendable } from "./earn-deposit-funding";
+import {
+  exceedsSpendable,
+  fundingMintDecimals,
+  walletFundingMints,
+  walletSpendable,
+} from "./earn-deposit-funding";
 
 const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
 const USDG = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
@@ -43,6 +48,21 @@ describe("walletSpendable", () => {
   it("knows nothing while the wallet's balances are unread", () => {
     expect(walletSpendable({ balances: undefined }, USDC)).toBeUndefined();
     expect(walletSpendable(undefined, USDC)).toBeUndefined();
+  });
+});
+
+describe("exceedsSpendable", () => {
+  it("blocks only an amount above the balance", () => {
+    expect(exceedsSpendable("100.000001", "100")).toBe(true);
+    expect(exceedsSpendable("100", "100")).toBe(false);
+    expect(exceedsSpendable("1", "0")).toBe(true);
+  });
+
+  it("blocks nothing it cannot compare", () => {
+    // An unread balance, an amount still being typed, or a zero amount the field rejects itself.
+    expect(exceedsSpendable("5", undefined)).toBe(false);
+    expect(exceedsSpendable("", "0")).toBe(false);
+    expect(exceedsSpendable("0", "0")).toBe(false);
   });
 });
 

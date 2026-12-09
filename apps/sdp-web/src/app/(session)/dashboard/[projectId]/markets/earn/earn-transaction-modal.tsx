@@ -53,12 +53,17 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { useStepFade } from "@/lib/use-step-fade";
 import { useZodForm } from "@/lib/use-zod-form";
-import { compareUnsignedDecimals, isPositiveDecimal } from "./earn-decimal";
+import { isPositiveDecimal } from "./earn-decimal";
 import {
   earnDepositFundingMints,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
-import { fundingMintDecimals, walletFundingMints, walletSpendable } from "./earn-deposit-funding";
+import {
+  exceedsSpendable,
+  fundingMintDecimals,
+  walletFundingMints,
+  walletSpendable,
+} from "./earn-deposit-funding";
 import {
   EARN_OPERATION_STATUS_TONE,
   earnProviderLabel,
@@ -175,6 +180,36 @@ function defaultDepositSlippageBps(
   swap: boolean
 ): number | undefined {
   return swap ? EARN_SWAP_DEFAULT_SLIPPAGE_BPS : strategy.depositSlippage?.defaultToleranceBps;
+}
+
+/**
+ * The tolerance a deposit sends. A choice holds only while the deposit funds the way it was
+ * chosen for, so one made for a swap never carries over to a direct deposit, whichever change
+ * (token, wallet, a balance read) switched it; otherwise the default for how it funds applies.
+ *
+ * @param props - The dialog's direction and subject; a withdrawal takes its tolerance as typed.
+ * @param chosen - The tolerance as chosen, with whether it was chosen for a swap.
+ * @param swap - Whether the deposit funds through a swap.
+ * @returns The choice the control shows and the basis points sent, both undefined when none
+ *   applies, and whether the choice is outside the API's range, which blocks Review.
+ */
+function depositSlippageOf(
+  props: ActionProps,
+  chosen: { choice: EarnSlippageChoice; swap: boolean } | null,
+  swap: boolean
+): { choice: EarnSlippageChoice | undefined; bps: number | undefined; invalid: boolean } {
+  let choice: EarnSlippageChoice | undefined;
+  if (chosen !== null && chosen.swap === swap) {
+    choice = chosen.choice;
+  } else if (props.kind === "deposit") {
+    const defaultBps = defaultDepositSlippageBps(props.strategy, swap);
+    if (defaultBps !== undefined) {
+      choice = earnSlippageChoice(defaultBps, EARN_SLIPPAGE_PRESETS_BPS);
+    }
+  }
+  if (choice === undefined) return { choice, bps: undefined, invalid: false };
+  const bps = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS);
+  return { choice, bps, invalid: bps === undefined };
 }
 
 const preparationClaimSchema = z.strictObject({
@@ -397,33 +432,18 @@ function useEarnPreparation(props: ActionProps) {
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
   const swap = swapOutputMint !== undefined;
-
-  // The tolerance follows how the deposit funds: a choice made for a swap never carries over to
-  // a direct deposit, whichever change (token, wallet, a balance read) switched it.
-  const chosenSlippage = form.values.depositSlippage;
-  const defaultSlippageBps =
-    props.kind === "deposit" ? defaultDepositSlippageBps(props.strategy, swap) : undefined;
-  let depositSlippage: EarnSlippageChoice | undefined;
-  if (chosenSlippage !== null && chosenSlippage.swap === swap) {
-    depositSlippage = chosenSlippage.choice;
-  } else if (defaultSlippageBps !== undefined) {
-    depositSlippage = earnSlippageChoice(defaultSlippageBps, EARN_SLIPPAGE_PRESETS_BPS);
-  }
-  const depositSlippageBps =
-    depositSlippage === undefined
-      ? undefined
-      : earnSlippageBps(depositSlippage, EARN_SLIPPAGE_RANGE_BPS);
-  const slippageInvalid = depositSlippage !== undefined && depositSlippageBps === undefined;
+  const {
+    choice: depositSlippage,
+    bps: depositSlippageBps,
+    invalid: slippageInvalid,
+  } = depositSlippageOf(props, form.values.depositSlippage, swap);
 
   // What the chosen wallet holds of the chosen token, from the read the hint shows.
   const spendable =
     props.kind === "deposit" && tokenMint !== undefined
       ? walletSpendable(selectedWalletRow, tokenMint)
       : undefined;
-  const overBalance =
-    spendable !== undefined &&
-    isPositiveDecimal(form.values.amount) &&
-    compareUnsignedDecimals(form.values.amount, spendable) === 1;
+  const overBalance = exceedsSpendable(form.values.amount, spendable);
   const depositBlocked = overBalance || slippageInvalid;
 
   function chooseFundingMint(mint: string | null) {
@@ -1104,6 +1124,18 @@ function EarnWithdrawalUnitSelect({
   );
 }
 
+/**
+ * The terms' description, unless it only repeats the prepared route's name: the Route row names
+ * the route and a queue's terms, so the description shows only when it says more, such as a
+ * release's consent or an older queue's label.
+ */
+function reviewDescription(operation: Operation): string | undefined {
+  const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;
+  const routeName =
+    prepared === null ? undefined : (earnWithdrawalRouteOf(prepared)?.label ?? prepared.label);
+  return operation.terms.description === routeName ? undefined : operation.terms.description;
+}
+
 /** The same review and signing UI resumes an operation recovered after reload. */
 export function EarnOperationReview({
   operation: initial,
@@ -1149,13 +1181,7 @@ export function EarnOperationReview({
 
   const review = useEarnReviewRefresh(operation, reviewVisible === true, busy, act);
 
-  // The Route row names the prepared route and a queue's terms, so its description shows only
-  // when it says more than that name: a release's consent, or an older queue's label.
-  const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;
-  const routeName =
-    prepared === null ? undefined : (earnWithdrawalRouteOf(prepared)?.label ?? prepared.label);
-  const description =
-    operation.terms.description === routeName ? undefined : operation.terms.description;
+  const description = reviewDescription(operation);
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
   // A deposit about to be submitted states who runs the strategy and what the organization
@@ -1397,7 +1423,6 @@ function EarnOperationTerms({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { swap } = operation.terms;
   const requestedAmount = requestedOperationAmount(operation, shareMint, locale, t);
   const deposit = operation.intent.kind === "earn.deposit" ? operation.intent : undefined;
   const tolerance =
@@ -1413,31 +1438,7 @@ function EarnOperationTerms({
       >
         {requestedAmount}
       </DetailRow>
-      {swap ? (
-        <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
-          <ol className="space-y-1">
-            <li>
-              {t("DashboardEarn.core.routeSwap", {
-                input: formatReviewTokenQuantity(
-                  operation.terms.inputAmount ?? deposit?.amount ?? swap.quotedOutput,
-                  locale
-                ),
-                output: formatReviewTokenQuantity(swap.quotedOutput, locale),
-              })}
-            </li>
-            <li>
-              {strategyName === undefined
-                ? t("DashboardEarn.core.routeDepositUnnamed", {
-                    amount: formatReviewTokenQuantity(swap.depositAmount, locale),
-                  })
-                : t("DashboardEarn.core.routeDeposit", {
-                    amount: formatReviewTokenQuantity(swap.depositAmount, locale),
-                    name: strategyName,
-                  })}
-            </li>
-          </ol>
-        </DetailRow>
-      ) : null}
+      <EarnSwapRouteRow operation={operation} strategyName={strategyName} />
       <EarnWithdrawalRouteRow operation={operation} />
       {operation.terms.estimate ? (
         <DetailRow
@@ -1480,17 +1481,65 @@ function EarnOperationTerms({
           {formatOperationAmount(operation.terms.minimum, shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      {operation.nextAction?.type !== "select_option" ? (
-        <>
-          <EarnNetworkFee fees={operation.terms.fees} />
-          {operation.status === "prepared" ? (
-            <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
-              {t("DashboardEarn.core.accountRentSeparate")}
-            </DetailRow>
-          ) : null}
-        </>
-      ) : null}
+      <EarnOperationCosts operation={operation} />
     </DetailList>
+  );
+}
+
+/**
+ * A funding swap's Route row: the quoted swap, then what enters the vault. Nothing when the
+ * deposit pays in the strategy's own token.
+ *
+ * @param props.strategyName - Names the vault in the deposit step; unknown says less.
+ */
+function EarnSwapRouteRow({
+  operation,
+  strategyName,
+}: {
+  operation: Operation;
+  strategyName: string | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const { swap, inputAmount } = operation.terms;
+  if (!swap) return null;
+  const asked = operation.intent.kind === "earn.deposit" ? operation.intent.amount : undefined;
+  const depositAmount = formatReviewTokenQuantity(swap.depositAmount, locale);
+  return (
+    <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
+      <ol className="space-y-1">
+        <li>
+          {t("DashboardEarn.core.routeSwap", {
+            input: formatReviewTokenQuantity(inputAmount ?? asked ?? swap.quotedOutput, locale),
+            output: formatReviewTokenQuantity(swap.quotedOutput, locale),
+          })}
+        </li>
+        <li>
+          {strategyName === undefined
+            ? t("DashboardEarn.core.routeDepositUnnamed", { amount: depositAmount })
+            : t("DashboardEarn.core.routeDeposit", { amount: depositAmount, name: strategyName })}
+        </li>
+      </ol>
+    </DetailRow>
+  );
+}
+
+/**
+ * The network fee and who pays it, then, until submission, that account rent is charged on its
+ * own. A route still to be chosen (`select_option`) shows neither.
+ */
+function EarnOperationCosts({ operation }: { operation: Operation }) {
+  const t = useTranslations();
+  if (operation.nextAction?.type === "select_option") return null;
+  return (
+    <>
+      <EarnNetworkFee fees={operation.terms.fees} />
+      {operation.status === "prepared" ? (
+        <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
+          {t("DashboardEarn.core.accountRentSeparate")}
+        </DetailRow>
+      ) : null}
+    </>
   );
 }
 
@@ -1673,22 +1722,85 @@ function EarnFundingSourceFields({
   preparation: ReturnType<typeof useEarnPreparation>;
   canImportFireblocks: boolean;
 }) {
+  const walletActions = useFundingWalletActions(canImportFireblocks);
+  return (
+    <>
+      {preparation.noWallets ? (
+        <EarnNoFundingWallets walletActions={walletActions} />
+      ) : (
+        <EarnFundingWalletField preparation={preparation} walletActions={walletActions} />
+      )}
+      <EarnPayWithField preparation={preparation} />
+    </>
+  );
+}
+
+/** From: the wallets that may sign, then the actions that leave the dialog to get another. */
+function EarnFundingWalletField({
+  preparation: { form, eligibleWallets, selectedWallet, busy },
+  walletActions,
+}: {
+  preparation: ReturnType<typeof useEarnPreparation>;
+  walletActions: ReturnType<typeof useFundingWalletActions>;
+}) {
   const t = useTranslations();
   const router = useRouter();
-  const walletActions = useFundingWalletActions(canImportFireblocks);
-  const {
-    form,
-    eligibleWallets,
-    noWallets,
-    selectedWallet,
+  const unnamedWallet = t("DashboardMarkets.treasury.unnamedWallet");
+  const hasActions =
+    walletActions.createWallet !== undefined || walletActions.importFireblocks !== undefined;
+  return (
+    <EarnFormField id="earn-funding-wallet" label={t("DashboardEarn.core.from")}>
+      <Select
+        id="earn-funding-wallet"
+        value={selectedWallet ?? null}
+        disabled={busy}
+        onValueChange={(value) => {
+          // The actions leave the dialog for their page; the wallet stays as it was.
+          if (value === CREATE_WALLET_ACTION && walletActions.createWallet) {
+            router.push(walletActions.createWallet);
+          } else if (value === IMPORT_FIREBLOCKS_ACTION && walletActions.importFireblocks) {
+            router.push(walletActions.importFireblocks);
+          } else if (value !== null) {
+            form.setField("walletId", value);
+          }
+        }}
+        placeholder={t("DashboardEarn.core.chooseWallet")}
+      >
+        {eligibleWallets.map((wallet) => (
+          <SelectItem key={wallet.id} value={wallet.id}>
+            {walletDisplayName(wallet, unnamedWallet)}
+          </SelectItem>
+        ))}
+        {hasActions && eligibleWallets.length > 0 ? <SelectSeparator /> : null}
+        {walletActions.createWallet ? (
+          <SelectItem value={CREATE_WALLET_ACTION}>
+            {t("DashboardEarn.core.createWallet")}
+          </SelectItem>
+        ) : null}
+        {walletActions.importFireblocks ? (
+          <SelectItem value={IMPORT_FIREBLOCKS_ACTION}>
+            {t("DashboardEarn.core.importFireblocks")}
+          </SelectItem>
+        ) : null}
+      </Select>
+    </EarnFormField>
+  );
+}
+
+/** Pay with: the tokens the chosen wallet can pay in, naming the swap when one is chosen. */
+function EarnPayWithField({
+  preparation: {
     selectedWalletRow,
     payableMints,
     tokenMint,
     swapOutputMint,
     chooseFundingMint,
     busy,
-  } = preparation;
-  const unnamedWallet = t("DashboardMarkets.treasury.unnamedWallet");
+  },
+}: {
+  preparation: ReturnType<typeof useEarnPreparation>;
+}) {
+  const t = useTranslations();
   const swapNotice =
     tokenMint !== undefined && swapOutputMint !== undefined
       ? t("DashboardEarn.core.swapFundingNotice", {
@@ -1700,75 +1812,35 @@ function EarnFundingSourceFields({
   const payWithHelp =
     payableMints.length > 1 && selectedWalletRow !== undefined && depositMint !== undefined
       ? t("DashboardEarn.core.payWithHelp", {
-          wallet: walletDisplayName(selectedWalletRow, unnamedWallet),
+          wallet: walletDisplayName(
+            selectedWalletRow,
+            t("DashboardMarkets.treasury.unnamedWallet")
+          ),
           symbol: tokenSymbol(depositMint),
         })
       : undefined;
-  const hasActions =
-    walletActions.createWallet !== undefined || walletActions.importFireblocks !== undefined;
   return (
-    <>
-      {noWallets ? (
-        <EarnNoFundingWallets walletActions={walletActions} />
-      ) : (
-        <EarnFormField id="earn-funding-wallet" label={t("DashboardEarn.core.from")}>
-          <Select
-            id="earn-funding-wallet"
-            value={selectedWallet ?? null}
-            disabled={busy}
-            onValueChange={(value) => {
-              // The actions leave the dialog for their page; the wallet stays as it was.
-              if (value === CREATE_WALLET_ACTION && walletActions.createWallet) {
-                router.push(walletActions.createWallet);
-              } else if (value === IMPORT_FIREBLOCKS_ACTION && walletActions.importFireblocks) {
-                router.push(walletActions.importFireblocks);
-              } else if (value !== null) {
-                form.setField("walletId", value);
-              }
-            }}
-            placeholder={t("DashboardEarn.core.chooseWallet")}
-          >
-            {eligibleWallets.map((wallet) => (
-              <SelectItem key={wallet.id} value={wallet.id}>
-                {walletDisplayName(wallet, unnamedWallet)}
-              </SelectItem>
-            ))}
-            {hasActions && eligibleWallets.length > 0 ? <SelectSeparator /> : null}
-            {walletActions.createWallet ? (
-              <SelectItem value={CREATE_WALLET_ACTION}>
-                {t("DashboardEarn.core.createWallet")}
-              </SelectItem>
-            ) : null}
-            {walletActions.importFireblocks ? (
-              <SelectItem value={IMPORT_FIREBLOCKS_ACTION}>
-                {t("DashboardEarn.core.importFireblocks")}
-              </SelectItem>
-            ) : null}
-          </Select>
-        </EarnFormField>
-      )}
-      <EarnFormField
+    <EarnFormField
+      id="earn-funding-token"
+      label={t("DashboardEarn.core.payWith")}
+      help={payWithHelp}
+      hint={swapNotice}
+      hintId="earn-funding-swap"
+    >
+      <Select
         id="earn-funding-token"
-        label={t("DashboardEarn.core.payWith")}
-        help={payWithHelp}
-        hint={swapNotice}
-        hintId="earn-funding-swap"
+        ariaDescribedBy={swapNotice === undefined ? undefined : "earn-funding-swap"}
+        value={tokenMint ?? null}
+        disabled={busy || payableMints.length === 0}
+        onValueChange={chooseFundingMint}
       >
-        <Select
-          id="earn-funding-token"
-          ariaDescribedBy={swapNotice === undefined ? undefined : "earn-funding-swap"}
-          value={tokenMint ?? null}
-          disabled={busy || payableMints.length === 0}
-          onValueChange={chooseFundingMint}
-        >
-          {payableMints.map((mint) => (
-            <SelectItem key={mint} value={mint}>
-              {tokenSymbol(mint)}
-            </SelectItem>
-          ))}
-        </Select>
-      </EarnFormField>
-    </>
+        {payableMints.map((mint) => (
+          <SelectItem key={mint} value={mint}>
+            {tokenSymbol(mint)}
+          </SelectItem>
+        ))}
+      </Select>
+    </EarnFormField>
   );
 }
 

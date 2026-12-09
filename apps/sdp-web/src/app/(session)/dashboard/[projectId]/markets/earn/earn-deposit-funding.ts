@@ -1,5 +1,10 @@
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
-import { compareUnsignedDecimals, knownWireDecimal, sumDecimalStrings } from "./earn-decimal";
+import {
+  compareUnsignedDecimals,
+  isPositiveDecimal,
+  knownWireDecimal,
+  sumDecimalStrings,
+} from "./earn-decimal";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 
 /**
@@ -56,6 +61,22 @@ export function walletSpendable(
   // One row stays exactly as the RPC wrote it, so Max fills in the figure the hint shows.
   if (amounts.length === 1) return knownWireDecimal(amounts[0]);
   return sumDecimalStrings(amounts);
+}
+
+/**
+ * Whether an amount asks for more than the wallet holds of its token. An amount that is not yet a
+ * positive decimal, or a balance that did not read, blocks nothing.
+ *
+ * @param amount - The amount as typed.
+ * @param spendable - The wallet's balance of the token (`walletSpendable`).
+ * @returns True when the amount is above the balance.
+ */
+export function exceedsSpendable(amount: string, spendable: string | undefined): boolean {
+  return (
+    spendable !== undefined &&
+    isPositiveDecimal(amount) &&
+    compareUnsignedDecimals(amount, spendable) === 1
+  );
 }
 
 /**
