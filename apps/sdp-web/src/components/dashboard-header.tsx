@@ -248,6 +248,7 @@ type DashboardTopBarProps = {
   /** Set after the title on its line (a record's status). */
   badge?: ReactNode;
   subline?: ReactNode;
+  titleEditor?: ReactNode;
 };
 
 export function HeaderBackAction({
@@ -324,13 +325,20 @@ function PageTitleLine({
   mark,
   description,
   badge,
+  titleEditor,
 }: {
   title: string;
   mark?: ReactNode;
   description?: string;
   badge?: ReactNode;
+  titleEditor?: ReactNode;
 }) {
-  const heading = (
+  const heading = titleEditor ? (
+    <>
+      <h1 className="sr-only">{title}</h1>
+      {titleEditor}
+    </>
+  ) : (
     <h1 className="min-w-0 max-w-full break-words text-page-title font-medium text-primary">
       {title}
     </h1>
@@ -373,6 +381,7 @@ export function StackedDashboardTopBar({
   description,
   badge,
   subline,
+  titleEditor,
 }: {
   navigation: ReactNode;
   title: string;
@@ -387,6 +396,7 @@ export function StackedDashboardTopBar({
   /** Set after the title on its line. */
   badge?: ReactNode;
   subline?: ReactNode;
+  titleEditor?: ReactNode;
 }) {
   return (
     <div
@@ -412,7 +422,13 @@ export function StackedDashboardTopBar({
               {above}
             </div>
           ) : null}
-          <PageTitleLine title={title} mark={mark} description={description} badge={badge} />
+          <PageTitleLine
+            title={title}
+            mark={mark}
+            description={description}
+            badge={badge}
+            titleEditor={titleEditor}
+          />
         </div>
       )}
       {subline && !hideTitle ? (
@@ -537,6 +553,7 @@ export function DashboardTopBar({
   description,
   badge,
   subline,
+  titleEditor,
 }: DashboardTopBarProps) {
   const centersPageTitle =
     titleVisibility !== "screen-reader-only" &&
@@ -554,6 +571,7 @@ export function DashboardTopBar({
         description={description}
         badge={badge}
         subline={subline}
+        titleEditor={titleEditor}
         action={action}
       />
     );

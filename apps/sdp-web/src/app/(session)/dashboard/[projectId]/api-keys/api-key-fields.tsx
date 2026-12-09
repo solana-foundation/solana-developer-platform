@@ -39,15 +39,26 @@ export function ApiKeyNameField({
 export function ApiKeyExpiryField({
   value,
   onChange,
+  hideLabel = false,
+  className,
 }: {
   value: string;
   onChange: (expiresAt: string) => void;
+  hideLabel?: boolean;
+  className?: string;
 }) {
   const t = useTranslations();
   return (
-    <div>
-      <Label htmlFor="api-key-expiration">{t("DashboardCustody.expirationOptional")}</Label>
-      <DateTimePicker id="api-key-expiration" className="mt-2" value={value} onChange={onChange} />
+    <div className={className}>
+      <Label htmlFor="api-key-expiration" className={hideLabel ? "sr-only" : undefined}>
+        {t("DashboardCustody.expirationOptional")}
+      </Label>
+      <DateTimePicker
+        id="api-key-expiration"
+        className={hideLabel ? undefined : "mt-2"}
+        value={value}
+        onChange={onChange}
+      />
     </div>
   );
 }

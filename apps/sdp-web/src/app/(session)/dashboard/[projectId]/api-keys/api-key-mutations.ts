@@ -101,28 +101,27 @@ export async function createApiKey(
 }
 
 export type ApiKeySectionPatch =
-  | { section: "details"; name: string; expiresAt: string; description: string }
+  | { section: "name"; name: string }
+  | { section: "expiry"; expiresAt: string }
   | { section: "access"; grants: Action[] }
   | { section: "wallets"; walletScope: ApiKeyWalletScope; selectedWalletIds: string[] }
   | { section: "allowedIps"; allowedIps: string };
 
 type ApiKeyUpdateBody =
-  | { name: string; expiresAt: string | null; description: string | null }
+  | { name: string }
+  | { expiresAt: string | null }
   | { grants: Action[] }
   | EndpointWalletPayload
   | { allowedIps: string[] | null };
 
 function sectionPatchBody(patch: ApiKeySectionPatch): ApiKeyUpdateBody | "invalidExpiration" {
   switch (patch.section) {
-    case "details": {
+    case "name":
+      return { name: patch.name.trim() };
+    case "expiry": {
       const expiresAt = parseOptionalExpiration(patch.expiresAt);
       if (expiresAt === "invalid") return "invalidExpiration";
-      const description = patch.description.trim();
-      return {
-        name: patch.name.trim(),
-        expiresAt,
-        description: description.length > 0 ? description : null,
-      };
+      return { expiresAt };
     }
     case "access":
       return { grants: patch.grants };

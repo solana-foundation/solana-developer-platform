@@ -818,6 +818,7 @@ export function DashboardShell({
                       subline={
                         activeTitleOverride ? activeTitleOverride.subline : pageConfig.subline
                       }
+                      titleEditor={activeTitleOverride?.titleEditor}
                     />
                   </div>
 

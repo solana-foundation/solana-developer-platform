@@ -13,6 +13,7 @@ export interface DashboardPageTitleOverride {
   /** Set after the title on its line: the record's status word (a connection's Active). */
   badge?: ReactNode;
   subline?: ReactNode;
+  titleEditor?: ReactNode;
   /**
    * Makes the route's way back and the sidebar inert while leaving would drop work in flight
    * (a flow's request it cannot replay from anywhere else), as a modal's backdrop would.

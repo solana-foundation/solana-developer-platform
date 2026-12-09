@@ -26,6 +26,7 @@ export function DashboardPageTitle({
   actions,
   badge,
   subline,
+  titleEditor,
   navigationLocked,
   alwaysVisible,
 }: {
@@ -34,14 +35,36 @@ export function DashboardPageTitle({
   actions?: ReactNode;
   badge?: ReactNode;
   subline?: ReactNode;
+  titleEditor?: ReactNode;
   navigationLocked?: true;
   alwaysVisible?: true;
 }) {
   const setTitle = useContext(DashboardPageTitleContext);
   const pathname = useDashboardPathname();
   useLayoutEffect(() => {
-    setTitle?.({ pathname, title, mark, actions, badge, subline, navigationLocked, alwaysVisible });
+    setTitle?.({
+      pathname,
+      title,
+      mark,
+      actions,
+      badge,
+      subline,
+      titleEditor,
+      navigationLocked,
+      alwaysVisible,
+    });
     return () => setTitle?.(null);
-  }, [setTitle, pathname, title, mark, actions, badge, subline, navigationLocked, alwaysVisible]);
+  }, [
+    setTitle,
+    pathname,
+    title,
+    mark,
+    actions,
+    badge,
+    subline,
+    titleEditor,
+    navigationLocked,
+    alwaysVisible,
+  ]);
   return null;
 }

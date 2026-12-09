@@ -4,14 +4,13 @@ import type { Action } from "@sdp/types/actions";
 import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { Button } from "@sdp/ui/button";
-import { Label } from "@sdp/ui/label";
-import { Textarea } from "@sdp/ui/textarea";
-import { type ReactNode, useState } from "react";
+import { Input } from "@sdp/ui/input";
+import { type ReactNode, useId, useState } from "react";
+import { RecordSection } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { useTranslations } from "@/i18n/provider";
 import {
   ApiKeyAllowedIpsField,
   ApiKeyExpiryField,
-  ApiKeyNameField,
   ApiKeyWalletAccessFields,
 } from "./api-key-fields";
 import { ApiKeyGrantPicker } from "./api-key-grant-picker";
@@ -20,12 +19,14 @@ import type { ApiKeyDetail } from "./api-keys.data";
 
 export type SectionFormStage = { kind: "editing"; error: string | null } | { kind: "saving" };
 
-type SectionFormProps = {
+type EditorProps = {
   apiKey: ApiKeyDetail;
   stage: SectionFormStage;
   onSave: (patch: ApiKeySectionPatch) => void;
   onCancel: () => void;
 };
+
+type SectionFormProps = EditorProps & { title: string };
 
 function toLocalDateTime(value: string | null): string {
   if (!value) return "";
@@ -35,78 +36,160 @@ function toLocalDateTime(value: string | null): string {
   return local.toISOString().slice(0, 16);
 }
 
+function FormError({ stage }: { stage: SectionFormStage }) {
+  switch (stage.kind) {
+    case "editing":
+      return stage.error === null ? null : (
+        <p role="alert" className="text-sm text-error">
+          {stage.error}
+        </p>
+      );
+    case "saving":
+      return null;
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(`Unknown form stage: ${JSON.stringify(unknownStage)}`);
+    }
+  }
+}
+
+function FormActions({
+  formId,
+  stage,
+  canSave,
+  onCancel,
+}: {
+  formId?: string;
+  stage: SectionFormStage;
+  canSave: boolean;
+  onCancel: () => void;
+}) {
+  const t = useTranslations();
+  const saving = stage.kind === "saving";
+  return (
+    <>
+      <Button type="button" variant="secondary" size="xs" onClick={onCancel} disabled={saving}>
+        {t("DashboardCustody.cancel")}
+      </Button>
+      <Button type="submit" form={formId} size="xs" disabled={!canSave} loading={saving}>
+        {t("DashboardCustody.save")}
+      </Button>
+    </>
+  );
+}
+
 function SectionForm({
+  title,
   stage,
   canSave,
   onSave,
   onCancel,
   children,
 }: {
+  title: string;
   stage: SectionFormStage;
   canSave: boolean;
   onSave: () => void;
   onCancel: () => void;
   children: ReactNode;
 }) {
+  const formId = useId();
+  return (
+    <RecordSection
+      title={title}
+      aside={<FormActions formId={formId} stage={stage} canSave={canSave} onCancel={onCancel} />}
+    >
+      <FormError stage={stage} />
+      <form
+        id={formId}
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave) onSave();
+        }}
+      >
+        {children}
+      </form>
+    </RecordSection>
+  );
+}
+
+export function ApiKeyNameEditor({ apiKey, stage, onSave, onCancel }: EditorProps) {
   const t = useTranslations();
+  const [name, setName] = useState(apiKey.name);
+  const canSave = name.trim().length > 0;
   const saving = stage.kind === "saving";
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex min-w-0 max-w-xl flex-1 flex-col gap-1"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canSave) onSave();
+        if (canSave) onSave({ section: "name", name });
       }}
     >
-      {children}
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {stage.kind === "editing" && stage.error !== null ? (
-          <p role="alert" className="min-w-0 flex-1 text-sm text-error">
-            {stage.error}
-          </p>
-        ) : null}
-        <Button type="button" variant="secondary" size="sm" onClick={onCancel} disabled={saving}>
-          {t("DashboardCustody.cancel")}
-        </Button>
-        <Button type="submit" size="sm" disabled={!canSave} loading={saving}>
-          {t("DashboardCustody.save")}
-        </Button>
+      <div className="flex min-w-0 items-center gap-2">
+        <Input
+          aria-label={t("DashboardCustody.nameLabel")}
+          size="md"
+          className="min-w-0 flex-1"
+          inputClassName="text-page-title font-medium"
+          value={name}
+          onChange={(event) => setName(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || saving) return;
+            event.preventDefault();
+            onCancel();
+          }}
+          readOnly={saving}
+          autoFocus
+        />
+        <FormActions stage={stage} canSave={canSave} onCancel={onCancel} />
       </div>
+      <FormError stage={stage} />
     </form>
   );
 }
 
-export function DetailsSectionForm({ apiKey, stage, onSave, onCancel }: SectionFormProps) {
-  const t = useTranslations();
-  const [name, setName] = useState(apiKey.name);
+export function ApiKeyExpiryEditor({
+  apiKey,
+  label,
+  stage,
+  onSave,
+  onCancel,
+}: EditorProps & { label: string }) {
   const [expiresAt, setExpiresAt] = useState(() => toLocalDateTime(apiKey.expiresAt));
-  const [description, setDescription] = useState(apiKey.description ?? "");
   return (
-    <SectionForm
-      stage={stage}
-      canSave={name.trim().length > 0}
-      onSave={() => onSave({ section: "details", name, expiresAt, description })}
-      onCancel={onCancel}
+    <div
+      data-slot="record-row"
+      className="flex items-center justify-between gap-4 border-b border-border-subtle py-2 last:border-b-0"
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <ApiKeyNameField className="sm:col-span-2" value={name} onChange={setName} />
-        <ApiKeyExpiryField value={expiresAt} onChange={setExpiresAt} />
-        <div className="sm:col-span-2">
-          <Label htmlFor="api-key-note">{t("DashboardCustody.apiKeyDetail.note")}</Label>
-          <Textarea
-            id="api-key-note"
-            className="mt-2"
-            rows={3}
-            value={description}
-            onChange={(event) => setDescription(event.currentTarget.value)}
-          />
-        </div>
-      </div>
-    </SectionForm>
+      <dt className="shrink-0 text-meta leading-5 text-secondary">{label}</dt>
+      <dd className="min-w-0">
+        <form
+          className="flex flex-col items-end gap-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSave({ section: "expiry", expiresAt });
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ApiKeyExpiryField
+              hideLabel
+              className="w-56 max-w-full"
+              value={expiresAt}
+              onChange={setExpiresAt}
+            />
+            <FormActions stage={stage} canSave onCancel={onCancel} />
+          </div>
+          <FormError stage={stage} />
+        </form>
+      </dd>
+    </div>
   );
 }
 
 export function AccessSectionForm({
+  title,
   apiKey,
   offeredActions,
   stage,
@@ -117,6 +200,7 @@ export function AccessSectionForm({
   const [touched, setTouched] = useState(false);
   return (
     <SectionForm
+      title={title}
       stage={stage}
       canSave={grants.length > 0}
       onSave={() => onSave({ section: "access", grants })}
@@ -136,6 +220,7 @@ export function AccessSectionForm({
 }
 
 export function WalletsSectionForm({
+  title,
   apiKey,
   wallets,
   stage,
@@ -148,6 +233,7 @@ export function WalletsSectionForm({
   }>({ walletScope: apiKey.walletScope, selectedWalletIds: apiKey.walletIds });
   return (
     <SectionForm
+      title={title}
       stage={stage}
       canSave
       onSave={() => onSave({ section: "wallets", ...access })}
@@ -163,10 +249,17 @@ export function WalletsSectionForm({
   );
 }
 
-export function AllowedIpsSectionForm({ apiKey, stage, onSave, onCancel }: SectionFormProps) {
+export function AllowedIpsSectionForm({
+  title,
+  apiKey,
+  stage,
+  onSave,
+  onCancel,
+}: SectionFormProps) {
   const [allowedIps, setAllowedIps] = useState((apiKey.allowedIps ?? []).join("\n"));
   return (
     <SectionForm
+      title={title}
       stage={stage}
       canSave
       onSave={() => onSave({ section: "allowedIps", allowedIps })}

@@ -891,7 +891,7 @@
         "details": "Details",
         "configuration": "Configuration"
       },
-      "rotate": "Rotate key…",
+      "rotate": "Rotate key",
       "lastUsed": "Last used {time}",
       "accessTitle": "Access",
       "accessListLabel": "What this key may do",
@@ -902,6 +902,8 @@
       "noWallets": "This key signs with no wallet.",
       "walletNotListed": "Not among this project's wallets",
       "edit": "Edit",
+      "renameKey": "Rename key",
+      "changeExpiry": "Change expiry",
       "allowedIpsTitle": "Allowed IPs",
       "anyIp": "Any IP",
       "allowedIpRow": "Address {index}",
