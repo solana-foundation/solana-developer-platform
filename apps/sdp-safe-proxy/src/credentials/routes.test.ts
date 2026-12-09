@@ -287,7 +287,7 @@ it("answers generate with version 1's ref and the CSR of version 1's key when it
     format: "der",
   });
   assert.ok(csrParts(csrPem).publicKeyInfo.equals(versionOneKey), "the CSR names version 1's key");
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 2);
 });
 
 it("answers generate with the key an overlapping repeat stored while its own key was generated", async (t) => {
