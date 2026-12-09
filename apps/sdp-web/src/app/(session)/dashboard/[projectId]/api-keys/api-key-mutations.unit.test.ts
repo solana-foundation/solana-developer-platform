@@ -91,24 +91,16 @@ describe("createApiKey", () => {
 
 describe("updateApiKey", () => {
   it.each<[string, ApiKeySectionPatch, Record<string, unknown>]>([
+    ["trimmed name", { section: "name", name: " Payouts worker " }, { name: "Payouts worker" }],
     [
-      "details, clearing a blank expiry and note with null",
-      { section: "details", name: " Payouts worker ", expiresAt: "", description: "  " },
-      { name: "Payouts worker", expiresAt: null, description: null },
+      "blank expiry, cleared with null",
+      { section: "expiry", expiresAt: "  " },
+      { expiresAt: null },
     ],
     [
-      "details, with a set expiry and note",
-      {
-        section: "details",
-        name: "Payouts worker",
-        expiresAt: "2027-01-15T10:30:00.000Z",
-        description: " Settlement batch ",
-      },
-      {
-        name: "Payouts worker",
-        expiresAt: "2027-01-15T10:30:00.000Z",
-        description: "Settlement batch",
-      },
+      "expiry",
+      { section: "expiry", expiresAt: "2027-01-15T10:30:00.000Z" },
+      { expiresAt: "2027-01-15T10:30:00.000Z" },
     ],
     [
       "access",
@@ -144,12 +136,7 @@ describe("updateApiKey", () => {
   it("refuses an unreadable expiry without sending anything", async () => {
     const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
 
-    const result = await updateApiKey("key_1", {
-      section: "details",
-      name: "Payouts worker",
-      expiresAt: "not a date",
-      description: "",
-    });
+    const result = await updateApiKey("key_1", { section: "expiry", expiresAt: "not a date" });
 
     expect(result).toEqual({ ok: false, failure: { kind: "invalidExpiration" } });
     expect(fetchMock).not.toHaveBeenCalled();

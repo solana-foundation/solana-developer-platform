@@ -67,8 +67,11 @@ test.describe
       await expect(page).toHaveURL((url) => url.pathname === createdPath);
 
       // Rotation opens the replacement, and the old key leaves the list at once.
-      await page.getByRole("button", { name: "Rotate key…" }).click();
       await page.getByRole("button", { name: "Rotate key", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Rotate key", exact: true })
+        .click();
       await acknowledgeSecret(page);
       await expect(page).toHaveURL((url) => onKeyPage(url) && url.pathname !== createdPath);
       await page.goto(listPath);
