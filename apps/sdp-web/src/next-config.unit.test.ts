@@ -16,3 +16,30 @@ describe("Docs proxy rewrites", () => {
     });
   });
 });
+
+describe("Response headers", () => {
+  it("refuses framing on every route", async () => {
+    const rules = (await nextConfig.headers?.()) ?? [];
+    const everyRoute = rules.find((rule) => rule.source === "/:path*");
+
+    expect(everyRoute?.headers).toEqual(
+      expect.arrayContaining([
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Frame-Options", value: "DENY" },
+      ])
+    );
+  });
+
+  it("sets no other framing policy that could conflict", async () => {
+    const rules = (await nextConfig.headers?.()) ?? [];
+    const framing = rules.flatMap((rule) =>
+      rule.headers
+        .filter((header) =>
+          ["x-frame-options", "content-security-policy"].includes(header.key.toLowerCase())
+        )
+        .map((header) => ({ source: rule.source, ...header }))
+    );
+
+    expect(framing.every((header) => header.source === "/:path*")).toBe(true);
+  });
+});
