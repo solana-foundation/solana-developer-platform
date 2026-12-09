@@ -15,7 +15,11 @@
 
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { type ClusterAccountWatcher, createClusterAccountWatcher } from "@sdp/rpc/subscriptions";
+import {
+  type AccountWatchHandlers,
+  type ClusterAccountWatcher,
+  createClusterAccountWatcher,
+} from "@sdp/rpc/subscriptions";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
@@ -32,6 +36,7 @@ import {
   WALLET_CHANGED_CHANNEL,
   WALLET_WATCH_CHANNEL,
   type WalletChange,
+  type WalletChannelListener,
   type WalletWatchLease,
   walletWatchLeaseSchema,
 } from "@/db/wallet-watch-notifications";
@@ -90,6 +95,47 @@ async function wellKnownTokenAccounts(owner: string): Promise<string[]> {
   return Promise.all(accounts);
 }
 
+/** The wallet's token accounts: those it holds (2 RPC reads) and the well-known mints' ATAs. */
+async function listTokenAccounts(owner: string): Promise<string[]> {
+  const [held, wellKnown] = await Promise.all([
+    readOwnerAssociatedTokenAccounts(createClusterRpc(), address(owner)).then((accounts) =>
+      accounts.map(({ tokenAccount }) => String(tokenAccount))
+    ),
+    wellKnownTokenAccounts(owner),
+  ]);
+  return [...held, ...wellKnown];
+}
+
+/** What the watcher talks to; tests pass their own. */
+export interface WalletChainWatcherDeps {
+  /** Send one notice on `sdp_wallet_changed`. */
+  notify: (change: WalletChange) => Promise<void>;
+  /** LISTEN for leases on `sdp_wallet_watch`. */
+  listen: (handlers: {
+    received: (lease: WalletWatchLease) => void;
+    failed: (error: unknown) => void;
+  }) => WalletChannelListener;
+  /** Open an environment's provider socket; called inside its cluster scope. */
+  createWatcher: (
+    handlers: AccountWatchHandlers,
+    options: { maxSubscriptions: number }
+  ) => ClusterAccountWatcher;
+  /** A wallet's token accounts; called inside its cluster scope. */
+  listTokenAccounts: (owner: string) => Promise<string[]>;
+}
+
+function defaultDeps(
+  env: DatabaseBindings & { DATABASE_LISTENER_URL?: string | null }
+): WalletChainWatcherDeps {
+  return {
+    notify: (change) => notifyWalletChannel(env, WALLET_CHANGED_CHANNEL, change),
+    listen: (handlers) =>
+      listenOnWalletChannel(env, WALLET_WATCH_CHANNEL, walletWatchLeaseSchema, handlers),
+    createWatcher: createClusterAccountWatcher,
+    listTokenAccounts,
+  };
+}
+
 /**
  * Start the lease listener; each environment's watcher opens on its first lease and closes
  * once its last lease lapses.
@@ -97,19 +143,19 @@ async function wellKnownTokenAccounts(owner: string): Promise<string[]> {
  * @param env - Database bindings for LISTEN and NOTIFY.
  * @param environments - The environments this cron service serves.
  * @param runInScope - The runner's way into an environment's cluster scope.
+ * @param deps - The database and provider collaborators; the real ones unless a test passes its own.
  */
 export function startWalletChainWatcher(
   env: DatabaseBindings & { DATABASE_LISTENER_URL?: string | null },
   environments: readonly SdpEnvironment[],
-  runInScope: EnvironmentScopeRunner
+  runInScope: EnvironmentScopeRunner,
+  deps: WalletChainWatcherDeps = defaultDeps(env)
 ): WalletChainWatcherHandle {
   const watches = new Map<SdpEnvironment, EnvironmentWatch>();
   const logger = getLogger();
 
   function publish(change: WalletChange): void {
-    notifyWalletChannel(env, WALLET_CHANGED_CHANNEL, change).catch((error) =>
-      logger.warn({ error }, "wallet watch: notify failed")
-    );
+    deps.notify(change).catch((error) => logger.warn({ error }, "wallet watch: notify failed"));
   }
 
   function publishWatching(watch: EnvironmentWatch, walletId: string, lease: Lease): void {
@@ -140,14 +186,8 @@ export function startWalletChainWatcher(
     if (lease.scan) return lease.scan;
     lease.lastScanAt = Date.now();
     lease.scan = runInScope(watch.environment, async () => {
-      const owner = address(lease.address);
-      const [held, wellKnown] = await Promise.all([
-        readOwnerAssociatedTokenAccounts(createClusterRpc(), owner).then((accounts) =>
-          accounts.map(({ tokenAccount }) => String(tokenAccount))
-        ),
-        wellKnownTokenAccounts(lease.address),
-      ]);
-      lease.accounts = new Set([lease.address, ...held, ...wellKnown]);
+      const accounts = await deps.listTokenAccounts(lease.address);
+      lease.accounts = new Set([lease.address, ...accounts]);
       lease.discovered = true;
     })
       .catch((error) => {
@@ -181,7 +221,7 @@ export function startWalletChainWatcher(
   function createWatch(environment: SdpEnvironment): EnvironmentWatch {
     const leases = new Map<string, Lease>();
     const watcher = runInScope(environment, () =>
-      createClusterAccountWatcher(
+      deps.createWatcher(
         {
           changed(walletId, slot) {
             publish({ kind: "changed", environment, walletId, slot: slot.toString() });
@@ -280,7 +320,7 @@ export function startWalletChainWatcher(
   }, LEASE_SWEEP_MS);
   sweep.unref();
 
-  const listener = listenOnWalletChannel(env, WALLET_WATCH_CHANNEL, walletWatchLeaseSchema, {
+  const listener = deps.listen({
     received: renew,
     failed: (error) => logger.warn({ error }, "wallet watch: lease listener unavailable"),
   });
