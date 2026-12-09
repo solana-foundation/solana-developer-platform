@@ -7,7 +7,13 @@ import {
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { type ApiKeyAuthoringDraft, createApiKeyAuthoringDraft } from "./api-key-authoring";
-import { createApiKey, revokeApiKey, rotateApiKey, updateApiKey } from "./api-key-mutations";
+import {
+  type ApiKeySectionPatch,
+  createApiKey,
+  revokeApiKey,
+  rotateApiKey,
+  updateApiKey,
+} from "./api-key-mutations";
 
 const ISSUED_KEY = {
   id: "key_new",
@@ -84,35 +90,70 @@ describe("createApiKey", () => {
 });
 
 describe("updateApiKey", () => {
-  it.each([
-    [false, { name: "Payouts worker", expiresAt: null, allowedIps: null, walletScope: "all" }],
+  it.each<[string, ApiKeySectionPatch, Record<string, unknown>]>([
     [
-      true,
+      "details, clearing a blank expiry and note with null",
+      { section: "details", name: " Payouts worker ", expiresAt: "", description: "  " },
+      { name: "Payouts worker", expiresAt: null, description: null },
+    ],
+    [
+      "details, with a set expiry and note",
+      {
+        section: "details",
+        name: "Payouts worker",
+        expiresAt: "2027-01-15T10:30:00.000Z",
+        description: " Settlement batch ",
+      },
       {
         name: "Payouts worker",
-        expiresAt: null,
-        allowedIps: null,
-        walletScope: "all",
-        grants: ["transfers.execute"],
+        expiresAt: "2027-01-15T10:30:00.000Z",
+        description: "Settlement batch",
       },
     ],
-  ])(
-    "clears an emptied expiry and allowlist with null, and sends grants only once touched (%s)",
-    async (grantsTouched, body) => {
-      const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
+    [
+      "access",
+      { section: "access", grants: ["transfers.execute"] },
+      { grants: ["transfers.execute"] },
+    ],
+    [
+      "wallets",
+      { section: "wallets", walletScope: "selected", selectedWalletIds: ["cwlt_a"] },
+      { walletScope: "selected", walletIds: ["cwlt_a"] },
+    ],
+    [
+      "allowed IPs, clearing an emptied list with null",
+      { section: "allowedIps", allowedIps: " " },
+      { allowedIps: null },
+    ],
+    [
+      "allowed IPs",
+      { section: "allowedIps", allowedIps: "203.0.113.10\n198.51.100.0/24" },
+      { allowedIps: ["203.0.113.10", "198.51.100.0/24"] },
+    ],
+  ])("patches only the %s fields", async (_section, patch, body) => {
+    const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
 
-      const result = await updateApiKey(
-        "key/1",
-        draft({ allowedIps: "", expiresAt: "" }),
-        grantsTouched
-      );
+    const result = await updateApiKey("key/1", patch);
 
-      expect(result).toEqual({ ok: true, value: null });
-      expect(sent(fetchMock)).toEqual([
-        { path: "/api/dashboard/api-keys/key%2F1", method: "PATCH", body },
-      ]);
-    }
-  );
+    expect(result).toEqual({ ok: true, value: null });
+    expect(sent(fetchMock)).toEqual([
+      { path: "/api/dashboard/api-keys/key%2F1", method: "PATCH", body },
+    ]);
+  });
+
+  it("refuses an unreadable expiry without sending anything", async () => {
+    const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
+
+    const result = await updateApiKey("key_1", {
+      section: "details",
+      name: "Payouts worker",
+      expiresAt: "not a date",
+      description: "",
+    });
+
+    expect(result).toEqual({ ok: false, failure: { kind: "invalidExpiration" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("revokeApiKey", () => {
