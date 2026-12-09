@@ -9,13 +9,13 @@ import {
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import {
+  type FireblocksCsrAttemptRow,
   type FireblocksCsrPublicRow,
   FireblocksCsrRepository,
   type FireblocksCsrScope,
 } from "@/db/repositories/fireblocks-csr.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import {
-  AppError,
   badRequest,
   conflict,
   forbidden,
@@ -35,7 +35,6 @@ import {
   admitByokCustodySetup,
   refuseCustodySetup,
 } from "@/services/provider-availability.service";
-import { destroySecretVersion } from "@/services/secret-retirement";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
 import type { Env } from "@/types/env";
 import {
@@ -58,6 +57,8 @@ type AppContext = Context<{ Bindings: Env }>;
 const MAX_PENDING_CSRS = 5;
 const PENDING_CSR_LIMIT_MESSAGE =
   "Finish an existing Fireblocks registration before generating another CSR";
+const INCOMPLETE_CSR_MESSAGE =
+  "This Idempotency-Key belongs to a CSR request that did not complete; retry with a new key";
 const VAULTS_UNAVAILABLE_MESSAGE =
   "Could not load Fireblocks vaults. Check your workspace connection and try again.";
 const EXPIRED_CSR_BATCH = 100;
@@ -93,91 +94,106 @@ export async function createFireblocksCsr(
   idempotencyKey: string
 ): Promise<FireblocksCsr> {
   const scope = await admitFireblocksRegistration(c);
+  const csrs = new FireblocksCsrRepository(getDb(c.env));
+  const attempt =
+    (await csrs.getAttempt(scope, idempotencyKey)) ?? (await reserveCsr(c, scope, idempotencyKey));
+  switch (attempt.status) {
+    case "generating":
+      return generateCsr(c, scope, idempotencyKey, attempt);
+    case "active":
+      if (attempt.csr_pem === null) throw internalError();
+      return publicCsr({ ...attempt, csr_pem: attempt.csr_pem });
+    case "archived":
+      if (attempt.csr_pem === null) throw conflict(INCOMPLETE_CSR_MESSAGE);
+      return publicCsr({ ...attempt, csr_pem: attempt.csr_pem });
+    default: {
+      const unhandled: never = attempt.status;
+      throw new Error(`Unhandled Fireblocks CSR status: ${String(unhandled)}`);
+    }
+  }
+}
+
+async function reserveCsr(
+  c: AppContext,
+  scope: FireblocksCsrScope & { userId: string },
+  idempotencyKey: string
+): Promise<FireblocksCsrAttemptRow> {
+  await enforceMeteredQuota(c, { name: "fireblocks-csr", actorMax: 3, orgMax: 10 });
+  return getDb(c.env).transaction(async (tx) => {
+    if (
+      !(await new ProviderCredentialStore(tx).lockAuthorizedProjects(
+        scope.organizationId,
+        scope.userId,
+        [scope.projectId]
+      ))
+    )
+      throw forbidden("Requested project is not accessible");
+    const csrs = new FireblocksCsrRepository(tx);
+    const raced = await csrs.getAttempt(scope, idempotencyKey);
+    if (raced) return raced;
+    if ((await csrs.countOpen(scope)) >= MAX_PENDING_CSRS) {
+      throw conflict(PENDING_CSR_LIMIT_MESSAGE);
+    }
+    const reserved = await csrs.reserve(scope, {
+      id: newCsrId(),
+      idempotencyKey,
+      providerCredentialId: csrCredentialId(scope, idempotencyKey),
+      userId: scope.userId,
+    });
+    if (!reserved) throw internalError();
+    return reserved;
+  });
+}
+
+async function generateCsr(
+  c: AppContext,
+  scope: FireblocksCsrScope & { userId: string },
+  idempotencyKey: string,
+  attempt: FireblocksCsrAttemptRow
+): Promise<FireblocksCsr> {
+  if (attempt.expired) throw conflict(INCOMPLETE_CSR_MESSAGE);
   const db = getDb(c.env);
   const csrs = new FireblocksCsrRepository(db);
-  const existing = await csrs.getByIdempotencyKey(scope, idempotencyKey);
-  if (existing) return publicCsr(existing);
-  await enforceMeteredQuota(c, { name: "fireblocks-csr", actorMax: 3, orgMax: 10 });
-  if ((await csrs.countPending(scope)) >= MAX_PENDING_CSRS) {
-    throw conflict(PENDING_CSR_LIMIT_MESSAGE);
-  }
-  const id = `fbcsr_${crypto.randomUUID()}`;
-  const providerCredentialId = csrCredentialId(scope, idempotencyKey);
   const audit = new AuditService(db);
   const intent = await audit.beginCritical(c, {
     organizationId: scope.organizationId,
     userId: scope.userId,
     action: "create",
     resourceType: "provider_credential",
-    resourceId: id,
+    resourceId: attempt.id,
     metadata: { event: "fireblocks_csr_generation_started", projectId: scope.projectId },
   });
-  const secretRef = prepareCsrSecretRef(c.env, providerCredentialId);
-  const generated = await generateCsrKey(c, secretRef, providerCredentialId);
-  const discardKey = () =>
-    destroySecretVersion(
-      c.env,
-      { storageBackend: "gcp_secret_manager", secretRef, secretVersionRef: generated.ref },
-      { provider: "fireblocks", orgId: scope.organizationId, sourceId: providerCredentialId }
-    );
-  let stored: { kind: "created" | "replay"; row: FireblocksCsrPublicRow };
-  try {
-    stored = await db.transaction(async (tx) => {
-      if (
-        !(await new ProviderCredentialStore(tx).lockAuthorizedProjects(
-          scope.organizationId,
-          scope.userId,
-          [scope.projectId]
-        ))
-      )
-        throw forbidden("Requested project is not accessible");
-      // Recheck after generation under the project lock to serialize concurrent retries.
-      const lockedCsrs = new FireblocksCsrRepository(tx);
-      const replay = await lockedCsrs.getByIdempotencyKey(scope, idempotencyKey);
-      if (replay) return { kind: "replay" as const, row: replay };
-      if ((await lockedCsrs.countPending(scope)) >= MAX_PENDING_CSRS)
-        throw conflict(PENDING_CSR_LIMIT_MESSAGE);
-      const inserted = await lockedCsrs.create(scope, {
-        id,
-        idempotencyKey,
-        csrPem: generated.csrPem,
-        providerCredentialId,
-        keyVersionRef: generated.ref,
-        userId: scope.userId,
-      });
-      if (!inserted) throw internalError();
-      return { kind: "created" as const, row: inserted };
+  const generated = await generateCsrKey(
+    c,
+    prepareCsrSecretRef(c.env, attempt.provider_credential_id),
+    attempt.provider_credential_id
+  );
+  if (generated.kind === "key_discarded") {
+    await csrs.abandon(scope, attempt.id);
+    throw conflict(INCOMPLETE_CSR_MESSAGE);
+  }
+  const activated = await csrs.activate(scope, attempt.id, {
+    csrPem: generated.csrPem,
+    keyVersionRef: generated.ref,
+  });
+  if (activated) {
+    await audit.completeCritical(c, intent, {
+      metadata: { event: "fireblocks_csr_generated", signingKeyId: activated.id },
     });
-  } catch (error) {
-    if (error instanceof AppError) {
-      await discardKey();
-    } else {
-      logCsrOrphanRisk(c, providerCredentialId, "secret_write_outcome_unknown", error);
-    }
-    throw error;
+    return publicCsr(activated);
   }
-  switch (stored.kind) {
-    case "created":
-      await audit.completeCritical(c, intent, {
-        metadata: { event: "fireblocks_csr_generated", signingKeyId: stored.row.id },
-      });
-      break;
-    case "replay":
-      if (stored.row.provider_credential_id !== providerCredentialId) await discardKey();
-      await audit.completeCritical(c, intent, {
-        action: "maintenance",
-        resourceType: "audit_ledger",
-        resourceId: intent.id,
-        status: "success",
-        metadata: { event: "fireblocks_csr_generation_replayed" },
-      });
-      break;
-    default: {
-      const unhandled: never = stored.kind;
-      throw new Error(`Unhandled Fireblocks CSR outcome: ${String(unhandled)}`);
-    }
+  const settled = await csrs.getAttempt(scope, idempotencyKey);
+  if (settled?.status !== "active" || settled.csr_pem === null) {
+    throw conflict(INCOMPLETE_CSR_MESSAGE);
   }
-  return publicCsr(stored.row);
+  await audit.completeCritical(c, intent, {
+    action: "maintenance",
+    resourceType: "audit_ledger",
+    resourceId: intent.id,
+    status: "success",
+    metadata: { event: "fireblocks_csr_generation_replayed" },
+  });
+  return publicCsr({ ...settled, csr_pem: settled.csr_pem });
 }
 
 function csrCredentialId(scope: FireblocksCsrScope, idempotencyKey: string): string {
@@ -191,27 +207,12 @@ function csrCredentialId(scope: FireblocksCsrScope, idempotencyKey: string): str
   return `pcred_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function newCredentialId(): string {
-  return `pcred_${crypto.randomUUID()}`;
+function newCsrId(): string {
+  return `fbcsr_${crypto.randomUUID()}`;
 }
 
-function logCsrOrphanRisk(
-  c: AppContext,
-  providerCredentialId: string,
-  reason: "secret_write_outcome_unknown" | "secret_write_failed",
-  cause: unknown
-): void {
-  getLogger().error(
-    {
-      providerCredentialId,
-      provider: "fireblocks",
-      storageBackend: "gcp_secret_manager",
-      requestId: c.get("requestId"),
-      reason,
-      ...describeError(cause),
-    },
-    "provider_credential_orphan_risk"
-  );
+function newCredentialId(): string {
+  return `pcred_${crypto.randomUUID()}`;
 }
 
 function prepareCsrSecretRef(env: Env, providerCredentialId: string): string {
@@ -224,20 +225,29 @@ async function generateCsrKey(
   c: AppContext,
   secretRef: string,
   providerCredentialId: string
-): Promise<{ ref: string; csrPem: string }> {
+): Promise<{ kind: "generated"; ref: string; csrPem: string } | { kind: "key_discarded" }> {
   try {
-    return await generateFireblocksKey(c.env, secretRef);
+    return { kind: "generated", ...(await generateFireblocksKey(c.env, secretRef)) };
   } catch (error) {
-    if (error instanceof CredentialSecretStoreError && error.code === "SECRET_EXISTS") {
-      throw conflict(
-        "This Idempotency-Key belongs to a CSR request that did not complete; retry with a new key"
-      );
+    if (error instanceof CredentialSecretStoreError) {
+      switch (error.code) {
+        case "SECRET_EXISTS":
+          return { kind: "key_discarded" };
+        case "UPSTREAM_ERROR":
+          throw providerUnavailable("Credential storage is temporarily unavailable");
+        default:
+          break;
+      }
     }
-    if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
-      logCsrOrphanRisk(c, providerCredentialId, "secret_write_outcome_unknown", error);
-      throw providerUnavailable("Credential storage is temporarily unavailable");
-    }
-    logCsrOrphanRisk(c, providerCredentialId, "secret_write_failed", error);
+    getLogger().error(
+      {
+        providerCredentialId,
+        provider: "fireblocks",
+        requestId: c.get("requestId"),
+        ...describeError(error),
+      },
+      "fireblocks_csr_generation_failed"
+    );
     throw internalError();
   }
 }

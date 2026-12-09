@@ -761,6 +761,20 @@ export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = PROVIDER_CREDENTIAL_STATUSES
     !isProviderCredentialCreationInProgress(status) && !isProviderCredentialRevoked(status)
 );
 
+export const FIREBLOCKS_CSR_STATUSES = ["generating", "active", "archived"] as const;
+export type FireblocksCsrStatus = (typeof FIREBLOCKS_CSR_STATUSES)[number];
+
+export const FIREBLOCKS_CSR_TRANSITIONS = {
+  generating: [],
+  active: ["generating"],
+  archived: ["generating", "active"],
+} as const satisfies Record<FireblocksCsrStatus, readonly FireblocksCsrStatus[]>;
+
+export const FIREBLOCKS_CSR_OPEN_STATUSES = [
+  "generating",
+  "active",
+] as const satisfies readonly FireblocksCsrStatus[];
+
 /** State of one stored version of a provider credential's secret, the same in every credential store. */
 export const CREDENTIAL_SECRET_VERSION_STATES = ["enabled", "disabled", "destroyed"] as const;
 export type CredentialSecretVersionState = (typeof CREDENTIAL_SECRET_VERSION_STATES)[number];
