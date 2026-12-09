@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getDeploymentMode } from "@/lib/runtime-env";
+import { getDeploymentMode, type SdpDeploymentMode } from "@/lib/runtime-env";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
 
@@ -657,6 +657,12 @@ function gcpCredentialSecretOptions(env: Env): GcpSecretManagerCredentialSecretS
   return { projectId, secretPrefix, apiBaseUrl: env.GCP_SECRET_MANAGER_API_BASE_URL };
 }
 
+const DEFAULT_CREDENTIAL_SECRET_STORE_BACKEND = {
+  managed: "gcp_secret_manager",
+  local: "encrypted_db",
+  self_hosted: "encrypted_db",
+} as const satisfies Record<SdpDeploymentMode, CredentialSecretStorageBackend>;
+
 export function resolveCredentialSecretStoreBackend(env: Env): CredentialSecretStorageBackend {
   const configured = env.CREDENTIAL_SECRET_STORE_BACKEND;
   if (configured) {
@@ -671,7 +677,7 @@ export function resolveCredentialSecretStoreBackend(env: Env): CredentialSecretS
   }
 
   try {
-    return getDeploymentMode(env) === "self_hosted" ? "encrypted_db" : "gcp_secret_manager";
+    return DEFAULT_CREDENTIAL_SECRET_STORE_BACKEND[getDeploymentMode(env)];
   } catch (error) {
     if (error instanceof CredentialSecretStoreError) {
       throw error;

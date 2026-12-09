@@ -25,7 +25,7 @@ import {
   assertProjectEnvironmentsConfig,
   productionProjectsAllowed,
 } from "@/lib/production-entitlement";
-import { getProcessEnv, isSelfHostedDeployment } from "@/lib/runtime-env";
+import { getDeploymentMode, getProcessEnv } from "@/lib/runtime-env";
 import { extraAllowedOrigins } from "@/middleware/cors";
 import { createNodeExecutionContext, NodeBackgroundRunner } from "@/runtime/background-node";
 import { startEgressGate } from "@/runtime/egress-gate";
@@ -143,13 +143,23 @@ export function assertRequiredEnv(env: Env): void {
   assertSigningProviderAllowed(env);
   assertSdpReleaseChannelConfigured(env);
   assertProjectEnvironmentsConfig(env);
-  // Stage and prod run ENVIRONMENT=production on Cloud Run, where Kora admits only IAM
-  // invokers; dev, local and self-hosted reach Kora without an identity token.
-  assertKoraConfigured(env, {
-    requireCloudRunAudience: env.ENVIRONMENT === "production" && !isSelfHostedDeployment(env),
-  });
-  if (!isSelfHostedDeployment(env)) {
-    assertManagedRpcConfigured(servedClusters(env));
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "managed":
+      // Managed stage and prod run ENVIRONMENT=production on Cloud Run, where Kora admits
+      // only IAM invokers; managed dev reaches Kora without an identity token.
+      assertKoraConfigured(env, { requireCloudRunAudience: env.ENVIRONMENT === "production" });
+      assertManagedRpcConfigured(servedClusters(env));
+      return;
+    case "local":
+    case "self_hosted":
+      // Off Cloud Run, Kora is reached without an identity token.
+      assertKoraConfigured(env, { requireCloudRunAudience: false });
+      return;
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
   }
 }
 

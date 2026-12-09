@@ -13,7 +13,7 @@ import {
 } from "@sdp/types/release-channels";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { Env } from "@/types/env";
-import { isSelfHostedDeployment } from "./runtime-env";
+import { getDeploymentMode } from "./runtime-env";
 
 function isTruthyFlag(value: string | undefined): boolean {
   if (!value) return false;
@@ -109,13 +109,21 @@ export function isAssetProfilesEnabled(
   }
   // Managed SDP rolls out the UI through Vercel's `asset-profiles` flag. Keep
   // the authenticated API capability available so Cloud Run configuration
-  // cannot drift from the web rollout. Self-hosted operators retain their
-  // explicit environment opt-in because they do not depend on Vercel.
-  if (!isSelfHostedDeployment(env)) {
-    return true;
+  // cannot drift from the web rollout; local runs match managed. Self-hosted
+  // operators retain their explicit environment opt-in because they do not
+  // depend on Vercel.
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "managed":
+    case "local":
+      return true;
+    case "self_hosted":
+      return env.ENVIRONMENT === "development" || isTruthyFlag(env.SDP_FLAG_ASSET_PROFILES);
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
   }
-
-  return env.ENVIRONMENT === "development" || isTruthyFlag(env.SDP_FLAG_ASSET_PROFILES);
 }
 
 export function isPrivateChannelsEnabled(

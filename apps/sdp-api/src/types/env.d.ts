@@ -3,6 +3,7 @@
 import type { OperationRecord } from "@/db/repositories/operations.repository";
 import type { WalletAccess } from "@/lib/auth";
 import type { ClerkJwtPayload } from "@/lib/clerk-token";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import type { GatewayIdentity } from "@/lib/gateway-identity";
 import type { Action } from "@sdp/types/actions";
 import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
@@ -57,12 +58,19 @@ export interface Env extends ManagedRpcEnv {
   // it is unset or not a valid http(s) origin.
   PUBLIC_API_ORIGIN?: string;
 
-  // Deployment mode. "managed" (default) uses tier-based provider entitlements
-  // synced from Clerk. "self_hosted" treats every configured provider as
-  // entitled regardless of org tier, so the platform runs with whatever
-  // provider env vars are present. Per-org providerOverrides still apply as
-  // a disable-only mechanism.
-  SDP_DEPLOYMENT_MODE?: "managed" | "self_hosted";
+  // Where this API runs. Unset means "managed".
+  //  - "managed": the Cloud Run deployment. Provider credentials go to GCP
+  //    Secret Manager, custody secrets need CUSTODY_KMS_KEY_NAME, platform-held
+  //    signing keys are refused, and boot requires the managed RPC config.
+  //  - "local": `pnpm dev`, the CI integration harness and the browser e2e, on
+  //    a developer machine or CI runner. Provider credentials default to the
+  //    encrypted database, the legacy custody key and platform-held signing
+  //    keys are allowed, and boot skips the managed RPC and Kora audience
+  //    checks. Sponsorship is budgeted as in managed.
+  //  - "self_hosted": an operator's own deployment. The same defaults as local,
+  //    except sponsorship checks money admission without the sponsorship budget
+  //    and asset profiles need ENVIRONMENT=development or SDP_FLAG_ASSET_PROFILES.
+  SDP_DEPLOYMENT_MODE?: SdpDeploymentMode;
 
   // Release channel: which modules this deployment can run at all (`@sdp/types`
   // release channels). Required: a missing or unknown name fails at boot.

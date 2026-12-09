@@ -2,7 +2,7 @@
 
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import type { Env } from "@/types/env";
 
 /** Supported signing/custody provider types. */
@@ -14,12 +14,21 @@ export function assertSigningProviderAllowed(env: Env): void {
   }
 }
 
-/** Platform-held signing keys exist only in self-hosted deployments. */
+/** Platform-held signing keys exist only in local and self-hosted deployments. */
 export function assertLocalSigningAllowed(env: Pick<Env, "SDP_DEPLOYMENT_MODE">): void {
-  if (!isSelfHostedDeployment(env)) {
-    throw new SigningError(
-      "Local signing is not available in a managed deployment; configure an external custody provider",
-      "PROVIDER_NOT_CONFIGURED"
-    );
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "local":
+    case "self_hosted":
+      return;
+    case "managed":
+      throw new SigningError(
+        "Local signing is not available in a managed deployment; configure an external custody provider",
+        "PROVIDER_NOT_CONFIGURED"
+      );
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
   }
 }

@@ -13,7 +13,7 @@ import { getDb } from "@/db/client";
 import { getAuth } from "@/lib/auth";
 import { AppError, badRequest, internalError } from "@/lib/errors";
 import type { MoneyAdmissionSubject } from "@/lib/money-admission";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
 import { instrumentVendorPort } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
@@ -219,9 +219,18 @@ export function createSponsorshipFeePayment<Module extends SdpModule = never>(
     custodyWalletId: subject.custodyWalletId,
   };
   const provider = withRefusalEvents(instrumentedAdapter(env, buildKoraUserId(admitted)), admitted);
-  return isSelfHostedDeployment(env)
-    ? withOwnedSubmissionLifecycle(provider, { env, scope: admitted })
-    : new BudgetedFeePayment(env, admitted, provider);
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "managed":
+    case "local":
+      return new BudgetedFeePayment(env, admitted, provider);
+    case "self_hosted":
+      return withOwnedSubmissionLifecycle(provider, { env, scope: admitted });
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
+  }
 }
 
 /**

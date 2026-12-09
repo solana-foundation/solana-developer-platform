@@ -115,11 +115,14 @@ token; every Earn route does.
 
 ### Required Environment Variables
 
-Create `apps/sdp-api/.env.local` with at least:
+The development scripts run the API in `local` deployment mode unless
+`SDP_DEPLOYMENT_MODE` is set: the mode for a developer machine or CI runner,
+where provider credentials default to the encrypted database and the local
+signer is allowed. Create `apps/sdp-api/.env.local` with at least:
 
 ```bash
 # Local development without hosted custody or fee-payment dependencies
-SDP_DEPLOYMENT_MODE=self_hosted
+SDP_DEPLOYMENT_MODE=local
 
 # Use an RPC endpoint that supports the methods exercised by the API
 SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL=https://devnet.helius-rpc.com/?api-key=<your-key>
