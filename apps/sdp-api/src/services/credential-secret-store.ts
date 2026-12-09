@@ -85,6 +85,7 @@ export class CredentialSecretStoreError extends Error {
       | "INVALID_CONFIGURATION"
       | "INVALID_SECRET_REF"
       | "MISSING_SECRET"
+      | "SECRET_EXISTS"
       | "UNSUPPORTED_OPERATION"
       | "UPSTREAM_ERROR"
   ) {

@@ -228,6 +228,11 @@ async function generateCsrKey(
   try {
     return await generateFireblocksKey(c.env, secretRef);
   } catch (error) {
+    if (error instanceof CredentialSecretStoreError && error.code === "SECRET_EXISTS") {
+      throw conflict(
+        "This Idempotency-Key belongs to a CSR request that did not complete; retry with a new key"
+      );
+    }
     if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
       logCsrOrphanRisk(c, providerCredentialId, "secret_write_outcome_unknown", error);
       throw providerUnavailable("Credential storage is temporarily unavailable");

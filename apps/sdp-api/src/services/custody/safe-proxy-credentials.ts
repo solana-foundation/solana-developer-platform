@@ -115,6 +115,9 @@ function refusal(status: number, code: SafeProxyErrorCode | null): CredentialSec
   ) {
     return new CredentialSecretStoreError(message, "MISSING_SECRET");
   }
+  if (code === "sdp_safe_proxy_credential_exists") {
+    return new CredentialSecretStoreError(message, "SECRET_EXISTS");
+  }
   if (code !== null && code !== "sdp_safe_proxy_not_found" && REFUSED_BEFORE_STORE.has(status)) {
     return new CredentialSecretStoreError(message, "INVALID_CONFIGURATION");
   }
