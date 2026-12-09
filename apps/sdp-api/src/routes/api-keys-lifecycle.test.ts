@@ -14,6 +14,7 @@ import {
   rotateApiKeyResponseSchema,
 } from "@/openapi/schemas/api-keys";
 import { successResponseSchema } from "@/openapi/schemas/base";
+import type { apiKeyUpdateSchema } from "@/routes/api-keys/schemas";
 import { getLogger } from "@/runtime/logger";
 import { ApiKeyService } from "@/services/api-key.service";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
@@ -166,6 +167,14 @@ async function createKey(): Promise<{ id: string; key: string }> {
   );
   expect(response.status).toBe(201);
   return successResponseSchema(apiKeyResponseSchema).parse(await response.json()).data.apiKey;
+}
+
+function edit(keyId: string, body: z.input<typeof apiKeyUpdateSchema>) {
+  return app.request(
+    `/v1/api-keys/${keyId}`,
+    { method: "PATCH", headers, body: JSON.stringify(body) },
+    env
+  );
 }
 
 function revoke(keyId: string) {
@@ -547,11 +556,7 @@ describe("API key lifecycle", () => {
       const [replacement] = await replacementsOf(TARGET_KEY_ID);
       expect(await grantsAssigned(replacement?.id)).toBe(false);
 
-      const response = await app.request(
-        `/v1/api-keys/${replacement?.id}`,
-        { method: "PATCH", headers, body: JSON.stringify({ grants: ["transfers.read"] }) },
-        env
-      );
+      const response = await edit(required(replacement).id, { grants: ["transfers.read"] });
       expect(response.status).toBe(200);
       expect(await grantsAssigned(replacement?.id)).toBe(true);
     });
@@ -559,7 +564,13 @@ describe("API key lifecycle", () => {
     it("refuses to rotate an expired key", async () => {
       await insertKey({ id: TARGET_KEY_ID, expires_at: "2020-01-01T00:00:00.000Z" });
 
-      expect((await rotate(TARGET_KEY_ID)).status).toBe(409);
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(409);
+      expect(errorBody.parse(await response.json()).error).toEqual({
+        code: "CONFLICT",
+        message: "This API key has expired and cannot be rotated; create a new key instead",
+      });
       expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
     });
 
@@ -758,14 +769,45 @@ describe("API key lifecycle", () => {
       await insertKey({ id: TARGET_KEY_ID });
       await failApiKeyAudits();
 
-      const response = await app.request(
-        `/v1/api-keys/${TARGET_KEY_ID}`,
-        { method: "PATCH", headers, body: JSON.stringify({ allowedIps: ["203.0.113.0/24"] }) },
-        env
-      );
+      const response = await edit(TARGET_KEY_ID, { allowedIps: ["203.0.113.0/24"] });
 
       expect(response.status).toBe(500);
       expect((await readKey(TARGET_KEY_ID))?.allowed_ips).toBeNull();
+    });
+  });
+
+  describe("editing", () => {
+    it("refuses an edit of a revoked key and leaves the key as it was", async () => {
+      await insertKey({ id: TARGET_KEY_ID, status: "deactivated" });
+
+      const response = await edit(TARGET_KEY_ID, { allowedIps: ["203.0.113.0/24"] });
+
+      expect(response.status).toBe(409);
+      expect(errorBody.parse(await response.json()).error).toEqual({
+        code: "CONFLICT",
+        message: "This API key is no longer active, so it can't be edited.",
+      });
+      expect(required(await readKey(TARGET_KEY_ID))).toMatchObject({
+        status: "deactivated",
+        allowed_ips: null,
+      });
+      expect(await apiKeyAudits()).toEqual([]);
+    });
+
+    it("extends the expiry of a key that has expired", async () => {
+      await insertKey({ id: TARGET_KEY_ID, expires_at: "2020-01-01T00:00:00.000Z" });
+
+      const response = await edit(TARGET_KEY_ID, { expiresAt: "2999-01-01T00:00:00.000Z" });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { success: true },
+        meta: { requestId: expect.any(String), timestamp: expect.any(String) },
+      });
+      expect(required(await readKey(TARGET_KEY_ID))).toMatchObject({
+        status: "active",
+        expires_at: "2999-01-01T00:00:00.000Z",
+      });
     });
   });
 
