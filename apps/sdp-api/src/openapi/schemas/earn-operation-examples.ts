@@ -195,6 +195,45 @@ const WITHDRAWAL_CANCELLED: Operation = {
   updatedAt: "2026-11-21T09:31:05.000Z",
 };
 
+const VEDA_POSITION = "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c";
+
+/** A devnet Veda request past its payment window with its shares still in escrow. */
+const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
+  ...WITHDRAWAL_ROUTE_SWITCHED,
+  id: "op_9300c970-88b6-4d86-bbaa-a096d3903869",
+  intent: {
+    kind: "earn.withdraw",
+    positionId: VEDA_POSITION,
+    amount: { kind: "all" },
+    route: "solver_queue",
+  },
+  terms: {
+    ...WITHDRAWAL_ROUTE_SWITCHED.terms,
+    inputAmount: { mint: "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV", value: "25.42" },
+  },
+  status: "settling",
+  nextAction: { type: "wait", reason: "Waiting for provider settlement" },
+  resourceRef: {
+    kind: "earn.withdrawal_request",
+    id: "earn_vault_withdrawal_request_46ae8b30-5f20-4bfc-b51b-2459ce9d3e42",
+  },
+  canCancel: false,
+  result: {
+    positionId: VEDA_POSITION,
+    source: { walletId: "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a" },
+    signature:
+      "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
+    settledAmount: null,
+    settlementOutcome: null,
+    withdrawalRequest: {
+      status: "expired_cancelable",
+      paymentCanStartAt: "2026-11-22T09:30:45.000Z",
+      sharesRecoverableAfter: "2026-11-25T09:30:45.000Z",
+    },
+  },
+  updatedAt: "2026-11-25T09:31:00.000Z",
+};
+
 /** One realistic response per operation route, each checked against the public schema. */
 export const EARN_OPERATION_EXAMPLES = {
   deposit: DEPOSIT_PREPARED,
@@ -202,8 +241,8 @@ export const EARN_OPERATION_EXAMPLES = {
   submit: DEPOSIT_QUEUED,
   refresh: WITHDRAWAL_ROUTE_SWITCHED,
   cancel: WITHDRAWAL_CANCELLED,
-  get: DEPOSIT_COMPLETED,
-  list: { operations: [WITHDRAWAL_PREPARED, DEPOSIT_COMPLETED], nextCursor: null },
+  get: WITHDRAWAL_ESCROW_EXPIRED,
+  list: { operations: [WITHDRAWAL_ESCROW_EXPIRED, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
 
 /** The shared operation envelope, carrying one route's example. */

@@ -135,7 +135,7 @@ describe("Earn core contract examples", () => {
     ["post", "/v1/operations/{operationId}/submit", "202", operationResponseSchema, "wait"],
     ["post", "/v1/operations/{operationId}/refresh", "202", operationResponseSchema, "submit"],
     ["post", "/v1/operations/{operationId}/cancel", "200", operationResponseSchema, null],
-    ["get", "/v1/operations/{operationId}", "200", operationResponseSchema, null],
+    ["get", "/v1/operations/{operationId}", "200", operationResponseSchema, "wait"],
     ["get", "/v1/operations", "200", operationsPageSchema, undefined],
     ["get", "/v1/earn/discovery", "200", earnDiscoveryResponseSchema.shape.data, undefined],
     ["get", "/v1/earn/positions", "200", earnPositionsResponseSchema.shape.data, undefined],

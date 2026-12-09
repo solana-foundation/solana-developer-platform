@@ -7,8 +7,13 @@ import {
   type EarnWithdrawalRouteId,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { MovementId } from "@sdp/types/movements";
-import type { Operation } from "@sdp/types/operations";
-import { OPERATION_NETWORK_FEE_KIND, operationResponseSchema } from "@sdp/types/operations";
+import {
+  OPERATION_NETWORK_FEE_KIND,
+  type Operation,
+  type OperationWithdrawalRequest,
+  operationResponseSchema,
+  operationsPageSchema,
+} from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
@@ -1778,6 +1783,123 @@ describe("Earn core operation HTTP flow", () => {
       error: { message: "The vault isn't taking instant withdrawals" },
     });
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+  });
+
+  it("reads the stored solver request state and dates from both operation routes", async () => {
+    mocks.withdrawalEnabled = true;
+    mocks.withdrawalChoices = true;
+    const walletId = await seedOperationCustodyWallet("queue_read");
+    const positionId = generateEarnPositionId();
+    const requestId = "earn_vault_withdrawal_request_queue_read";
+    const db = getDb(env);
+    await db.execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+    );
+    mocks.queuedBuild.mockResolvedValue({
+      id: "queue_read_build",
+      unsignedTransaction: unsigned,
+      lastValidBlockHeight: "100",
+      build: { quoted_assets: "9.8", token_mint: TOKEN },
+    });
+    const prepared = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "shares", value: "10" }, route: "solver_queue" },
+      "prepare-queue-read"
+    );
+    expect(prepared.status, await prepared.clone().text()).toBe(202);
+    const operation = await readOperation(prepared);
+    expect(operation.terms.options[0]?.estimatedSeconds).toBe(600);
+
+    // The durable request exists before the solver has an observed payment window.
+    await db.execute(
+      `INSERT INTO earn_vault_withdrawal_requests (
+       id, organization_id, project_id, environment, provider, position_id,
+       custody_wallet_id, owner_address, vault_address, token_mint, share_mint,
+       request_address, status, shares, quoted_assets, share_decimals, asset_decimals,
+       discount_bps, provider_state_observed, maturity_timestamp, deadline_timestamp,
+       client_request_id, idempotency_fingerprint, creation_signature)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', ?, ?, ?, ?, ?, ?, ?, 'creating',
+               '10', '9.8', 6, 6, 25, FALSE, 1700000060, 1700000120,
+               'queue-read', 'queue-read-fingerprint', 'creation-signature')`,
+      [
+        requestId,
+        tenant.org.id,
+        tenant.project.id,
+        positionId,
+        walletId,
+        owner,
+        VAULT,
+        TOKEN,
+        SHARE,
+        VAULT,
+      ]
+    );
+    const resourceRef = { kind: "earn.withdrawal_request", id: requestId };
+    await db.execute(
+      `UPDATE operations SET status = 'submitted', resource_ref = ?::jsonb,
+         next_action = ?::jsonb WHERE id = ?`,
+      [
+        JSON.stringify(resourceRef),
+        JSON.stringify({ type: "wait", reason: "Waiting for transaction confirmation" }),
+        operation.id,
+      ]
+    );
+
+    async function expectQueueRead(
+      status: Operation["status"],
+      withdrawalRequest: OperationWithdrawalRequest,
+      settlementOutcome: NonNullable<Operation["result"]>["settlementOutcome"] = null
+    ) {
+      const [detail, list] = await Promise.all([
+        request(`operations/${operation.id}`),
+        request(`operations?operationIds=${operation.id}`),
+      ]);
+      expect(detail.status, await detail.clone().text()).toBe(200);
+      expect(list.status, await list.clone().text()).toBe(200);
+      const read = await readOperation(detail);
+      expect(read).toMatchObject({
+        status,
+        resourceRef,
+        result: { withdrawalRequest, settledAmount: null, settlementOutcome },
+      });
+      const page = z.object({ data: operationsPageSchema }).parse(await list.json());
+      expect(page.data.operations).toEqual([read]);
+    }
+
+    await expectQueueRead("submitted", {
+      status: "creating",
+      paymentCanStartAt: null,
+      sharesRecoverableAfter: null,
+    });
+    const repository = createPostgresEarnVaultWithdrawalRequestsRepository(db);
+    const scope = { organizationId: tenant.org.id, withdrawalRequestId: requestId };
+    const dates = {
+      paymentCanStartAt: "2025-01-02T00:00:00.000Z",
+      sharesRecoverableAfter: "2025-01-05T00:00:00.000Z",
+    };
+    await repository.advanceRequest({
+      ...scope,
+      toStatus: "pending",
+      nonce: "7",
+      creationTimestamp: "1735689600",
+      maturityTimestamp: "1735776000",
+      deadlineTimestamp: "1736035200",
+    });
+    await expectQueueRead("settling", { status: "pending", ...dates });
+    for (const status of ["fulfillable", "expired_cancelable", "closed_or_unknown"] as const) {
+      await repository.advanceRequest({ ...scope, toStatus: status });
+      await expectQueueRead("settling", { status, ...dates });
+    }
+    await repository.advanceRequest({
+      ...scope,
+      toStatus: "cancelled",
+      closingSignature: "cancelled-signature",
+    });
+    await expectQueueRead("cancelled", { status: "cancelled", ...dates }, "cancelled");
   });
 
   it("refreshes a withdrawal whose stored route only a later revision declares", async () => {
