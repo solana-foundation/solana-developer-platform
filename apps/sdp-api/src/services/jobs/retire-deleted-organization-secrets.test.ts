@@ -664,4 +664,26 @@ describe("retireDeletedOrganizationSecrets", () => {
       )
     ).toEqual({ status: "active", encrypted_secret_payload: "v2.other" });
   });
+
+  it("retires an organization whose only secret is a CSR still generating its key", async () => {
+    await db().execute(
+      `INSERT INTO fireblocks_csr_requests (id, status, organization_id, project_id,
+         idempotency_key, provider_credential_id, created_by, expires_at)
+       VALUES ('csr_only', 'generating', ?, ?, 'csr-only', 'pcred_csr_only', ?,
+         '2999-01-01T00:00:00.000Z')`,
+      [ORG, PROJECT, USER]
+    );
+    await markDeleted();
+
+    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+      retired: 1,
+      waiting: 0,
+      failed: 0,
+    });
+    expect(
+      await db().queryOne(
+        "SELECT expires_at <= sdp_iso_now() AS expired FROM fireblocks_csr_requests WHERE id = 'csr_only'"
+      )
+    ).toEqual({ expired: true });
+  });
 });
