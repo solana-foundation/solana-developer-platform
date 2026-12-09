@@ -22,7 +22,6 @@ const API_KEY_SUMMARY_ROW_IDS = [
   "api-key-summary-row-8",
 ];
 
-/** The keys table while it loads; it sits inside the `@container/api-keys` wrapper. */
 export function ApiKeysTableSkeleton() {
   return (
     <div aria-busy="true" data-loading-api-key-table>
@@ -73,7 +72,6 @@ const API_KEY_DETAIL_ROW_IDS = [
   "api-key-detail-row-4",
 ];
 
-/** The key's Details tab while it loads; the shell draws the title, its facts and the tabs. */
 export function ApiKeyDetailSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel

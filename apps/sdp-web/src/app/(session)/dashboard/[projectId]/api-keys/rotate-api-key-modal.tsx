@@ -17,10 +17,6 @@ type RotateStage =
   | { kind: "showingSecret"; apiKey: IssuedApiKey }
   | { kind: "leaving" };
 
-/**
- * Confirms a rotation, then shows the replacement's secret from the rotation's own answer.
- * Mount it only while open: each mount starts at the confirmation.
- */
 export function RotateApiKeyModal({
   keyId,
   keyName,
@@ -42,7 +38,6 @@ export function RotateApiKeyModal({
       case "refused":
         return { kind: "failed", error: failure.error };
       case "outcomeUnknown":
-        // A replacement may exist, so the list is read afresh.
         void evictApiKeys(mutate, []);
         return notice(failure.answer)
           ? { kind: "confirming" }
@@ -61,8 +56,6 @@ export function RotateApiKeyModal({
       setStage({ kind: "showingSecret", apiKey: result.value });
       return;
     }
-    // The key's page is mounted behind the dialog: reading it again shows a key an earlier,
-    // unanswered rotation already deactivated.
     void mutate(apiKeysQueryKeys.detail(keyId));
     setStage(failedStage(result.failure));
   };

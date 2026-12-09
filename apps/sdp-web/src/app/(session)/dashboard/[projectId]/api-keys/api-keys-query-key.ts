@@ -11,11 +11,6 @@ export const apiKeysQueryKeys = {
     key === LIST_KEY || (Array.isArray(key) && key[0] === DETAIL_KEY),
 };
 
-/**
- * Drops the list's and these keys' cached answers after a write, so the next page mounts from
- * its server seed. A revalidate is not enough: for a key with no mounted hook SWR keeps the
- * cached answer, and the cache beats `fallbackData`.
- */
 export async function evictApiKeys(mutate: ScopedMutator, keyIds: readonly string[]) {
   await Promise.all([
     mutate(apiKeysQueryKeys.list(), undefined, { revalidate: false }),

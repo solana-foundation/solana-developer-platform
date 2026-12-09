@@ -12,7 +12,6 @@ export interface DashboardPageTitleOverride {
   actions?: ReactNode;
   /** Set after the title on its line: the record's status word (a connection's Active). */
   badge?: ReactNode;
-  /** Set under the title: the record's facts (a key's prefix and when it was last used). */
   subline?: ReactNode;
   /**
    * Makes the route's way back and the sidebar inert while leaving would drop work in flight

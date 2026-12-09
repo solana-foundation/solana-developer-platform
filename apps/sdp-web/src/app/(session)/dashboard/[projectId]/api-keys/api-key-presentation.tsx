@@ -36,13 +36,11 @@ export const API_KEY_EXPIRY_KINDS = [
 export function apiKeyExpiry(expiresAt: string | null, now: number): ApiKeyExpiry {
   if (expiresAt === null) return { kind: "none" };
   const remainingMs = new Date(expiresAt).getTime() - now;
-  // The API refuses a key only once `expiresAt` is past, so the exact instant still works.
   if (remainingMs < 0) return { kind: "expired", at: expiresAt };
   if (remainingMs <= EXPIRES_SOON_MS) return { kind: "soon", at: expiresAt, remainingMs };
   return { kind: "later", at: expiresAt };
 }
 
-/** The status a reader sees: an active key past its expiry reads as expired. */
 export function apiKeyDisplayStatus(
   status: ApiKeyStatus,
   expiry: ApiKeyExpiry | null
@@ -61,21 +59,18 @@ export function apiKeyDisplayStatus(
   }
 }
 
-/** A timestamp the API guarantees readable (the schema refuses any other) as the day. */
 export function formatKeyDate(locale: string, timeZone: string, iso: string): string {
   const formatted = formatDate(locale, timeZone, iso);
   if (formatted === null) throw new Error(`Unreadable timestamp: ${iso}`);
   return formatted;
 }
 
-/** A timestamp the API guarantees readable, as the day and the minute. */
 export function formatKeyDateTime(locale: string, timeZone: string, iso: string): string {
   const formatted = formatDateTime(locale, timeZone, iso);
   if (formatted === null) throw new Error(`Unreadable timestamp: ${iso}`);
   return formatted;
 }
 
-/** `pending` until the clock is read; `at` is an age under a day ("45m ago") or the day. */
 export type ApiKeyLastUsed =
   | { kind: "never" }
   | { kind: "pending" }
@@ -96,7 +91,6 @@ export function formatLastUsed(
 ): ApiKeyLastUsed {
   if (lastUsedAt === null) return { kind: "never" };
   if (now === null) return { kind: "pending" };
-  // A use stamped ahead of this browser's clock reads as just now.
   const ageMs = Math.max(0, now - new Date(lastUsedAt).getTime());
   return {
     kind: "at",
@@ -123,7 +117,6 @@ export function lastUsedFact(lastUsed: ApiKeyLastUsed, t: Translate): string | n
 function expiresSoonLabel(remainingMs: number, t: Translate): string {
   if (remainingMs < DAY_MS) {
     return t("DashboardCustody.apiKeysPage.expiresInHours", {
-      // A key at its exact expiry instant still works, so it reads as the last hour.
       count: Math.max(1, Math.ceil(remainingMs / HOUR_MS)),
     });
   }
@@ -133,11 +126,6 @@ function expiresSoonLabel(remainingMs: number, t: Translate): string {
     : t("DashboardCustody.apiKeysPage.expiresInDays", { count: days });
 }
 
-/**
- * The Expires cell: "No expiry", the day, "Expires in 3 days" in the attention tone, or a hollow
- * dot before "Expired <day>". `prefixed` writes the later day as "Expires <day>", for a line that
- * shows it without the column's heading.
- */
 export function ApiKeyExpiryText({
   expiry,
   locale,
@@ -208,7 +196,6 @@ export interface ApiKeyHintLine {
 
 export interface ApiKeyGrantsSummary {
   label: string;
-  /** Every module's line, when the label only counts them. */
   lines: ApiKeyHintLine[] | null;
 }
 
@@ -231,7 +218,6 @@ export function walletDisplayName(wallet: PaymentsDashboardWallet): string {
 
 export interface ApiKeyWalletScopeSummary {
   label: string;
-  /** The selected wallets' names, for a selected key that lists any. */
   names: ApiKeyHintLine[] | null;
 }
 

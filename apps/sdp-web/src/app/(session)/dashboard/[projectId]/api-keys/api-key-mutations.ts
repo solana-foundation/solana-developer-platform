@@ -5,10 +5,6 @@ import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { type ApiKeyAuthoringDraft, buildEndpointWalletPayload } from "./api-key-authoring";
 import { API_KEYS_ROUTE, apiKeyRoute } from "./api-keys.data";
 
-/**
- * Why a request did not land. `outcomeUnknown` is an answer that says nothing about the write
- * (none, a 5xx, an unreadable body, or a 409 `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`): it may have run.
- */
 export type ApiKeyRequestFailure =
   | { kind: "refused"; error: string }
   | { kind: "outcomeUnknown"; error: string; answer: ApiAnswer };
@@ -26,7 +22,6 @@ const issuedKeySchema = z.object({
   keyPrefix: z.string(),
 });
 
-/** A key with its secret, as create and rotate answer once. */
 export type IssuedApiKey = z.infer<typeof issuedKeySchema>;
 
 const issuedKeyAnswerSchema = z.object({ data: z.object({ apiKey: issuedKeySchema }) });
@@ -41,7 +36,6 @@ const revokeAnswerSchema = z.object({
   }),
 });
 
-/** How many of the key's recurring payments a revoke canceled; null when none were asked to be. */
 export type RevokedRecurringPayments = { canceled: number; failed: number } | null;
 
 function isUnknownOutcome(apiAnswer: ApiAnswer): boolean {
@@ -64,7 +58,6 @@ function answer<S extends z.ZodType, T>(
   }
   const parsed = schema.safeParse(result.data);
   if (parsed.success) return { ok: true, value: pick(parsed.data) };
-  // A success whose body is not the answer: the write ran, but what it made cannot be read.
   return {
     ok: false,
     failure: {
@@ -94,7 +87,6 @@ export async function createApiKey(
       name: draft.name.trim(),
       grants: draft.grants,
       ...buildEndpointWalletPayload(draft),
-      // JSON drops an undefined field: no expiry or allowlist is sent as none.
       expiresAt: expiresAt ?? undefined,
       allowedIps: allowedIps.length > 0 ? allowedIps : undefined,
     },
@@ -115,13 +107,8 @@ export async function updateApiKey(
     body: {
       name: draft.name.trim(),
       expiresAt,
-      // An empty allowlist clears it: the key may be used from any address.
       allowedIps: allowedIps.length > 0 ? allowedIps : null,
-      // `walletScope: "all"` alone resets the key to every wallet. The API refuses it
-      // next to any wallet field, null included.
       ...buildEndpointWalletPayload(draft),
-      // Untouched grants are left out (JSON drops undefined), so the key keeps them,
-      // including a grant this deployment does not offer.
       grants: grantsTouched ? draft.grants : undefined,
     },
   });

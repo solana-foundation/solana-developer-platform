@@ -13,7 +13,6 @@ import { GeneratedApiKeyInput } from "./generated-key-input";
 interface GeneratedApiKeyModalProps {
   apiKey: IssuedApiKey;
   message: string;
-  /** Any close is Done: the secret is never shown again. */
   onDone: () => void;
 }
 

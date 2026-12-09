@@ -225,10 +225,6 @@ function SortableHead({
   );
 }
 
-/**
- * A short phrase whose full list shows on hover or focus. It sits above the row's stretched
- * link, so a click on it does not open the key; a screen reader reads the list in place.
- */
 function HintedPhrase({
   label,
   lines,
@@ -416,7 +412,6 @@ function ApiKeysTable({
   );
 }
 
-/** What the list area shows once the Project has keys. */
 type KeysView = "awaitingClock" | "noMatches" | "table";
 
 function keysView(awaitingClock: boolean, rowCount: number): KeysView {
@@ -436,11 +431,6 @@ function EmptyApiKeys() {
   );
 }
 
-/**
- * The Project's keys, read through one SWR key the server seeds. The endpoint is unpaginated,
- * so search, the expiry filter and sorting run here over the whole list; search and filter
- * live in the URL.
- */
 export function ApiKeysWorkspace({
   initialApiKeys,
   initialWallets,
@@ -471,7 +461,6 @@ export function ApiKeysWorkspace({
   );
   const collator = useMemo(() => new Intl.Collator(locale, { sensitivity: "base" }), [locale]);
 
-  // An expiry filter needs the clock: until it is read, the rows wait rather than match none.
   const awaitingClock = now === null && expiryKinds.length > 0;
   const rows = useMemo(() => {
     const needle = search.value.trim().toLowerCase();

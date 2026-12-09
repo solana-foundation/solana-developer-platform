@@ -27,14 +27,11 @@ function revokedMessage(
   t: ReturnType<typeof useTranslations>
 ): string {
   const deactivated = t("DashboardCustody.apiKeyDeactivated", { name: keyName.trim() });
-  // The key is revoked either way; a payment that could not be canceled is reported so it can
-  // be canceled on its own.
   return recurring === null
     ? deactivated
     : `${deactivated} ${t("DashboardCustody.apiKeyRecurringCanceled", recurring)}`;
 }
 
-/** Revokes a key once its name is typed. Mount it only while open: each mount starts empty. */
 export function DeleteApiKeyModal({
   keyId,
   keyName,

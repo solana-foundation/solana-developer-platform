@@ -81,10 +81,6 @@ type DashboardPageConfig = {
    * member with `capability`: on a phone they take a row of their own under the title.
    */
   actionPlaceholder?: { node: ReactNode; capability: keyof DashboardCapabilities };
-  /**
-   * Holds the place of the line a page sets under its title (a key's facts) until the page names
-   * itself, so the tabs under it never move.
-   */
   subline?: ReactNode;
   /** One line under a marked title saying what the page's subject is (a provider's purpose). */
   description?: string;
@@ -251,7 +247,6 @@ type DashboardTopBarProps = {
   description?: string;
   /** Set after the title on its line (a record's status). */
   badge?: ReactNode;
-  /** Set under a left title (a record's facts). */
   subline?: ReactNode;
 };
 
@@ -391,7 +386,6 @@ export function StackedDashboardTopBar({
   description?: string;
   /** Set after the title on its line. */
   badge?: ReactNode;
-  /** Its own row under the title, so the action keeps the title's row from md. */
   subline?: ReactNode;
 }) {
   return (
@@ -950,8 +944,6 @@ function getAccessControlPageConfig(
       contentWidthClass: "max-w-none",
     });
   }
-  // One key's page: it names itself with the key's name and facts; "API key" and a facts-sized
-  // block hold the place until it does.
   if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {
     return {
       title: t("Shared.dashboardShell.apiKey"),

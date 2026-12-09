@@ -175,10 +175,6 @@ export function FilterMenuOptions({
   );
 }
 
-/**
- * A filter's choices as a multi-select list: each option toggles on its own, and none checked
- * means the filter is off. The menu stays open while options are toggled.
- */
 export function FilterMenuChecks<T extends string>({
   values,
   options,

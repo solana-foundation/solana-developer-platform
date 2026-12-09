@@ -47,7 +47,6 @@ export async function fetchApiKeysClient(): Promise<ApiKeyListItem[]> {
   return z.object({ data: apiKeyListSchema }).parse(result.data).data.apiKeys;
 }
 
-/** The wallets a key can be bound to, as `fetchApiKeyAuthoringWallets` reads them: no balances. */
 export async function fetchApiKeyWalletsClient(): Promise<PaymentsDashboardWallet[]> {
   const result = await dashboardFetch<unknown>("/api/dashboard/wallets");
   if (!result.ok) throw new Error(result.error);
@@ -60,7 +59,6 @@ export async function fetchApiKeyClient(keyId: string): Promise<ApiKeyDetail> {
   return z.object({ data: apiKeyDetailSchema }).parse(result.data).data;
 }
 
-/** The key, read on the server; null when the Project has no key with this id. */
 export async function fetchApiKey(
   client: SdpApiClient,
   keyId: string

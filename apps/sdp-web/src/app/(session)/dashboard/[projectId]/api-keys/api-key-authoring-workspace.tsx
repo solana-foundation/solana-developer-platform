@@ -651,7 +651,6 @@ export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
             error: t("DashboardCustody.apiKeySaveFailed", { error: failure.error }),
           };
         }
-        // The key may exist, so the list is read afresh.
         void evictApiKeys(mutate, []);
         return notice(failure.answer)
           ? { kind: "editing" }
