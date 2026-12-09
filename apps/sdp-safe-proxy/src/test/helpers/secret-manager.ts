@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { SecretLocation } from "@/credentials/ref";
+import { createSecretManagerStore } from "@/credentials/secret-manager";
+import { STORE_LOCATION } from "./credential-store";
 
 // An in-memory Secret Manager behind its REST API and the metadata server, answering as Google
 // does: resource names spell the project by number, an empty list is `{}`, and a version that is
@@ -25,6 +27,8 @@ export function fakeSecretManager(location: SecretLocation) {
   let reachable = true;
   // A concurrent caller's state change that lands just before the next one.
   let racingState: GcpState | null = null;
+  let listingLags = false;
+  let accessAnswersVersion: number | null = null;
 
   function answer(url: URL, init: RequestInit): Response {
     if (url.href === `${METADATA}/instance/service-accounts/default/token`) {
@@ -57,7 +61,9 @@ export function fakeSecretManager(location: SecretLocation) {
     if (versionNumber === undefined) {
       assert.ok(versions.length <= Number(url.searchParams.get("pageSize")), "one page");
       // Newest first, as Google lists them.
-      const listed = versions.map(({ state }, index) => ({ name: name(index + 1), state }));
+      const listed = listingLags
+        ? []
+        : versions.map(({ state }, index) => ({ name: name(index + 1), state }));
       return Response.json(listed.length === 0 ? {} : { versions: listed.reverse() });
     }
 
@@ -69,7 +75,10 @@ export function fakeSecretManager(location: SecretLocation) {
         return Response.json({ name: name(number), state: version.state });
       case "access":
         if (version.state !== "ENABLED") return failure(400, "FAILED_PRECONDITION");
-        return Response.json({ name: name(number), payload: { data: version.data } });
+        return Response.json({
+          name: name(accessAnswersVersion === null ? number : accessAnswersVersion),
+          payload: { data: version.data },
+        });
       case "enable":
       case "disable":
       case "destroy": {
@@ -106,5 +115,22 @@ export function fakeSecretManager(location: SecretLocation) {
     goDown() {
       reachable = false;
     },
+    lagListing() {
+      listingLags = true;
+    },
+    answerAccessAs(version: number) {
+      accessAnswersVersion = version;
+    },
   };
+}
+
+export function secretManagerStore() {
+  const google = fakeSecretManager(STORE_LOCATION);
+  const store = createSecretManagerStore({
+    location: STORE_LOCATION,
+    projectNumber: google.projectNumber,
+    fetch: google.fetch,
+    now: Date.now,
+  });
+  return { google, store };
 }

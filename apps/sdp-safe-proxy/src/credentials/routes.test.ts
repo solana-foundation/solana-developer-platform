@@ -16,6 +16,8 @@ import {
 } from "@/test/helpers/credential-store";
 import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
 import { channelOfferingOnlyManaged } from "@/test/helpers/release-channels";
+import { secretManagerStore } from "@/test/helpers/secret-manager";
+import type { CredentialStore } from "./store";
 
 const CREDENTIAL = `/credentials/${CREDENTIAL_ID}`;
 const PRIVY_WRITE = { provider: "privy", payload: CUSTOMER_PRIVY };
@@ -36,7 +38,10 @@ const rsaPem = (bits: number) =>
 const EC_PEM = generateKeyPairSync("ec", { namedCurve: "P-256", ...PEM }).privateKey;
 
 async function credentialsApp(t: TestContext, releaseChannel?: SdpReleaseChannel) {
-  const { store } = await localFileStore(t);
+  return appOver(t, (await localFileStore(t)).store, releaseChannel);
+}
+
+function appOver(t: TestContext, store: CredentialStore, releaseChannel?: SdpReleaseChannel) {
   const app = createForwardApp(t, { releaseChannel, credentialStore: store });
   const request = async (path: string, init: ForwardRequest) => {
     const response = await app.send(path, init);
@@ -190,8 +195,9 @@ function derChildren(element: Buffer): Buffer[] {
   return children;
 }
 
-it("issues a CSR for a 4096-bit key it keeps as the first version, and answers a repeat with the same ref and CSR", async (t) => {
-  const { store, post } = await credentialsApp(t);
+it("issues a CSR for a 4096-bit key it keeps as the first version, and answers a repeat with the same ref and CSR while the version listing lags", async (t) => {
+  const { google, store } = secretManagerStore();
+  const { post } = appOver(t, store);
   const issued = await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" });
   assert.equal(issued.status, 201);
   const { ref, csrPem } = z
@@ -218,14 +224,16 @@ it("issues a CSR for a 4096-bit key it keeps as the first version, and answers a
     format: "der",
   });
   assert.ok(storedPublicKey.equals(publicKeyInfo), "the CSR names the stored key");
+  google.lagListing();
   assert.deepEqual(await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" }), issued);
+  assert.equal(await storeAnswer(store.read(VERSION_2, NO_DEADLINE)), "not_found");
 });
 
-it("refuses to generate for a credential holding a whole credential or more than one version", async (t) => {
+it("refuses to generate for a credential holding a whole credential or a first version no longer enabled", async (t) => {
   const { store, post } = await credentialsApp(t);
   await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(CUSTOMER_FIREBLOCKS), NO_DEADLINE);
   await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
-  await store.addVersion(OTHER_CREDENTIAL_ID, KEY_ONLY, NO_DEADLINE);
+  await store.changeVersionState(OTHER_CREDENTIAL_ID, 1, "disabled", NO_DEADLINE);
 
   assert.deepEqual(
     [
@@ -235,7 +243,7 @@ it("refuses to generate for a credential holding a whole credential or more than
     Array(2).fill({ status: 409, body: error("credential_exists") })
   );
   assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
-  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, NO_DEADLINE)).length, 2);
+  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, NO_DEADLINE)).length, 1);
 });
 
 it("joins the customer's API key to a generated key in a new version, and leaves the key-only version enabled", async (t) => {
@@ -264,23 +272,34 @@ it("joins the customer's API key to a generated key in a new version, and leaves
   assert.deepEqual(JSON.parse(await store.read(VERSION_2, NO_DEADLINE)), CUSTOMER_FIREBLOCKS);
 });
 
-it("joins an API key only to an enabled key-only version of the same credential, and stores nothing otherwise", async (t) => {
+it("joins an API key only to an enabled key-only first version of the same credential, and stores nothing otherwise", async (t) => {
   const { store, post } = await credentialsApp(t);
   await store.create(CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
-  await store.addVersion(CREDENTIAL_ID, JSON.stringify(CUSTOMER_FIREBLOCKS), NO_DEADLINE);
-  await store.changeVersionState(CREDENTIAL_ID, 1, "disabled", NO_DEADLINE);
-  const otherKey = await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
+  await store.addVersion(CREDENTIAL_ID, KEY_ONLY, NO_DEADLINE);
+  const other = `/credentials/${OTHER_CREDENTIAL_ID}/versions`;
+  const otherRef = await store.create(
+    OTHER_CREDENTIAL_ID,
+    "fireblocks",
+    JSON.stringify(CUSTOMER_FIREBLOCKS),
+    NO_DEADLINE
+  );
   const join = (secretRef: string) => post(`${CREDENTIAL}/versions`, joinWrite(secretRef));
 
-  assert.deepEqual(
-    [await join(otherKey), await join(VERSION_1), await join(VERSION_2)],
-    [
-      { status: 404, body: error("not_found") },
-      { status: 404, body: error("not_found") },
-      { status: 400, body: error("credential_payload_invalid") },
-    ]
-  );
+  const answers = [
+    await join(otherRef),
+    await join(VERSION_2),
+    await post(other, joinWrite(otherRef)),
+  ];
+  await store.changeVersionState(CREDENTIAL_ID, 1, "disabled", NO_DEADLINE);
+  answers.push(await join(VERSION_1));
+  assert.deepEqual(answers, [
+    { status: 404, body: error("not_found") },
+    { status: 404, body: error("not_found") },
+    { status: 400, body: error("credential_payload_invalid") },
+    { status: 404, body: error("not_found") },
+  ]);
   assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
+  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, NO_DEADLINE)).length, 1);
 });
 
 it("stores only credentials of providers whose customer credentials are in the release channel", async (t) => {

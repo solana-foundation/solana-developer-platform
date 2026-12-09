@@ -99,6 +99,7 @@ const NO_CREDENTIAL_STORE: CredentialStore = {
   addVersion: unusedStore,
   listVersions: unusedStore,
   read: unusedStore,
+  readFirst: unusedStore,
   changeVersionState: unusedStore,
 };
 

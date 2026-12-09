@@ -18,8 +18,8 @@ import {
   VERSION_1,
   VERSION_2,
 } from "@/test/helpers/credential-store";
-import { fakeSecretManager } from "@/test/helpers/secret-manager";
-import { createSecretManagerStore, hostProjectNumber } from "./secret-manager";
+import { fakeSecretManager, secretManagerStore } from "@/test/helpers/secret-manager";
+import { hostProjectNumber } from "./secret-manager";
 import type {
   CredentialStore,
   CredentialStoreFailure,
@@ -28,17 +28,6 @@ import type {
 } from "./store";
 
 const signal = NO_DEADLINE;
-
-function secretManager() {
-  const google = fakeSecretManager(STORE_LOCATION);
-  const store = createSecretManagerStore({
-    location: STORE_LOCATION,
-    projectNumber: google.projectNumber,
-    fetch: google.fetch,
-    now: Date.now,
-  });
-  return { google, store };
-}
 
 interface Backend {
   store: CredentialStore;
@@ -64,7 +53,7 @@ const BACKENDS = {
     };
   },
   "Secret Manager": async () => {
-    const { google, store } = secretManager();
+    const { google, store } = secretManagerStore();
     return {
       store,
       leaveWithoutVersion: async (credentialId) => google.leaveWithoutVersion(credentialId),
@@ -100,6 +89,29 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
         "exists"
       );
       assert.equal(await store.read(VERSION_1, signal), FIRST);
+    });
+
+    it("reads the first version by its number, absent until it exists and unreadable once disabled or destroyed", async (t) => {
+      const { store, leaveWithoutVersion } = await open(t);
+      await leaveWithoutVersion(OTHER_CREDENTIAL_ID);
+      const answers = [
+        await store.readFirst(CREDENTIAL_ID, signal),
+        await store.readFirst(OTHER_CREDENTIAL_ID, signal),
+      ];
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+      await store.addVersion(CREDENTIAL_ID, SECOND, signal);
+      answers.push(await store.readFirst(CREDENTIAL_ID, signal));
+      for (const to of ["disabled", "destroyed"] as const) {
+        await store.changeVersionState(CREDENTIAL_ID, 1, to, signal);
+        answers.push(await store.readFirst(CREDENTIAL_ID, signal));
+      }
+      assert.deepEqual(answers, [
+        { kind: "absent" },
+        { kind: "absent" },
+        { kind: "readable", ref: VERSION_1, payload: FIRST },
+        { kind: "unreadable", ref: VERSION_1 },
+        { kind: "unreadable", ref: VERSION_1 },
+      ]);
     });
 
     it("adds versions to a credential it holds and lists each with its state, oldest first", async (t) => {
@@ -176,7 +188,7 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
 }
 
 it("decides a disable again when a destroy lands first, and answers that the version is destroyed", async () => {
-  const { google, store } = secretManager();
+  const { google, store } = secretManagerStore();
   await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
   google.raceNextStateChange("DESTROYED");
   assert.deepEqual(
@@ -185,6 +197,32 @@ it("decides a disable again when a destroy lands first, and answers that the ver
       await store.listVersions(CREDENTIAL_ID, signal),
     ],
     ["version_destroyed", [{ ref: VERSION_1, version: 1, state: "destroyed" }]]
+  );
+});
+
+it("refuses a repeated create while the version listing has not caught up with the first version", async () => {
+  const { google, store } = secretManagerStore();
+  await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+  google.lagListing();
+  assert.deepEqual(
+    [
+      await storeAnswer(store.create(CREDENTIAL_ID, "privy", SECOND, signal)),
+      await storeAnswer(store.read(VERSION_2, signal)),
+    ],
+    ["exists", "not_found"]
+  );
+});
+
+it("answers unavailable when Secret Manager accesses another version than the one asked for", async () => {
+  const { google, store } = secretManagerStore();
+  await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+  google.answerAccessAs(2);
+  assert.deepEqual(
+    [
+      await storeAnswer(store.readFirst(CREDENTIAL_ID, signal)),
+      await storeAnswer(store.read(VERSION_1, signal)),
+    ],
+    ["unavailable", "unavailable"]
   );
 });
 
