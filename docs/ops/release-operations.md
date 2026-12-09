@@ -374,9 +374,9 @@ What each identity can touch:
 
 ### Deploy order
 
-Safe Proxy serves in an environment before an sdp-api revision that sends through it, and every sdp-api deploy enforces it. Before it changes anything in its environment (dev, stage and beta before migrations, prod before it captures rollback state and migrates), the deploy waits until that environment's Safe Proxy serves a commit that contains the latest commit that changed Safe Proxy. "Changed Safe Proxy" means a commit that touches the Safe Proxy workflows' path filter, kept in [`scripts/ci/wait-for-safe-proxy.mjs`](../../scripts/ci/wait-for-safe-proxy.mjs). The commit Safe Proxy serves is read from `SDP_BUILD_SHA` in its serving image.
+Safe Proxy serves in an environment before an sdp-api revision that sends through it, and every sdp-api deploy enforces it. Before it changes anything in its environment (dev, stage and beta before migrations, prod before it captures rollback state and migrates), the deploy waits until that environment's Safe Proxy serves a commit that contains the latest commit on `main` that changed Safe Proxy and that the deploy includes. "Changed Safe Proxy" means a commit that touches the Safe Proxy workflows' path filter, kept in [`scripts/ci/wait-for-safe-proxy.mjs`](../../scripts/ci/wait-for-safe-proxy.mjs). The commit Safe Proxy serves is read from `SDP_BUILD_SHA` in its serving image.
 
-The deploy checks every 30 seconds for up to 25 minutes, longer than a Safe Proxy deploy can run, then fails and names both commits. It fails at once when it cannot read the commit Safe Proxy serves, or when the Safe Proxy change it needs is not on `main`, since Safe Proxy deploys only from `main`. A dev deploy of a pull-request branch therefore waits for dev's Safe Proxy to serve what `main` has.
+The deploy checks every 30 seconds for up to 25 minutes, longer than a Safe Proxy deploy can run, then fails and names both commits. It fails at once when it cannot read the commit Safe Proxy serves. Safe Proxy deploys only from `main`, so a dev deploy of a pull-request branch orders against the `main` commit the branch is merged onto: the branch's own Safe Proxy changes are not in dev's Safe Proxy until they merge.
 
 To unblock a failed deploy, deploy Safe Proxy to that environment (or let its running deploy finish), then re-run the sdp-api deploy.
 

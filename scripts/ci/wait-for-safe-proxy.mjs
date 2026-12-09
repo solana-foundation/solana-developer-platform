@@ -48,13 +48,7 @@ export function buildShaOf(imageConfig) {
   return COMMIT_SHA.test(sha) ? sha : null;
 }
 
-export function decide({ required, onMainline, observation, elapsedMs, timeoutMs }) {
-  if (!onMainline) {
-    return {
-      action: "fail",
-      message: `${required}, the latest commit that changed Safe Proxy, is not on ${MAINLINE_REF}, and Safe Proxy deploys only from main. Merge it to main and deploy Safe Proxy first.`,
-    };
-  }
+export function decide({ required, observation, elapsedMs, timeoutMs }) {
   switch (observation.kind) {
     case "unreadable":
       return {
@@ -85,7 +79,6 @@ export function decide({ required, onMainline, observation, elapsedMs, timeoutMs
 
 export async function waitForSafeProxy({
   required,
-  onMainline,
   observe,
   now,
   sleep,
@@ -95,11 +88,9 @@ export async function waitForSafeProxy({
 }) {
   const startedAt = now();
   for (;;) {
-    const observation = onMainline ? observe() : null;
     const decision = decide({
       required,
-      onMainline,
-      observation,
+      observation: observe(),
       elapsedMs: now() - startedAt,
       timeoutMs,
     });
@@ -163,23 +154,24 @@ function readInputs(env) {
   };
 }
 
-function requiredCommit(deploySha) {
+export function requiredCommit(deploySha) {
   if (output("git", ["rev-parse", "--is-shallow-repository"]) !== "false") {
     throw new Error("the checkout is shallow; check out with fetch-depth: 0.");
   }
   if (!hasCommit(deploySha)) {
     throw new Error(`${deploySha} is not in this checkout's history.`);
   }
+  const mainline = output("git", ["merge-base", deploySha, MAINLINE_REF]);
   const required = output("git", [
     "log",
     "-1",
     "--format=%H",
-    deploySha,
+    mainline,
     "--",
     ...pathspecsOf(SAFE_PROXY_PATHS),
   ]);
   if (!COMMIT_SHA.test(required)) {
-    throw new Error(`no commit in ${deploySha}'s history changed Safe Proxy.`);
+    throw new Error(`no commit in ${mainline}'s history changed Safe Proxy.`);
   }
   return required;
 }
@@ -237,7 +229,6 @@ async function main() {
   const required = requiredCommit(inputs.deploySha);
   const decision = await waitForSafeProxy({
     required,
-    onMainline: isAncestor(required, MAINLINE_REF),
     observe: () => observeSafeProxy(inputs, required),
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
