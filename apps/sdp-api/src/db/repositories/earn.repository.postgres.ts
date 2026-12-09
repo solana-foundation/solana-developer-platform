@@ -42,8 +42,8 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     provider: row.provider as string,
     provider_reference: row.provider_reference as string,
     name: row.name as string,
-    // Every query feeding this mapper selects the display column, so the
-    // field is required — no fallback that could copy the raw name into a
+    // SAFETY: Every query feeding this mapper selects the display column, so
+    // the field is required — no fallback that could copy the raw name into a
     // display read or a display title into a write.
     display_name: row.display_name as string,
     source_kind: row.source_kind as EarnStrategySourceKind,
@@ -178,8 +178,8 @@ function metricsBatchRecord(input: UpdateEarnStrategyMetricsInput) {
 
 function discoveryFilters(input: ListEarnStrategiesInput) {
   // Conditions are table-qualified: list reads LEFT JOIN the override table,
-  // whose `provider`/`provider_reference` columns would make the bare names
-  // ambiguous.
+  // whose `provider`, `provider_reference` and `host_cluster` columns would
+  // make the bare names ambiguous.
   const conditions: string[] = [];
   const bindings: unknown[] = [];
   if (input.id !== undefined) {
@@ -536,7 +536,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // the decimal text the same way keeps this filter from excluding a row
         // admission admits. The JSON guard prevents malformed stored metadata
         // from turning a discovery read into a cast error.
-        conditions.push(`(COALESCE(host_cluster, ?) = 'devnet' OR
+        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
             THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
             ELSE FALSE END)`);
