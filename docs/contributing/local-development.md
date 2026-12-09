@@ -8,15 +8,14 @@ SDP is an enterprise development platform. Local development is intended for con
 
 The public REST API is organized around these areas:
 
-| Area       | Purpose                                  |
-| ---------- | ---------------------------------------- |
-| Health     | Service status                           |
-| API keys   | API key creation, scoping, and lifecycle |
-| Wallets    | Wallet creation and management           |
-| Projects   | Project-level organization               |
-| Issuance   | Token creation and token operations      |
-| Payments   | SOL and token payment flows              |
-| Compliance | Address and transaction screening        |
+| Area     | Purpose                                  |
+| -------- | ---------------------------------------- |
+| Health   | Service status                           |
+| API keys | API key creation, scoping, and lifecycle |
+| Wallets  | Wallet creation and management           |
+| Projects | Project-level organization               |
+| Issuance | Token creation and token operations      |
+| Payments | SOL and token payment flows              |
 
 The OpenAPI source in `apps/sdp-api/src/openapi` is the source of truth for the public API. Generated API docs should be regenerated with the owning scripts instead of edited by hand.
 
@@ -79,7 +78,6 @@ Some features need external vendor credentials and may not work in a clean local
 | ------------------------- | ---------------------------------------------------------- |
 | Dashboard authentication  | Clerk                                                      |
 | Managed custody providers | Privy, Coinbase CDP, Turnkey, Fireblocks, Para, or similar |
-| Compliance screening      | TRM, Chainalysis, Elliptic, Range, or similar              |
 | Fiat ramps                | MoonPay, Stripe, or similar                                |
 | Integration tests         | Provider credentials and devnet infrastructure             |
 

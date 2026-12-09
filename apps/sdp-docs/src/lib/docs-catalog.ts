@@ -62,12 +62,6 @@ export const DOCS_MODULES: readonly ModuleEntry[] = [
     capability: "DeFi and RWA strategies, customer-signed transactions, and positions",
   },
   {
-    module: "compliance",
-    name: "Compliance",
-    summary: "Screen wallets and transactions against your regulatory program",
-    capability: "Compliance screening",
-  },
-  {
     module: "issuance",
     name: "Asset profiles",
     summary: "Issued-asset identity and metadata, and the public token metadata URI",
@@ -87,12 +81,6 @@ export const DOCS_TUTORIALS: readonly {
     href: "/docs/tutorials/end-to-end-payment-flow",
     description: "Move from wallet setup to settlement and reconciliation.",
     module: "payments",
-  },
-  {
-    title: "Issue a regulated stablecoin",
-    href: "/docs/tutorials/issue-a-regulated-stablecoin",
-    description: "Follow the token issuance workflow and its controls.",
-    module: "issuance",
   },
 ];
 
@@ -190,7 +178,6 @@ export const DOCS_ACTION_MODULES = {
   recurring:
     "Recurring payments and their collection attempts; on experimental, also subscription plans and subscriptions",
   wallets: "Custody wallets and their balances",
-  compliance: "Address screening",
   api_keys: "API keys",
   projects: "Projects",
   integrations: "The integrations catalog and its providers",

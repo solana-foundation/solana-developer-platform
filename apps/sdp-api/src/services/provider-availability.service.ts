@@ -20,8 +20,6 @@ import {
   type OrganizationTier,
 } from "@sdp/types/organizations";
 import {
-  COMPLIANCE_PROVIDERS,
-  type ComplianceProviderId,
   EARN_PROVIDERS,
   type EarnProviderId,
   isRampProviderSurfaced,
@@ -55,7 +53,6 @@ import { AppError, forbidden } from "@/lib/errors";
 import {
   isCustodyProviderAvailable,
   isCustodyProviderOffered,
-  isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
 import { logEvent } from "@/runtime/money-path-events";
@@ -90,14 +87,12 @@ type ProviderAvailabilityDefinition = {
 
 type ProviderAvailabilityDefinitions = {
   custody: Record<CustodyProvider, ProviderAvailabilityDefinition>;
-  compliance: Record<ComplianceProviderId, ProviderAvailabilityDefinition>;
   ramps: Record<RampProviderId, ProviderAvailabilityDefinition>;
   earn: Record<EarnProviderId, ProviderAvailabilityDefinition>;
 };
 
 type ProviderIdByFamily = {
   custody: CustodyProvider;
-  compliance: ComplianceProviderId;
   ramps: RampProviderId;
   earn: EarnProviderId;
 };
@@ -247,26 +242,6 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
           "UTILA_SERVICE_ACCOUNT_PRIVATE_KEY",
           "UTILA_VAULT_ID",
         ]),
-    },
-  },
-  compliance: {
-    range: {
-      label: "Range",
-      isConfigured: (env) => hasEnv(env, "RANGE_API_KEY"),
-    },
-    elliptic: {
-      label: "Elliptic",
-      isConfigured: (env) =>
-        hasEnv(env, "ELLIPTIC_API_TOKEN") ||
-        hasAllEnv(env, ["ELLIPTIC_API_KEY", "ELLIPTIC_API_SECRET"]),
-    },
-    trm: {
-      label: "TRM",
-      isConfigured: (env) => hasEnv(env, "TRM_API_KEY"),
-    },
-    chainalysis: {
-      label: "Chainalysis",
-      isConfigured: (env) => hasEnv(env, "CHAINALYSIS_API_KEY"),
     },
   },
   ramps: {
@@ -432,11 +407,6 @@ export function parseProviderOverridesFromClerkMetadata(
     next.custody = custody;
   }
 
-  const compliance = parseBooleanOverrides(record.compliance, COMPLIANCE_PROVIDERS);
-  if (compliance) {
-    next.compliance = compliance;
-  }
-
   const ramps = parseBooleanOverrides(record.ramps, RAMP_PROVIDERS);
   if (ramps) {
     next.ramps = ramps;
@@ -575,7 +545,6 @@ function buildConfiguredProviderEntries<T extends string>(
 function getConfiguredProviders(env: Env) {
   return {
     custody: buildConfiguredProviderEntries(PROVIDER_AVAILABILITY_DEFINITIONS.custody, env),
-    compliance: buildConfiguredProviderEntries(PROVIDER_AVAILABILITY_DEFINITIONS.compliance, env),
     ramps: buildConfiguredProviderEntries(PROVIDER_AVAILABILITY_DEFINITIONS.ramps, env),
     earn: buildConfiguredProviderEntries(PROVIDER_AVAILABILITY_DEFINITIONS.earn, env),
   };
@@ -621,7 +590,7 @@ export interface ProviderAvailabilityOptions {
 }
 
 /**
- * For callers that never read a ramp entry (custody, Earn, compliance checks).
+ * For callers that never read a ramp entry (custody and Earn checks).
  * Ramp provider stages only change the ramps entries, so the manifest is exact here.
  */
 const MANIFEST_RAMP_MATURITY: ProviderAvailabilityOptions = {
@@ -679,9 +648,6 @@ function resolveProviderAvailability(
     providers: {
       custody: buildAvailabilityEntries(entitlements.custody, configured.custody, (provider) =>
         isCustodyProviderOffered(env, provider)
-      ),
-      compliance: buildAvailabilityEntries(entitlements.compliance, configured.compliance, () =>
-        isModuleAvailable(env, "compliance", options.rampProviderMaturity)
       ),
       ramps: buildAvailabilityEntries(entitlements.ramps, configured.ramps, (provider) =>
         isRampProviderAvailable(env, provider, options.rampProviderMaturity)
@@ -804,7 +770,6 @@ export interface CustodySetupRequest extends ProjectProviderScope {
  */
 export type ProjectProviderRequest =
   | { family: "custody"; provider: CustodyProvider; mode: CustodyMode }
-  | { family: "compliance"; provider: ComplianceProviderId }
   | { family: "ramps"; provider: RampProviderId }
   | { family: "earn"; provider: EarnProviderId }
   | { family: "earn"; provider: EarnProviderId; program: "existing" };
@@ -1072,7 +1037,7 @@ function isEarnRequestOffered(
 }
 
 /**
- * The staged-provider rule for ramps, compliance and Earn. A provider is
+ * The staged-provider rule for ramps and Earn. A provider is
  * admitted for a project when, in order: the deployment's release channel
  * includes it; SDP offers it (ramp surfacing or the Earn shelf, checked nowhere else for an
  * authenticated caller); the organization is entitled to it;
@@ -1138,7 +1103,7 @@ function decideStagedProvider(
  * The project provider rule, the one place it lives: every family's admission
  * for a project. The availability read and every entry-point gate decide from
  * this, so they cannot disagree. Custody follows the custody setup rule; ramps
- * are staged per provider; compliance and Earn by their module stage; ramps and
+ * are staged per provider; Earn by its module stage; ramps and
  * Earn must also be offered (ramp surfacing, the Earn shelf), as their entry
  * points require, except an Earn request for an existing program, which skips
  * the shelf alone. Stages
@@ -1187,14 +1152,6 @@ function decideProjectProvider(
         inReleaseChannel: isRampProviderAvailable(env, request.provider, rampProviderMaturity),
         offered: isRampProviderSurfaced(request.provider, facts.environment),
         entry: facts.availability.providers.ramps[request.provider],
-        configured: isProviderConfiguredForProject(env, facts, request.family, request.provider),
-      });
-    case "compliance":
-      return decideStagedProvider(facts, request, {
-        inReleaseChannel: isModuleAvailable(env, "compliance", rampProviderMaturity),
-        // Compliance has no surfacing table: every compliance provider is offered.
-        offered: true,
-        entry: facts.availability.providers.compliance[request.provider],
         configured: isProviderConfiguredForProject(env, facts, request.family, request.provider),
       });
     case "earn":
@@ -1296,7 +1253,7 @@ function custodyProviderEntry(
 }
 
 /**
- * A ramps, compliance or Earn provider's entry for a project: available, or
+ * A ramps or Earn provider's entry for a project: available, or
  * unavailable with the project provider rule's first failed check.
  *
  * @param env - Process environment naming the release channel.
@@ -1335,10 +1292,6 @@ function projectProviderEntries(
   switch (family) {
     case "custody":
       return CUSTODY_PROVIDERS.map((provider) => custodyProviderEntry(env, facts, provider));
-    case "compliance":
-      return COMPLIANCE_PROVIDERS.map((provider) =>
-        stagedProviderEntry(env, facts, { family, provider })
-      );
     case "ramps":
       return RAMP_PROVIDERS.map((provider) =>
         stagedProviderEntry(env, facts, { family, provider })
@@ -1396,7 +1349,7 @@ export async function getProjectProviderAvailability(
  * @param scope.projectId - The project using the provider.
  * @param request - The provider being used (and, for custody, its mode).
  * @throws 403 `FORBIDDEN` whose `details.reason` names the failed check. Custody:
- *   `CUSTODY_SETUP_REFUSAL_REASONS`. Ramps, compliance and Earn:
+ *   `CUSTODY_SETUP_REFUSAL_REASONS`. Ramps and Earn:
  *   `provider_not_in_release_channel`, `provider_not_offered` or
  *   `provider_not_entitled`. 503 `PROVIDER_NOT_CONFIGURED` with
  *   `details.reason` `provider_not_configured` when the deployment lacks the

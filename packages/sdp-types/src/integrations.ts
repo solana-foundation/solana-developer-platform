@@ -2,7 +2,6 @@ import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
 import { PROVIDER_MODES } from "./custody";
 import {
-  complianceProviderAvailabilityEntrySchema,
   custodyProviderAvailabilityEntrySchema,
   EARN_PROVIDERS,
   type EarnProviderId,
@@ -39,7 +38,6 @@ const rpcIntegrationSchema = z.object({
 function integrationSchemaFor(earnProviders: readonly EarnProviderId[]) {
   return z.discriminatedUnion("family", [
     custodyProviderAvailabilityEntrySchema.extend({ setup: custodySetupSchema }),
-    complianceProviderAvailabilityEntrySchema,
     rampProviderAvailabilityEntrySchema,
     earnProviderAvailabilityEntrySchemaFor(earnProviders),
     rpcIntegrationSchema,
@@ -69,7 +67,7 @@ export type CustodyIntegration = Extract<Integration, { family: "custody" }>;
 /**
  * `GET /v1/integrations`: every provider the deployment's release channel
  * publishes for the caller's environment, in family order (custody,
- * compliance, ramps, earn, rpc) and each family's provider order. Earn lists
+ * ramps, earn, rpc) and each family's provider order. Earn lists
  * only the providers on the Earn shelf, but this schema accepts every
  * registered one, so a client parses an API built from an older or newer shelf.
  */

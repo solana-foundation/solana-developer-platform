@@ -137,7 +137,7 @@ at the new URL. Do not create a second active registration for the same events.
 
    You should see one row with `clerk_org_id` matching the org you just created.
 4. From the dashboard, navigate to any authenticated page (wallets, settings). The API call should succeed — the session token is verified and `sub` + `org_id` resolve correctly.
-5. Every configured custody provider, the local signer included, is open to the organization with no override. Compliance providers need one: for Range, add `{"sdp": {"providerOverrides": {"compliance": {"range": true}}}}` to the organization's private metadata in the Clerk dashboard (Organizations → your org → Metadata → Private), and the `organization.updated` webhook syncs it. If a provider picker is empty, that provider's env vars are not set.
+5. Every configured custody provider, the local signer included, is open to the organization with no override. If a provider picker is empty, that provider's env vars are not set.
 
 ## Troubleshooting
 

@@ -7,7 +7,6 @@ import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
-import { ShieldAlertIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { WizardFrame } from "@/components/wizard-frame";
@@ -52,7 +51,7 @@ function Field({
 
 /**
  * The design's one contact form: type, name, a first wallet address and your own reference.
- * The address is optional; a filled one is screened and attached once the contact exists.
+ * The address is optional; a filled one is attached once the contact exists.
  */
 function CounterpartyForm() {
   const t = useTranslations();
@@ -138,18 +137,12 @@ function CounterpartyForm() {
   );
 }
 
-/**
- * Asks what to do with the contact's address: attach one the screening flagged (or could not
- * screen) anyway, or try again one whose save failed; either way it can be skipped.
- */
+/** Asks what to do with a contact address whose save failed: try again, or skip it. */
 function FlaggedAddressDialog() {
   const t = useTranslations();
   const { flaggedAddress, submitting, attachFlaggedAddress, skipFlaggedAddress } =
     useCounterpartyCreate();
-  const failed = flaggedAddress?.reason === "failed";
-  const title = failed
-    ? t("DashboardPayments.counterparty.addressNotSavedTitle")
-    : t("DashboardPayments.counterparty.addAnywayTitle");
+  const title = t("DashboardPayments.counterparty.addressNotSavedTitle");
   return (
     <Modal
       isOpen={flaggedAddress !== null}
@@ -171,21 +164,9 @@ function FlaggedAddressDialog() {
           >
             {t("DashboardPayments.counterparty.skipAddress")}
           </Button>
-          {failed ? (
-            <Button type="button" loading={submitting} onClick={() => void attachFlaggedAddress()}>
-              {t("DashboardPayments.counterparty.tryAgain")}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="destructive"
-              loading={submitting}
-              iconLeft={<ShieldAlertIcon />}
-              onClick={() => void attachFlaggedAddress()}
-            >
-              {t("DashboardPayments.counterparty.addAnyway")}
-            </Button>
-          )}
+          <Button type="button" loading={submitting} onClick={() => void attachFlaggedAddress()}>
+            {t("DashboardPayments.counterparty.tryAgain")}
+          </Button>
         </div>
       </div>
     </Modal>

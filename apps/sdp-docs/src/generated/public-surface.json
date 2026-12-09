@@ -6,7 +6,6 @@
     "recurring_payments",
     "subscriptions",
     "ramps",
-    "compliance",
     "issuance",
     "markets",
     "earn",
@@ -78,10 +77,6 @@
       "verbs": ["read", "manage", "execute"]
     },
     {
-      "module": "compliance",
-      "verbs": ["execute"]
-    },
-    {
       "module": "integrations",
       "verbs": ["read"]
     },
@@ -124,7 +119,6 @@
     "recurring_payments",
     "subscriptions",
     "ramps",
-    "compliance",
     "issuance",
     "markets",
     "earn",

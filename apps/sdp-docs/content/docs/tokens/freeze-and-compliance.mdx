@@ -1,53 +1,22 @@
 ---
 module: issuance
 title: Freeze and Compliance
-description: Screen addresses, freeze accounts, pause transfers, and seize tokens for compliance workflows.
+description: Freeze accounts, pause transfers, and seize tokens for compliance workflows.
 steps:
-  - Screen an address
   - Freeze and unfreeze an account
   - Pause and unpause the token
   - Seize tokens
 ---
 
-SDP gives you two kinds of compliance tooling:
+SDP's token controls let you freeze one holder's account, pause every transfer, or seize tokens. Freeze needs a freezable token (`isFreezable`), pause needs the `pausable` extension, and seize needs the permanent delegate.
 
-- **Token controls**: freeze one holder's account, pause every transfer, or seize tokens. Freeze needs a freezable token (`isFreezable`), pause needs the `pausable` extension, and seize needs the permanent delegate.
-- **Address screening**: check a wallet against your compliance providers before you approve it as a destination or add it to the token's access list.
-
-Token controls need the `issuance.enforce` grant on the API key; screening needs `compliance.execute`.
+Token controls need the `issuance.enforce` grant on the API key.
 
 ## How it works
 
 <HowItWorks>
 
-<Step number={1} title="Screen an address">
-
-Check a Solana address against your configured compliance providers before you onboard a wallet or approve it as a transfer destination.
-
-<StepPanel>
-<Tabs items={["UI", "API"]} groupId="how-it-works">
-<Tab value="UI">
-
-The token page has no screening action. When screening is enabled for your organization, the dashboard screens addresses in **Payments**: adding a Solana address to a counterparty checks it first (**Screen and add**).
-
-</Tab>
-<Tab value="API">
-
-<ApiExample operation="screen-compliance-address" />
-
-Set `intent` to `transfer_destination`, `wallet_address_addition` or `unknown` (the default). `network` defaults to `solana`.
-
-`data.screening.providers[]` holds one result per provider (`range`, `elliptic`, `trm`, `chainalysis`): its `status` (`ok`, `pending`, `unavailable` or `error`), `riskScore` (which can be `null`), `riskLevel`, `message` and `evaluatedAt`.
-
-See the [Compliance API reference](/docs/reference/api/compliance) for the full schema.
-
-</Tab>
-</Tabs>
-</StepPanel>
-
-</Step>
-
-<Step number={2} title="Freeze and unfreeze an account">
+<Step number={1} title="Freeze and unfreeze an account">
 
 Stop one holder from sending or receiving this token. The freeze applies to that holder's token account for this mint; other holders are unaffected.
 
@@ -121,7 +90,7 @@ await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/unfreeze-a
 
 </Step>
 
-<Step number={3} title="Pause and unpause the token">
+<Step number={2} title="Pause and unpause the token">
 
 Stop every transfer of the token at once. The token needs the `pausable` extension.
 
@@ -166,7 +135,7 @@ While paused, SDP refuses mint, burn, seize and force burn with `400 TOKEN_PAUSE
 
 </Step>
 
-<Step number={4} title="Seize tokens">
+<Step number={3} title="Seize tokens">
 
 Move tokens from a holder to a recovery address without the holder's signature, using the permanent delegate. Use it for court orders and regulatory enforcement.
 
@@ -206,7 +175,6 @@ An optional `signingCustodyWalletId` must control the current permanent delegate
 
 ## Compliance response workflow
 
-1. **Screen** the address with the Compliance API.
-2. **Freeze** the account while you investigate.
-3. Based on the findings, **unfreeze** it if cleared, **seize** its tokens to a recovery address, or **force-burn** them (see [Mint and Burn](/docs/tokens/mint-and-burn)).
-4. Record a reason or memo on every action for the audit trail.
+1. **Freeze** the account while you investigate.
+2. Based on the findings, **unfreeze** it if cleared, **seize** its tokens to a recovery address, or **force-burn** them (see [Mint and Burn](/docs/tokens/mint-and-burn)).
+3. Record a reason or memo on every action for the audit trail.

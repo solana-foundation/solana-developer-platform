@@ -1,6 +1,6 @@
 # Solana Developer Platform
 
-Solana Developer Platform gives organizations project-scoped access to tokenization, custody, payments, RPC, and compliance capabilities.
+Solana Developer Platform gives organizations project-scoped access to tokenization, custody, payments, and RPC capabilities.
 
 ## Language
 

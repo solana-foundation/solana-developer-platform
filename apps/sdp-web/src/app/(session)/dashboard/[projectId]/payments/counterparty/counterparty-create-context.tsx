@@ -16,41 +16,30 @@ import {
   basicsSchema,
 } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-create-schemas";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
-import {
-  getHighRiskProviders,
-  runComplianceCheck,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data";
 import { useTranslations } from "@/i18n/provider";
-import { ComplianceNotEnabledError } from "@/lib/compliance";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { fetchResultAnswer } from "@/lib/idempotency";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { useZodForm, type ZodFormApi } from "@/lib/use-zod-form";
 import { defaultBasics } from "./counterparty-create-defaults";
-import { useAddressScreeningEnabled } from "./use-address-screening";
 
-/**
- * An address waiting on the person's call: one the screening flagged or could not screen
- * (`flagged`: add it anyway?), or one whose save failed after the contact was created
- * (`failed`: try again?).
- */
+/** An address whose save failed after the contact was created, waiting on the person's call. */
 export interface FlaggedAddress {
   counterparty: Counterparty;
   address: string;
   message: string;
-  reason: "flagged" | "failed";
 }
 
 interface CounterpartyCreateContextValue {
   basics: ZodFormApi<BasicsData, BasicsClean>;
 
-  /** Creates the contact, then screens and attaches its address, then hands the contact on. */
+  /** Creates the contact, then attaches its address, then hands the contact on. */
   submit: () => Promise<void>;
   submitting: boolean;
   submitError: string | null;
 
-  /** Set while the form waits on "Add anyway" / "Try again" or "Skip the address". */
+  /** Set while the form waits on "Try again" or "Skip the address". */
   flaggedAddress: FlaggedAddress | null;
   attachFlaggedAddress: () => Promise<void>;
   skipFlaggedAddress: () => void;
@@ -86,7 +75,6 @@ export function CounterpartyCreateProvider({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [flaggedAddress, setFlaggedAddress] = useState<FlaggedAddress | null>(null);
-  const screeningEnabled = useAddressScreeningEnabled();
 
   // Where the contact goes once it exists: the caller's hand-off (a dialog inside a flow), or
   // the directory.
@@ -120,7 +108,6 @@ export function CounterpartyCreateProvider({
       setFlaggedAddress({
         counterparty: created,
         address,
-        reason: "failed",
         message: t("DashboardPayments.counterparty.addressNotAttached", {
           name: created.displayName,
           error: result.error,
@@ -129,29 +116,6 @@ export function CounterpartyCreateProvider({
       return false;
     },
     [notice, t]
-  );
-
-  /** Null when the address screens clean; otherwise why it needs the person's call. */
-  const screen = useCallback(
-    async (address: string): Promise<string | null> => {
-      try {
-        const result = await runComplianceCheck(address, "wallet_address_addition");
-        if (result.providers.length === 0) {
-          return t("DashboardPayments.counterparty.screeningUnavailable");
-        }
-        const flagged =
-          getHighRiskProviders(result).length > 0 ||
-          result.providers.some((provider) => provider.status !== "ok");
-        return flagged ? t("DashboardPayments.counterparty.screeningWarning") : null;
-      } catch (error) {
-        return t(
-          error instanceof ComplianceNotEnabledError
-            ? "DashboardPayments.workspace.complianceNotEnabled"
-            : "DashboardPayments.counterparty.screeningUnavailable"
-        );
-      }
-    },
-    [t]
   );
 
   const submit = useCallback(async () => {
@@ -189,11 +153,6 @@ export function CounterpartyCreateProvider({
         complete(created);
         return;
       }
-      const warning = screeningEnabled ? await screen(address) : null;
-      if (warning !== null) {
-        setFlaggedAddress({ counterparty: created, address, message: warning, reason: "flagged" });
-        return;
-      }
       if (await attachAddress(created, address)) complete(created);
     } catch (err) {
       setSubmitError(
@@ -202,7 +161,7 @@ export function CounterpartyCreateProvider({
     } finally {
       setSubmitting(false);
     }
-  }, [basics, notice, t, complete, screen, screeningEnabled, attachAddress]);
+  }, [basics, notice, t, complete, attachAddress]);
 
   const attachFlaggedAddress = useCallback(async () => {
     if (!flaggedAddress) return;

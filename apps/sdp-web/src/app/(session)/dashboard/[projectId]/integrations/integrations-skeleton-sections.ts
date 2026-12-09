@@ -1,14 +1,10 @@
-import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
 import { MANAGED_RPC_PROVIDERS } from "@sdp/types/rpc";
 import { CUSTODY_PROVIDER_CATALOG } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { rampProvidersInReleaseChannel } from "@/flags/release-channel";
 import { type IntegrationSectionFamily, integrationTabFamilies } from "./integration-sections";
 
-type IntegrationsSkeletonFlags = Pick<
-  DashboardFlags,
-  "compliance" | "custody" | "ramps" | "releaseChannel"
->;
+type IntegrationsSkeletonFlags = Pick<DashboardFlags, "custody" | "ramps" | "releaseChannel">;
 
 export interface IntegrationsSkeletonSection {
   family: IntegrationSectionFamily;
@@ -33,8 +29,6 @@ function familyRowCount(
       return RPC_ROWS;
     case "ramps":
       return rampProvidersInReleaseChannel(releaseChannel).length;
-    case "compliance":
-      return COMPLIANCE_PROVIDERS.length;
     default: {
       const unhandledFamily: never = family;
       throw new Error(`Unhandled integration family: ${unhandledFamily}`);
@@ -48,7 +42,6 @@ export function familyRowsHaveChevron(family: IntegrationSectionFamily): boolean
       return true;
     case "rpc":
     case "ramps":
-    case "compliance":
       return false;
     default: {
       const unhandledFamily: never = family;

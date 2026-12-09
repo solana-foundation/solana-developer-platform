@@ -719,10 +719,6 @@
         "label": "Wallets",
         "description": "Custody wallets and balances. Manage creates, edits and deletes wallets."
       },
-      "compliance": {
-        "label": "Compliance",
-        "description": "Address screening."
-      },
       "api_keys": {
         "label": "API keys",
         "description": "API keys."
