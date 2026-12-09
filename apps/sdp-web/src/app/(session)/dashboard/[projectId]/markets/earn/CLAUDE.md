@@ -130,6 +130,11 @@ both shared with the route skeleton.
 - `earn-transaction-modal.tsx` collects intent, shows current operation terms,
   then requires explicit submission. For a funding swap, show the quoted output
   and encoded deposit amount from the current action's `terms.swap`.
+  `useEarnDepositEligibility` checks the selected custody wallet when discovery
+  declares a deposit eligibility gate,
+  before Review, with separate checking, unapproved and unavailable states.
+  Never carry another wallet's verdict or treat the read as transfer authority;
+  the API rechecks preparation and broadcast. Exits do not read eligibility.
 - `earn-movements.tsx` shows the amount asked until SDP verifies what was
   delivered, and its Status word says which. Queue acceptance or Solana
   submission never means payout.

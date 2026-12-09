@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isEarnProviderId } from "@sdp/earn";
 import {
+  supportsDepositEligibility,
   supportsVaultDirect,
   supportsVaultParRedemption,
   supportsVaultQueuedWithdraw,
@@ -136,6 +137,7 @@ export async function readEarnDiscovery(
       if (!capability) {
         // Client construction is I/O-free. Resolve once per provider, not row.
         const client = resolveEarnExecutionClient(c.env, row.provider, deadline);
+        const gated = client !== null && supportsDepositEligibility(client);
         capability = {
           deposit: client !== null && supportsVaultDirect(client),
           withdraw:
@@ -144,6 +146,8 @@ export async function readEarnDiscovery(
               supportsVaultWithdraw(client)) ||
               supportsVaultQueuedWithdraw(client) ||
               supportsVaultParRedemption(client)),
+          // One capability enables preflight and supplies the issuer's guidance.
+          depositEligibilityOnboarding: gated ? client.depositEligibilityOnboarding : null,
         };
         capabilities.set(row.provider, capability);
       }

@@ -292,6 +292,7 @@ describe("OpenAPI spec", () => {
       .sort();
     expect(operations).toEqual(
       [
+        "GET /v1/earn/deposit-eligibility",
         "GET /v1/earn/discovery",
         "GET /v1/earn/positions",
         "GET /v1/earn/positions/{positionId}",

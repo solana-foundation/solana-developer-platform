@@ -33,6 +33,7 @@
   "GET /v1/dvp/trades": "dvp.read",
   "GET /v1/dvp/trades/:_": "dvp.read",
   "GET /v1/dvp/trades/inbound": "dvp.read",
+  "GET /v1/earn/deposit-eligibility": "earn.read",
   "GET /v1/earn/discovery": "earn.read",
   "GET /v1/earn/onboarding/wisdomtree/:_": "earn.read",
   "GET /v1/earn/onboarding/wisdomtree/forms/:_": "earn.read",

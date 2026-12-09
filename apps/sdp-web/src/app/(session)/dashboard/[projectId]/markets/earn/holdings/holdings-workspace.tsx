@@ -1,8 +1,8 @@
 "use client";
 
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnCoreStrategy, EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { Modal } from "@sdp/ui/modal";
 import { Loader2Icon } from "lucide-react";
@@ -84,7 +84,7 @@ const EarnOperationReviewModal = dynamic(
 
 /** The one dialog the workspace has open: a new deposit, an exit, or a movement's review. */
 type EarnHoldingsDialog =
-  | { kind: "deposit"; strategy: EarnStrategy }
+  | { kind: "deposit"; strategy: EarnStrategyWithCapabilities }
   | {
       kind: "withdraw";
       position: EarnVaultPosition;
@@ -216,7 +216,7 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
   }
   const closeDialog = useCallback(() => setDialog(null), []);
   const openDeposit = useCallback(
-    (strategy: EarnStrategy) => setDialog({ kind: "deposit", strategy }),
+    (strategy: EarnStrategyWithCapabilities) => setDialog({ kind: "deposit", strategy }),
     []
   );
   const openVaultExit = useCallback(

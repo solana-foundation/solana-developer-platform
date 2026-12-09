@@ -9,6 +9,14 @@ import type {
 } from "./earn";
 import type { EarnCachedVaultComposition } from "./earn-composition";
 
+/** The issuer's own onboarding destination for a wallet a deposit gate rejected. */
+export interface EarnDepositEligibilityOnboarding {
+  /** The issuer's display name, quoted where the dashboard points at onboarding. */
+  label: string;
+  /** The issuer's onboarding URL the dashboard links. */
+  url: string;
+}
+
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
   /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
@@ -27,12 +35,23 @@ export interface EarnCoreStrategy extends EarnStrategy {
     deposit: boolean;
     withdraw: boolean;
     /**
+     * The issuer's onboarding destination when a live wallet eligibility check
+     * gates deposits. Null means the provider has no eligibility gate. The same
+     * capability both enables the dashboard preflight and supplies its guidance.
+     * Optional since an API-only rollback omits the field entirely; a response
+     * without it is an ungated shelf, not an unreadable one.
+     */
+    depositEligibilityOnboarding?: EarnDepositEligibilityOnboarding | null;
+    /**
      * Why `deposit` is false: `region_unavailable` means the organization's
      * declared jurisdiction is outside what the strategy's provider terms admit.
      */
     depositUnavailableReason?: "catalogue_only" | "adapter_unavailable" | "region_unavailable";
   };
 }
+
+/** A discovery row passed to deposit controls, including its admission capabilities. */
+export type EarnStrategyWithCapabilities = EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
 
 /** The paginated catalogue of validated, ingested strategies. */
 export interface EarnDiscoveryResponse {

@@ -86,6 +86,7 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "dvp POST /v1/dvp/trades/:tradeId/fund",
   "dvp POST /v1/dvp/trades/:tradeId/reclaim",
   "dvp POST /v1/dvp/trades/:tradeId/settle",
+  "earn GET /v1/earn/deposit-eligibility",
   "earn GET /v1/earn/discovery",
   "earn GET /v1/earn/onboarding/wisdomtree/:counterpartyId",
   "earn GET /v1/earn/onboarding/wisdomtree/forms/:entityType",

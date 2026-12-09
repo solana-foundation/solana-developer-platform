@@ -23,7 +23,7 @@ const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
-  capabilities: { deposit: true, withdraw: true },
+  capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
 };
 
 describe("earnVaultDepositAvailability", () => {
@@ -57,6 +57,7 @@ describe("earnVaultDepositAvailability", () => {
           capabilities: {
             deposit: false,
             withdraw: true,
+            depositEligibilityOnboarding: null,
             depositUnavailableReason: "catalogue_only",
           },
         },
@@ -80,6 +81,7 @@ describe("earnVaultDepositAvailability", () => {
           capabilities: {
             deposit: false,
             withdraw: true,
+            depositEligibilityOnboarding: null,
             depositUnavailableReason: "region_unavailable",
           },
         },
@@ -137,6 +139,7 @@ describe("earnVaultDepositAvailability", () => {
       capabilities: {
         deposit: false,
         withdraw: true,
+        depositEligibilityOnboarding: null,
         depositUnavailableReason: "catalogue_only" as const,
       },
     };

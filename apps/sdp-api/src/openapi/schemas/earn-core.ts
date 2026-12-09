@@ -38,6 +38,20 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
                 "Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.",
             }),
             withdraw: z.boolean(),
+            depositEligibilityOnboarding: z
+              .object({
+                label: z.string().openapi({
+                  description: "The issuer's display name, as onboarding guidance quotes it.",
+                }),
+                url: z.url({ protocol: /^https$/ }).openapi({
+                  description: "The issuer's onboarding URL for KYC/KYB and wallet whitelisting.",
+                }),
+              })
+              .nullable()
+              .openapi({
+                description:
+                  "The issuer's onboarding destination when deposits require a live wallet eligibility check. Null means the provider applies no eligibility gate. The check runs when preparing a deposit with POST /v1/earn/deposit; an unverified wallet is refused.",
+              }),
             depositUnavailableReason: z
               .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
               .optional()

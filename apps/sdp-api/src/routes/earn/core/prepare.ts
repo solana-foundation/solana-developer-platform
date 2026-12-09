@@ -159,6 +159,18 @@ function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource
   if (source.wallet !== null) throw badRequest("A custody wallet uses its configured fee payer");
 }
 
+/**
+ * A custody wallet signs through its provider, so a wallet the runtime cannot
+ * execute must never reach an issuer call on any MONEY-IN path. Preparation
+ * and the advisory eligibility read share this one check, so the read cannot
+ * approve a wallet that preparation immediately rejects.
+ */
+export function assertCustodyWalletExecutable(source: EarnStrategySource): void {
+  if (source.wallet !== null && !source.wallet.isRuntimeExecutionAllowed) {
+    throw badRequest("The custody wallet is unavailable for new strategy deposits");
+  }
+}
+
 /** Resolve only ownership here; mutable strategy admission runs after idempotency. */
 export async function authorizeEarnDeposit(
   c: AppContext,
@@ -339,9 +351,7 @@ async function prepareDepositAction(
 ): Promise<PreparedOperationAction> {
   const { actor, intent, source, strategy } = resolved;
   const context = preparationContext(actor);
-  if (source.wallet !== null && !source.wallet.isRuntimeExecutionAllowed) {
-    throw badRequest("The custody wallet is unavailable for new strategy deposits");
-  }
+  assertCustodyWalletExecutable(source);
   const provider = await assertVaultDepositAdmissible(c, strategy);
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)

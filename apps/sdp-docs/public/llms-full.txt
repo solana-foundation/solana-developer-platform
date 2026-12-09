@@ -2419,8 +2419,13 @@ product agreements can apply.
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody
 signing. A refusal stops new broadcasts while Earn keeps observing any exposed
-signed transaction. Provider outages leave the operation retryable. Eligibility
-can still change before issuer delivery.
+signed transaction. Provider outages leave the operation retryable.
+
+Where the issuer requires an on-chain wallet credential, off-chain approval
+alone is insufficient: the sender must also hold its active credential for the
+selected fund. Missing, burned or frozen credentials block
+new deposits. Unreadable credential state blocks sending until verification
+succeeds. Eligibility can still change before issuer delivery.
 
 Where a provider has no eligibility check, screen customers yourself and confirm
 the issuer's terms before you offer a strategy. Earn adds no eligibility check
@@ -35540,6 +35545,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`withdraw`** · `boolean` · required
 
+        - **`depositEligibilityOnboarding`** · `object | null` · required
+
+          The issuer's onboarding destination when deposits require a live wallet eligibility check. Null means the provider applies no eligibility gate. The check runs when preparing a deposit with POST /v1/earn/deposit; an unverified wallet is refused.
+
+          - **`label`** · `string` · required
+
+            The issuer's display name, as onboarding guidance quotes it.
+
+          - **`url`** · `string` · required · format `uri`
+
+            The issuer's onboarding URL for KYC/KYB and wallet whitelisting.
+
         - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
 
           Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
@@ -35677,7 +35694,8 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         },
         "capabilities": {
           "deposit": true,
-          "withdraw": true
+          "withdraw": true,
+          "depositEligibilityOnboarding": null
         }
       }
     ],
@@ -36477,6 +36495,8 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 `POST /v1/earn/deposit`
 
 Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+
+Where an issuer requires wallet eligibility, preparation and the worker before broadcast verify the sender live, including after delayed custody approval. Off-chain approval alone does not satisfy an on-chain credential requirement: the sender must hold the fund's active credential. Missing, burned or frozen credentials refuse a new deposit; unreadable issuer or chain state blocks sending until verification succeeds. The check never gates withdrawals.
 
 If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. For swap funding, a 400 can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
 

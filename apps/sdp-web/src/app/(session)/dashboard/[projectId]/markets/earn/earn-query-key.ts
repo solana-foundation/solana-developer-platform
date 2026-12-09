@@ -5,6 +5,8 @@ const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
 
 export const earnQueryKeys = {
+  depositEligibility: (projectId: string | undefined, strategyId: string, walletId: string) =>
+    ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",

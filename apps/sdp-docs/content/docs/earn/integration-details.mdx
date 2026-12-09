@@ -297,8 +297,13 @@ product agreements can apply.
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody
 signing. A refusal stops new broadcasts while Earn keeps observing any exposed
-signed transaction. Provider outages leave the operation retryable. Eligibility
-can still change before issuer delivery.
+signed transaction. Provider outages leave the operation retryable.
+
+Where the issuer requires an on-chain wallet credential, off-chain approval
+alone is insufficient: the sender must also hold its active credential for the
+selected fund. Missing, burned or frozen credentials block
+new deposits. Unreadable credential state blocks sending until verification
+succeeds. Eligibility can still change before issuer delivery.
 
 Where a provider has no eligibility check, screen customers yourself and confirm
 the issuer's terms before you offer a strategy. Earn adds no eligibility check

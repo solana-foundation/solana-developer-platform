@@ -5,6 +5,7 @@ import {
   type EarnStrategy,
   type EarnVaultPosition,
 } from "@sdp/types/earn";
+import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import {
   type EarnWithdrawalExitRouteId,
   earnWithdrawalRouteOf,
@@ -63,6 +64,7 @@ import {
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsContent } from "./strategy-details-modal";
 import { hasStrategyDetails } from "./strategy-details-sections";
+import { useEarnDepositEligibility } from "./use-earn-deposit-eligibility";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1");
@@ -166,7 +168,8 @@ type ActionProps = {
 } & (
   | {
       kind: "deposit";
-      strategy: EarnStrategy;
+      /** A discovery row, whose capabilities carry the eligibility preflight flag. */
+      strategy: EarnStrategyWithCapabilities;
     }
   | {
       kind: "withdraw";
@@ -257,6 +260,11 @@ function useEarnPreparation(props: ActionProps) {
   }>();
   const eligibleWallets = wallets?.filter((wallet) => wallet.isRuntimeExecutionAllowed) ?? [];
   const selectedWallet = form.values.walletId ?? eligibleWallets[0]?.id;
+  const depositEligibility = useEarnDepositEligibility(
+    props.kind === "deposit" && !prepared ? props.strategy : undefined,
+    selectedWallet
+  );
+  const depositReviewAllowed = depositEligibility.reviewAllowed;
   const tokenMint = preparationMint(props, form.values.mint);
   async function prepare(event: FormEvent) {
     event.preventDefault();
@@ -265,7 +273,7 @@ function useEarnPreparation(props: ActionProps) {
 
   /** Prepare on SDP's route, or on the route the user took after SDP's pick was refused. */
   async function prepareRoute(route: EarnWithdrawalExitRouteId | undefined) {
-    if (busy || !tokenMint) return;
+    if (busy || !tokenMint || !depositReviewAllowed) return;
     setFailure(undefined);
     const parsed = form.validate();
     if (!parsed.ok) return;
@@ -334,6 +342,8 @@ function useEarnPreparation(props: ActionProps) {
     // Read, and the project has none: nothing to choose, so the dialog says where to make one.
     noWallets: wallets?.length === 0,
     selectedWallet,
+    depositEligibility,
+    depositReviewAllowed,
     tokenMint,
     prepared,
     setPrepared,
@@ -589,6 +599,10 @@ function EarnPreparationForm({
         onChange={(value) => form.setField("slippage", value)}
       />
       <p className="text-caption text-secondary">{t("DashboardEarn.core.prepareNote")}</p>
+      <EarnDepositEligibilityNotice
+        preparation={preparation}
+        strategy={action.kind === "deposit" ? action.strategy : undefined}
+      />
       {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
       {failure?.openRoutes ? (
         <EarnWithdrawalOpenRoutes
@@ -604,12 +618,74 @@ function EarnPreparationForm({
         <Button
           type="submit"
           loading={busy}
-          disabled={action.kind === "deposit" && !selectedWallet}
+          disabled={
+            action.kind === "deposit" && (!selectedWallet || !preparation.depositReviewAllowed)
+          }
         >
           {t("DashboardEarn.core.review")}
         </Button>
       </div>
     </form>
+  );
+}
+
+function EarnDepositEligibilityNotice({
+  preparation,
+  strategy,
+}: {
+  preparation: ReturnType<typeof useEarnPreparation>;
+  strategy: Extract<ActionProps, { kind: "deposit" }>["strategy"] | undefined;
+}) {
+  const t = useTranslations();
+  const { status, refresh } = preparation.depositEligibility;
+  // The issuer's own onboarding destination, published on the strategy's
+  // capability row: the dashboard never names a gated provider itself.
+  const onboarding = strategy?.capabilities.depositEligibilityOnboarding;
+  let message: MessageKey;
+  switch (status) {
+    case "not_required":
+    case "select_wallet":
+    case "approved":
+      return null;
+    case "checking":
+      message = "DashboardEarn.core.eligibilityChecking";
+      break;
+    case "unavailable":
+      message = "DashboardEarn.core.eligibilityUnavailable";
+      break;
+    case "not_approved":
+      message = "DashboardEarn.core.eligibilityNotApproved";
+      break;
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unexpected deposit eligibility state: ${exhaustive}`);
+    }
+  }
+  return (
+    <Callout variant="info">
+      <p role="status">{t(message)}</p>
+      {status === "not_approved" && onboarding != null ? (
+        <a
+          className="mt-3 block underline"
+          href={onboarding.url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("DashboardEarn.core.eligibilityOnboarding", { issuer: onboarding.label })}
+        </a>
+      ) : null}
+      {status !== "checking" ? (
+        <Button
+          type="button"
+          variant="secondary"
+          className="mt-3"
+          disabled={preparation.busy}
+          onClick={() => void refresh()}
+        >
+          {t("DashboardEarn.core.eligibilityRetry")}
+        </Button>
+      ) : null}
+    </Callout>
   );
 }
 
