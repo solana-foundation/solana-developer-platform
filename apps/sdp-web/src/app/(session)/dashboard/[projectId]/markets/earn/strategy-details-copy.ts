@@ -24,6 +24,12 @@ export interface StrategyDetailsCopy {
   readonly depositTiming?: MessageKey;
   /** Withdrawal timing the provider publishes for the route SDP uses. */
   readonly withdrawalTiming?: MessageKey;
+  /**
+   * Where the provider's `redemptionDelayDays` locks shares after a deposit rather than delaying
+   * a payment: how Questions states that lock, one key per count. Without it, the figure reads as
+   * the redemption delay the provider states.
+   */
+  readonly shareLock?: { readonly one: MessageKey; readonly other: MessageKey };
   /** A provider page that documents these figures and terms. */
   readonly source?: { readonly href: string; readonly label: MessageKey };
 }
@@ -58,6 +64,14 @@ const PROVIDER_STRATEGY_DETAILS_COPY = {
     source: {
       href: "https://app.plume.org/docs/about/liquidity-and-redemptions",
       label: "DashboardMarkets.strategyDetails.plume.source",
+    },
+  },
+  veda: {
+    ...DEFAULT_STRATEGY_DETAILS_COPY,
+    // `redemptionDelayDays` is the vault's `lock_duration_seconds`, rounded up (`vedaLiquidity`).
+    shareLock: {
+      one: "DashboardMarkets.strategyDetails.veda.shareLockOne",
+      other: "DashboardMarkets.strategyDetails.veda.shareLock",
     },
   },
 } as const satisfies Partial<Record<EarnProviderId, StrategyDetailsCopy>>;

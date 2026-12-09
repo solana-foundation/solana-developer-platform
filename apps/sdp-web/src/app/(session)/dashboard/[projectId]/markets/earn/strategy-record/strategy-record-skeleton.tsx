@@ -5,7 +5,7 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 
 const FACT_IDS = ["earned", "apy", "deposited", "shares"] as const;
 const DETAIL_COLUMNS = [
-  ["transaction", "source", "curator", "liquidity"],
+  ["transaction", "source", "curator", "liquidity", "terms"],
   ["deployed", "share-token", "fees", "audit"],
 ] as const;
 const QUESTION_IDS = ["timing", "stablecoins", "shares", "empty"] as const;

@@ -604,6 +604,7 @@ describe("strategyRecordRequests", () => {
       [
         queued("pending", "pending"),
         queued("returning", "cancelling"),
+        queued("unknown", "closed_or_unknown"),
         queued("fulfillable", "fulfillable"),
         queued("expired", "expired_cancelable"),
         request("unobserved"),
@@ -621,6 +622,8 @@ describe("strategyRecordRequests", () => {
       ["pending", "waiting", "2026-11-20T12:00:00Z"],
       ["fulfillable", "waiting", "2026-11-20T12:00:00Z"],
       ["unobserved", "waiting", undefined],
+      // A request that closed with no outcome SDP could identify promises no payment date.
+      ["unknown", "checking", undefined],
       ["returning", "returning", undefined],
       ["returned", "returned", "2026-11-02T00:00:00Z"],
     ]);

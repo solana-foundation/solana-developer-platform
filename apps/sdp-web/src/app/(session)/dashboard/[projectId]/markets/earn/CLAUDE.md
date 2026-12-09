@@ -134,7 +134,8 @@ project's mainnet preview rows have records too) and the shared feed. A strategy
 no shelf lists reads not found once every shelf has answered. The route config
 holds the title, mark and back link and, for a member who can write, a skeleton
 in the action slot (`actionPlaceholder`) until the page sets its own, so the
-header keeps its height on a phone.
+header keeps its height on a phone. A title set without actions drops that
+skeleton, so the not-found and failed views set an invisible one as theirs.
 
 The header offers Withdraw (Redeem for a par intermediate, a wallet menu when
 several hold it) where the project holds the strategy and Deposit while it takes
@@ -153,17 +154,23 @@ Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
 (`result.withdrawalRequest.status`, never a deadline against the clock): Shares
 ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
-(from `paymentCanStartAt`), Returning shares (`cancelling`), then Shares
-returned. A ready request offers a member who can write Get shares back: the
-route choice Needs action already names for its position, else the withdraw
+(from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
+promises neither payment nor return), Returning shares (`cancelling`), then
+Shares returned. A ready request offers a member who can write Get shares back:
+the route choice Needs action already names for its position, else the withdraw
 dialog with All selected. A recovery is never requested up front, so that
 preparation answers `select_option` with the recovery beside the open exits,
 even for a position still holding shares, and nothing moves until the member
 picks one. Only a row with the button says to get the shares back, and its place
 is held until positions read. Rows open nothing, since Activity lists the same
 movements. In Details, Deployed's allocation and Liquidity's redemption schedule
-open in place, and Last transaction links to the explorer on the strategy's
-cluster. Timing answers live in Questions.
+open in place, Last transaction links to the explorer on the strategy's
+cluster, and Terms links the provider's terms only where discovery verified
+them (`termsUrl`). Timing answers live in Questions. Veda's
+`redemptionDelayDays` is a share lock after a deposit, so its copy entry words
+it as one (`shareLock`) and it never stands in for when a withdrawal pays. The
+deposit dialog lists only the strategy's `depositMints`, so neither the band
+nor Questions promises a swap.
 
 ## Data and action seams
 

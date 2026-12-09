@@ -27,6 +27,10 @@
         "depositTiming": "Standard cross-chain processing. Shares arrive after the bridge transfer and vault mint complete; no fixed end-to-end estimate is published for this route.",
         "withdrawalTiming": "SDP uses standard withdrawals. Eligibility is not a delivery deadline. Settlement depends on the liquidity schedule and bridge processing. USDC is returned to Solana automatically.",
         "source": "Plume liquidity and redemption guide"
+      },
+      "veda": {
+        "shareLock": "Veda locks shares for {days} days after a deposit.",
+        "shareLockOne": "Veda locks shares for 1 day after a deposit."
       }
     },
     "strategyRecord": {
@@ -58,6 +62,8 @@
       "requestReadyUndatedBody": "Not paid to {wallet} in time. Get the shares back, then withdraw again.",
       "requestReadyViewerBody": "Not paid to {wallet} by {date}.",
       "requestReadyViewerUndatedBody": "Not paid to {wallet} in time.",
+      "requestChecking": "Checking the outcome",
+      "requestCheckingBody": "{provider} closed the request. SDP is checking whether it paid {wallet} or returned the shares.",
       "requestReturning": "Returning shares",
       "requestReturningBody": "The shares are on their way back to {wallet}.",
       "requestReturned": "Shares returned",
@@ -73,7 +79,6 @@
       "stateWithdrawingMany": "{count} withdrawals are on their way out.",
       "stateOpen": "Open to deposits",
       "stateOpenBody": "Fund it from any custody wallet that holds {symbol}.",
-      "stateOpenSwapBody": "Fund it from any custody wallet that holds a stablecoin. One that isn't {symbol} swaps into it in the same transaction.",
       "stateReopenBody": "You withdrew everything. A deposit opens a new position.",
       "details": "Details",
       "fundedFrom": "Funded from",
@@ -94,15 +99,17 @@
       "viewShareToken": "View the share token in Solana Explorer",
       "fees": "Fees",
       "audit": "Audit",
+      "terms": "Terms",
+      "providerTerms": "{provider} terms",
       "questions": "Questions",
       "questionTiming": "How soon can I get my money out?",
       "answerTimingInstant": "In the same transaction, as long as the strategy holds enough cash to pay it.",
-      "answerTimingDelayed": "{term}: {provider} pays a withdrawal that long after you ask for it.",
+      "answerTimingDelay": "{provider} states a redemption delay of {days} days.",
+      "answerTimingDelayOne": "{provider} states a redemption delay of 1 day.",
       "answerTimingUnknown": "{provider} has not published when it pays a withdrawal.",
       "answerTimingSchedule": "Liquidity shows how much {provider} commits to paying out by each deadline.",
       "questionStablecoins": "Which stablecoins can I deposit?",
-      "answerStablecoinsSwap": "Any stablecoin the wallet holds. One that isn't {symbol} is swapped to {symbol} through Jupiter in the same transaction. Paying in {symbol} skips the swap.",
-      "answerStablecoinsExact": "{symbol} only. Swaps run on Mainnet, so on {cluster} the wallet needs to hold {symbol}.",
+      "answerStablecoins": "{tokens} only, from a custody wallet that holds it.",
       "questionShares": "What do I get back for a deposit?",
       "answerShares": "Shares in the strategy, as its share token. What a share is worth moves with the strategy's returns, so the shares you hold and their value are two numbers.",
       "answerSharesUnpublished": "Shares in the strategy. {provider} has not published its share token yet. What a share is worth moves with the strategy's returns, so the shares you hold and their value are two numbers.",

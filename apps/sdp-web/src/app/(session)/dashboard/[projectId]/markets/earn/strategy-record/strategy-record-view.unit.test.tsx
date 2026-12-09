@@ -551,6 +551,20 @@ describe("EarnStrategyRecord", () => {
     expect(within(returning).queryByRole("button")).toBeNull();
   });
 
+  it("promises no payment for a request that closed with no outcome SDP could identify", () => {
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("closed_or_unknown")];
+    renderRecord();
+
+    const checking = request("checking");
+    expect(checking.textContent).toContain("Checking the outcome");
+    expect(checking.textContent).toContain(
+      "Kamino closed the request. SDP is checking whether it paid Treasury or returned the shares."
+    );
+    expect(checking.textContent).not.toContain("Nothing to do");
+    expect(within(checking).queryByRole("button")).toBeNull();
+  });
+
   it("lists a request whose shares came back, without opening anything", () => {
     mocks.operations = [
       waitingRequest({
@@ -770,6 +784,54 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText("Strategy not found")).toBeTruthy();
     const back = screen.getByRole("link", { name: "Back to Earn" });
     expect(back.getAttribute("href")).toContain("/dashboard/prj_test_sandbox/markets/earn");
+    // A writer's header keeps the action row the route held, empty and hidden.
+    const space = screen.getByTestId("header-actions").firstElementChild;
+    expect(space?.getAttribute("aria-hidden")).toBe("true");
+    expect(headerActions().queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("holds no action space in a viewer's header, which offers them no action", () => {
+    mocks.canWrite = false;
+    renderRecord("strategy-retired");
+
+    expect(screen.getByTestId("header-actions").childElementCount).toBe(0);
+  });
+
+  it("links the provider's terms and promises no swap or payment date it cannot keep", () => {
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({ hostCluster: "mainnet-beta", liquidityTerm: "delayed", redemptionDelayDays: 7 }),
+      ],
+    });
+    renderRecord();
+
+    const terms = within(detail("Terms")).getByRole("link", { name: "Kamino terms" });
+    expect(terms.getAttribute("href")).toBe("https://kamino.com/terms");
+    expect(terms.getAttribute("target")).toBe("_blank");
+    const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
+    expect(questions).toContain("Kamino states a redemption delay of 7 days.");
+    expect(questions).not.toContain("has not published when it pays");
+    expect(questions).toContain("USDC only, from a custody wallet that holds it.");
+    expect(questions).not.toMatch(/swap/i);
+  });
+
+  it("states Veda's share lock as a lock, never as when a withdrawal pays", () => {
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({
+          ...earnStrategyParticipation("veda"),
+          provider: "veda",
+          liquidityTerm: "delayed",
+          redemptionDelayDays: 1,
+        }),
+      ],
+    });
+    renderRecord();
+
+    const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
+    expect(questions).toContain("Veda locks shares for 1 day after a deposit.");
+    expect(questions).toContain("Veda has not published when it pays a withdrawal.");
+    expect(questions).not.toMatch(/redemption delay/i);
   });
 
   it("re-reads both shelves from Try again when they failed", async () => {

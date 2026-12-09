@@ -69,6 +69,24 @@ interface LineDisclosure {
   content: ReactNode;
 }
 
+/** One Details line, with what it opens where it opens more. */
+interface DetailsRow {
+  key: string;
+  label: string;
+  value: ReactNode;
+  disclosure?: LineDisclosure;
+}
+
+/** The project's holding as Details states it, and the strategy it sits in. */
+interface DetailsHolding {
+  /** The one wallet the holding is in, and since when; undefined with none or several. */
+  fundedFrom: { wallet: string; since: string | undefined } | undefined;
+  /** Deposits on their way into the strategy, one amount per mint. */
+  incoming: readonly RecordAmount[];
+  lastTransaction: StrategyRecordTransaction | undefined;
+  strategy: HoldingsStrategy;
+}
+
 /**
  * A Details line whose value opens more under it: the value and a chevron, a button that opens
  * on a click or a key press, never on hover. What it opens is the line's second `dd`, spanning
@@ -320,9 +338,9 @@ function RedemptionSchedule({
 
 /**
  * The strategy's details as the design lists them, in two columns: where the project's holding
- * came from and its last transaction, then the catalogue's facts. A fact the provider does not
- * publish reads Not published yet; Liquidity opens the redemption schedule and Deployed the
- * allocation, where the composition snapshot reports them.
+ * came from and its last transaction, then the catalogue's facts and the provider's terms. A fact
+ * the provider does not publish reads Not published yet; Liquidity opens the redemption schedule
+ * and Deployed the allocation, where the composition snapshot reports them.
  */
 export function StrategyRecordDetails({
   facts,
@@ -330,15 +348,7 @@ export function StrategyRecordDetails({
   incoming,
   lastTransaction,
   strategy,
-}: {
-  facts: StrategyRecordFacts;
-  /** The one wallet the holding is in, and since when; undefined with none or several. */
-  fundedFrom: { wallet: string; since: string | undefined } | undefined;
-  /** Deposits on their way into the strategy, one amount per mint. */
-  incoming: readonly RecordAmount[];
-  lastTransaction: StrategyRecordTransaction | undefined;
-  strategy: HoldingsStrategy;
-}) {
+}: DetailsHolding & { facts: StrategyRecordFacts }) {
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
@@ -347,49 +357,12 @@ export function StrategyRecordDetails({
   const schedule = composition?.liquiditySchedule;
   const liquidity = earnStrategyLiquidityLabel(strategy, t);
 
-  const rows: { key: string; label: string; value: ReactNode; disclosure?: LineDisclosure }[] = [];
-  if (fundedFrom) {
-    rows.push({
-      key: "funded-from",
-      label: t("DashboardMarkets.strategyRecord.fundedFrom"),
-      value: <span className="min-w-0 break-words">{fundedFrom.wallet}</span>,
-    });
-    const since = fundedFrom.since ? formatDate(locale, timeZone, fundedFrom.since) : undefined;
-    if (since) {
-      rows.push({ key: "since", label: t("DashboardMarkets.strategyRecord.since"), value: since });
-    }
-  }
-  if (lastTransaction) {
-    rows.push({
-      key: "last-transaction",
-      label: t("DashboardMarkets.strategyRecord.lastTransaction"),
-      value: (
-        <span className="inline-flex items-center gap-1.5">
-          <span>{formatDateTime(locale, timeZone, lastTransaction.at) ?? lastTransaction.at}</span>
-          <WalletMetadataCopyButton
-            label={t("DashboardMarkets.strategyRecord.transactionSignature")}
-            value={lastTransaction.signature}
-          />
-          <a
-            aria-label={t("DashboardMarkets.strategyRecord.viewTransaction")}
-            className={ICON_LINK}
-            href={explorerTxUrl(lastTransaction.signature, strategy.hostCluster)}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <ExternalLinkIcon aria-hidden="true" className="size-3.5" />
-          </a>
-        </span>
-      ),
-    });
-  }
-  if (incoming.length > 0) {
-    rows.push({
-      key: "incoming",
-      label: t("DashboardMarkets.strategyRecord.incoming"),
-      value: incoming.map(({ mint, value }) => formatTickerAmount(value, mint, locale)).join(", "),
-    });
-  }
+  const rows = holdingRows(
+    { fundedFrom, incoming, lastTransaction, strategy },
+    locale,
+    timeZone,
+    t
+  );
   rows.push(
     {
       key: "source",
@@ -460,6 +433,26 @@ export function StrategyRecordDetails({
     { key: "fees", label: t("DashboardMarkets.strategyRecord.fees"), value: <NotPublished /> },
     { key: "audit", label: t("DashboardMarkets.strategyRecord.audit"), value: <NotPublished /> }
   );
+  // Only a verified terms page is linked; discovery answers null for any other.
+  if (strategy.termsUrl) {
+    rows.push({
+      key: "terms",
+      label: t("DashboardMarkets.strategyRecord.terms"),
+      value: (
+        <a
+          className="inline-flex items-center gap-1.5 underline underline-offset-2 hover:text-primary"
+          href={strategy.termsUrl}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          {t("DashboardMarkets.strategyRecord.providerTerms", {
+            provider: earnProviderLabel(strategy.provider),
+          })}
+          <ExternalLinkIcon aria-hidden="true" className="size-3.5" />
+        </a>
+      ),
+    });
+  }
 
   const split = Math.ceil(rows.length / 2);
   return (
@@ -486,6 +479,62 @@ export function StrategyRecordDetails({
       </RecordColumns>
     </RecordBlock>
   );
+}
+
+/**
+ * The lines only a holding has: the wallet it came from and since when, its last transaction,
+ * and what is on its way in. A line with nothing to say is left out.
+ */
+function holdingRows(
+  { fundedFrom, incoming, lastTransaction, strategy }: DetailsHolding,
+  locale: string,
+  timeZone: string,
+  t: Translate
+): DetailsRow[] {
+  const rows: DetailsRow[] = [];
+  if (fundedFrom) {
+    rows.push({
+      key: "funded-from",
+      label: t("DashboardMarkets.strategyRecord.fundedFrom"),
+      value: <span className="min-w-0 break-words">{fundedFrom.wallet}</span>,
+    });
+    const since = fundedFrom.since ? formatDate(locale, timeZone, fundedFrom.since) : undefined;
+    if (since) {
+      rows.push({ key: "since", label: t("DashboardMarkets.strategyRecord.since"), value: since });
+    }
+  }
+  if (lastTransaction) {
+    rows.push({
+      key: "last-transaction",
+      label: t("DashboardMarkets.strategyRecord.lastTransaction"),
+      value: (
+        <span className="inline-flex items-center gap-1.5">
+          <span>{formatDateTime(locale, timeZone, lastTransaction.at) ?? lastTransaction.at}</span>
+          <WalletMetadataCopyButton
+            label={t("DashboardMarkets.strategyRecord.transactionSignature")}
+            value={lastTransaction.signature}
+          />
+          <a
+            aria-label={t("DashboardMarkets.strategyRecord.viewTransaction")}
+            className={ICON_LINK}
+            href={explorerTxUrl(lastTransaction.signature, strategy.hostCluster)}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            <ExternalLinkIcon aria-hidden="true" className="size-3.5" />
+          </a>
+        </span>
+      ),
+    });
+  }
+  if (incoming.length > 0) {
+    rows.push({
+      key: "incoming",
+      label: t("DashboardMarkets.strategyRecord.incoming"),
+      value: incoming.map(({ mint, value }) => formatTickerAmount(value, mint, locale)).join(", "),
+    });
+  }
+  return rows;
 }
 
 /** Deployed's value: the share at work, opening the allocation, or why there is none. */

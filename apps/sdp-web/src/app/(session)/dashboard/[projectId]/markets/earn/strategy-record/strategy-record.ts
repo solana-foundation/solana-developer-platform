@@ -3,7 +3,10 @@ import { decimalScale, formatDecimalAmount, parseDecimalAmount } from "@sdp/sola
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
-import { sumDecimalStrings } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
+import {
+  sortByOptionalDecimal,
+  sumDecimalStrings,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import type { EarnVaultDepositAvailability } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   earnMovementStatus,
@@ -266,6 +269,11 @@ export type StrategyRecordRequestState =
   | "ready"
   /** Its shares are set aside and the provider has not paid (`awaitsProviderRequest`). */
   | "waiting"
+  /**
+   * It closed with no outcome SDP could identify yet (`closed_or_unknown`): paid or returned,
+   * so the record promises neither.
+   */
+  | "checking"
   /** Its shares are on their way back (`cancelling`). */
   | "returning"
   /** The request was cancelled and its shares came back, with no payout (Shares returned). */
@@ -275,6 +283,7 @@ export type StrategyRecordRequestState =
 const REQUEST_STATE_ORDER: readonly StrategyRecordRequestState[] = [
   "ready",
   "waiting",
+  "checking",
   "returning",
   "returned",
 ];
@@ -305,6 +314,8 @@ function providerRequestState(operation: Operation): StrategyRecordRequestState 
         return "ready";
       case "cancelling":
         return "returning";
+      case "closed_or_unknown":
+        return "checking";
       default:
         return "waiting";
     }
@@ -325,6 +336,7 @@ function providerRequestDate(
       return request?.paymentCanStartAt ?? undefined;
     case "ready":
       return request?.sharesRecoverableAfter ?? undefined;
+    case "checking":
     case "returning":
       return undefined;
     case "returned":
@@ -338,8 +350,9 @@ function providerRequestDate(
 
 /**
  * The provider withdrawal requests out of the project's holding in the strategy: one whose
- * payment window ended unpaid first, then those waiting on payment, those returning their
- * shares and those whose shares came back, each newest first.
+ * payment window ended unpaid first, then those waiting on payment, those whose outcome SDP is
+ * still checking, those returning their shares and those whose shares came back, each newest
+ * first.
  *
  * @param operations - The shared feed's operations and the ones it watched end.
  * @param strategy - The record's strategy.
@@ -448,19 +461,8 @@ function earliestDate(dates: readonly (string | null)[]): string | undefined {
 
 /** A signed sum of the earned figures given, undefined when any is null or malformed. */
 function signedSum(values: readonly (string | null)[]): string | undefined {
-  if (values.length === 0 || values.some((value) => value === null)) return undefined;
-  return sumSignedDecimalAmounts(values as string[]);
-}
-
-/** Orders figures largest first, unread last, by exact decimal comparison. */
-function compareValuesDescending(left: RecordFigure<string>, right: RecordFigure<string>): number {
-  if (left.kind !== "value" || right.kind !== "value") {
-    return Number(left.kind !== "value") - Number(right.kind !== "value");
-  }
-  const scale = Math.max(decimalScale(left.value), decimalScale(right.value));
-  const difference = parseDecimalAmount(right.value, scale) - parseDecimalAmount(left.value, scale);
-  if (difference === 0n) return 0;
-  return difference > 0n ? 1 : -1;
+  if (values.length === 0 || !values.every((value) => value !== null)) return undefined;
+  return sumSignedDecimalAmounts(values);
 }
 
 /**
@@ -482,24 +484,27 @@ function recordWallets(
     if (group) group.push(position);
     else byWallet.set(position.custodyWalletId, [position]);
   }
-  return [...byWallet]
-    .map(([walletId, held]) => {
-      const values = held.map(earnVaultHoldingValue);
-      let value: RecordFigure<string> = UNREAD;
-      if (refreshing) value = PENDING;
-      else if (values.every((amount) => amount !== undefined)) {
-        const sum = sumDecimalStrings(values as string[]);
-        if (sum !== undefined) value = figure(sum);
-      }
-      return {
-        walletId,
-        value,
-        earned: signedSum(held.map((position) => position.earned)),
-        since: earliestDate(held.map((position) => position.createdAt)),
-        incoming: incoming.get(walletId) ?? [],
-      };
-    })
-    .sort((left, right) => compareValuesDescending(left.value, right.value));
+  const wallets = [...byWallet].map(([walletId, held]): StrategyRecordWallet => {
+    const values = held.map(earnVaultHoldingValue);
+    let value: RecordFigure<string> = UNREAD;
+    if (refreshing) value = PENDING;
+    else if (values.every((amount) => amount !== undefined)) {
+      const sum = sumDecimalStrings(values);
+      if (sum !== undefined) value = figure(sum);
+    }
+    return {
+      walletId,
+      value,
+      earned: signedSum(held.map((position) => position.earned)),
+      since: earliestDate(held.map((position) => position.createdAt)),
+      incoming: incoming.get(walletId) ?? [],
+    };
+  });
+  return sortByOptionalDecimal(
+    wallets,
+    ({ value }) => (value.kind === "value" ? value.value : undefined),
+    "descending"
+  );
 }
 
 type StrategySummaryRead = Pick<
@@ -601,7 +606,7 @@ export function strategyRecordHoldings(
   let shares: RecordFigure<string> = UNREAD;
   if (reads.refreshing) shares = PENDING;
   else if (!position.unrecorded && shareCounts.every((count) => count !== undefined)) {
-    const sum = sumDecimalStrings(shareCounts as string[]);
+    const sum = sumDecimalStrings(shareCounts);
     if (sum !== undefined) shares = figure(sum);
   }
 
@@ -637,7 +642,7 @@ export function strategyRecordState(
     // A withdrawal of shares or of everything names no token amount until its payout lands.
     const amounts = withdrawals.map(movementTokenAmount);
     const totals = amounts.every((amount) => amount !== undefined)
-      ? amountsByMint(amounts as RecordAmount[])
+      ? amountsByMint(amounts)
       : undefined;
     return {
       kind: "withdrawing",

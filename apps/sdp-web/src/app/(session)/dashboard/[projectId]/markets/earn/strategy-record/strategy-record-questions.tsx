@@ -1,14 +1,19 @@
 "use client";
 
-import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
 import { ChevronDownIcon } from "lucide-react";
-import { earnProviderLabel } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import {
+  earnProviderLabel,
+  tokenSymbol,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import type { EarnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import type { HoldingsStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
-import { strategyDetailsCopy } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-copy";
+import {
+  type StrategyDetailsCopy,
+  strategyDetailsCopy,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-copy";
 import { RecordBlock } from "@/components/refresh-record";
 import type { MessageKey } from "@/i18n/messages";
-import { useTranslations } from "@/i18n/provider";
+import { useLocale, useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -20,6 +25,11 @@ interface StrategyQuestion {
   readonly answer: readonly string[];
 }
 
+/** The tokens a deposit can be paid in, as one phrase ("USDC or USDT"). */
+function formatTokenList(symbols: readonly string[], locale: string): string {
+  return new Intl.ListFormat(locale, { type: "disjunction" }).format(symbols);
+}
+
 /** The minimum-wait line: a lone hour stays singular. */
 function minimumWaitLabel(hours: number, t: Translate): string {
   if (hours === 1) return t("DashboardMarkets.strategyDetails.minimumWaitOne", { hours: 1 });
@@ -27,32 +37,44 @@ function minimumWaitLabel(hours: number, t: Translate): string {
 }
 
 /**
- * How soon a withdrawal pays: the catalogue's term, the provider's schedule where it reports
- * one, the minimum wait and the withdrawal timing it publishes. A term without a length says
- * the provider has not published one, never a guess.
+ * The provider's `redemptionDelayDays` in words: a share lock where its copy says the figure is
+ * one (Veda's), else the redemption delay it states. A lone day stays singular.
+ */
+function delayLabel(days: number, provider: string, copy: StrategyDetailsCopy, t: Translate) {
+  if (copy.shareLock) {
+    return days === 1 ? t(copy.shareLock.one) : t(copy.shareLock.other, { days });
+  }
+  return days === 1
+    ? t("DashboardMarkets.strategyRecord.answerTimingDelayOne", { provider })
+    : t("DashboardMarkets.strategyRecord.answerTimingDelay", { days, provider });
+}
+
+/**
+ * How soon a withdrawal pays: in the same transaction for an instant strategy, else the delay
+ * the provider states; then its schedule and minimum wait where it reports them, and the
+ * withdrawal timing it publishes. A share lock says when shares can leave, not when a withdrawal
+ * pays, so a delayed strategy with neither a stated delay nor published timing says so, never a
+ * guess.
  */
 function timingAnswer(strategy: HoldingsStrategy, t: Translate): string[] {
   const provider = earnProviderLabel(strategy.provider);
   const copy = strategyDetailsCopy(strategy.provider);
+  const instant = strategy.liquidityTerm === "instant";
   const days = strategy.redemptionDelayDays;
+  const delayed = !instant && days !== undefined && Number.isInteger(days) && days > 0;
   const answer: string[] = [];
-  if (strategy.liquidityTerm === "instant") {
-    answer.push(t("DashboardMarkets.strategyRecord.answerTimingInstant"));
-  } else if (days !== undefined && Number.isInteger(days) && days > 0) {
-    const term =
-      days === 1
-        ? t("DashboardMarkets.liquidity.delayedDay")
-        : t("DashboardMarkets.liquidity.delayedDays", { days });
-    answer.push(t("DashboardMarkets.strategyRecord.answerTimingDelayed", { term, provider }));
-  } else {
-    answer.push(t("DashboardMarkets.strategyRecord.answerTimingUnknown", { provider }));
-  }
+  if (instant) answer.push(t("DashboardMarkets.strategyRecord.answerTimingInstant"));
+  else if (delayed) answer.push(delayLabel(days, provider, copy, t));
   if (strategy.composition?.liquiditySchedule) {
     answer.push(t("DashboardMarkets.strategyRecord.answerTimingSchedule", { provider }));
   }
   const minimumHours = strategy.composition?.withdrawalMinimumHours;
   if (minimumHours !== undefined) answer.push(minimumWaitLabel(minimumHours, t));
+  const statesPayment = delayed && !copy.shareLock;
   if (copy.withdrawalTiming) answer.push(t(copy.withdrawalTiming));
+  else if (!instant && !statesPayment) {
+    answer.push(t("DashboardMarkets.strategyRecord.answerTimingUnknown", { provider }));
+  }
   return answer;
 }
 
@@ -63,6 +85,7 @@ function timingAnswer(strategy: HoldingsStrategy, t: Translate): string[] {
 function strategyQuestions(
   strategy: HoldingsStrategy,
   asset: EarnStrategyAsset | undefined,
+  locale: string,
   t: Translate
 ): StrategyQuestion[] {
   const provider = earnProviderLabel(strategy.provider);
@@ -78,14 +101,14 @@ function strategyQuestions(
     questions.push({
       id: "stablecoins",
       question: t("DashboardMarkets.strategyRecord.questionStablecoins"),
-      // A deposit swaps into the strategy's token only on Mainnet.
+      // Deposit lists the strategy's own tokens only, so the answer promises no swap.
       answer: [
-        strategy.hostCluster === "mainnet-beta"
-          ? t("DashboardMarkets.strategyRecord.answerStablecoinsSwap", { symbol: asset.symbol })
-          : t("DashboardMarkets.strategyRecord.answerStablecoinsExact", {
-              symbol: asset.symbol,
-              cluster: SOLANA_CLUSTER_LABELS[strategy.hostCluster],
-            }),
+        t("DashboardMarkets.strategyRecord.answerStablecoins", {
+          tokens: formatTokenList(
+            strategy.depositMints.map((mint) => tokenSymbol(mint)),
+            locale
+          ),
+        }),
       ],
     });
   }
@@ -118,10 +141,11 @@ export function StrategyRecordQuestions({
   strategy: HoldingsStrategy;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   return (
     <RecordBlock title={t("DashboardMarkets.strategyRecord.questions")}>
       <div className="flex flex-col" data-strategy-record-questions>
-        {strategyQuestions(strategy, asset, t).map(({ id, question, answer }) => (
+        {strategyQuestions(strategy, asset, locale, t).map(({ id, question, answer }) => (
           <details
             className="group/question border-b border-border-subtle last:border-b-0 [&:first-child>summary]:min-h-0 [&:first-child>summary]:pt-0"
             key={id}

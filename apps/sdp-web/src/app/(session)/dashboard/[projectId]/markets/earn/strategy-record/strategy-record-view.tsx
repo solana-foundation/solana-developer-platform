@@ -113,6 +113,29 @@ type Translate = ReturnType<typeof useTranslations>;
 const MISSING_MARK = <span aria-hidden="true" className="size-8 rounded-full bg-fill-subtle" />;
 
 /**
+ * The action-sized space the route holds for a writer (`actionPlaceholder`), kept where the page
+ * offers no action, so a phone's header keeps the row the actions would take.
+ */
+const NO_ACTIONS_SPACE = (
+  <div aria-hidden="true" className="invisible">
+    <HeaderActionSkeleton />
+  </div>
+);
+
+/** The title of a record that names no strategy: the route's word, mark and action space. */
+function StrategyRecordMissingTitle() {
+  const t = useTranslations();
+  const canWrite = useCanWrite();
+  return (
+    <DashboardPageTitle
+      actions={canWrite ? NO_ACTIONS_SPACE : undefined}
+      mark={MISSING_MARK}
+      title={t("DashboardMarkets.strategyRecord.title")}
+    />
+  );
+}
+
+/**
  * One Earn strategy's record page: where it stands, what the project holds in it, its details
  * and the questions a depositor asks, with the deposit and withdrawal dialogs Strategies opens.
  * Every read is the one Strategies makes (`useHoldingsSummary`, the shelves and the operations
@@ -161,10 +184,7 @@ export function EarnStrategyRecord({
     case "failed":
       body = (
         <>
-          <DashboardPageTitle
-            title={t("DashboardMarkets.strategyRecord.title")}
-            mark={MISSING_MARK}
-          />
+          <StrategyRecordMissingTitle />
           <ListEmptyState
             message={t("DashboardMarkets.strategyRecord.loadFailedTitle")}
             description={t("DashboardMarkets.strategyRecord.loadFailedBody")}
@@ -249,7 +269,7 @@ function StrategyRecordNotFound() {
   const href = useProjectHref();
   return (
     <>
-      <DashboardPageTitle title={t("DashboardMarkets.strategyRecord.title")} mark={MISSING_MARK} />
+      <StrategyRecordMissingTitle />
       <ListEmptyState
         message={t("DashboardMarkets.strategyRecord.notFoundTitle")}
         description={t("DashboardMarkets.strategyRecord.notFoundBody")}
@@ -329,6 +349,48 @@ type SharesBack =
 
 const SHARES_BACK_PENDING = { kind: "pending" } as const satisfies SharesBack;
 
+/**
+ * The reads the record's holdings come from, all Strategies' own. The witness of unrecorded
+ * shares is unavailable while a read it needs is in flight, so "holds nothing" waits for it
+ * rather than claiming an absence.
+ */
+function strategyRecordReads(
+  { allocation, balances, movingStrategyKeys, settlingStrategyKeys, shelf }: HoldingsSummary,
+  operations: EarnOperationsFeed["operations"],
+  feedPending: boolean
+): StrategyRecordReads {
+  const witnessPending =
+    allocation.unrecordedShareMints === undefined &&
+    !balances.walletsError &&
+    !balances.positionsError &&
+    !shelf.error &&
+    (balances.walletsLoading || balances.positionsLoading || shelf.strategies === undefined);
+  return {
+    positions: balances.positions,
+    positionsError: Boolean(balances.positionsError),
+    summary: balances.positionSummary,
+    lastCertifiedSummary: balances.lastCertifiedPositionSummary,
+    movingStrategyKeys,
+    settlingStrategyKeys,
+    unrecordedShareMints: allocation.unrecordedShareMints,
+    witnessPending,
+    refreshing: balances.balancesRefreshing,
+    operations,
+    feedPending,
+  };
+}
+
+/** Details' Funded from: the one wallet the holding is in, and since when; none with several. */
+function recordFundedFrom(
+  holdings: StrategyRecordHoldings,
+  walletById: ReadonlyMap<string, EarnFundingWallet>,
+  t: Translate
+): { wallet: string; since: string | undefined } | undefined {
+  if (holdings.kind !== "held" || holdings.position.wallets.length !== 1) return undefined;
+  const [only] = holdings.position.wallets;
+  return { wallet: recordWalletName(only.walletId, walletById, t), since: only.since };
+}
+
 function StrategyRecordBody({
   ended,
   feedPending,
@@ -358,41 +420,12 @@ function StrategyRecordBody({
   const href = useProjectHref();
   const canWrite = useCanWrite();
   const { sdpEnvironment } = useDashboardWorkspace();
-  const { allocation, balances, movingStrategyKeys, settlingStrategyKeys, shelf } = summary;
-  const {
-    positions,
-    positionsError,
-    positionsLoading,
-    positionSummary,
-    lastCertifiedPositionSummary,
-    wallets,
-    walletsError,
-    walletsLoading,
-    balancesRefreshing,
-  } = balances;
-
-  // The witness of unrecorded shares is unavailable while a read it needs is in flight, so
-  // "holds nothing" waits for it rather than claiming an absence.
-  const witnessPending =
-    allocation.unrecordedShareMints === undefined &&
-    !walletsError &&
-    !positionsError &&
-    !shelf.error &&
-    (walletsLoading || positionsLoading || shelf.strategies === undefined);
-  const reads: StrategyRecordReads = {
-    positions,
-    positionsError: Boolean(positionsError),
-    summary: positionSummary,
-    lastCertifiedSummary: lastCertifiedPositionSummary,
-    movingStrategyKeys,
-    settlingStrategyKeys,
-    unrecordedShareMints: allocation.unrecordedShareMints,
-    witnessPending,
-    refreshing: balancesRefreshing,
-    operations,
-    feedPending,
-  };
-  const holdings = strategyRecordHoldings(strategy, reads);
+  const { balances, shelf } = summary;
+  const { positions, positionsError, wallets } = balances;
+  const holdings = strategyRecordHoldings(
+    strategy,
+    strategyRecordReads(summary, operations, feedPending)
+  );
   const strategyPositions = useMemo(
     () => strategyRecordPositions(strategy, positions),
     [positions, strategy]
@@ -511,22 +544,12 @@ function StrategyRecordBody({
             state={state}
             strategy={strategy}
           />
-          {holdings.kind === "held" ? (
-            <StrategyRecordPositionBlock
-              apy={facts.apy}
-              position={holdings.position}
-              strategy={strategy}
-            />
-          ) : holdings.kind === "loading" ? (
-            <StrategyRecordPositionSkeleton />
-          ) : (
-            <StrategyRecordApyBlock
-              apy={facts.apy}
-              failed={holdings.kind === "failed"}
-              onRetry={summary.retryFailedReads}
-              strategy={strategy}
-            />
-          )}
+          <StrategyRecordHoldingsBlock
+            apy={facts.apy}
+            holdings={holdings}
+            onRetry={summary.retryFailedReads}
+            strategy={strategy}
+          />
           {requests.length > 0 ? (
             <StrategyRecordRequests
               requests={requests}
@@ -543,14 +566,7 @@ function StrategyRecordBody({
           ) : null}
           <StrategyRecordDetails
             facts={facts}
-            fundedFrom={
-              holdings.kind === "held" && holdings.position.wallets.length === 1
-                ? {
-                    wallet: recordWalletName(holdings.position.wallets[0].walletId, walletById, t),
-                    since: holdings.position.wallets[0].since,
-                  }
-                : undefined
-            }
+            fundedFrom={recordFundedFrom(holdings, walletById, t)}
             incoming={incoming.total}
             lastTransaction={lastTransaction}
             strategy={strategy}
@@ -750,14 +766,9 @@ function bandCopy(
       if (holdings.kind === "none" && holdings.withdrewAll) {
         return { word, body: t("DashboardMarkets.strategyRecord.stateReopenBody") };
       }
+      // Deposit offers the strategy's own token only, so the band promises no swap.
       if (symbol === undefined) return { word, body: undefined };
-      return {
-        word,
-        body:
-          strategy.hostCluster === "mainnet-beta"
-            ? t("DashboardMarkets.strategyRecord.stateOpenSwapBody", { symbol })
-            : t("DashboardMarkets.strategyRecord.stateOpenBody", { symbol }),
-      };
+      return { word, body: t("DashboardMarkets.strategyRecord.stateOpenBody", { symbol }) };
     }
     case "closed":
       return {
@@ -910,6 +921,111 @@ function earnedReading(value: string, mint: string, locale: string) {
 
 const HERO_FIGURE = "flex h-11 items-center text-amount font-medium text-primary tabular-nums";
 
+/** Why an amount reads no figure: a value with no mint to name it cannot be read. */
+function mintlessFigure(
+  figure: RecordFigure<string>
+): Exclude<RecordFigure<string>, { kind: "value" }> {
+  return figure.kind === "value" ? { kind: "unread" } : figure;
+}
+
+/** Position where the project holds the strategy, its skeleton while that reads, else the APY. */
+function StrategyRecordHoldingsBlock({
+  apy,
+  holdings,
+  onRetry,
+  strategy,
+}: {
+  apy: StrategyRecordFacts["apy"];
+  holdings: StrategyRecordHoldings;
+  onRetry: () => Promise<unknown>;
+  strategy: HoldingsStrategy;
+}) {
+  if (holdings.kind === "held") {
+    return (
+      <StrategyRecordPositionBlock apy={apy} position={holdings.position} strategy={strategy} />
+    );
+  }
+  if (holdings.kind === "loading") return <StrategyRecordPositionSkeleton />;
+  return (
+    <StrategyRecordApyBlock
+      apy={apy}
+      failed={holdings.kind === "failed"}
+      onRetry={onRetry}
+      strategy={strategy}
+    />
+  );
+}
+
+/** The position's value in its mint, large, with the mint's ticker beside it. */
+function PositionValueFigure({
+  figure,
+  mint,
+}: {
+  figure: RecordFigure<string>;
+  mint: string | undefined;
+}) {
+  const locale = useLocale();
+  if (figure.kind !== "value" || mint === undefined) {
+    return (
+      <div className="flex h-11 items-center text-quote">
+        <MissingFigure figure={mintlessFigure(figure)} refreshingClassName="h-9 w-56 max-w-full" />
+      </div>
+    );
+  }
+  return (
+    <p className={HERO_FIGURE}>
+      {formatTickerAmount(figure.value, mint, locale, true)}
+      <span className="ms-2 text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
+    </p>
+  );
+}
+
+/** Earned to date with its plus sign, or under Lost when the position is down. */
+function EarnedFact({ figure, mint }: { figure: RecordFigure<string>; mint: string | undefined }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const earned =
+    figure.kind === "value" && mint !== undefined
+      ? earnedReading(figure.value, mint, locale)
+      : undefined;
+  return (
+    <RecordFact
+      label={t(
+        earned?.loss
+          ? "DashboardMarkets.strategyRecord.lost"
+          : "DashboardMarkets.strategyRecord.earned"
+      )}
+    >
+      {earned ? (
+        <span className="tabular-nums">{earned.text}</span>
+      ) : (
+        <MissingFigure figure={mintlessFigure(figure)} />
+      )}
+    </RecordFact>
+  );
+}
+
+/** Net principal in the position's mint, with a minus once payouts exceed deposits. */
+function DepositedFact({
+  figure,
+  mint,
+}: {
+  figure: RecordFigure<string>;
+  mint: string | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  return (
+    <RecordFact label={t("DashboardMarkets.strategyRecord.deposited")}>
+      {figure.kind === "value" && mint !== undefined ? (
+        <span className="tabular-nums">{signedTickerAmount(figure.value, mint, locale)}</span>
+      ) : (
+        <MissingFigure figure={mintlessFigure(figure)} />
+      )}
+    </RecordFact>
+  );
+}
+
 /** What the project holds: the position's value, then earned, APY, deposited and shares. */
 function StrategyRecordPositionBlock({
   apy,
@@ -923,60 +1039,15 @@ function StrategyRecordPositionBlock({
   const t = useTranslations();
   const locale = useLocale();
   const mint = position.tokenMint ?? earnStrategyAsset(strategy)?.mint;
-  const earned =
-    position.earned.kind === "value" && mint !== undefined
-      ? earnedReading(position.earned.value, mint, locale)
-      : undefined;
   return (
     <RecordBlock quiet title={t("DashboardMarkets.strategyRecord.position")}>
       <div>
-        {position.value.kind === "value" && mint !== undefined ? (
-          <p className={HERO_FIGURE}>
-            {formatTickerAmount(position.value.value, mint, locale, true)}
-            <span className="ms-2 text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
-          </p>
-        ) : (
-          <div className="flex h-11 items-center text-quote">
-            {position.value.kind === "value" ? (
-              <span className={QUIET_FIGURE}>
-                {t("DashboardMarkets.strategyRecord.couldNotRead")}
-              </span>
-            ) : (
-              <MissingFigure figure={position.value} refreshingClassName="h-9 w-56 max-w-full" />
-            )}
-          </div>
-        )}
+        <PositionValueFigure figure={position.value} mint={mint} />
         <div className="mt-4">
           <RecordFactGrid columns={4}>
-            <RecordFact
-              label={t(
-                earned?.loss
-                  ? "DashboardMarkets.strategyRecord.lost"
-                  : "DashboardMarkets.strategyRecord.earned"
-              )}
-            >
-              {earned ? (
-                <span className="tabular-nums">{earned.text}</span>
-              ) : (
-                <MissingFigure
-                  figure={position.earned.kind === "value" ? { kind: "unread" } : position.earned}
-                />
-              )}
-            </RecordFact>
+            <EarnedFact figure={position.earned} mint={mint} />
             <ApyFact apy={apy} strategy={strategy} />
-            <RecordFact label={t("DashboardMarkets.strategyRecord.deposited")}>
-              {position.deposited.kind === "value" && mint !== undefined ? (
-                <span className="tabular-nums">
-                  {signedTickerAmount(position.deposited.value, mint, locale)}
-                </span>
-              ) : (
-                <MissingFigure
-                  figure={
-                    position.deposited.kind === "value" ? { kind: "unread" } : position.deposited
-                  }
-                />
-              )}
-            </RecordFact>
+            <DepositedFact figure={position.deposited} mint={mint} />
             <RecordFact label={t("DashboardMarkets.strategyRecord.sharesHeld")}>
               {position.shares.kind === "value" ? (
                 <span className="tabular-nums">
@@ -1130,6 +1201,7 @@ function requestAmount(operation: Operation, locale: string, t: Translate): stri
 const REQUEST_STATE_TONES = {
   ready: "attention",
   waiting: "progress",
+  checking: "progress",
   returning: "progress",
   returned: "neutral",
 } as const satisfies Record<StrategyRecordRequestState, StatusTone>;
@@ -1137,6 +1209,7 @@ const REQUEST_STATE_TONES = {
 const REQUEST_STATE_WORDS = {
   ready: "DashboardMarkets.strategyRecord.requestReady",
   waiting: "DashboardMarkets.strategyRecord.requestWaiting",
+  checking: "DashboardMarkets.strategyRecord.requestChecking",
   returning: "DashboardMarkets.strategyRecord.requestReturning",
   returned: "DashboardMarkets.strategyRecord.requestReturned",
 } as const satisfies Record<StrategyRecordRequestState, MessageKey>;
@@ -1166,6 +1239,8 @@ function requestLine(
       return date
         ? t("DashboardMarkets.strategyRecord.requestReadyViewerBody", { wallet, date })
         : t("DashboardMarkets.strategyRecord.requestReadyViewerUndatedBody", { wallet });
+    case "checking":
+      return t("DashboardMarkets.strategyRecord.requestCheckingBody", { provider, wallet });
     case "returning":
       return t("DashboardMarkets.strategyRecord.requestReturningBody", { wallet });
     case "returned":
