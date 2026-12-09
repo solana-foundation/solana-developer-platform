@@ -7,7 +7,7 @@
 --    credential's recorded primary vault. Then the vault is set exactly for
 --    Fireblocks Connections; a Fireblocks Connection left without one fails the
 --    migration.
--- 2. A Privy or Fireblocks credential stored before 0259 has no fingerprint, and
+-- 2. A Privy or Fireblocks credential stored before 0261 has no fingerprint, and
 --    none can be computed here. Each one still creating, pending or active is
 --    deactivated, with its Connections, through the same transitions the API
 --    makes: an active or failed Connection with no active wallet, or a pending
