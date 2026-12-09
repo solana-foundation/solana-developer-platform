@@ -3,12 +3,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { testApiKey } from "@/test/api-keys";
 import { dashboardDataResponse, stubDashboardFetch } from "@/test/dashboard-fetch";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { EnglishI18n } from "@/test/i18n";
+import { stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { FreshSWRCache } from "@/test/swr";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
@@ -41,6 +42,10 @@ function renderList(apiKeys: ApiKeyListItem[]) {
 function listedNames(): (string | null)[] {
   return screen.getAllByRole("link").map((link) => link.textContent);
 }
+
+beforeEach(() => {
+  stubMatchMedia();
+});
 
 afterEach(() => {
   cleanup();
