@@ -2729,9 +2729,9 @@ describe("provider credential lifecycle", () => {
       },
       {
         ...attempt,
-        outcome_event: "provider_credential_rotation_not_committed",
+        outcome_event: "provider_credential_rotation_failed",
         outcome_status: "failure",
-        failure_code: null,
+        failure_code: "credential_storage_unavailable",
       },
     ]);
     expect(
