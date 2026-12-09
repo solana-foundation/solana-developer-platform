@@ -25,6 +25,7 @@ import { getDb } from "@/db/client";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import * as repositoryFactory from "@/db/repositories/repository-factory";
 import { createSystemPaymentRequestsRepository } from "@/db/repositories/repository-factory";
+import * as walletWatchNotifications from "@/db/wallet-watch-notifications";
 import { app } from "@/index";
 import { AuditService } from "@/services/audit.service";
 import { PAY_SPONSOR_SIGNATURES_PER_HOUR } from "@/services/payments/payment-request-sponsorship";
@@ -538,6 +539,26 @@ describe("Public payment request routes", () => {
 
       expect(secondBody.transaction).toBe(firstBody.transaction);
       expect(sponsorship).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the watcher to watch the destination on every signed answer, a replay included", async () => {
+      stubSponsorship();
+      const leases = vi.spyOn(walletWatchNotifications, "notifyWalletChannel");
+      onTestFinished(() => leases.mockRestore());
+      const request = await createAwaitingPaymentRequest(SANDBOX_REQUEST_WALLET);
+
+      expect((await postTransaction(request.public_token)).status).toBe(200);
+      expect((await postTransaction(request.public_token)).status).toBe(200);
+
+      const lease = {
+        environment: "sandbox",
+        walletId: request.wallet_id,
+        address: request.destination_address,
+      };
+      expect(leases.mock.calls).toEqual([
+        [expect.anything(), walletWatchNotifications.WALLET_WATCH_CHANNEL, lease],
+        [expect.anything(), walletWatchNotifications.WALLET_WATCH_CHANNEL, lease],
+      ]);
     });
 
     it("stops sponsoring a production request once its organization loses the entitlement (APE-351)", async () => {

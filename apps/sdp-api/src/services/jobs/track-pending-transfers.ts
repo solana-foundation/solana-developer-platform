@@ -380,6 +380,23 @@ export async function trackPendingTransfers(env: Env): Promise<void> {
   await failStrandedTransferBatches(env, now);
 }
 
+/**
+ * The chain reads of {@link trackPendingTransfers} for one wallet's transfers only, for a wake on
+ * that wallet's change: its processing transfers' statuses and its confirmed transfers'
+ * finalization. Recovery and batch settlement stay on the schedule. A wallet with no transfer in
+ * flight costs two indexed queries and no RPC.
+ *
+ * @param env - Worker environment.
+ * @param walletId - The wallet whose change woke the tracker.
+ */
+export async function trackWalletTransfers(env: Env, walletId: string): Promise<void> {
+  const repo = createSystemPaymentsRepository(env);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  await syncProcessingTransfersOnChain(env, repo, nowIso, walletId);
+  await finalizeConfirmedTransfers(repo, now, nowIso, walletId);
+}
+
 const STRANDED_BATCH_PAGE_SIZE = 50;
 
 /**
@@ -490,7 +507,8 @@ async function blockHeightPastAnUnsentAttempt(
 async function finalizeConfirmedTransfers(
   repo: PaymentsRepository,
   now: Date,
-  nowIso: string
+  nowIso: string,
+  walletId?: string
 ): Promise<void> {
   const windowFloor = new Date(now.getTime() - CONFIRMED_FINALIZATION_WINDOW_MS).toISOString();
   const { valid: confirmedTransfers, invalid } = partitionByValidStoredSignature(
@@ -498,6 +516,7 @@ async function finalizeConfirmedTransfers(
       environment: currentClusterScope().environment,
       confirmedAfter: windowFloor,
       limit: MAX_SIGNATURES_PER_BATCH,
+      walletId,
     })
   );
 
@@ -655,12 +674,14 @@ async function recoverStuckProcessingTransfers(
 async function syncProcessingTransfersOnChain(
   env: Env,
   repo: PaymentsRepository,
-  nowIso: string
+  nowIso: string,
+  walletId?: string
 ): Promise<void> {
   const { valid: processingWithSig, invalid } = partitionByValidStoredSignature(
     await repo.listProcessingSignedSubmissions({
       environment: currentClusterScope().environment,
       limit: MAX_SIGNATURES_PER_BATCH,
+      walletId,
     })
   );
 

@@ -327,3 +327,30 @@ it("holds hinted reads, watched or new, until a rate limit's Retry-After passes"
   expect(read.mock.calls[1]?.[0]).toContain("watched");
   release();
 });
+
+it("reads a row hinted mid-batch once more, even when the in-flight answer ended its watch", async () => {
+  vi.useFakeTimers();
+  let finish: (operations: readonly Operation[]) => void = () => {};
+  const read = vi
+    .fn<(ids: readonly string[]) => Promise<readonly Operation[]>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    )
+    .mockImplementation(async (ids) => ids.map((id) => operation(id, "completed")));
+  const { observer, publish } = createObserver(read);
+  const release = observer.retain();
+  observer.hint("op");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  // The worker completes the operation while the first read is still in flight.
+  observer.hint("op");
+  // The in-flight answer predates it: `settling` leaves SDP's pipeline and ends the watch.
+  finish([operation("op", "settling")]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenLastCalledWith([operation("op", "completed")]);
+  release();
+});

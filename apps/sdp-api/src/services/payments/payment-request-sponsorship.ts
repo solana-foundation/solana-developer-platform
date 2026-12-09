@@ -138,6 +138,22 @@ export async function issuePaymentRequestTransaction(
     reference: Address;
   }
 ): Promise<SponsoredPaymentTransaction> {
+  const issued = await issueSponsoredTransaction(c, params);
+  // Every signed answer, a replay of saved bytes included, renews the watch: a payer retrying
+  // after a watcher restart still settles on the wake, not the slow poll.
+  if (issued.kind === "signed") leaseDestinationWatch(c.env, params.request);
+  return issued;
+}
+
+async function issueSponsoredTransaction(
+  c: Context<{ Bindings: Env }>,
+  params: {
+    request: PayablePaymentRequest;
+    payer: Address;
+    recipient: Address;
+    reference: Address;
+  }
+): Promise<SponsoredPaymentTransaction> {
   const { request, payer } = params;
   const repository = createSystemPaymentRequestsRepository(c.env);
   const rpc = createClusterRpc();
@@ -347,9 +363,7 @@ export async function issuePaymentRequestTransaction(
     throw rateLimited("Another payer holds this payment request's sponsored transaction");
   }
 
-  const signed = await signAndStore(unsignedBase64);
-  leaseDestinationWatch(c.env, request);
-  return signed;
+  return signAndStore(unsignedBase64);
 }
 
 /**

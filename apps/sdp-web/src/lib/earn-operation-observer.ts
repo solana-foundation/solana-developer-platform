@@ -47,6 +47,11 @@ export class EarnOperationObserver {
   private running = false;
   /** A Retry-After the API sent applies to the caller, not one row: no batch reads before it. */
   private retryAt = 0;
+  /**
+   * Hints that arrived while a batch was in flight: its response may predate the change (and end
+   * the watch on an older status), so each is read once more after it lands.
+   */
+  private readonly hintedDuringRead = new Set<string>();
 
   constructor(private readonly ports: ObserverPorts) {}
 
@@ -105,6 +110,7 @@ export class EarnOperationObserver {
   hint(id: string): void {
     this.unavailable.delete(id);
     this.retired.delete(id);
+    if (this.running) this.hintedDuringRead.add(id);
     const watch = this.watches.get(id);
     if (watch) {
       if (watch.failures === 0) watch.nextAt = Math.min(watch.nextAt, Date.now());
@@ -139,6 +145,17 @@ export class EarnOperationObserver {
           Math.min(2 ** watch.failures * 1_000, MAX_RETRY_MS),
           retryAfter === undefined ? 0 : retryAfter * 1_000
         );
+    }
+  }
+
+  /** Queue another read for each row hinted while the batch was in flight. */
+  private replayHintsDuringRead(): void {
+    const hinted = [...this.hintedDuringRead];
+    this.hintedDuringRead.clear();
+    for (const id of hinted) {
+      const watch = this.watches.get(id);
+      if (watch === undefined) this.recover([id]);
+      else if (watch.failures === 0) watch.nextAt = Math.min(watch.nextAt, Date.now());
     }
   }
 
@@ -221,6 +238,7 @@ export class EarnOperationObserver {
         });
     } finally {
       this.running = false;
+      this.replayHintsDuringRead();
       this.schedule();
     }
   }

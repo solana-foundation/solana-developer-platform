@@ -1219,6 +1219,29 @@ describe("PaymentsRepository.listProcessingSignedSubmissions (postgres)", () => 
     expect(rows.map((row) => row.id)).toEqual([older, newer]);
   });
 
+  it("narrows to one wallet's transfers for a wake on that wallet's change", async () => {
+    const queued = await seedSignedSubmission({
+      suffix: "wallet",
+      projectId: TEST_PROJECT_ID,
+      custody: sandboxCustody,
+      signedAt: new Date().toISOString(),
+    });
+
+    const own = await repo.listProcessingSignedSubmissions({
+      environment: "sandbox",
+      limit: 10,
+      walletId: TEST_WALLET_ID,
+    });
+    const other = await repo.listProcessingSignedSubmissions({
+      environment: "sandbox",
+      limit: 10,
+      walletId: "wallet_not_this_one",
+    });
+
+    expect(own.map((row) => row.id)).toEqual([queued]);
+    expect(other).toEqual([]);
+  });
+
   it("refuses a tenant-scoped repository", async () => {
     const tenantRepo = createPostgresPaymentsRepository(
       getDb(env),
