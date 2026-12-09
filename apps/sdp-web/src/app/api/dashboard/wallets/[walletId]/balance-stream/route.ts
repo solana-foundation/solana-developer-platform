@@ -19,7 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ wall
     { method: "GET", headers: { Accept: "text/event-stream" }, signal: request.signal }
   );
   if (!upstream.ok || upstream.body === null) {
-    return new Response(await upstream.text().catch(() => ""), {
+    return new Response(await upstream.text(), {
       status: upstream.status,
       headers: { "Content-Type": upstream.headers.get("Content-Type") ?? "application/json" },
     });
