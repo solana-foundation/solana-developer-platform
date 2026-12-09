@@ -303,3 +303,27 @@ it("reads a hinted operation in the next batch, watched or not, within the batch
   expect(read).toHaveBeenCalledTimes(1);
   release();
 });
+
+it("holds hinted reads, watched or new, until a rate limit's Retry-After passes", async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .fn<(ids: readonly string[]) => Promise<readonly Operation[]>>()
+    .mockRejectedValueOnce(new EarnApiError(429, undefined, "Busy", 10))
+    .mockImplementation(async (ids) => ids.map((id) => operation(id, "completed")));
+  const { observer } = createObserver(read);
+  const release = observer.retain();
+  observer.hint("watched");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  // Hints keep arriving while the API asks the dashboard to wait 10 s.
+  for (let second = 0; second < 9; second += 1) {
+    observer.hint("watched");
+    observer.hint(`new-${second}`);
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls[1]?.[0]).toContain("watched");
+  release();
+});

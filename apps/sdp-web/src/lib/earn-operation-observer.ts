@@ -45,6 +45,8 @@ export class EarnOperationObserver {
   private consumers = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
+  /** A Retry-After the API sent applies to the caller, not one row: no batch reads before it. */
+  private retryAt = 0;
 
   constructor(private readonly ports: ObserverPorts) {}
 
@@ -98,13 +100,14 @@ export class EarnOperationObserver {
    * A pushed hint that the operation changed: read it in the next batch, watched or not, so the
    * change shows within the observer's one-batch-a-second budget instead of on the feed's poll.
    * Reading a hinted ID that is not this project's, or no longer exists, costs one missed read.
+   * A hint never shortens a failure's backoff or the API's Retry-After.
    */
   hint(id: string): void {
     this.unavailable.delete(id);
     this.retired.delete(id);
     const watch = this.watches.get(id);
     if (watch) {
-      watch.nextAt = Math.min(watch.nextAt, Date.now());
+      if (watch.failures === 0) watch.nextAt = Math.min(watch.nextAt, Date.now());
       this.schedule();
       return;
     }
@@ -128,6 +131,8 @@ export class EarnOperationObserver {
       if (this.watches.get(id) !== watch) continue;
       watch.failures += 1;
       const retryAfter = cause instanceof EarnApiError ? cause.retryAfterSeconds : undefined;
+      if (retryAfter !== undefined)
+        this.retryAt = Math.max(this.retryAt, Date.now() + retryAfter * 1_000);
       watch.nextAt =
         Date.now() +
         Math.max(
@@ -158,6 +163,10 @@ export class EarnOperationObserver {
       return;
     }
     const now = Date.now();
+    if (now < this.retryAt) {
+      this.schedule();
+      return;
+    }
     for (const [id, watch] of this.watches) {
       if (now - watch.startedAt >= WATCH_WINDOW_MS) {
         this.watches.delete(id);

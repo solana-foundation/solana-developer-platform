@@ -230,12 +230,14 @@ async function runSlot(
 /** The least time between two wallet-change wakes of one job in one environment. */
 const WALLET_WAKE_MIN_INTERVAL_MS = 2_000;
 /**
- * When the hot lane checks a changed wallet: around finality (32 slots, about 13 s, after the
- * confirmed change), then spaced retries for a slow root. The scheduled 30 s slot still runs.
+ * When the hot lane checks a changed wallet. A payment settles only on a finalized read: on
+ * mainnet and devnet that follows the confirmed change by a slot or two, so the first checks run
+ * at once and after the throttle; a cluster that still finalizes 32 slots behind (surfpool, a
+ * test validator) settles at the later ones. The scheduled 30 s slot still runs.
  */
-const HOT_LANE_WAKE_DELAYS_MS = [13_000, 15_000, 18_000, 23_000] as const;
-/** The transfer tracker records `confirmed` at once and `finalized` around finality. */
-const TRANSFER_WAKE_DELAYS_MS = [0, 14_000] as const;
+const HOT_LANE_WAKE_DELAYS_MS = [0, 2_000, 13_000, 18_000] as const;
+/** The transfer tracker records `confirmed` and `finalized`, on the same schedule. */
+const TRANSFER_WAKE_DELAYS_MS = [0, 2_000, 14_000] as const;
 
 function registrationKey(cron: string, environment: SdpEnvironment | null): string {
   return `${cron} ${environment ?? "global"}`;
@@ -285,18 +287,24 @@ export function startCron(deps: CronDeps): CronHandle | null {
   for (const environment of operationEnvironments) {
     const hot = coalescedWake(
       WALLET_WAKE_MIN_INTERVAL_MS,
-      async () => {
-        const wallets = [...(hotWallets.get(environment) ?? [])];
-        hotWallets.get(environment)?.clear();
-        for (const walletId of wallets) {
-          await runWithLogContext({ cron: `${paymentRequestsHotCron.name}:wallet` }, () =>
-            runWithSystemDatabaseIdentity(`cron:${paymentRequestsHotCron.name}`, () =>
-              runInEnvironmentClusterScope(environment, () =>
-                reconcileHotPaymentRequests(deps.env, walletId)
+      () => {
+        // Handed to the background runner so shutdown waits for a check mid-settlement.
+        const run = (async () => {
+          const wallets = [...(hotWallets.get(environment) ?? [])];
+          hotWallets.get(environment)?.clear();
+          for (const walletId of wallets) {
+            if (stopping) return;
+            await runWithLogContext({ cron: `${paymentRequestsHotCron.name}:wallet` }, () =>
+              runWithSystemDatabaseIdentity(`cron:${paymentRequestsHotCron.name}`, () =>
+                runInEnvironmentClusterScope(environment, () =>
+                  reconcileHotPaymentRequests(deps.env, walletId)
+                )
               )
-            )
-          );
-        }
+            );
+          }
+        })();
+        deps.bg.run(run);
+        return run;
       },
       (error) => getLogger().warn({ error, environment }, "wallet wake: hot lane failed")
     );
@@ -311,9 +319,9 @@ export function startCron(deps: CronDeps): CronHandle | null {
   }
 
   // A change arrives at `confirmed`, but a payment settles and a transfer finalizes only on a
-  // finalized read, about 32 slots later. So the hot lane is woken around finality, not at once,
-  // and a newer change of the same wallet restarts its follow-ups. Each follow-up costs one
-  // database check once nothing is waiting on that wallet.
+  // finalized read. So each wake is followed by checks spaced to the cluster's finality, and a
+  // newer change of the same wallet restarts them. A follow-up costs one database check once
+  // nothing is waiting on that wallet.
   const followUps = new Map<string, ReturnType<typeof setTimeout>[]>();
   const wakeLater = (key: string, delays: readonly number[], wake: () => void) => {
     for (const timer of followUps.get(key) ?? []) clearTimeout(timer);

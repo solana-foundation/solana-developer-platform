@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, type MockInstance, vi } from "vitest";
+import * as dashboardFetch from "./dashboard-fetch";
 import { resetProjectChangesForTests, subscribeToProjectChanges } from "./project-changes";
 
-const transport = vi.hoisted(() => vi.fn());
-vi.mock("./dashboard-fetch", () => ({ dashboardRequest: transport }));
+let transport: MockInstance<typeof dashboardFetch.dashboardRequest>;
 
 /** A stream the test writes SSE frames into. */
 function openStream() {
@@ -24,11 +24,12 @@ function openStream() {
 }
 
 beforeEach(() => {
+  transport = vi.spyOn(dashboardFetch, "dashboardRequest");
   window.history.replaceState(null, "", "/dashboard/prj_abc/payments/requests/preq_1");
 });
 afterEach(() => {
   resetProjectChangesForTests();
-  transport.mockReset();
+  transport.mockRestore();
   vi.useRealTimers();
 });
 
