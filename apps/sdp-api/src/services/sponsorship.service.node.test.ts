@@ -297,21 +297,33 @@ describe("sponsorship identity boundary", () => {
     ).toEqual([]);
   });
 
-  // Self-hosted signs with no budget preflight: every self-hosted case here resolves without one.
-  it.each(["managed", "local"] as const)(
-    "prices a %s sponsor signature for the budget before Kora signs",
-    async (mode) => {
-      vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
-      const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
-      const feePayment = feePaymentIn(mode, signAsFeePayer, SIGNING_WALLET, "payments.transfer");
+  // With the network unreachable, only a managed sponsor refuses: local and self-hosted sign
+  // with no budget preflight.
+  it("prices a managed sponsor signature for the budget before Kora signs", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+    const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
+    const feePayment = feePaymentIn("managed", signAsFeePayer, SIGNING_WALLET, "payments.transfer");
 
-      await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
-        code: "PROVIDER_NOT_AVAILABLE",
-        message: "Sponsorship preflight is unavailable",
-      });
-      expect(signAsFeePayer).not.toHaveBeenCalled();
-    }
-  );
+    await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
+      code: "PROVIDER_NOT_AVAILABLE",
+      message: "Sponsorship preflight is unavailable",
+    });
+    expect(signAsFeePayer).not.toHaveBeenCalled();
+  });
+  it("signs a local sponsor signature with no budget preflight, as self-hosted does", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+    const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
+    const feePayment = feePaymentIn(
+      "local",
+      async () => signedTransaction,
+      SIGNING_WALLET,
+      "payments.transfer"
+    );
+
+    await expect(feePayment.signAsFeePayer(buildTransaction())).resolves.toStrictEqual(
+      signedTransaction
+    );
+  });
   it("refuses a self-hosted sponsor signature for a start the organization may not make", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(
       admittedMoneyFacts({ organizationStatus: "deleted" })
