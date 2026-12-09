@@ -1,12 +1,11 @@
 "use server";
 
 import { auth } from "@clerk/nextjs/server";
-import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 import { getTranslations } from "@/i18n/server";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
-import { createSdpApiClient, requestProjectHref, requestProjectId } from "@/lib/sdp-api";
+import { createSdpApiClient, requestProjectId } from "@/lib/sdp-api";
+import { readableApiError } from "@/lib/sdp-api-error";
 import {
   type ApiKeyAuthoringDraft,
   type ApiKeyAuthoringMode,
@@ -14,7 +13,6 @@ import {
 } from "./api-key-authoring";
 import {
   API_KEY_FLASH_COOKIE,
-  API_KEYS_PAGE_PATH,
   type ApiKeyFlash,
   apiKeyFlashCookieOptions,
   apiKeyFlashMaxAgeSeconds,
@@ -65,7 +63,7 @@ export interface SaveApiKeyAuthoringInput {
 }
 
 export type SaveApiKeyAuthoringResult =
-  | { ok: true; message: string }
+  | { ok: true; message: string; keyId: string }
   | { ok: false; message: string };
 
 function parseOptionalExpiration(value: string): string | null {
@@ -220,10 +218,10 @@ export async function saveApiKeyAuthoringAction(
         key: created.apiKey.key,
         keyPrefix: created.apiKey.keyPrefix,
       });
-      revalidatePath(await requestProjectHref(API_KEYS_PAGE_PATH), "page");
       return {
         ok: true,
         message: t("DashboardCustody.apiKeyCreated", { name: created.apiKey.name }),
+        keyId: created.apiKey.id,
       };
     }
 
@@ -251,14 +249,10 @@ export async function saveApiKeyAuthoringAction(
       level: "success",
       message: t("DashboardCustody.apiKeyUpdated", { name: input.draft.name.trim() }),
     });
-    revalidatePath(await requestProjectHref(API_KEYS_PAGE_PATH), "page");
-    revalidatePath(
-      await requestProjectHref(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}/edit`),
-      "page"
-    );
     return {
       ok: true,
       message: t("DashboardCustody.apiKeyUpdated", { name: input.draft.name.trim() }),
+      keyId,
     };
   } catch (error) {
     return {
@@ -268,32 +262,24 @@ export async function saveApiKeyAuthoringAction(
   }
 }
 
-export async function rotateApiKeyAction(formData: FormData) {
-  const t = await getTranslations();
-  const keyId = String(formData.get("keyId") ?? "").trim();
+export type RotateApiKeyResult = { ok: true; keyId: string } | { ok: false; message: string };
 
-  if (!keyId) {
-    await setFlash({
-      level: "error",
-      message: t("DashboardCustody.missingApiKeyIdForRotation"),
-    });
-    redirect(await requestProjectHref(API_KEYS_PAGE_PATH));
+/**
+ * Rotates a key. The new secret goes into the one-time flash for the new key's page, so the
+ * caller only learns the new key's id.
+ */
+export async function rotateApiKeyAction(keyId: string): Promise<RotateApiKeyResult> {
+  const t = await getTranslations();
+  const id = keyId.trim();
+  if (!id) {
+    return { ok: false, message: t("DashboardCustody.missingApiKeyIdForRotation") };
   }
 
   try {
     const client = await createSdpApiClient();
     const response = await client.fetch<{
-      apiKey: {
-        id: string;
-        name: string;
-        key: string;
-        keyPrefix: string;
-      };
-      previousKey: {
-        id: string;
-        revokedAt: string;
-      };
-    }>(`/v1/api-keys/${encodeURIComponent(keyId)}/rotate`, {
+      apiKey: { id: string; key: string; keyPrefix: string };
+    }>(`/v1/api-keys/${encodeURIComponent(id)}/rotate`, {
       method: "POST",
       body: JSON.stringify({}),
     });
@@ -304,15 +290,13 @@ export async function rotateApiKeyAction(formData: FormData) {
       key: response.apiKey.key,
       keyPrefix: response.apiKey.keyPrefix,
     });
+    return { ok: true, keyId: response.apiKey.id };
   } catch (error) {
-    await setFlash({
-      level: "error",
-      message: t("DashboardCustody.apiKeyRotateFailed", { error: extractErrorMessage(error) }),
-    });
+    return {
+      ok: false,
+      message: t("DashboardCustody.apiKeyRotateFailed", { error: readableApiError(error) }),
+    };
   }
-
-  revalidatePath(await requestProjectHref(API_KEYS_PAGE_PATH), "page");
-  redirect(await requestProjectHref(API_KEYS_PAGE_PATH));
 }
 
 export async function deactivateApiKeyInlineAction(input: {
@@ -321,10 +305,5 @@ export async function deactivateApiKeyInlineAction(input: {
   confirmation: string;
   cancelRecurringPayments?: boolean;
 }): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
-  const result = await deactivateApiKeyRequest(input);
-  if (result.ok) {
-    revalidatePath(await requestProjectHref(API_KEYS_PAGE_PATH), "page");
-  }
-
-  return result;
+  return deactivateApiKeyRequest(input);
 }

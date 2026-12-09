@@ -12,6 +12,7 @@ import { CircleCheck, FileText, Globe, KeyRound, Layers, Search, Wallet } from "
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { useSWRConfig } from "swr";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
@@ -31,6 +32,7 @@ import {
 } from "./api-key-authoring";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import { ApiKeyGrantPicker } from "./api-key-grant-picker";
+import { apiKeysQueryKeys } from "./api-keys-query-key";
 
 const API_KEYS_PATH = "/dashboard/api-keys";
 
@@ -572,6 +574,7 @@ export function ApiKeyAuthoringWorkspace({
   const t = useTranslations();
   const router = useRouter();
   const href = useProjectHref();
+  const { mutate } = useSWRConfig();
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");
   const [draft, setDraft] = useState(() => draftFromInitialKey(initialKey));
@@ -619,8 +622,11 @@ export function ApiKeyAuthoringWorkspace({
       if (mode === "create" && selectedProjectId) {
         invalidateQuickStartStatus();
       }
-      router.push(href(API_KEYS_PATH));
-      router.refresh();
+      await Promise.all([
+        mutate(apiKeysQueryKeys.list()),
+        mutate(apiKeysQueryKeys.detail(result.keyId)),
+      ]);
+      router.push(href(`${API_KEYS_PATH}/${encodeURIComponent(result.keyId)}`));
     });
   };
 
@@ -635,7 +641,13 @@ export function ApiKeyAuthoringWorkspace({
 
   const handleBack = () => {
     if (currentStepIndex === 0) {
-      router.push(href(API_KEYS_PATH));
+      router.push(
+        href(
+          initialKey === undefined
+            ? API_KEYS_PATH
+            : `${API_KEYS_PATH}/${encodeURIComponent(initialKey.id)}`
+        )
+      );
       return;
     }
     setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex - 1]);
