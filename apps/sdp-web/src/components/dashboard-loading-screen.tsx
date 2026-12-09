@@ -45,7 +45,7 @@ export function DashboardLoadingScreen({
       contentWidthClass={config.contentWidthClass ?? "max-w-5xl"}
       hideTitle={config.hideTitle}
     >
-      <PageLoading assetProfilesEnabled={flags?.assetProfiles} flags={flags} tab={tab} />
+      <PageLoading flags={flags} tab={tab} />
     </FullscreenLoadingIndicator>
   );
 }

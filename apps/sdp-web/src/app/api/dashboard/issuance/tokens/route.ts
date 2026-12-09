@@ -8,7 +8,6 @@ import {
   fetchIssuanceTokensPage,
   type IssuanceTokensPage,
 } from "@/app/(session)/dashboard/[projectId]/issuance/issuance-tokens.data";
-import { assetProfiles } from "@/flags";
 import { dashboardJson } from "@/lib/dashboard-response";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { createSdpApiClient } from "@/lib/sdp-api";
@@ -41,10 +40,9 @@ export async function GET(request: Request) {
 
   try {
     query = parseIssuanceListRequestQuery(new URL(request.url).searchParams);
-    const [apiClient, assetProfilesEnabled] = await Promise.all([
-      createSdpApiClient(trace.childContext("route.dashboard.issuance.tokens.api")),
-      assetProfiles(),
-    ]);
+    const apiClient = await createSdpApiClient(
+      trace.childContext("route.dashboard.issuance.tokens.api")
+    );
 
     const page = await trace.step("fetch_tokens_page", () =>
       fetchIssuanceTokensPage(apiClient.request, query)
@@ -59,11 +57,9 @@ export async function GET(request: Request) {
       });
     }
 
-    const tokens = assetProfilesEnabled
-      ? await trace.step("attach_asset_profiles", () =>
-          attachIssuanceAssetProfiles(apiClient.request, page.tokens)
-        )
-      : page.tokens;
+    const tokens = await trace.step("attach_asset_profiles", () =>
+      attachIssuanceAssetProfiles(apiClient.request, page.tokens)
+    );
 
     trace.log({
       ok: true,

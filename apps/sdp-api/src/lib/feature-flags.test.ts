@@ -20,7 +20,6 @@ import { describe, expect, it } from "vitest";
 import type { Env } from "@/types/env";
 import {
   assertSdpReleaseChannelConfigured,
-  isAssetProfilesEnabled,
   isCustodyProviderAvailable,
   isEarnEnabled,
   isEarnHastraDexExitConfigured,
@@ -32,60 +31,6 @@ import {
 
 // The channel with every module, so these cases exercise each flag on its own.
 const EXPERIMENTAL = { SDP_RELEASE_CHANNEL: "experimental" } as const;
-
-describe("isAssetProfilesEnabled", () => {
-  it.each([undefined, "managed"] as const)(
-    "keeps the managed API capability available when deployment mode is %s",
-    (deploymentMode) => {
-      expect(
-        isAssetProfilesEnabled({
-          ...EXPERIMENTAL,
-          ENVIRONMENT: "production",
-          SDP_DEPLOYMENT_MODE: deploymentMode,
-        })
-      ).toBe(true);
-    }
-  );
-
-  it.each([undefined, "", "false", "0", "off"])(
-    "enables Asset Profiles in development when the flag is %s",
-    (flag) => {
-      expect(
-        isAssetProfilesEnabled({
-          ...EXPERIMENTAL,
-          ENVIRONMENT: "development",
-          SDP_FLAG_ASSET_PROFILES: flag,
-          SDP_DEPLOYMENT_MODE: "self_hosted",
-        })
-      ).toBe(true);
-    }
-  );
-
-  it.each([undefined, "", "false", "0", "off"])(
-    "keeps Asset Profiles disabled in production when the flag is %s",
-    (flag) => {
-      expect(
-        isAssetProfilesEnabled({
-          ...EXPERIMENTAL,
-          ENVIRONMENT: "production",
-          SDP_FLAG_ASSET_PROFILES: flag,
-          SDP_DEPLOYMENT_MODE: "self_hosted",
-        })
-      ).toBe(false);
-    }
-  );
-
-  it.each(["1", "true", " TRUE ", "yes", "on"])("honors the production opt-in value %s", (flag) => {
-    expect(
-      isAssetProfilesEnabled({
-        ...EXPERIMENTAL,
-        ENVIRONMENT: "production",
-        SDP_FLAG_ASSET_PROFILES: flag,
-        SDP_DEPLOYMENT_MODE: "self_hosted",
-      })
-    ).toBe(true);
-  });
-});
 
 describe("isPrivateChannelsEnabled", () => {
   it.each([undefined, "", "false", "0", "off"])("is disabled when the flag is %s", (flag) => {
@@ -304,12 +249,9 @@ describe("release channels", () => {
       SDP_RELEASE_CHANNEL: " stable ",
       PRIVATE_CHANNELS_ENABLED: "true",
       HELIUS_RINGS_ENABLED: "true",
-      SDP_FLAG_ASSET_PROFILES: "true",
     } as Env;
 
     expect(isPrivateChannelsEnabled(env)).toBe(false);
     expect(isHeliusRingsEnabled(env)).toBe(false);
-    expect(isAssetProfilesEnabled({ ...env, SDP_DEPLOYMENT_MODE: "managed" })).toBe(false);
-    expect(isAssetProfilesEnabled({ ...env, SDP_DEPLOYMENT_MODE: "self_hosted" })).toBe(false);
   });
 });

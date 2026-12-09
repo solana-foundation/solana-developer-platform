@@ -55,7 +55,6 @@ import type { DashboardFlags } from "@/flags/dashboard";
 import type { DashboardLoadingRoute } from "@/lib/dashboard-navigation-loading";
 
 interface PageLoadingProps {
-  assetProfilesEnabled?: boolean;
   /** The shell's flag snapshot, for skeletons that draw only what the page will render. */
   flags?: DashboardFlags;
   /**

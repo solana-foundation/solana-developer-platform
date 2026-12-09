@@ -371,8 +371,7 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   v1.route("/members", members);
   v1.route("/projects", projects);
   // Asset profiles live under the issuance namespace, as a sibling of
-  // /issuance/tokens. The router is self-contained (own auth + feature-flag + project
-  // middleware).
+  // /issuance/tokens. The router is self-contained (own auth + project middleware).
   v1.use("/issuance/*", requireModule("issuance"));
   v1.route("/issuance/asset-profiles", assetProfiles);
   v1.route("/issuance", issuance);
