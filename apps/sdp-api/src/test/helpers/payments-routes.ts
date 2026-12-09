@@ -16,7 +16,7 @@ import {
 } from "@solana/kit";
 import * as subscriptionsProgram from "@solana/subscriptions";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
-import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import * as tokenAccounts from "@/routes/payments/token-accounts";
@@ -27,7 +27,7 @@ import { clerkAdminHeaders } from "@/test/helpers/clerk-member";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
@@ -214,8 +214,7 @@ export async function seedCachedKey(override: Partial<SeededApiKey>): Promise<vo
 }
 
 /**
- * Give a project a BYOK Privy wallet, the only custody Production allows (HOO-1970), with the
- * custody encryption key the connection's stored credential needs set for the current test.
+ * Give a project a BYOK Privy wallet, the only custody Production allows (HOO-1970).
  *
  * @param tenant - The project's owner and the wallet to seed.
  * @param tenant.organizationId - The organization that owns the project.
@@ -233,23 +232,13 @@ export async function seedProjectPrivyWallet(tenant: {
   publicKey: string;
 }): Promise<string> {
   const walletId = `privy_${tenant.custodyWalletId}`;
-  const originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
-  env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 41).toString("base64");
-  onTestFinished(() => {
-    env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
-  });
   await seedTestPrivyConnection(getDb(env), {
     organizationId: tenant.organizationId,
     projectId: tenant.projectId,
     connectionId: `cconn_${tenant.custodyWalletId}`,
     credentialId: `pcred_${tenant.custodyWalletId}`,
     createdBy: tenant.createdBy,
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: tenant.organizationId,
-      credentialId: `pcred_${tenant.custodyWalletId}`,
-      appId: `app_${tenant.custodyWalletId}`,
-      appSecret: `secret_${tenant.custodyWalletId}`,
-    }),
+    stored: testSecretManagerCredential(`pcred_${tenant.custodyWalletId}`),
     providerAccountFingerprint: `sha256:${tenant.custodyWalletId}`,
     wallets: [
       {

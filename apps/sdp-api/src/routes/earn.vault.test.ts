@@ -24,7 +24,7 @@ import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
@@ -83,7 +83,6 @@ const USDY_MINT = required(ONDO_DEPLOYMENTS["mainnet-beta"]).usdyMint;
 assert(!(USDY_MINT === ""));
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
-let originalEncryptionKey: string | undefined;
 let originalJupiterSwapApiKey: string | undefined;
 
 async function seedProductionConnectionWallet(params: {
@@ -92,19 +91,13 @@ async function seedProductionConnectionWallet(params: {
   custodyWalletId: string;
   providerWalletId: string;
 }): Promise<void> {
-  env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 43).toString("base64");
   await seedTestPrivyConnection(getDb(env), {
     organizationId: TEST_ORG.id,
     projectId: TEST_PRODUCTION_PROJECT.id,
     connectionId: params.connectionId,
     credentialId: params.credentialId,
     createdBy: TEST_USER.id,
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: TEST_ORG.id,
-      credentialId: params.credentialId,
-      appId: `${params.connectionId}-app`,
-      appSecret: `${params.connectionId}-secret`,
-    }),
+    stored: testSecretManagerCredential(params.credentialId),
     providerAccountFingerprint: `sha256:${params.connectionId}`,
     lastCheckStatus: "success",
     wallets: [
@@ -122,19 +115,13 @@ async function seedProductionConnectionWallet(params: {
 }
 
 async function seedConnectionWallet(): Promise<void> {
-  env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 43).toString("base64");
   await seedTestPrivyConnection(getDb(env), {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
     connectionId: "cconn_earn_vault",
     credentialId: "pcred_earn_vault",
     createdBy: TEST_USER.id,
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: TEST_ORG.id,
-      credentialId: "pcred_earn_vault",
-      appId: "earn-vault-connection-app",
-      appSecret: "earn-vault-connection-secret",
-    }),
+    stored: testSecretManagerCredential("pcred_earn_vault"),
     providerAccountFingerprint: "sha256:test",
     lastCheckStatus: "success",
     wallets: [
@@ -259,7 +246,6 @@ function deposit(
 
 beforeEach(async () => {
   resetTestEarnShelf();
-  originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
   originalJupiterSwapApiKey = env.JUPITER_SWAP_API_KEY;
   custodyReleaseChannel.outOfChannelMode = null;
   await seedTestDatabase(env);
@@ -295,7 +281,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
   env.JUPITER_SWAP_API_KEY = originalJupiterSwapApiKey;
   vi.restoreAllMocks();
 });

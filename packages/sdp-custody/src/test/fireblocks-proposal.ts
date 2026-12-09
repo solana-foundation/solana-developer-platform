@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   AccountRole,
@@ -23,10 +22,9 @@ import {
 } from "@solana/kit";
 import { z } from "zod";
 import { createCustodyClient } from "#/client";
-import { createFireblocksSender } from "#/providers/fireblocks/sender";
 import { inClusterScope } from "#/test/cluster-scope";
+import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 
-const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const VAULT_ACCOUNT_ID = "42";
 const EXTERNAL_ID = "sdp-proposal-1";
 const proposalSchema = z
@@ -44,11 +42,11 @@ const proposalSchema = z
     externalTxId: z.literal(EXTERNAL_ID),
   })
   .strict();
-/** The host and native asset a Fireblocks proposal on each cluster must use. */
-const FIREBLOCKS_BY_CLUSTER = {
-  devnet: { host: "https://sandbox-api.fireblocks.io", assetId: "SOL_TEST" },
-  "mainnet-beta": { host: "https://api.fireblocks.io", assetId: "SOL" },
-} as const satisfies Record<SolanaCluster, { host: string; assetId: string }>;
+/** The native asset a Fireblocks proposal on each cluster must use. */
+const FIREBLOCKS_ASSET_BY_CLUSTER = {
+  devnet: "SOL_TEST",
+  "mainnet-beta": "SOL",
+} as const satisfies Record<SolanaCluster, string>;
 
 /** Both the native Kit plans and the provider-neutral Earn wire plans. */
 interface ProposalPlan {
@@ -115,7 +113,7 @@ export async function assertFireblocksTransaction(
   wallet: TransactionPartialSigner,
   cluster: SolanaCluster
 ): Promise<void> {
-  const { host, assetId } = FIREBLOCKS_BY_CLUSTER[cluster];
+  const assetId = FIREBLOCKS_ASSET_BY_CLUSTER[cluster];
   const [expected] = await wallet.signTransactions([transaction]);
   const expectedSignature = expected[wallet.address];
   const answers = [
@@ -141,14 +139,10 @@ export async function assertFireblocksTransaction(
       assert(answer, `Unexpected Fireblocks request: ${request.method} ${request.url}`);
       return answer;
     };
-    const { proposal } = createCustodyClient(
-      "fireblocks",
-      await createFireblocksSender({
-        apiKey: "tenant-key",
-        apiSecretPem: rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-      }),
-      { admit: async () => {}, onCall: () => {} }
-    );
+    const { proposal } = createCustodyClient("fireblocks", wireSender("fireblocks"), {
+      admit: async () => {},
+      onCall: () => {},
+    });
     assert(proposal, "Fireblocks signs through Custody Proposals");
     const signed = {
       wallet: { walletId: `fb_${VAULT_ACCOUNT_ID}`, address: wallet.address },
@@ -162,10 +156,12 @@ export async function assertFireblocksTransaction(
     assert.deepEqual(Buffer.from(read.signature), Buffer.from(expectedSignature));
     assert.deepEqual(
       requests.map(({ method, url }) => `${method} ${url}`),
-      [`POST ${host}/v1/transactions`, `GET ${host}/v1/transactions/proposal`],
+      [
+        `POST ${TEST_PROVIDER_ORIGIN}/v1/transactions`,
+        `GET ${TEST_PROVIDER_ORIGIN}/v1/transactions/proposal`,
+      ],
       "One sign-only proposal and one read; no broadcast"
     );
-    for (const request of requests) assert.equal(request.headers.get("X-API-Key"), "tenant-key");
     const [create] = requests;
     assert(create);
     const body = proposalSchema.parse(await create.json());

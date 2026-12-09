@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -13,7 +12,7 @@ import {
   insertTestStoredProviderCredential,
   seedTestFireblocksConnection,
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import {
   privyWalletCreated,
@@ -24,6 +23,7 @@ import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
+import { fromProvider } from "@/test/helpers/safe-proxy";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -44,12 +44,10 @@ const FIRST_WALLET_ID = "privy_connection_wallets_first";
 const SECOND_WALLET_RECORD_ID = "cwlt_connection_wallets_second";
 const SECOND_WALLET_ID = "privy_connection_wallets_second";
 const CREATED_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet3;
-const PRIVY_APP_ID = "connection-wallets-app";
-const PRIVY_APP_SECRET = "connection-wallets-secret";
-const CONNECTION_CREDENTIAL = {
+/** The Connection's credential, named by the secret version Safe Proxy reads it under. */
+const CONNECTION_ACCESS = {
   provider: "privy",
-  appId: PRIVY_APP_ID,
-  appSecret: PRIVY_APP_SECRET,
+  credential: { mode: "byok", ref: `projects/sdp-test/secrets/${CREDENTIAL_ID}/versions/1` },
 } as const;
 const UNKEYED_PRIVY_CREATE = { method: "POST", path: "/wallets", body: { chain_type: "solana" } };
 const API_KEY = testApiKey("key_custody_connection_wallets");
@@ -62,12 +60,6 @@ const CACHED_API_KEY: SeededApiKey = {
   allowedIps: null,
   status: "active",
   expiresAt: null,
-};
-
-const original = {
-  encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
-  privyAppId: env.PRIVY_APP_ID,
-  privyAppSecret: env.PRIVY_APP_SECRET,
 };
 
 async function seedFixture(): Promise<void> {
@@ -87,12 +79,6 @@ async function seedFixture(): Promise<void> {
     createdBy: USER_ID,
     members: [],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
-  });
-  const stored = await writeTestPrivyCredentialSecret(env, {
-    organizationId: ORGANIZATION_ID,
-    credentialId: CREDENTIAL_ID,
-    appId: PRIVY_APP_ID,
-    appSecret: PRIVY_APP_SECRET,
   });
   await getDb(env).transaction(async (tx) => {
     await tx.execute(
@@ -117,7 +103,7 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored,
+      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -172,18 +158,12 @@ async function createWalletRequest(body: Record<string, string>): Promise<Respon
 describe("Connection-owned wallet control plane", () => {
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString("base64");
-    env.PRIVY_APP_ID = "managed-privy-app-id";
-    env.PRIVY_APP_SECRET = "managed-privy-app-secret";
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
   });
 
   afterEach(async () => {
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
-    env.PRIVY_APP_ID = original.privyAppId;
-    env.PRIVY_APP_SECRET = original.privyAppSecret;
     await clearKVStores(env);
   });
 
@@ -242,9 +222,8 @@ describe("Connection-owned wallet control plane", () => {
       walletId: "privy_created_wallet",
       creationReason: "wallet_api",
     });
-    expect(JSON.stringify(audit)).not.toContain("connection-wallets-secret");
 
-    expect(sent).toEqual([{ credential: CONNECTION_CREDENTIAL, request: UNKEYED_PRIVY_CREATE }]);
+    expect(sent).toEqual([{ access: CONNECTION_ACCESS, request: UNKEYED_PRIVY_CREATE }]);
 
     const persisted = await getDb(env)
       .prepare("SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?")
@@ -337,12 +316,6 @@ describe("Connection-owned wallet control plane", () => {
     const creation = createWalletRequest({ connectionId: CONNECTION_ID });
     await providerCreationStarted;
     const rotatedCredentialId = "pcred_connection_wallets_rotated";
-    const replacementSecret = await writeTestPrivyCredentialSecret(env, {
-      organizationId: ORGANIZATION_ID,
-      credentialId: rotatedCredentialId,
-      appId: PRIVY_APP_ID,
-      appSecret: PRIVY_APP_SECRET,
-    });
     try {
       await getDb(env).transaction(async (tx) => {
         await insertTestStoredProviderCredential(tx, {
@@ -351,7 +324,7 @@ describe("Connection-owned wallet control plane", () => {
           projectId: PROJECT_ID,
           provider: "privy",
           label: "Rotated Privy",
-          stored: replacementSecret,
+          stored: testSecretManagerCredential(rotatedCredentialId),
           credentialFingerprint: `sha256:${CREDENTIAL_ID}`,
           displayMetadata: {},
           status: "active",
@@ -460,11 +433,7 @@ describe("Connection-owned wallet control plane", () => {
     // The deployment's Managed account, never the Connection's credential.
     expect(sent).toEqual([
       {
-        credential: {
-          provider: "privy",
-          appId: "managed-privy-app-id",
-          appSecret: "managed-privy-app-secret",
-        },
+        access: { provider: "privy", credential: { mode: "managed" } },
         request: UNKEYED_PRIVY_CREATE,
       },
     ]);
@@ -561,8 +530,8 @@ describe("Connection-owned wallet control plane", () => {
   });
 
   it.each([
-    ["a vault create answered without its id", Response.json({})],
-    ["a vault create answered 503", Response.json({ message: "unavailable" }, { status: 503 })],
+    ["a vault create answered without its id", fromProvider({})],
+    ["a vault create answered 503", fromProvider({ message: "unavailable" }, { status: 503 })],
   ])("leaves the audit intent open after %s from Fireblocks", async (_answer, vaultCreate) => {
     await seedFireblocksConnection();
     const fetch = stubProviderFetch().mockResolvedValueOnce(vaultCreate);
@@ -631,10 +600,6 @@ async function seedFireblocksConnection(): Promise<void> {
     connectionId: "cconn_connection_wallets_fb",
     credentialId: "pcred_connection_wallets_fb",
     createdBy: USER_ID,
-    apiKey: crypto.randomUUID(),
-    apiSecretPem: generateKeyPairSync("rsa", { modulusLength: 2048 })
-      .privateKey.export({ type: "pkcs8", format: "pem" })
-      .toString(),
     wallet: {
       id: "cwlt_connection_wallets_fb",
       vaultAccountId: "42",

@@ -702,6 +702,15 @@ const PROVIDER_CALL_ANSWERS = {
     details: TRANSFER_READ,
     logged: "no_answer",
   },
+  refused_by_proxy: {
+    fault: { kind: "refused_by_proxy" },
+    providerStatus: 403,
+    status: 502,
+    code: "CUSTODY_ERROR",
+    message: "SDP could not send the request to Fireblocks. Try again shortly.",
+    details: TRANSFER_READ,
+    logged: "refused_by_proxy_403",
+  },
   provider_fault: {
     fault: { kind: "provider_fault" },
     providerStatus: 503,

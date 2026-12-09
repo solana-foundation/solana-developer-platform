@@ -65,6 +65,22 @@ describe("createHttpSender", () => {
     ).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
   });
 
+  it("ends a send whose headers never arrive when its signal aborts, sending nothing", async () => {
+    stubProviderFetch();
+    const headersHang = createHttpSender({
+      origin: () => "https://provider.example",
+      headers: () => new Promise<Record<string, string>>(() => {}),
+      idempotencyKeyHeader: "Idempotency-Key",
+      refusal: async () => null,
+    });
+    const controller = new AbortController();
+
+    const sending = headersHang(REQUEST, controller.signal);
+    controller.abort(new Error("deadline"));
+
+    await expect(sending).rejects.toThrow("deadline");
+  });
+
   it("reads a body that is not JSON as null, keeping the status", async () => {
     stubProviderFetch().mockResolvedValueOnce(
       new Response("<html>Bad gateway</html>", { status: 502 })

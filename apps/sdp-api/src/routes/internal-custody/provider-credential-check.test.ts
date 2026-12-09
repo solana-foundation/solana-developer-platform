@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError, internalError } from "@/lib/errors";
+import type { JsonValue } from "@/lib/idempotency";
 import { mapErrorStatusCode } from "@/lib/response";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { getLogger } from "@/runtime/logger";
@@ -17,11 +18,13 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   type TestStoredProviderCredential,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyBase } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
@@ -43,14 +46,15 @@ const CREDENTIAL_ID = "pcred_provider_credential_installation";
 const CONNECTION_ID = "cconn_provider_credential_installation";
 const SEEDED_AT = "2026-01-01T00:00:00.000Z";
 const INSTALLATION_COMPLETED_EVENT = "sdp_api_provider_credential_installation_completed";
-const APP_ID = "privy-app-1234";
-const APP_SECRET = "exact secret";
 const WALLET_LABEL = "Treasury Wallet";
 const PRIVY_WALLET_ID = "wallet-provider-credential-installation";
 const PRIVY_WALLET_ADDRESS = TEST_SOLANA_ADDRESSES.wallet1;
 const PRIVY_EXTERNAL_ID = `sdp_${CONNECTION_ID}`;
 const PRIVY_IDEMPOTENCY_KEY = `sdp_install_${CONNECTION_ID}`;
-const PRIVY_EXTERNAL_WALLET_URL = `https://api.privy.io/v1/wallets/ext_wal_${PRIVY_EXTERNAL_ID}`;
+const PRIVY_WALLETS_URL = `${safeProxyBase("privy", "devnet")}/v1/wallets`;
+const PRIVY_EXTERNAL_WALLET_URL = `${PRIVY_WALLETS_URL}/ext_wal_${PRIVY_EXTERNAL_ID}`;
+const CREDENTIAL_REF = testSecretManagerCredential(CREDENTIAL_ID).secretVersionRef;
+// The Privy app fingerprint the pending credential row recorded at submission.
 const PROVIDER_ACCOUNT_FINGERPRINT =
   "sha256:227b73d3e3e9e6717d2c6f6500f88386b11130922ae7320de715a6ca237f3296";
 
@@ -60,11 +64,11 @@ const completionSchema = z.object({
   data: z.object({ completion: z.object({ attemptedAt: z.string() }) }),
 });
 
-function privyJson(body: unknown, status: number): Response {
-  return Response.json(body, { status });
+function privyJson(body: JsonValue, status: number): Response {
+  return fromProvider(body, { status });
 }
 
-function privyWalletResponse(externalId: unknown): Response {
+function privyWalletResponse(externalId: string): Response {
   return privyJson(
     {
       id: PRIVY_WALLET_ID,
@@ -76,7 +80,7 @@ function privyWalletResponse(externalId: unknown): Response {
   );
 }
 
-function successfulPrivyFetch(connectionId: unknown) {
+function successfulPrivyFetch(connectionId: string) {
   const externalId = `sdp_${connectionId}`;
   const providerFetch = vi
     .fn()
@@ -84,10 +88,6 @@ function successfulPrivyFetch(connectionId: unknown) {
     .mockResolvedValueOnce(privyWalletResponse(externalId));
   vi.stubGlobal("fetch", providerFetch);
   return providerFetch;
-}
-
-function testEncryptionKey(): string {
-  return Buffer.alloc(32, 11).toString("base64");
 }
 
 function buildApp() {
@@ -120,16 +120,8 @@ async function seedPendingInstallation(options: {
   projectId: string;
   credentialId: string;
   connectionId: string;
-  appId: string;
-  appSecret: string;
   walletLabel: string;
 }): Promise<void> {
-  const stored = await credentialSecretStore.createCredentialSecretStore(env).write({
-    orgId: ORGANIZATION_ID,
-    provider: "privy",
-    providerCredentialId: options.credentialId,
-    payload: { appId: `  ${options.appId}  `, appSecret: options.appSecret },
-  });
   const db = getDb(env);
   const credential: TestStoredProviderCredential = {
     id: options.credentialId,
@@ -137,7 +129,7 @@ async function seedPendingInstallation(options: {
     projectId: options.projectId,
     provider: "privy",
     label: "Treasury Privy",
-    stored,
+    stored: testSecretManagerCredential(options.credentialId),
     credentialFingerprint: PROVIDER_ACCOUNT_FINGERPRINT,
     displayMetadata: { appIdSuffix: "1234" },
     status: "pending",
@@ -154,10 +146,10 @@ async function seedPendingInstallation(options: {
     projectId: options.projectId,
     provider: "privy",
     credential,
-    fireblocksVaultAccountId: null,
     status: "pending",
     setupMetadata: { pendingWalletLabel: options.walletLabel },
     providerAccountFingerprint: null,
+    fireblocksVaultAccountId: null,
     lastCheckStatus: null,
     lastCheckAt: null,
     lastCheckFailureCode: null,
@@ -182,7 +174,7 @@ async function seedActiveFingerprintConnection(options: {
     projectId: options.projectId,
     provider: "privy",
     label: "Existing Privy",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "opaque" },
+    stored: testSecretManagerCredential(options.credentialId),
     credentialFingerprint: options.fingerprint,
     displayMetadata: {},
     status: "active",
@@ -199,10 +191,10 @@ async function seedActiveFingerprintConnection(options: {
     projectId: options.projectId,
     provider: "privy",
     credential,
-    fireblocksVaultAccountId: null,
     status: "failed",
     setupMetadata: {},
     providerAccountFingerprint: options.fingerprint,
+    fireblocksVaultAccountId: null,
     lastCheckStatus: "failed",
     lastCheckAt: SEEDED_AT,
     lastCheckFailureCode: null,
@@ -315,23 +307,13 @@ async function getState(connectionId: unknown): Promise<{
 }
 
 describe("exact Custody Connection installation routes", () => {
-  const original = {
-    deploymentMode: env.SDP_DEPLOYMENT_MODE,
-    backend: env.CREDENTIAL_SECRET_STORE_BACKEND,
-    encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
-    appId: env.PRIVY_APP_ID,
-    appSecret: env.PRIVY_APP_SECRET,
-  };
+  const original = { deploymentMode: env.SDP_DEPLOYMENT_MODE };
 
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
     await seedTestDatabase(env);
     await clearKVStores(env);
     env.SDP_DEPLOYMENT_MODE = "managed";
-    env.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
-    env.CUSTODY_ENCRYPTION_KEY = testEncryptionKey();
-    env.PRIVY_APP_ID = undefined;
-    env.PRIVY_APP_SECRET = undefined;
     clerkToken = await seedCustodyAdmin(env, {
       organizationId: ORGANIZATION_ID,
       userId: USER_ID,
@@ -342,8 +324,6 @@ describe("exact Custody Connection installation routes", () => {
       projectId: PROJECT_ID,
       credentialId: CREDENTIAL_ID,
       connectionId: CONNECTION_ID,
-      appId: APP_ID,
-      appSecret: APP_SECRET,
       walletLabel: WALLET_LABEL,
     });
   });
@@ -352,10 +332,6 @@ describe("exact Custody Connection installation routes", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     env.SDP_DEPLOYMENT_MODE = original.deploymentMode;
-    env.CREDENTIAL_SECRET_STORE_BACKEND = original.backend;
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
-    env.PRIVY_APP_ID = original.appId;
-    env.PRIVY_APP_SECRET = original.appSecret;
     await clearKVStores(env);
   });
 
@@ -392,16 +368,27 @@ describe("exact Custody Connection installation routes", () => {
         timestamp: expect.any(String),
       },
     });
-    // The account check, then the create: no external-ID lookup before the POST.
-    expect(providerFetch).toHaveBeenCalledTimes(2);
-    expect(required(providerFetch.mock.calls[0])[0]).toBe("https://api.privy.io/v1/wallets");
-    expect(providerFetch.mock.calls[1]).toEqual([
-      "https://api.privy.io/v1/wallets",
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({ "privy-idempotency-key": PRIVY_IDEMPOTENCY_KEY }),
-        body: JSON.stringify({ chain_type: "solana", external_id: PRIVY_EXTERNAL_ID }),
-      }),
+    // The account check, then the create, both under the stored credential: no external-ID
+    // lookup before the POST.
+    expect(providerFetch.mock.calls).toEqual([
+      [
+        PRIVY_WALLETS_URL,
+        expect.objectContaining({
+          method: "GET",
+          headers: expect.objectContaining({ "sdp-credential-ref": CREDENTIAL_REF }),
+        }),
+      ],
+      [
+        PRIVY_WALLETS_URL,
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({
+            "sdp-credential-ref": CREDENTIAL_REF,
+            "privy-idempotency-key": PRIVY_IDEMPOTENCY_KEY,
+          }),
+          body: JSON.stringify({ chain_type: "solana", external_id: PRIVY_EXTERNAL_ID }),
+        }),
+      ],
     ]);
 
     expect(await getState(CONNECTION_ID)).toMatchObject({
@@ -443,7 +430,6 @@ describe("exact Custody Connection installation routes", () => {
     const auditAdmission = vi
       .spyOn(AuditService.prototype, "beginCritical")
       .mockRejectedValue(internalError());
-    const secretFactory = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const replay = await installationRequest(app, token, "complete", {
       connectionId: CONNECTION_ID,
       projectId: PROJECT_ID,
@@ -461,7 +447,6 @@ describe("exact Custody Connection installation routes", () => {
       },
     });
     expect(providerFetch).not.toHaveBeenCalled();
-    expect(secretFactory).not.toHaveBeenCalled();
     expect(
       (
         await getInstallation(app, token, {
@@ -633,9 +618,8 @@ describe("exact Custody Connection installation routes", () => {
     );
   });
 
-  it("performs no secret or Provider I/O when the completion audit intent cannot be persisted", async () => {
+  it("performs no Provider I/O when the completion audit intent cannot be persisted", async () => {
     vi.spyOn(AuditService.prototype, "beginCritical").mockRejectedValue(internalError());
-    const secretFactory = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const providerFetch = successfulPrivyFetch(CONNECTION_ID);
     const { app, token } = buildApp();
 
@@ -645,7 +629,6 @@ describe("exact Custody Connection installation routes", () => {
     });
 
     expect(response.status).toBe(500);
-    expect(secretFactory).not.toHaveBeenCalled();
     expect(providerFetch).not.toHaveBeenCalled();
     expect(await getState(CONNECTION_ID)).toMatchObject({
       credential_status: "pending",
@@ -653,82 +636,6 @@ describe("exact Custody Connection installation routes", () => {
       last_check_status: null,
       provider_account_fingerprint: null,
     });
-  });
-
-  it("records a safe failed completion attempt when credential storage is unavailable", async () => {
-    const rawError = `storage payload ${APP_SECRET} bearer private-provider-token`;
-    vi.spyOn(
-      credentialSecretStore.EncryptedDbCredentialSecretStore.prototype,
-      "read"
-    ).mockRejectedValue(
-      new credentialSecretStore.CredentialSecretStoreError(rawError, "UPSTREAM_ERROR")
-    );
-    const providerFetch = vi.fn();
-    vi.stubGlobal("fetch", providerFetch);
-    const { app, token } = buildApp();
-
-    const response = await installationRequest(app, token, "complete", {
-      connectionId: CONNECTION_ID,
-      projectId: PROJECT_ID,
-    });
-
-    expect(response.status).toBe(503);
-    expect(providerFetch).not.toHaveBeenCalled();
-    expect(await getState(CONNECTION_ID)).toMatchObject({
-      connection_status: "pending",
-      last_check_status: null,
-    });
-    const audits = await getDb(env).queryMany<{
-      resource_id: string;
-      user_id: string;
-      request_id: string;
-      status: string;
-      metadata: string;
-      audit_phase: string;
-      audit_intent_id: string | null;
-      target_resource_id: string | null;
-      target_credential_id: string | null;
-      target_project_id: string | null;
-      event: string | null;
-      failure_code: string | null;
-    }>(
-      `SELECT resource_id, user_id, request_id, status, metadata,
-              metadata::jsonb ->> 'auditPhase' AS audit_phase,
-              metadata::jsonb ->> 'auditIntentId' AS audit_intent_id,
-              metadata::jsonb -> 'target' ->> 'resourceId' AS target_resource_id,
-              metadata::jsonb -> 'target' -> 'metadata' ->> 'providerCredentialId' AS target_credential_id,
-              metadata::jsonb -> 'target' -> 'metadata' ->> 'projectId' AS target_project_id,
-              metadata::jsonb ->> 'event' AS event,
-              metadata::jsonb ->> 'failureCode' AS failure_code
-       FROM audit_logs WHERE organization_id = ? ORDER BY ledger_sequence`,
-      [ORGANIZATION_ID]
-    );
-    expect(audits).toHaveLength(2);
-    const intent = required(audits[0]);
-    const outcome = required(audits[1]);
-    expect(intent).toMatchObject({
-      resource_id: expect.any(String),
-      user_id: USER_ID,
-      request_id: "req_provider_credential_installation",
-      audit_phase: "intent",
-      target_resource_id: CONNECTION_ID,
-      target_credential_id: CREDENTIAL_ID,
-      target_project_id: PROJECT_ID,
-    });
-    expect(outcome).toMatchObject({
-      resource_id: CONNECTION_ID,
-      user_id: USER_ID,
-      request_id: "req_provider_credential_installation",
-      status: "failure",
-      audit_phase: "outcome",
-      audit_intent_id: intent.resource_id,
-      event: "provider_credential_installation_completion_failed",
-      failure_code: "credential_storage_failed",
-    });
-    const serialized = JSON.stringify(audits);
-    expect(serialized).not.toContain(APP_SECRET);
-    expect(serialized).not.toContain("private-provider-token");
-    expect(serialized).not.toContain(rawError);
   });
 
   it("returns retry_unknown without terminally changing the installation", async () => {
@@ -879,8 +786,6 @@ describe("exact Custody Connection installation routes", () => {
       },
     });
     expect(JSON.stringify(failedBody)).not.toContain("raw provider credential detail");
-    expect(JSON.stringify(failedBody)).not.toContain(APP_ID);
-    expect(JSON.stringify(failedBody)).not.toContain(APP_SECRET);
     expect(await getState(CONNECTION_ID)).toMatchObject({
       credential_status: "failed_validation",
       encrypted_secret_payload: null,
@@ -892,7 +797,6 @@ describe("exact Custody Connection installation routes", () => {
 
     custodyReleaseChannel.outOfChannelMode = "byok";
     providerFetch.mockClear();
-    const secretFactory = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const replay = await installationRequest(app, token, "complete", {
       connectionId: CONNECTION_ID,
       projectId: PROJECT_ID,
@@ -910,7 +814,6 @@ describe("exact Custody Connection installation routes", () => {
       },
     });
     expect(providerFetch).not.toHaveBeenCalled();
-    expect(secretFactory).not.toHaveBeenCalled();
     expect(warn.mock.calls.filter((call) => call[1] === INSTALLATION_COMPLETED_EVENT)).toEqual([
       [
         expect.objectContaining({
@@ -925,17 +828,6 @@ describe("exact Custody Connection installation routes", () => {
   });
 
   it("destroys a rejected GCP secret version only after terminal state is committed", async () => {
-    const secretRef = "projects/sdp-test/secrets/sdp-provider-credentials-installation";
-    const secretVersionRef = `${secretRef}/versions/7`;
-    await getDb(env)
-      .prepare(
-        `UPDATE provider_credentials
-         SET storage_backend = 'gcp_secret_manager', secret_ref = ?,
-             secret_version_ref = ?, encrypted_secret_payload = NULL
-         WHERE id = ?`
-      )
-      .bind(secretRef, secretVersionRef, CREDENTIAL_ID)
-      .run();
     const destroyVersion = vi.fn(async () => {
       expect(await getState(CONNECTION_ID)).toMatchObject({
         credential_status: "failed_validation",
@@ -946,7 +838,7 @@ describe("exact Custody Connection installation routes", () => {
     const factory = vi.spyOn(credentialSecretStore, "createCredentialSecretStore").mockReturnValue({
       storageBackend: "gcp_secret_manager",
       write: vi.fn(),
-      read: vi.fn().mockResolvedValue({ appId: APP_ID, appSecret: APP_SECRET }),
+      read: vi.fn(),
       destroyVersion,
       predictFirstVersionRef: vi.fn(() => null),
     });
@@ -961,10 +853,10 @@ describe("exact Custody Connection installation routes", () => {
     expect(response.status).toBe(200);
     expect(factory).toHaveBeenCalledWith(env, "gcp_secret_manager");
     expect(destroyVersion).toHaveBeenCalledOnce();
-    expect(destroyVersion).toHaveBeenCalledWith({ secretVersionRef });
+    expect(destroyVersion).toHaveBeenCalledWith({ secretVersionRef: CREDENTIAL_REF });
   });
 
-  it("rejects a current completion lease with a stable reason before secret or Provider access", async () => {
+  it("rejects a current completion lease with a stable reason before Provider access", async () => {
     await getDb(env)
       .prepare(
         `UPDATE custody_connections
@@ -976,7 +868,6 @@ describe("exact Custody Connection installation routes", () => {
     const { app, token } = buildApp();
     const providerFetch = vi.fn();
     vi.stubGlobal("fetch", providerFetch);
-    const secretFactory = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
 
     const response = await installationRequest(app, token, "complete", {
       connectionId: CONNECTION_ID,
@@ -988,7 +879,6 @@ describe("exact Custody Connection installation routes", () => {
       error: { code: "CONFLICT", details: { reason: "completion_in_progress" } },
     });
     expect(providerFetch).not.toHaveBeenCalled();
-    expect(secretFactory).not.toHaveBeenCalled();
   });
 
   it("admits one Provider sequence while an exact completion lease is current", async () => {
@@ -1215,7 +1105,7 @@ describe("exact Custody Connection installation routes", () => {
     });
   });
 
-  it("allows the same Privy account fingerprint in another Project", async () => {
+  it("binds the Connection to the Privy app its credential row recorded, while another Project holds the same app", async () => {
     const otherProjectId = `${PROJECT_ID}_production`;
     await seedActiveFingerprintConnection({
       fingerprint: PROVIDER_ACCOUNT_FINGERPRINT,
@@ -1266,8 +1156,6 @@ describe("exact Custody Connection installation routes", () => {
     });
     const serialized = JSON.stringify(pendingBody);
     expect(serialized).not.toContain(CREDENTIAL_ID);
-    expect(serialized).not.toContain(APP_ID);
-    expect(serialized).not.toContain(APP_SECRET);
     expect(serialized).not.toContain("provider_account_fingerprint");
     expect(serialized).not.toContain("last_check_failure_code");
 
@@ -1303,8 +1191,6 @@ describe("exact Custody Connection installation routes", () => {
     const otherProjectId = `${PROJECT_ID}_production`;
     const otherConnectionId = "cconn_provider_credential_installation_hidden";
     await seedPendingInstallation({
-      appId: APP_ID,
-      appSecret: APP_SECRET,
       walletLabel: WALLET_LABEL,
       projectId: otherProjectId,
       credentialId: "pcred_provider_credential_installation_hidden",
