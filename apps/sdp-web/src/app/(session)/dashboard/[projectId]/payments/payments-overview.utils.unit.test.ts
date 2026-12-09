@@ -233,7 +233,7 @@ describe("normalizeAggregateBalances", () => {
 });
 
 describe("resolveTotalBalance", () => {
-  // Off mainnet the API prices nothing, so SOL arrives without a USD value.
+  // When the API has no price for SOL, it arrives without a USD value.
   const unpricedSol: CustodyWalletTokenBalance = {
     token: "SOL",
     mint: SOL_MINT,

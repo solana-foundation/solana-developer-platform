@@ -1,5 +1,6 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as moneyPathEvents from "@/runtime/money-path-events";
@@ -466,7 +467,7 @@ describe("Tokens display prices", () => {
     expect(await prices(["A"])).toEqual(new Map([["A", 2]]));
   });
 
-  it("does not price devnet or empty input, including warm mainnet mints", async () => {
+  it("does not price an unknown devnet mint or empty input, including warm mainnet mints", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(Response.json([tokensPriceRow("A", 2)]));
@@ -475,6 +476,46 @@ describe("Tokens display prices", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     await prices(["A"]);
     expect(await prices(["A"], env, "sandbox")).toEqual(new Map());
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("prices a well-known devnet mint at its mainnet mint's price", async () => {
+    const sol = WELL_KNOWN_TOKENS.SOL.mints;
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        Response.json([
+          tokensPriceRow(sol["mainnet-beta"].address, 140),
+          tokensPriceRow(usdc["mainnet-beta"].address, 0.9998),
+        ])
+      );
+
+    expect(
+      await prices([sol.devnet.address, usdc.devnet.address, "UnknownDevnetMint"], env, "sandbox")
+    ).toEqual(
+      new Map([
+        [sol.devnet.address, 140],
+        [usdc.devnet.address, 0.9998],
+      ])
+    );
+    // Upstream sees only mainnet mints, never the devnet ones or the unknown mint.
+    expect(requestedMints(fetchSpy.mock.calls[0]?.[1])).toEqual([
+      sol["mainnet-beta"].address,
+      usdc["mainnet-beta"].address,
+    ]);
+  });
+
+  it("shares the mainnet cache between devnet and mainnet reads", async () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json([tokensPriceRow(usdc["mainnet-beta"].address, 1)]));
+
+    await prices([usdc["mainnet-beta"].address]);
+    expect(await prices([usdc.devnet.address], env, "sandbox")).toEqual(
+      new Map([[usdc.devnet.address, 1]])
+    );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
