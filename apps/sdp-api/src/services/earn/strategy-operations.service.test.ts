@@ -1170,6 +1170,9 @@ describe("operation settlement projection", () => {
       project_id: scope.projectId,
       status,
       mechanism,
+      creation_timestamp: null,
+      maturity_timestamp: mechanism === "solver_queue" ? "1763424000" : null,
+      deadline_timestamp: mechanism === "solver_queue" ? "1763683200" : null,
       position_id: "position",
       custody_wallet_id: "wallet",
       owner_address: owner,
@@ -1204,13 +1207,25 @@ describe("operation settlement projection", () => {
     claim.operation.status = "submitted";
     const creating = await scoped(() => projectEarnOperation(env, scope, claim.operation));
     const observedAt = "2026-11-18T00:00:10.000Z";
-    request = { ...request, status: "pending", updated_at: observedAt };
+    request = {
+      ...request,
+      status: "pending",
+      creation_timestamp: "1763337600",
+      updated_at: observedAt,
+    };
     const pending = await scoped(() => projectEarnOperation(env, scope, creating));
     expect(creating.status).toBe("submitted");
     expect(creating.updatedAt).toBe(claim.operation.updatedAt);
     expect(pending.status).toBe("settling");
     expect(pending.updatedAt).toBe(observedAt);
-    expect(pending.result).toEqual(creating.result);
+    expect(pending.result).toEqual({
+      ...creating.result,
+      withdrawalRequest: {
+        status: "pending",
+        paymentCanStartAt: "2025-11-18T00:00:00.000Z",
+        sharesRecoverableAfter: "2025-11-21T00:00:00.000Z",
+      },
+    });
     expect(pending.nextAction).toEqual({ type: "wait", reason: "Waiting for provider settlement" });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1254,7 +1269,9 @@ describe("operation settlement projection", () => {
 
   it("does not call a cancelled par redemption an underlying payout or recreated shares", async () => {
     queue("cancelled", "operator_redemption");
-    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+    const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(projected.result?.withdrawalRequest).toBeUndefined();
+    expect(projected).toMatchObject({
       status: "cancelled",
       nextAction: null,
       result: {

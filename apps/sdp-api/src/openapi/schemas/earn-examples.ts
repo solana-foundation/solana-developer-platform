@@ -5,7 +5,8 @@ import type {
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { VEDA_DEVNET_TEST_VAULT_ADDRESS } from "@sdp/types/veda-programs";
+import { VEDA_DEVNET_USDC_SHARE_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 
 /** Stable identities shared by the core contract examples. */
 export const EARN_EXAMPLE_IDS = {
@@ -80,7 +81,27 @@ export const EARN_POSITION_EXAMPLE = {
   earned: "0.37",
 } satisfies EarnCorePosition;
 
-/** The same position read with the deposit's movement ID as `afterMovementIds`. */
+/** A tracked Veda position with all shares in the expired request's escrow. */
+export const EARN_QUEUED_POSITION_EXAMPLE = {
+  id: "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+  provider: "veda",
+  providerReference: VEDA_DEVNET_TEST_VAULT_ADDRESS,
+  label: "Veda Test Vault",
+  tokenMint: EARN_DEVNET_USDC_MINT,
+  shareMint: VEDA_DEVNET_USDC_SHARE_MINT,
+  createdAt: "2026-11-20T16:00:41.000Z",
+  closedAt: null,
+  feeSponsored: false,
+  shares: "0",
+  withdrawableShares: "0",
+  tokenValue: "0",
+  source: EARN_POSITION_EXAMPLE.source,
+  costBasisKnown: true,
+  costBasis: null,
+  earned: null,
+} satisfies EarnCorePosition;
+
+/** The Kamino position read with the deposit's movement ID as `afterMovementIds`. */
 export const EARN_POSITION_DETAIL_EXAMPLE = {
   ...EARN_POSITION_EXAMPLE,
   balanceReadContext: {
@@ -90,39 +111,11 @@ export const EARN_POSITION_DETAIL_EXAMPLE = {
   },
 } satisfies EarnCorePosition;
 
-const EXAMPLE_TOKEN_TOTAL = {
-  tokenMint: EARN_DEVNET_USDC_MINT,
-  walletCount: 1,
-  positionCount: 1,
-  unavailablePositionCount: 0,
-  tokenValue: "100.37",
-  costBasis: "100",
-  earned: "0.37",
-};
-
-/** One wallet's only position, read with `includeSummary=true`. */
+/** One wallet's tracked positions, including the position with shares in escrow. */
 export const EARN_POSITIONS_EXAMPLE = {
-  positions: [EARN_POSITION_EXAMPLE],
+  positions: [EARN_QUEUED_POSITION_EXAMPLE, EARN_POSITION_EXAMPLE],
   hasMore: false,
   nextCursor: null,
-  summary: {
-    walletCount: 1,
-    positionCount: 1,
-    unavailablePositionCount: 0,
-    totalsByStrategy: [
-      {
-        provider: EARN_POSITION_EXAMPLE.provider,
-        providerReference: EARN_POSITION_EXAMPLE.providerReference,
-        label: EARN_POSITION_EXAMPLE.label,
-        walletCount: 1,
-        positionCount: 1,
-        totalsByToken: [EXAMPLE_TOKEN_TOTAL],
-      },
-    ],
-    totalsByToken: [EXAMPLE_TOKEN_TOTAL],
-    costBasisCoverage: "complete",
-    unknownCostBasisPositionCount: 0,
-  },
   coverage: "sdp_tracked_positions",
 } satisfies EarnPositionsResponse;
 

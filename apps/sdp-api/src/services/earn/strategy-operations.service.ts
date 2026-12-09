@@ -7,6 +7,7 @@ import type {
   OperationProposalBinding,
   OperationSource,
   OperationStatus,
+  OperationWithdrawalRequest,
   SubmitOperation,
 } from "@sdp/types/operations";
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
@@ -55,6 +56,7 @@ import {
   type UnsentTransactionVerdict,
 } from "./operation-observation-rpc";
 import { createOperationWorkerBudget, type OperationWorkerBudget } from "./operation-worker-budget";
+import { epochSecondsIso } from "./provider-lifecycle-time";
 import { earnRuntime } from "./runtime";
 import { resolveEarnOperationBuild } from "./strategy-operation-build.service";
 import {
@@ -161,6 +163,25 @@ function projectedError(
   return isTerminalOperation(operation) ? operation.error : failure;
 }
 
+function projectSolverRequest(
+  request: EarnVaultWithdrawalRequestRow
+): OperationWithdrawalRequest | undefined {
+  if (request.mechanism !== "solver_queue") return undefined;
+  // Until creation is observed, the row can still hold the build's provisional dates.
+  const observed = request.creation_timestamp !== null;
+  return {
+    status: request.status,
+    paymentCanStartAt:
+      observed && request.maturity_timestamp !== null
+        ? epochSecondsIso(request.maturity_timestamp)
+        : null,
+    sharesRecoverableAfter:
+      observed && request.deadline_timestamp !== null
+        ? epochSecondsIso(request.deadline_timestamp)
+        : null,
+  };
+}
+
 async function projectQueuedOperation(
   env: Env,
   scope: OperationScope,
@@ -233,6 +254,7 @@ async function projectQueuedOperation(
           ? null
           : { mint: request.token_mint, value: request.assets_paid },
       settlementOutcome: progress.outcome,
+      withdrawalRequest: projectSolverRequest(request),
     },
   };
 }

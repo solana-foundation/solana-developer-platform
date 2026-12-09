@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
 import type { EarnVaultOperationRunner } from "@sdp/earn/types";
+import {
+  VEDA_DEVNET_USDC_SHARE_MINT as SHARE_MINT,
+  WELL_KNOWN_TOKENS,
+} from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VedaVaultDirectClient } from "./client";
@@ -28,9 +32,8 @@ const VAULT_PROGRAM = "ASN8Cz36kQSZf2ZrgUbRShaKUpN4CJoTGdv6C5uMsy3J";
 const HOOK_PROGRAM = "BmTjMtZGcvx5XB7LwRaGq3x9hdHG1SziYikjP9BAgoE2";
 const QUEUE_PROGRAM = "fh8uapqMe4GWhep9rt9qZ56Pxi9SYszkuDKXckYMQTT";
 const VAULT = "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU";
-const SHARE_MINT = "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV";
 const ASSET_DATA = "7wrwtBbfta8Sf95VqeVTii2dp6mBttdhRf1xY1ba1Ady";
-const USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const HOLDER_A = "FZM6FehZn9uq9vnJWkL1TBz1wqibJL7ESYRFaViCs1dy";
 const HOLDER_B = "8fita6dq8PGtMNtHkDeans1hhg8XUREjv35sVCVnw99Q";
 const SHARE_ACCOUNT = {

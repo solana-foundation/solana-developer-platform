@@ -20,6 +20,7 @@ import {
 } from "./schemas/earn-core";
 import {
   EARN_DISCOVERY_EXAMPLE,
+  EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_POSITION_DETAIL_EXAMPLE,
   EARN_POSITIONS_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
@@ -135,7 +136,7 @@ describe("Earn core contract examples", () => {
     ["post", "/v1/operations/{operationId}/submit", "202", operationResponseSchema, "wait"],
     ["post", "/v1/operations/{operationId}/refresh", "202", operationResponseSchema, "submit"],
     ["post", "/v1/operations/{operationId}/cancel", "200", operationResponseSchema, null],
-    ["get", "/v1/operations/{operationId}", "200", operationResponseSchema, null],
+    ["get", "/v1/operations/{operationId}", "200", operationResponseSchema, "wait"],
     ["get", "/v1/operations", "200", operationsPageSchema, undefined],
     ["get", "/v1/earn/discovery", "200", earnDiscoveryResponseSchema.shape.data, undefined],
     ["get", "/v1/earn/positions", "200", earnPositionsResponseSchema.shape.data, undefined],
@@ -188,6 +189,43 @@ describe("Earn position examples", () => {
       expect(strategy.rate.value).toBe(strategy.currentApy ?? null);
   });
 
+  it("links the expired queued withdrawal to the owner's Veda position", () => {
+    const { operation } = operationResponseSchema.parse(
+      publishedExample("/v1/operations/{operationId}")
+    );
+    const { intent, result, terms } = operation;
+    if (
+      intent.kind !== "earn.withdraw" ||
+      result?.withdrawalRequest?.status !== "expired_cancelable"
+    )
+      throw new Error("The operation example needs an expired queued withdrawal");
+
+    const positionsPath = "/v1/earn/positions";
+    const { positions, summary } = earnPositionsResponseSchema.shape.data.parse(
+      publishedExample(positionsPath)
+    );
+    expect(document.paths[positionsPath]?.get?.parameters).toContainEqual(
+      expect.objectContaining({
+        in: "query",
+        name: "ownerAddress",
+        example: EARN_OWNER_ADDRESS_EXAMPLE,
+      })
+    );
+    expect(summary).toBeUndefined();
+    for (const position of positions) {
+      expect(position.source).toEqual({ ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE });
+    }
+    expect(intent.positionId).toBe(result.positionId);
+    expect(positions).toContainEqual(
+      expect.objectContaining({
+        id: intent.positionId,
+        provider: "veda",
+        shareMint: terms.inputAmount?.mint,
+        source: result.source,
+      })
+    );
+  });
+
   it("only shows states the API can return", () => {
     const page: EarnPositionsResponse = EARN_POSITIONS_EXAMPLE;
     const detail: EarnCorePosition = EARN_POSITION_DETAIL_EXAMPLE;
@@ -207,20 +245,6 @@ describe("Earn position examples", () => {
           ? addDecimalAmounts(position.tokenValue, position.parIntermediate.tokenValue)
           : position.tokenValue;
       expect(position.earned).toBe(expectedEarned(value, position.costBasis));
-    }
-    const summary = page.summary;
-    if (summary === undefined) throw new Error("The positions example needs a summary");
-    const unknown = page.positions.filter((position) => !position.costBasisKnown).length;
-    expect(summary.unknownCostBasisPositionCount).toBe(unknown);
-    expect(summary.costBasisCoverage).toBe(unknown === 0 ? "complete" : "unknown");
-    const totals = [
-      ...summary.totalsByToken,
-      ...summary.totalsByStrategy.flatMap((strategy) => strategy.totalsByToken),
-    ];
-    for (const total of totals) {
-      if (total.unavailablePositionCount > 0) expect(total.tokenValue).toBeUndefined();
-      if (summary.costBasisCoverage === "unknown") expect(total.costBasis).toBeNull();
-      expect(total.earned).toBe(expectedEarned(total.tokenValue, total.costBasis));
     }
     const context = detail.balanceReadContext;
     if (context === undefined) throw new Error("The detail example needs a balance read context");

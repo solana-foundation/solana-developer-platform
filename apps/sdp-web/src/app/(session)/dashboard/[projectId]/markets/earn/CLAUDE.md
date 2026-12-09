@@ -252,9 +252,10 @@ tab label counts the items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity;
 Customers and Integration never read the feed and show none. The feed holds the
 newest page of history and any older page a reader loaded, so an older failure
-appears only once Activity loads its page. A queued request past its payment
-date is not listed: every open request reads `settling` (PRO-2695). Only the
-label says Needs action: files, components and message keys keep `needsYou`.
+appears only once Activity loads its page. PRO-2711 adds one row per expired
+`resourceRef.id` from `result.withdrawalRequest`, with the wait measured from
+`sharesRecoverableAfter`. Only the label says Needs action. Files, components
+and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh

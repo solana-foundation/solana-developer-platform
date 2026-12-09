@@ -114,8 +114,9 @@ The other `409` reasons:
 
 ## Recover expired withdrawal escrow
 
-A queued withdrawal that isn't filled before its deadline can leave its shares
-in the provider's escrow. To get them back, send `POST /v1/earn/withdraw` for
+When `result.withdrawalRequest.status` reads `expired_cancelable`, the solver's
+payment window has passed. Its `sharesRecoverableAfter` gives the stored
+deadline. To get escrowed shares back, send `POST /v1/earn/withdraw` for
 the same tracked `positionId` with `amount: { "kind": "all" }`. When the
 provider proves the recorded request still holds those expired shares,
 `terms.options` offers **Recover expired escrowed shares** through
