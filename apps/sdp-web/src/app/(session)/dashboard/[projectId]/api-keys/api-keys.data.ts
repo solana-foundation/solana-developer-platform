@@ -25,7 +25,6 @@ const apiKeyListItemSchema = z.object({
 });
 
 export const apiKeyDetailSchema = apiKeyListItemSchema.extend({
-  description: z.string().nullable(),
   allowedIps: z.array(z.string()).nullable(),
 });
 

@@ -19,7 +19,6 @@ export function testApiKey(overrides: Partial<ApiKeyDetail>): ApiKeyDetail {
     lastUsedAt: null,
     expiresAt: null,
     createdAt: "2026-11-01T00:00:00.000Z",
-    description: null,
     allowedIps: null,
     ...overrides,
   };

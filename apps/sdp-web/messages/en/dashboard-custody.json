@@ -909,7 +909,6 @@
       "prefix": "Prefix",
       "keyId": "Key ID",
       "expires": "Expires",
-      "note": "Note",
       "revokeTitle": "Revoke key",
       "revokeDescription": "Anything using it stops at once. This cannot be undone.",
       "revokeAction": "Revoke key…",

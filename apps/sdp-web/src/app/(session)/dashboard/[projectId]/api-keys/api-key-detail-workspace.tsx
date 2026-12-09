@@ -665,11 +665,6 @@ export function ApiKeyDetailWorkspace({
                       <RecordRow label={t("DashboardCustody.created")}>
                         {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
                       </RecordRow>
-                      {apiKey.description === null ? null : (
-                        <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
-                          {apiKey.description}
-                        </RecordRow>
-                      )}
                     </RecordList>
                   </section>
 
