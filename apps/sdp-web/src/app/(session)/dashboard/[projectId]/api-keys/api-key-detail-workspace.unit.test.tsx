@@ -18,6 +18,7 @@ import {
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { DashboardHeaderHost } from "@/test/dashboard-page-title";
 import { EnglishI18n } from "@/test/i18n";
+import { required } from "@/test/required";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { FreshSWRCache } from "@/test/swr";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
@@ -33,11 +34,15 @@ const OFFERED: Action[] = ["transfers.read", "transfers.execute"];
  * Answers the wallets' read, the key's reads with `apiKey`, and a PATCH with `patch`; once a
  * PATCH succeeds the key reads back as `saved`, as the API would store it.
  */
-function serveKey(apiKey: ApiKeyDetail, patch: () => Response, saved: ApiKeyDetail) {
+function serveKey(
+  apiKey: ApiKeyDetail,
+  patch: () => Response | Promise<Response>,
+  saved: ApiKeyDetail
+) {
   let current = apiKey;
-  return stubDashboardFetch(({ method, path }) => {
+  return stubDashboardFetch(async ({ method, path }) => {
     if (method === "PATCH") {
-      const answer = patch();
+      const answer = await patch();
       if (answer.ok) current = saved;
       return answer;
     }
@@ -216,5 +221,52 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
     for (const name of ["Rename key", "Change expiry", "Edit"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
+  });
+});
+
+describe("ApiKeyDetailWorkspace key actions while a section saves", () => {
+  it.each([
+    ["lands", () => dashboardDataResponse(200, { success: true })],
+    ["is refused", () => dashboardErrorResponse(400, "Grants are not allowed")],
+  ])(
+    "holds Rotate while an Access save is pending, and frees it once the save %s",
+    async (_, answer) => {
+      const pending = Promise.withResolvers<Response>();
+      const fetchMock = serveKey(KEY, () => pending.promise, testApiKey({ grants: OFFERED }));
+      const user = renderKey(KEY);
+
+      await user.click(button("Edit"));
+      await user.click(screen.getByRole("checkbox", { name: "Execute on Transfers" }));
+      await user.click(button("Save"));
+      await waitFor(() => expect(sentDashboardWrites(fetchMock)).toHaveLength(1));
+
+      expect(button("Rotate key")).toHaveProperty("disabled", true);
+      await user.click(button("Rotate key"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      pending.resolve(answer());
+      await waitFor(() => expect(button("Rotate key")).toHaveProperty("disabled", false));
+      await user.click(button("Rotate key"));
+      expect(screen.getByRole("dialog", { name: "Rotate Payouts worker?" })).toBeTruthy();
+    }
+  );
+
+  it("holds Revoke while a Wallets save is pending, and frees it once the save lands", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const fetchMock = serveKey(KEY, () => pending.promise, KEY);
+    const user = renderKey(KEY);
+    switchTab("?tab=configuration");
+
+    const wallets = required(screen.getByRole("heading", { name: "Wallets" }).closest("section"));
+    await user.click(within(wallets).getByRole("button", { name: "Edit" }));
+    await user.click(button("Save"));
+    await waitFor(() => expect(sentDashboardWrites(fetchMock)).toHaveLength(1));
+
+    expect(button("Revoke key…")).toHaveProperty("disabled", true);
+    await user.click(button("Revoke key…"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    pending.resolve(dashboardDataResponse(200, { success: true }));
+    await waitFor(() => expect(button("Revoke key…")).toHaveProperty("disabled", false));
   });
 });
