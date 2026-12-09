@@ -32,7 +32,6 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { grantModuleRows } from "./api-key-authoring";
-import { ApiKeyFlashSurface } from "./api-key-flash-surface";
 import { grantModuleLabel, grantVerbLabel } from "./api-key-grant-labels";
 import {
   apiKeyDisplayStatus,
@@ -41,7 +40,7 @@ import {
   formatLastUsed,
   walletDisplayName,
 } from "./api-key-presentation";
-import { type ApiKeyDetail, fetchApiKeyClient } from "./api-keys.data";
+import { API_KEYS_PAGE_PATH, type ApiKeyDetail, fetchApiKeyClient } from "./api-keys.data";
 import { apiKeysQueryKeys } from "./api-keys-query-key";
 import { DeleteApiKeyModal } from "./delete-api-key-modal";
 import { RotateApiKeyModal } from "./rotate-api-key-modal";
@@ -49,7 +48,6 @@ import { RotateApiKeyModal } from "./rotate-api-key-modal";
 type Translate = ReturnType<typeof useTranslations>;
 
 const CLOCK_TICK_MS = 30_000;
-const API_KEYS_PATH = "/dashboard/api-keys";
 
 type OpenDialog = "none" | "rotate" | "revoke";
 
@@ -196,7 +194,7 @@ function EditLink({ keyId, t }: { keyId: string; t: Translate }) {
   const href = useProjectHref();
   return (
     <Button asChild variant="outline" size="sm" iconLeft={<PencilIcon className="size-4" />}>
-      <Link href={href(`${API_KEYS_PATH}/${encodeURIComponent(keyId)}/edit`)}>
+      <Link href={href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}/edit`)}>
         {t("DashboardCustody.apiKeyDetail.edit")}
       </Link>
     </Button>
@@ -294,9 +292,9 @@ function WalletsSection({
 }
 
 /**
- * One key's page, read through the key's SWR entry the server seeds. Rotating moves to the new
- * key, whose page shows its secret once; revoking returns to the list. Both refresh the list's
- * and this key's entries.
+ * One key's page, read through the key's SWR entry the server seeds. Rotating shows the
+ * replacement's secret once, then moves to the replacement; revoking returns to the list. Both
+ * refresh the list's and this key's entries.
  */
 export function ApiKeyDetailWorkspace({
   initialKey,
@@ -369,13 +367,7 @@ export function ApiKeyDetailWorkspace({
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col">
-      <DashboardPageTitle
-        title={apiKey.name}
-        badge={badge}
-        actions={actions}
-        subline={subline}
-      />
-      <ApiKeyFlashSurface />
+      <DashboardPageTitle title={apiKey.name} badge={badge} actions={actions} subline={subline} />
       <div className="@container flex min-w-0 flex-col gap-8" data-api-key-detail={apiKey.id}>
         <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
           <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
@@ -443,27 +435,28 @@ export function ApiKeyDetailWorkspace({
         ) : null}
       </div>
 
-      <RotateApiKeyModal
-        keyId={apiKey.id}
-        keyName={apiKey.name}
-        open={openDialog === "rotate"}
-        onClose={() => setOpenDialog("none")}
-        onRotated={(newKeyId) => {
-          void refreshKeys([apiKey.id]);
-          router.push(href(`${API_KEYS_PATH}/${encodeURIComponent(newKeyId)}`));
-        }}
-      />
-      <DeleteApiKeyModal
-        keyId={apiKey.id}
-        keyName={apiKey.name}
-        open={openDialog === "revoke"}
-        onOpenChange={(open) => setOpenDialog(open ? "revoke" : "none")}
-        onDeleted={() => {
-          void refreshKeys([apiKey.id]);
-          router.push(href(API_KEYS_PATH));
-        }}
-        renderTrigger={() => null}
-      />
+      {openDialog === "rotate" ? (
+        <RotateApiKeyModal
+          keyId={apiKey.id}
+          keyName={apiKey.name}
+          onCancel={() => setOpenDialog("none")}
+          onDone={(replacementKeyId) => {
+            void refreshKeys([apiKey.id]);
+            router.push(href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(replacementKeyId)}`));
+          }}
+        />
+      ) : null}
+      {openDialog === "revoke" ? (
+        <DeleteApiKeyModal
+          keyId={apiKey.id}
+          keyName={apiKey.name}
+          onCancel={() => setOpenDialog("none")}
+          onRevoked={() => {
+            void refreshKeys([apiKey.id]);
+            router.push(href(API_KEYS_PAGE_PATH));
+          }}
+        />
+      ) : null}
     </DashboardWorkspaceOverviewPanel>
   );
 }

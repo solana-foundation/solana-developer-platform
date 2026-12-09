@@ -25,7 +25,6 @@ import { useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useDebounce } from "@/lib/use-debounce";
-import { ApiKeyFlashSurface } from "./api-key-flash-surface";
 import {
   API_KEY_EXPIRY_KINDS,
   type ApiKeyExpiry,
@@ -37,7 +36,7 @@ import {
   expiryKindLabel,
   formatLastUsed,
 } from "./api-key-presentation";
-import { type ApiKeyListItem, fetchApiKeysClient } from "./api-keys.data";
+import { API_KEYS_PAGE_PATH, type ApiKeyListItem, fetchApiKeysClient } from "./api-keys.data";
 import { apiKeysQueryKeys } from "./api-keys-query-key";
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -257,7 +256,7 @@ function ApiKeyRow({
       <TableCell className={cn(PAYMENTS_TABLE_CELL, "min-w-0 py-3 whitespace-normal")}>
         <span className="flex min-w-0 items-baseline gap-2">
           <Link
-            href={href(`/dashboard/api-keys/${encodeURIComponent(apiKey.id)}`)}
+            href={href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(apiKey.id)}`)}
             className={cn(
               "min-w-0 truncate text-body font-medium text-primary",
               DASHBOARD_TABLE_ROW_LINK.link
@@ -380,7 +379,6 @@ export function ApiKeysWorkspace({
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col gap-6">
-      <ApiKeyFlashSurface />
       {apiKeys.length === 0 ? (
         <EmptyApiKeys />
       ) : (

@@ -32,8 +32,9 @@ export type ApiKeyListItem = z.infer<typeof apiKeyListItemSchema>;
 export type ApiKeyDetail = z.infer<typeof apiKeyDetailSchema>;
 
 export const API_KEYS_ROUTE = "/api/dashboard/api-keys";
+export const API_KEYS_PAGE_PATH = "/dashboard/api-keys";
 
-function apiKeyRoute(keyId: string): string {
+export function apiKeyRoute(keyId: string): string {
   return `${API_KEYS_ROUTE}/${encodeURIComponent(keyId)}`;
 }
 

@@ -2,76 +2,104 @@
 
 import { Button } from "@sdp/ui/button";
 import { Modal } from "@sdp/ui/modal";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { useTranslations } from "@/i18n/provider";
-import { rotateApiKeyAction } from "./actions";
+import { type IssuedApiKey, rotateApiKey } from "./api-key-mutations";
+import { GeneratedApiKeyModal } from "./generated-key-modal";
+
+type RotateStage =
+  | { kind: "confirming" }
+  | { kind: "submitting" }
+  | { kind: "failed"; error: string }
+  | { kind: "showingSecret"; apiKey: IssuedApiKey }
+  | { kind: "leaving" };
 
 /**
- * Confirms a rotation. On success the caller moves to the new key, whose page shows the new
- * secret once; a refusal (the key was already rotated) stays here with the API's message.
+ * Confirms a rotation, then shows the replacement's secret from the rotation's own answer.
+ * Mount it only while open: each mount starts at the confirmation.
  */
 export function RotateApiKeyModal({
   keyId,
   keyName,
-  open,
-  onClose,
-  onRotated,
+  onCancel,
+  onDone,
 }: {
   keyId: string;
   keyName: string;
-  open: boolean;
-  onClose: () => void;
-  onRotated: (newKeyId: string) => void;
+  onCancel: () => void;
+  onDone: (replacementKeyId: string) => void;
 }) {
   const t = useTranslations();
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const [stage, setStage] = useState<RotateStage>({ kind: "confirming" });
 
-  const close = () => {
-    if (isPending) return;
-    setError(null);
-    onClose();
+  const rotate = async () => {
+    setStage({ kind: "submitting" });
+    const result = await rotateApiKey(keyId);
+    setStage(
+      result.ok
+        ? { kind: "showingSecret", apiKey: result.value }
+        : { kind: "failed", error: result.error }
+    );
   };
 
-  const rotate = () => {
-    startTransition(async () => {
-      const result = await rotateApiKeyAction(keyId);
-      if (!result.ok) {
-        setError(result.message);
-        return;
-      }
-      setError(null);
-      onRotated(result.keyId);
-    });
-  };
-
-  return (
-    <Modal
-      isOpen={open}
-      onClose={close}
-      ariaLabel={t("DashboardCustody.rotateApiKeyTitle", { name: keyName })}
-      closeLabel={t("DashboardCustody.closeConfirmationModal")}
-      closeDisabled={isPending}
-      contentClassName="rounded-xl p-5 text-left"
-      size="sm"
-    >
-      <p className="pr-10 text-sm font-medium text-primary">
-        {t("DashboardCustody.rotateApiKeyTitle", { name: keyName })}
-      </p>
-      <p className="mt-2 text-sm text-secondary">{t("DashboardCustody.rotateApiKeyDescription")}</p>
-      {error === null ? null : (
-        <p role="alert" className="mt-3 text-sm text-error">
-          {error}
-        </p>
-      )}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button type="button" variant="secondary" onClick={close} disabled={isPending}>
-          {t("DashboardCustody.cancel")}
-        </Button>
-        <Button type="button" onClick={rotate} loading={isPending}>
-          {t("DashboardCustody.rotateApiKeyConfirm")}
-        </Button>
-      </div>
-    </Modal>
-  );
+  switch (stage.kind) {
+    case "showingSecret":
+      return (
+        <GeneratedApiKeyModal
+          apiKey={stage.apiKey}
+          message={t("DashboardCustody.apiKeyRotatedPreviousStopped")}
+          onDone={() => {
+            setStage({ kind: "leaving" });
+            onDone(stage.apiKey.id);
+          }}
+        />
+      );
+    case "leaving":
+      return null;
+    case "confirming":
+    case "submitting":
+    case "failed": {
+      const submitting = stage.kind === "submitting";
+      return (
+        <Modal
+          isOpen
+          onClose={onCancel}
+          ariaLabel={t("DashboardCustody.rotateApiKeyTitle", { name: keyName })}
+          closeLabel={t("DashboardCustody.closeConfirmationModal")}
+          closeDisabled={submitting}
+          contentClassName="rounded-xl p-5 text-left"
+          size="sm"
+        >
+          <p className="pr-10 text-sm font-medium text-primary">
+            {t("DashboardCustody.rotateApiKeyTitle", { name: keyName })}
+          </p>
+          <p className="mt-2 text-sm text-secondary">
+            {t("DashboardCustody.rotateApiKeyDescription")}
+          </p>
+          {stage.kind === "failed" ? (
+            <p role="alert" className="mt-3 text-sm text-error">
+              {stage.error}
+            </p>
+          ) : null}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={onCancel} disabled={submitting}>
+              {t("DashboardCustody.cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void rotate()}
+              disabled={submitting}
+              loading={submitting}
+            >
+              {t("DashboardCustody.rotateApiKeyConfirm")}
+            </Button>
+          </div>
+        </Modal>
+      );
+    }
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(`Unknown rotate stage: ${String(unknownStage)}`);
+    }
+  }
 }

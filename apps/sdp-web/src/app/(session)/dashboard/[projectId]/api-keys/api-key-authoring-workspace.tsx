@@ -10,7 +10,7 @@ import { Label } from "@sdp/ui/label";
 import { Textarea } from "@sdp/ui/textarea";
 import { CircleCheck, FileText, Globe, KeyRound, Layers, Search, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState, useTransition } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { useSWRConfig } from "swr";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -19,7 +19,6 @@ import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useStepFade } from "@/lib/use-step-fade";
-import { saveApiKeyAuthoringAction } from "./actions";
 import {
   API_KEY_AUTHORING_STEPS,
   type ApiKeyAuthoringDraft,
@@ -32,17 +31,39 @@ import {
 } from "./api-key-authoring";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import { ApiKeyGrantPicker } from "./api-key-grant-picker";
+import { createApiKey, type IssuedApiKey, updateApiKey } from "./api-key-mutations";
+import { API_KEYS_PAGE_PATH } from "./api-keys.data";
 import { apiKeysQueryKeys } from "./api-keys-query-key";
+import { GeneratedApiKeyModal } from "./generated-key-modal";
 
-const API_KEYS_PATH = "/dashboard/api-keys";
+type SubmitStage =
+  | { kind: "editing" }
+  | { kind: "submitting" }
+  | { kind: "failed"; error: string }
+  | { kind: "showingSecret"; apiKey: IssuedApiKey }
+  | { kind: "leaving" };
 
-interface ApiKeyAuthoringWorkspaceProps {
-  mode: ApiKeyAuthoringMode;
+function submitLocked(stage: SubmitStage): boolean {
+  switch (stage.kind) {
+    case "editing":
+    case "failed":
+      return false;
+    case "submitting":
+    case "showingSecret":
+    case "leaving":
+      return true;
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(`Unknown submit stage: ${String(unknownStage)}`);
+    }
+  }
+}
+
+type ApiKeyAuthoringWorkspaceProps = {
   wallets: PaymentsDashboardWallet[];
   /** The actions this deployment's release channel lets a key hold. */
   offeredActions: Action[];
-  initialKey?: ApiKeyAuthoringExistingKey;
-}
+} & ({ mode: "create" } | { mode: "edit"; initialKey: ApiKeyAuthoringExistingKey });
 
 function toLocalDateTime(value: string | null): string {
   if (!value) return "";
@@ -565,12 +586,9 @@ function primaryActionLabel(
     : t("DashboardCustody.apiKeySaveChanges");
 }
 
-export function ApiKeyAuthoringWorkspace({
-  mode,
-  wallets,
-  offeredActions,
-  initialKey,
-}: ApiKeyAuthoringWorkspaceProps) {
+export function ApiKeyAuthoringWorkspace(props: ApiKeyAuthoringWorkspaceProps) {
+  const { mode, wallets, offeredActions } = props;
+  const initialKey = props.mode === "edit" ? props.initialKey : undefined;
   const t = useTranslations();
   const router = useRouter();
   const href = useProjectHref();
@@ -582,7 +600,8 @@ export function ApiKeyAuthoringWorkspace({
   // an execute grant starts it on Selected wallets (HOO-2099).
   const [walletScopeChosen, setWalletScopeChosen] = useState(mode === "edit");
   const [grantsTouched, setGrantsTouched] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [stage, setStage] = useState<SubmitStage>({ kind: "editing" });
+  const isPending = submitLocked(stage);
   const environment =
     (initialKey?.environment ?? sdpEnvironment) === "production"
       ? t("DashboardCustody.production")
@@ -606,28 +625,58 @@ export function ApiKeyAuthoringWorkspace({
     });
   };
 
-  const submit = () => {
-    startTransition(async () => {
-      const result = await saveApiKeyAuthoringAction({
-        mode,
-        keyId: initialKey?.id,
-        draft,
-        grantsTouched,
-      });
-      if (!result.ok) {
-        toast.error(result.message, { position: "bottom-right" });
+  const keyHref = (keyId: string) => href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}`);
+
+  const submit = async () => {
+    setStage({ kind: "submitting" });
+    switch (props.mode) {
+      case "create": {
+        const created = await createApiKey(draft, t);
+        setStage(
+          created.ok
+            ? { kind: "showingSecret", apiKey: created.value }
+            : {
+                kind: "failed",
+                error: t("DashboardCustody.apiKeySaveFailed", { error: created.error }),
+              }
+        );
         return;
       }
-      toast.success(result.message, { position: "bottom-right" });
-      if (mode === "create" && selectedProjectId) {
-        invalidateQuickStartStatus();
+      case "edit": {
+        const keyId = props.initialKey.id;
+        const updated = await updateApiKey(keyId, draft, grantsTouched, t);
+        if (!updated.ok) {
+          setStage({
+            kind: "failed",
+            error: t("DashboardCustody.apiKeySaveFailed", { error: updated.error }),
+          });
+          return;
+        }
+        setStage({ kind: "leaving" });
+        toast.success(t("DashboardCustody.apiKeyUpdated", { name: draft.name.trim() }), {
+          position: "bottom-right",
+        });
+        await Promise.all([
+          mutate(apiKeysQueryKeys.list()),
+          mutate(apiKeysQueryKeys.detail(keyId)),
+        ]);
+        router.push(keyHref(keyId));
+        return;
       }
-      await Promise.all([
-        mutate(apiKeysQueryKeys.list()),
-        mutate(apiKeysQueryKeys.detail(result.keyId)),
-      ]);
-      router.push(href(`${API_KEYS_PATH}/${encodeURIComponent(result.keyId)}`));
-    });
+      default: {
+        const unknownMode: never = props;
+        throw new Error(`Unknown authoring mode: ${String(unknownMode)}`);
+      }
+    }
+  };
+
+  const finishCreate = (apiKey: IssuedApiKey) => {
+    setStage({ kind: "leaving" });
+    if (selectedProjectId) {
+      invalidateQuickStartStatus();
+    }
+    void mutate(apiKeysQueryKeys.list());
+    router.push(keyHref(apiKey.id));
   };
 
   const handlePrimary = () => {
@@ -636,18 +685,12 @@ export function ApiKeyAuthoringWorkspace({
       setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex + 1]);
       return;
     }
-    submit();
+    void submit();
   };
 
   const handleBack = () => {
     if (currentStepIndex === 0) {
-      router.push(
-        href(
-          initialKey === undefined
-            ? API_KEYS_PATH
-            : `${API_KEYS_PATH}/${encodeURIComponent(initialKey.id)}`
-        )
-      );
+      router.push(props.mode === "edit" ? keyHref(props.initialKey.id) : href(API_KEYS_PAGE_PATH));
       return;
     }
     setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex - 1]);
@@ -687,11 +730,31 @@ export function ApiKeyAuthoringWorkspace({
           <Button type="button" variant="secondary" onClick={handleBack} disabled={isPending}>
             {currentStepIndex === 0 ? t("DashboardCustody.cancel") : t("DashboardCustody.back")}
           </Button>
-          <Button type="button" onClick={handlePrimary} disabled={!canContinue} loading={isPending}>
-            {primaryActionLabel(currentStep, mode, t)}
-          </Button>
+          <div className="flex min-w-0 items-center justify-end gap-3">
+            {stage.kind === "failed" ? (
+              <p role="alert" className="min-w-0 text-sm text-error">
+                {stage.error}
+              </p>
+            ) : null}
+            <Button
+              type="button"
+              onClick={handlePrimary}
+              disabled={!canContinue}
+              loading={isPending}
+              className="shrink-0"
+            >
+              {primaryActionLabel(currentStep, mode, t)}
+            </Button>
+          </div>
         </div>
       </div>
+      {stage.kind === "showingSecret" ? (
+        <GeneratedApiKeyModal
+          apiKey={stage.apiKey}
+          message={t("DashboardCustody.apiKeyCreated", { name: stage.apiKey.name })}
+          onDone={() => finishCreate(stage.apiKey)}
+        />
+      ) : null}
     </div>
   );
 }
