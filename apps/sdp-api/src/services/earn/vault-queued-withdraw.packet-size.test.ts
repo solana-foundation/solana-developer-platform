@@ -10,6 +10,7 @@ import {
   getTransactionDecoder,
 } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import sponsoredFirstRequest from "./fixtures/veda-sponsored-first-queue-request.json";
@@ -56,6 +57,7 @@ const TERMS = {
   deadlineSeconds: 60,
 } as const;
 const CUSTODY_WALLET = "cwlt_packet_size";
+const ACTOR = { organizationId: "org_packet_size", projectId: "prj_packet_size" };
 const POSITION = {
   id: "earn_position_packet_size",
   provider: "veda",
@@ -85,13 +87,18 @@ function prepare(payer: { fee: VaultFeeMode } | { feePayer: string }) {
   const custody = "fee" in payer;
   return runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
     service.buildWalletQueuedWithdrawalRequest(env, {
-      actor: { organizationId: "org_packet_size", projectId: "prj_packet_size" },
+      actor: ACTOR,
       position: { ...POSITION, custodyWalletId: custody ? CUSTODY_WALLET : null },
       terms: TERMS,
       ...(custody ? { custodyWalletId: CUSTODY_WALLET } : {}),
       ...payer,
     })
   );
+}
+
+/** The compact binding's id hash, as `appendVaultRequestMemo` writes it. */
+function compactId(id: string): string {
+  return createHash("sha256").update(id).digest("base64url").slice(0, 22);
 }
 
 /** JSON-RPC methods that reached the cluster, genesis proofs aside. */
@@ -199,9 +206,7 @@ describe("sponsored queued withdrawal packet size", () => {
     });
     const bytes = Buffer.from(stored.unsignedTransaction, "base64");
     expect(bytes.length).toBe(1163);
-    expect(memoOf(bytes)).toBe(
-      `sdp:e:sr:${createHash("sha256").update(stored.id).digest("base64url").slice(0, 22)}`
-    );
+    expect(memoOf(bytes)).toBe(`sdp:e:sr:${compactId(stored.id)}`);
     expect(Object.keys(getTransactionDecoder().decode(bytes).signatures)).toEqual([SPONSOR, OWNER]);
     // The owner signs exactly the message that simulated.
     const simulated = clusterRpc.requests.find(
@@ -239,4 +244,44 @@ describe("sponsored queued withdrawal packet size", () => {
       expect(createWalletTransaction).not.toHaveBeenCalled();
     }
   );
+
+  it("binds a redemption release the same way, compact when the full binding doesn't fit", async () => {
+    // The release binds whatever plan its provider built, so this oversized
+    // one stands in for any: 1247 bytes with the full cancel binding.
+    const request: Partial<EarnVaultWithdrawalRequestRow> = {
+      organization_id: ACTOR.organizationId,
+      project_id: ACTOR.projectId,
+      environment: "sandbox",
+      position_id: POSITION.id,
+      provider: POSITION.provider,
+      owner_address: OWNER,
+      custody_wallet_id: CUSTODY_WALLET,
+      vault_address: POSITION.vaultAddress,
+      token_mint: POSITION.tokenMint,
+      share_mint: POSITION.shareMint,
+      mechanism: "operator_redemption",
+      request_address: PLAN.requestAddress,
+      share_decimals: 6,
+      asset_decimals: 6,
+      intermediate_mint: null,
+    };
+
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      service.buildCurrentRedemptionRelease(env, {
+        actor: ACTOR,
+        position: { ...POSITION, custodyWalletId: CUSTODY_WALLET },
+        request: request as EarnVaultWithdrawalRequestRow,
+        plan: PLAN,
+        custodyWalletId: CUSTODY_WALLET,
+        ...SPONSORED,
+      })
+    );
+
+    expect(rpcMethods()).toEqual(["getLatestBlockhash", "simulateTransaction"]);
+    const stored = createWalletTransaction.mock.calls[0]?.[0];
+    expect(stored).toMatchObject({ action: "cancel", feeMode: "sponsored" });
+    const bytes = Buffer.from(stored.unsignedTransaction, "base64");
+    expect(bytes.length).toBe(1163);
+    expect(memoOf(bytes)).toBe(`sdp:e:sc:${compactId(stored.id)}`);
+  });
 });

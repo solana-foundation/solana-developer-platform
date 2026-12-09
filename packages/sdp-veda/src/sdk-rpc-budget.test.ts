@@ -1,11 +1,26 @@
 import { createHash } from "node:crypto";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
-import type { EarnVaultOperationRunner } from "@sdp/earn/types";
+import type {
+  EarnVaultOperationRunner,
+  EarnVaultQueuedWithdrawalRequestPlan,
+} from "@sdp/earn/types";
 import {
   VEDA_DEVNET_USDC_SHARE_MINT as SHARE_MINT,
   WELL_KNOWN_TOKENS,
 } from "@sdp/types/well-known-tokens";
-import { address } from "@solana/kit";
+import {
+  type AccountRole,
+  address,
+  appendTransactionMessageInstructions,
+  blockhash,
+  compileTransaction,
+  createTransactionMessage,
+  getBase64Encoder,
+  getTransactionEncoder,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+} from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VedaVaultDirectClient } from "./client";
 import depositWithdraw from "./fixtures/devnet-deposit-withdraw.json";
@@ -349,6 +364,36 @@ function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+/**
+ * Wire bytes of a plan compiled as SDP sends it before binding its memo: a v0
+ * message, one fee payer, no lookup tables. A blockhash always encodes in 32
+ * bytes, so a placeholder sizes it exactly.
+ */
+function compiledBytes(plan: EarnVaultQueuedWithdrawalRequestPlan, feePayer: string): number {
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(address(feePayer), m),
+    (m) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 0n },
+        m
+      ),
+    (m) =>
+      appendTransactionMessageInstructions(
+        plan.instructions.map((instruction) => ({
+          programAddress: address(instruction.programAddress),
+          accounts: instruction.accounts.map((account) => ({
+            address: address(account.address),
+            role: account.role as AccountRole,
+          })),
+          data: getBase64Encoder().encode(instruction.data),
+        })),
+        m
+      )
+  );
+  return getTransactionEncoder().encode(compileTransaction(message)).length;
+}
+
 describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () => {
   const QUEUE_STATE = "7XbSKzG8Kf1qsprNV1XE9YHNNpSV7jZBWLx1n4B6tSDf";
   const WITHDRAW_ASSET = "FJ7Wonf13SNc5jiVWbBB1Crgfd4GGx7Ak7J9NL2fsksP";
@@ -554,6 +599,10 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
     expect(digest(sponsored)).toBe(
       "bcd7e783f04ef7fa0c6b505ba93a205f392c10cc2c6fd57d5a875cd0979729d2"
     );
+    // Sponsor-paid, it leaves 135 of the packet's 1232 bytes for SDP's request
+    // binding: the compact memo (66) fits, the full one (151) doesn't. The API
+    // pins this plan as `fixtures/veda-sponsored-first-queue-request.json`.
+    expect(compiledBytes(sponsored as EarnVaultQueuedWithdrawalRequestPlan, SPONSOR)).toBe(1097);
   });
 
   it("reads a durable request at finality in 9 requests cold and 2 warm", async () => {
