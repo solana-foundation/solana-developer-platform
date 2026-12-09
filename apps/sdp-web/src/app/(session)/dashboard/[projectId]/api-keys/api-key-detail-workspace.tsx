@@ -374,10 +374,10 @@ export function ApiKeyDetailWorkspace({
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col">
       <DashboardPageTitle title={apiKey.name} badge={badge} actions={actions} subline={subline} />
-      {/* Every tab opens on a titled section, whose own 22px above its heading would stack on the
-          panel's 36px under the tabs; pulling it back puts the heading at the page's first-block line. */}
+      {/* Every tab opens on a titled section: its heading sits 36px under the tabs, without the
+          section's own 22px above it or the shell's 24px between the header and the panel. */}
       <div
-        className="@container -mt-5.5 flex min-w-0 flex-col gap-8"
+        className="@container -mt-6 flex min-w-0 flex-col gap-8 [&>section:first-child]:pt-0"
         data-api-key-detail={apiKey.id}
       >
         {(() => {
