@@ -824,6 +824,19 @@ describe("PaymentRequestsRepository (postgres)", () => {
       await claimWindow(request.id, "10");
       expect(await systemRepo.hasHotPaymentRequests({ environment: "sandbox" })).toBe(true);
       expect(await systemRepo.hasHotPaymentRequests({ environment: "production" })).toBe(false);
+      // A wallet wake narrows to the custody wallet the watcher keys by, never the provider's id.
+      expect(
+        await systemRepo.hasHotPaymentRequests({
+          environment: "sandbox",
+          custodyWalletId: TEST_CUSTODY_WALLET_ID,
+        })
+      ).toBe(true);
+      expect(
+        await systemRepo.hasHotPaymentRequests({
+          environment: "sandbox",
+          custodyWalletId: request.wallet_id,
+        })
+      ).toBe(false);
 
       // An expired request belongs to the expiry lane.
       await setPaymentRequestColumns(env, request.id, { expires_at: PAST });

@@ -552,7 +552,7 @@ describe("Public payment request routes", () => {
 
       const lease = {
         environment: "sandbox",
-        walletId: request.wallet_id,
+        walletId: request.custody_wallet_id,
         address: request.destination_address,
       };
       expect(leases.mock.calls).toEqual([

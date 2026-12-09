@@ -1219,7 +1219,7 @@ describe("PaymentsRepository.listProcessingSignedSubmissions (postgres)", () => 
     expect(rows.map((row) => row.id)).toEqual([older, newer]);
   });
 
-  it("narrows to one wallet's transfers for a wake on that wallet's change", async () => {
+  it("narrows to one custody wallet's transfers for a wake on that wallet's change", async () => {
     const queued = await seedSignedSubmission({
       suffix: "wallet",
       projectId: TEST_PROJECT_ID,
@@ -1230,16 +1230,17 @@ describe("PaymentsRepository.listProcessingSignedSubmissions (postgres)", () => 
     const own = await repo.listProcessingSignedSubmissions({
       environment: "sandbox",
       limit: 10,
-      walletId: TEST_WALLET_ID,
+      custodyWalletId: TEST_CUSTODY_WALLET_ID,
     });
-    const other = await repo.listProcessingSignedSubmissions({
+    // The provider's wallet id is not the watcher's key: it can repeat across connections.
+    const byProviderId = await repo.listProcessingSignedSubmissions({
       environment: "sandbox",
       limit: 10,
-      walletId: "wallet_not_this_one",
+      custodyWalletId: TEST_WALLET_ID,
     });
 
     expect(own.map((row) => row.id)).toEqual([queued]);
-    expect(other).toEqual([]);
+    expect(byProviderId).toEqual([]);
   });
 
   it("refuses a tenant-scoped repository", async () => {

@@ -387,14 +387,14 @@ export async function trackPendingTransfers(env: Env): Promise<void> {
  * flight costs two indexed queries and no RPC.
  *
  * @param env - Worker environment.
- * @param walletId - The wallet whose change woke the tracker.
+ * @param custodyWalletId - The custody wallet (`custody_wallets.id`) whose change woke the tracker.
  */
-export async function trackWalletTransfers(env: Env, walletId: string): Promise<void> {
+export async function trackWalletTransfers(env: Env, custodyWalletId: string): Promise<void> {
   const repo = createSystemPaymentsRepository(env);
   const now = new Date();
   const nowIso = now.toISOString();
-  await syncProcessingTransfersOnChain(env, repo, nowIso, walletId);
-  await finalizeConfirmedTransfers(repo, now, nowIso, walletId);
+  await syncProcessingTransfersOnChain(env, repo, nowIso, custodyWalletId);
+  await finalizeConfirmedTransfers(repo, now, nowIso, custodyWalletId);
 }
 
 const STRANDED_BATCH_PAGE_SIZE = 50;
@@ -508,7 +508,7 @@ async function finalizeConfirmedTransfers(
   repo: PaymentsRepository,
   now: Date,
   nowIso: string,
-  walletId?: string
+  custodyWalletId?: string
 ): Promise<void> {
   const windowFloor = new Date(now.getTime() - CONFIRMED_FINALIZATION_WINDOW_MS).toISOString();
   const { valid: confirmedTransfers, invalid } = partitionByValidStoredSignature(
@@ -516,7 +516,7 @@ async function finalizeConfirmedTransfers(
       environment: currentClusterScope().environment,
       confirmedAfter: windowFloor,
       limit: MAX_SIGNATURES_PER_BATCH,
-      walletId,
+      custodyWalletId,
     })
   );
 
@@ -675,13 +675,13 @@ async function syncProcessingTransfersOnChain(
   env: Env,
   repo: PaymentsRepository,
   nowIso: string,
-  walletId?: string
+  custodyWalletId?: string
 ): Promise<void> {
   const { valid: processingWithSig, invalid } = partitionByValidStoredSignature(
     await repo.listProcessingSignedSubmissions({
       environment: currentClusterScope().environment,
       limit: MAX_SIGNATURES_PER_BATCH,
-      walletId,
+      custodyWalletId,
     })
   );
 

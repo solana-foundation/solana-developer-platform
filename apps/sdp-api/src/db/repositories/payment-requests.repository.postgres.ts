@@ -413,7 +413,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
       };
     },
 
-    async hasHotPaymentRequests({ environment, walletId }) {
+    async hasHotPaymentRequests({ environment, custodyWalletId }) {
       const row = await db
         .prepare(
           `SELECT 1 AS present FROM payment_requests pr
@@ -423,15 +423,15 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height IS NOT NULL
               AND (pr.expires_at IS NULL OR pr.expires_at > sdp_iso_now())
-              AND (?::text IS NULL OR pr.wallet_id = ?::text)
+              AND (?::text IS NULL OR pr.custody_wallet_id = ?::text)
             LIMIT 1`
         )
-        .bind(environment, walletId ?? null, walletId ?? null)
+        .bind(environment, custodyWalletId ?? null, custodyWalletId ?? null)
         .first<{ present: number }>();
       return row !== null;
     },
 
-    async listHotPaymentRequests({ environment, minLastValidBlockHeight, limit, walletId }) {
+    async listHotPaymentRequests({ environment, minLastValidBlockHeight, limit, custodyWalletId }) {
       const result = await db
         .prepare(
           `SELECT pr.* FROM payment_requests pr
@@ -441,15 +441,15 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height >= ?
               AND (pr.expires_at IS NULL OR pr.expires_at > sdp_iso_now())
-              AND (?::text IS NULL OR pr.wallet_id = ?::text)
+              AND (?::text IS NULL OR pr.custody_wallet_id = ?::text)
             ORDER BY pr.last_checked_at ASC NULLS FIRST, pr.created_at ASC, pr.id ASC
             LIMIT ?`
         )
         .bind(
           environment,
           minLastValidBlockHeight.toString(),
-          walletId ?? null,
-          walletId ?? null,
+          custodyWalletId ?? null,
+          custodyWalletId ?? null,
           limit
         )
         .all<Record<string, unknown>>();

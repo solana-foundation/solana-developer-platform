@@ -373,13 +373,17 @@ async function issueSponsoredTransaction(
  * costs only that latency. The wake reads the chain like any slot and authorizes nothing.
  */
 function leaseDestinationWatch(env: Env, request: PaymentRequestRow): void {
+  // The watcher keys wallets by SDP's custody wallet id, as the balance stream does; a request
+  // without one (an older row) keeps settling on the hot lane's slot.
+  const custodyWalletId = request.custody_wallet_id;
+  if (custodyWalletId === null) return;
   // Everything, the scope lookup included, runs inside the promise: the transaction is already
   // signed and stored, so a lease that cannot be sent must never fail the response.
   Promise.resolve()
     .then(() =>
       notifyWalletChannel(env, WALLET_WATCH_CHANNEL, {
         environment: currentClusterScope().environment,
-        walletId: request.wallet_id,
+        walletId: custodyWalletId,
         address: request.destination_address,
       })
     )

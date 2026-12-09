@@ -97,8 +97,9 @@ async function connect(): Promise<void> {
     });
     if (!response.ok || response.body === null) {
       if (controller === own) controller = null;
-      // A refused stream (no access) will not start working on retry; polls carry the page.
-      if (response.status >= 400 && response.status < 500) return;
+      // A refused stream (no access) will not start working on retry; polls carry the page. A
+      // 429 is the stream quota and backs off like a server error, as the balance stream does.
+      if (response.status >= 400 && response.status < 500 && response.status !== 429) return;
       throw new Error(`change stream ${response.status}`);
     }
     reconnectDelay = 1_000;

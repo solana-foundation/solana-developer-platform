@@ -204,14 +204,15 @@ export interface PaymentRequestsRepository {
    */
   hasHotPaymentRequests(params: {
     environment: SdpEnvironment;
-    walletId?: string;
+    /** Only requests paying into this custody wallet (`custody_wallets.id`). */
+    custodyWalletId?: string;
   }): Promise<boolean>;
   listHotPaymentRequests(params: {
     environment: SdpEnvironment;
     minLastValidBlockHeight: bigint;
     limit: number;
-    /** Only requests paying into this wallet: a chain watcher saw it change. */
-    walletId?: string;
+    /** Only requests paying into this custody wallet (`custody_wallets.id`): the watcher saw it change. */
+    custodyWalletId?: string;
   }): Promise<PaymentRequestRow[]>;
   listPaymentRequestsDueForCheck(params: {
     environment: SdpEnvironment;

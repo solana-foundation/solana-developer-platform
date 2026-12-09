@@ -84,3 +84,23 @@ it("keeps no stream once the last subscriber leaves, and none for a refused one"
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(transport).toHaveBeenCalledTimes(1);
 });
+
+it("backs off and retries a stream the quota refused, but never one refused for access", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const stream = openStream();
+  transport
+    .mockResolvedValueOnce(new Response("{}", { status: 429 }))
+    .mockResolvedValueOnce(stream.response);
+  subscribeToProjectChanges("operation", null, vi.fn());
+  await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(2_000);
+  await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(2));
+  resetProjectChangesForTests();
+
+  transport.mockReset();
+  transport.mockResolvedValue(new Response("{}", { status: 403 }));
+  subscribeToProjectChanges("operation", null, vi.fn());
+  await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(transport).toHaveBeenCalledTimes(1);
+});
