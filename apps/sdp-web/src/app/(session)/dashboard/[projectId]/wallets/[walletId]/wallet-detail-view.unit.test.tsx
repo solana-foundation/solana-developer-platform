@@ -291,7 +291,8 @@ describe("Overview", () => {
     await renderView(wallet, "overview", null, {
       releaseChannel: "beta",
       balances: [
-        USDC_BALANCE,
+        // Quoted, as the API quotes devnet USDC at its mainnet price.
+        { ...USDC_BALANCE, usdPrice: 1, usdValue: 4000 },
         { token: shareMint, mint: shareMint, amount: "15000000", uiAmount: "15", decimals: 6 },
       ],
     });
@@ -304,7 +305,7 @@ describe("Overview", () => {
     expect(within(row).getByText("15.02 USDC")).toBeTruthy();
     expect(within(row).queryByText(shareMint)).toBeNull();
     expect(within(row).queryByText("Unknown mint")).toBeNull();
-    // The total counts the shares at their USDC value, as the row does.
+    // The total counts the shares at their USDC value times USDC's quoted price.
     await waitFor(() =>
       expect(required(document.querySelector("[data-wallet-balance]")).textContent).toBe(
         "$4,015.02"

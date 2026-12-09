@@ -4,11 +4,11 @@ import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/d
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { useParams } from "next/navigation";
+import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
 import { fetchEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { compareUnsignedDecimals } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
-import { resolveUsdUnitPrice } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
@@ -147,11 +147,11 @@ export function receiptHoldingValue(
 
 /**
  * A wallet's balances with each receipt token valued in dollars, for totals: its holding's
- * deposit-token value (where `receiptHoldingValue` states one) times the deposit token's USD
- * price, as `resolveUsdUnitPrice` reads it from the same balances: the quoted market price when
- * the wallet's read carries one, else a dollar for a well-known USD stablecoin, matched by mint.
- * A balance the API already priced keeps that price, and any other receipt token stays
- * unpriced, out of the total.
+ * deposit-token value (where `receiptHoldingValue` states one) times the deposit token's quoted
+ * market price from the same read. Without a quote there is no dollar value to state: a wallet
+ * that deposited all its USDC has no USDC row, and a dollar per USDC would overstate the shares
+ * during a depeg. A balance the API already priced keeps that price, and any other receipt token
+ * stays unpriced, out of the total.
  *
  * @param balances - The wallet's balances.
  * @param holdings - From {@link useWalletEarnHoldings}.
@@ -166,10 +166,8 @@ export function withReceiptHoldingValues(
     const holding = holdings.get(balance.mint);
     const value = receiptHoldingValue(holding, balance.uiAmount);
     if (value === undefined || holding === undefined) return balance;
-    // The deposit token's quoted price when the read carries one (USDC at $0.90 counts as
-    // such), else a dollar for a well-known USD stablecoin; anything else stays out.
-    const unitPrice = resolveUsdUnitPrice(holding.tokenMint, balances);
-    if (unitPrice === null) return balance;
+    const unitPrice = balances.find((row) => row.mint === holding.tokenMint)?.usdPrice;
+    if (typeof unitPrice !== "number" || !Number.isFinite(unitPrice)) return balance;
     // `receiptHoldingValue` vouched for `value` as a decimal, and the price is finite. The
     // product is exact; it turns into a number only for the display total.
     const usdValue = Number(multiplyDecimalAmounts(value, decimalStringFromNumber(unitPrice)));
@@ -196,15 +194,34 @@ export function withWalletReceiptTokenNames(
   return names;
 }
 
-async function readWalletHoldings(
-  custodyWalletId: string
-): Promise<ReadonlyMap<string, EarnReceiptHolding>> {
+// SWR keeps plain data: its comparison hashes a `Map` as empty, so a read that returned new
+// holdings in one would compare equal to the old and never reach the page.
+async function readWalletPositions(custodyWalletId: string) {
   // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
   const page = await earnDashboardClient.positions({
     walletId: custodyWalletId,
     limit: WALLET_HOLDINGS_LIMIT,
   });
-  return receiptHoldingsFromPositions(page.positions);
+  return page.positions;
+}
+
+/**
+ * The receipt-token balances whose share count differs from the holding SDP read, as one
+ * string, empty when every holding matches. A holding without a share count (a failed provider
+ * read, a reopened vault) is not compared.
+ */
+function staleHoldingsSignature(
+  balances: readonly CustodyWalletTokenBalance[],
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): string {
+  return balances
+    .filter((balance) => {
+      const shares = holdings.get(balance.mint)?.shares;
+      return shares !== undefined && compareUnsignedDecimals(shares, balance.uiAmount) !== 0;
+    })
+    .map((balance) => `${balance.mint}:${balance.uiAmount}`)
+    .sort()
+    .join(",");
 }
 
 /**
@@ -216,17 +233,35 @@ async function readWalletHoldings(
  * Empty while loading, without Earn, and when the read fails: the row then falls back to
  * discovery's name and shows no value.
  *
+ * Given the wallet's balances, it reads the holdings again when a receipt token's share count
+ * stops matching them (a second deposit while the page is open), once per new count: a
+ * mismatch that persists, like shares in a pending withdrawal, costs one read, not a loop. Pass
+ * them from one caller only; the others share its read through the key.
+ *
  * @param custodyWalletId - The custody wallet's id (`cwlt_…`), which Earn positions name.
+ * @param balances - The wallet's balances, to watch for share changes.
  * @returns Share mints mapped to the wallet's holding.
  */
 export function useWalletEarnHoldings(
-  custodyWalletId: string
+  custodyWalletId: string,
+  balances?: readonly CustodyWalletTokenBalance[]
 ): ReadonlyMap<string, EarnReceiptHolding> {
   const projectId = useEarnOpenProjectId();
   const key = projectId ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null;
-  const { data } = useSWR(key, ([, , id]) => readWalletHoldings(id), {
+  const { data: positions, mutate } = useSWR(key, ([, , id]) => readWalletPositions(id), {
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   });
-  return data ?? NO_HOLDINGS;
+  const holdings = useMemo(
+    () => (positions ? receiptHoldingsFromPositions(positions) : NO_HOLDINGS),
+    [positions]
+  );
+  const stale = balances && positions ? staleHoldingsSignature(balances, holdings) : "";
+  const revalidatedFor = useRef("");
+  useEffect(() => {
+    if (stale === revalidatedFor.current) return;
+    revalidatedFor.current = stale;
+    if (stale !== "") void mutate();
+  }, [stale, mutate]);
+  return holdings;
 }

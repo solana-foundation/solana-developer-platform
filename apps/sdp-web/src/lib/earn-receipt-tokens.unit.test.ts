@@ -1,3 +1,4 @@
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
@@ -107,32 +108,39 @@ describe("withReceiptHoldingValues", () => {
       ["MintA", { label: "Steakhouse USDC", tokenMint, shares: "15", tokenValue: "15.02" }],
     ]);
 
-  it("values a receipt token at its USD-stable deposit value", () => {
-    expect(withReceiptHoldingValues([shares("15")], holdingIn(usdc))[0]?.usdValue).toBe(15.02);
-  });
-
-  it("leaves a receipt token out when the shares do not match", () => {
-    expect(withReceiptHoldingValues([shares("14")], holdingIn(usdc))[0]?.usdValue).toBeUndefined();
-  });
-
-  it("leaves a receipt token out when its deposit token is not a USD stablecoin", () => {
-    expect(
-      withReceiptHoldingValues([shares("15")], holdingIn("NotAStablecoin"))[0]?.usdValue
-    ).toBeUndefined();
-  });
-
-  // 100 USDC at $0.90 plus shares worth 100 USDC is $180, not $190.
-  it("values a receipt token at the deposit token's quoted price", () => {
-    const usdcRow = {
+  const usdcRow = (usdPrice?: number) => {
+    const row: CustodyWalletTokenBalance = {
       token: "USDC",
       mint: usdc,
       amount: "100000000",
       uiAmount: "100",
       decimals: 6,
-      usdPrice: 0.9,
-      usdValue: 90,
     };
-    const valued = withReceiptHoldingValues([usdcRow, shares("15")], holdingIn(usdc));
+    if (usdPrice !== undefined) {
+      row.usdPrice = usdPrice;
+      row.usdValue = 100 * usdPrice;
+    }
+    return row;
+  };
+
+  // The wallet deposited all its USDC, so no row quotes it: a dollar per USDC would overstate
+  // the shares during a depeg.
+  it("leaves a receipt token unpriced when nothing quotes its deposit token", () => {
+    expect(withReceiptHoldingValues([shares("15")], holdingIn(usdc))[0]?.usdValue).toBeUndefined();
+    expect(
+      withReceiptHoldingValues([usdcRow(), shares("15")], holdingIn(usdc))[1]?.usdValue
+    ).toBeUndefined();
+  });
+
+  it("leaves a receipt token out when the shares do not match", () => {
+    expect(
+      withReceiptHoldingValues([usdcRow(1), shares("14")], holdingIn(usdc))[1]?.usdValue
+    ).toBeUndefined();
+  });
+
+  // 100 USDC at $0.90 plus shares worth 100 USDC is $180, not $190.
+  it("values a receipt token at the deposit token's quoted price", () => {
+    const valued = withReceiptHoldingValues([usdcRow(0.9), shares("15")], holdingIn(usdc));
     expect(valued[1]?.usdValue).toBeCloseTo(15.02 * 0.9, 6);
   });
 

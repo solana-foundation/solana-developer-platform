@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { FreshSWRCache } from "@/test/swr";
+import { useWalletEarnHoldings } from "./earn-receipt-tokens";
+
+vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
+vi.mock("@/contexts/dashboard-workspace-context", () => ({
+  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: true } }),
+}));
+
+const shares = (uiAmount: string): CustodyWalletTokenBalance => ({
+  token: "ShareMint",
+  mint: "ShareMint",
+  amount: uiAmount,
+  uiAmount,
+  decimals: 6,
+});
+
+function servePositions(...shareCounts: string[]) {
+  const spy = vi.spyOn(earnDashboardClient, "positions");
+  for (const count of shareCounts) {
+    spy.mockResolvedValueOnce({
+      positions: [
+        {
+          id: "position_one",
+          provider: "kamino",
+          providerReference: "vault",
+          label: "Steakhouse USDC",
+          tokenMint: "UsdcMint",
+          shareMint: "ShareMint",
+          createdAt: "2026-12-07T00:00:00.000Z",
+          closedAt: null,
+          feeSponsored: false,
+          shares: count,
+          tokenValue: count,
+          source: { walletId: "cwlt_one" },
+          costBasisKnown: true,
+          costBasis: count,
+          earned: "0",
+        },
+      ],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions",
+    });
+  }
+  return spy;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("useWalletEarnHoldings", () => {
+  it("reads once while the share balance matches", async () => {
+    const positions = servePositions("15");
+    const { result } = renderHook(() => useWalletEarnHoldings("cwlt_one", [shares("15")]), {
+      wrapper: FreshSWRCache,
+    });
+    await waitFor(() => expect(result.current.get("ShareMint")?.shares).toBe("15"));
+    expect(positions).toHaveBeenCalledOnce();
+  });
+
+  // A second deposit pushes a new share count while the holding is cached.
+  it("reads again when the share balance changes, once per new count", async () => {
+    const positions = servePositions("15", "20", "20");
+    const { result, rerender } = renderHook(
+      ({ balances }) => useWalletEarnHoldings("cwlt_one", balances),
+      { wrapper: FreshSWRCache, initialProps: { balances: [shares("15")] } }
+    );
+    await waitFor(() => expect(result.current.get("ShareMint")?.shares).toBe("15"));
+
+    rerender({ balances: [shares("20")] });
+    await waitFor(() => expect(result.current.get("ShareMint")?.shares).toBe("20"));
+    expect(positions).toHaveBeenCalledTimes(2);
+
+    // Shares in a pending withdrawal never match the position: one read, not a loop.
+    rerender({ balances: [shares("12")] });
+    await waitFor(() => expect(positions).toHaveBeenCalledTimes(3));
+    rerender({ balances: [shares("12")] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(positions).toHaveBeenCalledTimes(3);
+  });
+});

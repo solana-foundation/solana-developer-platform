@@ -111,7 +111,7 @@ function BalanceFigure({
   const locale = useLocale();
   const { balances: read, error } = use(balancesPromise);
   // Earn receipt tokens count at their deposit-token value, as their rows below show it.
-  const balances = withReceiptHoldingValues(read, useWalletEarnHoldings(custodyWalletId));
+  const balances = withReceiptHoldingValues(read, useWalletEarnHoldings(custodyWalletId, read));
   if (error) {
     return (
       <div className="flex flex-col gap-1">
