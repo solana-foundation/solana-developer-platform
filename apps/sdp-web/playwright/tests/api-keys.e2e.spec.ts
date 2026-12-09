@@ -99,16 +99,15 @@ test.describe
       await expect(keyRow).toContainText("Transfers: Read", { timeout: 120_000 });
 
       await keyRow.getByRole("button", { name: "Actions" }).click();
-      await page.getByRole("menuitem", { name: "Rotate key (24h grace)" }).click();
-      // Rotation asks first: the current secret stops working after the grace.
+      await page.getByRole("menuitem", { name: "Rotate key", exact: true }).click();
+      // Rotation asks first: the current secret stops working at once.
       await page.getByRole("button", { name: "Rotate key", exact: true }).click();
       await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
       await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-      const rotatedKeyRows = page.getByRole("row", { name: new RegExp(keyName) });
-      await expect(rotatedKeyRows).toHaveCount(2);
-      await expect(rotatedKeyRows.nth(0)).toContainText("Transfers: Read");
-      await expect(rotatedKeyRows.nth(1)).toContainText("Transfers: Read");
-      keyRow = rotatedKeyRows.first();
+      // The rotated-out key leaves the list; only its replacement remains.
+      keyRow = page.getByRole("row", { name: new RegExp(keyName) });
+      await expect(keyRow).toHaveCount(1);
+      await expect(keyRow).toContainText("Transfers: Read");
 
       // Changing wallet access keeps the grants and needs no confirmation.
       await keyRow.getByRole("button", { name: "Actions" }).click();
