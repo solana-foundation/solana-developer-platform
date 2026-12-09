@@ -4,7 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getRequestLocale, getRequestTimeZone, getTranslations } from "@/i18n/server";
+import { getTranslations } from "@/i18n/server";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { createSdpApiClient, requestProjectHref, requestProjectId } from "@/lib/sdp-api";
 import {
@@ -20,12 +20,6 @@ import {
   apiKeyFlashMaxAgeSeconds,
 } from "./api-key-flash";
 import { sealApiKeyFlash } from "./api-key-flash-seal";
-
-function parsePositiveInt(value: FormDataEntryValue | null, fallback: number): number {
-  if (typeof value !== "string" || value.trim() === "") return fallback;
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
 
 async function setFlash(flash: ApiKeyFlash) {
   // The flash can carry a freshly generated API key secret, so it is sealed
@@ -275,13 +269,8 @@ export async function saveApiKeyAuthoringAction(
 }
 
 export async function rotateApiKeyAction(formData: FormData) {
-  const [t, locale, timeZone] = await Promise.all([
-    getTranslations(),
-    getRequestLocale(),
-    getRequestTimeZone(),
-  ]);
+  const t = await getTranslations();
   const keyId = String(formData.get("keyId") ?? "").trim();
-  const gracePeriodHours = Math.min(168, Math.max(0, parsePositiveInt(formData.get("grace"), 24)));
 
   if (!keyId) {
     await setFlash({
@@ -302,20 +291,16 @@ export async function rotateApiKeyAction(formData: FormData) {
       };
       previousKey: {
         id: string;
-        rotationDeadline: string;
+        revokedAt: string;
       };
     }>(`/v1/api-keys/${encodeURIComponent(keyId)}/rotate`, {
       method: "POST",
-      body: JSON.stringify({ gracePeriodHours }),
+      body: JSON.stringify({}),
     });
 
     await setFlash({
       level: "success",
-      message: t("DashboardCustody.apiKeyRotated", {
-        deadline: new Date(response.previousKey.rotationDeadline).toLocaleString(locale, {
-          timeZone,
-        }),
-      }),
+      message: t("DashboardCustody.apiKeyRotatedPreviousStopped"),
       key: response.apiKey.key,
       keyPrefix: response.apiKey.keyPrefix,
     });

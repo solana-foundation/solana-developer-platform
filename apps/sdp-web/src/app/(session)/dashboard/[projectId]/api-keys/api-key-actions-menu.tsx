@@ -16,8 +16,6 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { rotateApiKeyAction } from "./actions";
 import { DeleteApiKeyModal } from "./delete-api-key-modal";
 
-const DEFAULT_ROTATION_GRACE_HOURS = 24;
-
 interface ApiKeyActionsMenuProps {
   keyId: string;
   keyName: string;
@@ -42,7 +40,6 @@ export function ApiKeyActionsMenu({
     <>
       <form ref={rotateFormRef} action={rotateApiKeyAction} className="hidden">
         <input type="hidden" name="keyId" value={keyId} />
-        <input type="hidden" name="grace" value={String(DEFAULT_ROTATION_GRACE_HOURS)} />
       </form>
 
       <DropdownMenu modal={false}>
@@ -73,7 +70,7 @@ export function ApiKeyActionsMenu({
             }}
             disabled={!canRotate}
           >
-            {t("DashboardCustody.rotateKey", { hours: DEFAULT_ROTATION_GRACE_HOURS })}
+            {t("DashboardCustody.rotateApiKeyMenuItem")}
           </DropdownMenuItem>
           <DropdownMenuItem
             className="text-destructive focus:bg-destructive/10 focus:text-destructive"
@@ -96,9 +93,7 @@ export function ApiKeyActionsMenu({
           {t("DashboardCustody.rotateApiKeyTitle", { name: keyName })}
         </p>
         <p className="mt-2 text-sm text-secondary">
-          {t("DashboardCustody.rotateApiKeyDescription", {
-            hours: DEFAULT_ROTATION_GRACE_HOURS,
-          })}
+          {t("DashboardCustody.rotateApiKeyDescription")}
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={() => setIsRotateModalOpen(false)}>

@@ -33,7 +33,7 @@
 - [Set up your workspace](https://platform.solana.com/docs/guides/setup-organization): Create your account and organization in the Devnet sandbox, or on mainnet once SDP approves you.
 - [Create a wallet](https://platform.solana.com/docs/guides/setup-wallets): Set up a custody provider and create wallets for signing transactions.
 - [Go to mainnet](https://platform.solana.com/docs/guides/go-to-mainnet): Request mainnet access, connect your own custody account, and go live.
-- [Manage API Keys](https://platform.solana.com/docs/developing-with-sdp/manage-api-keys): Create, rotate, and revoke API keys with explicit grants by module, a signing wallet scope, and zero-downtime rotation.
+- [Manage API Keys](https://platform.solana.com/docs/developing-with-sdp/manage-api-keys): Create, rotate, and revoke API keys with explicit grants by module and a signing wallet scope.
 - [Tokenize an Asset](https://platform.solana.com/docs/tokens/tokenize-an-asset): Map a real-world asset to the right SDP token model, authorities, and implementation flow.
 - [Create a Token](https://platform.solana.com/docs/tokens/create-a-token): Define a new token using a template or custom configuration.
 - [Deploy a Token](https://platform.solana.com/docs/tokens/deploy-a-token): Deploy a created token to the Solana blockchain.

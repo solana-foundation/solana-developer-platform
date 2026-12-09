@@ -16,7 +16,6 @@ const apiKeysSchema = z.object({
       status: z.enum(API_KEY_STATUSES),
       grants: z.array(z.string()),
       expiresAt: z.iso.datetime({ offset: true }).nullable(),
-      rotationDeadline: z.iso.datetime({ offset: true }).nullable(),
     })
   ),
 });
@@ -29,12 +28,11 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
     );
     const now = Date.now();
     return apiKeys.some(
-      ({ status, grants, expiresAt, rotationDeadline }) =>
+      ({ status, grants, expiresAt }) =>
         status === "active" &&
         // Execute already covers Read under the API action policy.
         apiKeyMayPerform(grants.filter(isAction), "earn.execute") &&
-        (expiresAt === null || Date.parse(expiresAt) > now) &&
-        (rotationDeadline === null || Date.parse(rotationDeadline) > now)
+        (expiresAt === null || Date.parse(expiresAt) > now)
     );
   } catch {
     // A failed read cannot establish that the project needs a key.
