@@ -622,7 +622,6 @@
     "apiKeyGrantsRequired": "Grant at least one permission.",
     "apiKeyGrantsNone": "No permissions",
     "apiKeyGrantsModuleCount": "Modules: {count}",
-    "apiKeyGrantsImplied": "Included",
     "apiKeyGrantsImpliedHelper": "Manage and Execute include Read.",
     "apiKeyGrantsNotOffered": "This key also holds grants for modules this deployment doesn't run. They're kept as they are; remove one to take it away.",
     "apiKeyGrantsRemove": "Remove {action}",
