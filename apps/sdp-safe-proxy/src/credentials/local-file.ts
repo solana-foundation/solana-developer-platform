@@ -7,6 +7,7 @@ import { parseVersionRef, type SecretLocation, secretId, versionName } from "./r
 import {
   type CredentialStore,
   type CredentialVersion,
+  type CredentialVersionListing,
   type CredentialVersionTarget,
   type FirstVersion,
   storeRefusal,
@@ -43,6 +44,19 @@ function withState(stored: StoredVersion, to: CredentialVersionTarget): StoredVe
       return { state: to, payload: stored.payload };
     default: {
       const unreachable: never = to;
+      return unreachable;
+    }
+  }
+}
+
+function listed(version: CredentialVersion, listing: CredentialVersionListing): boolean {
+  switch (listing) {
+    case "all":
+      return true;
+    case "live":
+      return version.state !== "destroyed";
+    default: {
+      const unreachable: never = listing;
       return unreachable;
     }
   }
@@ -138,18 +152,20 @@ export function createLocalFileStore(options: {
       });
     },
 
-    listVersions(credentialId, signal) {
+    listVersions(credentialId, listing, signal) {
       return exclusive(signal, async () => {
         const secret = (await load()).secrets[secretId(location, credentialId)];
         if (secret === undefined) throw storeRefusal("not_found");
         // Stored in version order, which is oldest first.
-        return secret.versions.map(
-          (version, index): CredentialVersion => ({
-            ref: ref(credentialId, index + 1),
-            version: index + 1,
-            state: version.state,
-          })
-        );
+        return secret.versions
+          .map(
+            (version, index): CredentialVersion => ({
+              ref: ref(credentialId, index + 1),
+              version: index + 1,
+              state: version.state,
+            })
+          )
+          .filter((version) => listed(version, listing));
       });
     },
 
