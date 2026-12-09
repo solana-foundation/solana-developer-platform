@@ -58,8 +58,8 @@ import {
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
-import { getDeploymentMode } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
+import { localSigningAllowed } from "@/services/adapters/signing/index";
 import { isManagedRampConfigured } from "@/services/ramps/runtime";
 import type { Env } from "@/types/env";
 
@@ -112,18 +112,7 @@ function hasAllEnv(env: Env, keys: readonly (keyof Env)[]): boolean {
 }
 
 function isLocalCustodyConfigured(env: Env): boolean {
-  const mode = getDeploymentMode(env);
-  switch (mode) {
-    case "managed":
-      return false;
-    case "local":
-    case "self_hosted":
-      return hasEnv(env, "CUSTODY_PRIVATE_KEY");
-    default: {
-      const unhandled: never = mode;
-      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
-    }
-  }
+  return localSigningAllowed(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY");
 }
 
 /**
