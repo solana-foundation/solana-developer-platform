@@ -65,11 +65,10 @@ export interface Env extends ManagedRpcEnv {
   //  - "local": `pnpm dev`, the CI integration harness and the browser e2e, on
   //    a developer machine or CI runner. Provider credentials default to the
   //    encrypted database, the legacy custody key and platform-held signing
-  //    keys are allowed, and boot skips the managed RPC and Kora audience
-  //    checks. Sponsorship is budgeted as in managed.
+  //    keys are allowed, boot skips the managed RPC and Kora audience checks,
+  //    and sponsorship checks money admission without the managed budget.
   //  - "self_hosted": an operator's own deployment. The same defaults as local,
-  //    except sponsorship checks money admission without the sponsorship budget
-  //    and asset profiles need ENVIRONMENT=development or SDP_FLAG_ASSET_PROFILES.
+  //    except asset profiles need ENVIRONMENT=development or SDP_FLAG_ASSET_PROFILES.
   SDP_DEPLOYMENT_MODE?: SdpDeploymentMode;
 
   // Release channel: which modules this deployment can run at all (`@sdp/types`
