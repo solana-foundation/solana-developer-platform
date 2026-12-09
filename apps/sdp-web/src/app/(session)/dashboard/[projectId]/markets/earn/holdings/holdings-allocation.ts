@@ -5,17 +5,17 @@ import {
   isDecimalString,
   parseDecimalAmount,
 } from "@sdp/solana/amount";
-import {
-  type EarnStrategy,
-  type EarnVaultPositionIntermediate,
-  isEarnVaultHoldingEmpty,
-} from "@sdp/types/earn";
+import { type EarnVaultPositionIntermediate, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
   sumDecimalStrings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
+import {
+  type EarnDepositFundingStrategy,
+  earnDepositFundingMints,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { isIntlDecimalLiteral } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
@@ -123,8 +123,7 @@ export interface HoldingsAllocation {
   /** USD-stable cash across wallets; undefined when any wallet read is unavailable. */
   availableCash: string | undefined;
   /**
-   * The part of `availableCash` a deposit can start from (Strategies' Stablecoins to deposit):
-   * all of it where a swap can fund a deposit, else only the mints the shelf's strategies take.
+   * Cash in the funding mints offered by this project's strategies.
    * Undefined when the cash or the shelf could not be read.
    */
   depositableCash: string | undefined;
@@ -321,12 +320,8 @@ export interface HoldingsShelfScope {
    * not synced yet, so it moves no holding off the shelf.
    */
   strategyKeys: ReadonlySet<string> | undefined;
-  /**
-   * The mints Stablecoins to deposit counts: any USD stablecoin where a swap can fund a deposit
-   * (`"any"`, mainnet), else the mints the shelf's strategies take, or undefined while that shelf
-   * is unread. Jupiter swaps run on mainnet only, so a devnet deposit starts from its own mint.
-   */
-  depositMints: CashMints | undefined;
+  /** Funding mints offered by the deposit picker, or undefined while the shelf is unread. */
+  depositMints: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -339,16 +334,18 @@ export interface HoldingsShelfScope {
  */
 export function holdingsShelfScope(
   cluster: SolanaCluster,
-  strategies:
-    | readonly Pick<EarnStrategy, "depositMints" | "provider" | "providerReference">[]
-    | undefined,
+  strategies: readonly (EarnDepositFundingStrategy & { providerReference: string })[] | undefined,
   failed: boolean
 ): HoldingsShelfScope {
   const read = failed ? undefined : strategies;
-  let depositMints: CashMints | undefined;
-  if (cluster === "mainnet-beta") depositMints = "any";
-  else if (read !== undefined)
-    depositMints = new Set(read.flatMap((strategy) => strategy.depositMints));
+  const depositMints =
+    read === undefined
+      ? undefined
+      : new Set(
+          read
+            .filter((strategy) => strategy.hostCluster === cluster)
+            .flatMap(earnDepositFundingMints)
+        );
   return {
     strategyKeys:
       read === undefined || read.length === 0
@@ -605,11 +602,10 @@ export function summarizeHoldingsAllocation({
       ? undefined
       : openPositionsByPublicKey(wallets, positions);
   const availableCash = availableStableCash(wallets, openByPublicKey, "any");
-  let depositableCash: string | undefined;
-  if (shelf.depositMints === "any") depositableCash = availableCash;
-  else if (shelf.depositMints !== undefined) {
-    depositableCash = availableStableCash(wallets, openByPublicKey, shelf.depositMints);
-  }
+  const depositableCash =
+    shelf.depositMints === undefined
+      ? undefined
+      : availableStableCash(wallets, openByPublicKey, shelf.depositMints);
   const { someWalletUnreadable, unrecordedShareMints } = resolveWalletCoverage({
     openByPublicKey,
     shareMints,

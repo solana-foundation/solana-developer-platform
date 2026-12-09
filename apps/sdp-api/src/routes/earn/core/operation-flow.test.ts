@@ -1775,45 +1775,71 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
-  it("infers an atomic swap and persists the reviewed amounts for one signable action", async () => {
-    const amount = { mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address, value: "10" };
+  it("refuses a Sandbox funding swap before building a transaction", async () => {
+    const amount = { mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address, value: "10" };
     const response = await request(
       "earn/deposit",
       "POST",
       { strategyId, source: { ownerAddress: owner }, amount },
-      "automatic-swap-deposit"
+      "sandbox-swap-deposit"
     );
-    expect(response.status, await response.clone().text()).toBe(202);
-    const operation = await readOperation(response);
-    expect(operation).toMatchObject({
-      kind: "earn.deposit",
-      status: "prepared",
-      version: 1,
-      intent: { amount },
-      terms: {
-        inputAmount: amount,
-        swap: {
-          quotedOutput: { mint: TOKEN, value: "9.99" },
-          depositAmount: { mint: TOKEN, value: "9.98" },
-        },
-      },
-      nextAction: { type: "sign_transaction", transaction: unsigned },
-      buildRef: { kind: "earn.strategy_transaction" },
+    expect(response.status, await response.clone().text()).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "swap_requires_mainnet" } },
     });
-    const read = await readOperation(await request(`operations/${operation.id}`));
-    expect(read.terms).toEqual(operation.terms);
-    expect(mocks.build).toHaveBeenCalledOnce();
-    expect(mocks.build).toHaveBeenCalledWith(
-      env,
-      expect.objectContaining({
-        tokenMint: TOKEN,
-        swap: { sourceTokenMint: amount.mint, slippageBps: 2 },
-      })
-    );
-    expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.transactionHandle).not.toHaveBeenCalled();
-    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
   });
+
+  it.each(["ownerAddress", "walletId"] as const)(
+    "persists the reviewed Mainnet swap amounts for one action with %s",
+    async (sourceType) => {
+      await seedMainnetTvl(10_000_000);
+      const source =
+        sourceType === "walletId"
+          ? { walletId: await seedOperationCustodyWallet("swap", "production") }
+          : { ownerAddress: owner };
+      const amount = { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address, value: "10" };
+      const response = await request(
+        "earn/deposit",
+        "POST",
+        { strategyId, source, amount },
+        "automatic-swap-deposit"
+      );
+      expect(response.status, await response.clone().text()).toBe(202);
+      const operation = await readOperation(response);
+      expect(operation).toMatchObject({
+        kind: "earn.deposit",
+        status: "prepared",
+        version: 1,
+        intent: { amount },
+        terms: {
+          inputAmount: amount,
+          swap: {
+            quotedOutput: { mint: TOKEN, value: "9.99" },
+            depositAmount: { mint: TOKEN, value: "9.98" },
+          },
+        },
+        nextAction:
+          sourceType === "walletId"
+            ? { type: "submit" }
+            : { type: "sign_transaction", transaction: unsigned },
+        buildRef: { kind: "earn.strategy_transaction" },
+      });
+      const read = await readOperation(await request(`operations/${operation.id}`));
+      expect(read.terms).toEqual(operation.terms);
+      expect(mocks.build).toHaveBeenCalledOnce();
+      expect(mocks.build).toHaveBeenCalledWith(
+        env,
+        expect.objectContaining({
+          tokenMint: TOKEN,
+          swap: { sourceTokenMint: amount.mint, slippageBps: 2 },
+        })
+      );
+      expect(mocks.sign).not.toHaveBeenCalled();
+      expect(mocks.transactionHandle).not.toHaveBeenCalled();
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    }
+  );
 
   it("replays a prepared deposit at the limit and refuses new deposits before building", async () => {
     vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit").mockReturnValue({

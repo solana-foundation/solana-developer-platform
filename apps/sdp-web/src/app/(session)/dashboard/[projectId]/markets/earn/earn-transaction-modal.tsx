@@ -1,8 +1,8 @@
 "use client";
 
 import {
+  EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
   EARN_SWAP_MAX_SLIPPAGE_BPS,
-  type EarnStrategy,
   type EarnVaultPosition,
 } from "@sdp/types/earn";
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
@@ -43,6 +43,7 @@ import { useModalFocus } from "@/lib/use-modal-focus";
 import { useStepFade } from "@/lib/use-step-fade";
 import { useZodForm } from "@/lib/use-zod-form";
 import { isPositiveDecimal } from "./earn-decimal";
+import { earnDepositFundingMints } from "./earn-deposit-availability";
 import {
   EARN_OPERATION_STATUS_TONE,
   formatIntentAmount,
@@ -71,6 +72,7 @@ const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1");
 
 /** Renew a reviewed custody transaction while the user is still on Review. */
 const REVIEW_REFRESH_MS = 25_000;
+const DEFAULT_PREPARATION_SLIPPAGE_BPS = 50;
 
 const WITHDRAWAL_UNITS = ["token", "shares"] as const;
 const withdrawalUnitSchema = z.enum(WITHDRAWAL_UNITS);
@@ -88,7 +90,7 @@ const preparationFormSchema = z
   .object({
     /** The deposit's funding wallet; null until chosen, meaning the first eligible one. */
     walletId: z.string().nullable(),
-    /** The deposit mint; null until chosen, meaning the strategy's first. */
+    /** The funding mint; null means the strategy's deposit mint. */
     mint: z.string().nullable(),
     amount: z.string(),
     withdrawAll: z.boolean(),
@@ -226,8 +228,15 @@ function withdrawalQuantity(
 }
 
 /** The mint a preparation spends: the chosen funding mint, or the position's exit mint. */
-function preparationMint(props: ActionProps, chosenMint: string | null): string | undefined {
-  if (props.kind === "deposit") return chosenMint ?? props.strategy.depositMints[0];
+function preparationMint(
+  props: ActionProps,
+  fundingMints: readonly string[],
+  chosenMint: string | null
+): string | undefined {
+  if (props.kind === "deposit") {
+    if (chosenMint === null) return fundingMints[0];
+    return fundingMints.includes(chosenMint) ? chosenMint : undefined;
+  }
   return props.intermediate ? props.position.parIntermediate?.mint : props.position.tokenMint;
 }
 
@@ -243,7 +252,7 @@ function useEarnPreparation(props: ActionProps) {
       amount: "",
       withdrawAll: props.kind === "withdraw" && props.defaultWithdrawAll === true,
       withdrawUnit: "token",
-      slippage: "50",
+      slippage: String(DEFAULT_PREPARATION_SLIPPAGE_BPS),
     },
     (message) => {
       if (message === POSITIVE_AMOUNT) return t(POSITIVE_AMOUNT);
@@ -265,7 +274,27 @@ function useEarnPreparation(props: ActionProps) {
     selectedWallet
   );
   const depositReviewAllowed = depositEligibility.reviewAllowed;
-  const tokenMint = preparationMint(props, form.values.mint);
+  const fundingMints = props.kind === "deposit" ? earnDepositFundingMints(props.strategy) : [];
+  const depositMint = fundingMints[0];
+  const tokenMint = preparationMint(props, fundingMints, form.values.mint);
+  const swapOutputMint =
+    tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
+
+  function chooseFundingMint(mint: string | null) {
+    if (mint === null || !fundingMints.includes(mint)) return;
+    const needsSwap = mint !== depositMint;
+    if (needsSwap === (swapOutputMint !== undefined)) {
+      form.setField("mint", mint);
+      return;
+    }
+    form.setFields({
+      mint,
+      slippage: String(
+        needsSwap ? EARN_SWAP_DEFAULT_SLIPPAGE_BPS : DEFAULT_PREPARATION_SLIPPAGE_BPS
+      ),
+    });
+  }
+
   async function prepare(event: FormEvent) {
     event.preventDefault();
     await prepareRoute(undefined);
@@ -344,7 +373,10 @@ function useEarnPreparation(props: ActionProps) {
     selectedWallet,
     depositEligibility,
     depositReviewAllowed,
+    fundingMints,
     tokenMint,
+    swapOutputMint,
+    chooseFundingMint,
     prepared,
     setPrepared,
     busy,
@@ -564,7 +596,7 @@ function EarnPreparationForm({
   return (
     <form className="mt-5 space-y-4" onSubmit={prepare}>
       {action.kind === "deposit" ? (
-        <EarnFundingSourceFields strategy={action.strategy} preparation={preparation} />
+        <EarnFundingSourceFields preparation={preparation} />
       ) : (
         <EarnWithdrawalQuantityFields
           position={action.position}
@@ -619,7 +651,8 @@ function EarnPreparationForm({
           type="submit"
           loading={busy}
           disabled={
-            action.kind === "deposit" && (!selectedWallet || !preparation.depositReviewAllowed)
+            action.kind === "deposit" &&
+            (!selectedWallet || !preparation.tokenMint || !preparation.depositReviewAllowed)
           }
         >
           {t("DashboardEarn.core.review")}
@@ -1229,14 +1262,29 @@ function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
 }
 
 function EarnFundingSourceFields({
-  strategy,
   preparation,
 }: {
-  strategy: EarnStrategy;
   preparation: ReturnType<typeof useEarnPreparation>;
 }) {
   const t = useTranslations();
-  const { form, eligibleWallets, noWallets, selectedWallet, tokenMint, busy } = preparation;
+  const {
+    form,
+    eligibleWallets,
+    noWallets,
+    selectedWallet,
+    fundingMints,
+    tokenMint,
+    swapOutputMint,
+    chooseFundingMint,
+    busy,
+  } = preparation;
+  const swapNotice =
+    tokenMint !== undefined && swapOutputMint !== undefined
+      ? t("DashboardEarn.core.swapFundingNotice", {
+          from: tokenSymbol(tokenMint),
+          to: tokenSymbol(swapOutputMint),
+        })
+      : undefined;
   return (
     <>
       {noWallets ? (
@@ -1260,19 +1308,25 @@ function EarnFundingSourceFields({
         </div>
       )}
       <div className="space-y-2">
-        <Label htmlFor="earn-funding-token">{t("DashboardEarn.core.asset")}</Label>
+        <Label htmlFor="earn-funding-token">{t("DashboardEarn.core.payWith")}</Label>
         <Select
           id="earn-funding-token"
-          value={tokenMint}
-          disabled={busy}
-          onValueChange={(mint) => form.setField("mint", mint)}
+          ariaDescribedBy={swapNotice === undefined ? undefined : "earn-funding-swap"}
+          value={tokenMint ?? null}
+          disabled={busy || fundingMints.length === 0}
+          onValueChange={chooseFundingMint}
         >
-          {strategy.depositMints.map((address) => (
-            <SelectItem key={address} value={address}>
-              {tokenSymbol(address)}
+          {fundingMints.map((mint) => (
+            <SelectItem key={mint} value={mint}>
+              {tokenSymbol(mint)}
             </SelectItem>
           ))}
         </Select>
+        {swapNotice === undefined ? null : (
+          <p id="earn-funding-swap" className="text-caption text-secondary">
+            {swapNotice}
+          </p>
+        )}
       </div>
     </>
   );

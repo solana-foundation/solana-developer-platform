@@ -31,8 +31,9 @@ If either instruction fails on-chain, Solana rolls back both legs. The network
 can still charge its transaction fee.
 
 Use the strategy's deposit mint on devnet and for purchases that settle later.
-A funding swap for a purchase that settles later returns `400 BAD_REQUEST`
-with `details.reason` set to `swap_requires_atomic_deposit`.
+Preparation returns `400 BAD_REQUEST` for a funding swap on devnet
+(`details.reason` is `swap_requires_mainnet`) or for a purchase that settles
+later (`swap_requires_atomic_deposit`).
 
 On a production project, SDP checks the jurisdiction your organization
 declared when it requested mainnet access, at prepare and again at submit. A

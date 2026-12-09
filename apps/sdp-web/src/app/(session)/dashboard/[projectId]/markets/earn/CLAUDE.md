@@ -49,9 +49,10 @@ longer lists is withdraw only, listed under No longer offered and left out of In
 strategies, est. APY, earned to date and the overview's held rows
 (`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
 leaves it, and Active positions keeps its loading rows so an off-shelf holding
-never shows there first. Stablecoins to deposit is the available cash on
-mainnet, where a swap funds any deposit; elsewhere it counts only the mints a
-shelf strategy takes, and waits for that shelf. A position's status is its
+never shows there first. Stablecoins to deposit uses the same funding mints
+as the deposit picker for the project's own shelf. A strategy takes its
+deposit mint and can accept funding swaps on mainnet if deposits settle
+atomically. The total appears after discovery. A position's status is its
 newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
 as a word and its reason; while that is a withdrawal, its exit reads Withdraw
 more. SDP names a deposit's position only once it lands, so a queued or unsigned
