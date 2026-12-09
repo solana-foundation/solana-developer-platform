@@ -1,7 +1,5 @@
-import { Hono, type Next } from "hono";
+import { Hono } from "hono";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
-import { AppError } from "@/lib/errors";
-import { isAssetProfilesEnabled } from "@/lib/feature-flags";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { meteredQuota } from "@/middleware/metered-quota";
 import { projectContextMiddleware } from "@/middleware/project-context";
@@ -48,7 +46,6 @@ import { refreshTokenSupply } from "./handlers/supply";
 import { getTokenTemplate, listTokenTemplates } from "./handlers/templates";
 import { createToken, getToken, listTokenFacets, listTokens, updateToken } from "./handlers/tokens";
 import { listTokenTransactions, listTransactions } from "./handlers/transactions";
-import type { AppContext } from "./helpers";
 import {
   addAllowlistSchema,
   burnSchema,
@@ -302,24 +299,10 @@ issuance.delete(
   removeAllowlistEntry
 );
 
-// Holders are the asset-profiles feature surface.
-async function requireAssetProfilesFeature(c: AppContext, next: Next) {
-  if (!isAssetProfilesEnabled(c.env)) {
-    throw new AppError("FORBIDDEN", "Asset Profiles are not enabled for this environment");
-  }
-  await next();
-}
-
 // Holders (KYC-wallet enrollment for an asset)
-issuance.get(
-  "/tokens/:tokenId/holder-enrollments",
-  requireAssetProfilesFeature,
-  requireAction("issuance.read"),
-  listHolders
-);
+issuance.get("/tokens/:tokenId/holder-enrollments", requireAction("issuance.read"), listHolders);
 issuance.post(
   "/tokens/:tokenId/holder-enrollments",
-  requireAssetProfilesFeature,
   requireAction("issuance.manage"),
   validateBody(enrollHolderSchema),
   enrollHolder

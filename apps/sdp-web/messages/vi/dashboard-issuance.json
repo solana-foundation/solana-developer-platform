@@ -42,7 +42,6 @@
       "assetProfileUpdateFailed": "Chi tiết Token đã lưu, nhưng cập nhật hồ sơ Asset thất bại ({status}): {error}. Hãy thử lại.",
       "changesSaved": "Đã lưu thay đổi.",
       "unableToSaveChanges": "Không lưu được thay đổi.",
-      "assetProfilesDisabled": "Hồ sơ Asset chưa được bật cho môi trường này.",
       "assetDraftCreateFailed": "Không tạo được Draft Asset ({status}): {error}",
       "assetDraftCreated": "Đã tạo Draft Asset.",
       "unableToCreateAssetDraft": "Không tạo được Draft Asset.",

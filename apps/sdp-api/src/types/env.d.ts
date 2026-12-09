@@ -214,9 +214,6 @@ export interface Env extends ManagedRpcEnv {
   KORA_SURFPOOL_SHIM?: string;
   KORA_SURFPOOL_ABL_REMOVE_TIMEOUT_MS?: string;
 
-  // Self-hosted Asset Profiles production opt-in; managed rollout uses Vercel.
-  SDP_FLAG_ASSET_PROFILES?: string;
-
   // Private Channels (SPC) feature gate — API routes + deposit/withdrawal cron.
   PRIVATE_CHANNELS_ENABLED?: string;
 

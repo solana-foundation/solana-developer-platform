@@ -42,7 +42,6 @@
       "assetProfileUpdateFailed": "Os detalhes do Token foram salvos, mas a atualização do perfil do ativo falhou ({status}): {error}. Tente novamente.",
       "changesSaved": "Alterações salvas.",
       "unableToSaveChanges": "Não foi possível salvar as alterações.",
-      "assetProfilesDisabled": "Os perfis de ativo não estão ativados para este ambiente.",
       "assetDraftCreateFailed": "Não foi possível criar o rascunho do ativo ({status}): {error}",
       "assetDraftCreated": "Rascunho do ativo criado.",
       "unableToCreateAssetDraft": "Não foi possível criar o rascunho do ativo.",

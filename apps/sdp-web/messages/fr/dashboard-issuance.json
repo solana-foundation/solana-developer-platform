@@ -42,7 +42,6 @@
       "assetProfileUpdateFailed": "Les détails du Token sont enregistrés, mais la mise à jour du profil d’actif a échoué ({status}) : {error}. Réessayez.",
       "changesSaved": "Modifications enregistrées.",
       "unableToSaveChanges": "Impossible d'enregistrer les modifications.",
-      "assetProfilesDisabled": "Les profils actif ne sont pas activés pour cet environnement.",
       "assetDraftCreateFailed": "Impossible de créer le brouillon d’actif ({status}) : {error}",
       "assetDraftCreated": "Brouillon d’actif créé.",
       "unableToCreateAssetDraft": "Impossible de créer le brouillon d’actif.",

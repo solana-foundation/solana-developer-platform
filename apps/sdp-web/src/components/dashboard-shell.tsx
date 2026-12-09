@@ -402,7 +402,6 @@ export function DashboardShell({
   flags: DashboardFlags;
 }) {
   const {
-    assetProfiles: assetProfilesEnabled,
     compliance: complianceEnabled,
     custody: custodyEnabled,
     dvp: dvpEnabled,
@@ -886,10 +885,7 @@ export function DashboardShell({
                       aria-live="polite"
                     >
                       <span className="sr-only">{t("Shared.dashboardShell.loadingDashboard")}</span>
-                      <PageLoadingComponent
-                        assetProfilesEnabled={assetProfilesEnabled}
-                        flags={flags}
-                      />
+                      <PageLoadingComponent flags={flags} />
                     </div>
                   ) : (
                     children

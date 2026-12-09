@@ -211,7 +211,6 @@
       "assetProfileUpdateFailed": "Token details were saved, but the asset profile update failed ({status}): {error}. Please retry.",
       "changesSaved": "Changes saved.",
       "unableToSaveChanges": "Unable to save changes.",
-      "assetProfilesDisabled": "Asset Profiles are not enabled for this environment.",
       "assetDraftCreateFailed": "Couldn't create the asset draft ({status}): {error}",
       "assetDraftCreated": "Asset draft created.",
       "unableToCreateAssetDraft": "Unable to create the asset draft.",
