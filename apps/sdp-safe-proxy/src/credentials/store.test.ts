@@ -19,7 +19,7 @@ import {
   VERSION_2,
 } from "@/test/helpers/credential-store";
 import { fakeSecretManager } from "@/test/helpers/secret-manager";
-import { createSecretManagerStore } from "./secret-manager";
+import { createSecretManagerStore, hostProjectNumber } from "./secret-manager";
 import type {
   CredentialStore,
   CredentialStoreFailure,
@@ -33,6 +33,7 @@ function secretManager() {
   const google = fakeSecretManager(STORE_LOCATION);
   const store = createSecretManagerStore({
     location: STORE_LOCATION,
+    projectNumber: google.projectNumber,
     fetch: google.fetch,
     now: Date.now,
   });
@@ -185,6 +186,31 @@ it("decides a disable again when a destroy lands first, and answers that the ver
     ],
     ["version_destroyed", [{ ref: VERSION_1, version: 1, state: "destroyed" }]]
   );
+});
+
+describe("Secret Manager host project", () => {
+  it("answers the number of the project Safe Proxy runs in", async () => {
+    const { fetch } = fakeSecretManager(STORE_LOCATION);
+    assert.equal(await hostProjectNumber(STORE_LOCATION.projectId, fetch), "481516234");
+  });
+
+  it("refuses at start-up a configured project that is not the one Safe Proxy runs in", async () => {
+    const { fetch } = fakeSecretManager(STORE_LOCATION);
+    await assert.rejects(hostProjectNumber("other-project", fetch), {
+      message: "invalid settings: GCP_SECRET_MANAGER_PROJECT_ID is not this project",
+    });
+  });
+
+  it("refuses a malformed project number", async () => {
+    const google = fakeSecretManager(STORE_LOCATION);
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      String(input).endsWith("/project/numeric-project-id")
+        ? new Response("not-a-number")
+        : google.fetch(input, init);
+    await assert.rejects(hostProjectNumber(STORE_LOCATION.projectId, fetch), {
+      message: "metadata project number malformed",
+    });
+  });
 });
 
 const CHANGES = {

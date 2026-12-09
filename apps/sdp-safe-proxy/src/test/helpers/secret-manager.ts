@@ -30,6 +30,7 @@ export function fakeSecretManager(location: SecretLocation) {
     if (url.href === `${METADATA}/instance/service-accounts/default/token`) {
       return Response.json({ access_token: ACCESS_TOKEN, expires_in: 3600 });
     }
+    if (url.href === `${METADATA}/project/project-id`) return new Response(location.projectId);
     if (url.href === `${METADATA}/project/numeric-project-id`) return new Response(PROJECT_NUMBER);
     assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${ACCESS_TOKEN}`);
     const match = PATH.exec(url.pathname);
@@ -95,6 +96,7 @@ export function fakeSecretManager(location: SecretLocation) {
 
   return {
     fetch,
+    projectNumber: PROJECT_NUMBER,
     leaveWithoutVersion(credentialId: string) {
       secrets.set(`${location.secretPrefix}-${credentialId}`, []);
     },
