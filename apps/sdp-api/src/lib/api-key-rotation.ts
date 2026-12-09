@@ -27,16 +27,6 @@ export interface ApiKeyLifecycleColumns {
  * period (a rotated key stays `active` in the row and is retired by the
  * deadline alone). Every live re-check of a key applies this one predicate.
  */
-/**
- * A key's status as the lifecycle reads it: a stored `active` key past its
- * expiry or rotation deadline is `expired`.
- */
-export function apiKeyLifecycleStatus(row: ApiKeyLifecycleColumns, now: number): ApiKeyStatus {
-  return row.status === "active" && apiKeyRowRefusal(row, now) === "expired"
-    ? "expired"
-    : row.status;
-}
-
 export function apiKeyRowRefusal(
   row: ApiKeyLifecycleColumns,
   now: number
@@ -58,4 +48,14 @@ export function apiKeyRowRefusal(
     return "expired";
   }
   return null;
+}
+
+/**
+ * A key's status as the lifecycle reads it: a stored `active` key past its
+ * expiry or rotation deadline is `expired`.
+ */
+export function apiKeyLifecycleStatus(row: ApiKeyLifecycleColumns, now: number): ApiKeyStatus {
+  return row.status === "active" && apiKeyRowRefusal(row, now) === "expired"
+    ? "expired"
+    : row.status;
 }
