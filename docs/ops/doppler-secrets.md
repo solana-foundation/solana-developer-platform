@@ -33,8 +33,6 @@ pnpm test:integration
 
 `pnpm dev:docs` runs without Doppler. The docs site reads only `NEXT_PUBLIC_SDP_*_URL`, each with an in-code default, so no config is selected or required.
 
-`pnpm secrets:print:docker` projects the allowlisted API environment into the format used by self-hosted Docker tooling. It does not update a hosted environment.
-
 ## Required Coverage
 
 At minimum, the configs used by local development and CI should contain the values needed by the exercised features:

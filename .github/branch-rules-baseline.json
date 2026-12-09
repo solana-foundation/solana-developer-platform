@@ -90,10 +90,6 @@
           "integration_id": 15368
         },
         {
-          "context": "Docker Compose Smoke",
-          "integration_id": 15368
-        },
-        {
           "context": "Action pins",
           "integration_id": 15368
         },
