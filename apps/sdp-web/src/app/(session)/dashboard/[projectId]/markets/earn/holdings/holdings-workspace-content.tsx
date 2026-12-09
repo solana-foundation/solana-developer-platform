@@ -1,6 +1,5 @@
 "use client";
 
-import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { type EarnVaultPosition, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
@@ -132,7 +131,6 @@ function HoldingsSummary({
   allocation,
   earned,
   earnedPending,
-  environment,
   estimatedApy,
   isLoading,
   refreshing,
@@ -140,7 +138,6 @@ function HoldingsSummary({
   allocation: HoldingsAllocation;
   earned: string | undefined;
   earnedPending: boolean;
-  environment: SdpEnvironment;
   estimatedApy: string | undefined;
   isLoading: boolean;
   refreshing: boolean;
@@ -151,14 +148,12 @@ function HoldingsSummary({
 
   const hints = holdingsSummaryHints(allocation);
   const net = netReturnReading(earned);
-  // Swaps fund a deposit on mainnet only, so Sandbox counts just the mints a devnet strategy
-  // takes, and needs that shelf read to count them.
-  let depositCashHint: MessageKey = hints.cash;
-  if (environment === "sandbox" && allocation.availableCash !== undefined) {
+  let depositCashHint: MessageKey = "DashboardMarkets.treasury.summaryDepositCashCaption";
+  if (allocation.depositableCash === undefined) {
     depositCashHint =
-      allocation.depositableCash === undefined
-        ? "DashboardMarkets.treasury.summaryDepositCashPending"
-        : "DashboardMarkets.treasury.summarySandboxCashCaption";
+      allocation.availableCash === undefined
+        ? hints.cash
+        : "DashboardMarkets.treasury.summaryDepositCashPending";
   }
   return (
     <EarnSummary
@@ -708,7 +703,6 @@ export function EarnHoldingsWorkspaceContent({
         allocation={allocation}
         earned={earned}
         earnedPending={earnedPending}
-        environment={environment}
         estimatedApy={portfolioApy}
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}

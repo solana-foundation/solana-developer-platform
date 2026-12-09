@@ -634,6 +634,69 @@ describe("Earn operation review", () => {
     );
   });
 
+  it("prepares a Mainnet deposit in the chosen stablecoin and reviews the swap before signing", async () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const amount = { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address, value: "10" };
+    const prepared = operation({ environment: "production" });
+    prepared.terms.inputAmount = amount;
+    prepared.terms.swap = {
+      quotedOutput: { mint: usdc, value: "9.99" },
+      depositAmount: { mint: usdc, value: "9.98" },
+    };
+    mocks.deposit.mockResolvedValue(prepared);
+    render(
+      <EarnTransactionModal
+        kind="deposit"
+        strategy={{
+          ...strategy,
+          provider: "kamino",
+          hostCluster: "mainnet-beta",
+          depositMints: [usdc],
+        }}
+        onClose={vi.fn()}
+      />
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "payWith" }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(["USDC", "USDG", "PYUSD", "USDT"]);
+    await user.click(screen.getByRole("option", { name: "PYUSD" }));
+    expect(screen.getByText("swapFundingNotice")).toBeDefined();
+    expect(screen.getByLabelText<HTMLInputElement>("slippage").value).toBe("2");
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: amount.value } });
+    await user.click(screen.getByRole("button", { name: "review" }));
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      { strategyId: strategy.id, source: { walletId: "wallet" }, amount, slippageBps: 2 },
+      expect.any(String)
+    );
+    expect(await screen.findByText("10 PYUSD")).toBeDefined();
+    expect(screen.getByText("9.99 USDC")).toBeDefined();
+    expect(screen.getByText("9.98 USDC")).toBeDefined();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { hostCluster: "devnet", provider: "kamino" },
+    { hostCluster: "mainnet-beta", provider: "wisdomtree" },
+  ] as const)(
+    "offers direct funding for $provider on $hostCluster",
+    async ({ hostCluster, provider }) => {
+      const usdc = WELL_KNOWN_TOKENS.USDC.mints[hostCluster].address;
+      render(
+        <EarnTransactionModal
+          kind="deposit"
+          strategy={{ ...strategy, provider, hostCluster, depositMints: [usdc] }}
+          onClose={vi.fn()}
+        />
+      );
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("combobox", { name: "payWith" }));
+      const options = await screen.findAllByRole("option");
+      expect(options.map((option) => option.textContent)).toEqual(["USDC"]);
+      expect(screen.queryByText("swapFundingNotice")).toBeNull();
+    }
+  );
+
   it("withdraws All without reading the hidden custom amount", async () => {
     mocks.withdraw.mockResolvedValue(operation());
     render(<EarnTransactionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
@@ -670,7 +733,7 @@ describe("Earn operation review", () => {
     render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
-    for (const label of ["wallet", "asset", "amount", "slippage"]) {
+    for (const label of ["wallet", "payWith", "amount", "slippage"]) {
       expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
     }
     expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);

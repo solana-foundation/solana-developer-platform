@@ -8,6 +8,7 @@ import {
   earnDepositStyle,
   earnStrategyParticipation,
 } from "@sdp/types/provider-access";
+import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
@@ -286,6 +287,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
           };
         }
         const strategiesUnavailable = mocks.strategiesUnavailable || mocks.strategiesLoading;
+        const hostCluster = CLUSTER_BY_SDP_ENVIRONMENT[mocks.environment];
         return {
           error:
             mocks.strategiesUnavailable || mocks.strategiesStaleError
@@ -310,7 +312,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 12_345_678.9 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -333,7 +335,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 25_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -354,7 +356,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 5_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -374,7 +376,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 8_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -395,7 +397,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   liquidityTerm: "delayed",
                   redemptionDelayDays: 7,
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -1564,18 +1566,14 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("No active position")).toBeNull();
   });
 
-  it("counts an SDP-issued stablecoin the static catalogue cannot know", () => {
-    // The API prices what it treats as USD-stable at exactly 1, issued tokens
-    // included. Dropping those understated the float, and a wallet holding
-    // only them read $0.00 with a confident 100% deployed. On mainnet a swap
-    // funds a deposit from it, so it is a stablecoin to deposit.
+  it("counts a Mainnet swap source in stablecoins to deposit", () => {
     mocks.environment = "production";
     mocks.walletBalances = [
       {
-        token: "kUSDC",
-        mint: SHARE_MINT,
-        amount: "119500000",
-        uiAmount: "119.5",
+        token: "PYUSD",
+        mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address,
+        amount: "40000000",
+        uiAmount: "40",
         decimals: 6,
       },
       {
@@ -1589,9 +1587,9 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getAllByText("$1,000.00").length).toBeGreaterThan(0);
-    expect(screen.queryByText("$0.00")).toBeNull();
-    expect(screen.queryByText("100.0%")).toBeNull();
+    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+      "$40.00"
+    );
   });
 
   it("counts on Sandbox only the stablecoins a Devnet strategy takes", () => {
@@ -1614,7 +1612,7 @@ describe("EarnHoldingsWorkspace", () => {
     );
     expect(
       screen.getByLabelText(
-        "USD stablecoins in custody wallets that a Devnet strategy takes. Other stablecoins swap in only on Mainnet."
+        "USD stablecoins that can fund a strategy directly or through a Mainnet swap."
       )
     ).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
@@ -1817,7 +1815,7 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     // Stale rows cannot say which mints a Devnet strategy takes either.
-    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1885,7 +1883,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesUnavailable = true;
     renderWorkspace();
 
-    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
