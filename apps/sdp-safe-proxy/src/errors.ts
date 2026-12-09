@@ -2,10 +2,7 @@ import type { SafeProxyErrorCode } from "@sdp/types/safe-proxy";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
-function answer(
-  status: ContentfulStatusCode,
-  body: { error: SafeProxyErrorCode; ref?: string }
-): HTTPException {
+function answer(status: ContentfulStatusCode, body: { error: SafeProxyErrorCode }): HTTPException {
   return new HTTPException(status, { message: body.error, res: Response.json(body, { status }) });
 }
 
@@ -29,9 +26,6 @@ export const credentialUnusable = () =>
 export const notFound = () => answer(404, { error: "sdp_safe_proxy_not_found" });
 export const conflict = (name: "credential_exists" | "credential_version_destroyed") =>
   answer(409, { error: `sdp_safe_proxy_${name}` });
-/** Names the version that already holds the API key, so a repeat learns the ref it lost. */
-export const apiKeyExists = (ref: string) =>
-  answer(409, { error: "sdp_safe_proxy_credential_api_key_exists", ref });
 export const payloadTooLarge = () => answer(413, { error: "sdp_safe_proxy_payload_too_large" });
 export const badGateway = () => answer(502, { error: "sdp_safe_proxy_provider_unreachable" });
 export const serviceUnavailable = () =>

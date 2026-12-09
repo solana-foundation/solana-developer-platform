@@ -2,20 +2,28 @@ import { isCredentialSecretVersionReadable } from "@sdp/types/custody";
 import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { apiKeyExists, badRequest, forbidden, notFound } from "@/errors";
+import { badRequest, conflict, forbidden, notFound } from "@/errors";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { inReleaseChannel } from "@/utils";
 import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "./failures";
-import { generateFireblocksCsr } from "./fireblocks-csr";
+import { fireblocksCsr, generateFireblocksKey } from "./fireblocks-csr";
 import {
   type CredentialWrite,
   credentialWriteSchema,
-  fireblocksApiKeySchema,
+  type GeneratedKeyWrite,
+  generatedFireblocksKey,
+  generatedKeyPayload,
+  generatedKeyWriteSchema,
+  generateSchema,
   storablePayload,
-  storedFireblocksVersion,
 } from "./payload";
 import { credentialIdSchema, versionNumberSchema } from "./ref";
-import type { CredentialStore, CredentialVersion, CredentialVersionTarget } from "./store";
+import {
+  type CredentialStore,
+  CredentialStoreError,
+  type CredentialVersion,
+  type CredentialVersionTarget,
+} from "./store";
 
 const jsonSchema = z.json();
 
@@ -78,10 +86,11 @@ function answered(version: CredentialVersion) {
   return { ref: version.ref, state: version.state };
 }
 
-async function credentialWrite(
-  c: Context<AppEnv>
-): Promise<{ write: CredentialWrite; payload: string }> {
-  const parsed = credentialWriteSchema.safeParse(await jsonBody(c));
+function credentialWrite(
+  c: Context<AppEnv>,
+  body: z.infer<typeof jsonSchema>
+): { write: CredentialWrite; payload: string } {
+  const parsed = credentialWriteSchema.safeParse(body);
   if (!parsed.success) throw badRequest("invalid_request");
   const write = parsed.data;
   admitProvider(c, write.provider);
@@ -90,14 +99,54 @@ async function credentialWrite(
   return { write, payload };
 }
 
-/** Readable versions, newest first. */
-function readableNewestFirst(versions: readonly CredentialVersion[]): CredentialVersion[] {
-  return versions
-    .filter((version) => isCredentialSecretVersionReadable(version.state))
-    .sort((left, right) => right.version - left.version);
+/** The credential's versions, oldest first; none when the secret does not exist yet. */
+async function versionsOf(
+  store: CredentialStore,
+  credentialId: string,
+  signal: AbortSignal
+): Promise<CredentialVersion[]> {
+  try {
+    return await store.listVersions(credentialId, signal);
+  } catch (error) {
+    if (error instanceof CredentialStoreError && error.failure === "not_found") return [];
+    throw error;
+  }
 }
 
-/** Safe Proxy's own credential store endpoints. Payloads never appear in an answer or a log line. */
+/** The customer's half joined to the key `generate` stored at `secretRef`, as JSON text to store. */
+async function joinedPayload(
+  c: Context<AppEnv>,
+  store: CredentialStore,
+  call: StoreCall,
+  credentialId: string,
+  write: GeneratedKeyWrite
+): Promise<string> {
+  admitProvider(c, write.provider);
+  const versions = await call((signal) => store.listVersions(credentialId, signal));
+  // The ref names an enabled version of this credential, spelled as `generate` answered it.
+  const keyVersion = versions.find((version) => version.ref === write.secretRef);
+  if (keyVersion === undefined || !isCredentialSecretVersionReadable(keyVersion.state)) {
+    throw notFound();
+  }
+  const apiSecretPem = generatedFireblocksKey(
+    await call((signal) => store.read(keyVersion.ref, signal))
+  );
+  if (apiSecretPem === null) throw badRequest("credential_payload_invalid");
+  const payload = storablePayload({
+    provider: write.provider,
+    payload: { apiKey: write.payload.apiKey, apiSecretPem },
+  });
+  if (payload === null) throw badRequest("credential_payload_invalid");
+  return payload;
+}
+
+/**
+ * Safe Proxy's own credential store endpoints. Payloads never appear in an answer or a log line.
+ *
+ * Caller contract: one call at a time per credential id. sdp-api holds the credential's row while
+ * it calls, so two calls for one id never overlap and nothing here settles a race between them.
+ * A repeat after a lost answer is safe on every route.
+ */
 export function credentialRoutes(options: {
   store: CredentialStore;
   caller: MiddlewareHandler<AppEnv>;
@@ -114,78 +163,51 @@ export function credentialRoutes(options: {
     c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
-    const { write, payload } = await credentialWrite(c);
+    const { write, payload } = credentialWrite(c, await jsonBody(c));
     const ref = await call((signal) => store.create(credentialId, write.provider, payload, signal));
     return c.json({ ref }, 201);
   });
 
-  // The key is born here and only its CSR leaves. The stored first version holds the key alone, so
-  // it cannot authenticate a forwarded call until a version carrying the customer's API key is added.
-  app.post("/:credentialId/fireblocks-csr", callers(["api"]), async (c) => {
-    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/fireblocks-csr";
+  // The key is born here and only its CSR leaves. The stored version holds the key alone, so it
+  // cannot authenticate a forwarded call until a version joins the customer's API key to it.
+  app.post("/:credentialId/generate", callers(["api"]), async (c) => {
+    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/generate";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
-    admitProvider(c, "fireblocks");
-    const { csrPem, privateKeyPem } = await generateFireblocksCsr(credentialId);
-    const keyOnly = JSON.stringify({ apiSecretPem: privateKeyPem });
-    const ref = await call((signal) => store.create(credentialId, "fireblocks", keyOnly, signal));
-    return c.json({ ref, csrPem }, 201);
-  });
-
-  // Finishes a Fireblocks registration without the key leaving Safe Proxy: the customer's API key
-  // joins the CSR key in a new version, and the key-only version is disabled. A repeat whose first
-  // call landed settles any key-only version still enabled and answers 409 with the landed ref.
-  app.post("/:credentialId/fireblocks-api-key", callers(["api"]), async (c) => {
-    c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/fireblocks-api-key";
-    const call = storeCall(c);
-    const { credentialId } = params(c, credentialParams);
-    admitProvider(c, "fireblocks");
-    const body = fireblocksApiKeySchema.safeParse(await jsonBody(c));
+    const body = generateSchema.safeParse(await jsonBody(c));
     if (!body.success) throw badRequest("invalid_request");
-    const [latest, ...older] = readableNewestFirst(
-      await call((signal) => store.listVersions(credentialId, signal))
-    );
-    if (latest === undefined) throw notFound();
-    const stored = storedFireblocksVersion(await call((signal) => store.read(latest.ref, signal)));
-    switch (stored.holds) {
-      case "api_key": {
-        for (const version of older) {
-          const held = storedFireblocksVersion(
-            await call((signal) => store.read(version.ref, signal))
-          );
-          if (held.holds !== "key_only") continue;
-          await call((signal) =>
-            store.changeVersionState(credentialId, version.version, "disabled", signal)
-          );
-        }
-        throw apiKeyExists(latest.ref);
-      }
-      case "other":
-        throw badRequest("credential_payload_invalid");
-      case "key_only": {
-        const payload = storablePayload({
-          provider: "fireblocks",
-          payload: { apiKey: body.data.apiKey, apiSecretPem: stored.apiSecretPem },
-        });
-        if (payload === null) throw badRequest("credential_payload_invalid");
-        const ref = await call((signal) => store.addVersion(credentialId, payload, signal));
-        await call((signal) =>
-          store.changeVersionState(credentialId, latest.version, "disabled", signal)
-        );
-        return c.json({ ref }, 201);
-      }
-      default: {
-        const unreachable: never = stored;
-        return unreachable;
-      }
+    const { provider } = body.data;
+    admitProvider(c, provider);
+    const [stored, ...later] = await call((signal) => versionsOf(store, credentialId, signal));
+    if (stored === undefined) {
+      const apiSecretPem = await generateFireblocksKey();
+      const ref = await call((signal) =>
+        store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal)
+      );
+      return c.json({ ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
     }
+    // A repeat whose first call landed: the secret holds that call's key and nothing else, and
+    // the same key gives the same CSR.
+    if (later.length > 0 || !isCredentialSecretVersionReadable(stored.state)) {
+      throw conflict("credential_exists");
+    }
+    const apiSecretPem = generatedFireblocksKey(
+      await call((signal) => store.read(stored.ref, signal))
+    );
+    if (apiSecretPem === null) throw conflict("credential_exists");
+    return c.json({ ref: stored.ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
   });
 
+  // A whole credential, or with `secretRef` the customer's half of one whose key `generate` made.
   app.post("/:credentialId/versions", callers(["api"]), async (c) => {
     c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/versions";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
-    const { payload } = await credentialWrite(c);
+    const body = await jsonBody(c);
+    const generated = generatedKeyWriteSchema.safeParse(body);
+    const payload = generated.success
+      ? await joinedPayload(c, store, call, credentialId, generated.data)
+      : credentialWrite(c, body).payload;
     const ref = await call((signal) => store.addVersion(credentialId, payload, signal));
     return c.json({ ref }, 201);
   });

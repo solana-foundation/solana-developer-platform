@@ -1,4 +1,10 @@
-import { createPublicKey, generateKeyPair, type KeyObject, sign } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPair,
+  type KeyObject,
+  sign,
+} from "node:crypto";
 import { promisify } from "node:util";
 
 const generateRsaKeyPair = promisify(generateKeyPair);
@@ -23,15 +29,21 @@ function pemLines(bytes: Buffer): string {
   return lines.join("\n");
 }
 
-/** A fresh RSA-4096 key and its PKCS#10 (RFC 2986) request. The key never leaves Safe Proxy. */
-export async function generateFireblocksCsr(keyId: string): Promise<{
-  csrPem: string;
-  privateKeyPem: string;
-}> {
+/** A fresh RSA-4096 key, as the PKCS#8 PEM Safe Proxy stores. The key never leaves Safe Proxy. */
+export async function generateFireblocksKey(): Promise<string> {
   const { privateKey }: { privateKey: KeyObject } = await generateRsaKeyPair("rsa", {
     modulusLength: 4096,
     publicExponent: 0x10001,
   });
+  return privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+}
+
+/**
+ * The PKCS#10 (RFC 2986) request for a stored key. RSASSA-PKCS1-v1_5 signs deterministically, so
+ * the same key and id always give the same CSR: a repeat answers the CSR its first call issued.
+ */
+export function fireblocksCsr(privateKeyPem: string, keyId: string): string {
+  const privateKey = createPrivateKey(privateKeyPem);
   const publicKey = createPublicKey(privateKey).export({ type: "spki", format: "der" });
   // Subject CN is an opaque generated identifier, never user-provided ASN.1 or personal data.
   const subject = der(
@@ -61,8 +73,5 @@ export async function generateFireblocksCsr(keyId: string): Promise<{
       der(0x03, Buffer.concat([Buffer.from([0]), sign("RSA-SHA256", info, privateKey)])),
     ])
   );
-  return {
-    csrPem: `-----BEGIN CERTIFICATE REQUEST-----\n${pemLines(csr)}\n-----END CERTIFICATE REQUEST-----\n`,
-    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-  };
+  return `-----BEGIN CERTIFICATE REQUEST-----\n${pemLines(csr)}\n-----END CERTIFICATE REQUEST-----\n`;
 }
