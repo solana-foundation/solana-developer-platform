@@ -134,6 +134,17 @@ async function seedSecrets() {
     [ORG, PROJECT, versionRef("pcred_csr_deleted"), USER]
   );
   await db().execute(
+    `INSERT INTO fireblocks_csr_requests
+       (id, status, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
+        key_version_ref, created_by, expires_at)
+     SELECT v.id, v.status, ?, ?, v.id, v.csr_pem, v.credential, v.key_ref, ?,
+            '2999-01-01T00:00:00.000Z'
+       FROM (VALUES ('csr_generating', 'generating', NULL, 'pcred_csr_generating', NULL),
+                    ('csr_archived', 'archived', 'pem', 'pcred_csr_archived', ?))
+         AS v(id, status, csr_pem, credential, key_ref)`,
+    [ORG, PROJECT, USER, versionRef("pcred_csr_archived")]
+  );
+  await db().execute(
     `INSERT INTO private_channel_users (id, organization_id, project_id, spc_credential_ciphertext)
      VALUES ('pcu_deleted', ?, ?, 'v2.password')`,
     [ORG, PROJECT]
@@ -293,7 +304,7 @@ describe("retireOrganizationSecrets", () => {
         credentials: 4,
         queuedVersions: 1,
         connections: 3,
-        csrKeys: 1,
+        csrKeys: 2,
         privateChannelCredentials: 1,
       },
     });
@@ -333,16 +344,35 @@ describe("retireOrganizationSecrets", () => {
       )
     ).toEqual({ status: "deactivated", is_default: false });
     expect(
-      await db().queryOne(
-        `SELECT status, provider_credential_id, key_version_ref, expires_at <= sdp_iso_now() AS expired
-         FROM fireblocks_csr_requests WHERE id = 'csr_deleted'`
+      await db().queryMany(
+        `SELECT id, status, provider_credential_id, key_version_ref,
+                expires_at <= sdp_iso_now() AS expired
+         FROM fireblocks_csr_requests WHERE organization_id = ? ORDER BY id`,
+        [ORG]
       )
-    ).toEqual({
-      status: "active",
-      provider_credential_id: "pcred_csr_deleted",
-      key_version_ref: versionRef("pcred_csr_deleted"),
-      expired: true,
-    });
+    ).toEqual([
+      {
+        id: "csr_archived",
+        status: "archived",
+        provider_credential_id: "pcred_csr_archived",
+        key_version_ref: versionRef("pcred_csr_archived"),
+        expired: false,
+      },
+      {
+        id: "csr_deleted",
+        status: "active",
+        provider_credential_id: "pcred_csr_deleted",
+        key_version_ref: versionRef("pcred_csr_deleted"),
+        expired: true,
+      },
+      {
+        id: "csr_generating",
+        status: "generating",
+        provider_credential_id: "pcred_csr_generating",
+        key_version_ref: null,
+        expired: true,
+      },
+    ]);
     expect(
       await db().queryOne(
         `SELECT spc_credential_ciphertext, disabled_at IS NOT NULL AS disabled
