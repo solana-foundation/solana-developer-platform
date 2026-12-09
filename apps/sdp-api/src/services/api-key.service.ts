@@ -129,22 +129,6 @@ export interface RotateApiKeyResult {
   };
 }
 
-/**
- * A live replacement for this key already exists, so the rotation that
- * created it already succeeded — this attempt is a duplicate (a retry after
- * a lost response, or a concurrent second request). Minting another key
- * would leave one live credential whose secret nobody holds.
- */
-export interface ApiKeyAlreadyRotatedResult {
-  alreadyRotatedTo: string;
-}
-
-export function isApiKeyAlreadyRotated(
-  result: RotateApiKeyResult | ApiKeyAlreadyRotatedResult
-): result is ApiKeyAlreadyRotatedResult {
-  return "alreadyRotatedTo" in result;
-}
-
 interface ApiKeyListRow {
   id: string;
   name: string;
@@ -533,10 +517,10 @@ export class ApiKeyService {
    * rotation, revocation or update of the same key waits for this one and then
    * judges the row it left (APE-345, APE-723).
    *
-   * A target that already has a live replacement answers with it (a retry
-   * after a lost response). Otherwise refuses a target that can no longer
-   * authenticate: not active (null, a 404), or expired (409), so a dead
-   * predecessor whose replacement was revoked is never revived (APE-354).
+   * Refuses a target that is no longer active or has expired (409), so a
+   * dead predecessor whose replacement was revoked is never revived
+   * (APE-354), and a retried or concurrent rotation of one key never mints a
+   * second replacement.
    */
   async rotateApiKey(
     keyId: string,
@@ -544,7 +528,7 @@ export class ApiKeyService {
     projectId: string,
     actorRole: OrganizationRole,
     pepper?: string
-  ): Promise<RotateApiKeyResult | ApiKeyAlreadyRotatedResult | null> {
+  ): Promise<RotateApiKeyResult | null> {
     assertTenantClaim(this.scope, { organizationId, projectId }, "ApiKeyService.rotateApiKey");
 
     // Lock order, shared by every writer of keys: the organization row first,
@@ -585,20 +569,21 @@ export class ApiKeyService {
     // Rotation is a create, not an idempotent update: every attempt mints a
     // live credential whose secret exists only in that attempt's response. A
     // retry after a lost response, or a second concurrent attempt, waited on
-    // the row lock above and finds the first one's replacement here, on a
-    // target the first attempt already deactivated.
-    const replacement = await this.db.queryOne<{ id: string }>(
-      `SELECT id FROM api_keys
-        WHERE rotated_from = $1 AND organization_id = $2 AND status = 'active'
-        LIMIT 1`,
-      [keyId, organizationId]
-    );
-    if (replacement) {
-      return { alreadyRotatedTo: replacement.id };
-    }
-
-    if (target.status !== "active") {
-      return null;
+    // the row lock above and reads the key as the first attempt left it:
+    // deactivated, so it mints nothing.
+    switch (target.status) {
+      case "active":
+        break;
+      case "deactivated":
+      case "revoked":
+      case "expired":
+        throw conflict(
+          "This API key is no longer active, so it can't be rotated. If a rotation's response was lost, revoke the replacement and create a new key."
+        );
+      default: {
+        const unknownStatus: never = target.status;
+        throw new Error(`Unknown API key status: ${String(unknownStatus)}`);
+      }
     }
     const now = Date.now();
     if (apiKeyRowRefusal(target, now) !== null) {

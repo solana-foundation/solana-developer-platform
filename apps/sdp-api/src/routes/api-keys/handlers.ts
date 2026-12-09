@@ -7,14 +7,14 @@ import type { OrganizationRole } from "@sdp/types/roles";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { requireProjectId } from "@/lib/auth";
-import { AppError, badRequest, internalError, notFound } from "@/lib/errors";
+import { badRequest, internalError, notFound } from "@/lib/errors";
 import { created, success } from "@/lib/response";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import { requireHumanActor } from "@/middleware/human-session";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { resolveCreateWalletScope } from "@/routes/api-keys/wallet-scope";
 import { getLogger } from "@/runtime/logger";
-import { ApiKeyService, isApiKeyAlreadyRotated } from "@/services/api-key.service";
+import { ApiKeyService } from "@/services/api-key.service";
 import {
   assertApiKeyGrantsInReleaseChannel,
   assertGrantableApiKeyGrants,
@@ -273,7 +273,7 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
     return {
       result,
       entry:
-        result === null || isApiKeyAlreadyRotated(result)
+        result === null
           ? null
           : {
               action: "update",
@@ -290,17 +290,6 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
 
   if (!rotation) {
     throw notFound("API key");
-  }
-
-  if (isApiKeyAlreadyRotated(rotation)) {
-    // A live replacement already exists, so an earlier attempt committed
-    // one. Its secret was delivered only in that attempt's response, so
-    // minting a second key here would leave a live credential nobody holds
-    // — name the replacement instead and let the caller decide.
-    throw new AppError(
-      "CONFLICT",
-      `This API key was already rotated; its replacement is ${rotation.alreadyRotatedTo}. If its secret was never received, revoke that key and create a new one.`
-    );
   }
 
   const response: RotateApiKeyResponse = {
