@@ -7,10 +7,10 @@ describe("Earn value breakdown", () => {
       ...["50.10", "20.05", "10.51", "9", "2", "1.03"].map((value, index) => ({
         id: String(index),
         name: `Vault ${index}`,
-        value,
+        dollars: { status: "read", value } as const,
       })),
       // In another currency: listed without a slice, and outside the total.
-      { id: "euro", name: "Euro vault", value: undefined, absent: "4.00 EURC" },
+      { id: "euro", name: "Euro vault", dollars: { status: "none" }, absent: "4.00 EURC" },
     ]);
 
     expect(slices).toHaveLength(5);
@@ -23,9 +23,9 @@ describe("Earn value breakdown", () => {
 
   it("draws no share of a total it cannot read", () => {
     const { slices, total, withoutSlice } = earnValueBreakdown([
-      { id: "a", name: "A", value: "3", absent: "3.00 USDC" },
-      { id: "b", name: "B", value: "1", absent: "1.00 USDC" },
-      { id: "unread", name: "Unread vault", value: undefined, unread: true },
+      { id: "a", name: "A", dollars: { status: "read", value: "3" }, absent: "3.00 USDC" },
+      { id: "b", name: "B", dollars: { status: "read", value: "1" }, absent: "1.00 USDC" },
+      { id: "unread", name: "Unread vault", dollars: { status: "unread" } },
     ]);
 
     // A's 75% of what was read is not 75% of what is held, so every item states its amount.
@@ -36,19 +36,23 @@ describe("Earn value breakdown", () => {
 
   it("distributes rounding without losing part of the readable share", () => {
     const { slices } = earnValueBreakdown(
-      ["a", "b", "c"].map((id) => ({ id, name: id, value: "1" }))
+      ["a", "b", "c"].map((id) => ({
+        id,
+        name: id,
+        dollars: { status: "read", value: "1" } as const,
+      }))
     );
     expect(slices.map((slice) => slice.tenths)).toEqual([334, 333, 333]);
   });
 
   it("draws no slice when nothing has positive readable value", () => {
     const { slices, total, withoutSlice } = earnValueBreakdown([
-      { id: "unread", name: "Unread", value: undefined },
-      { id: "zero", name: "Zero", value: "0" },
-      { id: "invalid", name: "Invalid", value: "unreadable" },
+      { id: "none", name: "None", dollars: { status: "none" } },
+      { id: "zero", name: "Zero", dollars: { status: "read", value: "0" } },
+      { id: "invalid", name: "Invalid", dollars: { status: "read", value: "unreadable" } },
     ]);
     expect(slices).toEqual([]);
     expect(total).toBeUndefined();
-    expect(withoutSlice.map((row) => row.id)).toEqual(["unread", "zero", "invalid"]);
+    expect(withoutSlice.map((row) => row.id)).toEqual(["none", "zero", "invalid"]);
   });
 });

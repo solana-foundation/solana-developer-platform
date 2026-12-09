@@ -30,8 +30,9 @@ USD stablecoin holdings added up and other currencies left out, Held saying so
 behind its (i). A strategy in another currency gets no slice and states its
 amount. Only an unread dollar position withholds Held, and then Breakdown
 draws no ring, since a share of what was read is a share of a short total:
-every strategy states its amount. Rows sort largest first, unread last, and a
-wallet lists its strategies by its own holding in each. By wallet groups
+every strategy states its amount. Rows sort largest first, unread last: by the
+dollar part, then by what they hold in other currencies, and a wallet lists its
+strategies by its own holding in each the same way. By wallet groups
 `totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
 wallet that holds the strategy at all. Unread positions still count, and a
 total that includes one reads Could not read, never a short sum. An open

@@ -1,17 +1,21 @@
 import { decimalScale, formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import { isPositiveDecimal, sortByOptionalDecimal } from "./earn-decimal";
 
+/**
+ * An item's dollar value: read, unread, or none for an item in another currency, which stays
+ * outside the dollar total. While any item is unread the total is unknown, so there is no ring and
+ * no share: every item reads its `absent` line or the view's word for unread.
+ */
+export type EarnBreakdownDollars =
+  | { status: "read"; value: string }
+  | { status: "unread" }
+  | { status: "none" };
+
 export interface EarnBreakdownItem {
   id: string;
   name: string;
-  /** Its dollar value; an item without a positive one gets no slice. */
-  value: string | undefined;
-  /**
-   * Its dollar value is unread. While any item is, the total is unknown, so there is no ring and no
-   * share: every item reads its `absent` line or the view's word for unread. An item outside the
-   * dollar total, in another currency, is not unread.
-   */
-  unread?: boolean;
+  /** Its dollar value; only a positive read one gets a slice. */
+  dollars: EarnBreakdownDollars;
   /** The line under its name. */
   note?: string;
   /** What reads in its value's place when it has no slice; the view's word for unread otherwise. */
@@ -28,9 +32,13 @@ const OTHER_COLOR = "var(--border-m)";
 const DISPLAY_UNITS = 1000n;
 const RING_UNITS = 1000000n;
 
-type ReadableBreakdownItem = EarnBreakdownItem & { value: string };
+type ReadableBreakdownItem = EarnBreakdownItem & {
+  dollars: Extract<EarnBreakdownDollars, { status: "read" }>;
+};
 
-type EarnBreakdownSlice = ReadableBreakdownItem & {
+type EarnBreakdownSlice = Omit<EarnBreakdownItem, "dollars"> & {
+  /** Its dollar value. */
+  value: string;
   units: bigint;
   key: string;
   color: string;
@@ -39,7 +47,7 @@ type EarnBreakdownSlice = ReadableBreakdownItem & {
 };
 
 function hasPositiveValue(item: EarnBreakdownItem): item is ReadableBreakdownItem {
-  return item.value !== undefined && isPositiveDecimal(item.value);
+  return item.dollars.status === "read" && isPositiveDecimal(item.dollars.value);
 }
 
 /**
@@ -47,19 +55,26 @@ function hasPositiveValue(item: EarnBreakdownItem): item is ReadableBreakdownIte
  * unread there are no slices: a share of what was read would be a share of a short total.
  */
 export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
-  const withheld = items.some((item) => item.unread === true);
+  const withheld = items.some((item) => item.dollars.status === "unread");
   const readable = withheld
     ? []
-    : sortByOptionalDecimal(items.filter(hasPositiveValue), (item) => item.value, "descending");
-  const scale = readable.reduce((max, item) => Math.max(max, decimalScale(item.value)), 0);
+    : sortByOptionalDecimal(
+        items.filter(hasPositiveValue),
+        (item) => item.dollars.value,
+        "descending"
+      );
+  const scale = readable.reduce((max, item) => Math.max(max, decimalScale(item.dollars.value)), 0);
   const slices = SERIES_COLORS.flatMap<EarnBreakdownSlice>((color, index) => {
     const item = readable[index];
     if (item === undefined) return [];
     return [
       {
-        ...item,
+        id: item.id,
+        name: item.name,
+        note: item.note,
+        value: item.dollars.value,
         key: `item:${item.id}`,
-        units: parseDecimalAmount(item.value, scale),
+        units: parseDecimalAmount(item.dollars.value, scale),
         color,
         grouped: 0,
       },
@@ -67,7 +82,10 @@ export function earnValueBreakdown(items: readonly EarnBreakdownItem[]) {
   });
   const rest = readable.slice(SERIES_COLORS.length);
   if (rest.length > 0) {
-    const units = rest.reduce((total, item) => total + parseDecimalAmount(item.value, scale), 0n);
+    const units = rest.reduce(
+      (total, item) => total + parseDecimalAmount(item.dollars.value, scale),
+      0n
+    );
     slices.push({
       id: "other",
       key: "group:other",

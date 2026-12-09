@@ -22,6 +22,7 @@ import {
   CUSTOMER_STRATEGY_ROW,
   CUSTOMER_TABLE_FRAME,
   CUSTOMER_WALLET_COLUMNS,
+  CUSTOMER_WALLET_ROW,
   CUSTOMER_WALLET_SEARCH,
   CUSTOMER_WALLET_TOOLBAR,
 } from "./earn/embedded-yield-layout";
@@ -300,10 +301,7 @@ export function EmbeddedYieldPortfolioSkeleton() {
           </ListToolbar>
           <div className="flex flex-col @4xl:hidden" data-earn-loading="customer-wallets">
             {CUSTOMER_STRATEGY_SKELETON_ROW_IDS.map((id) => (
-              <div
-                className="flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0"
-                key={id}
-              >
+              <div className={CUSTOMER_WALLET_ROW} key={id}>
                 <div className="flex h-6 items-center justify-between gap-3">
                   <SkeletonBlock className="h-3.5 w-24" />
                   <SkeletonBlock className="h-3.5 w-20" />

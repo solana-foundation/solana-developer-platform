@@ -10,7 +10,15 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { CheckIcon, CircleAlertIcon, CopyIcon, type LucideIcon } from "lucide-react";
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import { RecordFacts } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import {
@@ -19,7 +27,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useCopy } from "@/lib/use-copy";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   CUSTOMER_HOLDING_SEPARATOR,
@@ -32,6 +39,7 @@ import { EARN_TABLE } from "./earn-table-layout";
 import {
   CUSTOMER_TABLE_FRAME,
   CUSTOMER_WALLET_COLUMNS,
+  CUSTOMER_WALLET_ROW,
   CUSTOMER_WALLET_SEARCH,
   CUSTOMER_WALLET_TOOLBAR,
 } from "./embedded-yield-layout";
@@ -51,14 +59,11 @@ const COMPACT_VIEWPORT = "(max-width: 767px)";
  */
 const WALLET_CELL = cn(PAYMENTS_TABLE_CELL, "text-primary");
 
-type CopyStatus = "idle" | "copied" | "failed";
+/** How long a copy's check shows before the control reads Copy again. */
+const COPIED_FOR_MS = 1500;
 
-/** A failed copy outranks the check an earlier one still shows. */
-function copyStatus(copied: boolean, failed: boolean): CopyStatus {
-  if (failed) return "failed";
-  if (copied) return "copied";
-  return "idle";
-}
+/** The latest press decides: its check clears on the copy timer, a failure stays until the next. */
+type CopyStatus = "idle" | "copied" | "failed";
 
 function copyFeedback(status: CopyStatus): { Icon: LucideIcon; label?: MessageKey } {
   switch (status) {
@@ -87,10 +92,10 @@ export function CustomerWalletAddress({
   className?: string;
 }) {
   const t = useTranslations();
-  const { copied, copy } = useCopy(1500);
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<CopyStatus>("idle");
+  const copiedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
 
-  const status = copyStatus(copied, failed);
   const { Icon, label } = copyFeedback(status);
   const feedback = label === undefined ? undefined : t(label);
 
@@ -99,25 +104,32 @@ export function CustomerWalletAddress({
       <span className="min-w-[10ch] truncate tabular-nums" title={address}>
         {truncateMiddle(address, 4, 4)}
       </span>
-      <button
+      <Button
         aria-label={t("DashboardMarkets.customers.copyAddress", { address })}
+        // The design-system button sizes itself inline from `--button-height-sm` (28px), which
+        // outranks `icon-xs`'s `size-6`, so the design's 24px control sets the variable.
         className={cn(
-          "relative inline-grid size-6 shrink-0 place-items-center rounded-sm text-tertiary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-[var(--button-focus-ring)]",
+          "shrink-0 text-tertiary [--button-height-sm:1.5rem]",
           status === "copied" && "text-success hover:text-success"
         )}
         onClick={async () => {
-          setFailed(false);
+          window.clearTimeout(copiedTimer.current);
           try {
-            await copy(address);
+            await navigator.clipboard.writeText(address);
           } catch {
-            setFailed(true);
+            setStatus("failed");
+            return;
           }
+          setStatus("copied");
+          copiedTimer.current = window.setTimeout(() => setStatus("idle"), COPIED_FOR_MS);
         }}
-        title={failed ? feedback : undefined}
+        size="icon-xs"
+        title={status === "failed" ? feedback : undefined}
         type="button"
+        variant="ghost"
       >
         <Icon aria-hidden="true" className="size-3.5" />
-      </button>
+      </Button>
       <span className="sr-only" role="status">
         {feedback}
       </span>
@@ -209,7 +221,8 @@ function useCompactViewport(): boolean {
 
 /**
  * Holds a list at the height it had before a search or filter narrowed it, so a short answer
- * never pulls the page up under the pointer.
+ * never pulls the page up under the pointer. The hold stops at one viewport: that already keeps
+ * the search where it sits on screen, and a single match never tops a page of blank rows.
  */
 function useHeldHeight(narrowed: boolean) {
   const ref = useRef<HTMLDivElement>(null);
@@ -219,7 +232,10 @@ function useHeldHeight(narrowed: boolean) {
     const measured = ref.current.offsetHeight;
     setHeight((current) => (current === measured ? current : measured));
   });
-  return { ref, style: narrowed && height ? { minHeight: height } : undefined };
+  return {
+    ref,
+    style: narrowed && height ? { minHeight: `min(${height}px, 100dvh)` } : undefined,
+  };
 }
 
 const WALLET_HEADERS = [
@@ -247,10 +263,7 @@ function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
   return (
     <ul className="flex flex-col @4xl:hidden">
       {rows.map((row) => (
-        <li
-          className="flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0"
-          key={row.address}
-        >
+        <li className={CUSTOMER_WALLET_ROW} key={row.address}>
           <span className="flex items-center justify-between gap-3 text-body text-primary">
             <CustomerWalletAddress address={row.address} className="shrink-0 font-medium" />
             <CustomerHoldingValue className="min-w-0 text-right" holding={row.holding} />
@@ -415,7 +428,7 @@ export function CustomersByWallet({
           <ListEmptyState
             action={
               <Button
-                onClick={() => updateQuery({ strategyId: null, search: "" })}
+                onClick={() => updateQuery({ search: "" })}
                 size="sm"
                 type="button"
                 variant="secondary"

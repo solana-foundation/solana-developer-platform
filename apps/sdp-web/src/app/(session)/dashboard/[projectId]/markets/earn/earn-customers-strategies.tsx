@@ -294,8 +294,7 @@ export function CustomersByStrategy({
     (row): EarnBreakdownItem => ({
       id: row.id,
       name: row.name,
-      value: row.dollars.status === "read" ? row.dollars.value : undefined,
-      unread: row.dollars.status === "unread",
+      dollars: row.dollars,
       note: earnDetailLine([counts.wallets(row.walletCount), counts.positions(row.positionCount)]),
       absent: row.holding && formatCustomerHolding(row.holding, locale),
     })

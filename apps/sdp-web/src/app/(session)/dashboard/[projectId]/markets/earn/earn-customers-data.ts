@@ -1,15 +1,15 @@
-import { isDecimalString } from "@sdp/solana/amount";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   compareUnsignedDecimals,
   isPositiveDecimal,
+  knownWireDecimal,
   sortByOptionalDecimal,
   sumDecimalStrings,
 } from "./earn-decimal";
 import { formatProviderAmount, tokenSymbol } from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
+import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
 
 /** One mint's part of what a row holds. */
 export interface CustomerAmount {
@@ -63,14 +63,6 @@ export interface CustomerStrategyRow {
 
 type StrategyTotal = EarnCorePositionSummary["totalsByStrategy"][number];
 
-function isUsdStable(tokenMint: string): boolean {
-  return WELL_KNOWN_TOKEN_BY_MINT.get(tokenMint)?.isUsdStable === true;
-}
-
-function readableValue(value: string | undefined): string | undefined {
-  return value !== undefined && isDecimalString(value) ? value : undefined;
-}
-
 /** Adds holdings mint by mint; one unread part withholds the whole sum. */
 function addHoldings(holdings: readonly CustomerHolding[]): CustomerHolding {
   const valuesByMint = new Map<string, string[]>();
@@ -91,22 +83,39 @@ function addHoldings(holdings: readonly CustomerHolding[]): CustomerHolding {
   return amounts;
 }
 
-/**
- * What decides a row's place in a list: its amounts added at face value. Every Earn deposit token
- * is a stablecoin, so this ranks rows as their dollar values would; it is never shown.
- */
-function rankValue(holding: CustomerHolding): string | undefined {
-  return holding && sumDecimalStrings(holding.map((amount) => amount.value));
+/** A row's amounts in the mints `inPart` picks, added at face value; none while it is unread. */
+function partValue(
+  holding: CustomerHolding,
+  inPart: (tokenMint: string) => boolean
+): string | undefined {
+  if (holding === undefined) return undefined;
+  const values = holding.filter(({ tokenMint }) => inPart(tokenMint)).map(({ value }) => value);
+  // An empty sum would read as unread, where holding none of them is zero.
+  return values.length === 0 ? "0" : sumDecimalStrings(values);
 }
 
-/** The largest first and unread last, then by `tieBreak`. */
+function isOtherCurrency(tokenMint: string): boolean {
+  return !isWellKnownUsdStableMint(tokenMint);
+}
+
+/**
+ * The largest first and unread last: by the dollar part, by the rule Held for customers follows,
+ * then by what a row holds in other currencies, so a strategy in one still leads with its
+ * largest wallets, then by `tieBreak`.
+ */
 function largestFirst<Row extends { holding: CustomerHolding }>(
   rows: readonly Row[],
   tieBreak: (left: Row, right: Row) => number
 ): Row[] {
-  return sortByOptionalDecimal(
+  // Each sort keeps the order of rows it ties, so the last one leads.
+  const byOtherCurrencies = sortByOptionalDecimal(
     [...rows].sort(tieBreak),
-    (row) => rankValue(row.holding),
+    (row) => partValue(row.holding, isOtherCurrency),
+    "descending"
+  );
+  return sortByOptionalDecimal(
+    byOtherCurrencies,
+    (row) => partValue(row.holding, isWellKnownUsdStableMint),
     "descending"
   );
 }
@@ -116,44 +125,34 @@ function byAddress(left: CustomerWalletRow, right: CustomerWalletRow): number {
 }
 
 /** A token total's holding: withheld while any position it counts is unread. */
-function totalsHolding(
-  totals: EarnCorePositionSummary["totalsByToken"],
-  positionCount: number
-): CustomerHolding {
-  let countedPositions = 0;
+function totalsHolding(totals: EarnCorePositionSummary["totalsByToken"]): CustomerHolding {
   const amounts: CustomerAmount[] = [];
   for (const total of totals) {
-    countedPositions += total.positionCount;
-    const value = total.unavailablePositionCount > 0 ? undefined : readableValue(total.tokenValue);
+    const value =
+      total.unavailablePositionCount > 0 ? undefined : knownWireDecimal(total.tokenValue);
     if (value === undefined) return undefined;
     amounts.push({ tokenMint: total.tokenMint, value });
   }
-  return countedPositions === positionCount ? amounts : undefined;
+  return amounts;
 }
 
 /**
  * The token totals' dollar total. Only a dollar position withholds it; one in another currency is
- * left out whether or not it read. Totals that miss some of `positionCount` withhold it too, since
- * a position they leave out may be in dollars.
+ * left out whether or not it read.
  */
-function dollarTotal(
-  totals: EarnCorePositionSummary["totalsByToken"],
-  positionCount: number
-): CustomerDollarTotal {
-  let countedPositions = 0;
+function dollarTotal(totals: EarnCorePositionSummary["totalsByToken"]): CustomerDollarTotal {
   let leavesOut = false;
   const values: string[] = [];
   for (const total of totals) {
-    countedPositions += total.positionCount;
-    if (!isUsdStable(total.tokenMint)) {
+    if (!isWellKnownUsdStableMint(total.tokenMint)) {
       leavesOut = true;
       continue;
     }
-    const value = total.unavailablePositionCount > 0 ? undefined : readableValue(total.tokenValue);
+    const value =
+      total.unavailablePositionCount > 0 ? undefined : knownWireDecimal(total.tokenValue);
     if (value === undefined) return { status: "unread" };
     values.push(value);
   }
-  if (countedPositions !== positionCount) return { status: "unread" };
   if (values.length === 0 && leavesOut) return { status: "none" };
   // Holding nothing reads as zero, where an empty sum would read as unread.
   const value = values.length === 0 ? "0" : sumDecimalStrings(values);
@@ -165,7 +164,7 @@ function strategyWallets(strategy: StrategyTotal, id: string): CustomerWalletRow
   const holdingsByAddress = new Map<string, CustomerHolding[]>();
   for (const address of strategy.ownerAddresses ?? []) holdingsByAddress.set(address, []);
   for (const position of strategy.positions ?? []) {
-    const value = readableValue(earnVaultHoldingValue(position));
+    const value = knownWireDecimal(earnVaultHoldingValue(position));
     const holding = value === undefined ? undefined : [{ tokenMint: position.tokenMint, value }];
     const holdings = holdingsByAddress.get(position.ownerAddress);
     if (holdings) holdings.push(holding);
@@ -222,8 +221,8 @@ export function buildCustomersPortfolio(summary: EarnCorePositionSummary) {
         tokenMint: strategy.totalsByToken[0]?.tokenMint,
         positionCount: strategy.positionCount,
         walletCount: strategy.walletCount,
-        holding: totalsHolding(strategy.totalsByToken, strategy.positionCount),
-        dollars: dollarTotal(strategy.totalsByToken, strategy.positionCount),
+        holding: totalsHolding(strategy.totalsByToken),
+        dollars: dollarTotal(strategy.totalsByToken),
         wallets,
         hasIncompleteWallets:
           wallets.length !== strategy.walletCount ||
@@ -248,7 +247,7 @@ export function buildCustomersPortfolio(summary: EarnCorePositionSummary) {
     hasIncompleteWallets:
       scopesByAddress.size !== summary.walletCount ||
       strategies.some((row) => row.hasIncompleteWallets),
-    held: dollarTotal(summary.totalsByToken, summary.positionCount),
+    held: dollarTotal(summary.totalsByToken),
   };
 }
 

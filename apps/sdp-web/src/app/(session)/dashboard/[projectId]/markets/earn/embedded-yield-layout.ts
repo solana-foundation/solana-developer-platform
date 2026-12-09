@@ -19,6 +19,10 @@ export const CUSTOMER_WALLET_TOOLBAR = "mt-3 [--input-height-lg:1.875rem]";
 /** The By wallet search: the row beside Filter below 42rem of content, 224px from there. */
 export const CUSTOMER_WALLET_SEARCH = "min-w-0 flex-1 @2xl:w-56 @2xl:flex-none";
 
+/** A By wallet row below 56rem, shared with its loading state: two lines, a rule between rows. */
+export const CUSTOMER_WALLET_ROW =
+  "flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0";
+
 /**
  * The By wallet table as the design sets it: flush with the section, so its rules end on the
  * text's edge, and 20px between columns. Its rows open nothing, so they take no hover wash, as the

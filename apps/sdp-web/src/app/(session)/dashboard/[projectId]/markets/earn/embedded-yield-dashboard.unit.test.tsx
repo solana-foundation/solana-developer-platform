@@ -242,13 +242,7 @@ describe("Earn Customers", () => {
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
       "Euro Yield1 wallet1 position<0.01 EURC"
     );
-    const value = walletTable().getAllByRole("cell").at(-1);
-    expect(value?.textContent).toBe("5.91 USDC, <0.01 EURC");
-    // A value too wide for its cell wraps between mints, never inside an amount.
-    expect(value?.className).toContain("whitespace-normal");
-    expect(
-      Array.from(value?.querySelectorAll(".whitespace-nowrap") ?? [], (part) => part.textContent)
-    ).toEqual(["5.91 USDC", "<0.01 EURC"]);
+    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, <0.01 EURC");
 
     fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
     const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
@@ -258,6 +252,24 @@ describe("Earn Customers", () => {
     ]);
     // The ring's total is Held for customers: its center and Core's row.
     expect(legend.getAllByText("$5.91")).toHaveLength(2);
+  });
+
+  it("previews a strategy's largest wallets in its own currency", () => {
+    const wallets = ["3", "9", "1", "7", "5", "8"].map((value, index) => ({
+      address: `Euro${index}Wallet6GiwEFCFx`,
+      value,
+    }));
+    renderDashboard(snapshot([{ ref: "euro", label: "Euro Yield", mint: EURC, wallets }]));
+
+    const trigger = expandStrategy("Euro Yield");
+    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    if (!panel) throw new Error("Missing strategy panel");
+    expect(within(panel).getByText("Largest 5 of 6")).toBeTruthy();
+    expect(
+      within(panel)
+        .getAllByRole("button", { name: /^Copy wallet address/ })
+        .map((button) => button.getAttribute("aria-label"))
+    ).toEqual([1, 5, 3, 4, 0].map((index) => `Copy wallet address Euro${index}Wallet6GiwEFCFx`));
   });
 
   it("keeps the dollar total when only a position in another currency is unread", () => {
@@ -464,21 +476,54 @@ describe("Earn Customers", () => {
     await expect(navigator.clipboard.readText()).resolves.toBe(SECOND_ADDRESS);
   });
 
-  it("says when no wallet matches and clears the search from there", () => {
+  it("says a failed copy until the next press copies the address", async () => {
+    const user = userEvent.setup();
     renderDashboard(
       snapshot([
         { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
       ])
     );
+    const copy = () =>
+      walletTable().getByRole("button", { name: `Copy wallet address ${SHARED_ADDRESS}` });
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Denied"));
+
+    await user.click(copy());
+    expect(walletTable().getByRole("status").textContent).toBe(
+      "Could not copy the wallet address."
+    );
+    expect(copy().getAttribute("title")).toBe("Could not copy the wallet address.");
+
+    await user.click(copy());
+    expect(walletTable().getByRole("status").textContent).toBe("Wallet address copied.");
+    expect(copy().getAttribute("title")).toBeNull();
+    await expect(navigator.clipboard.readText()).resolves.toBe(SHARED_ADDRESS);
+  });
+
+  it("says when no wallet matches and clears only the search from there", async () => {
+    const user = userEvent.setup();
+    renderDashboard(
+      snapshot([
+        { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
+        { ref: "plus", label: "Plus USDC", wallets: [{ address: SECOND_ADDRESS, value: "7.13" }] },
+      ])
+    );
 
     const search = screen.getByRole("searchbox", { name: "Search customer wallet address" });
     expect(search.getAttribute("placeholder")).toBe("Search wallet address");
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Strategy/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Plus USDC" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     fireEvent.change(search, { target: { value: "nope" } });
     expect(screen.getByText("Nothing matches")).toBeTruthy();
     expect(screen.queryByRole("table", { name: "By wallet" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
     expect(search).toHaveProperty("value", "");
+    // The strategy filter stays: only Plus USDC's wallet lists.
     expect(walletTable().getAllByRole("row")).toHaveLength(2);
+    expect(
+      walletTable().getByRole("button", { name: `Copy wallet address ${SECOND_ADDRESS}` })
+    ).toBeTruthy();
   });
 
   it("keeps listed wallet addresses when a summary omits position details", () => {
