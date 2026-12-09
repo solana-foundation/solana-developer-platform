@@ -543,7 +543,7 @@ function RecentActivity({
               {rows.map((row) => {
                 const createdAt = new Date(row.createdAt);
                 const hasTimestamp = !Number.isNaN(createdAt.getTime());
-                const timeLabel = formatRelativeTime(row.createdAt, locale);
+                const timeLabel = formatRelativeTime(row.createdAt, locale, Date.now());
                 // `row.token` is resolved against issued tokens only; the balances carry the
                 // symbols for everything else.
                 const tokenSymbol = resolveTransferTokenLabel(row.tokenMint, names) ?? row.token;

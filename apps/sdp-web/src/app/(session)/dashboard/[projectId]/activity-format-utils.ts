@@ -7,13 +7,13 @@ export function toTitleCase(value: string): string {
     .join(" ");
 }
 
-export function formatRelativeTime(value: string, locale?: string): string {
+export function formatRelativeTime(value: string, locale: string | undefined, now: number): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return "—";
   }
 
-  const diffMs = date.getTime() - Date.now();
+  const diffMs = date.getTime() - now;
   const diffMinutes = Math.round(diffMs / 60_000);
   const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" });
 
