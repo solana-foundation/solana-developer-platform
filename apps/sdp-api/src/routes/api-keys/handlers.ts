@@ -94,7 +94,6 @@ export const listApiKeys = async (c: AppContext) => {
       walletIds: key.walletIds,
       lastUsedAt: key.lastUsedAt,
       expiresAt: key.expiresAt,
-      rotationDeadline: key.rotationDeadline,
       createdAt: key.createdAt,
     })),
   };
@@ -195,7 +194,6 @@ export const getApiKey = async (c: AppContext) => {
     lastUsedAt: key.lastUsedAt,
     expiresAt: key.expiresAt,
     rotatedFrom: key.rotatedFrom,
-    rotationDeadline: key.rotationDeadline,
     createdAt: key.createdAt,
   });
 };
@@ -261,18 +259,14 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
   const actor = resolveActor(c);
   const projectId = requireProjectId(c);
 
-  const body = c.req.valid("json");
-  const gracePeriodHours = body.gracePeriodHours ?? 24;
-
-  // The replacement, the target's deadline and the audit record commit
-  // together: if the audit write fails nothing commits, and the new secret is
-  // never returned (APE-418).
+  // The replacement, the target's deactivation and the audit record commit
+  // together: if the audit write fails nothing commits, the old secret keeps
+  // working, and the new secret is never returned (APE-418).
   const rotation = await new AuditService(getDb(c.env)).logWithin(c, async (txDb) => {
     const result = await new ApiKeyService(txDb, getRequestTenantScope(c)).rotateApiKey(
       keyId,
       actor.organizationId,
       projectId,
-      gracePeriodHours,
       actor.role,
       c.env.API_KEY_PEPPER
     );
@@ -288,8 +282,7 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
               metadata: {
                 action: "rotate",
                 newKeyId: result.apiKey.id,
-                gracePeriodHours,
-                rotationDeadline: result.previousKey.rotationDeadline,
+                revokedAt: result.previousKey.revokedAt,
               },
             },
     };

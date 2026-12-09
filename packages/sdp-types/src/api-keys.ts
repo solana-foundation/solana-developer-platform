@@ -51,7 +51,6 @@ export interface ApiKey {
   expiresAt: string | null;
   revokedAt: string | null;
   rotatedFrom: string | null; // Previous key ID if this was created via rotation
-  rotationDeadline: string | null; // Grace period end for the rotated-from key
   walletScope: ApiKeyWalletScope;
   walletIds: string[]; // Custody wallet ids (`GET /v1/wallets` `id`) a selected key may sign with
   status: ApiKeyStatus;
@@ -79,10 +78,6 @@ export interface UpdateApiKeyRequest {
   expiresAt?: string | null; // null to remove expiration
 }
 
-export interface RotateApiKeyRequest {
-  gracePeriodHours?: number; // How long old key remains valid (default: 24)
-}
-
 export interface RotateApiKeyResponse {
   apiKey: {
     id: string;
@@ -96,7 +91,7 @@ export interface RotateApiKeyResponse {
   };
   previousKey: {
     id: string;
-    rotationDeadline: string; // When old key will stop working
+    revokedAt: string; // Deactivated when the rotation committed
   };
 }
 
@@ -125,8 +120,6 @@ export interface ListApiKeysResponse {
     walletIds: string[];
     lastUsedAt: string | null;
     expiresAt: string | null;
-    /** When a rotated key stops working; null unless it is in its grace period. */
-    rotationDeadline: string | null;
     createdAt: string;
   }>;
 }

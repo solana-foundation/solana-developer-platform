@@ -94,8 +94,13 @@ export const apiKeyUpdateSchema = z.strictObject({
   ...retiredApiKeyFields,
 });
 
-export const apiKeyRotateSchema = z.object({
-  gracePeriodHours: z.number().min(0).max(168).optional(), // Max 7 days
+export const apiKeyRotateSchema = z.strictObject({
+  // Rotation deactivates the old key at once; a request that asks for an
+  // overlap must not succeed and leave the caller believing it has one.
+  gracePeriodHours: retiredApiKeyField(
+    "gracePeriodHours",
+    "nothing: rotation stops the old key immediately"
+  ),
 });
 
 export const apiKeyRevokeSchema = z.strictObject({

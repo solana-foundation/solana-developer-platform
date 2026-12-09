@@ -44,8 +44,6 @@ export interface ApiKeyListItem {
   walletIds: string[];
   lastUsedAt: string | null;
   expiresAt: string | null;
-  /** When a rotated key stops working; null unless it was rotated and is in its grace period. */
-  rotationDeadline: string | null;
   createdAt: string;
 }
 
@@ -127,7 +125,7 @@ export interface RotateApiKeyResult {
   };
   previousKey: {
     id: string;
-    rotationDeadline: string;
+    revokedAt: string;
   };
 }
 
@@ -159,7 +157,6 @@ interface ApiKeyListRow {
   wallet_ids: unknown;
   last_used_at: string | null;
   expires_at: string | null;
-  rotation_deadline: string | null;
   created_at: string;
 }
 
@@ -292,7 +289,7 @@ export class ApiKeyService {
       .prepare(
         `SELECT ak.id, ak.name, ak.description, ak.key_prefix, ak.grants, p.environment, ak.status,
                 ak.wallet_scope, ${WALLET_IDS_COLUMN},
-                ak.last_used_at, ak.expires_at, ak.rotation_deadline, ak.created_at
+                ak.last_used_at, ak.expires_at, ak.created_at
          FROM api_keys ak
          JOIN projects p ON p.id = ak.project_id
          WHERE ak.organization_id = ?
@@ -316,8 +313,7 @@ export class ApiKeyService {
       .prepare(
         `SELECT ak.id, ak.name, ak.description, ak.key_prefix, ak.grants, p.environment, ak.status,
                 ak.project_id, ak.allowed_ips, ak.wallet_scope, ${WALLET_IDS_COLUMN},
-                ak.last_used_at, ak.expires_at, ak.rotated_from,
-                ak.rotation_deadline, ak.created_at
+                ak.last_used_at, ak.expires_at, ak.rotated_from, ak.created_at
          FROM api_keys ak
          JOIN projects p ON p.id = ak.project_id
          WHERE ak.id = ? AND ak.organization_id = ? AND ak.project_id = ?`
@@ -530,23 +526,22 @@ export class ApiKeyService {
   }
 
   /**
-   * Rotate a key: mint a replacement that copies the target and give the target
-   * a grace deadline. Runs on the caller's transaction (the handler runs it
-   * with its audit record), and locks the target row first, so a concurrent
+   * Rotate a key: mint a replacement that copies the target and deactivate the
+   * target in the same transaction, so the old secret stops working the moment
+   * this commits. Runs on the caller's transaction (the handler runs it with
+   * its audit record), and locks the target row first, so a concurrent
    * rotation, revocation or update of the same key waits for this one and then
    * judges the row it left (APE-345, APE-723).
    *
-   * Refuses a target that can no longer authenticate: not active (null, a
-   * 404), or expired or past its rotation deadline (409), so a dead
-   * predecessor whose replacement was revoked is never revived (APE-354). The
-   * deadline only ever moves earlier: rotating again inside a grace period
-   * keeps the earlier deadline.
+   * A target that already has a live replacement answers with it (a retry
+   * after a lost response). Otherwise refuses a target that can no longer
+   * authenticate: not active (null, a 404), or expired (409), so a dead
+   * predecessor whose replacement was revoked is never revived (APE-354).
    */
   async rotateApiKey(
     keyId: string,
     organizationId: string,
     projectId: string,
-    gracePeriodHours: number,
     actorRole: OrganizationRole,
     pepper?: string
   ): Promise<RotateApiKeyResult | ApiKeyAlreadyRotatedResult | null> {
@@ -583,20 +578,15 @@ export class ApiKeyService {
         FOR UPDATE OF ak`,
       [keyId, organizationId, projectId]
     );
-    if (target?.status !== "active") {
+    if (!target) {
       return null;
-    }
-    const now = Date.now();
-    if (apiKeyRowRefusal(target, now) !== null) {
-      throw conflict(
-        "This API key has expired or passed its rotation deadline and cannot be rotated; create a new key instead"
-      );
     }
 
     // Rotation is a create, not an idempotent update: every attempt mints a
     // live credential whose secret exists only in that attempt's response. A
     // retry after a lost response, or a second concurrent attempt, waited on
-    // the row lock above and finds the first one's replacement here.
+    // the row lock above and finds the first one's replacement here, on a
+    // target the first attempt already deactivated.
     const replacement = await this.db.queryOne<{ id: string }>(
       `SELECT id FROM api_keys
         WHERE rotated_from = $1 AND organization_id = $2 AND status = 'active'
@@ -605,6 +595,14 @@ export class ApiKeyService {
     );
     if (replacement) {
       return { alreadyRotatedTo: replacement.id };
+    }
+
+    if (target.status !== "active") {
+      return null;
+    }
+    const now = Date.now();
+    if (apiKeyRowRefusal(target, now) !== null) {
+      throw conflict("This API key has expired and cannot be rotated; create a new key instead");
     }
 
     const grants = parseGrantsColumn(target.grants);
@@ -619,14 +617,7 @@ export class ApiKeyService {
     } = createApiKeyMaterial();
     const newKeyHash = await hashApiKey(newSecret, pepper);
 
-    const requestedDeadline = new Date(now + gracePeriodHours * 60 * 60 * 1000).toISOString();
-    // Never extend a deadline: a second rotation inside a grace period keeps
-    // the earlier one. The row lock makes this read-then-write monotonic.
-    const rotationDeadline =
-      target.rotation_deadline !== null &&
-      Date.parse(target.rotation_deadline) < Date.parse(requestedDeadline)
-        ? target.rotation_deadline
-        : requestedDeadline;
+    const revokedAt = new Date(now).toISOString();
 
     // Everything the replacement copies comes from the locked row and its
     // signing list: an update to this key waits for the lock, so it cannot
@@ -660,9 +651,9 @@ export class ApiKeyService {
 
     await this.db.execute(
       `UPDATE api_keys
-          SET rotation_deadline = ?
+          SET status = 'deactivated', revoked_at = ?
         WHERE id = ? AND organization_id = ? AND project_id = ?`,
-      [rotationDeadline, keyId, this.scope.organizationId, this.scope.projectId]
+      [revokedAt, keyId, this.scope.organizationId, this.scope.projectId]
     );
 
     await this.db.execute(
@@ -671,6 +662,13 @@ export class ApiKeyService {
         WHERE api_key_id = ? AND status = 'active'`,
       [newKeyId, keyId]
     );
+
+    await wakePendingProposalRecoveryBestEffort(this.db, {
+      organizationId,
+      projectId,
+      principal: { kind: "api_key", apiKeyId: keyId },
+      now: revokedAt,
+    });
 
     return {
       apiKey: {
@@ -685,16 +683,15 @@ export class ApiKeyService {
       },
       previousKey: {
         id: keyId,
-        rotationDeadline,
+        revokedAt,
       },
     };
   }
 
   /**
-   * Revoke one key, and only that key: a replacement minted by rotating it
-   * stays alive, so a user can rotate, deploy the replacement and then retire
-   * the predecessor before its grace deadline. Runs on the caller's
-   * transaction. The conditional update takes the key's row lock, so a
+   * Revoke one key, and only that key: revoking a rotation's replacement
+   * never revives the predecessor the rotation deactivated. Runs on the
+   * caller's transaction. The conditional update takes the key's row lock, so a
    * rotation of the same key either finished before it (its replacement
    * survives, as intended) or waits and then finds no active key to rotate.
    * Keys cannot manage keys (HOO-2099), so only a signed-in person reaches
@@ -759,7 +756,6 @@ export class ApiKeyService {
       walletIds: walletIdsSchema.parse(row.wallet_ids),
       lastUsedAt: row.last_used_at,
       expiresAt: row.expires_at,
-      rotationDeadline: row.rotation_deadline,
       createdAt: row.created_at,
     };
   }
