@@ -285,3 +285,72 @@ it("does not restart a missing settlement backlog from stale feed rows", async (
   expect(read).toHaveBeenCalledTimes(30);
   release();
 });
+
+it("reads a hinted operation in the next batch, watched or not, within the batch budget", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn(async (ids: readonly string[]) => ids.map((id) => operation(id, "completed")));
+  const { observer, publish } = createObserver(read);
+  const release = observer.retain();
+  observer.hint("pushed");
+  observer.hint("pushed");
+  await vi.advanceTimersByTimeAsync(999);
+  expect(read).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledExactlyOnceWith(["pushed"]);
+  expect(publish).toHaveBeenCalledExactlyOnceWith([operation("pushed", "completed")]);
+  // A terminal read ends the watch: no further reads without another hint.
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  release();
+});
+
+it("holds hinted reads, watched or new, until a rate limit's Retry-After passes", async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .fn<(ids: readonly string[]) => Promise<readonly Operation[]>>()
+    .mockRejectedValueOnce(new EarnApiError(429, undefined, "Busy", 10))
+    .mockImplementation(async (ids) => ids.map((id) => operation(id, "completed")));
+  const { observer } = createObserver(read);
+  const release = observer.retain();
+  observer.hint("watched");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  // Hints keep arriving while the API asks the dashboard to wait 10 s.
+  for (let second = 0; second < 9; second += 1) {
+    observer.hint("watched");
+    observer.hint(`new-${second}`);
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls[1]?.[0]).toContain("watched");
+  release();
+});
+
+it("reads a row hinted mid-batch once more, even when the in-flight answer ended its watch", async () => {
+  vi.useFakeTimers();
+  let finish: (operations: readonly Operation[]) => void = () => {};
+  const read = vi
+    .fn<(ids: readonly string[]) => Promise<readonly Operation[]>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    )
+    .mockImplementation(async (ids) => ids.map((id) => operation(id, "completed")));
+  const { observer, publish } = createObserver(read);
+  const release = observer.retain();
+  observer.hint("op");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  // The worker completes the operation while the first read is still in flight.
+  observer.hint("op");
+  // The in-flight answer predates it: `settling` leaves SDP's pipeline and ends the watch.
+  finish([operation("op", "settling")]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenLastCalledWith([operation("op", "completed")]);
+  release();
+});

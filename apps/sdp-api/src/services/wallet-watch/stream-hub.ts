@@ -1,12 +1,17 @@
 /**
- * Per-API-process fan-out of chain watcher hints to open balance streams.
+ * Per-API-process fan-out of database hints to open dashboard streams.
  *
- * One LISTEN session on `sdp_wallet_changed` serves every stream in the process, and one lease
- * renewal per watched wallet per minute keeps the cron watcher subscribed, however many tabs
- * watch it. Opened lazily on the first stream and kept for the process's life.
+ * - Balance streams: one LISTEN session on `sdp_wallet_changed` serves every stream in the
+ *   process, and one lease renewal per watched wallet per minute keeps the cron watcher
+ *   subscribed, however many tabs watch it.
+ * - Change streams (one per open dashboard tab): one LISTEN session on `sdp_changes` serves every
+ *   tab in the process, keyed by project.
+ *
+ * Each session opens lazily on its first stream and is kept for the process's life.
  */
 
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { CHANGES_CHANNEL, type ChangeHint, changeHintSchema } from "@/db/change-notifications";
 import type { DatabaseBindings } from "@/db/client";
 import {
   listenOnWalletChannel,
@@ -109,6 +114,70 @@ export function watchWallet(
       if (!current) return;
       current.listeners.delete(listener);
       if (current.listeners.size === 0) open.entries.delete(key);
+    },
+  };
+}
+
+type ChangeListener = (hint: ChangeHint) => void;
+
+let changeHub: {
+  listener: WalletChannelListener;
+  projects: Map<string, Set<ChangeListener>>;
+  /** Called when the LISTEN session (re)connects, so streams can tell pages to catch up. */
+  reconnected: Set<() => void>;
+} | null = null;
+
+function openChangeHub(bindings: DatabaseBindings) {
+  if (changeHub) return changeHub;
+  const projects = new Map<string, Set<ChangeListener>>();
+  const reconnected = new Set<() => void>();
+  const listener = listenOnWalletChannel(bindings, CHANGES_CHANNEL, changeHintSchema, {
+    received(hint) {
+      for (const notify of projects.get(keyOf(hint.environment, hint.projectId)) ?? []) {
+        notify(hint);
+      }
+    },
+    connected() {
+      for (const notify of reconnected) notify();
+    },
+    failed: (error) => getLogger().warn({ error }, "change stream: hint listener unavailable"),
+  });
+  changeHub = { listener, projects, reconnected };
+  return changeHub;
+}
+
+/**
+ * Receive the change hints of one project for the life of one stream.
+ *
+ * @param bindings - Database bindings for the process's LISTEN session.
+ * @param project - The project the stream's caller was authorized for.
+ * @param listener - Called with each hint for that project.
+ * @param onReconnect - Called when the LISTEN session reconnects (hints may have been missed).
+ * @returns Whether the hint listener is connected now, and the function that stops receiving.
+ */
+export function watchProjectChanges(
+  bindings: DatabaseBindings,
+  project: { environment: SdpEnvironment; projectId: string },
+  listener: ChangeListener,
+  onReconnect: () => void
+): { listening: () => boolean; stop: () => void } {
+  const open = openChangeHub(bindings);
+  const key = keyOf(project.environment, project.projectId);
+  let listeners = open.projects.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    open.projects.set(key, listeners);
+  }
+  listeners.add(listener);
+  open.reconnected.add(onReconnect);
+  return {
+    listening: () => open.listener.connected(),
+    stop() {
+      open.reconnected.delete(onReconnect);
+      const current = open.projects.get(key);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) open.projects.delete(key);
     },
   };
 }

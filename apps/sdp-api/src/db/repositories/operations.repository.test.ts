@@ -7,7 +7,13 @@ import {
 } from "@sdp/types/operations";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asTransactionalClient, type DatabaseClient, getDb } from "@/db/client";
+import { CHANGES_CHANNEL } from "@/db/change-notifications";
+import {
+  asTransactionalClient,
+  type DatabaseClient,
+  getConnectionString,
+  getDb,
+} from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import {
   listenForOperationNotifications,
@@ -751,6 +757,47 @@ describe("durable operations repository", () => {
       observationOnly: true,
     });
     expect(await repository().releaseRecovery(scope, progressed)).toBe(false);
+  });
+
+  it("hints each committed transition to the project's open pages, never a refused one", async () => {
+    const listener = new pg.Client({ connectionString: getConnectionString(env) });
+    const received: unknown[] = [];
+    listener.on("notification", (notification) => {
+      if (notification.channel === CHANGES_CHANNEL)
+        received.push(JSON.parse(notification.payload ?? "null"));
+    });
+    await listener.connect();
+    await listener.query(`LISTEN ${CHANGES_CHANNEL}`);
+    try {
+      const claim = await createClaim();
+      await repository().requestExecution(scope, claim);
+      await repository().transition(scope, claim, {
+        status: "queued",
+        nextAction: { type: "wait", reason: "Queued" },
+        resourceRef: null,
+        error: null,
+      });
+      // A terminal settlement without a resource reference is refused, inside the transaction.
+      await expect(
+        repository().transition(scope, claim, {
+          status: "completed",
+          nextAction: null,
+          resourceRef: null,
+          error: null,
+        })
+      ).rejects.toThrow();
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      expect(received).toEqual([
+        {
+          environment: scope.environment,
+          projectId: scope.projectId,
+          kind: "operation",
+          id: claim.operation.id,
+        },
+      ]);
+    } finally {
+      await listener.end();
+    }
   });
 
   it.each([0, 3])(

@@ -226,7 +226,7 @@ const REFUSED_BEFORE_THE_ACTION =
 
 /** The mounts above that refuse a key on every route, whatever its action. */
 const KEYLESS_MOUNTS =
-  /^\/(v1\/projects|internal\/(playground|dashboard\/(custody|fireblocks|helius-rings|wallets)))(\/|$)/;
+  /^\/(v1\/projects|internal\/(playground|dashboard\/(changes|custody|fireblocks|helius-rings|wallets)))(\/|$)/;
 
 describe("actions no API key may hold", () => {
   const forbiddenRoutes = routes.filter((route) => {

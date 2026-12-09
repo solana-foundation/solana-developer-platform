@@ -11,6 +11,7 @@
   "DELETE /v1/private-channels/instance-connection": "private_channels.configure",
   "DELETE /v1/private-channels/principals/:_": "private_channels.configure",
   "DELETE /v1/private-channels/verified-wallets/:_": "private_channels.manage",
+  "GET /internal/dashboard/changes": "projects.read",
   "GET /internal/dashboard/custody/connections": "wallets.configure",
   "GET /internal/dashboard/custody/connections/:_": "wallets.configure",
   "GET /internal/dashboard/custody/connections/:_/provider-credential/lifecycle": "wallets.configure",
