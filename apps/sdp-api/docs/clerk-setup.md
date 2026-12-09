@@ -1,6 +1,6 @@
-# Self-Hosted Clerk Setup
+# Local Clerk Setup
 
-This guide walks an operator through wiring up their own Clerk tenant for a self-hosted SDP deployment. Follow it after you have the API and dashboard running with `SDP_DEPLOYMENT_MODE=local` (see [`apps/sdp-api/README.md`](../../README.md#self-hosted-mode-no-third-party-providers)).
+This guide wires your own Clerk application to a local SDP run. Follow it after you have the API and dashboard running with `SDP_DEPLOYMENT_MODE=local` (see [`apps/sdp-api/README.md`](../README.md#local-mode-no-third-party-providers)).
 
 SDP creates organizations and their memberships (ADR 0012); the Clerk webhook only syncs the name, slug and entitlements of organizations SDP already knows, and ignores membership events. Without the steps below, sign-ups will succeed in Clerk but the API will reject every authenticated request with `Clerk token missing organization` (the session token does not contain `org_id` by default — see step 3).
 
@@ -10,7 +10,7 @@ Time estimate: under 30 minutes against a fresh Clerk account.
 
 ## 1. Create a Clerk account and application
 
-1. Sign up at https://clerk.com (free tier is sufficient for self-hosted SDP).
+1. Sign up at https://clerk.com (free tier is sufficient for local development).
 2. Create a new application; choose email/password sign-in (or any provider you prefer).
 3. From the application's **API Keys** page, capture:
    - Publishable key (`pk_test_...` for dev, `pk_live_...` for prod)
@@ -65,7 +65,7 @@ What each claim does:
 | `org_slug` | optional  | Surfaced in some logs and audit events                                                                                        |
 | `email`    | optional  | Used for actor display; the API also falls back to `email_addresses[0].email_address` if you prefer Clerk's default shorthand |
 
-The Clerk organization role is never read: everyone is `org:member` in Clerk, and SDP holds each person's role ([ADR 0012](../../../../docs/decisions/0012-sdp-owns-organization-membership.md)).
+The Clerk organization role is never read: everyone is `org:member` in Clerk, and SDP holds each person's role ([ADR 0012](../../../docs/decisions/0012-sdp-owns-organization-membership.md)).
 
 When testing, sign in to Clerk's hosted UI with an **active organization selected**. Tokens minted without an active org omit `org_id` and the API rejects them.
 
@@ -116,8 +116,6 @@ Clerk webhooks need a public HTTPS URL. The local API runs on `http://localhost:
    ```
 
 The ngrok agent ships a local inspection UI at [http://localhost:4040](http://localhost:4040) that lets you inspect and replay webhook deliveries against your local API while iterating on handler code — useful when debugging the org-link flow.
-
-In production self-hosted deployments, point Clerk directly at the deployment's public URL (e.g. `https://api.example.com/webhooks/clerk`); the tunnel is for dev only.
 
 ### Migrating an existing endpoint
 

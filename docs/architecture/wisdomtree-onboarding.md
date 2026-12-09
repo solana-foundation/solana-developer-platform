@@ -47,7 +47,7 @@ claim a production Moderator trading launch.
   JSON `{ "clientId", "clientSecret", "username", "password" }` for one
   Moderator API user. Credentials and applicant assignments are environment-specific.
 - For document references set `EARN_ONBOARDING_KMS_KEY_NAME` on managed GCP
-  deployments. Local/self-hosted testing can use a separate 32-byte base64
+  deployments. Local testing can use a separate 32-byte base64
   `EARN_ONBOARDING_ENCRYPTION_KEY`, like the SPC credential cipher. Never reuse
   custody or SPC key material. The KMS transport uses the existing transport keys.
 - Run migrations 0213 and 0214 before deploying the writer. They add tables,

@@ -106,8 +106,7 @@ export type CustodyProviderEntry = {
 
 /**
  * The custody providers `<CustodyProviderTable />` lists, in display order.
- * Local signing is left out: it runs only in a self-hosted deployment, which
- * the self-hosting pages cover. Names repeat `CUSTODY_PROVIDER_CATALOG_BY_ID`
+ * Local signing is left out: it runs only in a local deployment. Names repeat `CUSTODY_PROVIDER_CATALOG_BY_ID`
  * labels because this file stays free of runtime workspace imports.
  */
 export const DOCS_CUSTODY_PROVIDERS = {

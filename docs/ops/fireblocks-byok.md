@@ -86,7 +86,7 @@ The API accepts only a generated signing-key reference, API user ID, and selecte
 is authenticated, entitlement-gated, rate-limited, audited, and idempotent. Registrations are
 bound to their organization and project, expire after seven days, and can be resumed after a
 reload. The private key is encrypted using the custody cipher (KMS in managed deployments;
-local AES for self-hosted deployments). It moves into the existing credential secret lifecycle
+local AES for local deployments). It moves into the existing credential secret lifecycle
 on submission; the staging copy is erased after durable storage. The secret-retirement worker
 erases expired staging copies in bounded batches. Responses expose only public CSR data and,
 for stored credentials, the API user ID suffix. Rotations generate a new key and CSR.
