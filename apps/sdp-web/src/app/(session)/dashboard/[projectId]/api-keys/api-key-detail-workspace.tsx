@@ -548,6 +548,7 @@ function ApiKeyConfigurationTab({
   sections,
   wallets,
   canRevoke,
+  revokeDisabled,
   onRevoke,
   t,
 }: {
@@ -555,6 +556,7 @@ function ApiKeyConfigurationTab({
   sections: SectionControls;
   wallets: PaymentsDashboardWallet[];
   canRevoke: boolean;
+  revokeDisabled: boolean;
   onRevoke: () => void;
   t: Translate;
 }) {
@@ -596,7 +598,7 @@ function ApiKeyConfigurationTab({
             label={t("DashboardCustody.apiKeyDetail.revokeTitle")}
             hint={t("DashboardCustody.apiKeyDetail.revokeDescription")}
             control={
-              <Button variant="destructive" size="sm" onClick={onRevoke}>
+              <Button variant="destructive" size="sm" disabled={revokeDisabled} onClick={onRevoke}>
                 {t("DashboardCustody.apiKeyDetail.revokeAction")}
               </Button>
             }
@@ -705,19 +707,21 @@ export function ApiKeyDetailWorkspace({
       }
     }
   }, [stage, apiKey, save]);
+  const saving = stage.kind === "saving";
   const actions = useMemo(
     () =>
       controls.rotate ? (
         <Button
           variant="outline"
           size="sm"
+          disabled={saving}
           onClick={() => setOpenDialog("rotate")}
           iconLeft={<RefreshCwIcon className="size-4" />}
         >
           {t("DashboardCustody.apiKeyDetail.rotate")}
         </Button>
       ) : undefined,
-    [controls.rotate, t]
+    [controls.rotate, saving, t]
   );
 
   const startEditing = (section: EditableSection) =>
@@ -792,6 +796,7 @@ export function ApiKeyDetailWorkspace({
                   sections={sections}
                   wallets={wallets}
                   canRevoke={controls.revoke}
+                  revokeDisabled={saving}
                   onRevoke={() => setOpenDialog("revoke")}
                   t={t}
                 />
