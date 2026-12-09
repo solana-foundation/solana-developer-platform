@@ -68,6 +68,7 @@
     "@sdp/issuance": "workspace:*",
     "@sdp/jupiter-lend": "workspace:*",
     "@sdp/kamino": "workspace:*",
+    "@sdp/metadata-server": "workspace:*",
     "@sdp/ondo": "workspace:*",
     "@sdp/payments": "workspace:*",
     "@sdp/plume": "workspace:*",

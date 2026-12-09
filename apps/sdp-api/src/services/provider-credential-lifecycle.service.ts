@@ -19,7 +19,6 @@ import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import { type AuditIntent, AuditService } from "@/services/audit.service";
 import {
-  type CredentialSecretPayload,
   type CredentialSecretStore,
   CredentialSecretStoreError,
   createCredentialSecretStore,
@@ -27,19 +26,20 @@ import {
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
 import {
-  type ByokCredentialAuthentication,
+  type ByokAccountFields,
   type ByokCredentialFields,
   type ByokRegistration,
+  byokCredentialRef,
   checkByokCredential,
   credentialDisplayMetadata,
   credentialFingerprint,
-  parseByokCredential,
 } from "@/services/custody/byok-credential";
 import {
   resolveRegistrationPayload,
   retireFireblocksCsr,
 } from "@/services/custody/fireblocks-registration.service";
 import { assertPrivyCredentialAccepted } from "@/services/custody/privy-credential";
+import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import {
   assertCredentialCreationSettled,
@@ -515,11 +515,10 @@ export async function completeRotationCandidate(
     },
   });
   let candidateSecret: LifecycleCredentialWithSecretRow;
-  let authentication: ByokCredentialAuthentication;
+  let authentication: ReplacementCredential;
   try {
     candidateSecret = await requireLifecycleCredentialSecret(context, loaded.candidate.id);
-    const secretStore = createPersistedSecretStore(c, candidateSecret.storage_backend, candidateId);
-    authentication = await readByokCredential(secretStore, context, candidateSecret);
+    authentication = replacementCredential(candidateSecret);
   } catch (error) {
     return reconcileCandidateSecretReadFailure(c, context, loaded.candidate.id, error, auditIntent);
   }
@@ -561,7 +560,12 @@ export async function completeRotationCandidate(
           loaded.predecessor.id
         )
       : [];
-  const checked = await checkCredentialReplacement(authentication, loaded.references, wallets);
+  const checked = await checkCredentialReplacement(
+    c.env,
+    authentication,
+    loaded.references,
+    wallets
+  );
   const check = checked.status;
   if (check === "retry_unknown") {
     const race = await settleCandidateOutcome(context, loaded, "retry_unknown", auditIntent);
@@ -689,15 +693,10 @@ export async function rollbackProviderCredential(
   let wallets: CredentialWalletReferenceRow[] = [];
   try {
     let predecessorSecret: LifecycleCredentialWithSecretRow;
-    let authentication: ByokCredentialAuthentication;
+    let authentication: ReplacementCredential;
     try {
       predecessorSecret = await requireLifecycleCredentialSecret(context, predecessor.id);
-      const secretStore = createPersistedSecretStore(
-        c,
-        predecessorSecret.storage_backend,
-        predecessor.id
-      );
-      authentication = await readByokCredential(secretStore, context, predecessorSecret);
+      authentication = replacementCredential(predecessorSecret);
     } catch (error) {
       const refreshedCurrent = await loadAuthorizedCurrent(
         context,
@@ -745,7 +744,12 @@ export async function rollbackProviderCredential(
         current.credential.id
       );
     }
-    const checked = await checkCredentialReplacement(authentication, current.references, wallets);
+    const checked = await checkCredentialReplacement(
+      c.env,
+      authentication,
+      current.references,
+      wallets
+    );
     const check = checked.status;
     if (check === "retry_unknown") {
       throw providerUnavailable("Credential provider is temporarily unavailable");
@@ -1638,6 +1642,38 @@ async function deactivationCommitIsVisible(
   }
 }
 
+/**
+ * The credential reference a lifecycle check sends under. A Fireblocks check reads the vault its
+ * Connections hold; a Privy check compares the account fingerprint the credential row recorded.
+ */
+type ReplacementCredential =
+  | { provider: "privy"; credential: CustodyCredential; credentialFingerprint: string | null }
+  | { provider: "fireblocks"; credential: CustodyCredential };
+
+/**
+ * The account a replacement is checked against; null when its credential row records no Privy
+ * account or its Connections name no single Fireblocks vault.
+ */
+function replacementAccount(
+  replacement: ReplacementCredential,
+  references: readonly CredentialReferenceRow[]
+): ByokAccountFields | null {
+  switch (replacement.provider) {
+    case "privy":
+      return replacement.credentialFingerprint === null
+        ? null
+        : { provider: "privy", credentialFingerprint: replacement.credentialFingerprint };
+    case "fireblocks": {
+      const vaultAccountId = connectionsVaultAccountId(references);
+      return vaultAccountId === null ? null : { provider: "fireblocks", vaultAccountId };
+    }
+    default: {
+      const unhandled: never = replacement;
+      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
 /** The one vault a credential's Fireblocks Connections hold; null when they name no single one. */
 function connectionsVaultAccountId(references: readonly CredentialReferenceRow[]): string | null {
   const vaults = new Set(references.map((reference) => reference.fireblocks_vault_account_id));
@@ -1667,30 +1703,37 @@ function assertRotationKeepsAccount(
   }
 }
 
-/** One live keychain address read per distinct vault, including the primary vault. */
+/** One live address read per distinct vault, including the primary vault. */
 async function checkCredentialReplacement(
-  authentication: ByokCredentialAuthentication,
+  env: Env,
+  replacement: ReplacementCredential,
   references: readonly CredentialReferenceRow[],
   wallets: readonly CredentialWalletReferenceRow[]
 ): Promise<ProviderCredentialRotationResult["rotation"]> {
-  const primary = await checkByokCredential(authentication);
+  const { credential } = replacement;
+  const account = replacementAccount(replacement, references);
+  if (account === null) return { status: "failed", code: "provider_account_mismatch" };
+  const primary = await checkByokCredential(env, credential, account);
   if (primary.status !== "success")
     return primary.status === "failed"
       ? { status: "failed", code: "invalid_credentials" }
       : { status: "retry_unknown", code: "provider_response_unknown" };
+  // Privy: the candidate's credential fingerprint must name the same app its Connections hold.
+  // Fireblocks never compares credential fingerprints, since a rotation is a new API key by
+  // design; its account fingerprint binds the vault address instead.
   if (primary.fingerprint !== uniqueReferenceFingerprint(references))
     return { status: "failed", code: "provider_account_mismatch" };
-  if (authentication.provider !== "fireblocks") return { status: "success" };
+  if (account.provider !== "fireblocks") return { status: "success" };
   if (!primary.wallet) return { status: "retry_unknown", code: "provider_response_unknown" };
-  const addresses = new Map([[authentication.vaultAccountId, primary.wallet.address]]);
+  const addresses = new Map([[account.vaultAccountId, primary.wallet.address]]);
   for (const wallet of wallets) {
     const vaultId = denormalizeFireblocksWalletId(wallet.wallet_id);
     if (!/^\d{1,100}$/.test(vaultId))
       return { status: "failed", code: "provider_account_mismatch" };
     let address = addresses.get(vaultId);
     if (address === undefined) {
-      const checked = await checkByokCredential({
-        ...authentication,
+      const checked = await checkByokCredential(env, credential, {
+        ...account,
         vaultAccountId: vaultId,
       });
       if (checked.status === "failed") return { status: "failed", code: "invalid_credentials" };
@@ -1836,31 +1879,25 @@ async function writeRotationSecret(
   }
 }
 
-async function readByokCredential(
-  store: CredentialSecretStore,
-  context: LifecycleContext,
-  row: LifecycleCredentialWithSecretRow
-): Promise<ByokCredentialAuthentication> {
-  let payload: CredentialSecretPayload;
-  try {
-    payload = await store.read({ orgId: context.organizationId, stored: storedSecret(row) });
-  } catch (error) {
-    logLifecycleFailure(context.c, "secret_read", row.id, error);
-    if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
-      throw providerUnavailable("Credential storage is temporarily unavailable");
-    }
-    throw internalError();
-  }
-  return parseByokCredential(row.provider, payload);
-}
-
-function storedSecret(row: LifecycleCredentialWithSecretRow): StoredCredentialSecret {
-  return {
+function replacementCredential(row: LifecycleCredentialWithSecretRow): ReplacementCredential {
+  const credential = byokCredentialRef({
     storageBackend: row.storage_backend,
-    secretRef: row.secret_ref ?? undefined,
-    secretVersionRef: row.secret_version_ref ?? undefined,
-    encryptedSecretPayload: row.encrypted_secret_payload ?? undefined,
-  };
+    secretVersionRef: row.secret_version_ref,
+  });
+  switch (row.provider) {
+    case "fireblocks":
+      return { provider: "fireblocks", credential };
+    case "privy":
+      return {
+        provider: "privy",
+        credential,
+        credentialFingerprint: row.credential_fingerprint,
+      };
+    default: {
+      const unhandled: never = row.provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
 }
 
 async function cleanupTerminalCredential(

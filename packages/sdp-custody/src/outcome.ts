@@ -3,6 +3,7 @@ import type {
   CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
   CustodySigningFailureReason,
 } from "@sdp/types/custody-proposals";
+import type { SafeProxyErrorCode } from "@sdp/types/safe-proxy";
 import type { Signature, SignatureBytes } from "@solana/kit";
 import type { z } from "zod";
 import type { CustodyOperation } from "#/client";
@@ -98,16 +99,21 @@ export type Transfer =
   | TransferVerdict<"cancelled">;
 
 /**
- * What a failed provider call settled. `refused`: the provider answered and declined, so nothing
- * was started. `unknown`: the provider may have acted on the request anyway, so the caller looks
+ * What a failed provider call settled. `refused`: nothing reached the provider, or the provider
+ * declined; nothing was started. `unknown`: the provider may have acted on the request anyway, so the caller looks
  * the request up by its own id and never sends it again.
  */
 export const PROVIDER_CALL_OUTCOMES = ["refused", "unknown"] as const;
 export type ProviderCallOutcome = (typeof PROVIDER_CALL_OUTCOMES)[number];
 
-/** Why a provider call ended without a verdict, and what that settled. */
+/**
+ * Why a provider call ended without a verdict, and what that settled. `refused_by_proxy`: Safe
+ * Proxy, which SDP sends provider requests through, refused the request before it reached the
+ * provider.
+ */
 export const PROVIDER_CALL_FAILURES = {
   no_answer: { outcome: "unknown" },
+  refused_by_proxy: { outcome: "refused" },
   provider_fault: { outcome: "unknown" },
   unreadable_answer: { outcome: "unknown" },
   invalid_signature: { outcome: "unknown" },
@@ -140,10 +146,14 @@ export const PROVIDER_CALL_CONFLICT_REASONS = [
 ] as const;
 export type ProviderCallConflictReason = (typeof PROVIDER_CALL_CONFLICT_REASONS)[number];
 
-/** Why a call ended without a verdict. Only a conflict says what conflicted. */
+/**
+ * Why a call ended without a verdict. Only a conflict says what conflicted. A Safe Proxy refusal
+ * names Safe Proxy's error code when its answer carried a readable one.
+ */
 export type ProviderCallFault =
   | { kind: "conflict"; reason: ProviderCallConflictReason }
-  | { kind: Exclude<ProviderCallFailure, "conflict"> };
+  | { kind: "refused_by_proxy"; proxyCode?: SafeProxyErrorCode }
+  | { kind: Exclude<ProviderCallFailure, "conflict" | "refused_by_proxy"> };
 
 function describeFault(fault: ProviderCallFault, httpStatus: number | null): string {
   const what = fault.kind === "conflict" ? `conflict: ${fault.reason}` : fault.kind;
@@ -218,6 +228,16 @@ export function isProviderRefusal(
   error: ProviderCallError
 ): error is ProviderCallError & { kind: ProviderRefusal } {
   return error.outcome === "refused";
+}
+
+/** Safe Proxy refused the request because it cannot use the credential the request names. */
+export function isUnusableCredentialRefusal(error: UnattributedCallError): boolean {
+  if (error.fault.kind !== "refused_by_proxy") return false;
+  const { proxyCode } = error.fault;
+  return (
+    proxyCode === "sdp_safe_proxy_credential_unusable" ||
+    proxyCode === "sdp_safe_proxy_credential_not_found"
+  );
 }
 
 function faultForStatus(status: number): ProviderCallFault {

@@ -1,28 +1,34 @@
 import type { Sender } from "@sdp/custody/provider";
-import { createFireblocksSender } from "@sdp/custody/providers/fireblocks/sender";
 import { createLocalSender } from "@sdp/custody/providers/local/sender";
-import { createPrivySender } from "@sdp/custody/providers/privy/sender";
-
-/** What reaching one provider takes: the provider and the credential its requests carry. */
-export type CustodySenderCredential =
-  | { provider: "fireblocks"; apiKey: string; apiSecretPem: string }
-  | { provider: "local"; privateKeyBase58: string }
-  | { provider: "privy"; appId: string; appSecret: string };
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
+import type { Env } from "@/types/env";
+import { type CustodyCredential, createSafeProxySender } from "./safe-proxy-sender";
 
 /**
- * The one place that chooses how a custody provider request leaves the API. Every provider is
- * reached from this process today, with the credential the API resolved.
+ * What reaching one provider takes. Privy and Fireblocks requests name the credential Safe Proxy
+ * authenticates them with; `local` signs in this process with the deployment's key.
  */
-export async function createCustodySender(credential: CustodySenderCredential): Promise<Sender> {
-  switch (credential.provider) {
+export type CustodyAccess =
+  | { provider: SafeProxyProvider; credential: CustodyCredential }
+  | { provider: "local"; privateKeyBase58: string };
+
+/**
+ * The one place that chooses how a custody provider request leaves the API. Every Privy and
+ * Fireblocks request goes through Safe Proxy, on the cluster it is for; there is no other path to
+ * them.
+ */
+export async function createCustodySender(env: Env, access: CustodyAccess): Promise<Sender> {
+  switch (access.provider) {
     case "fireblocks":
-      return createFireblocksSender(credential);
-    case "local":
-      return createLocalSender(credential.privateKeyBase58);
     case "privy":
-      return createPrivySender(credential);
+      return createSafeProxySender(env, {
+        provider: access.provider,
+        credential: access.credential,
+      });
+    case "local":
+      return createLocalSender(access.privateKeyBase58);
     default: {
-      const unhandled: never = credential;
+      const unhandled: never = access;
       throw new Error(`Unhandled custody sender: ${JSON.stringify(unhandled)}`);
     }
   }
