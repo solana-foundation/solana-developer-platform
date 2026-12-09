@@ -1,5 +1,6 @@
 "use client";
 
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { TableCell } from "@sdp/ui/table";
@@ -39,7 +40,12 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { useEarnReceiptTokens } from "@/lib/earn-receipt-tokens";
+import {
+  receiptHoldingValue,
+  useEarnReceiptTokens,
+  useWalletEarnHoldings,
+  withReceiptHoldingValues,
+} from "@/lib/earn-receipt-tokens";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
 import { useWalletActivity } from "./use-wallet-activity";
@@ -95,9 +101,17 @@ function WalletStateBand({ wallet }: { wallet: WalletPageView }) {
   );
 }
 
-function BalanceFigure({ balancesPromise }: { balancesPromise: Promise<WalletBalancesResult> }) {
+function BalanceFigure({
+  custodyWalletId,
+  balancesPromise,
+}: {
+  custodyWalletId: string;
+  balancesPromise: Promise<WalletBalancesResult>;
+}) {
   const locale = useLocale();
-  const { balances, error } = use(balancesPromise);
+  const { balances: read, error } = use(balancesPromise);
+  // Earn receipt tokens count at their deposit-token value, as their rows below show it.
+  const balances = withReceiptHoldingValues(read, useWalletEarnHoldings(custodyWalletId, read));
   if (error) {
     return (
       <div className="flex flex-col gap-1">
@@ -135,7 +149,7 @@ function BalanceBlock({
       <Suspense
         fallback={<div className="h-11 w-48 animate-pulse rounded-control bg-fill-subtle" />}
       >
-        <BalanceFigure balancesPromise={balancesPromise} />
+        <BalanceFigure custodyWalletId={wallet.custodyWalletId} balancesPromise={balancesPromise} />
       </Suspense>
       {refreshFailed ? (
         <p className="mt-1 text-body text-tertiary" role="status">
@@ -216,11 +230,46 @@ function isMintAddress(mint: string | undefined): mint is string {
   return typeof mint === "string" && mint.trim().length >= 32;
 }
 
+/** A deposit token's symbol, or its shortened mint when it is not a well-known token. */
+function depositTokenSymbol(mint: string): string {
+  return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.symbol ?? truncateMiddle(mint, 4, 4);
+}
+
+/**
+ * A balance row's value: its dollar value when the API priced it, else a receipt token's value in
+ * its deposit token, else "No price".
+ */
+function TokenValue({
+  usdValue,
+  depositValue,
+}: {
+  usdValue: number | null;
+  depositValue: { amount: string; tokenMint: string } | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (usdValue !== null) return formatCurrencyAmount(usdValue, locale);
+  if (depositValue) {
+    return (
+      <span data-wallet-token-deposit-value>
+        {formatDisplayAmount(
+          depositValue.amount,
+          depositTokenSymbol(depositValue.tokenMint),
+          locale
+        )}
+      </span>
+    );
+  }
+  return <span className="text-tertiary">{t("DashboardCustody.walletNoPrice")}</span>;
+}
+
 function TokensTable({
+  custodyWalletId,
   balancesPromise,
   issuedTokensPromise,
   issuanceEnabled,
 }: {
+  custodyWalletId: string;
   balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
@@ -231,6 +280,7 @@ function TokensTable({
   const { balances, error } = use(balancesPromise);
   const issued = use(issuedTokensPromise);
   const receiptTokens = useEarnReceiptTokens();
+  const holdings = useWalletEarnHoldings(custodyWalletId);
   if (error) return <p className="text-body text-tertiary">{error}</p>;
   if (balances.length === 0) {
     return (
@@ -261,9 +311,21 @@ function TokensTable({
         <TableBody>
           {balances.map((balance) => {
             const issuedToken = balance.token === "SOL" ? undefined : issued[balance.mint];
-            const name = issuedToken?.name ?? receiptTokens.get(balance.mint) ?? balance.token;
+            const holding = issuedToken ? undefined : holdings.get(balance.mint);
+            const receiptName = holding?.label ?? receiptTokens.get(balance.mint);
+            const name = issuedToken?.name ?? receiptName ?? balance.token;
+            // An unnamed token's label is its mint, which the name column already shows; a
+            // receipt token counts vault shares, never units of the token it is named after.
+            let amountUnit: string | undefined = balance.token;
+            if (issuedToken === undefined && receiptName !== undefined) {
+              amountUnit = t("DashboardCustody.walletShares");
+            } else if (balance.token === balance.mint) {
+              amountUnit = undefined;
+            }
             // The same valuation as the total above, so a row and the total never disagree.
             const usdValue = resolveUsdBalanceValue(balance);
+            const depositValue =
+              usdValue === null ? receiptHoldingValue(holding, balance.uiAmount) : undefined;
             return (
               <TableRow key={`${balance.mint}-${balance.token}`}>
                 <TableCell className={PAYMENTS_TABLE_CELL}>
@@ -294,6 +356,7 @@ function TokensTable({
                           <UnknownMintBadge
                             mint={balance.mint}
                             issued={issuedToken !== undefined}
+                            receiptToken={holding !== undefined}
                           />
                           <span className="hidden @2xl:contents">
                             <WalletMetadataCopyButton
@@ -309,16 +372,19 @@ function TokensTable({
                 <TableCell
                   className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}
                 >
-                  {formatDisplayAmount(balance.uiAmount, balance.token, locale)}
+                  {formatDisplayAmount(balance.uiAmount, amountUnit, locale)}
                 </TableCell>
                 <TableCell
                   className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}
                 >
-                  {usdValue === null ? (
-                    <span className="text-tertiary">{t("DashboardCustody.walletNoPrice")}</span>
-                  ) : (
-                    formatCurrencyAmount(usdValue, locale)
-                  )}
+                  <TokenValue
+                    usdValue={usdValue}
+                    depositValue={
+                      depositValue !== undefined && holding
+                        ? { amount: depositValue, tokenMint: holding.tokenMint }
+                        : undefined
+                    }
+                  />
                 </TableCell>
               </TableRow>
             );
@@ -375,6 +441,7 @@ function TokensBlock({
     >
       <Suspense fallback={<PartSkeleton />}>
         <TokensTable
+          custodyWalletId={wallet.custodyWalletId}
           balancesPromise={balancesPromise}
           issuedTokensPromise={issuedTokensPromise}
           issuanceEnabled={issuanceEnabled}
@@ -386,10 +453,12 @@ function TokensBlock({
 
 function RecentActivityRows({
   walletId,
+  custodyWalletId,
   balancesPromise,
   issuedTokensPromise,
 }: {
   walletId: string;
+  custodyWalletId: string;
   balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
 }) {
@@ -425,6 +494,7 @@ function RecentActivityRows({
     <>
       {refreshFailed}
       <WalletActivityTable
+        custodyWalletId={custodyWalletId}
         rows={rows.slice(0, RECENT_ACTIVITY)}
         symbols={symbolsByMint(balances, issued)}
         issued={issued}
@@ -482,6 +552,7 @@ export function WalletOverviewTab({
         <Suspense fallback={<PartSkeleton />}>
           <RecentActivityRows
             walletId={wallet.walletId}
+            custodyWalletId={wallet.custodyWalletId}
             balancesPromise={balancesPromise}
             issuedTokensPromise={issuedTokensPromise}
           />
