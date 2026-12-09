@@ -992,6 +992,124 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("keeps a deposit refusal through an unexpired custody cancellation", async () => {
+    useExistingProposal();
+    mocks.readProposal.mockResolvedValueOnce(proposal("pending", null));
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    const pending = await advance();
+    expect(pending).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "wait",
+        reason: "Waiting for the original signing request to be cancelled",
+      },
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+    );
+    expect(mocks.cancelProposal).toHaveBeenCalledTimes(1);
+    // The cancellation ends the signing request on a later pass; the refusal
+    // recorded while approval was pending stays the reason it failed.
+    claim.operation = pending;
+    claim.attempt.observationOnly = true;
+    mocks.readProposal.mockResolvedValueOnce(proposal("cancelled", null));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.depositAdmission).toHaveBeenCalledTimes(1);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports the recorded refusal when a recovered custody pass ends unsent signatures", async () => {
+    useExistingProposal();
+    claim.attempt.dispatchStartedAt = null;
+    claim.attempt.observationOnly = true;
+    claim.operation.error = {
+      code: "DEPOSIT_REFUSED",
+      message: "Vault deposits are paused for this strategy",
+    };
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+    });
+    expect(mocks.depositAdmission).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a recorded deposit refusal when a signed sponsored proposal ends observation-only", async () => {
+    useExistingProposal();
+    target.fee_mode = "sponsored";
+    claim.attempt.observationOnly = true;
+    claim.operation.error = {
+      code: "DEPOSIT_REFUSED",
+      message: "Vault deposits are paused for this strategy",
+    };
+    mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+    // The proposal finished signing during custody recovery; ending the
+    // sponsored attempt without a sponsor signature must not clear the
+    // refusal an earlier pass recorded while approval was pending.
+    expect(await advance()).toMatchObject({
+      status: "cancelled",
+      resourceRef: { kind: "custody.proposal", id: "proposal" },
+      error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+    });
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass while the provider is executing the signing request", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(proposal("executing", null));
+    // The claimed operation still carries no error; the refusal this pass
+    // recorded must reach the customer instead of a stale (or null) one.
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.cancelProposal).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass when the provider already ended the signing request", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(proposal("failed", null));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      resourceRef: { kind: "custody.proposal", id: "proposal" },
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass while reconciling a proposal the provider has lost", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.propose).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("yields before creating a proposal when the remaining action budget is exhausted", async () => {
     let elapsed = 0;
     vi.spyOn(performance, "now").mockImplementation(() => elapsed);

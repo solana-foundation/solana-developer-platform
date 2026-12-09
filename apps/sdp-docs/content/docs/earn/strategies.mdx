@@ -65,6 +65,41 @@ A listed strategy can still refuse a deposit. SDP checks the strategy's status,
 the provider's availability and limits, and SDP's own exposure caps live when
 you prepare it.
 
+## Minimum mainnet vault size
+
+A mainnet strategy must have at least **$10 million in provider-reported USD
+TVL** to be offered for new deposits. Missing or invalid TVL does not qualify.
+Devnet test vaults are exempt. A mainnet preview from a sandbox project uses
+the mainnet rule.
+
+Discovery checks the latest successful catalogue or metrics snapshot stored
+by SDP, without making a provider request. For providers with metrics refresh,
+production figures normally update every five minutes; other figures and
+sandbox mainnet previews update with the hourly catalogue pass. Failed reads
+retain the last successful figure, so this is a cached policy rather than an
+instantaneous on-chain TVL guarantee.
+
+A strategy below the floor, or without a valid figure, is absent from default
+discovery. With `includeCatalogueOnly=true`, it can appear with
+`capabilities.deposit: false` and `depositUnavailableReason: "catalogue_only"`.
+
+Preparation, submit and the worker's pre-broadcast admission check the latest
+stored figure again. Preparation and submit refuse with `400 BAD_REQUEST`
+and `details.reason: "catalogue_only"`. `details.catalogueReason` says why:
+`off_shelf` (the strategy is not on SDP's Earn shelf), `missing_tvl` (no valid
+stored figure) or `low_tvl` (the latest figure is below the floor).
+
+An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
+SDP will not broadcast it. Exposed signed bytes remain under observation until
+their outcome is known, and a refusal recorded while custody approval is still
+pending stays the reported reason through that recovery.
+
+A later successful snapshot at or above the floor
+restores eligibility if the strategy still meets the other deposit checks.
+
+Positions remain readable and withdrawals do not check this deposit floor.
+Already broadcast transactions continue to be tracked.
+
 ## Catalogue and availability
 
 Earn keeps indexing registered providers independently of whether it offers

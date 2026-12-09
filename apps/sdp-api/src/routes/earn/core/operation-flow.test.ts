@@ -576,6 +576,33 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
   return walletId;
 }
 
+/** Keep real shelf/TVL decisions while this suite stubs only transaction I/O. */
+async function seedMainnetTvl(tvlUsd: number) {
+  await seedOperationScope("production");
+  const entry = earnShelf
+    .earnShelfEntries("mainnet-beta")
+    .find(({ provider }) => provider === "kamino");
+  if (entry === undefined) throw new Error("Expected a mainnet Kamino shelf entry");
+  await getDb(env).execute(
+    "UPDATE earn_strategies SET provider_reference = ?, risk_metadata = ?::jsonb WHERE id = ?",
+    [entry.providerReference, JSON.stringify({ tvlUsd }), strategyId]
+  );
+  return entry.providerReference;
+}
+
+async function updateMainnetTvl(tvlUsd: number) {
+  const repo = createPostgresEarnRepository(getDb(env));
+  const strategy = await repo.getStrategyById(strategyId);
+  if (strategy === null) throw new Error("Expected the mainnet strategy fixture");
+  await repo.updateStrategyMetrics({
+    provider: "kamino",
+    providerReference: strategy.provider_reference,
+    environment: "production",
+    currentApy: "0.04",
+    riskMetadata: { tvlUsd },
+  });
+}
+
 describe("Earn core operation HTTP flow", () => {
   it("refuses an eligibility read for a wallet outside the API key's binding", async () => {
     const walletId = await seedOperationCustodyWallet("eligibility_unbound");
@@ -709,6 +736,121 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect(response.status).toBe(429);
     expect(check).toHaveBeenCalledTimes(30);
+  });
+
+  it("hides under-$10M mainnet vaults and refuses new deposits while retaining withdrawals", async () => {
+    const reference = await seedMainnetTvl(9_999_999.99);
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    const discovery = await request("earn/discovery?provider=kamino");
+    expect(discovery.status).toBe(200);
+    expect(await discovery.json()).toMatchObject({ data: { strategies: [], total: 0 } });
+    const catalogueResponse = await request(
+      "earn/discovery?provider=kamino&includeCatalogueOnly=true"
+    );
+    expect(catalogueResponse.status).toBe(200);
+    expect(await catalogueResponse.json()).toMatchObject({
+      data: {
+        total: 1,
+        strategies: [
+          {
+            id: strategyId,
+            capabilities: { deposit: false, depositUnavailableReason: "catalogue_only" },
+          },
+        ],
+      },
+    });
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "small-vault-deposit");
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+      kind, owner_address, strategy_id, strategy_reference, vault_address, share_mint,
+      token_mint, label, activated_at)
+      VALUES (?, ?, ?, 'production', 'kamino', 'vault_direct', ?, ?, ?, ?, ?, ?, 'Small vault holding', sdp_iso_now())`,
+      [
+        positionId,
+        tenant.org.id,
+        tenant.project.id,
+        owner,
+        strategyId,
+        reference,
+        reference,
+        SHARE,
+        TOKEN,
+      ]
+    );
+    mocks.withdrawalEnabled = true;
+    const withdrawal = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "shares", value: "10" } },
+      "small-vault-withdrawal"
+    );
+    expect(withdrawal.status, await withdrawal.clone().text()).toBe(202);
+    expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks the latest TVL at submit, before creating an attempt", async () => {
+    await seedMainnetTvl(10_000_000);
+    const operation = await prepare();
+    await updateMainnetTvl(9_999_999.99);
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    const refused = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "small-vault-submit"
+    );
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+    });
+    expect(
+      await getDb(env).queryOne<{ attempts: number }>(
+        "SELECT count(*)::int AS attempts FROM operation_attempts WHERE operation_id=?",
+        [operation.id]
+      )
+    ).toEqual({ attempts: 0 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a TVL drop after submit acceptance before worker broadcast", async () => {
+    await seedMainnetTvl(10_000_000);
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "accepted-before-tvl-drop"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await updateMainnetTvl(9_999_999.99);
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "production" }, () =>
+        reconcileOperations(env)
+      )
+    );
+    // Exposed owner-signed bytes can still land outside SDP. Refuse sending,
+    // retain the original attempt and observe it until nonexecution is proven.
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: { type: "wait" },
+      error: { code: "DEPOSIT_REFUSED" },
+    });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
   });
 
   it("hides Ondo and refuses deposits while a disabled, delisted holding can still withdraw", async () => {

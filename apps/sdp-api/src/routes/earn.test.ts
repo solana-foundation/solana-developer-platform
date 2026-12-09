@@ -167,7 +167,13 @@ describe("Earn core HTTP surface", () => {
 
   it("scopes discovery to the API key environment, including ID filters", async () => {
     const sandbox = await strategy();
-    const production = await strategy({ environment: "production", hostCluster: "mainnet-beta" });
+    // Qualifying TVL keeps the floor out of this test: the production row must
+    // be filtered by environment scoping alone.
+    const production = await strategy({
+      environment: "production",
+      hostCluster: "mainnet-beta",
+      riskMetadata: { tvlUsd: 10_000_000 },
+    });
     const response = await get("/v1/earn/discovery");
     const body: { data: EarnDiscoveryResponse } = await response.json();
     expect(body.data.strategies.map(({ id }) => id)).toEqual([sandbox.id]);
@@ -178,7 +184,14 @@ describe("Earn core HTTP surface", () => {
 
   it("scopes dashboard discovery to the selected project environment", async () => {
     const sandbox = await strategy();
-    const production = await strategy({ environment: "production", hostCluster: "mainnet-beta" });
+    // Qualifying TVL keeps the floor out of this test: the production row must
+    // survive discovery so environment scoping alone decides its absence from
+    // the sandbox view.
+    const production = await strategy({
+      environment: "production",
+      hostCluster: "mainnet-beta",
+      riskMetadata: { tvlUsd: 10_000_000 },
+    });
     const response = await app.request(
       "/v1/earn/discovery",
       {

@@ -40,6 +40,18 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
 
+Mainnet strategies also require at least $10M in the latest stored
+provider-reported USD TVL. Missing or invalid TVL refuses new deposits.
+Preparation, submit and pre-broadcast worker admission recheck this policy.
+
+Preparation and submit refuse with `400 BAD_REQUEST` and
+`details.reason: "catalogue_only"`. An accepted deposit that later loses
+eligibility records `DEPOSIT_REFUSED`; SDP will not broadcast it and keeps
+observing any exposed signed transaction until its outcome is known.
+Devnet test vaults are exempt, and existing positions can still withdraw.
+See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+for refresh timing.
+
 If SDP configures a rolling deposit limit for your project and funding mint,
 all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.

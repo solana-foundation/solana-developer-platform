@@ -6,6 +6,7 @@ import type {
   EarnStrategySourceKind,
   EarnStrategyStatus,
 } from "@sdp/types/earn";
+import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb } from "@/db/client";
@@ -498,6 +499,28 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
             bindings.push(entry.provider, entry.providerReference);
           }
         }
+      }
+
+      if (input.shelfEntries !== undefined) {
+        // Filter before counting/paging. The catalogue-only opt-in omits
+        // shelfEntries and retains these rows for holdings and exits.
+        // Mirrors hasEarnDepositTvl — the one eligibility decision, applied
+        // before paging so a page and its total agree with deposit admission.
+        // The cast is `double precision`, not `numeric`: admission reads the
+        // stored figure as a JavaScript number, and the driver rounds a stored
+        // 9999999.9999999999 up to exactly 10000000 for that parse. Floating
+        // the decimal text the same way keeps this filter from excluding a row
+        // admission admits. The JSON guard prevents malformed stored metadata
+        // from turning a discovery read into a cast error.
+        conditions.push(`(COALESCE(host_cluster, ?) = 'devnet' OR
+          CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
+            THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
+            ELSE FALSE END)`);
+        bindings.push(
+          CLUSTER_BY_SDP_ENVIRONMENT[input.environment],
+          EARN_MIN_DEPOSIT_TVL_USD,
+          Number.MAX_SAFE_INTEGER
+        );
       }
 
       // The PRD ranks the shelf by deposit size (PRO-1732): TVL descending,

@@ -1,3 +1,4 @@
+import { hasEarnDepositTvl } from "@sdp/types/earn-shelf";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 
@@ -1019,6 +1020,69 @@ describe("EarnRepository (postgres)", () => {
    * paginate a reader into empty windows.
    */
   describe("listStrategies shelf entries", () => {
+    it("applies the same mainnet TVL decision before pagination and totals, retaining catalogue-only rows", async () => {
+      const figures = [
+        undefined,
+        null,
+        0,
+        -1,
+        9_999_999.99,
+        10_000_000,
+        10_000_000.01,
+        "10000000",
+        true,
+        [],
+        {},
+        1e30,
+      ];
+      const strategies: EarnStrategyRow[] = [];
+      for (const [index, tvlUsd] of figures.entries()) {
+        strategies.push(
+          await seedStrategy({
+            provider: "kamino",
+            providerReference: `tvl-${index}`,
+            hostCluster: "mainnet-beta",
+            riskMetadata: { tvlUsd },
+          })
+        );
+      }
+      const devnet = await seedStrategy({
+        provider: "kamino",
+        providerReference: "test-vault",
+        hostCluster: "devnet",
+        riskMetadata: {},
+      });
+      strategies.push(devnet);
+      const expected = strategies.filter((row) =>
+        hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })
+      );
+      const shelfEntries = strategies.map((row) => ({
+        provider: row.provider,
+        providerReference: row.provider_reference,
+      }));
+      const ids: string[] = [];
+      for (let offset = 0; offset < expected.length; offset++) {
+        const page = await repo.listStrategies({
+          environment: "sandbox",
+          shelfEntries,
+          limit: 1,
+          offset,
+        });
+        expect(page.total).toBe(expected.length);
+        expect(page.rows).toHaveLength(1);
+        ids.push(page.rows[0].id);
+      }
+      expect(ids.sort()).toEqual(expected.map((row) => row.id).sort());
+      const catalogue = await repo.listStrategies({
+        environment: "sandbox",
+        providers: ["kamino"],
+        limit: 100,
+        offset: 0,
+      });
+      expect(catalogue.total).toBe(strategies.length);
+      expect(catalogue.rows).toHaveLength(strategies.length);
+    });
+
     it("returns only the listed pairs, in rows AND total", async () => {
       const listed = await seedStrategy({ provider: "kamino", providerReference: "kv-listed" });
       await seedStrategy({ provider: "kamino", providerReference: "kv-unlisted" });

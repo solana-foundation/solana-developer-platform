@@ -1494,6 +1494,41 @@ A listed strategy can still refuse a deposit. SDP checks the strategy's status,
 the provider's availability and limits, and SDP's own exposure caps live when
 you prepare it.
 
+## Minimum mainnet vault size
+
+A mainnet strategy must have at least **$10 million in provider-reported USD
+TVL** to be offered for new deposits. Missing or invalid TVL does not qualify.
+Devnet test vaults are exempt. A mainnet preview from a sandbox project uses
+the mainnet rule.
+
+Discovery checks the latest successful catalogue or metrics snapshot stored
+by SDP, without making a provider request. For providers with metrics refresh,
+production figures normally update every five minutes; other figures and
+sandbox mainnet previews update with the hourly catalogue pass. Failed reads
+retain the last successful figure, so this is a cached policy rather than an
+instantaneous on-chain TVL guarantee.
+
+A strategy below the floor, or without a valid figure, is absent from default
+discovery. With `includeCatalogueOnly=true`, it can appear with
+`capabilities.deposit: false` and `depositUnavailableReason: "catalogue_only"`.
+
+Preparation, submit and the worker's pre-broadcast admission check the latest
+stored figure again. Preparation and submit refuse with `400 BAD_REQUEST`
+and `details.reason: "catalogue_only"`. `details.catalogueReason` says why:
+`off_shelf` (the strategy is not on SDP's Earn shelf), `missing_tvl` (no valid
+stored figure) or `low_tvl` (the latest figure is below the floor).
+
+An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
+SDP will not broadcast it. Exposed signed bytes remain under observation until
+their outcome is known, and a refusal recorded while custody approval is still
+pending stays the reported reason through that recovery.
+
+A later successful snapshot at or above the floor
+restores eligibility if the strategy still meets the other deposit checks.
+
+Positions remain readable and withdrawals do not check this deposit floor.
+Already broadcast transactions continue to be tracked.
+
 ## Catalogue and availability
 
 Earn keeps indexing registered providers independently of whether it offers
@@ -1593,6 +1628,18 @@ declared when it requested mainnet access, at prepare and again at submit. A
 deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
+
+Mainnet strategies also require at least $10M in the latest stored
+provider-reported USD TVL. Missing or invalid TVL refuses new deposits.
+Preparation, submit and pre-broadcast worker admission recheck this policy.
+
+Preparation and submit refuse with `400 BAD_REQUEST` and
+`details.reason: "catalogue_only"`. An accepted deposit that later loses
+eligibility records `DEPOSIT_REFUSED`; SDP will not broadcast it and keeps
+observing any exposed signed transaction until its outcome is known.
+Devnet test vaults are exempt, and existing positions can still withdraw.
+See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+for refresh timing.
 
 If SDP configures a rolling deposit limit for your project and funding mint,
 all API keys in the project share the allowance. Each successful preparation
@@ -2054,6 +2101,11 @@ in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-acc
 If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
 project, confirm the funding mints and rolling window during onboarding. All
 API keys in the project share the allowance.
+
+Mainnet strategies must also meet SDP's [$10M minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+using the latest stored provider-reported USD TVL. Missing or invalid TVL
+refuses new deposits. Devnet test vaults are exempt, and withdrawals do not
+check this deposit floor.
 
 ## The flow
 
@@ -35319,7 +35371,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Hidden providers are excluded even when their catalogue rows remain indexed. Jupiter Lend includes the admitted mainnet USDC and USDT markets; their sandbox copies are browse-only. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live.
+Hidden providers are excluded even when their catalogue rows remain indexed. Jupiter Lend includes the admitted mainnet USDC and USDT markets; their sandbox copies are browse-only. Mainnet strategies require at least $10M in the latest stored provider-reported USD TVL; missing or invalid TVL is not eligible. Devnet test vaults are exempt, but mainnet previews use the mainnet rule. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only, including strategies below the TVL floor or without a valid figure. The TVL decision uses the latest successful catalogue or metrics snapshot, not an on-demand provider read. Preparation, submit and worker broadcast recheck the latest stored figure. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only when the strategy no longer qualifies. An already accepted deposit records DEPOSIT_REFUSED and SDP will not broadcast it; exposed signed bytes remain under observation until their outcome is known. Withdrawals do not check the deposit TVL floor. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -35587,7 +35639,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
 
-          Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
+          Why deposit is false. catalogue_only: not offered for deposits, including a mainnet strategy below the $10M provider-reported USD TVL floor or without valid TVL. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
 
     - **`total`** · `integer` · required · example `6`
 
@@ -36504,7 +36556,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. Mainnet strategies must be on the Earn shelf and have at least $10M in the latest stored provider-reported USD TVL. Missing or invalid TVL refuses new deposits. Preparation, submit and worker broadcast recheck that policy. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only on refusal. An accepted deposit that later loses eligibility records DEPOSIT_REFUSED and SDP will not broadcast it; exposed signed bytes remain under observation until their outcome is known. Devnet test vaults are exempt, and withdrawals do not check the deposit TVL floor. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
 
 Where an issuer requires wallet eligibility, preparation and the worker before broadcast verify the sender live, including after delayed custody approval. Off-chain approval alone does not satisfy an on-chain credential requirement: the sender must hold the fund's active credential. Missing, burned or frozen credentials refuse a new deposit; unreadable issuer or chain state blocks sending until verification succeeds. The check never gates withdrawals.
 
