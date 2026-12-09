@@ -9,6 +9,7 @@ import { Textarea } from "@sdp/ui/textarea";
 import { Search, Wallet } from "lucide-react";
 import { useState } from "react";
 import { useTranslations } from "@/i18n/provider";
+import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import { walletDisplayName } from "./api-key-presentation";
 
 export function ApiKeyNameField({
@@ -71,6 +72,7 @@ export function ApiKeyAllowedIpsField({
   onChange: (allowedIps: string) => void;
 }) {
   const t = useTranslations();
+  const invalid = invalidAllowedIps(value);
   return (
     <div>
       <Label htmlFor="api-key-allowed-ips">{t("DashboardCustody.apiKeyAllowedIpsLabel")}</Label>
@@ -82,8 +84,14 @@ export function ApiKeyAllowedIpsField({
         onChange={(event) => onChange(event.currentTarget.value)}
         placeholder={"203.0.113.10\n198.51.100.0/24"}
         aria-describedby="api-key-allowed-ips-helper"
+        aria-invalid={invalid.length > 0}
         spellCheck={false}
       />
+      {invalid.length > 0 ? (
+        <p role="alert" className="mt-2 text-xs text-error">
+          {t("DashboardCustody.apiKeyAllowedIpsInvalid", { entries: invalid.join(", ") })}
+        </p>
+      ) : null}
       <p id="api-key-allowed-ips-helper" className="mt-2 text-xs text-secondary">
         {t("DashboardCustody.apiKeyAllowedIpsHelper")}
       </p>

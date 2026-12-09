@@ -8,6 +8,7 @@ import { Input } from "@sdp/ui/input";
 import { type ReactNode, useId, useState } from "react";
 import { RecordSection } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { useTranslations } from "@/i18n/provider";
+import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import {
   ApiKeyAllowedIpsField,
   ApiKeyExpiryField,
@@ -261,7 +262,7 @@ export function AllowedIpsSectionForm({
     <SectionForm
       title={title}
       stage={stage}
-      canSave
+      canSave={invalidAllowedIps(allowedIps).length === 0}
       onSave={() => onSave({ section: "allowedIps", allowedIps })}
       onCancel={onCancel}
     >

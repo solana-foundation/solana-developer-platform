@@ -12,6 +12,7 @@ import {
 } from "@sdp/types/actions";
 import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { SdpModule } from "@sdp/types/release-channels";
+import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 
 export const API_KEY_AUTHORING_STEPS = ["details", "permissions", "wallets", "review"] as const;
 
@@ -214,7 +215,7 @@ export function isAuthoringStepComplete(
 ): boolean {
   switch (step) {
     case "details":
-      return draft.name.trim().length > 0;
+      return draft.name.trim().length > 0 && invalidAllowedIps(draft.allowedIps).length === 0;
     case "permissions":
       return draft.grants.length > 0;
     case "wallets":
