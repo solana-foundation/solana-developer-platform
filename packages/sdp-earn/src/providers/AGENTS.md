@@ -123,7 +123,7 @@ invent USD values from token supply or share price:
 | WisdomTree   | The current Connect products catalogue reports no USD fund TVL. Do not treat approval, token supply or a NAV alone as a TVL figure.                                                                           | None for TVL.                                                        |
 | Plume        | The admitted Nest vault's `tvl` from `/vaults/{slug}`.                                                                                                                                                        | Hourly catalogue and sandbox mirror.                                 |
 | Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals.                                                                                                                        | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| Ondo         | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total.                                                                                                                                      | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| Ondo         | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total.                                                                                                                                      | Hourly catalogue and sandbox mirror.                                 |
 
 A provider outage does not replace a successful figure with zero or a cached
 failure. The last successful snapshot stays authoritative until a later
