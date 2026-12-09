@@ -37,7 +37,7 @@ export function useEarnDepositEligibility(
 ) {
   const workspace = useOptionalDashboardWorkspace();
   const required =
-    strategy !== undefined && strategy.capabilities.depositEligibilityOnboarding !== null;
+    strategy !== undefined && strategy.capabilities.depositEligibilityOnboarding != null;
   const { data, error, mutate } = useSWR(
     required && walletId
       ? earnQueryKeys.depositEligibility(workspace?.selectedProjectId, strategy.id, walletId)

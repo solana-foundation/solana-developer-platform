@@ -38,8 +38,10 @@ export interface EarnCoreStrategy extends EarnStrategy {
      * The issuer's onboarding destination when a live wallet eligibility check
      * gates deposits. Null means the provider has no eligibility gate. The same
      * capability both enables the dashboard preflight and supplies its guidance.
+     * Optional since an API-only rollback omits the field entirely; a response
+     * without it is an ungated shelf, not an unreadable one.
      */
-    depositEligibilityOnboarding: EarnDepositEligibilityOnboarding | null;
+    depositEligibilityOnboarding?: EarnDepositEligibilityOnboarding | null;
     /**
      * Why `deposit` is false: `region_unavailable` means the organization's
      * declared jurisdiction is outside what the strategy's provider terms admit.

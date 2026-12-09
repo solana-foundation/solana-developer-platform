@@ -85,7 +85,9 @@ describe("Earn core client", () => {
     await expect(client.discovery()).rejects.toThrow();
   });
 
-  it("requires the discovery eligibility capability at the response boundary", async () => {
+  it("accepts a pre-gate API response whose capabilities omit the eligibility field", async () => {
+    // An API-only rollback predates the deposit-eligibility capability: absence
+    // reads as ungated, and the rest of the row still validates.
     const row = {
       ...strategy(),
       capabilities: { deposit: true, withdraw: true },
@@ -93,7 +95,8 @@ describe("Earn core client", () => {
     const client = createEarnClient(async () =>
       Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
     );
-    await expect(client.discovery()).rejects.toThrow();
+    const result = await client.discovery();
+    expect(result.strategies[0].capabilities.depositEligibilityOnboarding).toBeUndefined();
   });
 
   it("carries the issuer's onboarding destination through the boundary", async () => {
