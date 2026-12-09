@@ -99,16 +99,10 @@ function transferBatchRequestFingerprint(request: DashboardTransferBatchRequest)
 }
 
 /** Where a blank Reference's generated payout run name is kept, per batch content. */
-const DEFAULT_REFERENCE_STORE_PREFIX = "sdp:payments:transfer-batch:reference:v1:";
+const DEFAULT_REFERENCE_STORE_PREFIX = "sdp:payments:transfer-batch:reference:v2:";
 /** How long a generated name outlives an unsettled send: past any recovery. */
 const DEFAULT_REFERENCE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const storedReferenceSchema = z.union([
-  z.object({ reference: z.string(), savedAtMs: z.number() }),
-  z.object({ reference: z.string(), savedAt: z.number() }).transform(({ reference, savedAt }) => ({
-    reference,
-    savedAtMs: savedAt,
-  })),
-]);
+const storedReferenceSchema = z.object({ reference: z.string(), savedAtMs: z.number().int() });
 
 /**
  * `localStorage`, not the key store's `sessionStorage`: the run's name has to
@@ -168,9 +162,7 @@ function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchReque
   }
   const reference = defaultTransferBatchReference(unnamed, now.toISOString().slice(0, 10));
   try {
-    const savedAtMs = now.getTime();
-    // Open tabs running the old bundle still need to recover the same run name.
-    storage?.setItem(name, JSON.stringify({ reference, savedAtMs, savedAt: savedAtMs }));
+    storage?.setItem(name, JSON.stringify({ reference, savedAtMs: now.getTime() }));
   } catch {
     // Kept for this send only; the day's name still dedupes it today.
   }

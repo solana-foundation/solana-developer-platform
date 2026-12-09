@@ -57,7 +57,6 @@ type StoreCall = "read" | "claim" | "write" | "release";
 /** A claim outlives a slow source read, then lapses so a crashed instance cannot hold it. */
 const REFRESH_CLAIM_TTL_SECONDS = 60;
 const CLAIMED_REFRESH_POLL_MS = 250;
-const storedAtMsSchema = z.int();
 
 /**
  * A value kept warm from its source and, given a `kv` on read, shared across instances.
@@ -68,21 +67,11 @@ const storedAtMsSchema = z.int();
  * @returns The cache; its `read` answers from memory, the shared store or the source.
  */
 export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): RefreshingCache<T> {
-  const sharedEntrySchema = z
-    .object({
-      value: options.valueSchema,
-      storedAtMs: z.unknown().optional(),
-      storedAt: z.unknown().optional(),
-    })
-    .transform(({ value, storedAtMs, storedAt }, ctx): Stored<T> => {
-      // Both revisions share the key. Use the legacy field only when the new one is absent.
-      const timestamp = storedAtMsSchema.safeParse(storedAtMs ?? storedAt);
-      if (!timestamp.success) {
-        ctx.addIssue({ code: "custom", path: ["storedAtMs"], message: "Invalid timestamp" });
-        return z.NEVER;
-      }
-      return { value, storedAtMs: timestamp.data };
-    });
+  const sharedEntrySchema = z.object({
+    value: options.valueSchema,
+    storedAtMs: z.int(),
+  });
+  // A refresh publishes a copy for callers using this cache version.
   const claimKey = `${options.key}:refresh`;
   const servableMs = options.freshForMs + options.servableForMs;
   let local: Stored<T> | null = null;
@@ -165,8 +154,7 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): Re
       failure = null;
       if (kv) {
         await kv
-          // Keep the alias readable by the previous serving revision.
-          .put(options.key, JSON.stringify({ ...entry, storedAt: entry.storedAtMs }), {
+          .put(options.key, JSON.stringify(entry), {
             expirationTtl: Math.ceil(servableMs / 1000),
           })
           .catch((error: unknown) => storeFailed("write", error));

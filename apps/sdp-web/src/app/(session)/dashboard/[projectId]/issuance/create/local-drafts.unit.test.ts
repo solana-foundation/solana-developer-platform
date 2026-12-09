@@ -41,13 +41,14 @@ const fresh: DraftState = {
 describe("localDraftsKey", () => {
   it("scopes drafts to the person, organization and project", async () => {
     const { localDraftsKey } = await import("./local-drafts");
+    expect(localDraftsKey(scope, "project")).toBe("sdp:issuance-local-drafts:v2:user:org:project");
     expect(localDraftsKey(scope, "project-a")).not.toBe(localDraftsKey(scope, "project-b"));
     expect(localDraftsKey(scope, null)).toBeNull();
   });
 });
 
 describe("local drafts", () => {
-  const key = "sdp:issuance-local-drafts:v1:user:org:project";
+  const key = "sdp:issuance-local-drafts:v2:user:org:project";
   const entry = (id: string, name: string) => ({
     id,
     savedAtMs: Date.parse("2026-10-01T09:00:00.000Z"),
@@ -78,19 +79,15 @@ describe("local drafts", () => {
     expect(window.localStorage.getItem(key)).toBeNull();
   });
 
-  it("keeps drafts stored by older pages and preserves their save time on rewrite", async () => {
+  it("ignores ISO-only drafts and writes their replacements in Unix milliseconds", async () => {
     const { savedAtMs, ...legacyDraft } = entry("one", "First");
     const savedAt = new Date(savedAtMs).toISOString();
     window.localStorage.setItem(key, JSON.stringify([{ ...legacyDraft, savedAt }]));
     const { readLocalDrafts, saveLocalDraft } = await import("./local-drafts");
 
-    expect(readLocalDrafts(key)).toEqual([entry("one", "First")]);
+    expect(readLocalDrafts(key)).toEqual([]);
     saveLocalDraft(key, entry("two", "Second"));
-    expect(JSON.parse(window.localStorage.getItem(key) ?? "[]")[1]).toMatchObject({
-      id: "one",
-      savedAt,
-      savedAtMs,
-    });
+    expect(JSON.parse(window.localStorage.getItem(key) ?? "[]")).toEqual([entry("two", "Second")]);
   });
 
   it("ignores stored entries that are not drafts", async () => {

@@ -63,7 +63,7 @@ describe("resolveQuickStartSteps", () => {
 });
 
 describe("quick start preferences", () => {
-  const key = "sdp:quick-start:v2:user:org";
+  const key = "sdp:quick-start:v3:user:org";
 
   it("persists dismissal, folding and skips across a fresh page load", async () => {
     const firstPage = await import("./dashboard-quick-start");
@@ -86,15 +86,21 @@ describe("quick start preferences", () => {
     });
   });
 
-  it("keeps skipped steps written by the previous dashboard", async () => {
-    const custody = "2026-09-25T09:00:00.000Z";
-    window.localStorage.setItem(key, JSON.stringify({ skipped: { custody } }));
-    const { readQuickStartPrefs, setQuickStartCollapsed } = await import("./dashboard-quick-start");
-    expect(readQuickStartPrefs(key).skippedAtMs.custody).toBe(Date.parse(custody));
-    setQuickStartCollapsed(key, "sidebar", true);
-    expect(JSON.parse(window.localStorage.getItem(key) ?? "{}")).toMatchObject({
-      skipped: { custody },
-      skippedAtMs: { custody: Date.parse(custody) },
+  it("uses a new preferences key and writes skip times in Unix milliseconds", async () => {
+    const custody = new Date("2026-09-25T09:00:00.000Z");
+    window.localStorage.setItem(
+      "sdp:quick-start:v2:user:org",
+      JSON.stringify({ dismissed: true, skipped: { custody: custody.toISOString() } })
+    );
+    const guide = await import("./dashboard-quick-start");
+    expect(guide.quickStartKey({ userId: "user", orgId: "org" })).toBe(key);
+    expect(guide.readQuickStartPrefs(key)).toEqual(guide.EMPTY_QUICK_START_PREFS);
+    guide.skipQuickStartStep(key, "custody", custody);
+    expect(JSON.parse(window.localStorage.getItem(key) ?? "{}")).toEqual({
+      dismissed: false,
+      collapsed: false,
+      sidebarCollapsed: false,
+      skippedAtMs: { custody: custody.getTime() },
     });
   });
 
@@ -110,6 +116,18 @@ describe("quick start preferences", () => {
     window.localStorage.setItem(key, "{not json");
     const guide = await import("./dashboard-quick-start");
     expect(guide.readQuickStartPrefs(key)).toBe(guide.EMPTY_QUICK_START_PREFS);
+  });
+
+  it("ignores an out-of-range skip time and keeps other preferences", async () => {
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ dismissed: true, skippedAtMs: { custody: Number.MAX_SAFE_INTEGER } })
+    );
+    const guide = await import("./dashboard-quick-start");
+    expect(guide.readQuickStartPrefs(key)).toEqual({
+      ...guide.EMPTY_QUICK_START_PREFS,
+      dismissed: true,
+    });
   });
 
   it("keeps working for the session when storage is blocked", async () => {

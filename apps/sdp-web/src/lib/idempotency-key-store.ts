@@ -24,25 +24,14 @@ import {
  * it is never evicted before then.
  */
 
-/**
- * One stored entry, validated at the boundary. Entries written by an earlier
- * build carry extra fields (an expiry, a pending mark); they are read as plain
- * kept keys, so an upgrade never drops a key for a request in flight.
- */
-const storedEntrySchema = z
-  .object({
-    /** The request fingerprint this key belongs to. */
-    id: z.string().min(1),
-    value: z.string().min(1),
-    /** The claim time, absent on an entry an earlier build wrote. */
-    claimedAtMs: z.number().optional(),
-    claimedAt: z.number().optional(),
-  })
-  .transform(({ id, value, claimedAtMs, claimedAt }) => ({
-    id,
-    value,
-    claimedAtMs: claimedAtMs ?? claimedAt,
-  }));
+/** One stored claim, validated at the browser storage boundary. */
+const storedEntrySchema = z.object({
+  /** The request fingerprint this key belongs to. */
+  id: z.string().min(1),
+  value: z.string().min(1),
+  /** When the key was first claimed, in Unix milliseconds. */
+  claimedAtMs: z.number().int(),
+});
 
 /**
  * How long a kept key may still go out on a route that only the API's
@@ -188,9 +177,7 @@ function writeEntries(storeKey: string, entries: readonly StoredEntry[]): boolea
   const store = storage();
   if (!store) return false;
   try {
-    // Keep an older dashboard in this tab from restamping a still-live key.
-    const compatible = entries.map((entry) => ({ ...entry, claimedAt: entry.claimedAtMs }));
-    store.setItem(storeKey, JSON.stringify(compatible));
+    store.setItem(storeKey, JSON.stringify(entries));
     storageDivergedKeys.delete(storeKey);
     return true;
   } catch {
@@ -219,18 +206,16 @@ export interface IdempotencyKeyStore {
    * for a caller that must SCAN kept keys rather than look one up: an entry
    * whose fingerprint an upgrade RENAMED (the request identity changed shape
    * under the same store key) is kept but unreachable through `has`, and the
-   * scanner is how it is found and adopted. An entry with no claim time — an
-   * earlier build wrote it, and no claim has touched it since — sorts as the
-   * oldest there is; the fingerprint breaks ties so a scan's pick is
-   * deterministic.
+   * scanner is how it is found and adopted. The fingerprint breaks ties so a
+   * scan's pick is deterministic.
    */
   keptEntries(): ReadonlyArray<{
     /** The request fingerprint the key is kept under. */
     fingerprint: string;
     /** The key itself. */
     key: string;
-    /** When the key was first claimed, epoch ms; absent on an earlier build's entry. */
-    claimedAtMs: number | undefined;
+    /** When the key was first claimed, in Unix milliseconds. */
+    claimedAtMs: number;
   }>;
   /**
    * The request's key: the one kept for it, or a new one minted the first
@@ -266,27 +251,26 @@ export interface IdempotencyKeyStore {
   release(fingerprint: string, key: string): void;
 }
 
-/** One per flow, each under its own versioned `sessionStorage` key. */
+/** Keeps one flow's claims in `sessionStorage` under the current claim format. */
 export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore {
+  const claimsKey = `sdp:idempotency-claims:v2:${storeKey}`;
   /** The scoped storage name each claim was made under, by `[fingerprint, key]`. */
   const claimedIn = new Map<string, string>();
 
   return {
     has(fingerprint) {
-      return readEntries(scopedKey(storeKey)).some((entry) => entry.id === fingerprint);
+      return readEntries(scopedKey(claimsKey)).some((entry) => entry.id === fingerprint);
     },
 
     keptEntries() {
-      return readEntries(scopedKey(storeKey))
+      return readEntries(scopedKey(claimsKey))
         .map((entry) => ({
           fingerprint: entry.id,
           key: entry.value,
           claimedAtMs: entry.claimedAtMs,
         }))
         .sort((left, right) => {
-          const leftAt = left.claimedAtMs ?? Number.NEGATIVE_INFINITY;
-          const rightAt = right.claimedAtMs ?? Number.NEGATIVE_INFINITY;
-          if (leftAt !== rightAt) return leftAt < rightAt ? -1 : 1;
+          if (left.claimedAtMs !== right.claimedAtMs) return left.claimedAtMs - right.claimedAtMs;
           if (left.fingerprint < right.fingerprint) return -1;
           if (left.fingerprint > right.fingerprint) return 1;
           return 0;
@@ -294,24 +278,16 @@ export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore
     },
 
     claim(fingerprint, mint = () => crypto.randomUUID()) {
-      const name = scopedKey(storeKey);
+      const name = scopedKey(claimsKey);
       const entries = readEntries(name);
       const keptEntry = entries.find((entry) => entry.id === fingerprint);
       const kept = keptEntry?.value;
-      const claimedAtMs = keptEntry?.claimedAtMs ?? Date.now();
-      const outlived = kept !== undefined && Date.now() - claimedAtMs >= KEPT_KEY_WINDOW_MS;
+      const nowMs = Date.now();
+      const outlived =
+        keptEntry !== undefined && nowMs - keptEntry.claimedAtMs >= KEPT_KEY_WINDOW_MS;
       if (kept !== undefined && storedValue(name, fingerprint) === kept) {
         // Already persisted: the retry needs no rewrite, so a store that now
         // refuses writes never blocks the retry of an earlier attempt.
-        if (keptEntry?.claimedAtMs === undefined) {
-          // An entry an earlier build wrote has no claim time: it is stamped
-          // now, so it ages out like any other instead of never. The key is
-          // stored either way, so a refused stamp changes nothing about it.
-          writeEntries(name, [
-            ...entries.filter((entry) => entry.id !== fingerprint),
-            { id: fingerprint, value: kept, claimedAtMs },
-          ]);
-        }
         claimedIn.set(JSON.stringify([fingerprint, kept]), name);
         return { key: kept, persisted: true, outlived };
       }
@@ -319,7 +295,7 @@ export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore
       // A new key, or one kept only in memory, must reach storage to count.
       const persisted = writeEntries(name, [
         ...entries.filter((entry) => entry.id !== fingerprint),
-        { id: fingerprint, value: key, claimedAtMs },
+        { id: fingerprint, value: key, claimedAtMs: keptEntry?.claimedAtMs ?? nowMs },
       ]);
       claimedIn.set(JSON.stringify([fingerprint, key]), name);
       return { key, persisted, outlived };
@@ -329,7 +305,7 @@ export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore
       const claim = JSON.stringify([fingerprint, key]);
       // A claim this page never made (it was made before a reload) is settled
       // in the current scope; matching the key still keeps a newer one.
-      const name = claimedIn.get(claim) ?? scopedKey(storeKey);
+      const name = claimedIn.get(claim) ?? scopedKey(claimsKey);
       claimedIn.delete(claim);
       const entries = readEntries(name);
       const isClaimed = (entry: StoredEntry) => entry.id === fingerprint && entry.value === key;

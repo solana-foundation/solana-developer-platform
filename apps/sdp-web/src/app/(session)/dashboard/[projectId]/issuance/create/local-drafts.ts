@@ -1,6 +1,5 @@
 "use client";
 
-import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -61,12 +60,6 @@ const storedLocalDraftSchema = z.object({
   draft: storedDraftSchema,
 });
 
-const legacyLocalDraftSchema = storedLocalDraftSchema
-  .omit({ savedAtMs: true })
-  .extend({ savedAt: z.string().transform(parseStoredTimestamp).pipe(z.number().int()) })
-  .transform(({ savedAt, ...draft }) => ({ ...draft, savedAtMs: savedAt }));
-const readableLocalDraftSchema = z.union([storedLocalDraftSchema, legacyLocalDraftSchema]);
-
 /**
  * A draft the flow could not store in SDP yet, because the API takes only a complete draft:
  * kept in this browser until it is finished or discarded.
@@ -84,7 +77,7 @@ const parsed = new Map<string, { raw: string | null; drafts: readonly LocalDraft
  */
 export function localDraftsKey(scope: DashboardCacheScope, projectId: string | null) {
   if (!projectId || !scope.orgId) return null;
-  return `sdp:issuance-local-drafts:v1:${getDashboardCacheScopeKey(scope, { projectId })}`;
+  return `sdp:issuance-local-drafts:v2:${getDashboardCacheScopeKey(scope, { projectId })}`;
 }
 
 function parseDrafts(raw: string | null): readonly LocalDraft[] {
@@ -98,7 +91,7 @@ function parseDrafts(raw: string | null): readonly LocalDraft[] {
   const list = z.array(z.unknown()).safeParse(json);
   if (!list.success) return EMPTY;
   const drafts = list.data.flatMap((entry) => {
-    const parsedEntry = readableLocalDraftSchema.safeParse(entry);
+    const parsedEntry = storedLocalDraftSchema.safeParse(entry);
     return parsedEntry.success ? [parsedEntry.data] : [];
   });
   return drafts.length > 0 ? drafts : EMPTY;
@@ -126,12 +119,7 @@ function writeDrafts(key: string, next: readonly LocalDraft[]) {
     if (next.length === 0) {
       window.localStorage.removeItem(key);
     } else {
-      // An already-open tab still reads the ISO field. Both come from the same instant.
-      const compatible = next.map((draft) => ({
-        ...draft,
-        savedAt: new Date(draft.savedAtMs).toISOString(),
-      }));
-      window.localStorage.setItem(key, JSON.stringify(compatible));
+      window.localStorage.setItem(key, JSON.stringify(next));
     }
     memory.delete(key);
   } catch {

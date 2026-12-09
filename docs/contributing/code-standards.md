@@ -36,8 +36,9 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   `YYYY-MM-DD`. Resolve a user's wall-clock input in their time zone before
   submitting an instant, and test daylight-saving transition behavior.
 - **Caches and protocols.** Name Unix-millisecond fields `storedAtMs`,
-  `expiresAtMs`, or `claimedAtMs`. Preserve existing encodings for keys shared
-  by concurrent revisions. Keep compatible fields through the rollback window.
+  `expiresAtMs`, or `claimedAtMs`. Version browser storage and disposable Redis
+  keys when their stored value changes shape. Keep shared coordination keys and
+  their encodings stable across concurrent revisions.
   Use documented units for protocol time, such as seconds in Solana block time
   and JWT `exp`. Keep signed payloads and the exact stored audit-ledger strings
   used for hashing. Normalize the read projection used for display and

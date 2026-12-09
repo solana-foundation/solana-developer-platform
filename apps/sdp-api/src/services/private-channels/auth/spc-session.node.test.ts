@@ -27,7 +27,7 @@ const ORG = "org-1";
 const INSTANCE = "inst-1";
 const PC_USER_ID = "pcu-1";
 const USERNAME = "alice";
-const KEY = `spc-session:${INSTANCE}:${PC_USER_ID}`;
+const KEY = `spc-session:v2:${INSTANCE}:${PC_USER_ID}`;
 
 let env: Env;
 let credentialCiphertext: string;
@@ -89,9 +89,9 @@ function authClient(token: string) {
   return { client: { login } as unknown as SpcAuthClient, login };
 }
 
-async function seedEntry(kv: ReturnType<typeof memoryKv>, token: string, expiresAt: number) {
+async function seedEntry(kv: ReturnType<typeof memoryKv>, token: string, expiresAtMs: number) {
   const ciphertext = await createSpcCredentialCipher(env).encrypt(ORG, token);
-  kv.store.set(KEY, JSON.stringify({ tokenCiphertext: ciphertext, expiresAt }));
+  kv.store.set(KEY, JSON.stringify({ tokenCiphertext: ciphertext, expiresAtMs }));
 }
 
 /** JWT whose `exp` claim (in SECONDS) is `expSeconds`; only the payload matters here. */
@@ -116,7 +116,7 @@ describe("getSpcSession caching", () => {
     expect(kv.store.has(KEY)).toBe(true);
   });
 
-  it("returns a cached token written by the previous serving revision", async () => {
+  it("returns a valid cached token", async () => {
     const kv = memoryKv();
     await seedEntry(kv, "cached-tok", Date.now() + 3_600_000);
     const { client, login } = authClient("fresh");
@@ -128,6 +128,24 @@ describe("getSpcSession caching", () => {
 
     expect(session.token).toBe("cached-tok");
     expect(login).not.toHaveBeenCalled();
+  });
+
+  it("logs in without reusing the previous revision's cached token", async () => {
+    const kv = memoryKv();
+    const tokenCiphertext = await createSpcCredentialCipher(env).encrypt(ORG, "cached-tok");
+    const oldEntry = JSON.stringify({ tokenCiphertext, expiresAt: Date.now() + 3_600_000 });
+    const oldKey = `spc-session:${INSTANCE}:${PC_USER_ID}`;
+    kv.store.set(oldKey, oldEntry);
+    const { client, login } = authClient("fresh");
+
+    const session = await getSpcSession(env, ORG, pcUser(), client, {
+      cache: kv,
+      instanceId: INSTANCE,
+    });
+
+    expect(session.token).toBe("fresh");
+    expect(login).toHaveBeenCalledOnce();
+    expect(kv.store.get(oldKey)).toBe(oldEntry);
   });
 
   it("logs in again when the cache entry has no expiry", async () => {
@@ -204,7 +222,7 @@ describe("getSpcSession caching", () => {
       KEY,
       JSON.stringify({
         tokenCiphertext: "not-decryptable",
-        expiresAt: Date.now() + 3_600_000,
+        expiresAtMs: Date.now() + 3_600_000,
       })
     );
     const { client, login } = authClient("fresh");
@@ -228,9 +246,10 @@ describe("getSpcSession caching", () => {
     expect(kv.put).toHaveBeenCalledTimes(1);
     const opts = kv.put.mock.calls[0][2] as { expirationTtl: number };
     expect(opts.expirationTtl).toBeGreaterThan(0);
-    const stored = JSON.parse(kv.store.get(KEY) as string);
-    expect(stored.expiresAtMs).toBe(exp * 1000);
-    expect(stored.expiresAt).toBe(exp * 1000);
+    expect(await kv.get(KEY, "json")).toEqual({
+      tokenCiphertext: expect.any(String),
+      expiresAtMs: exp * 1000,
+    });
   });
 
   it("does not cache a token whose remaining life is below the floor", async () => {

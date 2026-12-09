@@ -1,4 +1,3 @@
-import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DashboardCacheScope, getDashboardCacheScopeKey } from "./dashboard-cache-scope";
 
@@ -99,7 +98,7 @@ const memory = new Map<string, QuickStartPrefs>();
 const parsed = new Map<string, { raw: string | null; prefs: QuickStartPrefs }>();
 
 export function quickStartKey(scope: DashboardCacheScope): string {
-  return `sdp:quick-start:v2:${getDashboardCacheScopeKey(scope)}`;
+  return `sdp:quick-start:v3:${getDashboardCacheScopeKey(scope)}`;
 }
 
 // Stored in the browser, so each field is read on its own: one bad field falls back to its
@@ -108,8 +107,16 @@ const storedPrefsSchema = z.object({
   dismissed: z.boolean().catch(false),
   collapsed: z.boolean().catch(false),
   sidebarCollapsed: z.boolean().catch(false),
-  skippedAtMs: z.object({ custody: z.number().optional().catch(undefined) }).catch({}),
-  skipped: z.object({ custody: z.string().optional().catch(undefined) }).catch({}),
+  skippedAtMs: z
+    .object({
+      custody: z
+        .number()
+        .int()
+        .refine((timeMs) => !Number.isNaN(new Date(timeMs).getTime()))
+        .optional()
+        .catch(undefined),
+    })
+    .catch({}),
 });
 
 function parsePrefs(raw: string | null): QuickStartPrefs {
@@ -121,13 +128,7 @@ function parsePrefs(raw: string | null): QuickStartPrefs {
     return EMPTY_QUICK_START_PREFS;
   }
   const result = storedPrefsSchema.safeParse(json);
-  if (!result.success) return EMPTY_QUICK_START_PREFS;
-  const { skipped, skippedAtMs, ...flags } = result.data;
-  const custodyAtMs = skippedAtMs.custody ?? parseStoredTimestamp(skipped.custody ?? "");
-  return {
-    ...flags,
-    skippedAtMs: Number.isNaN(new Date(custodyAtMs).getTime()) ? {} : { custody: custodyAtMs },
-  };
+  return result.success ? result.data : EMPTY_QUICK_START_PREFS;
 }
 
 /**
@@ -153,11 +154,7 @@ export function readQuickStartPrefs(key: string): QuickStartPrefs {
 function writePrefs(key: string, update: (current: QuickStartPrefs) => QuickStartPrefs): void {
   const next = update(readQuickStartPrefs(key));
   try {
-    const custodyAtMs = next.skippedAtMs.custody;
-    // Keep already-open pages able to read a skipped step written by this one.
-    const skipped =
-      custodyAtMs === undefined ? {} : { custody: new Date(custodyAtMs).toISOString() };
-    window.localStorage.setItem(key, JSON.stringify({ ...next, skipped }));
+    window.localStorage.setItem(key, JSON.stringify(next));
     memory.delete(key);
   } catch {
     // The guide still works for this session when browser storage is unavailable.

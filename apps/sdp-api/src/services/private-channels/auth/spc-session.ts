@@ -56,16 +56,13 @@ function usefulLifetimeMs(expiresAtMs: number): number {
 }
 
 /** Keep expiry in plaintext so the skew guard needs no decrypt. */
-const cachedSpcSessionSchema = z
-  .object({ tokenCiphertext: z.string(), expiresAtMs: z.number().finite() })
-  .or(
-    z
-      .object({ tokenCiphertext: z.string(), expiresAt: z.number().finite() })
-      .transform(({ tokenCiphertext, expiresAt }) => ({ tokenCiphertext, expiresAtMs: expiresAt }))
-  );
+const cachedSpcSessionSchema = z.object({
+  tokenCiphertext: z.string(),
+  expiresAtMs: z.number().finite(),
+});
 
 function sessionCacheKey(instanceId: string, pcUserId: string): string {
-  return `spc-session:${instanceId}:${pcUserId}`;
+  return `spc-session:v2:${instanceId}:${pcUserId}`;
 }
 
 /**
@@ -142,8 +139,7 @@ async function cacheFreshToken(
       return; // Too little life left to be worth a cache entry.
     }
     const ciphertext = await encryption.encrypt(organizationId, token);
-    // Keep the alias readable by the previous serving revision.
-    const entry = { tokenCiphertext: ciphertext, expiresAtMs, expiresAt: expiresAtMs };
+    const entry = { tokenCiphertext: ciphertext, expiresAtMs };
     await cache.put(key, JSON.stringify(entry), { expirationTtl: Math.ceil(usefulMs / 1000) });
   } catch (error) {
     // Caching is an optimization; a KV/encrypt failure must not fail the request. It

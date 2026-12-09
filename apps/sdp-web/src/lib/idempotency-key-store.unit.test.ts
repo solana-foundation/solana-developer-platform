@@ -16,6 +16,7 @@ import {
 
 describe("claim", () => {
   const store = createIdempotencyKeyStore("test:key-reuse:v1");
+  const claimsKey = "sdp:idempotency-claims:v2:test:key-reuse:v1";
   const fingerprint = "request-fingerprint";
 
   beforeEach(() => {
@@ -63,51 +64,28 @@ describe("claim", () => {
     }
   });
 
-  it("does not extend the retry window for a key stored with the previous timestamp field", () => {
-    vi.useFakeTimers();
-    try {
-      const first = store.claim(fingerprint);
-      const [name] = Object.keys(sessionStorage);
-      if (name === undefined) throw new Error("the claim stored no entry");
-      sessionStorage.setItem(
-        name,
-        JSON.stringify([{ id: fingerprint, value: first.key, claimedAt: Date.now() }])
-      );
-      vi.setSystemTime(Date.now() + KEPT_KEY_WINDOW_MS);
-      expect(store.claim(fingerprint)).toMatchObject({ key: first.key, outlived: true });
-    } finally {
-      vi.useRealTimers();
-    }
+  it("drops claims without a canonical claim time", () => {
+    const nowMs = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(nowMs);
+    sessionStorage.setItem(
+      claimsKey,
+      JSON.stringify([
+        { id: fingerprint, value: "obsolete-key", claimedAt: nowMs },
+        { id: "untimed-intent", value: "untimed-key" },
+      ])
+    );
+
+    expect(store.has(fingerprint)).toBe(false);
+    expect(store.has("untimed-intent")).toBe(false);
+    const claim = store.claim(fingerprint, () => "fresh-key");
+    expect(claim).toEqual({ key: "fresh-key", persisted: true, outlived: false });
+    expect(JSON.parse(sessionStorage.getItem(claimsKey) ?? "[]")).toEqual([
+      { id: fingerprint, value: "fresh-key", claimedAtMs: nowMs },
+    ]);
   });
 
-  it("ages out an entry an earlier build wrote without a claim time", () => {
-    vi.useFakeTimers();
-    try {
-      const first = store.claim(fingerprint);
-      const [name] = Object.keys(sessionStorage);
-      if (name === undefined) throw new Error("the claim stored no entry");
-      const entries = z
-        .array(z.object({ id: z.string(), value: z.string() }))
-        .parse(JSON.parse(sessionStorage.getItem(name) ?? "[]"));
-      // As the earlier build wrote it: no claimedAt.
-      sessionStorage.setItem(name, JSON.stringify(entries.map(({ id, value }) => ({ id, value }))));
-
-      expect(store.claim(fingerprint)).toMatchObject({ key: first.key, outlived: false });
-      vi.setSystemTime(Date.now() + KEPT_KEY_WINDOW_MS);
-      expect(store.claim(fingerprint)).toMatchObject({ key: first.key, outlived: true });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("still reports an earlier build's stored key as kept when stamping it is refused", () => {
+  it("reports a stored key as kept while storage refuses writes", () => {
     const first = store.claim(fingerprint);
-    const [name] = Object.keys(sessionStorage);
-    if (name === undefined) throw new Error("the claim stored no entry");
-    const entries = z
-      .array(z.object({ id: z.string(), value: z.string() }))
-      .parse(JSON.parse(sessionStorage.getItem(name) ?? "[]"));
-    sessionStorage.setItem(name, JSON.stringify(entries.map(({ id, value }) => ({ id, value }))));
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("quota exceeded", "QuotaExceededError");
     });
@@ -315,7 +293,9 @@ describe("createActionMemo", () => {
   it("stores a digest of the input, never the input itself", () => {
     memo.valueFor("counterparty=Alice Example", () => "value");
 
-    expect(sessionStorage.getItem("test:action-memo:v1")).not.toContain("Alice");
+    const raw = sessionStorage.getItem("sdp:idempotency-claims:v2:test:action-memo:v1");
+    expect(raw).not.toBeNull();
+    expect(raw).not.toContain("Alice");
   });
 
   it("never evicts an unanswered value, however many inputs follow", () => {
@@ -354,8 +334,9 @@ describe("createActionMemo", () => {
   it("rebuilds a stored value its schema rejects", () => {
     const strict = createActionMemo("test:action-memo-strict:v1", z.string().min(1));
     strict.valueFor("a", () => "kept");
-    const raw = sessionStorage.getItem("test:action-memo-strict:v1") ?? "";
-    sessionStorage.setItem("test:action-memo-strict:v1", raw.replace('"\\"kept\\""', '"42"'));
+    const key = "sdp:idempotency-claims:v2:test:action-memo-strict:v1";
+    const raw = sessionStorage.getItem(key) ?? "";
+    sessionStorage.setItem(key, raw.replace('"\\"kept\\""', '"42"'));
     resetIdempotencyKeyStoresForTests();
 
     expect(strict.valueFor("a", () => "rebuilt")).toBe("rebuilt");

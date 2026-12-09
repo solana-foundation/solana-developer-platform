@@ -154,39 +154,16 @@ describe("createRefreshingCache", () => {
     expect(await kv.get(OPTIONS.key, "json")).toEqual({
       value: 1,
       storedAtMs: Date.now(),
-      storedAt: Date.now(),
     });
     await expect(second.read({ waitUntil, kv, load: secondLoad })).resolves.toBe(1);
     expect(secondLoad).not.toHaveBeenCalled();
   });
 
-  it("reuses a healthy timestamp from the previous serving revision", async () => {
-    const kv = sharedStore();
-    await kv.put(OPTIONS.key, JSON.stringify({ value: 1, storedAt: Date.now() }));
-    const cache = createRefreshingCache<number>(OPTIONS);
-    const load = vi.fn(async () => 2);
-
-    await expect(cache.read({ waitUntil, kv, load })).resolves.toBe(1);
-    expect(load).not.toHaveBeenCalled();
-  });
-
-  it("prefers the current timestamp over the legacy alias", async () => {
-    const kv = sharedStore();
-    await kv.put(
-      OPTIONS.key,
-      JSON.stringify({ value: 1, storedAtMs: Date.now(), storedAt: "invalid" })
-    );
-    const cache = createRefreshingCache(OPTIONS);
-    const load = vi.fn(async () => 2);
-
-    await expect(cache.read({ waitUntil, kv, load })).resolves.toBe(1);
-    expect(load).not.toHaveBeenCalled();
-  });
-
   it.each([
-    ["timestamp", () => ({ value: 1, storedAtMs: "invalid", storedAt: Date.now() })],
-    ["value", () => ({ value: "invalid", storedAtMs: Date.now(), storedAt: Date.now() })],
-  ])("reads the source when the shared %s is malformed", async (_field, entry) => {
+    ["legacy timestamp", () => ({ value: 1, storedAt: Date.now() })],
+    ["malformed timestamp", () => ({ value: 1, storedAtMs: "invalid" })],
+    ["malformed value", () => ({ value: "invalid", storedAtMs: Date.now() })],
+  ])("reads the source when the shared entry has a %s", async (_field, entry) => {
     const kv = sharedStore();
     await kv.put(OPTIONS.key, JSON.stringify(entry()));
     const cache = createRefreshingCache(OPTIONS);

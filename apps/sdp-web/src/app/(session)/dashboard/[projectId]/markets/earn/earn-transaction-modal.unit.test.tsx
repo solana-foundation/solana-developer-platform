@@ -461,11 +461,12 @@ describe("Earn operation review", () => {
     );
     await act(async () => fireEvent.click(screen.getByRole("radio", { name: "withdrawAll" })));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
-    const stored = sessionStorage.getItem("sdp:earn:core-actions:v1");
+    const claimsKey = "sdp:idempotency-claims:v2:sdp:earn:core-actions:v1";
+    const stored = sessionStorage.getItem(claimsKey);
     expect(stored).not.toBeNull();
     const entries = JSON.parse(stored ?? "[]") as Array<{ id: string; value: string }>;
     for (const entry of entries) entry.value = "corrupted";
-    sessionStorage.setItem("sdp:earn:core-actions:v1", JSON.stringify(entries));
+    sessionStorage.setItem(claimsKey, JSON.stringify(entries));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(mocks.withdraw).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();
