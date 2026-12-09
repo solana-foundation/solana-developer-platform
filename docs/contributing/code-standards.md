@@ -21,9 +21,10 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   stored column's precision. Use `DATE` for calendar dates.
 - **Existing text columns.** Write canonical UTC text with `sdp_iso_now()` or a
   normalized timestamp. `sdp_datetime_now()` is a compatibility alias for old
-  revisions. Use `sdp_parse_timestamp(column)` when comparing mixed historical
-  formats. It interprets legacy offset-free text as UTC. Check query plans as
-  the runtime role before adding a conversion to an indexed predicate. Use
+  revisions. Use `sdp_parse_timestamp(column)` while a column contains mixed
+  historical formats. It interprets legacy offset-free text as UTC. Retire the
+  conversion after the column is migrated. Check query plans as the runtime
+  role before adding a conversion to an indexed predicate. Use
   `sdp_format_timestamp` when SQL needs to emit UTC text with milliseconds.
 - **API.** Emit RFC 3339 UTC such as `2026-01-02T03:04:05.000Z`. Use
   `timestampInputSchema` to require an explicit offset and normalize the value.
@@ -44,19 +45,8 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   used for hashing. Normalize the read projection used for display and
   time-based queries.
 
-Move legacy text columns in batches. First replace `SELECT *` and `RETURNING *`
-on affected paths and deploy those projections. Add typed columns and indexes,
-keep old and new writers compatible, then backfill and reconcile before cutting
-readers over. Verify the previous image against the expanded schema. Remove the
-old columns in a later migration-only change once the old readers have retired.
-See [Schema compatibility](../ops/release-operations.md#schema-compatibility).
-
-The first batch mirrors `allowlist.created_at` into `created_at_instant` for
-both serving revisions. Reads parse the original only when the typed value is
-missing. Backfill rows with missing values in bounded batches and verify the
-typed values against `sdp_parse_timestamp(created_at)` before retiring the
-original column. Payment Requests already use explicit projections, so deploy
-those before adding their typed columns.
+Migrate legacy columns in batches using the
+[timestamp rollout stages](../decisions/0014-timestamp-storage.md).
 
 Run the catalog check to catch new noncanonical timestamp columns and stale entries in
 the [legacy inventory](../../apps/sdp-api/src/db/migrations/legacy-timestamp-columns.txt).
