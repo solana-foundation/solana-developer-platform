@@ -370,18 +370,28 @@ What each identity can touch:
 | Identity                  | Can                                                                                                      | Cannot                                                                                       |
 | ------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | Safe Proxy deploy account | push to the Safe Proxy image repository; deploy revisions of the Safe Proxy service and move its traffic | touch sdp-api, cron, jobs or any other service; change who may call Safe Proxy; read secrets |
-| sdp-api deploy account    | deploy sdp-api, cron and their jobs                                                                      | deploy Safe Proxy or push to its image repository                                            |
+| sdp-api deploy account    | deploy sdp-api, cron and their jobs; read which Safe Proxy revision and image serve                      | deploy Safe Proxy or push to its image repository                                            |
+
+### Deploy order
+
+Safe Proxy serves in an environment before an sdp-api revision that sends through it, and every sdp-api deploy enforces it. Before it changes anything in its environment (dev, stage and beta before migrations, prod before it captures rollback state and migrates), the deploy waits until that environment's Safe Proxy serves a commit that contains the latest commit that changed Safe Proxy. "Changed Safe Proxy" means a commit that touches the Safe Proxy workflows' path filter, kept in [`scripts/ci/wait-for-safe-proxy.mjs`](../../scripts/ci/wait-for-safe-proxy.mjs). The commit Safe Proxy serves is read from `SDP_BUILD_SHA` in its serving image.
+
+The deploy checks every 30 seconds for up to 25 minutes, longer than a Safe Proxy deploy can run, then fails and names both commits. It fails at once when it cannot read the commit Safe Proxy serves, or when the Safe Proxy change it needs is not on `main`, since Safe Proxy deploys only from `main`. A dev deploy of a pull-request branch therefore waits for dev's Safe Proxy to serve what `main` has.
+
+To unblock a failed deploy, deploy Safe Proxy to that environment (or let its running deploy finish), then re-run the sdp-api deploy.
 
 ### Safe Proxy rollback
 
 Rolling back Safe Proxy alone is one command: send traffic back to the revision that served before. Each deploy run's summary names it ("Serving before this deploy").
+
+When rolling Safe Proxy back, roll sdp-api back first (see [Production Rollback](#production-rollback) and [Beta rollback](#beta-rollback)), to a build whose latest Safe Proxy change the Safe Proxy revision you are going back to contains. sdp-api goes out after the Safe Proxy it needs and comes back before it.
 
 ```bash
 gcloud run services update-traffic sdp-<env>-safe-proxy \
   --region us-central1 --project <project> --to-revisions <previous-revision>=100
 ```
 
-Traffic stays on that revision until it is released. While it is pinned, a new deploy still creates a revision but fails at its last step, because the new revision takes no traffic. Once `main` is fixed, release it and the newest revision serves again:
+Traffic stays on that revision until it is released. While it is pinned, a new deploy still creates a revision but fails at its last step, because the new revision takes no traffic. sdp-api deploys that need a newer Safe Proxy wait and then fail until it is released. Once `main` is fixed, release it and the newest revision serves again:
 
 ```bash
 gcloud run services update-traffic sdp-<env>-safe-proxy \
