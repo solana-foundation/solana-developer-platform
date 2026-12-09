@@ -58,7 +58,7 @@ import {
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
 import { isManagedRampConfigured } from "@/services/ramps/runtime";
 import type { Env } from "@/types/env";
@@ -109,6 +109,21 @@ function hasEnv(env: Env, key: keyof Env): boolean {
 
 function hasAllEnv(env: Env, keys: readonly (keyof Env)[]): boolean {
   return keys.every((key) => hasEnv(env, key));
+}
+
+function isLocalCustodyConfigured(env: Env): boolean {
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "managed":
+      return false;
+    case "local":
+    case "self_hosted":
+      return hasEnv(env, "CUSTODY_PRIVATE_KEY");
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
+  }
 }
 
 /**
@@ -189,7 +204,7 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
   custody: {
     local: {
       label: "Local",
-      isConfigured: (env) => isSelfHostedDeployment(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY"),
+      isConfigured: isLocalCustodyConfigured,
     },
     fireblocks: {
       label: "Fireblocks",
