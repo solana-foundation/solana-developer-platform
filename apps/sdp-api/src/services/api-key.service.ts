@@ -12,6 +12,7 @@ import {
   type ApiKeyEnvironment,
   type ApiKeyStatus,
   type ApiKeyWalletScope,
+  apiKeyAllows,
   SDP_ENVIRONMENTS,
 } from "@sdp/types/api-keys";
 import type { OrganizationRole } from "@sdp/types/roles";
@@ -20,7 +21,11 @@ import type { DatabaseExecutor } from "@/db/client";
 import { parseOptionalPostgresJson } from "@/db/postgres-utils";
 import { wakePendingProposalRecoveryBestEffort } from "@/db/repositories/proposal-recovery.repository";
 import { hashApiKey } from "@/lib/api-key-hash";
-import { apiKeyRowRefusal } from "@/lib/api-key-rotation";
+import {
+  type ApiKeyLifecycleColumns,
+  apiKeyLifecycleStatus,
+  apiKeyRowRefusal,
+} from "@/lib/api-key-rotation";
 import { AppError, badRequest, conflict, notFound } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { createApiKeyMaterial } from "./api-key.utils";
@@ -416,19 +421,23 @@ export class ApiKeyService {
 
   async updateApiKey(input: UpdateApiKeyInput): Promise<void> {
     assertTenantClaim(this.scope, input, "ApiKeyService.updateApiKey");
+    // The row lock serializes this edit with a rotation or revocation of the key.
+    const current = await this.db.queryOne<ApiKeyLifecycleColumns & { grants: unknown }>(
+      `SELECT grants, status, expires_at, rotation_deadline FROM api_keys
+        WHERE id = $1 AND organization_id = $2 AND project_id = $3
+        FOR UPDATE`,
+      [input.keyId, input.organizationId, input.projectId]
+    );
+    if (!current) {
+      throw notFound("API key");
+    }
+    if (!apiKeyAllows(apiKeyLifecycleStatus(current, Date.now()), "edit")) {
+      throw conflict("This API key is no longer active, so it can't be edited.");
+    }
     if (input.grants !== undefined) {
       assertGrantableApiKeyGrants(input.actorRole, input.grants);
       // Only a grant the key does not hold yet is being given now: one it kept
       // from before a channel change survives an edit that sends it back.
-      const current = await this.db.queryOne<{ grants: unknown }>(
-        `SELECT grants FROM api_keys
-          WHERE id = $1 AND organization_id = $2 AND project_id = $3
-          FOR UPDATE`,
-        [input.keyId, input.organizationId, input.projectId]
-      );
-      if (!current) {
-        throw notFound("API key");
-      }
       const held = parseGrantsColumn(current.grants);
       assertApiKeyGrantsInReleaseChannel(
         input.grantChannel,
@@ -571,23 +580,14 @@ export class ApiKeyService {
     // retry after a lost response, or a second concurrent attempt, waited on
     // the row lock above and reads the key as the first attempt left it:
     // deactivated, so it mints nothing.
-    switch (target.status) {
-      case "active":
-        break;
-      case "deactivated":
-      case "revoked":
-      case "expired":
-        throw conflict(
-          "This API key is no longer active, so it can't be rotated. If a rotation's response was lost, revoke the replacement and create a new key."
-        );
-      default: {
-        const unknownStatus: never = target.status;
-        throw new Error(`Unknown API key status: ${String(unknownStatus)}`);
-      }
-    }
     const now = Date.now();
-    if (apiKeyRowRefusal(target, now) !== null) {
-      throw conflict("This API key has expired and cannot be rotated; create a new key instead");
+    const status = apiKeyLifecycleStatus(target, now);
+    if (!apiKeyAllows(status, "rotate")) {
+      throw conflict(
+        status === "expired"
+          ? "This API key has expired and cannot be rotated; create a new key instead"
+          : "This API key is no longer active, so it can't be rotated. If a rotation's response was lost, revoke the replacement and create a new key."
+      );
     }
 
     const grants = parseGrantsColumn(target.grants);

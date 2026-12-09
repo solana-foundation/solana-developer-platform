@@ -13,6 +13,27 @@ export type ApiKeyEnvironment = SdpEnvironment;
 export const API_KEY_STATUSES = ["active", "revoked", "expired", "deactivated"] as const;
 export type ApiKeyStatus = (typeof API_KEY_STATUSES)[number];
 
+/** What a person may do to a key. */
+export const API_KEY_LIFECYCLE_ACTIONS = ["edit", "rotate", "revoke"] as const;
+export type ApiKeyLifecycleAction = (typeof API_KEY_LIFECYCLE_ACTIONS)[number];
+
+/**
+ * The key lifecycle: the actions each status allows, for the API and the
+ * dashboard alike. An expired key can be edited (a later expiry revives it) or
+ * revoked, but not rotated: its replacement would copy the past expiry.
+ */
+export const API_KEY_ALLOWED_ACTIONS = {
+  active: ["edit", "rotate", "revoke"],
+  expired: ["edit", "revoke"],
+  deactivated: [],
+  revoked: [],
+} as const satisfies Record<ApiKeyStatus, readonly ApiKeyLifecycleAction[]>;
+
+export function apiKeyAllows(status: ApiKeyStatus, action: ApiKeyLifecycleAction): boolean {
+  const allowed: readonly ApiKeyLifecycleAction[] = API_KEY_ALLOWED_ACTIONS[status];
+  return allowed.includes(action);
+}
+
 /** Statuses a key never leaves: key lists leave them out. Expired keys stay listed. */
 export const API_KEY_ENDED_STATUSES = [
   "revoked",
