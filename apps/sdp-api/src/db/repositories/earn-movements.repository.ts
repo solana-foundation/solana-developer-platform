@@ -125,6 +125,13 @@ export interface EarnPositionRow {
   share_mint: string | null;
   token_mint: string | null;
   label: string;
+  /**
+   * The stored label under any display override (`label` answers with the
+   * saved title when one is active). Writes that copy a holding label onto
+   * another row — deposit and claim metadata — must use this raw value, so an
+   * archived override restores it instead of freezing the display title.
+   */
+  stored_label: string;
   created_by: string | null;
   created_at: string;
   updated_at: string;

@@ -33,6 +33,8 @@ const SHARED_TABLES: Record<string, string> = {
     "public chain PDA coordination only; contains no tenant, owner, or intent data",
   earn_vault_compositions:
     "public provider market data shared across environments (0247_earn_vault_compositions)",
+  earn_strategy_title_overrides:
+    "public display-title metadata for catalogue names and holding labels, seeded by 0261; contains no tenant data",
 };
 
 interface TableSecurityRow {

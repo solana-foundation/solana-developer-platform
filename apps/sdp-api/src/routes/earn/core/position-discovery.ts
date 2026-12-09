@@ -39,6 +39,7 @@ export function discoveredEarnPositionRow(
     share_mint: strategy.share_mint,
     token_mint: tokenMint,
     label: strategy.name,
+    stored_label: strategy.stored_name,
     created_by: null,
     created_at: strategy.created_at,
     updated_at: strategy.updated_at,

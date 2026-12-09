@@ -8,7 +8,10 @@ import { type SeededDefaultProjects, seedDefaultProjects } from "@/test/helpers/
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { EarnRepository, EarnStrategyRow, UpsertEarnStrategyInput } from "./earn.repository";
 import { createPostgresEarnRepository } from "./earn.repository.postgres";
-import { createPostgresEarnMovementsRepository } from "./earn-movements.repository";
+import {
+  claimDiscoveredStrategyPosition,
+  createPostgresEarnMovementsRepository,
+} from "./earn-movements.repository";
 
 const TEST_PROJECT_ID = "prj_earn_repo_test";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -290,6 +293,65 @@ describe("EarnRepository (postgres)", () => {
       expect(await db.prepare("SELECT DISTINCT label FROM earn_positions").all()).toMatchObject({
         results: [{ label: "Stored holding label" }],
       });
+    });
+
+    it("claims deposits under the stored name so archiving restores the holding label", async () => {
+      const db = getDb(env);
+      const ledger = createPostgresEarnMovementsRepository(db);
+      const [providerReference, title] = mainnetVaults[0];
+      const strategy = await seedStrategy({
+        provider: "kamino",
+        providerReference,
+        hostCluster: "mainnet-beta",
+        environment: "production",
+        shareMint: "title-test-shares",
+        name: "Provider on-chain name",
+      });
+      try {
+        // Claim metadata is written from the RAW name, as the deposit build
+        // passes `stored_name` — never the display title a read answers with.
+        const claimed = await claimDiscoveredStrategyPosition(
+          {
+            organizationId: TEST_ORG.id,
+            projectId: `${TEST_PROJECT_ID}_production`,
+            environment: "production",
+            provider: "kamino",
+            strategyId: strategy.id,
+            strategyReference: providerReference,
+            tokenMint: USDC_MINT,
+            shareMint: "title-test-shares",
+            label: strategy.stored_name,
+            source: { ownerAddress: _DESTINATION },
+          },
+          db
+        );
+        expect(claimed.label).toBe("Provider on-chain name");
+
+        // The read still displays the saved title...
+        const scope = {
+          organizationId: TEST_ORG.id,
+          environment: "production" as const,
+          positionId: claimed.id,
+        };
+        expect((await ledger.getPositionById(scope))?.label).toBe(title);
+
+        // ...and archiving the override restores the stored holding label
+        // instead of answering with the title a deposit had saved.
+        await db
+          .prepare(
+            "UPDATE earn_strategy_title_overrides SET status = 'archived' WHERE provider_reference = ?"
+          )
+          .bind(providerReference)
+          .run();
+        expect((await ledger.getPositionById(scope))?.label).toBe("Provider on-chain name");
+      } finally {
+        await db
+          .prepare(
+            "UPDATE earn_strategy_title_overrides SET status = 'active' WHERE provider_reference = ?"
+          )
+          .bind(providerReference)
+          .run();
+      }
     });
 
     it("uses the current provider name when an override is archived", async () => {
