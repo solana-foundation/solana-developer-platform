@@ -1,7 +1,7 @@
 import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { badRequest, conflict, forbidden, notFound } from "@/errors";
+import { badRequest, conflict, forbidden, internal, notFound } from "@/errors";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { inReleaseChannel } from "@/utils";
 import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "./failures";
@@ -148,19 +148,21 @@ export function credentialRoutes(options: {
     if (!body.success) throw badRequest("invalid_request");
     const { provider } = body.data;
     admitProvider(c, provider);
-    const first = await call((signal) => store.readFirst(credentialId, signal));
+    let first = await call((signal) => store.readFirst(credentialId, signal));
+    if (first.kind === "absent") {
+      const apiSecretPem = await generateFireblocksKey();
+      await call((signal) =>
+        store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal)
+      );
+      first = await call((signal) => store.readFirst(credentialId, signal));
+    }
     switch (first.kind) {
-      case "absent": {
-        const apiSecretPem = await generateFireblocksKey();
-        const ref = await call((signal) =>
-          store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal)
-        );
-        return c.json({ ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
-      }
+      case "absent":
+        throw internal();
       case "unreadable":
         throw conflict("credential_exists");
       case "readable": {
-        // A repeat whose first call landed: the same key gives the same CSR.
+        // Version 1 is the key: a write that landed as a later version never answers.
         const apiSecretPem = generatedFireblocksKey(first.payload);
         if (apiSecretPem === null) throw conflict("credential_exists");
         return c.json({ ref: first.ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
