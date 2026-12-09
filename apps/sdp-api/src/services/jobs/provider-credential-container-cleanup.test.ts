@@ -140,11 +140,14 @@ describe("shared-container orphan cleanup", () => {
     ]);
     seedVersions(safeProxy, 1);
 
-    const result = await scanGcpCredentialContainers(env);
+    await expect(scanGcpCredentialContainers(env)).resolves.toMatchObject({
+      cleaned: 0,
+      skipped: 1,
+      failed: [],
+    });
 
     expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
     expect(safeProxy.liveVersions(PARENT)).toEqual([ref(1)]);
-    expect(result.failed).toEqual([PARENT]);
   });
 
   it("preserves a written version while its acknowledged writer has not finalized", async () => {

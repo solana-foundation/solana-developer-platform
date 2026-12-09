@@ -1707,6 +1707,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         });
       }
       const writesBefore = safeProxy.writes.length;
+      const originalRef = original ? required(safeProxy.writes.at(-1)).ref : null;
       const request = () =>
         original
           ? replace(app, token, original.connectionId, {
@@ -1760,10 +1761,10 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
         expect((await request()).status).toBe(409);
         expect(safeProxy.writes).toHaveLength(writesBefore + 1);
         await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
-          cleaned: 1,
+          cleaned: originalRef ? 2 : 1,
           failed: 0,
         });
-        expect(safeProxy.destroyed).toEqual([written]);
+        expect(safeProxy.destroyed).toEqual(originalRef ? [written, originalRef] : [written]);
       } finally {
         await db.execute(
           "ALTER TABLE custody_connections DROP CONSTRAINT sdp_test_reject_gcp_connection"

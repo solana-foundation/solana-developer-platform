@@ -18,6 +18,7 @@ import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { FireblocksCsrRepository } from "@/db/repositories/fireblocks-csr.repository";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
+import { getIdempotencyRecordKey } from "@/middleware/idempotency";
 import { getLogger } from "@/runtime/logger";
 import * as events from "@/runtime/money-path-events";
 import { readFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
@@ -794,27 +795,40 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
 describe("Fireblocks CSR security", () => {
   it("keeps repository reads, claims and retirement bound to the CSR's project and tenant", async () => {
     providerResponse();
-    const connected = await connect(PROJECT_ID);
     const { signingKeyId } = await newRegistration(PROJECT_ID);
     const repo = new FireblocksCsrRepository(getDb(env));
     const scope = { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID };
-    const original = await repo.getForDiscovery(scope, signingKeyId);
-    expect(original).not.toBeNull();
-    for (const other of [
+    const others = [
       { ...scope, projectId: `${PROJECT_ID}_production` },
       { ...scope, organizationId: "org_another" },
-    ]) {
+    ];
+    const original = await repo.getForDiscovery(scope, signingKeyId);
+    expect(original).not.toBeNull();
+    for (const other of others) {
       expect(await repo.getForDiscovery(other, signingKeyId)).toBeNull();
       expect(await repo.claimForRegistration(other, signingKeyId, "another-request")).toBeNull();
-      await repo.retire(other, signingKeyId, connected.providerCredential.id);
-      expect(await repo.getForDiscovery(scope, signingKeyId)).toEqual(original);
     }
     expect(await repo.claimForRegistration(scope, signingKeyId, "owner-request")).toEqual(original);
     expect(await repo.claimForRegistration(scope, signingKeyId, "other-request")).toBeNull();
     expect(await repo.claimForRegistration(scope, signingKeyId, "owner-request")).toEqual(original);
     expect(await repo.getForDiscovery(scope, signingKeyId)).toBeNull();
+
+    const connected = await connect(PROJECT_ID);
+    await getDb(env).execute("UPDATE fireblocks_csr_requests SET status = 'active' WHERE id = ?", [
+      fields.signingKeyId,
+    ]);
+    for (const other of others) {
+      await repo.retire(other, fields.signingKeyId, connected.providerCredential.id);
+    }
     await repo.retire(scope, signingKeyId, connected.providerCredential.id);
-    expect(await repo.claimForRegistration(scope, signingKeyId, "owner-request")).toBeNull();
+    expect(await csrStatuses([fields.signingKeyId, signingKeyId])).toEqual({
+      [fields.signingKeyId]: "active",
+      [signingKeyId]: "active",
+    });
+    await repo.retire(scope, fields.signingKeyId, connected.providerCredential.id);
+    expect(await csrStatuses([fields.signingKeyId])).toEqual({
+      [fields.signingKeyId]: "archived",
+    });
   });
 
   it("returns Safe Proxy's CSR, keeps only its key's version on the row, and isolates projects and tenants", async () => {
@@ -967,7 +981,7 @@ describe("Fireblocks CSR security", () => {
       safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
         await insertCsr({
           id: competingId,
-          key,
+          key: required(getIdempotencyRecordKey(dashboard.lastContext())),
           providerCredentialId: sameCredential
             ? secretRef.slice(secretOf("").length)
             : `pcred_${crypto.randomUUID()}`,

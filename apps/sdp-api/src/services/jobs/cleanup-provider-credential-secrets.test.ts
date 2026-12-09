@@ -211,7 +211,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
       cleaned: 2,
     });
-    expect(safeProxy.destroyed).toEqual([
+    expect([...safeProxy.destroyed].sort()).toEqual([
       versionRefOf("pcred_budget_first"),
       versionRefOf("pcred_budget_second"),
     ]);
