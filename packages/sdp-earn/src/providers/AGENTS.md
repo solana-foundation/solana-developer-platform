@@ -115,15 +115,15 @@ exits and observation of an already broadcast attempt do not acquire this gate.
 Use the existing provider snapshots; do not make a per-request TVL call or
 invent USD values from token supply or share price:
 
-| Provider | Current USD TVL source | Healthy update cadence |
-| --- | --- | --- |
-| Kamino | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`. | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| Veda | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits remain unavailable until a verified USD source is integrated. | None for TVL. |
-| Hastra | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`). | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| WisdomTree | The current Connect products catalogue reports no USD fund TVL. Do not treat approval, token supply or a NAV alone as a TVL figure. | None for TVL. |
-| Plume | The admitted Nest vault's `tvl` from `/vaults/{slug}`. | Hourly catalogue and sandbox mirror. |
-| Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals. | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| Ondo | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total. | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| Provider     | Current USD TVL source                                                                                                                                                                                        | Healthy update cadence                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Kamino       | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`.                                                                                                                 | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| Veda         | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits remain unavailable until a verified USD source is integrated. | None for TVL.                                                        |
+| Hastra       | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`).                                                                             | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| WisdomTree   | The current Connect products catalogue reports no USD fund TVL. Do not treat approval, token supply or a NAV alone as a TVL figure.                                                                           | None for TVL.                                                        |
+| Plume        | The admitted Nest vault's `tvl` from `/vaults/{slug}`.                                                                                                                                                        | Hourly catalogue and sandbox mirror.                                 |
+| Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals.                                                                                                                        | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| Ondo         | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total.                                                                                                                                      | Five-minute production metrics; hourly catalogue and sandbox mirror. |
 
 A provider outage does not replace a successful figure with zero or a cached
 failure. The last successful snapshot stays authoritative until a later
