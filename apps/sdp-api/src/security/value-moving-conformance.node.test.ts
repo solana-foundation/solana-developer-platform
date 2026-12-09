@@ -1,9 +1,19 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import type { Env } from "@/types/env";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../..");
+
+function deploymentEnv(fields: Partial<Env>): Env {
+  return {
+    ENVIRONMENT: "development",
+    API_VERSION: "v1",
+    SDP_RELEASE_CHANNEL: "beta",
+    ...fields,
+  };
+}
 
 type ValueMovingFamily =
   | "batch"
@@ -803,25 +813,29 @@ describe("value-moving authorization and replay conformance", () => {
     const { assertSigningProviderAllowed } = await import("@/services/adapters/signing");
 
     for (const env of [
-      { SDP_DEPLOYMENT_MODE: "managed", SIGNING_PROVIDER: "local", CUSTODY_PRIVATE_KEY: "k" },
-      { SDP_DEPLOYMENT_MODE: "managed", CUSTODY_PRIVATE_KEY: "k" },
-      { CUSTODY_PRIVATE_KEY: "k" },
+      deploymentEnv({
+        SDP_DEPLOYMENT_MODE: "managed",
+        SIGNING_PROVIDER: "local",
+        CUSTODY_PRIVATE_KEY: "k",
+      }),
+      deploymentEnv({ SDP_DEPLOYMENT_MODE: "managed", CUSTODY_PRIVATE_KEY: "k" }),
+      deploymentEnv({ CUSTODY_PRIVATE_KEY: "k" }),
     ]) {
-      expect(() => assertSigningProviderAllowed(env as never)).toThrow(/Local signing/);
+      expect(() => assertSigningProviderAllowed(env)).toThrow(/Local signing/);
     }
 
     expect(() =>
-      assertSigningProviderAllowed({
-        SDP_DEPLOYMENT_MODE: "managed",
-        SIGNING_PROVIDER: "coinbase_cdp",
-      } as never)
+      assertSigningProviderAllowed(
+        deploymentEnv({ SDP_DEPLOYMENT_MODE: "managed", SIGNING_PROVIDER: "coinbase_cdp" })
+      )
     ).not.toThrow();
-    expect(() =>
-      assertSigningProviderAllowed({
-        SDP_DEPLOYMENT_MODE: "self_hosted",
-        SIGNING_PROVIDER: "local",
-      } as never)
-    ).not.toThrow();
+    for (const mode of ["local", "self_hosted"] as const) {
+      expect(() =>
+        assertSigningProviderAllowed(
+          deploymentEnv({ SDP_DEPLOYMENT_MODE: mode, SIGNING_PROVIDER: "local" })
+        )
+      ).not.toThrow();
+    }
   });
 
   it("never signs with the deployment's local key in a managed deployment", async () => {
@@ -830,20 +844,13 @@ describe("value-moving authorization and replay conformance", () => {
     );
     const { generateTestLocalCustodyKey } = await import("@/test/helpers/local-custody-key");
     const key = await generateTestLocalCustodyKey();
-    const deployment = (mode: "managed" | "self_hosted"): Env => ({
-      ENVIRONMENT: "development",
-      API_VERSION: "v1",
-      SDP_RELEASE_CHANNEL: "beta",
-      SDP_DEPLOYMENT_MODE: mode,
-      CUSTODY_PRIVATE_KEY: key.privateKeyBase58,
-    });
+    const deployment = (mode: SdpDeploymentMode) =>
+      deploymentEnv({ SDP_DEPLOYMENT_MODE: mode, CUSTODY_PRIVATE_KEY: key.privateKeyBase58 });
 
     await expect(createManagedSigner(deployment("managed"), "local")).rejects.toThrow(
       /Local signing/
     );
-    await expect(createManagedSigner(deployment("self_hosted"), "local")).resolves.toBeTypeOf(
-      "function"
-    );
+    await expect(createManagedSigner(deployment("local"), "local")).resolves.toBeTypeOf("function");
   });
 
   it("keeps the local custody provider unavailable in a managed deployment", async () => {
@@ -851,18 +858,20 @@ describe("value-moving authorization and replay conformance", () => {
 
     expect(
       isProviderConfigured(
-        { SDP_DEPLOYMENT_MODE: "managed", CUSTODY_PRIVATE_KEY: "k" } as never,
+        deploymentEnv({ SDP_DEPLOYMENT_MODE: "managed", CUSTODY_PRIVATE_KEY: "k" }),
         "custody",
         "local"
       )
     ).toBe(false);
-    expect(
-      isProviderConfigured(
-        { SDP_DEPLOYMENT_MODE: "self_hosted", CUSTODY_PRIVATE_KEY: "k" } as never,
-        "custody",
-        "local"
-      )
-    ).toBe(true);
+    for (const mode of ["local", "self_hosted"] as const) {
+      expect(
+        isProviderConfigured(
+          deploymentEnv({ SDP_DEPLOYMENT_MODE: mode, CUSTODY_PRIVATE_KEY: "k" }),
+          "custody",
+          "local"
+        )
+      ).toBe(true);
+    }
   });
 
   it("keeps durable nonce lifetimes disabled", () => {

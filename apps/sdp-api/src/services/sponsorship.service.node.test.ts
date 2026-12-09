@@ -21,6 +21,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionSubject } from "@/lib/money-admission";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import * as moneyEvents from "@/runtime/money-path-events";
 import { ProjectService } from "@/services/project.service";
 import {
@@ -204,11 +205,19 @@ describe("sponsorship identity boundary", () => {
     subject: MoneyAdmissionSubject,
     movement: "payments.transfer" | "earn.deposit"
   ) {
+    return feePaymentIn("self_hosted", signAsFeePayer, subject, movement);
+  }
+  function feePaymentIn(
+    mode: SdpDeploymentMode,
+    signAsFeePayer: (transaction: Uint8Array) => Promise<Uint8Array>,
+    subject: MoneyAdmissionSubject,
+    movement: "payments.transfer" | "earn.deposit"
+  ) {
     vi.spyOn(KoraAdapter.prototype, "getFeePayer").mockResolvedValue(FEE_PAYER);
     vi.spyOn(KoraAdapter.prototype, "signAsFeePayer").mockImplementation(signAsFeePayer);
     return runInClusterScope(SANDBOX, () =>
       createSponsorshipFeePayment<"payments" | "earn">(
-        { ...testEnv, SDP_DEPLOYMENT_MODE: "self_hosted" },
+        { ...testEnv, SDP_DEPLOYMENT_MODE: mode },
         {
           organizationId: "org_test_sponsorship",
           projectId: "project_1",
@@ -288,6 +297,21 @@ describe("sponsorship identity boundary", () => {
     ).toEqual([]);
   });
 
+  // Self-hosted signs with no budget preflight: every self-hosted case here resolves without one.
+  it.each(["managed", "local"] as const)(
+    "prices a %s sponsor signature for the budget before Kora signs",
+    async (mode) => {
+      vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
+      const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
+      const feePayment = feePaymentIn(mode, signAsFeePayer, SIGNING_WALLET, "payments.transfer");
+
+      await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
+        code: "PROVIDER_NOT_AVAILABLE",
+        message: "Sponsorship preflight is unavailable",
+      });
+      expect(signAsFeePayer).not.toHaveBeenCalled();
+    }
+  );
   it("refuses a self-hosted sponsor signature for a start the organization may not make", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(
       admittedMoneyFacts({ organizationStatus: "deleted" })

@@ -19,11 +19,11 @@ aroundEach((runTest) => inSandboxScope(runTest));
 const LOCAL_KEY = await generateTestLocalCustodyKey();
 const OTHER_ADDRESS = getAddressDecoder().decode(crypto.getRandomValues(new Uint8Array(32)));
 
-const SELF_HOSTED_ENV: Env = {
+const LOCAL_ENV: Env = {
   ENVIRONMENT: "development",
   API_VERSION: "v1",
   SDP_RELEASE_CHANNEL: "beta",
-  SDP_DEPLOYMENT_MODE: "self_hosted",
+  SDP_DEPLOYMENT_MODE: "local",
   CUSTODY_PRIVATE_KEY: LOCAL_KEY.privateKeyBase58,
 };
 
@@ -38,16 +38,16 @@ describe("createManagedSigner", () => {
 
   it("refuses a Managed provider out of the release channel, and builds it while only BYOK is out", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
-    await expect(createManagedSigner(SELF_HOSTED_ENV, "local")).rejects.toEqual(
+    await expect(createManagedSigner(LOCAL_ENV, "local")).rejects.toEqual(
       custodyProviderNotInReleaseChannel("local", "managed")
     );
 
     custodyReleaseChannel.outOfChannelMode = "byok";
-    await expect(createManagedSigner(SELF_HOSTED_ENV, "local")).resolves.toBeTypeOf("function");
+    await expect(createManagedSigner(LOCAL_ENV, "local")).resolves.toBeTypeOf("function");
   });
 
   it("signs a local wallet only at the deployment key's address", async () => {
-    const makeSigner = await createManagedSigner(SELF_HOSTED_ENV, "local");
+    const makeSigner = await createManagedSigner(LOCAL_ENV, "local");
 
     await expect(makeSigner(signerInput(OTHER_ADDRESS))).rejects.toMatchObject({
       code: "CONFLICT",

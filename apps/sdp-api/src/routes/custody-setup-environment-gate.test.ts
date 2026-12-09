@@ -505,7 +505,7 @@ describe("Custody setup by project environment", () => {
 
   it("creates the project's one local wallet at the deployment key's address, and answers a second create with 409", async () => {
     const key = await generateTestLocalCustodyKey();
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
+    env.SDP_DEPLOYMENT_MODE = "local";
     env.CUSTODY_PRIVATE_KEY = key.privateKeyBase58;
 
     const created = await createManagedWallet("sandbox", "local", "gate-local-first");
@@ -539,7 +539,7 @@ describe("Custody setup by project environment", () => {
     ]);
   });
 
-  it("refuses a local wallet outside a self-hosted deployment, even with a key set", async () => {
+  it("refuses a local wallet in a managed deployment, even with a key set", async () => {
     env.CUSTODY_PRIVATE_KEY = (await generateTestLocalCustodyKey()).privateKeyBase58;
 
     const response = await createManagedWallet("sandbox", "local", "gate-local-managed-deployment");

@@ -2,6 +2,7 @@ import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import * as providerAvailability from "@/services/provider-availability.service";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
@@ -66,7 +67,7 @@ let originalTrmApiKey: string | undefined;
 let originalTrmBaseUrl: string | undefined;
 let originalChainalysisApiKey: string | undefined;
 let originalChainalysisBaseUrl: string | undefined;
-let originalDeploymentMode: "managed" | "self_hosted" | undefined;
+let originalDeploymentMode: SdpDeploymentMode | undefined;
 
 async function seedAuth(tier: "individual" | "enterprise" = "enterprise"): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
@@ -253,64 +254,45 @@ describe("Compliance routes", () => {
     expect(res.status).toBe(429);
   });
 
-  it("returns forbidden when the organization has no enabled compliance providers", async () => {
-    await getDb(env)
-      .prepare("UPDATE organizations SET settings = NULL WHERE id = ?")
-      .bind(TEST_ORG.id)
-      .run();
+  it.each([
+    ["managed", "Compliance screening requires manual provider activation for this organization."],
+    [
+      "local",
+      "Compliance screening requires at least one configured compliance provider (set RANGE_API_KEY, ELLIPTIC_API_TOKEN, TRM_API_KEY, or CHAINALYSIS_API_KEY).",
+    ],
+    [
+      "self_hosted",
+      "Compliance screening requires at least one configured compliance provider (set RANGE_API_KEY, ELLIPTIC_API_TOKEN, TRM_API_KEY, or CHAINALYSIS_API_KEY).",
+    ],
+  ] as const)(
+    "answers 403 in a %s deployment when no compliance provider is enabled",
+    async (mode, message) => {
+      env.SDP_DEPLOYMENT_MODE = mode;
 
-    const res = await app.request(
-      "/v1/compliance/address-screenings",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${TEST_API_KEY.raw}`,
+      const res = await app.request(
+        "/v1/compliance/address-screenings",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${TEST_API_KEY.raw}`,
+          },
+          body: JSON.stringify({
+            address: TEST_SOLANA_ADDRESSES.wallet1,
+            network: "solana",
+            intent: "transfer_destination",
+          }),
         },
-        body: JSON.stringify({
-          address: TEST_SOLANA_ADDRESSES.wallet1,
-          network: "solana",
-          intent: "transfer_destination",
-        }),
-      },
-      env
-    );
+        env
+      );
 
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: { message: string } };
-    expect(body.error.message).toContain("requires manual provider activation");
-  });
-
-  it("returns a self-hosted-flavored 403 when no compliance providers are configured in self-hosted mode", async () => {
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
-    // tier doesn't matter in self-hosted mode, but keep it as the seed default
-    await getDb(env)
-      .prepare("UPDATE organizations SET tier = ? WHERE id = ?")
-      .bind("individual", TEST_ORG.id)
-      .run();
-
-    const res = await app.request(
-      "/v1/compliance/address-screenings",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${TEST_API_KEY.raw}`,
-        },
-        body: JSON.stringify({
-          address: TEST_SOLANA_ADDRESSES.wallet1,
-          network: "solana",
-          intent: "transfer_destination",
-        }),
-      },
-      env
-    );
-
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: { message: string } };
-    expect(body.error.message).toContain("at least one configured compliance provider");
-    expect(body.error.message).not.toContain("manual provider activation");
-  });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        error: { code: "FORBIDDEN", message },
+        meta: { requestId: expect.any(String) },
+      });
+    }
+  );
 
   // APE-574: screening returns provider risk intelligence about any address, so it
   // is its own action, never implied by reading payments.
