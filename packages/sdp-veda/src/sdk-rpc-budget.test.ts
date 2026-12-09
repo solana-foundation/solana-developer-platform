@@ -1,15 +1,12 @@
 import { createHash } from "node:crypto";
 import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
-import type {
-  EarnVaultOperationRunner,
-  EarnVaultQueuedWithdrawalRequestPlan,
-} from "@sdp/earn/types";
+import type { EarnVaultOperationRunner, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import {
   VEDA_DEVNET_USDC_SHARE_MINT as SHARE_MINT,
   WELL_KNOWN_TOKENS,
 } from "@sdp/types/well-known-tokens";
 import {
-  type AccountRole,
+  AccountRole,
   address,
   appendTransactionMessageInstructions,
   blockhash,
@@ -22,6 +19,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { VedaVaultDirectClient } from "./client";
 import depositWithdraw from "./fixtures/devnet-deposit-withdraw.json";
 import positionRead from "./fixtures/devnet-position-read.json";
@@ -369,7 +367,7 @@ function digest(value: unknown): string {
  * message, one fee payer, no lookup tables. A blockhash always encodes in 32
  * bytes, so a placeholder sizes it exactly.
  */
-function compiledBytes(plan: EarnVaultQueuedWithdrawalRequestPlan, feePayer: string): number {
+function compiledBytes(plan: EarnVaultTransactionPlan, feePayer: string): number {
   const message = pipe(
     createTransactionMessage({ version: 0 }),
     (m) => setTransactionMessageFeePayer(address(feePayer), m),
@@ -384,7 +382,7 @@ function compiledBytes(plan: EarnVaultQueuedWithdrawalRequestPlan, feePayer: str
           programAddress: address(instruction.programAddress),
           accounts: instruction.accounts.map((account) => ({
             address: address(account.address),
-            role: account.role as AccountRole,
+            role: z.enum(AccountRole).parse(account.role),
           })),
           data: getBase64Encoder().encode(instruction.data),
         })),
@@ -570,14 +568,12 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
     // A first request also creates the holder's withdraw state; a sponsored
     // one reads both rent minima live.
     chain.at(slots[4]);
-    const sponsored = await settle(
-      client.buildQueuedWithdrawalRequest(sandbox, {
-        providerReference: VAULT,
-        owner: FIRST_OWNER,
-        rentPayer: SPONSOR,
-        ...TERMS,
-      })
-    );
+    const sponsored = await client.buildQueuedWithdrawalRequest(sandbox, {
+      providerReference: VAULT,
+      owner: FIRST_OWNER,
+      rentPayer: SPONSOR,
+      ...TERMS,
+    });
     expect(chain.take()).toEqual({
       requests: {
         getMultipleAccounts: 1,
@@ -601,8 +597,8 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
     );
     // Sponsor-paid, it leaves 135 of the packet's 1232 bytes for SDP's request
     // binding: the compact memo (66) fits, the full one (151) doesn't. The API
-    // pins this plan as `fixtures/veda-sponsored-first-queue-request.json`.
-    expect(compiledBytes(sponsored as EarnVaultQueuedWithdrawalRequestPlan, SPONSOR)).toBe(1097);
+    // pins this plan in `apps/sdp-api/src/test/fixtures/veda-sponsored-first-queue-request.ts`.
+    expect(compiledBytes(sponsored, SPONSOR)).toBe(1097);
   });
 
   it("reads a durable request at finality in 9 requests cold and 2 warm", async () => {
