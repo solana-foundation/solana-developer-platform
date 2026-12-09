@@ -23,8 +23,7 @@ const failure = (status: number, code: string) =>
 export function fakeSecretManager(location: SecretLocation) {
   const secrets = new Map<string, { state: GcpState; data: string }[]>();
   let reachable = true;
-  // A concurrent caller's write that lands just before the next matching call.
-  let racingAdd: string | null = null;
+  // A concurrent caller's state change that lands just before the next one.
   let racingState: GcpState | null = null;
 
   function answer(url: URL, init: RequestInit): Response {
@@ -51,8 +50,6 @@ export function fakeSecretManager(location: SecretLocation) {
     if (versions === undefined) return failure(404, "NOT_FOUND");
     if (action === "addVersion") {
       const { payload } = addVersionBody.parse(JSON.parse(String(init.body)));
-      if (racingAdd !== null) versions.push({ state: "ENABLED", data: racingAdd });
-      racingAdd = null;
       versions.push({ state: "ENABLED", data: payload.data });
       return Response.json({ name: name(versions.length) });
     }
@@ -100,9 +97,6 @@ export function fakeSecretManager(location: SecretLocation) {
     fetch,
     leaveWithoutVersion(credentialId: string) {
       secrets.set(`${location.secretPrefix}-${credentialId}`, []);
-    },
-    raceNextAdd(payload: string) {
-      racingAdd = Buffer.from(payload, "utf8").toString("base64");
     },
     raceNextStateChange(state: GcpState) {
       racingState = state;
