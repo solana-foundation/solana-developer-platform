@@ -1720,7 +1720,9 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).error).toEqual({
       code: "CONFLICT",
-      message: "Fireblocks proposal identity changed",
+      message:
+        "Fireblocks reports a conflicting request. Check the request's status before trying again.",
+      details: { provider: "fireblocks", operation: "proposal.read", reason: "other_request" },
     });
     expect(fixture.fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });
