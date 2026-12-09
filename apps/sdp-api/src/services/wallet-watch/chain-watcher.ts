@@ -238,9 +238,11 @@ export function startWalletChainWatcher(
             if (lease) publishWatching(watch, walletId, lease);
           },
           resynced(walletIds) {
-            // The socket missed whatever happened while it was down, new token accounts included.
+            // The socket missed whatever happened while it was down, new token accounts and
+            // payments included: refresh balances and wake settlement as for a change.
             for (const walletId of walletIds) {
               publish({ kind: "changed", environment, walletId, slot: "0" });
+              walletChanged(environment, walletId);
               const lease = leases.get(walletId);
               if (lease) void scan(watch, walletId, lease);
             }
