@@ -6,6 +6,7 @@ import {
   EARN_SHELF_PROVIDERS,
   earnShelfEntries,
   hasEarnDepositTvl,
+  isComparableEarnTvlUsd,
   isOnEarnShelf,
 } from "@sdp/types/earn-shelf";
 import {
@@ -57,12 +58,11 @@ export function earnShelfAdmission(
   if (hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })) {
     return "listed";
   }
-  // `hasEarnDepositTvl` refuses every figure the stored schema rejects, so the
-  // only refusal that still carries a usable figure is one below the floor;
-  // anything else means there is no figure to compare at all.
-  return typeof row.risk_metadata.tvlUsd === "number" && Number.isFinite(row.risk_metadata.tvlUsd)
-    ? "low_tvl"
-    : "missing_tvl";
+  // A figure the stored schema could hold is simply below the floor; every
+  // other stored value — absent, malformed, or beyond JavaScript's safe
+  // range, where the figure says nothing about vault size — is no figure to
+  // compare at all.
+  return isComparableEarnTvlUsd(row.risk_metadata.tvlUsd) ? "low_tvl" : "missing_tvl";
 }
 
 /**

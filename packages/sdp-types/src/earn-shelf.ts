@@ -13,6 +13,17 @@ export const EARN_MIN_DEPOSIT_TVL_USD = 10_000_000;
 const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX_SAFE_INTEGER);
 
 /**
+ * Whether a stored `tvlUsd` is a figure the floor can compare against: a
+ * finite number the stored schema could hold. A value beyond JavaScript's
+ * safe range is a metadata error rather than a huge balance, so classification
+ * reads it as no figure at all — the same upper bound the SQL listing filter
+ * and deposit admission agree on.
+ */
+export function isComparableEarnTvlUsd(tvlUsd: unknown): boolean {
+  return typeof tvlUsd === "number" && Number.isFinite(tvlUsd) && tvlUsd <= Number.MAX_SAFE_INTEGER;
+}
+
+/**
  * Uses the latest successful catalogue/metrics snapshot, without provider I/O.
  * Devnet test vaults are exempt; a mainnet preview still uses the mainnet rule.
  * Missing or invalid USD TVL never establishes eligibility. Exits never call it.

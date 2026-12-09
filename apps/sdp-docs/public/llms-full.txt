@@ -1514,9 +1514,14 @@ discovery. With `includeCatalogueOnly=true`, it can appear with
 
 Preparation, submit and the worker's pre-broadcast admission check the latest
 stored figure again. Preparation and submit refuse with `400 BAD_REQUEST`
-and `details.reason: "catalogue_only"`. An accepted deposit that later loses
-eligibility records `DEPOSIT_REFUSED` and SDP will not broadcast it. Exposed
-signed bytes remain under observation until their outcome is known.
+and `details.reason: "catalogue_only"`. `details.catalogueReason` says why:
+`off_shelf` (the strategy is not on SDP's Earn shelf), `missing_tvl` (no valid
+stored figure) or `low_tvl` (the latest figure is below the floor).
+
+An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
+SDP will not broadcast it. Exposed signed bytes remain under observation until
+their outcome is known, and a refusal recorded while custody approval is still
+pending stays the reported reason through that recovery.
 
 A later successful snapshot at or above the floor
 restores eligibility if the strategy still meets the other deposit checks.

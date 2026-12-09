@@ -846,8 +846,11 @@ export async function advanceEarnOperation(
       return update({
         status: observeOnly ? "cancelled" : "failed",
         resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
+        // A refusal recorded this pass (or an earlier one, while the same
+        // proposal finished signing) stays the operation's error; ending the
+        // attempt must not clear it, like the pending and unsent paths.
         error: observeOnly
-          ? null
+          ? (refusal ?? recordedDepositRefusal(claim.operation))
           : {
               code: "TRANSACTION_EXPIRED",
               message: "The signing request expired",

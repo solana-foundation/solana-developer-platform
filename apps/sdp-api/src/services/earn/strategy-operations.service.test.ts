@@ -1044,6 +1044,27 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("keeps a recorded deposit refusal when a signed sponsored proposal ends observation-only", async () => {
+    useExistingProposal();
+    target.fee_mode = "sponsored";
+    claim.attempt.observationOnly = true;
+    claim.operation.error = {
+      code: "DEPOSIT_REFUSED",
+      message: "Vault deposits are paused for this strategy",
+    };
+    mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+    // The proposal finished signing during custody recovery; ending the
+    // sponsored attempt without a sponsor signature must not clear the
+    // refusal an earlier pass recorded while approval was pending.
+    expect(await advance()).toMatchObject({
+      status: "cancelled",
+      resourceRef: { kind: "custody.proposal", id: "proposal" },
+      error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+    });
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("yields before creating a proposal when the remaining action budget is exhausted", async () => {
     let elapsed = 0;
     vi.spyOn(performance, "now").mockImplementation(() => elapsed);

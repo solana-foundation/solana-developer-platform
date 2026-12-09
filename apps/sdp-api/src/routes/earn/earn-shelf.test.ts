@@ -3,6 +3,7 @@ import {
   earnShelfEntries,
   earnShelfPredicates,
   hasEarnDepositTvl,
+  isComparableEarnTvlUsd,
 } from "@sdp/types/earn-shelf";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
@@ -174,5 +175,17 @@ describe("mainnet deposit TVL policy", () => {
     for (const riskMetadata of [{}, { tvlUsd: 1 }]) {
       expect(hasEarnDepositTvl({ hostCluster: "devnet", riskMetadata })).toBe(true);
     }
+  });
+
+  it("compares only figures the stored schema could hold, so 1e30 is no figure at all", () => {
+    // Classification reads a figure beyond JavaScript's safe range as a
+    // metadata error rather than a huge balance (`missing_tvl`, never
+    // `low_tvl`), matching the schema's upper bound.
+    expect(isComparableEarnTvlUsd(1e30)).toBe(false);
+    expect(isComparableEarnTvlUsd(Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(isComparableEarnTvlUsd(9_999_999.99)).toBe(true);
+    expect(isComparableEarnTvlUsd(Number.NaN)).toBe(false);
+    expect(isComparableEarnTvlUsd(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(isComparableEarnTvlUsd("10000000")).toBe(false);
   });
 });
