@@ -54,8 +54,8 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 - When `capabilities.deposit` is `false`, `capabilities.depositUnavailableReason` says why:
   `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
   deposits), `adapter_unavailable` (Earn can't build deposits for this provider)
-  or `region_unavailable` (the provider's terms don't cover the jurisdiction your
-  organization declared when it requested mainnet access).
+  or `region_unavailable` (the provider's terms, or the vault's own, don't cover
+  the jurisdiction your organization declared when it requested mainnet access).
 
 Production projects also return `region_unavailable` when your organization
 has declared no jurisdiction, or when SDP hasn't reviewed the provider's terms.
