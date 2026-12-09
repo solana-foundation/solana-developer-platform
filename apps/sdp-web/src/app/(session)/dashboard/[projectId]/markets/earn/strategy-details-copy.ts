@@ -26,8 +26,9 @@ export interface StrategyDetailsCopy {
   readonly withdrawalTiming?: MessageKey;
   /**
    * Where the provider's `redemptionDelayDays` locks shares after a deposit rather than delaying
-   * a payment: how Questions states that lock, one key per count. Without it, the figure reads as
-   * the redemption delay the provider states.
+   * a payment: how Questions states that lock, one key per count. Its presence also makes every
+   * Liquidity label read the figure as a lock (`earnStrategyLiquidityLabel`). Without it, the
+   * figure reads as the redemption delay the provider states.
    */
   readonly shareLock?: { readonly one: MessageKey; readonly other: MessageKey };
   /** A provider page that documents these figures and terms. */

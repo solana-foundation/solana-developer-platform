@@ -16,6 +16,7 @@ import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
+import { strategyDetailsCopy } from "./strategy-details-copy";
 
 /**
  * Pure display formatters shared by every Earn surface.
@@ -461,7 +462,9 @@ export function earnCuratorLabel(curator: string): string {
  * read model is open wire data, so a value outside the vocabulary returns
  * undefined and the caller renders its placeholder: a term is never invented.
  * A delayed row without a usable day count still says "Delayed"; the day count
- * renders only when it is a positive integer.
+ * renders only when it is a positive integer. Where the provider's copy says the
+ * count is a share lock after a deposit (`shareLock`, Veda's), it reads as that
+ * lock, never as T+N, which would say when a withdrawal pays.
  */
 export function earnStrategyLiquidityLabel(
   strategy: EarnStrategy,
@@ -472,6 +475,11 @@ export function earnStrategyLiquidityLabel(
   const days = strategy.redemptionDelayDays;
   if (days === undefined || !Number.isInteger(days) || days <= 0) {
     return t("DashboardMarkets.liquidity.delayed");
+  }
+  if (strategyDetailsCopy(strategy.provider).shareLock) {
+    return days === 1
+      ? t("DashboardMarkets.liquidity.shareLockDay")
+      : t("DashboardMarkets.liquidity.shareLockDays", { days });
   }
   return days === 1
     ? t("DashboardMarkets.liquidity.delayedDay")

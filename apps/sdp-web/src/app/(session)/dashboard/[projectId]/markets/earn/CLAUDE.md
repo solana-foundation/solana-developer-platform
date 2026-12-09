@@ -171,9 +171,11 @@ open in place, Last transaction links to the explorer on the strategy's
 cluster, and Terms links the provider's terms only where discovery verified
 them (`termsUrl`). Timing answers live in Questions. Veda's
 `redemptionDelayDays` is a share lock after a deposit, so its copy entry words
-it as one (`shareLock`) and it never stands in for when a withdrawal pays. The
-deposit dialog lists only the strategy's `depositMints`, so neither the band
-nor Questions promises a swap.
+it as one (`shareLock`) and it never stands in for when a withdrawal pays:
+Questions states the lock, and every Liquidity label
+(`earnStrategyLiquidityLabel`, on Details, Strategies and the Embed picker)
+reads it as a lock, never T+N. The deposit dialog lists only the strategy's
+`depositMints`, so neither the band nor Questions promises a swap.
 
 ## Data and action seams
 

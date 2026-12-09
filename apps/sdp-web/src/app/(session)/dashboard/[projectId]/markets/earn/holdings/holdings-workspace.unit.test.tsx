@@ -377,7 +377,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   updatedAt: "2026-08-18T00:00:00.000Z",
                 },
                 // A delayed-liquidity fund with no observed APY yet: liquidity must
-                // name its redemption delay and the APY cell must stay a
+                // name Veda's share lock as a lock and the APY cell must stay a
                 // placeholder, never a fabricated rate.
                 {
                   ...earnStrategyParticipation("veda"),
@@ -1247,8 +1247,10 @@ describe("EarnHoldingsWorkspace", () => {
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    // Liquidity names the redemption delay, never a capped instant amount.
-    expect(within(delayedRow).getByText("T+7 days")).toBeTruthy();
+    // Liquidity names Veda's share lock as a lock: never T+N, which would say when a
+    // withdrawal pays, and never a capped instant amount.
+    expect(within(delayedRow).getByText("7-day share lock")).toBeTruthy();
+    expect(within(delayedRow).queryByText(/T\+/)).toBeNull();
     // No position and no observed APY render the placeholder, never a fabricated figure.
     const cells = within(delayedRow).getAllByRole("cell");
     expect(cells[1]?.textContent).toBe("\u2014");

@@ -167,7 +167,9 @@
       "instant": "Instant",
       "delayed": "Delayed",
       "delayedDay": "T+1 day",
-      "delayedDays": "T+{days} days"
+      "delayedDays": "T+{days} days",
+      "shareLockDay": "1-day share lock",
+      "shareLockDays": "{days}-day share lock"
     },
     "treasury": {
       "eyebrow": "Portfolio overview",

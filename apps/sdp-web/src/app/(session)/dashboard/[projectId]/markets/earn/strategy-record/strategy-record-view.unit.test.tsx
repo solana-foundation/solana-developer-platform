@@ -812,6 +812,7 @@ describe("EarnStrategyRecord", () => {
     const terms = within(detail("Terms")).getByRole("link", { name: "Kamino terms" });
     expect(terms.getAttribute("href")).toBe("https://kamino.com/terms");
     expect(terms.getAttribute("target")).toBe("_blank");
+    expect(detail("Liquidity").textContent).toBe("T+7 days");
     const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
     expect(questions).toContain("Kamino states a redemption delay of 7 days.");
     expect(questions).not.toContain("has not published when it pays");
@@ -832,6 +833,8 @@ describe("EarnStrategyRecord", () => {
     });
     renderRecord();
 
+    // Details states the same lock, never T+1, which would say when a withdrawal pays.
+    expect(detail("Liquidity").textContent).toBe("1-day share lock");
     const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
     expect(questions).toContain("Veda locks shares for 1 day after a deposit.");
     expect(questions).toContain("Veda has not published when it pays a withdrawal.");
