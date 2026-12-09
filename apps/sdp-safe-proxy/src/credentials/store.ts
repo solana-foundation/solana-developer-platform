@@ -19,8 +19,7 @@ export type CredentialVersionTarget = Exclude<CredentialSecretVersionState, "ena
 export interface CredentialStore {
   /**
    * Returns the first version's ref. Retry contract: a secret that exists with no version (a create
-   * whose answer was lost) is completed; one holding a version refuses with `exists`. When two
-   * creates race, the lowest-numbered version wins and the other answers `exists`.
+   * whose answer was lost) is completed; one holding a version refuses with `exists`.
    */
   create(
     credentialId: string,

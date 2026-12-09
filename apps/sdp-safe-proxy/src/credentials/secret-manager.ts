@@ -293,20 +293,6 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     throw storeUnavailable("secret manager version kept changing");
   }
 
-  // Two creates can each add a first version. The lowest-numbered version wins: a create whose
-  // version is not the lowest destroys it and answers `exists`.
-  async function settleFirstVersion(
-    added: CredentialVersionId,
-    signal: AbortSignal
-  ): Promise<string> {
-    const versions = await listVersions(added.credentialId, signal);
-    if (versions.some((version) => version.version < added.version)) {
-      await changeVersionState(added.credentialId, added.version, "destroyed", signal);
-      throw storeRefusal("exists");
-    }
-    return versionName(location, added);
-  }
-
   return {
     async create(credentialId, provider, payload, signal) {
       const response = await call(
@@ -325,7 +311,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
       } else {
         await json("secret manager", response, namedResourceSchema);
       }
-      return settleFirstVersion(await addVersion(credentialId, payload, signal), signal);
+      return versionName(location, await addVersion(credentialId, payload, signal));
     },
 
     async addVersion(credentialId, payload, signal) {

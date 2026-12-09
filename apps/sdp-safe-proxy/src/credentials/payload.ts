@@ -27,6 +27,22 @@ export const credentialWriteSchema = z.discriminatedUnion("provider", [
 ]);
 export type CredentialWrite = z.infer<typeof credentialWriteSchema>;
 
+/**
+ * The provider's half of a credential whose key Safe Proxy generated: stored joined to the key
+ * held at `secretRef`, the ref `generate` answered.
+ */
+export const generatedKeyWriteSchema = z.discriminatedUnion("provider", [
+  z.strictObject({
+    provider: z.literal("fireblocks"),
+    secretRef: z.string().min(1).max(1024),
+    payload: z.strictObject({ apiKey: fireblocksPayload.shape.apiKey }),
+  }),
+]);
+export type GeneratedKeyWrite = z.infer<typeof generatedKeyWriteSchema>;
+
+/** What `generate` makes a key for. */
+export const generateSchema = z.strictObject({ provider: z.literal("fireblocks") });
+
 function fireblocksKey(pem: string): CryptoKey | null {
   let key: KeyObject;
   try {
@@ -74,23 +90,20 @@ function parseStored<Schema extends z.ZodType>(
   return parsed.success ? parsed.data : null;
 }
 
-export const fireblocksApiKeySchema = z.strictObject({ apiKey: fireblocksPayload.shape.apiKey });
-
 // Older Fireblocks payloads also name the asset they were stored for.
 const storedFireblocksPayload = fireblocksPayload.extend({ assetId: z.string().optional() });
 
 const fireblocksKeyOnly = z.strictObject({ apiSecretPem: fireblocksPayload.shape.apiSecretPem });
 
-/** What a stored Fireblocks version holds: the CSR key alone, or a key with its API key. */
-export type StoredFireblocksVersion =
-  | { holds: "key_only"; apiSecretPem: string }
-  | { holds: "api_key" }
-  | { holds: "other" };
+/** The JSON text `generate` stores: the key alone, which cannot authenticate a forwarded call. */
+export function generatedKeyPayload(apiSecretPem: string): string {
+  return JSON.stringify({ apiSecretPem });
+}
 
-export function storedFireblocksVersion(text: string): StoredFireblocksVersion {
+/** The key a stored version holds when it is a key `generate` made, else null. */
+export function generatedFireblocksKey(text: string): string | null {
   const keyOnly = parseStored(fireblocksKeyOnly, text);
-  if (keyOnly !== null) return { holds: "key_only", apiSecretPem: keyOnly.apiSecretPem };
-  return parseStored(fireblocksPayload, text) === null ? { holds: "other" } : { holds: "api_key" };
+  return keyOnly === null ? null : keyOnly.apiSecretPem;
 }
 
 /**
