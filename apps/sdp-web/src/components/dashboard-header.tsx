@@ -905,6 +905,13 @@ function getAccessControlPageConfig(
     return {
       title: t("Shared.dashboardShell.apiKeys"),
       contentWidthClass: PAGE_WIDTH,
+      headerAction: {
+        label: t("Shared.dashboardShell.createApiKey"),
+        href: "/dashboard/api-keys/new",
+        icon: "plus",
+        variant: "primary",
+        capability: "canManageApiKeys",
+      },
     };
   }
   if (pathname === "/dashboard/api-keys/new") {
@@ -918,10 +925,21 @@ function getAccessControlPageConfig(
   if (pathname.startsWith("/dashboard/api-keys/") && pathname.endsWith("/edit")) {
     return actionPageConfig({
       title: t("Shared.dashboardShell.editApiKey"),
-      backHref: "/dashboard/api-keys",
-      backLabel: t("Shared.dashboardShell.backToApiKeys"),
+      backHref: pathname.slice(0, -"/edit".length),
+      backLabel: t("Shared.dashboardShell.backToApiKey"),
       contentWidthClass: "max-w-none",
     });
+  }
+  // One key's page: it names itself with the key's name; "API key" holds the place until it does.
+  if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {
+    return {
+      title: t("Shared.dashboardShell.apiKey"),
+      contentWidthClass: "max-w-flow",
+      backAction: {
+        href: "/dashboard/api-keys",
+        label: t("Shared.dashboardShell.apiKeys"),
+      },
+    };
   }
   return null;
 }
