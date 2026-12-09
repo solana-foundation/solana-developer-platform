@@ -170,17 +170,18 @@ async function proxyRequest(
     headers: { "Content-Type": "application/json" },
     body,
   });
-  const payload = (await upstream.json()) as {
-    result?: { context?: { slot: number } };
-  };
+  const payload = (await upstream.json()) as { result?: unknown };
 
-  if (rpcRequest.method === "getMultipleAccounts" && payload.result?.context) {
-    payload.result.context.slot = Number((await readSurfpoolClock()).slot);
-  }
+  // Surfpool 1.7+ reports each response at the slot its commitment reads
+  // (surfpool#889), and a paused-clock time travel moves the Clock without
+  // producing a confirmed block, so `context.slot` stays at the last confirmed
+  // slot. Veda derives `now` through getBlockTime(context.slot): report the
+  // Clock's time for that slot, the time the next transaction executes at.
   if (rpcRequest.method === "getBlockTime" && "result" in payload) {
-    const requestedSlot = rpcRequest.params?.[0];
-    const clock = await readSurfpoolClock();
-    if (Number(requestedSlot) === Number(clock.slot)) {
+    const requestedSlot = Number(rpcRequest.params?.[0]);
+    const confirmedSlot = await rpcCall<number>("getSlot", [{ commitment: "confirmed" }]);
+    if (requestedSlot === confirmedSlot) {
+      const clock = await readSurfpoolClock();
       payload.result = Number(reportedUnixSecond ?? clock.unixTimestamp) as never;
     }
   }
@@ -192,7 +193,7 @@ async function proxyRequest(
 
 /**
  * `reportedUnixSecond` changes only the block time this pass-through reports to
- * the provider for Surfpool's current slot; the chain's own Clock, and every
+ * the provider for Surfpool's confirmed slot; the chain's own Clock, and every
  * program execution, stay as they are.
  */
 async function startContextAlignedRpc(
@@ -347,8 +348,11 @@ describe.skipIf(!ENABLED).each(
   let contextAlignedRpc: Awaited<ReturnType<typeof startContextAlignedRpc>> | undefined;
   let clockPaused = false;
 
-  async function alignProviderRpcContext(): Promise<void> {
-    if (contextAlignedRpc) return;
+  // A new URL after every clock move: the SDK shares one client, and a
+  // 60-second block-time cache, per endpoint, and a paused-clock travel keeps
+  // the same confirmed slot, so a reused endpoint would answer the old time.
+  async function refreshProviderRpc(): Promise<void> {
+    await contextAlignedRpc?.close();
     contextAlignedRpc = await startContextAlignedRpc();
     providerRpcUrl = contextAlignedRpc.url;
   }
@@ -365,7 +369,7 @@ describe.skipIf(!ENABLED).each(
     clockPaused = true;
     // Each vault gets a fresh provider endpoint and the fork's current clock,
     // including after the preceding vault's deadline warp.
-    await alignProviderRpcContext();
+    await refreshProviderRpc();
 
     await cheat("surfnet_setAccount", [
       owner.address,
@@ -459,7 +463,7 @@ describe.skipIf(!ENABLED).each(
     // shares. (The queue delay itself is still tested separately below.)
     if (deposited.unlockTimestamp && BigInt(deposited.unlockTimestamp) > 0n) {
       await travelToUnixSecond(BigInt(deposited.unlockTimestamp) + 1n);
-      await alignProviderRpcContext();
+      await refreshProviderRpc();
     }
 
     const requestInput = {
@@ -580,9 +584,7 @@ describe.skipIf(!ENABLED).each(
     expect(await accountExists(String(requestPlan.requestAddress))).toBe(true);
 
     await travelToUnixSecond(deadlineSeconds + 1n);
-    // Veda derives `now` through getBlockTime(context.slot); the provider
-    // reads through the context-aligned pass-through opened in beforeAll.
-    await alignProviderRpcContext();
+    await refreshProviderRpc();
 
     const expired = await readVedaQueuedWithdrawalRequest(runtime(), config, {
       vault,
