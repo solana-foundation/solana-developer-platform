@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
 
       - name: Authenticate to GCP
         id: gcp-auth
@@ -93,6 +95,19 @@ jobs:
             echo "Image push attempt ${attempt}/3 failed; retrying in ${delay}s" >&2
             sleep "${delay}"
           done
+
+      - name: Install crane
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+
+      - name: Wait until Safe Proxy serves the commit this deploy needs
+        timeout-minutes: 28
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+          SAFE_PROXY_PROJECT_ID: solana-developer-platform-stg
+          SAFE_PROXY_REGION: us-central1
+          SAFE_PROXY_SERVICE: sdp-stage-safe-proxy
+          SAFE_PROXY_REPO: sdp-stage-safe-proxy
+        run: node scripts/ci/wait-for-safe-proxy.mjs
 
       - name: Run database migrations
         run: |
