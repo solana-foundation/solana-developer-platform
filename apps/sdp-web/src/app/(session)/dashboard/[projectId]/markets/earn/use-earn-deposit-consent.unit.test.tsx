@@ -13,21 +13,24 @@ import { SANDBOX_PROJECT } from "@/test/projects";
 import { FreshSWRCache } from "@/test/swr";
 import { useEarnDepositConsent } from "./use-earn-deposit-consent";
 
-const workspace = vi.hoisted(() => ({
-  selectedProjectId: "prj_test_sandbox",
-  projects: [] as { id: string; organizationId: string }[],
-}));
+const workspace = vi.hoisted(
+  (): { selectedProjectId: string; projects: { id: string; organizationId: string }[] } => ({
+    selectedProjectId: "prj_test_sandbox",
+    projects: [],
+  })
+);
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => workspace,
 }));
 
 const COUNTRY_PATH = `/api/dashboard/organizations/${SANDBOX_PROJECT.organizationId}/mainnet-access`;
 
+/** Clerk's organization as the hook reads it: whether it loaded, and its name. */
 function stubOrganization(organization: { name: string } | null, isLoaded = true) {
-  vi.spyOn(clerkSdk, "useOrganization").mockReturnValue(
-    // SAFETY: the hook reads only `isLoaded` and the organization's `name`.
-    { isLoaded, organization } as unknown as ReturnType<typeof clerkSdk.useOrganization>
-  );
+  vi.mocked(vi.spyOn(clerkSdk, "useOrganization"), { partial: true, deep: true }).mockReturnValue({
+    isLoaded,
+    organization,
+  });
 }
 
 beforeEach(() => {

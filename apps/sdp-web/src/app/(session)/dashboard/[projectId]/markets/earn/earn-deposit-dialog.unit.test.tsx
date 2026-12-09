@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import {
@@ -25,7 +26,7 @@ import * as depositConsent from "./use-earn-deposit-consent";
 const mocks = vi.hoisted(() => ({ deposit: vi.fn(), submit: vi.fn() }));
 const workspace = vi.hoisted(() => ({
   selectedProjectId: "project",
-  sdpEnvironment: "sandbox" as "sandbox" | "production",
+  sdpEnvironment: "sandbox",
   flags: { custody: true },
   dashboardAccess: { capabilities: { canManageCustody: true } },
 }));
@@ -33,16 +34,6 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => workspace,
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
-vi.mock("@/lib/earn-operations", () => ({
-  isEarnOperationTerminal: (operation: Operation) =>
-    ["completed", "failed", "cancelled"].includes(operation.status),
-  useEarnOperation: (_id: string, initial: Operation) => ({
-    operation: initial,
-    refresh: async () => undefined,
-    update: async () => undefined,
-  }),
-}));
 stubResizeObserver();
 
 const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
@@ -149,6 +140,13 @@ const review = () => screen.getByRole("button", { name: "Review" });
 const tolerance = () => screen.getByRole("button", { name: /^Slippage tolerance/ });
 
 beforeEach(() => {
+  // The review shows the operation it was handed; the shared feed's reads are not under test.
+  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((_id, initial) => ({
+    operation: initial,
+    error: undefined,
+    refresh: async () => undefined,
+    update: async () => undefined,
+  }));
   vi.spyOn(earnDashboardClient, "deposit").mockImplementation(mocks.deposit);
   vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
   vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({

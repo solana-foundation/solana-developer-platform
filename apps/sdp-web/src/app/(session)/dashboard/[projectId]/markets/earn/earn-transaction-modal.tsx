@@ -32,15 +32,7 @@ import { Select, SelectItem, SelectSeparator } from "@sdp/ui/select";
 import { StatusText } from "@sdp/ui/status-text";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -83,6 +75,7 @@ import {
   type EarnSlippageChoice,
   earnSlippageBps,
   earnSlippageChoice,
+  earnSlippageChoiceSchema,
 } from "./earn-slippage";
 import {
   EarnAmountField,
@@ -116,55 +109,46 @@ const INVALID_SLIPPAGE = "DashboardEarn.core.invalidSlippage" satisfies MessageK
 const CREATE_WALLET_ACTION = "action:create-wallet";
 const IMPORT_FIREBLOCKS_ACTION = "action:import-fireblocks";
 
-const slippageChoiceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("preset"), bps: z.number() }),
-  z.object({ kind: z.literal("custom"), text: z.string() }),
-]);
-
 /**
  * The details step as entered. A custom amount must be a positive decimal (All reads the
- * position instead). A withdrawal's slippage must then be whole basis points within the API's
- * cap, read as `Number` reads the field; a deposit's tolerance is its control's, checked as it
- * changes. One message at a time, the amount's first.
- *
- * @param kind - The dialog's direction.
+ * position instead), then the typed tolerance must be whole basis points within the API's cap,
+ * read as `Number` reads the field. Only a withdrawal edits that field, so a deposit, whose
+ * tolerance is its control's and checked as it changes, always passes it. One message at a time,
+ * the amount's first.
  */
-function preparationFormSchema(kind: ActionProps["kind"]) {
-  return z
-    .object({
-      /** The deposit's funding wallet; null until chosen, meaning the first eligible one. */
-      walletId: z.string().nullable(),
-      /** The funding mint; null, or one the wallet cannot pay in, means the deposit mint. */
-      mint: z.string().nullable(),
-      amount: z.string(),
-      withdrawAll: z.boolean(),
-      withdrawUnit: withdrawalUnitSchema,
-      /** A withdrawal's tolerance in basis points, as typed. */
-      slippage: z.string(),
-      /**
-       * A deposit's tolerance as chosen, with whether it was chosen for a swap: it holds only
-       * while the deposit funds the same way. Null takes the default for how it funds.
-       */
-      depositSlippage: z.object({ choice: slippageChoiceSchema, swap: z.boolean() }).nullable(),
-    })
-    .transform((values, ctx) => {
-      if (!values.withdrawAll && !isPositiveDecimal(values.amount)) {
-        ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
-        return z.NEVER;
-      }
-      if (kind === "deposit") return { ...values, slippageBps: undefined };
-      const slippageBps = Number(values.slippage);
-      if (
-        !Number.isInteger(slippageBps) ||
-        slippageBps < 0 ||
-        slippageBps > EARN_SWAP_MAX_SLIPPAGE_BPS
-      ) {
-        ctx.addIssue({ code: "custom", path: ["slippage"], message: INVALID_SLIPPAGE });
-        return z.NEVER;
-      }
-      return { ...values, slippageBps };
-    });
-}
+const preparationFormSchema = z
+  .object({
+    /** The deposit's funding wallet; null until chosen, meaning the first eligible one. */
+    walletId: z.string().nullable(),
+    /** The funding mint; null, or one the wallet cannot pay in, means the deposit mint. */
+    mint: z.string().nullable(),
+    amount: z.string(),
+    withdrawAll: z.boolean(),
+    withdrawUnit: withdrawalUnitSchema,
+    /** A withdrawal's tolerance in basis points, as typed. */
+    slippage: z.string(),
+    /**
+     * A deposit's tolerance as chosen, with whether it was chosen for a swap: it holds only
+     * while the deposit funds the same way. Null takes the default for how it funds.
+     */
+    depositSlippage: z.object({ choice: earnSlippageChoiceSchema, swap: z.boolean() }).nullable(),
+  })
+  .transform((values, ctx) => {
+    if (!values.withdrawAll && !isPositiveDecimal(values.amount)) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
+      return z.NEVER;
+    }
+    const slippageBps = Number(values.slippage);
+    if (
+      !Number.isInteger(slippageBps) ||
+      slippageBps < 0 ||
+      slippageBps > EARN_SWAP_MAX_SLIPPAGE_BPS
+    ) {
+      ctx.addIssue({ code: "custom", path: ["slippage"], message: INVALID_SLIPPAGE });
+      return z.NEVER;
+    }
+    return { ...values, slippageBps };
+  });
 
 /**
  * The tolerance a deposit opens on: Jupiter's default for a swap, else the strategy's own
@@ -391,9 +375,8 @@ function useEarnPreparation(props: ActionProps) {
   const t = useTranslations();
   const workspace = useOptionalDashboardWorkspace();
   const { wallets } = useEarnFundingWallets();
-  const schema = useMemo(() => preparationFormSchema(props.kind), [props.kind]);
   const form = useZodForm(
-    schema,
+    preparationFormSchema,
     {
       walletId: null,
       mint: null,
@@ -470,16 +453,16 @@ function useEarnPreparation(props: ActionProps) {
     let intent: OperationIntent;
     if (props.kind === "deposit") {
       if (!selectedWallet || depositBlocked) return;
-      intent = {
+      const deposit: Extract<OperationIntent, { kind: "earn.deposit" }> = {
         kind: "earn.deposit",
         strategyId: props.strategy.id,
         source: { walletId: selectedWallet },
         amount: { mint: tokenMint, value: amount },
-        ...(depositSlippageBps === undefined ? {} : { slippageBps: depositSlippageBps }),
       };
+      // A strategy whose builder takes no tolerance, paid in its own token, is sent none.
+      if (depositSlippageBps !== undefined) deposit.slippageBps = depositSlippageBps;
+      intent = deposit;
     } else {
-      // The withdrawal schema always reads its tolerance; this only narrows the type.
-      if (slippageBps === undefined) return;
       intent = withdrawalIntent(props, amount, withdrawAll, withdrawUnit, slippageBps, route);
     }
     const fingerprint = preparationFingerprint(workspace?.selectedProjectId, props, {
