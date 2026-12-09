@@ -64,7 +64,7 @@ describe("API-key authoring: grants offered by the release channel", () => {
       "transactions",
       "recurring",
       "wallets",
-      "projects",
+      "integrations",
       "organizations",
     ]);
     // A counterparty's payout destination is a stable payments route; the

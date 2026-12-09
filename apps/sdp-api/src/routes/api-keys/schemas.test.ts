@@ -84,7 +84,7 @@ describe("API key grants schema", () => {
     "api_keys.manage",
     "members.read",
     "organizations.manage",
-    "projects.manage",
+    "projects.read",
     "wallets.configure",
   ])("refuses %s, which no API key may hold", (grant) => {
     expect(apiKeyCreateSchema.safeParse({ ...validCreateRequest, grants: [grant] }).success).toBe(

@@ -48,6 +48,7 @@ const PUBLISHED_ACTIONS = [
   "api_keys.manage",
   "projects.read",
   "projects.manage",
+  "integrations.read",
   "members.read",
   "members.manage",
   "organizations.read",
@@ -151,7 +152,7 @@ describe("implication", () => {
 });
 
 describe("API key limits", () => {
-  it("never lets a key hold key, member, organization or project administration, feedback, or configure", () => {
+  it("never lets a key hold key, member, organization administration, projects, feedback, or configure", () => {
     expect([...API_KEY_FORBIDDEN_ACTIONS].sort()).toEqual(
       [
         "api_keys.read",
@@ -159,6 +160,7 @@ describe("API key limits", () => {
         "members.read",
         "members.manage",
         "organizations.manage",
+        "projects.read",
         "projects.manage",
         "feedback.execute",
         "wallets.configure",
