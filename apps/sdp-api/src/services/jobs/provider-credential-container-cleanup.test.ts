@@ -199,6 +199,43 @@ describe("shared-container orphan cleanup", () => {
     );
   });
 
+  it("counts a retained version Safe Proxy no longer holds as cleaned and clears its retention marker", async () => {
+    const log = vi.spyOn(rootLogger, "info").mockImplementation(() => rootLogger);
+    const safeProxy = stubSafeProxyCredentials();
+    await reserve("pcred_already_absent", 1);
+    await finalize("pcred_already_absent", 1);
+    await getDb(env).execute(
+      "UPDATE provider_credentials SET status = 'retired', secret_retention_expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?",
+      ["pcred_already_absent"]
+    );
+    safeProxy.spies.destroy.mockRejectedValueOnce(
+      new CredentialSecretStoreError("Safe Proxy holds no such version", "MISSING_SECRET")
+    );
+
+    await expect(scanGcpCredentialContainers(env)).resolves.toMatchObject({
+      cleaned: 1,
+      failed: [],
+    });
+    expect(safeProxy.spies.destroy.mock.calls.map(([, versionRef]) => versionRef)).toEqual([
+      ref(1),
+    ]);
+    expect(
+      await getDb(env).queryOne<{ pending: boolean }>(
+        "SELECT secret_retention_expires_at IS NOT NULL AS pending FROM provider_credentials WHERE id = ?",
+        ["pcred_already_absent"]
+      )
+    ).toEqual({ pending: false });
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerCredentialId: "pcred_already_absent",
+        secretVersionRef: ref(1),
+        outcome: "already_absent",
+        kind: "retained_version",
+      }),
+      "provider_credential_secret_destroyed"
+    );
+  });
+
   it("cancels stale creation before destruction and rejects its late finalization", async () => {
     const safeProxy = stubSafeProxyCredentials();
     await reserve("pcred_proto_stale", 1);
