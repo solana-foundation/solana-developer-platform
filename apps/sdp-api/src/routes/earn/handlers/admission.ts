@@ -22,7 +22,8 @@ import {
 import type { Env } from "@/types/env";
 
 /**
- * New deposits open only into strategies on the Earn shelf
+ * New deposits open only into strategies meeting the mainnet TVL floor
+ * and listed on the Earn shelf
  * (`@sdp/types/earn-shelf`). Both admission entry points below run this first,
  * so preparation, submission and the operation worker refuse the same way, and
  * a strategy taken off the shelf after preparation refuses at submit too.

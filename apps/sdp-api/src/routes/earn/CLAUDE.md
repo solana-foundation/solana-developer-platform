@@ -48,6 +48,12 @@ Postman, AI resources and module map using their owning generators. Generated
 files must not be edited manually. The consumer integration guide lives at
 `apps/sdp-docs/content/docs/earn/integration-details.mdx`.
 
+Mainnet listing and deposit admission additionally apply the $10M provider USD
+TVL floor through `isStrategyRowOnShelf` and `hasEarnDepositTvl`. Default discovery
+filters before pagination; `includeCatalogueOnly=true` retains disqualified rows
+with deposits disabled. Devnet is exempt; mainnet previews are not. The provider
+maintenance guide owns TVL sources, refresh timing and unavailable figures.
+
 Discovery publishes `requiresKyc`, `requiresKyb`, `geographicallyRestricted`
 and `termsUrl` on every strategy. Read reviewed provider defaults at the read
 projection; stored risk metadata cannot override them. Missing/conditional requirements

@@ -96,6 +96,46 @@ positions retain their exit metadata. Never delete a strategy referenced by
 positions or movements. Deposit admission and withdrawal availability are
 separate policies.
 
+## Minimum mainnet deposit TVL
+
+`hasEarnDepositTvl` in `@sdp/types/earn-shelf` requires at least
+`EARN_MIN_DEPOSIT_TVL_USD` ($10M) in the latest stored `risk_metadata.tvlUsd`.
+The figure must be a JSON number within JavaScript's safe numeric range;
+missing, string, negative and otherwise invalid values never establish
+eligibility. Devnet test vaults are exempt. The instrument's cluster decides,
+so a sandbox mainnet preview still applies the floor.
+
+The API checks this beside shelf membership, before deposit state checks.
+Default discovery filters in SQL before counting and paging; the explicit
+catalogue-only view retains rows with deposits disabled. Preparation, submit
+and the operation worker read the current strategy row and apply the same
+policy before new effects. No strategy status is rewritten. Readable positions,
+exits and observation of an already broadcast attempt do not acquire this gate.
+
+Use the existing provider snapshots; do not make a per-request TVL call or
+invent USD values from token supply or share price:
+
+| Provider | Current USD TVL source | Healthy update cadence |
+| --- | --- | --- |
+| Kamino | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`. | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| Veda | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits remain unavailable until a verified USD source is integrated. | None for TVL. |
+| Hastra | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`). | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| WisdomTree | The current Connect products catalogue reports no USD fund TVL. Do not treat approval, token supply or a NAV alone as a TVL figure. | None for TVL. |
+| Plume | The admitted Nest vault's `tvl` from `/vaults/{slug}`. | Hourly catalogue and sandbox mirror. |
+| Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals. | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+| Ondo | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total. | Five-minute production metrics; hourly catalogue and sandbox mirror. |
+
+A provider outage does not replace a successful figure with zero or a cached
+failure. The last successful snapshot stays authoritative until a later
+successful snapshot replaces it; this policy does not promise live TVL between
+refreshes. A later qualifying figure restores eligibility without a shelf edit,
+provided all other deposit gates still pass. Providers stay independently
+subject to the shelf and execution controls above.
+
+RPC/HTTP budget change: discovery and each deposit-admission check add **zero**
+provider requests and **zero** sequential network round trips. Catalogue,
+metrics, quote and build request counts are unchanged.
+
 ## Register a provider
 
 Keep the provider off the Earn shelf while you collect the provider evidence

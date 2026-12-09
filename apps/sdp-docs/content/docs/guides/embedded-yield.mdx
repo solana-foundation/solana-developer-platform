@@ -32,6 +32,11 @@ If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
 project, confirm the funding mints and rolling window during onboarding. All
 API keys in the project share the allowance.
 
+Mainnet strategies must also meet SDP's [$10M minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+using the latest stored provider-reported USD TVL. Missing or invalid TVL
+refuses new deposits. Devnet test vaults are exempt, and withdrawals do not
+check this deposit floor.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept

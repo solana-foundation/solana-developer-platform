@@ -161,7 +161,8 @@ export interface ListEarnStrategiesInput {
    * for the listed cluster (`earnShelfEntries`), never a caller's filter. Only
    * those rows are returned, and an EMPTY list returns nothing, so a provider
    * without entries can never fall through as "unrestricted". Filtering in the
-   * query keeps pagination and totals to the rows the caller can see.
+   * query keeps pagination and totals to the rows the caller can see. Also
+   * applies the mainnet deposit TVL floor; devnet test vaults are exempt.
    */
   shelfEntries?: readonly { readonly provider: string; readonly providerReference: string }[];
   /**

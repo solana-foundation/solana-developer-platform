@@ -274,6 +274,7 @@ describe("Earn core read contracts", () => {
     const row = await seedStrategy("kamino-composition", {
       provider: "kamino",
       hostCluster: "mainnet-beta",
+      riskMetadata: { tvlUsd: 10_000_000 },
     });
     const cache = createEarnCompositionsRepository(getDb(env));
     const [claim] = await cache.claim("kamino", "sandbox", ["mainnet-beta"]);
@@ -428,7 +429,7 @@ describe("Earn core read contracts", () => {
         currentApy: "0.05",
         liquidityTerm: "instant",
         redemptionDelayDays: null,
-        riskMetadata: {},
+        riskMetadata: { tvlUsd: 10_000_000 },
         status: "active",
         hostCluster,
         environment: "sandbox",

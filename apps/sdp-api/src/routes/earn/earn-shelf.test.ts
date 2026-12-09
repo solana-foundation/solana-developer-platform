@@ -1,4 +1,9 @@
-import { type EarnShelf, earnShelfEntries, earnShelfPredicates } from "@sdp/types/earn-shelf";
+import {
+  type EarnShelf,
+  earnShelfEntries,
+  earnShelfPredicates,
+  hasEarnDepositTvl,
+} from "@sdp/types/earn-shelf";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
@@ -125,5 +130,36 @@ describe("earnShelfPredicates", () => {
     expect(predicates.earnShelfEntries("devnet")).toEqual([
       { provider: "kamino", providerReference: "devnet-vault" },
     ]);
+  });
+});
+
+describe("mainnet deposit TVL policy", () => {
+  it.each([10_000_000, 10_000_000.01, 50_000_000])("admits reported USD TVL %s", (tvlUsd) => {
+    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(true);
+  });
+
+  it.each([
+    undefined,
+    null,
+    0,
+    -1,
+    9_999_999.99,
+    "10000000",
+    true,
+    [],
+    {},
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    1e30,
+  ])("refuses unknown, malformed or insufficient mainnet USD TVL %j", (tvlUsd) => {
+    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(
+      false
+    );
+  });
+
+  it("exempts devnet test vaults, including when TVL is absent or small", () => {
+    for (const riskMetadata of [{}, { tvlUsd: 1 }]) {
+      expect(hasEarnDepositTvl({ hostCluster: "devnet", riskMetadata })).toBe(true);
+    }
   });
 });

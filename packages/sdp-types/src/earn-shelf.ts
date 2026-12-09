@@ -1,6 +1,31 @@
+import { z } from "zod";
+import type { EarnStrategyRiskMetadata } from "./earn";
 import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
 import { VEDA_DEPLOYMENTS, VEDA_MAINNET_VAULTS } from "./veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
+
+/** Mainnet new deposits require at least this much provider-reported USD TVL. */
+export const EARN_MIN_DEPOSIT_TVL_USD = 10_000_000;
+
+// The metadata bag is open JSON. Never coerce strings, null or other values
+// into a deposit decision. The upper bound also keeps SQL and JS in agreement
+// for JSON numbers outside JavaScript's finite range.
+const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * Uses the latest successful catalogue/metrics snapshot, without provider I/O.
+ * Devnet test vaults are exempt; a mainnet preview still uses the mainnet rule.
+ * Missing or invalid USD TVL never establishes eligibility. Exits never call it.
+ */
+export function hasEarnDepositTvl(strategy: {
+  hostCluster: SolanaCluster;
+  riskMetadata: EarnStrategyRiskMetadata;
+}): boolean {
+  return (
+    strategy.hostCluster === "devnet" ||
+    depositTvlSchema.safeParse(strategy.riskMetadata.tvlUsd).success
+  );
+}
 
 /**
  * ── THE EARN SHELF ──────────────────────────────────────────────────────────
@@ -8,7 +33,7 @@ import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-k
  * cluster and provider. No other list decides what is shown or offered:
  * discovery and deposit admission (prepare, submit and the operation worker)
  * read it, and the dashboard follows discovery's answer. Deposits can still
- * stop for other reasons (see the rules below).
+ * stop for other reasons, including the mainnet USD TVL floor documented here.
  *
  * - Surface a strategy: add its `providerReference` (as discovery returns it)
  *   under its cluster and provider, with a one-line reason.
@@ -31,7 +56,9 @@ import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-k
  *   `ONDO_DEPLOYMENTS`), the deposit-token list and, for Kamino mainnet, the
  *   `KAMINO_MIN_TVL_USD` floor. Those decide what can be indexed, not what is
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
- * - Exits never read the shelf. The only other stops on new deposits are a
+ * - Mainnet discovery and new deposits additionally require a reported USD
+ *   TVL of at least $10M (`hasEarnDepositTvl`); devnet is exempt.
+ * - Exits never read the shelf or TVL floor. Other stops on new deposits are a
  *   stored strategy `status` (`paused`, `deprecated`) and the per-vault
  *   exposure caps (`apps/sdp-api/src/services/earn/vault-exposure-caps.ts`).
  * - `GET /v1/earn/discovery?includeCatalogueOnly=true` also lists indexed

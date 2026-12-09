@@ -2,7 +2,12 @@ import { isClusterFundableInEnvironment } from "@sdp/earn/support";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
-import { EARN_SHELF_PROVIDERS, earnShelfEntries, isOnEarnShelf } from "@sdp/types/earn-shelf";
+import {
+  EARN_SHELF_PROVIDERS,
+  earnShelfEntries,
+  hasEarnDepositTvl,
+  isOnEarnShelf,
+} from "@sdp/types/earn-shelf";
 import {
   earnDepositSlippagePolicy,
   earnStrategyParticipation,
@@ -16,17 +21,20 @@ import { pageWindow } from "./handlers/shared";
 
 /**
  * Whether a stored strategy is on the Earn shelf (`@sdp/types/earn-shelf`),
- * the one list that decides what discovery shows and what takes new deposits.
+ * with enough reported USD TVL on mainnet. Discovery and new deposits use
+ * the same policy; a mainnet preview does not inherit the devnet exemption.
  * Listing a row through `includeCatalogueOnly` never makes it depositable.
  */
 export function isStrategyRowOnShelf(
-  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference">
+  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference" | "risk_metadata">
 ): boolean {
-  return isOnEarnShelf({
-    hostCluster: row.host_cluster,
-    provider: row.provider,
-    providerReference: row.provider_reference,
-  });
+  return (
+    isOnEarnShelf({
+      hostCluster: row.host_cluster,
+      provider: row.provider,
+      providerReference: row.provider_reference,
+    }) && hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })
+  );
 }
 
 /**

@@ -6,6 +6,7 @@ import type {
   EarnStrategySourceKind,
   EarnStrategyStatus,
 } from "@sdp/types/earn";
+import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb } from "@/db/client";
@@ -498,6 +499,22 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
             bindings.push(entry.provider, entry.providerReference);
           }
         }
+      }
+
+      if (input.shelfEntries !== undefined) {
+        // Filter before counting/paging. The catalogue-only opt-in omits
+        // shelfEntries and retains these rows for holdings and exits.
+        // Mirrors hasEarnDepositTvl; the JSON guard prevents malformed stored
+        // metadata from turning a discovery read into a cast error.
+        conditions.push(`(COALESCE(host_cluster, ?) = 'devnet' OR
+          CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
+            THEN (risk_metadata->>'tvlUsd')::numeric BETWEEN ? AND ?
+            ELSE FALSE END)`);
+        bindings.push(
+          CLUSTER_BY_SDP_ENVIRONMENT[input.environment],
+          EARN_MIN_DEPOSIT_TVL_USD,
+          Number.MAX_SAFE_INTEGER
+        );
       }
 
       // The PRD ranks the shelf by deposit size (PRO-1732): TVL descending,
