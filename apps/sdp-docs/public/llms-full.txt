@@ -4418,7 +4418,7 @@ r = requests.get("https://sdp-api.solana.com/v1/integrations",
           },
           {
             "mode": "byok",
-            "reason": "custody_provider_not_in_release_channel"
+            "reason": "provider_not_entitled"
           }
         ],
         "setup": {
