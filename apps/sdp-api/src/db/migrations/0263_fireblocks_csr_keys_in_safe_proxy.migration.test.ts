@@ -92,4 +92,22 @@ describe("0263 Fireblocks CSR keys in Safe Proxy", () => {
       "idx_fireblocks_csr_provider_credential"
     );
   });
+
+  it("accepts a CSR reserved as generating before it has a CSR or a key version", async () => {
+    await client.query(migrationSql);
+
+    await client.query(
+      `INSERT INTO fireblocks_csr_requests
+         (id, status, organization_id, project_id, idempotency_key, provider_credential_id,
+          created_by, expires_at)
+       VALUES ('fbcsr_generating', 'generating', 'org_0263', 'proj_0263', 'fbcsr_generating', $1,
+               'user_0263', '2999-01-01T00:00:00.000Z')`,
+      [KEY_CREDENTIAL]
+    );
+
+    expect(
+      (await client.query("SELECT status, csr_pem, key_version_ref FROM fireblocks_csr_requests"))
+        .rows
+    ).toEqual([{ status: "generating", csr_pem: null, key_version_ref: null }]);
+  });
 });

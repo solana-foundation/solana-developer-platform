@@ -1,5 +1,6 @@
 import type { Proposal } from "@sdp/custody/outcome";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { FIREBLOCKS_CSR_STATUSES } from "@sdp/types/custody";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import {
   address,
@@ -18,9 +19,8 @@ import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { FireblocksCsrRepository } from "@/db/repositories/fireblocks-csr.repository";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
-import { getIdempotencyRecordKey } from "@/middleware/idempotency";
-import { getLogger } from "@/runtime/logger";
 import * as events from "@/runtime/money-path-events";
+import { CredentialSecretStoreError } from "@/services/credential-secret-store";
 import { readFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { eraseExpiredFireblocksCsrs } from "@/services/custody/fireblocks-registration.service";
@@ -59,10 +59,42 @@ const { fields, body, request, projectRequest, connect, newRegistration } = dash
 let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 
 const csrKeySchema = z.object({ provider_credential_id: z.string(), key_version_ref: z.string() });
-const csrStatusSchema = z.object({ id: z.string(), status: z.enum(["active", "archived"]) });
+const csrStatusSchema = z.object({ id: z.string(), status: z.enum(FIREBLOCKS_CSR_STATUSES) });
+const csrRowSchema = z.object({
+  status: z.enum(FIREBLOCKS_CSR_STATUSES),
+  csr_pem: z.string().nullable(),
+  key_version_ref: z.string().nullable(),
+});
+const INCOMPLETE_CSR =
+  "This Idempotency-Key belongs to a CSR request that did not complete; retry with a new key";
 
 const secretOf = (providerCredentialId: string) =>
   `projects/sdp-test/secrets/sdp-provider-credentials-${providerCredentialId}`;
+const credentialOf = (secretRef: string) => secretRef.slice(secretOf("").length);
+const lastGeneratedSecret = () => required(safeProxy.spies.generate.mock.calls.at(-1))[1];
+
+async function csrOfSecret(secretRef: string) {
+  return csrRowSchema.parse(
+    await getDb(env).queryOne(
+      "SELECT status, csr_pem, key_version_ref FROM fireblocks_csr_requests WHERE provider_credential_id = ?",
+      [credentialOf(secretRef)]
+    )
+  );
+}
+
+async function reserveCsr(id: string) {
+  return required(
+    await new FireblocksCsrRepository(getDb(env)).reserve(
+      { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID },
+      {
+        id,
+        idempotencyKey: id,
+        providerCredentialId: `pcred_${crypto.randomUUID()}`,
+        userId: USER_ID,
+      }
+    )
+  );
+}
 
 async function csrKey(signingKeyId: string) {
   return csrKeySchema.parse(
@@ -934,77 +966,62 @@ describe("Fireblocks CSR security", () => {
     expect((await request("/provider-credentials", body)).status).toBe(404);
   });
 
-  it("keeps the generated key when storing its CSR fails without an answer, and a same-key retry stores the CSR under the same credential and key", async () => {
+  it("reserves a generating row naming the key's credential before Safe Proxy generates it, and a same-key retry after an unanswered generate activates it with the same key and CSR", async () => {
     await clearKVStores(env);
-    const errorLog = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
-    vi.spyOn(FireblocksCsrRepository.prototype, "create").mockRejectedValueOnce(
-      new Error("connection reset")
-    );
+    const generate = required(safeProxy.spies.generate.getMockImplementation());
+    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
+      expect(await csrOfSecret(secretRef)).toEqual({
+        status: "generating",
+        csr_pem: null,
+        key_version_ref: null,
+      });
+      await generate(callEnv, secretRef);
+      throw new CredentialSecretStoreError("Safe Proxy did not answer", "UPSTREAM_ERROR");
+    });
     const key = crypto.randomUUID();
-    await expect(projectRequest("/fireblocks/csr", {}, PROJECT_ID, key)).rejects.toThrow(
-      "connection reset"
-    );
-    const generated = required(safeProxy.writes.at(-1));
 
+    expect((await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key)).status).toBe(503);
+    const secretRef = lastGeneratedSecret();
+    expect((await csrOfSecret(secretRef)).status).toBe("generating");
     const retried = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
 
     expect(retried.status).toBe(201);
-    const { id, csrPem } = (await retried.json()).data.csr;
-    const csr = await csrKey(id);
-    expect(generated).toEqual({
-      operation: "generate",
-      ref: `${secretOf(csr.provider_credential_id)}/versions/1`,
-      csrPem,
+    const { csrPem } = (await retried.json()).data.csr;
+    expect(safeProxy.writes.slice(1)).toEqual([
+      { operation: "generate", ref: `${secretRef}/versions/1`, csrPem },
+    ]);
+    expect(await csrOfSecret(secretRef)).toEqual({
+      status: "active",
+      csr_pem: csrPem,
+      key_version_ref: `${secretRef}/versions/1`,
     });
-    expect(csr.key_version_ref).toBe(generated.ref);
-    expect(safeProxy.writes).toHaveLength(2);
-    expect(safeProxy.destroyed).toEqual([]);
-    expect(errorLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        providerCredentialId: csr.provider_credential_id,
-        reason: "secret_write_outcome_unknown",
-      }),
-      "provider_credential_orphan_risk"
-    );
   });
 
-  it.each([
-    { competing: "the same credential", sameCredential: true },
-    { competing: "another credential", sameCredential: false },
-  ])(
-    "answers a concurrent same-key CSR stored under $competing and discards its own key only when the credential differs",
-    async ({ sameCredential }) => {
-      await clearKVStores(env);
-      const key = crypto.randomUUID();
-      const competingId = `fbcsr_${crypto.randomUUID()}`;
-      const generate = required(safeProxy.spies.generate.getMockImplementation());
-      safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
-        await insertCsr({
-          id: competingId,
-          key: required(getIdempotencyRecordKey(dashboard.lastContext())),
-          providerCredentialId: sameCredential
-            ? secretRef.slice(secretOf("").length)
-            : `pcred_${crypto.randomUUID()}`,
-        });
-        return generate(callEnv, secretRef);
-      });
+  it("answers a same-key CSR another attempt activated meanwhile with that attempt's CSR, auditing the replay", async () => {
+    await clearKVStores(env);
+    const generate = required(safeProxy.spies.generate.getMockImplementation());
+    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
+      const generated = await generate(callEnv, secretRef);
+      await getDb(env).execute(
+        "UPDATE fireblocks_csr_requests SET status = 'active', csr_pem = 'competing-csr', key_version_ref = ? WHERE provider_credential_id = ?",
+        [generated.ref, credentialOf(secretRef)]
+      );
+      return generated;
+    });
 
-      const response = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
+    const response = await request("/fireblocks/csr", {});
 
-      expect(response.status).toBe(201);
-      expect((await response.json()).data.csr.id).toBe(competingId);
-      const generated = required(safeProxy.writes.at(-1));
-      expect(safeProxy.destroyed).toEqual(sameCredential ? [] : [generated.ref]);
-      expect(
-        await getDb(env).queryMany(
-          "SELECT status FROM audit_logs WHERE organization_id = ? AND metadata::jsonb ->> 'event' = 'fireblocks_csr_generation_replayed'",
-          [ORGANIZATION_ID]
-        )
-      ).toEqual([{ status: "success" }]);
-    }
-  );
+    expect(response.status).toBe(201);
+    expect((await response.json()).data.csr.csrPem).toBe("competing-csr");
+    expect(
+      await getDb(env).queryMany(
+        "SELECT status FROM audit_logs WHERE organization_id = ? AND metadata::jsonb ->> 'event' = 'fireblocks_csr_generation_replayed'",
+        [ORGANIZATION_ID]
+      )
+    ).toEqual([{ status: "success" }]);
+  });
 
-  it("refuses a sixth pending CSR before generating a key, and destroys the key it generated when the cap fills meanwhile", async () => {
+  it("refuses a CSR once five are open, one of them still generating, before reserving a row or generating a key", async () => {
     await clearKVStores(env);
     for (const index of [1, 2, 3]) {
       await insertCsr({
@@ -1013,64 +1030,84 @@ describe("Fireblocks CSR security", () => {
         providerCredentialId: `pcred_${crypto.randomUUID()}`,
       });
     }
-    const generate = required(safeProxy.spies.generate.getMockImplementation());
-    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
-      await insertCsr({
-        id: "fbcsr_pending_4",
-        key: "pending-4",
-        providerCredentialId: `pcred_${crypto.randomUUID()}`,
-      });
-      return generate(callEnv, secretRef);
-    });
+    await reserveCsr("fbcsr_generating");
 
-    const filledMeanwhile = await request("/fireblocks/csr", {});
-    const generated = required(safeProxy.writes.at(-1));
     const atCap = await request("/fireblocks/csr", {});
 
-    expect([filledMeanwhile.status, atCap.status]).toEqual([409, 409]);
-    expect(safeProxy.spies.generate).toHaveBeenCalledTimes(2);
-    expect(safeProxy.destroyed).toEqual([generated.ref]);
+    expect(atCap.status).toBe(409);
+    expect((await atCap.json()).error.message).toBe(
+      "Finish an existing Fireblocks registration before generating another CSR"
+    );
+    expect(safeProxy.spies.generate).toHaveBeenCalledTimes(1);
+    expect(
+      await getDb(env).queryOne("SELECT count(*)::int AS count FROM fireblocks_csr_requests")
+    ).toEqual({ count: 5 });
   });
 
-  it("answers a same-key CSR retry after its refused attempt discarded the key with 409, generating no second key", async () => {
+  it("archives a CSR whose key Safe Proxy already holds, and answers it and a same-key retry with 409 without generating again", async () => {
     await clearKVStores(env);
-    const errorLog = vi.spyOn(getLogger(), "error").mockImplementation(() => {});
-    for (const index of [1, 2, 3]) {
-      await insertCsr({
-        id: `fbcsr_pending_${index}`,
-        key: `pending-${index}`,
-        providerCredentialId: `pcred_${crypto.randomUUID()}`,
-      });
-    }
-    const generate = required(safeProxy.spies.generate.getMockImplementation());
-    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
-      await insertCsr({
-        id: "fbcsr_pending_4",
-        key: "pending-4",
-        providerCredentialId: `pcred_${crypto.randomUUID()}`,
-      });
-      return generate(callEnv, secretRef);
-    });
-    const key = crypto.randomUUID();
-    expect((await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key)).status).toBe(409);
-    const generated = required(safeProxy.writes.at(-1));
-    expect(safeProxy.destroyed).toEqual([generated.ref]);
-    await getDb(env).execute(
-      "UPDATE fireblocks_csr_requests SET status = 'archived' WHERE id LIKE 'fbcsr_pending_%'"
+    safeProxy.spies.generate.mockRejectedValueOnce(
+      new CredentialSecretStoreError("Safe Proxy already holds this credential", "SECRET_EXISTS")
     );
-    errorLog.mockClear();
-    const writesBefore = safeProxy.writes.length;
+    const key = crypto.randomUUID();
 
+    const refused = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
     const retried = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
 
-    expect(retried.status).toBe(409);
-    expect((await retried.json()).error.message).toBe(
-      "This Idempotency-Key belongs to a CSR request that did not complete; retry with a new key"
+    for (const response of [refused, retried]) {
+      expect(response.status).toBe(409);
+      expect((await response.json()).error.message).toBe(INCOMPLETE_CSR);
+    }
+    expect(safeProxy.spies.generate).toHaveBeenCalledTimes(2);
+    expect(await csrOfSecret(lastGeneratedSecret())).toEqual({
+      status: "archived",
+      csr_pem: null,
+      key_version_ref: null,
+    });
+  });
+
+  it("answers an expired generating CSR with 409 without generating, and erasing it destroys its key and archives it", async () => {
+    await clearKVStores(env);
+    const generate = required(safeProxy.spies.generate.getMockImplementation());
+    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
+      await generate(callEnv, secretRef);
+      throw new CredentialSecretStoreError("Safe Proxy did not answer", "UPSTREAM_ERROR");
+    });
+    const key = crypto.randomUUID();
+    expect((await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key)).status).toBe(503);
+    const secretRef = lastGeneratedSecret();
+    await getDb(env).execute(
+      "UPDATE fireblocks_csr_requests SET expires_at = '2020-01-01T00:00:00.000Z' WHERE provider_credential_id = ?",
+      [credentialOf(secretRef)]
     );
-    const [first, retry] = safeProxy.spies.generate.mock.calls.slice(-2).map(([, ref]) => ref);
-    expect(retry).toBe(first);
-    expect(safeProxy.writes).toHaveLength(writesBefore);
-    expect(errorLog).not.toHaveBeenCalledWith(expect.anything(), "provider_credential_orphan_risk");
+
+    const expired = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
+
+    expect(expired.status).toBe(409);
+    expect((await expired.json()).error.message).toBe(INCOMPLETE_CSR);
+    expect(safeProxy.spies.generate).toHaveBeenCalledTimes(2);
+    await eraseExpiredFireblocksCsrs(testEnv, { deadlineMs: performance.now() + 60_000 });
+    expect(safeProxy.destroyed).toEqual([`${secretRef}/versions/1`]);
+    expect((await csrOfSecret(secretRef)).status).toBe("archived");
+  });
+
+  it("answers registration and discovery naming a CSR still generating as not found, before any provider call", async () => {
+    const fetch = providerResponse();
+    const { id: signingKeyId } = await reserveCsr("fbcsr_generating");
+
+    expect(
+      (await request("/fireblocks/vaults/discover", { apiKey: fields.apiKey, signingKeyId })).status
+    ).toBe(404);
+    expect(
+      (
+        await request("/provider-credentials", {
+          ...body,
+          fields: { ...body.fields, signingKeyId },
+        })
+      ).status
+    ).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(safeProxy.spies.join).not.toHaveBeenCalled();
   });
 
   it("erases CSRs expired over an hour ago: destroys every live version of an unused key, archives a registered one without a destroy, and leaves a recent one", async () => {
