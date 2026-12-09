@@ -23,6 +23,7 @@ import {
 const API_ORIGIN = "https://secretmanager.googleapis.com";
 const METADATA_ORIGIN = "http://metadata.google.internal/computeMetadata/v1";
 const ACCESS_TOKEN_URL = `${METADATA_ORIGIN}/instance/service-accounts/default/token`;
+const PROJECT_ID_URL = `${METADATA_ORIGIN}/project/project-id`;
 const PROJECT_NUMBER_URL = `${METADATA_ORIGIN}/project/numeric-project-id`;
 const HOP_TIMEOUT_MS = 10_000;
 const ACCESS_TOKEN_REFRESH_MARGIN_MS = 60_000;
@@ -62,6 +63,8 @@ const FAILED_PRECONDITION = "FAILED_PRECONDITION";
 
 export interface SecretManagerStoreOptions {
   location: SecretLocation;
+  /** The number of `location.projectId`, from `hostProjectNumber`. */
+  projectNumber: string;
   fetch: typeof fetch;
   now: () => number;
 }
@@ -108,10 +111,41 @@ function unanswered(source: string, signal: AbortSignal): CredentialStoreError {
   return storeUnavailable(`${source} ${signal.aborted ? "deadline" : "no answer"}`);
 }
 
+async function metadataText(fetchFn: typeof fetch, url: string): Promise<string> {
+  const response = await fetchFn(url, {
+    headers: { "Metadata-Flavor": "Google" },
+    redirect: "error",
+    signal: AbortSignal.timeout(HOP_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`metadata ${response.status}`);
+  return (await response.text()).trim();
+}
+
+/**
+ * The number of the project Safe Proxy runs in, which Secret Manager uses in the names it returns.
+ *
+ * @throws At start-up when `projectId` is not the project Safe Proxy runs in: credentials are kept
+ * in Safe Proxy's own project only.
+ */
+export async function hostProjectNumber(projectId: string, fetchFn: typeof fetch): Promise<string> {
+  const [hostProjectId, number] = await Promise.all([
+    metadataText(fetchFn, PROJECT_ID_URL),
+    metadataText(fetchFn, PROJECT_NUMBER_URL),
+  ]);
+  if (hostProjectId !== projectId) {
+    throw new Error("invalid settings: GCP_SECRET_MANAGER_PROJECT_ID is not this project");
+  }
+  const parsed = projectNumberSchema.safeParse(number);
+  if (!parsed.success) throw new Error("metadata project number malformed");
+  return parsed.data;
+}
+
 export function createSecretManagerStore(options: SecretManagerStoreOptions): CredentialStore {
   const { location } = options;
+  // Secret Manager names resources by project number in what it returns; refs are issued with
+  // the project id. Both spellings name this project, so both are accepted.
+  const projectSpellings: readonly string[] = [location.projectId, options.projectNumber];
   let accessToken: { value: string; refreshAtMs: number } | null = null;
-  let projectNumber: string | null = null;
 
   async function metadata(url: string, signal: AbortSignal): Promise<Response> {
     try {
@@ -139,19 +173,6 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     return answer.access_token;
   }
 
-  // Secret Manager names resources by project number in what it returns; refs are issued with
-  // the project id. Both spellings name this project, so both are accepted.
-  async function projectSpellings(signal: AbortSignal): Promise<readonly string[]> {
-    if (projectNumber === null) {
-      const response = await metadata(PROJECT_NUMBER_URL, signal);
-      if (!response.ok) throw storeUnavailable(`metadata ${response.status}`);
-      const parsed = projectNumberSchema.safeParse((await response.text()).trim());
-      if (!parsed.success) throw storeUnavailable(`metadata ${response.status} malformed`);
-      projectNumber = parsed.data;
-    }
-    return [location.projectId, projectNumber];
-  }
-
   async function call(
     method: "GET" | "POST",
     path: string,
@@ -177,7 +198,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     credentialId: string,
     signal: AbortSignal
   ): Promise<CredentialVersionId> {
-    const id = parseVersionRef(name, location, await projectSpellings(signal));
+    const id = parseVersionRef(name, location, projectSpellings);
     if (id === null || id.credentialId !== credentialId) {
       throw storeUnavailable("secret manager answered another version");
     }
@@ -321,7 +342,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     listVersions,
 
     async read(ref, signal) {
-      const id = parseVersionRef(ref, location, await projectSpellings(signal));
+      const id = parseVersionRef(ref, location, projectSpellings);
       if (id === null) throw storeRefusal("invalid_ref");
       const response = await call("GET", `${versionName(location, id)}:access`, null, signal);
       if (response.status === 404) throw storeRefusal("not_found");

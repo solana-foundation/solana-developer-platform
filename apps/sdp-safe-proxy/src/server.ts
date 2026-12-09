@@ -2,7 +2,7 @@ import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/calle
 import { createGoogleIdentityKeys } from "@sdp/metadata-server/receiver";
 import { z } from "zod";
 import { gcpProjectIdSchema, secretPrefixSchema } from "./credentials/ref";
-import { createSecretManagerStore } from "./credentials/secret-manager";
+import { createSecretManagerStore, hostProjectNumber } from "./credentials/secret-manager";
 import { googleCaller } from "./middleware";
 import { startSafeProxy } from "./runtime";
 import { positiveInteger, readEnv } from "./utils";
@@ -30,6 +30,7 @@ await startSafeProxy(async () => {
   if (cloud.SAFE_PROXY_API_CALLER === cloud.SAFE_PROXY_CRON_CALLER) {
     throw new Error("invalid settings: SAFE_PROXY_CRON_CALLER");
   }
+  const projectNumber = await hostProjectNumber(cloud.GCP_SECRET_MANAGER_PROJECT_ID, fetch);
   const keys = createGoogleIdentityKeys();
   await keys.reload();
   return {
@@ -46,6 +47,7 @@ await startSafeProxy(async () => {
         projectId: cloud.GCP_SECRET_MANAGER_PROJECT_ID,
         secretPrefix: cloud.GCP_SECRET_MANAGER_SECRET_PREFIX,
       },
+      projectNumber,
       fetch,
       now: Date.now,
     }),
