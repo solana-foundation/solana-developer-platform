@@ -17,9 +17,16 @@ describe("Docs proxy rewrites", () => {
   });
 });
 
+async function headerRules() {
+  if (!nextConfig.headers) {
+    throw new Error("next.config must define headers()");
+  }
+  return nextConfig.headers();
+}
+
 describe("Response headers", () => {
   it("refuses framing on every route", async () => {
-    const rules = (await nextConfig.headers?.()) ?? [];
+    const rules = await headerRules();
     const everyRoute = rules.find((rule) => rule.source === "/:path*");
 
     expect(everyRoute?.headers).toEqual(
@@ -31,7 +38,7 @@ describe("Response headers", () => {
   });
 
   it("sets no other framing policy that could conflict", async () => {
-    const rules = (await nextConfig.headers?.()) ?? [];
+    const rules = await headerRules();
     const framing = rules.flatMap((rule) =>
       rule.headers
         .filter((header) =>
@@ -40,6 +47,6 @@ describe("Response headers", () => {
         .map((header) => ({ source: rule.source, ...header }))
     );
 
-    expect(framing.every((header) => header.source === "/:path*")).toBe(true);
+    expect(framing.map((header) => header.source)).toEqual(["/:path*", "/:path*"]);
   });
 });
