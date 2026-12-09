@@ -418,7 +418,7 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
    ![API keys list with one active key](/images/getting-started/api-keys-list.png)
 
-To change a key's details, permissions, or wallets later, open its **Actions** menu and click **Edit API key**.
+To change a key later, open its page. Click the pencil beside its name or its expiration, or **Edit** on **Access** (on the **Details** tab) or on **Wallets** or **Allowed IPs** (on the **Configuration** tab). The field or section turns into a form in place. Click **Save** to apply it, or **Cancel** to discard your changes. One thing is edited at a time.
 
 ## Rotate a key
 
