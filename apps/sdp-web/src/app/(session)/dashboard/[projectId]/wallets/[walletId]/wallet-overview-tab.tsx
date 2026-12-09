@@ -120,9 +120,11 @@ function BalanceFigure({ balancesPromise }: { balancesPromise: Promise<WalletBal
 function BalanceBlock({
   wallet,
   balancesPromise,
+  refreshFailed,
 }: {
   wallet: WalletPageView;
   balancesPromise: Promise<WalletBalancesResult>;
+  refreshFailed: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -135,6 +137,11 @@ function BalanceBlock({
       >
         <BalanceFigure balancesPromise={balancesPromise} />
       </Suspense>
+      {refreshFailed ? (
+        <p className="mt-1 text-body text-tertiary" role="status">
+          {t("DashboardCustody.balanceRefreshFailed")}
+        </p>
+      ) : null}
       {/* The design's facts under the figure: three to a row, four when a connection joins
           them, two on a phone, where Created moves to the end. */}
       <div className="mt-4">
@@ -433,12 +440,15 @@ function RecentActivityRows({
 export function WalletOverviewTab({
   wallet,
   balancesPromise,
+  balanceRefreshFailed = false,
   issuedTokensPromise,
   issuanceEnabled,
   onViewAllActivity,
 }: {
   wallet: WalletPageView;
   balancesPromise: Promise<WalletBalancesResult>;
+  /** The page's last balance refresh failed; it keeps showing the previous read. */
+  balanceRefreshFailed?: boolean;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
   onViewAllActivity: () => void;
@@ -447,7 +457,11 @@ export function WalletOverviewTab({
   return (
     <RecordStack>
       <WalletStateBand wallet={wallet} />
-      <BalanceBlock wallet={wallet} balancesPromise={balancesPromise} />
+      <BalanceBlock
+        wallet={wallet}
+        balancesPromise={balancesPromise}
+        refreshFailed={balanceRefreshFailed}
+      />
       {wallet.provider === "fireblocks" && wallet.connection && wallet.canManageCustody ? (
         <FireblocksProposals custodyWalletId={wallet.custodyWalletId} />
       ) : null}

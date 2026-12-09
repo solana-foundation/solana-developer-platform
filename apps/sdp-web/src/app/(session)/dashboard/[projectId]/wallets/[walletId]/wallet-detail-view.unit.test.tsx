@@ -91,6 +91,13 @@ function rowsOf(count: number) {
   }));
 }
 
+/** The activity reads sent, leaving out the page's balance stream. */
+function activityRequests(fetchMock: Parameters<typeof sentDashboardRequests>[0]) {
+  return sentDashboardRequests(fetchMock).filter(
+    (request) => new URL(request.path, "https://dashboard.test").pathname === ACTIVITY_PATH
+  );
+}
+
 /** The window an activity read asked for; the route reads 20 rows when the page names none. */
 function windowOf(request: SentDashboardRequest): number {
   const url = new URL(request.path, "https://dashboard.test");
@@ -338,7 +345,7 @@ describe("Activity", () => {
       fireEvent.click(screen.getByRole("button", { name: "Load older activity" }));
     });
 
-    expect(sentDashboardRequests(fetchMock).map(windowOf)).toContain(120);
+    expect(activityRequests(fetchMock).map(windowOf)).toContain(120);
   });
 
   it("keeps the loaded rows when older activity fails, and tries the same window again", async () => {
@@ -366,7 +373,7 @@ describe("Activity", () => {
 
     await waitFor(() =>
       expect(
-        sentDashboardRequests(fetchMock)
+        activityRequests(fetchMock)
           .map(windowOf)
           .filter((window) => window !== 20)
       ).toEqual([120, 120])

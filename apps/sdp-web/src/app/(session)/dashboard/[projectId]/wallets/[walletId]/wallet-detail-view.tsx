@@ -7,6 +7,7 @@ import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallet
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useDashboardTab, useDashboardUrlState } from "@/lib/dashboard-url-state";
+import { useLiveWalletBalances } from "./use-live-wallet-balances";
 import { WalletActivityTab } from "./wallet-activity-tab";
 import type {
   IssuedTokensByMint,
@@ -32,7 +33,7 @@ function TabSkeleton() {
  */
 export function WalletDetailView({
   wallet,
-  balancesPromise,
+  balancesPromise: serverBalancesPromise,
   issuedTokensPromise,
   issuanceEnabled,
 }: {
@@ -42,6 +43,12 @@ export function WalletDetailView({
   issuanceEnabled: boolean;
 }) {
   const requested = useDashboardTab();
+  // The server's read, then each change the chain watcher pushes (or a 30 s poll without one).
+  const {
+    balancesPromise,
+    state: balanceWatch,
+    refreshFailed,
+  } = useLiveWalletBalances(wallet.walletId, serverBalancesPromise);
   const { replaceSearchParams } = useDashboardUrlState();
   const tab: WalletTab =
     requested === "activity" || requested === "settings" ? requested : "overview";
@@ -65,7 +72,7 @@ export function WalletDetailView({
   );
 
   return (
-    <DashboardWorkspaceOverviewPanel data-wallet-detail={tab}>
+    <DashboardWorkspaceOverviewPanel data-wallet-detail={tab} data-balance-watch={balanceWatch}>
       <DashboardPageTitle title={wallet.name} mark={mark} actions={actions} />
       <ProviderPolicyCallout
         check={wallet.providerPolicy}
@@ -77,6 +84,7 @@ export function WalletDetailView({
           <WalletOverviewTab
             wallet={wallet}
             balancesPromise={balancesPromise}
+            balanceRefreshFailed={refreshFailed}
             issuedTokensPromise={issuedTokensPromise}
             issuanceEnabled={issuanceEnabled}
             onViewAllActivity={() => replaceSearchParams({ tab: "activity" })}
