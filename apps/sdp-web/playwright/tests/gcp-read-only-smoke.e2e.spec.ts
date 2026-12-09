@@ -18,7 +18,6 @@ interface ReadOnlyFixture {
   issuanceTransactions: TokenTransactionListItem[];
   project: Project;
   populatedWallet: PaymentsDashboardWallet | null;
-  populatedWalletBalanceLabel: string | null;
   transferMarker: string | null;
   transfers: PaymentTransferSummary[];
   wallets: PaymentsDashboardWallet[];
@@ -32,25 +31,6 @@ const ENVIRONMENT_LABELS = {
 interface PageFailureCapture {
   failures: string[];
   assertClean: () => void;
-}
-
-/**
- * Resolves the required total balance returned by the read-only smoke API.
- *
- * @param wallet - The wallet whose populated balance is required.
- * @returns The wallet's resolved total balance.
- */
-function resolveRequiredTotalBalance(wallet: PaymentsDashboardWallet): number {
-  if (!wallet.balances) {
-    throw new Error(`Wallet ${wallet.walletId} did not return balances`);
-  }
-
-  const totalBalance = resolveTotalBalance(wallet.balances);
-  if (totalBalance === null) {
-    throw new Error(`Wallet ${wallet.walletId} did not return a resolvable balance`);
-  }
-
-  return totalBalance;
 }
 
 function capturePageFailures(page: Page): PageFailureCapture {
@@ -181,14 +161,9 @@ test.describe("GCP dev dashboard read-only smoke", () => {
       if (!populatedWallet && !RESEEDED_STAGE) {
         throw new Error("The exact test project needs its stable $10.00 fixture wallet");
       }
-      const populatedWalletBalanceLabel = populatedWallet
-        ? formatCurrencyAmount(resolveRequiredTotalBalance(populatedWallet), "en-US")
-        : null;
-
       const resolvedFixture = {
         issuanceTransactions,
         populatedWallet: populatedWallet ?? null,
-        populatedWalletBalanceLabel,
         project,
         transferMarker,
         transfers,
@@ -345,10 +320,13 @@ test.describe("GCP dev dashboard read-only smoke", () => {
     await expect(
       page.locator("article").filter({ hasText: fixture.wallets[0].publicKey }).first()
     ).toBeVisible();
-    if (fixture.populatedWallet && fixture.populatedWalletBalanceLabel) {
+    // The finder picked this wallet by its stable $10.00 total, so the page must
+    // show that literal: an expectation the page's own resolver computes would
+    // stay green if that resolver itself rendered the wrong number.
+    if (fixture.populatedWallet) {
       await expect(
         page.locator("article").filter({ hasText: fixture.populatedWallet.publicKey }).first()
-      ).toContainText(fixture.populatedWalletBalanceLabel);
+      ).toContainText("$10.00");
     }
     await proveDashboardHydrated(page, fixture.project.environment);
     await assertExactIdentityAndProject(page, fixture);
