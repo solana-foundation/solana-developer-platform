@@ -2,24 +2,12 @@
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as earnData from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { useHoldingsCatalogueShelves } from "./use-holdings-catalogue-shelves";
 
-const mocks = vi.hoisted(() => {
-  const mainnetShelf: { strategies: EarnCoreStrategy[] | undefined; error: Error | undefined } = {
-    strategies: undefined,
-    error: undefined,
-  };
-  return { mainnetShelf };
-});
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", () => ({
-  useEarnStrategies: () => ({
-    ...mocks.mainnetShelf,
-    isLoading: false,
-    refresh: async () => undefined,
-  }),
-}));
-vi.mock("./use-holdings-summary", () => ({ HOLDINGS_SHELF_REFRESH_MS: 300_000 }));
+/** What the mainnet preview shelf's read answers in the current test. */
+let mainnetShelf: { strategies: EarnCoreStrategy[] | undefined; error: Error | undefined };
 
 function strategy(id: string, overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
   return {
@@ -56,15 +44,23 @@ function ownShelf(strategies: EarnCoreStrategy[], error: Error | undefined) {
   return { strategies, error, isLoading: false, refresh: async () => undefined };
 }
 
+beforeEach(() => {
+  mainnetShelf = { strategies: undefined, error: undefined };
+  vi.spyOn(earnData, "useEarnStrategies").mockImplementation(() => ({
+    ...mainnetShelf,
+    isLoading: false,
+    refresh: async () => undefined,
+  }));
+});
+
 afterEach(() => {
   cleanup();
-  mocks.mainnetShelf.strategies = undefined;
-  mocks.mainnetShelf.error = undefined;
+  vi.restoreAllMocks();
 });
 
 describe("useHoldingsCatalogueShelves", () => {
   it("keeps a failed Sandbox shelf's last rows for a record while Strategies drops them", () => {
-    mocks.mainnetShelf.strategies = [
+    mainnetShelf.strategies = [
       strategy("shared", { hostCluster: "mainnet-beta", fundable: false }),
       strategy("mainnet-only", { hostCluster: "mainnet-beta", fundable: false }),
     ];
@@ -86,8 +82,8 @@ describe("useHoldingsCatalogueShelves", () => {
   });
 
   it("reads production's one shelf as it is, error or not", () => {
-    mocks.mainnetShelf.strategies = [strategy("vault", { hostCluster: "mainnet-beta" })];
-    mocks.mainnetShelf.error = new Error("down");
+    mainnetShelf.strategies = [strategy("vault", { hostCluster: "mainnet-beta" })];
+    mainnetShelf.error = new Error("down");
     const { result } = renderHook(() =>
       useHoldingsCatalogueShelves("production", ownShelf([], undefined))
     );

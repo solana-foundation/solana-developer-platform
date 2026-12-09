@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import type {
   EarnCustodyPosition,
   EarnVaultPositionsRead,
@@ -8,13 +8,23 @@ import type {
 import type { VaultActivity } from "./holdings-vault-balance";
 import { holdingsRefreshRetryDelay, useHoldingsBalances } from "./use-holdings-balances";
 
-const mocks = vi.hoisted(() => ({
-  reads: [] as EarnVaultPositionsRead[],
-  positions: [] as EarnCustodyPosition[],
-  refreshPositions: vi.fn(),
-  refreshWallets: vi.fn(),
-  error: undefined as Error | undefined,
-}));
+interface BalancesMocks {
+  reads: EarnVaultPositionsRead[];
+  positions: EarnCustodyPosition[];
+  refreshPositions: Mock;
+  refreshWallets: Mock;
+  error: Error | undefined;
+}
+
+const mocks = vi.hoisted(
+  (): BalancesMocks => ({
+    reads: [],
+    positions: [],
+    refreshPositions: vi.fn(),
+    refreshWallets: vi.fn(),
+    error: undefined,
+  })
+);
 vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", () => ({
   useEarnVaultPositions: () => ({
     reads: mocks.reads,

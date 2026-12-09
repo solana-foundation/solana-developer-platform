@@ -353,9 +353,10 @@ function detail(label: string): HTMLElement {
 }
 
 function band(): HTMLElement {
-  const body = document.querySelector<HTMLElement>("[data-strategy-record-body]");
-  if (!body?.firstElementChild?.firstElementChild) throw new Error("Expected the record body");
-  return body.firstElementChild.firstElementChild as HTMLElement;
+  const body = document.querySelector("[data-strategy-record-body]");
+  const element = body?.firstElementChild?.firstElementChild;
+  if (!(element instanceof HTMLElement)) throw new Error("Expected the record band");
+  return element;
 }
 
 /** The one withdrawal request row in a state. */
