@@ -107,7 +107,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (!inputs.approved_schema || vars.CONTINUOUS_PROD_DEPLOY == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
     environment: production
     env:
       REPO: sdp-prod
@@ -408,6 +408,16 @@ jobs:
           echo "No verifiable signature on the AR copy; verifying the signing origin at the pinned digest." >&2
           ORIGIN_IMAGE="ghcr.io/${{ github.repository_owner }}/sdp/sdp-api@${IMAGE##*@}"
           cosign verify "${ORIGIN_IMAGE}" "${verify_flags[@]}"
+
+      - name: Wait until Safe Proxy serves the commit this deploy needs
+        timeout-minutes: 28
+        env:
+          DEPLOY_SHA: ${{ inputs.image_sha }}
+          SAFE_PROXY_PROJECT_ID: solana-developer-platform
+          SAFE_PROXY_REGION: us-central1
+          SAFE_PROXY_SERVICE: sdp-prod-safe-proxy
+          SAFE_PROXY_REPO: sdp-prod-safe-proxy
+        run: node scripts/ci/wait-for-safe-proxy.mjs
 
       - name: Capture rollback state
         id: capture

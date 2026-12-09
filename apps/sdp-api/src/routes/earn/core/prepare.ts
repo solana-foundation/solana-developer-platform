@@ -370,6 +370,10 @@ async function prepareDepositAction(
     ownerAddress: source.ownerAddress,
     tokenMint,
     shareMint: strategy.share_mint,
+    // The raw catalogue name, never the display title: `name` is the stored
+    // column (the saved title answers only as `display_name`), this label is
+    // stored on the movement and claimed onto the position, and an archived
+    // override must restore the provider's name, not freeze the display title.
     label: strategy.name,
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
@@ -702,6 +706,10 @@ async function buildSelectedWithdrawalAction(
     tokenMint: position.token_mint,
     shareMint: position.share_mint,
     ownerAddress: source.ownerAddress,
+    // The raw stored label, never the display title: `label` is the stored
+    // column (the saved title answers only as `display_label`), this label is
+    // stored on the movement and can claim a discovered position, and an
+    // archived override must restore it, not freeze the display title.
     label: position.label,
     shareAtaRentFunder: position.share_ata_rent_funder,
     shares,

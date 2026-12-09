@@ -24,6 +24,14 @@ export interface EarnStrategyRow {
   provider: string;
   provider_reference: string;
   name: string;
+  /**
+   * The saved website title when a display override is active, the raw
+   * catalogue name otherwise. `name` is always the stored column: writes that
+   * copy a strategy name onto another row — deposit and claim metadata — take
+   * the raw value, so an archived override restores it instead of freezing
+   * the display title.
+   */
+  display_name: string;
   source_kind: EarnStrategySourceKind;
   underlying_source: string | null;
   deposit_mints: string[];

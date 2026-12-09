@@ -22,6 +22,7 @@ import { createEarnCompositionsRepository } from "@/db/repositories/earn-composi
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
+  type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
@@ -206,7 +207,7 @@ function positionCursor(value: string, discover: boolean | undefined): VaultPosi
 
 /** Merge independently scoped sources before applying their shared page limit. */
 export function mergeEarnPositionPages(
-  pages: readonly { rows: EarnPositionRow[]; hasMore: boolean }[],
+  pages: readonly { rows: EarnReadablePositionRow[]; hasMore: boolean }[],
   limit: number
 ) {
   const rows = pages.flatMap((page) => page.rows).sort(newestFirst);
@@ -415,7 +416,7 @@ async function loadEarnPositions(
     completedScopes: new Set<string>(),
     rejectedPositionIds: new Set<string>(),
   };
-  const hydrate = (rows: readonly EarnPositionRow[]) =>
+  const hydrate = (rows: readonly EarnReadablePositionRow[]) =>
     hydrateEarnPositionRows(c, rows, addresses, {
       sourceType: includeAddress ? "address" : "wallet",
       minimumSlotByPositionId: balanceContext?.minimumSlotByPositionId,

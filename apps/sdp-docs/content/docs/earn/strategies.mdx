@@ -38,6 +38,12 @@ Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
 doesn't take deposits for, such as the strategy behind a
 [holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
 
+The strategy's `name` is its display title. For Kamino vaults, SDP uses a saved
+title from Kamino's website when available, otherwise the provider-supplied
+catalogue name. The same saved title applies to existing holdings; without an
+override, a holding keeps its stored label. Saved titles are maintained manually.
+Use `id` or `providerReference` to identify a strategy rather than its title.
+
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
@@ -91,8 +97,12 @@ stored figure) or `low_tvl` (the latest figure is below the floor).
 
 An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
 SDP will not broadcast it. Exposed signed bytes remain under observation until
-their outcome is known, and a refusal recorded while custody approval is still
-pending stays the reported reason through that recovery.
+their outcome is known.
+
+A refusal recorded while custody approval is still pending stays the reported
+reason unless a recovery error replaces it. For example, a cancellation timeout
+can replace `DEPOSIT_REFUSED` with `SERVICE_UNAVAILABLE`; if the provider later
+reports the proposal cancelled, the operation can finish with `SIGNING_REJECTED`.
 
 A later successful snapshot at or above the floor
 restores eligibility if the strategy still meets the other deposit checks.
