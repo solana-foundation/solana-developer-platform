@@ -1,12 +1,7 @@
-// An sdp-api deploy waits here, before it changes anything, until Safe Proxy in the same
-// environment serves a commit that contains the latest commit that changed Safe Proxy.
-// Runs on a bare runner with no installed dependencies: node built-ins, git, gcloud and crane.
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-// Exactly the push path filter of deploy-safe-proxy-gcp-stage.yml (and dev's, which matches),
-// minus the workflow file itself. The script tests fail when the two drift apart.
 export const SAFE_PROXY_PATHS = Object.freeze([
   "apps/sdp-safe-proxy/**",
   "packages/sdp-metadata-server/**",
@@ -19,14 +14,12 @@ export const SAFE_PROXY_PATHS = Object.freeze([
   "tsconfig.json",
 ]);
 
-// Safe Proxy's deploy job times out at 20 minutes, so a deploy that is under way lands inside this.
 export const WAIT_TIMEOUT_MS = 25 * 60 * 1000;
 export const POLL_INTERVAL_MS = 30 * 1000;
 export const MAINLINE_REF = "origin/main";
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
-// Glob magic gives "**" the same meaning it has in a GitHub Actions path filter.
 export function pathspecsOf(paths) {
   return paths.map((path) => `:(glob)${path}`);
 }
@@ -55,7 +48,6 @@ export function buildShaOf(imageConfig) {
   return COMMIT_SHA.test(sha) ? sha : null;
 }
 
-// observation: { kind: "serving", serving, includesRequired } | { kind: "unreadable", reason }
 export function decide({ required, onMainline, observation, elapsedMs, timeoutMs }) {
   if (!onMainline) {
     return {
@@ -225,7 +217,6 @@ function observeSafeProxy({ projectId, region, service, repo }, required) {
       return { kind: "unreadable", reason: `${image} records no SDP_BUILD_SHA.` };
     }
     if (!hasCommit(serving)) {
-      // Safe Proxy can serve a main commit pushed after this job checked out.
       run("git", ["fetch", "--quiet", "--no-tags", "origin", serving]);
     }
     if (!hasCommit(serving)) {

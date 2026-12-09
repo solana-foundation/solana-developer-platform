@@ -219,9 +219,6 @@ jobs:
           echo "image=${resolved_image}" >> "${GITHUB_OUTPUT}"
           echo "Deploying ${tagged_image} as ${resolved_image}" >> "${GITHUB_STEP_SUMMARY}"
 
-      # Safe Proxy deploys from its own workflows. Nothing below changes beta until its Safe Proxy
-      # serves a commit that contains the latest Safe Proxy change in this one; see
-      # docs/ops/release-operations.md, "Safe Proxy".
       - name: Wait until Safe Proxy serves the commit this deploy needs
         id: safe_proxy
         if: steps.image.outcome == 'success'

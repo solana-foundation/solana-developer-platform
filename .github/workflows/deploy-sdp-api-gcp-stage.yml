@@ -27,7 +27,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
-        # Full history orders this commit against the commit Safe Proxy serves.
         with:
           fetch-depth: 0
 
@@ -100,9 +99,6 @@ jobs:
       - name: Install crane
         uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
 
-      # Safe Proxy deploys from its own workflows. Nothing below changes stage until its Safe Proxy
-      # serves a commit that contains the latest Safe Proxy change in this one; see
-      # docs/ops/release-operations.md, "Safe Proxy".
       - name: Wait until Safe Proxy serves the commit this deploy needs
         timeout-minutes: 28
         env:

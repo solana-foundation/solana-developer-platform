@@ -409,9 +409,6 @@ jobs:
           ORIGIN_IMAGE="ghcr.io/${{ github.repository_owner }}/sdp/sdp-api@${IMAGE##*@}"
           cosign verify "${ORIGIN_IMAGE}" "${verify_flags[@]}"
 
-      # Safe Proxy deploys from its own workflows. Nothing below changes prod until its Safe Proxy
-      # serves a commit that contains the latest Safe Proxy change in this one; see
-      # docs/ops/release-operations.md, "Safe Proxy".
       - name: Wait until Safe Proxy serves the commit this deploy needs
         timeout-minutes: 28
         env:
