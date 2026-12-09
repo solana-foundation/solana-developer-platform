@@ -193,11 +193,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     }
   }
 
-  async function issuedId(
-    name: string,
-    credentialId: string,
-    signal: AbortSignal
-  ): Promise<CredentialVersionId> {
+  function issuedId(name: string, credentialId: string): CredentialVersionId {
     const id = parseVersionRef(name, location, projectSpellings);
     if (id === null || id.credentialId !== credentialId) {
       throw storeUnavailable("secret manager answered another version");
@@ -205,12 +201,11 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     return id;
   }
 
-  async function issuedVersion(
+  function issuedVersion(
     answered: z.infer<typeof versionSchema>,
-    credentialId: string,
-    signal: AbortSignal
-  ): Promise<CredentialVersion> {
-    const id = await issuedId(answered.name, credentialId, signal);
+    credentialId: string
+  ): CredentialVersion {
+    const id = issuedId(answered.name, credentialId);
     return {
       ref: versionName(location, id),
       version: id.version,
@@ -231,7 +226,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     );
     if (response.status === 404) throw storeRefusal("not_found");
     const added = await json("secret manager", response, namedResourceSchema);
-    return issuedId(added.name, credentialId, signal);
+    return issuedId(added.name, credentialId);
   }
 
   async function readVersion(
@@ -241,7 +236,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     const response = await call("GET", versionName(location, id), null, signal);
     if (response.status === 404) throw storeRefusal("not_found");
     const version = await json("secret manager", response, versionSchema);
-    return issuedVersion(version, id.credentialId, signal);
+    return issuedVersion(version, id.credentialId);
   }
 
   async function listVersions(
@@ -263,7 +258,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
       if (response.status === 404 && pageToken === undefined) throw storeRefusal("not_found");
       const page = await json("secret manager", response, versionPageSchema);
       for (const version of page.versions) {
-        versions.push(await issuedVersion(version, credentialId, signal));
+        versions.push(issuedVersion(version, credentialId));
       }
       pageToken = page.nextPageToken;
     } while (pageToken !== undefined);
@@ -303,7 +298,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
             throw storeUnavailable(`secret manager 400 ${status}`);
           }
           const changed = await json("secret manager", response, versionSchema);
-          return issuedVersion(changed, credentialId, signal);
+          return issuedVersion(changed, credentialId);
         }
         default: {
           const unreachable: never = change;
@@ -353,7 +348,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
         throw storeUnavailable(`secret manager 400 ${status}`);
       }
       const accessed = await json("secret manager", response, accessedVersionSchema);
-      const answered = await issuedId(accessed.name, id.credentialId, signal);
+      const answered = issuedId(accessed.name, id.credentialId);
       if (answered.version !== id.version) {
         throw storeUnavailable("secret manager answered another version");
       }
