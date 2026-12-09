@@ -1,10 +1,7 @@
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import {
-  isModuleInReleaseChannel,
   isRampProviderInReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
-  type SdpModule,
-  type SdpPreviewableModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import type { Adapter } from "flags";
@@ -13,17 +10,13 @@ import { type DashboardFlagEntities, defineDashboardFlags } from "./definitions"
 
 type DashboardFlags = ReturnType<typeof defineDashboardFlags>;
 
-/** What caps each flag: a module's stage, a ramp provider's own stage, or nothing. */
-type FlagCap =
-  | { module: Exclude<SdpModule, "ramps"> }
-  | { rampProvider: RampProviderId }
-  | "uncapped";
+/** What caps each flag: a ramp provider's own stage, or nothing. */
+type FlagCap = { rampProvider: RampProviderId } | "uncapped";
 
 const FLAG_CAPS = {
   homepageOpenSignup: "uncapped",
   sandboxOnBeta: "uncapped",
   betaLabel: "uncapped",
-  assetProfiles: { module: "issuance" },
   rampProviderMoonpay: { rampProvider: "moonpay" },
   rampProviderStripe: { rampProvider: "stripe" },
 } as const satisfies Record<keyof DashboardFlags, FlagCap>;
@@ -36,15 +29,13 @@ const vercelServesOn: Adapter<boolean, DashboardFlagEntities> = {
 
 function defineFlags(
   releaseChannel: SdpReleaseChannel,
-  rampProviderMaturity: Record<RampProviderId, SdpReleaseChannel> = SDP_RAMP_PROVIDER_MATURITY,
-  previewModules: readonly SdpPreviewableModule[] = []
+  rampProviderMaturity: Record<RampProviderId, SdpReleaseChannel>
 ) {
   return defineDashboardFlags({
     releaseChannel: () => releaseChannel,
     rampProviderMaturity,
     vercel: () => vercelServesOn,
     identify: () => ({}),
-    previewModules: async () => previewModules,
   });
 }
 
@@ -62,9 +53,6 @@ async function decideAll(flags: DashboardFlags): Promise<Record<string, boolean>
 
 function inReleaseChannel(releaseChannel: SdpReleaseChannel, cap: FlagCap): boolean {
   if (cap === "uncapped") return true;
-  if ("module" in cap) {
-    return isModuleInReleaseChannel(releaseChannel, cap.module, SDP_RAMP_PROVIDER_MATURITY);
-  }
   return isRampProviderInReleaseChannel(
     releaseChannel,
     cap.rampProvider,
@@ -83,44 +71,23 @@ const RAMP_PROVIDER_FLAG_NAMES = {
 
 describe("defineDashboardFlags", () => {
   it("classifies every flag it declares", () => {
-    expect(Object.keys(defineFlags("experimental")).sort()).toEqual(Object.keys(FLAG_CAPS).sort());
+    expect(Object.keys(defineFlags("experimental", SDP_RAMP_PROVIDER_MATURITY)).sort()).toEqual(
+      Object.keys(FLAG_CAPS).sort()
+    );
   });
 
   it("delegates every flag to its Vercel decision on experimental", async () => {
-    const values = await decideAll(defineFlags("experimental"));
+    const values = await decideAll(defineFlags("experimental", SDP_RAMP_PROVIDER_MATURITY));
     expect(Object.entries(values).filter(([, value]) => !value)).toEqual([]);
   });
 
   it.each(EXCLUDED_FROM_STABLE)("serves %s off on stable whatever Vercel says", async (name) => {
-    const values = await decideAll(defineFlags("stable"));
+    const values = await decideAll(defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY));
     expect(values[name]).toBe(false);
   });
 
-  it("never opens an experimental module on stable, whatever the allowlist names", async () => {
-    const allowlisted = await decideAll(
-      defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY, ["earn", "issuance"])
-    );
-    expect(allowlisted.assetProfiles).toBe(false);
-  });
-
-  it("never asks for the allowlist where nothing is a private preview", async () => {
-    let asked = 0;
-    const flags = defineDashboardFlags({
-      releaseChannel: () => "experimental",
-      rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
-      vercel: () => vercelServesOn,
-      identify: () => ({}),
-      previewModules: async () => {
-        asked += 1;
-        return [];
-      },
-    });
-    await decideAll(flags);
-    expect(asked).toBe(0);
-  });
-
   it("keeps uncapped flags on Vercel's decision on stable", async () => {
-    const values = await decideAll(defineFlags("stable"));
+    const values = await decideAll(defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY));
     const delegated = Object.keys(FLAG_CAPS).filter((name) => !EXCLUDED_FROM_STABLE.includes(name));
     expect(delegated.sort()).toEqual(["betaLabel", "homepageOpenSignup", "sandboxOnBeta"]);
     for (const name of delegated) {

@@ -53,7 +53,6 @@ const MODULE_PROBES = {
 const ALL_FLAGS_ON = {
   PRIVATE_CHANNELS_ENABLED: "true",
   HELIUS_RINGS_ENABLED: "true",
-  SDP_FLAG_ASSET_PROFILES: "true",
 };
 
 // Each probe is a distinct client, so the per-address anonymous rate limit
