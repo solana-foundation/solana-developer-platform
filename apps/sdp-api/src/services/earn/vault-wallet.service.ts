@@ -51,7 +51,7 @@ import {
 } from "./vault-execution.service";
 import { assertVaultExposureWithinCap } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
-import { rethrowVaultProviderFailure } from "./vault-refusals";
+import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
 import { ranTokenAccountShort, rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
@@ -743,11 +743,7 @@ export async function buildWalletWithdrawalTransaction(
       unsigned = await simulateAndCompile();
     } catch (compactError) {
       if (!(compactError instanceof VaultTransactionTooLargeError)) throw compactError;
-      throw badRequest(
-        fee.kind === "caller-provided"
-          ? "This vault withdrawal cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner can always exit."
-          : "This vault withdrawal cannot fit in one Solana transaction, even with a compact request binding."
-      );
+      throw withdrawalTooLargeRefusal(fee);
     }
   }
 
