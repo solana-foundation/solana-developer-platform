@@ -60,7 +60,6 @@ the KV `cache` store (Redis):
 | -------------------------------------- | --------- | ----------------------- | --------------------- |
 | Readings (`cache:network:readings:v3`) | 3 hours   | up to 48 hours old      | 5 minutes             |
 | Health (`cache:network:health:v3`)     | 2 minutes | up to 3 minutes old     | 1 minute              |
-
 - A stale copy answers at once while one refresh runs behind it; a request only
   waits when no copy can be served. That refresh goes to the request's
   background runner (`executionCtx.waitUntil`), so a shutdown drains it instead
