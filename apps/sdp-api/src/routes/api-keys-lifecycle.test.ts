@@ -172,11 +172,11 @@ function revoke(keyId: string) {
 }
 
 /**
- * Waits until `waiters` statements containing `fragment` are blocked on a lock
- * in this worker's database. Matching the statement text, not any lock waiter,
- * keeps an unrelated wait from satisfying it.
+ * Waits until a statement containing `fragment` is blocked on a lock in this
+ * worker's database. Matching the statement text, not any lock waiter, keeps
+ * an unrelated wait from satisfying it.
  */
-async function untilWaitingOn(fragment: string, waiters: number): Promise<void> {
+async function untilWaitingOn(fragment: string): Promise<void> {
   for (let attempt = 0; attempt < 250; attempt++) {
     const waiting = await getDb(env).queryOne<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM pg_stat_activity
@@ -187,17 +187,39 @@ async function untilWaitingOn(fragment: string, waiters: number): Promise<void> 
       [fragment]
     );
     if (!waiting) throw new Error("COUNT(*) returned no row");
-    if (waiting.count >= waiters) return;
+    if (waiting.count > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`Fewer than ${waiters} statements containing ${fragment} waited on a lock`);
+  throw new Error(`No statement containing ${fragment} started waiting on a lock`);
 }
 
 /**
- * Holds the target key's row lock in a transaction of its own until
- * `release` is called, so real requests queue behind it in a chosen order.
+ * Waits until a statement in this worker's database is blocked by the session
+ * running a statement containing `fragment`, whichever lock it queues on.
  */
-async function holdKeyRow(keyId: string): Promise<{ release: () => Promise<void> }> {
+async function untilQueuedBehind(fragment: string): Promise<void> {
+  for (let attempt = 0; attempt < 250; attempt++) {
+    const queued = await getDb(env).queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS count
+         FROM pg_stat_activity waiter
+         JOIN pg_stat_activity blocker ON blocker.pid = ANY(pg_blocking_pids(waiter.pid))
+        WHERE waiter.datname = current_database()
+          AND position($1 in blocker.query) > 0`,
+      [fragment]
+    );
+    if (!queued) throw new Error("COUNT(*) returned no row");
+    if (queued.count > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`No statement queued behind one containing ${fragment}`);
+}
+
+/**
+ * Holds the target key's row lock in a transaction of its own while `queue`
+ * sends requests, so they wait behind it in a chosen order. The lock is
+ * released when `queue` settles, whether or not it threw.
+ */
+async function withKeyRowHeld<T>(keyId: string, queue: () => Promise<T>): Promise<T> {
   let release: () => void = () => {};
   const released = new Promise<void>((resolve) => {
     release = resolve;
@@ -212,12 +234,12 @@ async function holdKeyRow(keyId: string): Promise<{ release: () => Promise<void>
     await released;
   });
   await holding;
-  return {
-    release: async () => {
-      release();
-      await transaction;
-    },
-  };
+  try {
+    return await queue();
+  } finally {
+    release();
+    await transaction;
+  }
 }
 
 describe("API key lifecycle", () => {
@@ -564,15 +586,16 @@ describe("API key lifecycle", () => {
 
     it("answers a rotation queued behind another with its replacement", async () => {
       await insertKey({ id: TARGET_KEY_ID });
-      const holder = await holdKeyRow(TARGET_KEY_ID);
 
-      const first = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak", 1);
-      const second = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak", 2);
-      await holder.release();
+      const queued = await withKeyRowHeld(TARGET_KEY_ID, async () => {
+        const first = rotate(TARGET_KEY_ID);
+        await untilWaitingOn("FOR UPDATE OF ak");
+        const second = rotate(TARGET_KEY_ID);
+        await untilQueuedBehind("FOR UPDATE OF ak");
+        return [first, second] as const;
+      });
 
-      const responses = await Promise.all([first, second]);
+      const responses = await Promise.all(queued);
       const created = required(responses.find((response) => response.status === 201));
       const refused = required(responses.find((response) => response.status === 409));
       const { apiKey } = successResponseSchema(rotateApiKeyResponseSchema).parse(
@@ -630,13 +653,14 @@ describe("API key lifecycle", () => {
     // audit ledger's transaction) and queue on the key's row lock in order.
     it("revokes only the predecessor when a rotation queued first", async () => {
       await insertKey({ id: TARGET_KEY_ID });
-      const holder = await holdKeyRow(TARGET_KEY_ID);
 
-      const rotation = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak", 1);
-      const revocation = revoke(TARGET_KEY_ID);
-      await untilWaitingOn("SET status = 'deactivated'", 1);
-      await holder.release();
+      const [rotation, revocation] = await withKeyRowHeld(TARGET_KEY_ID, async () => {
+        const rotation = rotate(TARGET_KEY_ID);
+        await untilWaitingOn("FOR UPDATE OF ak");
+        const revocation = revoke(TARGET_KEY_ID);
+        await untilWaitingOn("SET status = 'deactivated'");
+        return [rotation, revocation] as const;
+      });
 
       expect((await rotation).status).toBe(201);
       expect((await revocation).status).toBe(200);
@@ -646,13 +670,14 @@ describe("API key lifecycle", () => {
 
     it("rotates nothing when a revocation queued first", async () => {
       await insertKey({ id: TARGET_KEY_ID });
-      const holder = await holdKeyRow(TARGET_KEY_ID);
 
-      const revocation = revoke(TARGET_KEY_ID);
-      await untilWaitingOn("SET status = 'deactivated'", 1);
-      const rotation = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak", 1);
-      await holder.release();
+      const [revocation, rotation] = await withKeyRowHeld(TARGET_KEY_ID, async () => {
+        const revocation = revoke(TARGET_KEY_ID);
+        await untilWaitingOn("SET status = 'deactivated'");
+        const rotation = rotate(TARGET_KEY_ID);
+        await untilWaitingOn("FOR UPDATE OF ak");
+        return [revocation, rotation] as const;
+      });
 
       expect((await revocation).status).toBe(200);
       expect((await rotation).status).toBe(404);
