@@ -18,6 +18,7 @@ import {
   signTransactionMessageWithSigners,
 } from "@solana/kit";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { toEarnVaultTransactionPlan } from "./client";
 import { vedaClusterConfig } from "./programs";
 import { VEDA_REQUEST_WITHDRAW_DISCRIMINATOR } from "./queue-rent";
@@ -150,6 +151,13 @@ async function readSurfpoolClock(): Promise<{ slot: bigint; unixTimestamp: bigin
   };
 }
 
+// Loose: the pass-through forwards every field it does not rewrite.
+const forwardedRpcRequestSchema = z.looseObject({
+  method: z.string(),
+  params: z.array(z.unknown()).optional(),
+});
+const forwardedRpcResponseSchema = z.looseObject({ result: z.unknown().optional() });
+
 async function proxyRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -161,16 +169,13 @@ async function proxyRequest(
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   const body = Buffer.concat(chunks).toString("utf8");
-  const rpcRequest = JSON.parse(body) as {
-    method?: string;
-    params?: Array<Record<string, unknown> | unknown>;
-  };
+  const rpcRequest = forwardedRpcRequestSchema.parse(JSON.parse(body));
   const upstream = await fetch(RPC_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
   });
-  const payload = (await upstream.json()) as { result?: unknown };
+  const payload = forwardedRpcResponseSchema.parse(await upstream.json());
 
   // Surfpool 1.7+ reports each response at the slot its commitment reads
   // (surfpool#889), and a paused-clock time travel moves the Clock without
@@ -182,7 +187,7 @@ async function proxyRequest(
     const confirmedSlot = await rpcCall<number>("getSlot", [{ commitment: "confirmed" }]);
     if (requestedSlot === confirmedSlot) {
       const clock = await readSurfpoolClock();
-      payload.result = Number(reportedUnixSecond ?? clock.unixTimestamp) as never;
+      payload.result = Number(reportedUnixSecond ?? clock.unixTimestamp);
     }
   }
 
