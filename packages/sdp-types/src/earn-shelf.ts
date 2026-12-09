@@ -12,15 +12,16 @@ export const EARN_MIN_DEPOSIT_TVL_USD = 10_000_000;
 // for JSON numbers outside JavaScript's finite range.
 const depositTvlSchema = z.number().min(EARN_MIN_DEPOSIT_TVL_USD).max(Number.MAX_SAFE_INTEGER);
 
-/**
- * Whether a stored `tvlUsd` is a figure the floor can compare against: a
- * finite number the stored schema could hold. A value beyond JavaScript's
- * safe range is a metadata error rather than a huge balance, so classification
- * reads it as no figure at all — the same upper bound the SQL listing filter
- * and deposit admission agree on.
- */
+// A figure the floor can compare against, before the floor is applied: a
+// finite number the stored schema could hold. Values outside this range are
+// metadata errors rather than balances, so classification reads them as no
+// figure at all — the same upper bound the SQL listing filter and deposit
+// admission agree on.
+const comparableTvlUsdSchema = z.number().finite().max(Number.MAX_SAFE_INTEGER);
+
+/** Whether a stored `tvlUsd` is a figure the floor can compare against. */
 export function isComparableEarnTvlUsd(tvlUsd: unknown): boolean {
-  return typeof tvlUsd === "number" && Number.isFinite(tvlUsd) && tvlUsd <= Number.MAX_SAFE_INTEGER;
+  return comparableTvlUsdSchema.safeParse(tvlUsd).success;
 }
 
 /**
