@@ -1,4 +1,7 @@
-import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
+import {
+  FIREBLOCKS_CSR_OPEN_STATUSES,
+  PROVIDER_CREDENTIAL_UNENDED_STATUSES,
+} from "@sdp/types/custody";
 import {
   HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
   HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
@@ -28,6 +31,7 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
+const OPEN_CSR = `status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -308,8 +312,7 @@ async function retireWithin(
 
   const csrKeys = await tx.execute(
     `UPDATE fireblocks_csr_requests SET expires_at = sdp_iso_now()
-     WHERE organization_id = ? AND status = 'active'
-       AND provider_credential_id IS NOT NULL AND key_version_ref IS NOT NULL
+     WHERE organization_id = ? AND ${OPEN_CSR} AND provider_credential_id IS NOT NULL
        AND expires_at > sdp_iso_now()`,
     [organizationId]
   );
