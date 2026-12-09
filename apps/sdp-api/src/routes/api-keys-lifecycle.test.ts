@@ -444,7 +444,7 @@ describe("API key lifecycle", () => {
 
       expect(response.status).toBe(400);
       expect(errorBody.parse(await response.json()).error.message).toContain(
-        "gracePeriodHours is no longer accepted"
+        'Unrecognized key: "gracePeriodHours"'
       );
       expect(required(await readKey(TARGET_KEY_ID)).status).toBe("active");
       expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
