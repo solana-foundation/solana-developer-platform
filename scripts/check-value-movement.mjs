@@ -194,35 +194,21 @@ export const CAPABILITIES = [
   },
   {
     id: "http-sender",
-    why: "Sends provider requests over HTTP with whatever auth its target adds; only the Safe Proxy sender and the unstored-candidate sender may build one.",
+    why: "Sends provider requests over HTTP with whatever auth its target adds; only the Safe Proxy sender may build one.",
     symbols: [{ file: "packages/sdp-custody/src/http-sender.ts", name: "createHttpSender" }],
     owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing/safe-proxy-sender.ts`,
-      `${API}/services/custody/signing/unstored-candidate-sender.ts`,
-    ],
-  },
-  {
-    id: "unstored-candidate-sender",
-    why: "Reaches a provider from the API with a credential not yet stored; only Fireblocks vault discovery may, until it reads a stored credential through Safe Proxy.",
-    symbols: [
-      {
-        file: `${API}/services/custody/signing/unstored-candidate-sender.ts`,
-        name: "createUnstoredCandidateSender",
-      },
-    ],
-    owners: [`${API}/services/custody/signing/unstored-candidate-sender.ts`],
-    allow: [`${API}/services/custody/fireblocks-registration.service.ts`],
+    allow: [`${API}/services/custody/signing/safe-proxy-sender.ts`],
   },
   {
     id: "provider-check-sender",
-    why: "Builds a sender under a Connection's credential outside the custody client; only the credential checks, the policy read and installation's vault reads may.",
+    why: "Builds a sender under a stored credential outside the custody client; only the credential checks, the policy read, installation's vault reads and Fireblocks vault discovery may.",
     symbols: [
       { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "providerCheckSender" },
     ],
     owners: [`${API}/services/custody/signing/admitted-signer.ts`],
     allow: [
       `${API}/services/custody/byok-credential.ts`,
+      `${API}/services/custody/fireblocks-registration.service.ts`,
       `${API}/services/custody/privy-credential.ts`,
       `${API}/services/custody/provider-policy.ts`,
       `${API}/services/provider-credential-installation.service.ts`,

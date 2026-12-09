@@ -20,9 +20,11 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  * - Other Secret Manager Credentials (Helius Rings): no container scan owns
  *   them, so each version moves into `secret_retirements` for
  *   `retire-secrets`, and the row stops naming it.
- * - Ciphertext held in Postgres (`encrypted_db` Credentials, Fireblocks CSR
- *   keys, private channel SPC credentials): erased in place, which is how
- *   each of those stores already ends.
+ * - Fireblocks CSR keys in Safe Proxy: expired, so `retire-secrets` destroys
+ *   every version of a CSR no Credential took over.
+ * - Ciphertext held in Postgres (`encrypted_db` Credentials, private channel
+ *   SPC credentials): erased in place, which is how each of those stores
+ *   already ends.
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
@@ -50,7 +52,9 @@ const HOLDS_SECRETS = `(
   OR EXISTS (SELECT 1 FROM helius_rings_connections h
     WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
-    WHERE csr.organization_id = o.id AND csr.encrypted_private_key IS NOT NULL)
+    WHERE csr.organization_id = o.id AND csr.status = 'active'
+      AND csr.provider_credential_id IS NOT NULL AND csr.key_version_ref IS NOT NULL
+      AND csr.expires_at > sdp_iso_now())
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
@@ -303,8 +307,10 @@ async function retireWithin(
   }
 
   const csrKeys = await tx.execute(
-    `UPDATE fireblocks_csr_requests SET status = 'archived', encrypted_private_key = NULL
-     WHERE organization_id = ? AND encrypted_private_key IS NOT NULL`,
+    `UPDATE fireblocks_csr_requests SET expires_at = sdp_iso_now()
+     WHERE organization_id = ? AND status = 'active'
+       AND provider_credential_id IS NOT NULL AND key_version_ref IS NOT NULL
+       AND expires_at > sdp_iso_now()`,
     [organizationId]
   );
   const privateChannelCredentials = await tx.execute(

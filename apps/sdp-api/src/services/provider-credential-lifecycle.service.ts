@@ -34,6 +34,7 @@ import {
 } from "@/services/custody/byok-credential";
 import {
   type RegistrationSecret,
+  registrationCredentialId,
   resolveRegistrationSecret,
   retireFireblocksCsr,
   storeRegistrationSecret,
@@ -221,7 +222,7 @@ async function submitRotationCandidate(
   fingerprint: string
 ): Promise<ProviderCredentialRotationResult> {
   const c = context.c;
-  const candidateId = `pcred_${crypto.randomUUID()}`;
+  const candidateId = registrationCredentialId(secret);
   const auditIntent = await context.audit.beginCritical(c, {
     organizationId: context.organizationId,
     userId: context.userId,
@@ -238,10 +239,10 @@ async function submitRotationCandidate(
   let stored: StoredCredentialSecret;
   let existingSecretRef: string | null;
   try {
-    existingSecretRef = await context.store.findGcpContainerRef(
-      context.organizationId,
-      current.credential.id
-    );
+    existingSecretRef =
+      secret.provider === "privy"
+        ? await context.store.findGcpContainerRef(context.organizationId, current.credential.id)
+        : null;
     stored = existingSecretRef
       ? { storageBackend: "gcp_secret_manager", secretRef: existingSecretRef }
       : prepareRotationSecret(c, candidateId);
@@ -1873,12 +1874,7 @@ async function writeRotationSecret(
   target: { secretRef: string; existing: boolean }
 ): Promise<StoredCredentialSecret> {
   try {
-    const secretVersionRef = await storeRegistrationSecret(context.c.env, secret, {
-      organizationId: context.organizationId,
-      credentialId: candidateId,
-      secretRef: target.secretRef,
-      existing: target.existing,
-    });
+    const secretVersionRef = await storeRegistrationSecret(context.c.env, secret, target);
     return { storageBackend: "gcp_secret_manager", secretRef: target.secretRef, secretVersionRef };
   } catch (error) {
     logLifecycleFailure(context.c, "secret_write", candidateId, error);

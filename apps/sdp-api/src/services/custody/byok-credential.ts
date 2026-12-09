@@ -1,12 +1,10 @@
-import { createPrivateKey } from "node:crypto";
 import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import type { Sender } from "@sdp/custody/provider";
 import { checkFireblocksCredential } from "@sdp/custody/providers/fireblocks/credential";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
-import type { ByokCustodyProvider } from "@sdp/types/custody";
 import { z } from "zod";
-import { badRequest, internalError } from "@/lib/errors";
+import { internalError } from "@/lib/errors";
 import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
 import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
@@ -19,17 +17,12 @@ export const privyAuthenticationSchema = z
   })
   .strict();
 
-const fireblocksAuthenticationSchema = z
+export const fireblocksRegistrationSchema = z
   .object({
     apiKey: z.string().trim().min(1).max(4096),
-    apiSecretPem: z.string().trim().min(1).max(16384),
     vaultAccountId: z.string().trim().regex(/^\d+$/).max(100),
+    signingKeyId: z.string().regex(/^fbcsr_[a-f0-9-]{36}$/),
   })
-  .strict();
-
-export const fireblocksRegistrationSchema = fireblocksAuthenticationSchema
-  .omit({ apiSecretPem: true })
-  .extend({ signingKeyId: z.string().regex(/^fbcsr_[a-f0-9-]{36}$/) })
   .strict();
 
 export const byokRegistrationSchema = z.discriminatedUnion("provider", [
@@ -38,50 +31,6 @@ export const byokRegistrationSchema = z.discriminatedUnion("provider", [
 ]);
 export type ByokRegistration = z.infer<typeof byokRegistrationSchema>;
 export type ByokCredentialFields = ByokRegistration["fields"];
-
-export type ByokCredentialSecretFields =
-  | z.infer<typeof privyAuthenticationSchema>
-  | z.infer<typeof fireblocksAuthenticationSchema>;
-export function credentialPayload(
-  provider: ByokCustodyProvider,
-  fields: ByokCredentialSecretFields
-): Record<string, string> {
-  switch (provider) {
-    case "privy":
-      return parseCredentialFields(privyAuthenticationSchema, fields);
-    case "fireblocks":
-      return fireblocksPayload(parseCredentialFields(fireblocksAuthenticationSchema, fields));
-    default: {
-      const unhandled: never = provider;
-      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
-    }
-  }
-}
-
-function parseCredentialFields<Schema extends z.ZodTypeAny>(
-  schema: Schema,
-  fields: ByokCredentialSecretFields
-): z.infer<Schema> {
-  const parsed = schema.safeParse(fields);
-  if (!parsed.success) throw badRequest("Invalid provider credential fields");
-  return parsed.data;
-}
-
-/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
-function fireblocksPayload(
-  fields: z.infer<typeof fireblocksAuthenticationSchema>
-): z.infer<typeof fireblocksAuthenticationSchema> {
-  let apiSecretPem: string;
-  try {
-    const key = createPrivateKey(fields.apiSecretPem.replace(/\\n/g, "\n"));
-    if (key.asymmetricKeyType !== "rsa" || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
-      throw new Error("Invalid RSA key");
-    apiSecretPem = key.export({ type: "pkcs8", format: "pem" }).toString();
-  } catch {
-    throw badRequest("Fireblocks requires an unencrypted RSA private key in PEM format");
-  }
-  return { ...fields, apiSecretPem };
-}
 
 type CredentialDisplayMetadata = {
   appIdSuffix?: string;

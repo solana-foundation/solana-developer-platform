@@ -25,6 +25,7 @@ import {
 } from "@/services/custody/byok-credential";
 import {
   type RegistrationSecret,
+  registrationCredentialId,
   resolveRegistrationSecret,
   retireFireblocksCsr,
   storeRegistrationSecret,
@@ -360,7 +361,7 @@ async function prepareSetup(
 async function persistPreparedSubmission(
   prepared: PreparedSubmission
 ): Promise<ProviderCredentialSubmissionResult> {
-  const providerCredentialId = `pcred_${crypto.randomUUID()}`;
+  const providerCredentialId = registrationCredentialId(prepared.registration);
   const connectionId =
     prepared.preflightPlan.kind === "replacement"
       ? prepared.preflightPlan.connection.id
@@ -381,7 +382,7 @@ async function persistPreparedSubmission(
 
   try {
     const existingSecretRef =
-      prepared.preflightPlan.kind === "replacement"
+      prepared.preflightPlan.kind === "replacement" && prepared.registration.provider === "privy"
         ? ((await prepared.store.findGcpContainerRef(
             prepared.organizationId,
             prepared.preflightPlan.currentCredential.id
@@ -481,12 +482,7 @@ async function writeSubmissionSecret(
     const secretVersionRef = await storeRegistrationSecret(
       submission.c.env,
       submission.registration,
-      {
-        organizationId: submission.organizationId,
-        credentialId: submission.providerCredentialId,
-        secretRef,
-        existing: submission.existingSecretRef !== undefined,
-      }
+      { secretRef, existing: submission.existingSecretRef !== undefined }
     );
     return { storageBackend: "gcp_secret_manager", secretRef, secretVersionRef };
   } catch (error) {
