@@ -26,7 +26,7 @@ export const CUSTOMER_WALLET_SEARCH = "min-w-0 flex-1 @2xl:w-56 @2xl:flex-none";
  * (`EARN_TABLE_FRAME`).
  */
 export const CUSTOMER_TABLE_FRAME =
-  "min-w-0 [--table-cell-padding-x-edge:0px] [--table-cell-padding-x:10px] [--table-row-bg-hover:transparent]";
+  "min-w-0 [--table-cell-padding-x-edge:0rem] [--table-cell-padding-x:0.625rem] [--table-row-bg-hover:transparent]";
 
 /** The By wallet table's columns from 56rem, where it replaces the phone's two-line rows. */
 export const CUSTOMER_WALLET_COLUMNS = {

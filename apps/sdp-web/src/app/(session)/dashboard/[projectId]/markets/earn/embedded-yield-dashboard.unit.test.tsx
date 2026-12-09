@@ -242,7 +242,13 @@ describe("Earn Customers", () => {
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
       "Euro Yield1 wallet1 position<0.01 EURC"
     );
-    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, <0.01 EURC");
+    const value = walletTable().getAllByRole("cell").at(-1);
+    expect(value?.textContent).toBe("5.91 USDC, <0.01 EURC");
+    // A value too wide for its cell wraps between mints, never inside an amount.
+    expect(value?.className).toContain("whitespace-normal");
+    expect(
+      Array.from(value?.querySelectorAll(".whitespace-nowrap") ?? [], (part) => part.textContent)
+    ).toEqual(["5.91 USDC", "<0.01 EURC"]);
 
     fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
     const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));

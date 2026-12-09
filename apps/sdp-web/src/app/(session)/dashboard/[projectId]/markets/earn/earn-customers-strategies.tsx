@@ -45,7 +45,7 @@ function QuietAction({ children, className, ...props }: ComponentProps<"button">
       {children}
       <ArrowUpRightIcon
         aria-hidden="true"
-        className="size-3.5 shrink-0 text-tertiary transition-[translate,color] group-hover/action:translate-x-[3px] group-hover/action:-translate-y-[3px] group-hover/action:text-primary motion-reduce:transition-none"
+        className="size-3.5 shrink-0 text-tertiary transition-[translate,color] group-hover/action:translate-x-0.75 group-hover/action:-translate-y-0.75 group-hover/action:text-primary motion-reduce:transition-none"
       />
     </button>
   );
@@ -235,7 +235,10 @@ function CustomerStrategy({
         onClick={() => onToggle(row.id)}
         type="button"
       >
-        {asset ? <TokenMark mint={asset.mint} size="row" symbol={asset.symbol} /> : null}
+        {/* The design's 28px row mark, on `md`'s monogram. */}
+        {asset ? (
+          <TokenMark className="size-7" mint={asset.mint} size="md" symbol={asset.symbol} />
+        ) : null}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="break-words font-medium">{row.name}</span>
           <span className="text-xs text-secondary tabular-nums">

@@ -10,7 +10,7 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { CheckIcon, CircleAlertIcon, CopyIcon, type LucideIcon } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import { RecordFacts } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import {
@@ -22,10 +22,11 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useCopy } from "@/lib/use-copy";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
+  CUSTOMER_HOLDING_SEPARATOR,
   type CustomerHolding,
   type CustomerStrategyRow,
   type CustomerWalletRow,
-  formatCustomerHolding,
+  customerHoldingParts,
 } from "./earn-customers-data";
 import { EARN_TABLE } from "./earn-table-layout";
 import {
@@ -51,6 +52,13 @@ const COMPACT_VIEWPORT = "(max-width: 767px)";
 const WALLET_CELL = cn(PAYMENTS_TABLE_CELL, "text-primary");
 
 type CopyStatus = "idle" | "copied" | "failed";
+
+/** A failed copy outranks the check an earlier one still shows. */
+function copyStatus(copied: boolean, failed: boolean): CopyStatus {
+  if (failed) return "failed";
+  if (copied) return "copied";
+  return "idle";
+}
 
 function copyFeedback(status: CopyStatus): { Icon: LucideIcon; label?: MessageKey } {
   switch (status) {
@@ -82,7 +90,7 @@ export function CustomerWalletAddress({
   const { copied, copy } = useCopy(1500);
   const [failed, setFailed] = useState(false);
 
-  const status: CopyStatus = failed ? "failed" : copied ? "copied" : "idle";
+  const status = copyStatus(copied, failed);
   const { Icon, label } = copyFeedback(status);
   const feedback = label === undefined ? undefined : t(label);
 
@@ -120,6 +128,7 @@ export function CustomerWalletAddress({
 /**
  * What a row holds as the design writes it, each mint by its ticker; `Could not read` in the
  * quiet ink while a position in it is unread. `bareMint` leaves off a ticker the row above names.
+ * A line breaks only between mints, so every amount stays whole.
  */
 export function CustomerHoldingValue({
   holding,
@@ -132,13 +141,21 @@ export function CustomerHoldingValue({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  return holding === undefined ? (
-    <span className={cn("text-tertiary", className)}>
-      {t("DashboardMarkets.customers.couldNotRead")}
-    </span>
-  ) : (
+  if (holding === undefined) {
+    return (
+      <span className={cn("text-tertiary", className)}>
+        {t("DashboardMarkets.customers.couldNotRead")}
+      </span>
+    );
+  }
+  return (
     <span className={cn("tabular-nums", className)}>
-      {formatCustomerHolding(holding, locale, bareMint)}
+      {customerHoldingParts(holding, locale, bareMint).map(({ key, text }, index) => (
+        <Fragment key={key}>
+          {index === 0 ? null : CUSTOMER_HOLDING_SEPARATOR}
+          <span className="whitespace-nowrap">{text}</span>
+        </Fragment>
+      ))}
     </span>
   );
 }
@@ -221,7 +238,10 @@ function strategyNames(row: CustomerWalletRow): string {
   return row.strategies.map((strategy) => strategy.name).join(", ");
 }
 
-/** Below 56rem each wallet is a two-line row: the address and its value, then its facts. */
+/**
+ * Below 56rem each wallet is a two-line row: the address and its value, then its facts. A value
+ * wider than the row has room for wraps between its mints.
+ */
 function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
   const { positions } = useCustomerCounts();
   return (
@@ -232,8 +252,8 @@ function WalletRows({ rows }: { rows: readonly CustomerWalletRow[] }) {
           key={row.address}
         >
           <span className="flex items-center justify-between gap-3 text-body text-primary">
-            <CustomerWalletAddress address={row.address} className="font-medium" />
-            <CustomerHoldingValue className="shrink-0" holding={row.holding} />
+            <CustomerWalletAddress address={row.address} className="shrink-0 font-medium" />
+            <CustomerHoldingValue className="min-w-0 text-right" holding={row.holding} />
           </span>
           <span className="text-xs text-secondary tabular-nums">
             <RecordFacts
@@ -283,7 +303,7 @@ function WalletTable({ rows }: { rows: readonly CustomerWalletRow[] }) {
               <TableCell align="right" className={WALLET_CELL} numeric>
                 {row.positionCount === undefined ? "—" : count.format(row.positionCount)}
               </TableCell>
-              <TableCell align="right" className={WALLET_CELL}>
+              <TableCell align="right" className={cn(WALLET_CELL, "whitespace-normal")}>
                 <CustomerHoldingValue holding={row.holding} />
               </TableCell>
             </TableRow>

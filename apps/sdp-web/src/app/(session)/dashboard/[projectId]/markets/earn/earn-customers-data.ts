@@ -273,6 +273,38 @@ export function formatCustomerAmount(
   return formatProviderAmount(value, locale, symbol, 2, 2);
 }
 
+/** What sits between a holding's amounts as it reads. */
+export const CUSTOMER_HOLDING_SEPARATOR = ", ";
+
+/** One amount of a holding as it reads, keyed by its mint. */
+export interface CustomerHoldingPart {
+  key: string;
+  text: string;
+}
+
+/**
+ * A holding as it reads, amount by amount: each mint's, or "0.00" alone when it holds nothing.
+ * Amounts in `bareMint` leave the ticker off.
+ *
+ * @param holding - What the row holds.
+ * @param locale - The viewer's locale.
+ * @param bareMint - The mint the row above already names.
+ * @returns Each amount as it reads, in the holding's order.
+ */
+export function customerHoldingParts(
+  holding: readonly CustomerAmount[],
+  locale: string,
+  bareMint?: string
+): readonly CustomerHoldingPart[] {
+  if (holding.length === 0) {
+    return [{ key: "none", text: formatProviderAmount("0", locale, undefined, 2, 2) }];
+  }
+  return holding.map((amount) => ({
+    key: amount.tokenMint,
+    text: formatCustomerAmount(amount, locale, amount.tokenMint === bareMint),
+  }));
+}
+
 /**
  * A holding as it reads: each mint's amount, joined. Amounts in `bareMint` leave the ticker off.
  *
@@ -286,8 +318,7 @@ export function formatCustomerHolding(
   locale: string,
   bareMint?: string
 ): string {
-  if (holding.length === 0) return formatProviderAmount("0", locale, undefined, 2, 2);
-  return holding
-    .map((amount) => formatCustomerAmount(amount, locale, amount.tokenMint === bareMint))
-    .join(", ");
+  return customerHoldingParts(holding, locale, bareMint)
+    .map(({ text }) => text)
+    .join(CUSTOMER_HOLDING_SEPARATOR);
 }
