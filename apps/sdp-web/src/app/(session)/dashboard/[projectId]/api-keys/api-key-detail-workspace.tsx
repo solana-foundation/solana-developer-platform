@@ -372,48 +372,48 @@ export function ApiKeyDetailWorkspace({
   );
 
   return (
-    <DashboardWorkspaceOverviewPanel className="flex flex-col">
+    <DashboardWorkspaceOverviewPanel className="flex flex-col pt-1 md:pt-1">
       <DashboardPageTitle title={apiKey.name} badge={badge} actions={actions} subline={subline} />
       <div
-        className="@container -mt-6 flex min-w-0 flex-col gap-8 [&>section:first-child]:pt-0"
+        className="@container flex min-w-0 flex-col gap-8 [&>section:first-child]:pt-0"
         data-api-key-detail={apiKey.id}
       >
         {(() => {
           switch (activeTab.id) {
             case "details":
               return (
-                <RecordSection
-                  title={t("DashboardCustody.apiKeyDetail.detailsTitle")}
-                  aside={controls.edit ? <EditLink keyId={apiKey.id} t={t} /> : undefined}
-                >
-                  <RecordList>
-                    <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
-                      {apiKey.keyPrefix}
-                    </RecordRow>
-                    <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
-                      {apiKey.id}
-                    </RecordRow>
-                    <RecordRow label={t("DashboardCustody.apiKeyDetail.expires")}>
-                      {apiKey.expiresAt === null
-                        ? t("DashboardCustody.apiKeysPage.expiryNone")
-                        : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
-                    </RecordRow>
-                    <RecordRow label={t("DashboardCustody.created")}>
-                      {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
-                    </RecordRow>
-                    {apiKey.description === null ? null : (
-                      <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
-                        {apiKey.description}
+                <>
+                  <RecordSection
+                    title={t("DashboardCustody.apiKeyDetail.detailsTitle")}
+                    aside={controls.edit ? <EditLink keyId={apiKey.id} t={t} /> : undefined}
+                  >
+                    <RecordList>
+                      <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
+                        {apiKey.keyPrefix}
                       </RecordRow>
-                    )}
-                  </RecordList>
-                </RecordSection>
-              );
-            case "access":
-              return (
-                <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
-                  <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
-                </RecordSection>
+                      <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
+                        {apiKey.id}
+                      </RecordRow>
+                      <RecordRow label={t("DashboardCustody.apiKeyDetail.expires")}>
+                        {apiKey.expiresAt === null
+                          ? t("DashboardCustody.apiKeysPage.expiryNone")
+                          : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
+                      </RecordRow>
+                      <RecordRow label={t("DashboardCustody.created")}>
+                        {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
+                      </RecordRow>
+                      {apiKey.description === null ? null : (
+                        <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
+                          {apiKey.description}
+                        </RecordRow>
+                      )}
+                    </RecordList>
+                  </RecordSection>
+
+                  <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
+                    <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
+                  </RecordSection>
+                </>
               );
             case "configuration":
               return (

@@ -890,7 +890,6 @@
       "statusRevoked": "Revoked",
       "tabs": {
         "details": "Details",
-        "access": "Access",
         "configuration": "Configuration"
       },
       "rotate": "Rotate key…",

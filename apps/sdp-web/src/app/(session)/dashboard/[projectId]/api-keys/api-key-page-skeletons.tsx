@@ -75,12 +75,12 @@ const API_KEY_DETAIL_ROW_IDS = [
 export function ApiKeyDetailSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel
-      className="flex flex-col"
+      className="flex flex-col pt-1 md:pt-1"
       data-loading-layout="api-key-detail"
       aria-busy="true"
     >
       <div className="flex min-w-0 flex-col gap-8">
-        <section className="flex flex-col gap-3.5 pt-5.5" data-loading-section="details">
+        <section className="flex flex-col gap-3.5" data-loading-section="details">
           <div className="flex h-8 items-center">
             <SkeletonBlock className="h-5 w-16" />
           </div>
