@@ -324,20 +324,23 @@ describe("PaymentRequestsRepository (postgres)", () => {
       try {
         const committed = await repo.createPaymentRequest(createInput({}));
         const rolledBack = await repo.createPaymentRequest(createInput({}));
-        await getDb(env)
-          .transaction(async (tx) => {
-            await createPostgresPaymentRequestsRepository(
-              asTransactionalClient(tx)
-            ).markPaymentRequest({
-              ...key(rolledBack),
-              status: "expired",
-              fulfilledByTransferId: null,
-              paidLate: false,
-              chainRead: true,
-            });
+        // Only the deliberate rollback may reject: a failed write would surface as its own error.
+        await expect(
+          getDb(env).transaction(async (tx) => {
+            required(
+              await createPostgresPaymentRequestsRepository(
+                asTransactionalClient(tx)
+              ).markPaymentRequest({
+                ...key(rolledBack),
+                status: "expired",
+                fulfilledByTransferId: null,
+                paidLate: false,
+                chainRead: true,
+              })
+            );
             throw new Error("roll back");
           })
-          .catch(() => {});
+        ).rejects.toThrow(/^roll back$/);
         required(await markExpired(committed));
         // Already closed: matches no row, so no hint.
         expect(await markExpired(committed)).toBeNull();
