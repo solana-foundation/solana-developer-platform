@@ -21,6 +21,11 @@ const CREDENTIAL = `/credentials/${CREDENTIAL_ID}`;
 const PRIVY_WRITE = { provider: "privy", payload: CUSTOMER_PRIVY };
 const FIREBLOCKS_WRITE = { provider: "fireblocks", payload: CUSTOMER_FIREBLOCKS };
 const KEY_ONLY = JSON.stringify({ apiSecretPem: CUSTOMER_FIREBLOCKS.apiSecretPem });
+const joinWrite = (secretRef: string) => ({
+  provider: "fireblocks",
+  secretRef,
+  payload: { apiKey: CUSTOMER_FIREBLOCKS.apiKey },
+});
 
 const PEM = {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
@@ -55,14 +60,12 @@ it("admits the cron caller only to listing and destroying versions", async (t) =
     [
       await post(CREDENTIAL, PRIVY_WRITE, "cron"),
       await post(`${CREDENTIAL}/versions`, PRIVY_WRITE, "cron"),
-      await post(`${CREDENTIAL}/fireblocks-csr`, {}, "cron"),
-      await post(`${CREDENTIAL}/fireblocks-api-key`, { apiKey: "cust-r8m" }, "cron"),
+      await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" }, "cron"),
       await post(`${CREDENTIAL}/versions/1/disable`, {}, "cron"),
       await get(`${CREDENTIAL}/versions`, "cron"),
       await post(`${CREDENTIAL}/versions/1/destroy`, {}, "cron"),
     ],
     [
-      refused,
       refused,
       refused,
       refused,
@@ -93,6 +96,7 @@ it("refuses a write that is not exactly its provider's authentication, and store
     [CREDENTIAL, fireblocks(EC_PEM), "credential_payload_invalid"],
     [CREDENTIAL, fireblocks("-----BEGIN PRIVATE KEY-----\nAAAA\n"), "credential_payload_invalid"],
     [`${CREDENTIAL}/versions`, fireblocks(rsaPem(1024)), "credential_payload_invalid"],
+    [`${CREDENTIAL}/generate`, { provider: "privy" }, "invalid_request"],
   ] as const;
 
   for (const [path, body, refusal] of writes) {
@@ -186,9 +190,9 @@ function derChildren(element: Buffer): Buffer[] {
   return children;
 }
 
-it("issues a CSR for a 4096-bit key it keeps as the first version, and refuses a second", async (t) => {
+it("issues a CSR for a 4096-bit key it keeps as the first version, and answers a repeat with the same ref and CSR", async (t) => {
   const { store, post } = await credentialsApp(t);
-  const issued = await post(`${CREDENTIAL}/fireblocks-csr`, {});
+  const issued = await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" });
   assert.equal(issued.status, 201);
   const { ref, csrPem } = z
     .strictObject({ ref: z.string(), csrPem: z.string() })
@@ -214,67 +218,69 @@ it("issues a CSR for a 4096-bit key it keeps as the first version, and refuses a
     format: "der",
   });
   assert.ok(storedPublicKey.equals(publicKeyInfo), "the CSR names the stored key");
-  assert.deepEqual(await post(`${CREDENTIAL}/fireblocks-csr`, {}), {
-    status: 409,
-    body: error("credential_exists"),
-  });
+  assert.deepEqual(await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" }), issued);
 });
 
-it("joins the API key to the CSR key in a new version, disables the key-only one, and refuses a repeat", async (t) => {
-  const { store, post, get } = await credentialsApp(t);
-  await store.create(CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
-  const apiKey = { apiKey: CUSTOMER_FIREBLOCKS.apiKey };
+it("refuses to generate for a credential holding a whole credential or more than one version", async (t) => {
+  const { store, post } = await credentialsApp(t);
+  await store.create(CREDENTIAL_ID, "fireblocks", JSON.stringify(CUSTOMER_FIREBLOCKS), NO_DEADLINE);
+  await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
+  await store.addVersion(OTHER_CREDENTIAL_ID, KEY_ONLY, NO_DEADLINE);
 
   assert.deepEqual(
     [
-      await post(`${CREDENTIAL}/fireblocks-api-key`, { ...apiKey, label: "ops" }),
-      await post(`${CREDENTIAL}/fireblocks-api-key`, apiKey),
-      await post(`${CREDENTIAL}/fireblocks-api-key`, { apiKey: "cust-other-r8m" }),
-      await post(`/credentials/${OTHER_CREDENTIAL_ID}/fireblocks-api-key`, apiKey),
+      await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" }),
+      await post(`/credentials/${OTHER_CREDENTIAL_ID}/generate`, { provider: "fireblocks" }),
+    ],
+    Array(2).fill({ status: 409, body: error("credential_exists") })
+  );
+  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, NO_DEADLINE)).length, 2);
+});
+
+it("joins the customer's API key to a generated key in a new version, and leaves the key-only version enabled", async (t) => {
+  const { store, post, get } = await credentialsApp(t);
+  await store.create(CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
+
+  assert.deepEqual(
+    [
+      await post(`${CREDENTIAL}/versions`, joinWrite(VERSION_1)),
       await get(`${CREDENTIAL}/versions`),
     ],
     [
-      { status: 400, body: error("invalid_request") },
       { status: 201, body: { ref: VERSION_2 } },
-      { status: 409, body: { ...error("credential_api_key_exists"), ref: VERSION_2 } },
-      { status: 404, body: error("not_found") },
       {
         status: 200,
         body: {
           versions: [
-            { ref: VERSION_1, state: "disabled" },
+            { ref: VERSION_1, state: "enabled" },
             { ref: VERSION_2, state: "enabled" },
           ],
         },
       },
     ]
   );
+  // The credential customer-credentials.test.ts signs forwarded Fireblocks calls with.
   assert.deepEqual(JSON.parse(await store.read(VERSION_2, NO_DEADLINE)), CUSTOMER_FIREBLOCKS);
 });
 
-it("settles a key-only version a landed API key step left enabled, answering the highest version's ref", async (t) => {
-  const { store, post, get } = await credentialsApp(t);
+it("joins an API key only to an enabled key-only version of the same credential, and stores nothing otherwise", async (t) => {
+  const { store, post } = await credentialsApp(t);
   await store.create(CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
   await store.addVersion(CREDENTIAL_ID, JSON.stringify(CUSTOMER_FIREBLOCKS), NO_DEADLINE);
+  await store.changeVersionState(CREDENTIAL_ID, 1, "disabled", NO_DEADLINE);
+  const otherKey = await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
+  const join = (secretRef: string) => post(`${CREDENTIAL}/versions`, joinWrite(secretRef));
 
   assert.deepEqual(
+    [await join(otherKey), await join(VERSION_1), await join(VERSION_2)],
     [
-      await post(`${CREDENTIAL}/fireblocks-api-key`, { apiKey: CUSTOMER_FIREBLOCKS.apiKey }),
-      await get(`${CREDENTIAL}/versions`),
-    ],
-    [
-      { status: 409, body: { ...error("credential_api_key_exists"), ref: VERSION_2 } },
-      {
-        status: 200,
-        body: {
-          versions: [
-            { ref: VERSION_1, state: "disabled" },
-            { ref: VERSION_2, state: "enabled" },
-          ],
-        },
-      },
+      { status: 404, body: error("not_found") },
+      { status: 404, body: error("not_found") },
+      { status: 400, body: error("credential_payload_invalid") },
     ]
   );
+  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
 });
 
 it("stores only credentials of providers whose customer credentials are in the release channel", async (t) => {
@@ -290,10 +296,10 @@ it("stores only credentials of providers whose customer credentials are in the r
 
 it("logs a credential call by its endpoint pattern and outcome, never its payload or credential id", async (t) => {
   const { store, post, logged } = await credentialsApp(t);
-  await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
+  const otherKey = await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
   await post(CREDENTIAL, PRIVY_WRITE);
   await post(`/credentials/${OTHER_CREDENTIAL_ID}`, FIREBLOCKS_WRITE);
-  await post(`/credentials/${OTHER_CREDENTIAL_ID}/fireblocks-api-key`, { apiKey: "cust-r8m" });
+  await post(`/credentials/${OTHER_CREDENTIAL_ID}/versions`, joinWrite(otherKey));
 
   // The mock parses every line strictly, so these are all the fields that could carry a value.
   const fields = logged.map(({ level, caller, provider, endpoint, error, store_cause, status }) => [
@@ -309,6 +315,6 @@ it("logs a credential call by its endpoint pattern and outcome, never its payloa
   assert.deepEqual(fields, [
     ["info", "api", "privy", create, null, null, 201],
     ["warn", "api", "fireblocks", create, "sdp_safe_proxy_credential_exists", null, 409],
-    ["info", "api", "fireblocks", `${create}/fireblocks-api-key`, null, null, 201],
+    ["info", "api", "fireblocks", `${create}/versions`, null, null, 201],
   ]);
 });

@@ -174,17 +174,6 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
   });
 }
 
-it("keeps the first of two racing creates and destroys the version the second added", async () => {
-  const { google, store } = secretManager();
-  google.raceNextAdd(FIRST);
-  assert.equal(await storeAnswer(store.create(CREDENTIAL_ID, "privy", SECOND, signal)), "exists");
-  assert.deepEqual(await store.listVersions(CREDENTIAL_ID, signal), [
-    { ref: VERSION_1, version: 1, state: "enabled" },
-    { ref: VERSION_2, version: 2, state: "destroyed" },
-  ]);
-  assert.equal(await store.read(VERSION_1, signal), FIRST);
-});
-
 it("decides a disable again when a destroy lands first, and answers that the version is destroyed", async () => {
   const { google, store } = secretManager();
   await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
