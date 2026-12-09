@@ -103,7 +103,7 @@ export function mapToEarnStrategy(
     id: row.id,
     provider: row.provider,
     providerReference: row.provider_reference,
-    name: row.name,
+    name: row.display_name,
     sourceKind: row.source_kind,
     underlyingSource: row.underlying_source ?? undefined,
     depositMints: row.deposit_mints,

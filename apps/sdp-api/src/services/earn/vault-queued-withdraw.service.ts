@@ -797,9 +797,10 @@ async function resolveSignedDiscoveredQueueClaim(
     strategyReference: strategy.provider_reference,
     tokenMint: build.token_mint,
     shareMint: build.share_mint,
-    // The raw catalogue name: this claims a position whose stored label must
-    // survive an archived override as the provider's name, not the display title.
-    label: strategy.stored_name,
+    // The raw catalogue name: `name` is the stored column (the saved title
+    // answers only as `display_name`), and this claims a position whose label
+    // must survive an archived override as the provider's name.
+    label: strategy.name,
     source: build.custody_wallet_id
       ? { walletId: build.custody_wallet_id }
       : { ownerAddress: build.owner_address },

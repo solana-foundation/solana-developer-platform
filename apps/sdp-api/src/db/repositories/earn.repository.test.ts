@@ -129,25 +129,28 @@ describe("EarnRepository (postgres)", () => {
           name: "Provider on-chain name",
         });
         const strategy = await seedStrategy(input);
-        expect(strategy.name).toBe(title);
-        expect((await repo.getStrategyById(strategy.id))?.name).toBe(title);
-        expect((await repo.getStrategyByReference(input))?.name).toBe(title);
+        // The write result answers the raw catalogue name; only the display
+        // column carries the saved title.
+        expect(strategy.name).toBe("Provider on-chain name");
+        expect(strategy.display_name).toBe(title);
+        expect((await repo.getStrategyById(strategy.id))?.display_name).toBe(title);
+        expect((await repo.getStrategyByReference(input))?.display_name).toBe(title);
         const page = await repo.listStrategies({ environment: "production", limit: 10, offset: 0 });
         expect(page.total).toBe(1);
-        expect(page.rows.map((row) => row.name)).toEqual([title]);
+        expect(page.rows.map((row) => row.display_name)).toEqual([title]);
         expect(
           (
             await repo.listShareMintedStrategies({
               environment: "production",
               hostCluster: "mainnet-beta",
             })
-          ).map((row) => row.name)
+          ).map((row) => row.display_name)
         ).toEqual([title]);
 
         // A later bulk sync cannot replace the saved title. The original catalogue
         // name remains stored, ready for use if the override is ever archived.
         await repo.upsertStrategies([{ ...input, name: "Updated provider name" }]);
-        expect((await repo.getStrategyById(strategy.id))?.name).toBe(title);
+        expect((await repo.getStrategyById(strategy.id))?.display_name).toBe(title);
         expect(
           await getDb(env)
             .prepare("SELECT name FROM earn_strategies WHERE id = ?")
@@ -177,7 +180,7 @@ describe("EarnRepository (postgres)", () => {
       for (const input of cases) {
         const row = await seedStrategy(input);
         expect(row.name).toBe(input.name);
-        expect((await repo.getStrategyById(row.id))?.name).toBe(input.name);
+        expect((await repo.getStrategyById(row.id))?.display_name).toBe(input.name);
       }
       // Sandbox also stores mainnet mirror rows; their cluster, not environment,
       // selects the website title.
@@ -186,7 +189,7 @@ describe("EarnRepository (postgres)", () => {
         providerReference,
         hostCluster: "mainnet-beta",
       });
-      expect(mirror.name).toBe(title);
+      expect(mirror.display_name).toBe(title);
       // Match the existing legacy NULL-cluster interpretation on production.
       const production = await seedStrategy({
         provider: "kamino",
@@ -198,7 +201,7 @@ describe("EarnRepository (postgres)", () => {
         .prepare("UPDATE earn_strategies SET host_cluster = NULL WHERE id = ?")
         .bind(production.id)
         .run();
-      expect((await repo.getStrategyById(production.id))?.name).toBe(title);
+      expect((await repo.getStrategyById(production.id))?.display_name).toBe(title);
     });
 
     it("renames retained holdings without changing their stored labels or access scope", async () => {
@@ -250,9 +253,13 @@ describe("EarnRepository (postgres)", () => {
           organizationId: TEST_ORG.id,
           environment: fixture.environment,
         };
-        expect((await ledger.getPositionById(scope))?.label).toBe(fixture.expected);
+        // `label` stays the raw stored value on every read; the saved title
+        // answers as `display_label`.
+        expect((await ledger.getPositionById(scope))?.label).toBe("Stored holding label");
+        expect((await ledger.getPositionById(scope))?.display_label).toBe(fixture.expected);
         expect(
-          (await ledger.getPositionsByIds({ ...scope, positionIds: [fixture.id] }))[0]?.label
+          (await ledger.getPositionsByIds({ ...scope, positionIds: [fixture.id] }))[0]
+            ?.display_label
         ).toBe(fixture.expected);
         expect(
           (
@@ -261,7 +268,7 @@ describe("EarnRepository (postgres)", () => {
               projectId: fixture.projectId,
               custodyWalletIds: [],
             })
-          )?.label
+          )?.display_label
         ).toBe(fixture.expected);
         expect(
           (
@@ -274,7 +281,7 @@ describe("EarnRepository (postgres)", () => {
               shareMint: "title-test-shares",
               source: { ownerAddress: _DESTINATION },
             })
-          )?.label
+          )?.display_label
         ).toBe(fixture.expected);
         expect(
           await ledger.getPositionById({ ...scope, organizationId: "another-org" })
@@ -287,7 +294,7 @@ describe("EarnRepository (postgres)", () => {
         before: null,
         limit: 10,
       });
-      expect(page.rows.map((row) => row.label).sort()).toEqual(
+      expect(page.rows.map((row) => row.display_label).sort()).toEqual(
         [title, "Stored holding label"].sort()
       );
       expect(await db.prepare("SELECT DISTINCT label FROM earn_positions").all()).toMatchObject({
@@ -309,7 +316,8 @@ describe("EarnRepository (postgres)", () => {
       });
       try {
         // Claim metadata is written from the RAW name, as the deposit build
-        // passes `stored_name` — never the display title a read answers with.
+        // passes `name` (the stored column) — never the display title a read
+        // answers with.
         const claimed = await claimDiscoveredStrategyPosition(
           {
             organizationId: TEST_ORG.id,
@@ -320,7 +328,7 @@ describe("EarnRepository (postgres)", () => {
             strategyReference: providerReference,
             tokenMint: USDC_MINT,
             shareMint: "title-test-shares",
-            label: strategy.stored_name,
+            label: strategy.name,
             source: { ownerAddress: _DESTINATION },
           },
           db
@@ -333,7 +341,7 @@ describe("EarnRepository (postgres)", () => {
           environment: "production" as const,
           positionId: claimed.id,
         };
-        expect((await ledger.getPositionById(scope))?.label).toBe(title);
+        expect((await ledger.getPositionById(scope))?.display_label).toBe(title);
 
         // ...and archiving the override restores the stored holding label
         // instead of answering with the title a deposit had saved.
@@ -343,7 +351,7 @@ describe("EarnRepository (postgres)", () => {
           )
           .bind(providerReference)
           .run();
-        expect((await ledger.getPositionById(scope))?.label).toBe("Provider on-chain name");
+        expect((await ledger.getPositionById(scope))?.display_label).toBe("Provider on-chain name");
       } finally {
         await db
           .prepare(
