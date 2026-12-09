@@ -61,7 +61,6 @@ export type DashboardLoadingRoute =
   | "recurring-payment-detail"
   | "api-keys-list"
   | "api-key-new"
-  | "api-key-edit"
   | "settings"
   | "account"
   | "feedback"
@@ -111,7 +110,6 @@ function resolveMarketsLoadingRoute(pathname: string): DashboardLoadingRoute | n
 function resolveOperationsLoadingRoute(pathname: string): DashboardLoadingRoute | null {
   if (pathname === "/dashboard/api-keys") return "api-keys-list";
   if (pathname === "/dashboard/api-keys/new") return "api-key-new";
-  if (/^\/dashboard\/api-keys\/[^/]+\/edit$/.test(pathname)) return "api-key-edit";
   if (pathname === "/dashboard/settings") return "settings";
   if (pathname === DASHBOARD_ACCOUNT_HREF) return "account";
   if (pathname === DASHBOARD_FEEDBACK_HREF) return "feedback";

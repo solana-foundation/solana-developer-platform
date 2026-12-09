@@ -81,8 +81,8 @@ export function ApiKeyDetailSkeleton() {
     >
       <div className="flex min-w-0 flex-col gap-8">
         <section className="flex flex-col gap-3.5" data-loading-section="details">
-          <div className="flex h-8 items-center">
-            <SkeletonBlock className="h-5 w-16" />
+          <div className="flex h-8 items-center justify-end">
+            <SkeletonBlock className="h-control-sm w-16 rounded-control" />
           </div>
           <div className="flex flex-col">
             {API_KEY_DETAIL_ROW_IDS.map((id) => (
@@ -101,9 +101,13 @@ export function ApiKeyDetailSkeleton() {
   );
 }
 
-export function ApiKeyAuthoringSkeleton({ route }: { route: "api-key-new" | "api-key-edit" }) {
+export function ApiKeyAuthoringSkeleton() {
   return (
-    <div className="flex h-full min-h-0 flex-col" data-loading-layout={route} aria-busy="true">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      data-loading-layout="api-key-new"
+      aria-busy="true"
+    >
       <div className="shrink-0 px-4 pt-2 pb-5 md:px-6">
         <div className="mx-auto w-full max-w-6xl">
           <div className="flex items-center gap-3">

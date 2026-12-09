@@ -14,7 +14,8 @@ import { Button } from "@sdp/ui/button";
 import { CheckIcon, PencilIcon, RefreshCwIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { toast } from "sonner";
 import useSWR, { useSWRConfig } from "swr";
 import {
   RecordActionRow,
@@ -36,6 +37,11 @@ import { grantModuleRows, heldGrantsNotOffered } from "./api-key-authoring";
 import { API_KEY_DETAIL_TABS } from "./api-key-detail-tabs";
 import { grantModuleLabel, grantVerbLabel } from "./api-key-grant-labels";
 import {
+  type ApiKeyDraftFailure,
+  type ApiKeySectionPatch,
+  updateApiKey,
+} from "./api-key-mutations";
+import {
   apiKeyDisplayStatus,
   apiKeyExpiry,
   CLOCK_TICK_MS,
@@ -44,6 +50,13 @@ import {
   lastUsedFact,
   walletDisplayName,
 } from "./api-key-presentation";
+import {
+  AccessSectionForm,
+  AllowedIpsSectionForm,
+  DetailsSectionForm,
+  type SectionFormStage,
+  WalletsSectionForm,
+} from "./api-key-section-forms";
 import {
   API_KEYS_PAGE_PATH,
   type ApiKeyDetail,
@@ -57,6 +70,77 @@ import { RotateApiKeyModal } from "./rotate-api-key-modal";
 type Translate = ReturnType<typeof useTranslations>;
 
 type OpenDialog = "none" | "rotate" | "revoke";
+
+type EditableSection = ApiKeySectionPatch["section"];
+
+type EditStage =
+  | { kind: "viewing" }
+  | { kind: "editing"; section: EditableSection; error: string | null }
+  | { kind: "saving"; section: EditableSection };
+
+type DetailTabId = (typeof API_KEY_DETAIL_TABS)[number]["id"];
+
+const SECTION_TAB = {
+  details: "details",
+  access: "details",
+  wallets: "configuration",
+  allowedIps: "configuration",
+} as const satisfies Record<EditableSection, DetailTabId>;
+
+type SectionView =
+  | { kind: "view"; editDisabled: boolean }
+  | { kind: "form"; stage: SectionFormStage };
+
+function sectionView(stage: EditStage, section: EditableSection): SectionView {
+  switch (stage.kind) {
+    case "viewing":
+      return { kind: "view", editDisabled: false };
+    case "editing":
+    case "saving":
+      return stage.section === section
+        ? { kind: "form", stage }
+        : { kind: "view", editDisabled: true };
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(`Unknown edit stage: ${JSON.stringify(unknownStage)}`);
+    }
+  }
+}
+
+function SectionBody({
+  view,
+  form,
+  children,
+}: {
+  view: SectionView;
+  form: (stage: SectionFormStage) => ReactNode;
+  children: ReactNode;
+}) {
+  switch (view.kind) {
+    case "form":
+      return form(view.stage);
+    case "view":
+      return children;
+    default: {
+      const unknownView: never = view;
+      throw new Error(`Unknown section view: ${JSON.stringify(unknownView)}`);
+    }
+  }
+}
+
+function saveFailureMessage(failure: ApiKeyDraftFailure, t: Translate): string {
+  switch (failure.kind) {
+    case "invalidExpiration":
+      return t("DashboardCustody.invalidExpirationDate");
+    case "refused":
+    case "outcomeUnknown":
+      return t("DashboardCustody.apiKeySaveFailed", { error: failure.error });
+    default: {
+      const unknownFailure: never = failure;
+      throw new Error(`Unknown API key failure: ${JSON.stringify(unknownFailure)}`);
+    }
+  }
+}
 
 const STATUS_BADGE = {
   active: "success",
@@ -210,13 +294,24 @@ function AccessGrid({
   );
 }
 
-function EditLink({ keyId, t }: { keyId: string; t: Translate }) {
-  const href = useProjectHref();
+function EditButton({
+  disabled,
+  onClick,
+  t,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+  t: Translate;
+}) {
   return (
-    <Button asChild variant="outline" size="sm" iconLeft={<PencilIcon className="size-4" />}>
-      <Link href={href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}/edit`)}>
-        {t("DashboardCustody.apiKeyDetail.edit")}
-      </Link>
+    <Button
+      variant="outline"
+      size="sm"
+      iconLeft={<PencilIcon className="size-4" />}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {t("DashboardCustody.apiKeyDetail.edit")}
     </Button>
   );
 }
@@ -225,87 +320,91 @@ type KeyWallet =
   | { kind: "listed"; id: string; wallet: PaymentsDashboardWallet }
   | { kind: "unlisted"; id: string };
 
-function WalletsSection({
+function WalletsBody({
   apiKey,
   walletsById,
-  canEdit,
   t,
 }: {
   apiKey: ApiKeyDetail;
   walletsById: ReadonlyMap<string, PaymentsDashboardWallet>;
-  canEdit: boolean;
   t: Translate;
 }) {
   const href = useProjectHref();
-  const aside = canEdit ? <EditLink keyId={apiKey.id} t={t} /> : undefined;
-  const body = (() => {
-    switch (apiKey.walletScope) {
-      case "all":
+  switch (apiKey.walletScope) {
+    case "all":
+      return (
+        <div className="flex flex-col gap-1">
+          <p className="text-body font-medium text-primary">{t("DashboardCustody.allWallets")}</p>
+          <p className="text-meta text-secondary">{t("DashboardCustody.apiKeyAllWalletsHelper")}</p>
+        </div>
+      );
+    case "selected": {
+      if (apiKey.walletIds.length === 0) {
         return (
-          <div className="flex flex-col gap-1">
-            <p className="text-body font-medium text-primary">{t("DashboardCustody.allWallets")}</p>
-            <p className="text-meta text-secondary">
-              {t("DashboardCustody.apiKeyAllWalletsHelper")}
-            </p>
-          </div>
+          <p className="text-body text-secondary">{t("DashboardCustody.apiKeyDetail.noWallets")}</p>
         );
-      case "selected": {
-        if (apiKey.walletIds.length === 0) {
-          return (
-            <p className="text-body text-secondary">
-              {t("DashboardCustody.apiKeyDetail.noWallets")}
-            </p>
-          );
-        }
-        const wallets: KeyWallet[] = apiKey.walletIds.map((id) => {
-          const wallet = walletsById.get(id);
-          return wallet === undefined ? { kind: "unlisted", id } : { kind: "listed", id, wallet };
-        });
-        return (
-          <ul>
-            {wallets.map((entry) => (
-              <li
-                key={entry.id}
-                className="flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0"
-              >
-                {entry.kind === "listed" ? (
-                  <>
-                    <Link
-                      href={href(`/dashboard/wallets/${encodeURIComponent(entry.wallet.walletId)}`)}
-                      className="self-start text-body font-medium text-primary hover:underline"
-                    >
-                      {walletDisplayName(entry.wallet)}
-                    </Link>
-                    {entry.wallet.provider === undefined ? null : (
-                      <span className="text-meta text-secondary">
-                        {formatCustodyProviderName(entry.wallet.provider)}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <span className="text-body text-primary">{entry.id}</span>
+      }
+      const wallets: KeyWallet[] = apiKey.walletIds.map((id) => {
+        const wallet = walletsById.get(id);
+        return wallet === undefined ? { kind: "unlisted", id } : { kind: "listed", id, wallet };
+      });
+      return (
+        <ul>
+          {wallets.map((entry) => (
+            <li
+              key={entry.id}
+              className="flex flex-col gap-1 border-b border-border-subtle py-3 first:pt-0 last:border-b-0"
+            >
+              {entry.kind === "listed" ? (
+                <>
+                  <Link
+                    href={href(`/dashboard/wallets/${encodeURIComponent(entry.wallet.walletId)}`)}
+                    className="self-start text-body font-medium text-primary hover:underline"
+                  >
+                    {walletDisplayName(entry.wallet)}
+                  </Link>
+                  {entry.wallet.provider === undefined ? null : (
                     <span className="text-meta text-secondary">
-                      {t("DashboardCustody.apiKeyDetail.walletNotListed")}
+                      {formatCustodyProviderName(entry.wallet.provider)}
                     </span>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        );
-      }
-      default: {
-        const unknownScope: never = apiKey.walletScope;
-        throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
-      }
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="text-body text-primary">{entry.id}</span>
+                  <span className="text-meta text-secondary">
+                    {t("DashboardCustody.apiKeyDetail.walletNotListed")}
+                  </span>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      );
     }
-  })();
+    default: {
+      const unknownScope: never = apiKey.walletScope;
+      throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
 
+function AllowedIpsBody({ allowedIps, t }: { allowedIps: string[] | null; t: Translate }) {
+  if (allowedIps === null) {
+    return <p className="text-body text-secondary">{t("DashboardCustody.apiKeyDetail.anyIp")}</p>;
+  }
   return (
-    <RecordSection title={t("DashboardCustody.apiKeyDetail.walletsTitle")} aside={aside}>
-      {body}
-    </RecordSection>
+    <RecordList>
+      {allowedIps.map((address, index) => (
+        <RecordRow
+          key={address}
+          label={t("DashboardCustody.apiKeyDetail.allowedIpRow", { index: index + 1 })}
+          copy={address}
+        >
+          {address}
+        </RecordRow>
+      ))}
+    </RecordList>
   );
 }
 
@@ -327,9 +426,17 @@ export function ApiKeyDetailWorkspace({
   const { mutate } = useSWRConfig();
   const { dashboardAccess } = useDashboardWorkspace();
   const [openDialog, setOpenDialog] = useState<OpenDialog>("none");
+  const [stage, setStage] = useState<EditStage>({ kind: "viewing" });
   const activeTab = selectActiveDashboardTab(API_KEY_DETAIL_TABS, useDashboardTab());
+  const [stageTab, setStageTab] = useState<DetailTabId>(activeTab.id);
+  if (stageTab !== activeTab.id) {
+    setStageTab(activeTab.id);
+    if (stage.kind === "editing" && SECTION_TAB[stage.section] !== activeTab.id) {
+      setStage({ kind: "viewing" });
+    }
+  }
 
-  const { data: apiKey } = useSWR(
+  const { data: apiKey, mutate: refreshKey } = useSWR(
     apiKeysQueryKeys.detail(initialKey.id),
     ([, keyId]) => fetchApiKeyClient(keyId),
     { fallbackData: initialKey }
@@ -364,6 +471,50 @@ export function ApiKeyDetailWorkspace({
     [controls.rotate, t]
   );
 
+  const startEditing = (section: EditableSection) =>
+    setStage({ kind: "editing", section, error: null });
+  const cancelEditing = () => setStage({ kind: "viewing" });
+
+  const save = async (patch: ApiKeySectionPatch) => {
+    if (stage.kind !== "editing" || stage.section !== patch.section) return;
+    setStage({ kind: "saving", section: patch.section });
+    const updated = await updateApiKey(apiKey.id, patch);
+    if (!updated.ok) {
+      setStage({
+        kind: "editing",
+        section: patch.section,
+        error: saveFailureMessage(updated.failure, t),
+      });
+      return;
+    }
+    const name = patch.section === "details" ? patch.name.trim() : apiKey.name;
+    toast.success(t("DashboardCustody.apiKeyUpdated", { name }), { position: "bottom-right" });
+    await Promise.all([refreshKey(), evictApiKeys(mutate, [])]);
+    setStage({ kind: "viewing" });
+  };
+
+  const views = {
+    details: sectionView(stage, "details"),
+    access: sectionView(stage, "access"),
+    wallets: sectionView(stage, "wallets"),
+    allowedIps: sectionView(stage, "allowedIps"),
+  } satisfies Record<EditableSection, SectionView>;
+
+  const editAside = (section: EditableSection): ReactNode => {
+    const view = views[section];
+    if (!controls.edit || view.kind === "form") return undefined;
+    return <EditButton disabled={view.editDisabled} onClick={() => startEditing(section)} t={t} />;
+  };
+
+  const formProps = (formStage: SectionFormStage) => ({
+    apiKey,
+    stage: formStage,
+    onSave: (patch: ApiKeySectionPatch) => void save(patch),
+    onCancel: cancelEditing,
+  });
+
+  const detailsAside = editAside("details");
+
   const lastUsed = lastUsedFact(formatLastUsed(apiKey.lastUsedAt, now, locale, timeZone), t);
   const environment = t(`DashboardCustody.${apiKey.environment}`);
   const subline = useMemo(
@@ -375,7 +526,7 @@ export function ApiKeyDetailWorkspace({
     <DashboardWorkspaceOverviewPanel className="flex flex-col pt-1 md:pt-1">
       <DashboardPageTitle title={apiKey.name} badge={badge} actions={actions} subline={subline} />
       <div
-        className="@container flex min-w-0 flex-col gap-8 [&>section:first-child]:pt-0"
+        className="@container flex min-w-0 flex-col gap-8 [&>section]:pt-0"
         data-api-key-detail={apiKey.id}
       >
         {(() => {
@@ -383,68 +534,86 @@ export function ApiKeyDetailWorkspace({
             case "details":
               return (
                 <>
-                  <RecordSection
-                    title={t("DashboardCustody.apiKeyDetail.detailsTitle")}
-                    aside={controls.edit ? <EditLink keyId={apiKey.id} t={t} /> : undefined}
-                  >
-                    <RecordList>
-                      <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
-                        {apiKey.keyPrefix}
-                      </RecordRow>
-                      <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
-                        {apiKey.id}
-                      </RecordRow>
-                      <RecordRow label={t("DashboardCustody.apiKeyDetail.expires")}>
-                        {apiKey.expiresAt === null
-                          ? t("DashboardCustody.apiKeysPage.expiryNone")
-                          : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
-                      </RecordRow>
-                      <RecordRow label={t("DashboardCustody.created")}>
-                        {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
-                      </RecordRow>
-                      {apiKey.description === null ? null : (
-                        <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
-                          {apiKey.description}
+                  <section className="flex flex-col gap-3.5">
+                    {detailsAside === undefined ? null : (
+                      <div className="flex h-8 items-center justify-end gap-2">{detailsAside}</div>
+                    )}
+                    <SectionBody
+                      view={views.details}
+                      form={(formStage) => <DetailsSectionForm {...formProps(formStage)} />}
+                    >
+                      <RecordList>
+                        <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
+                          {apiKey.keyPrefix}
                         </RecordRow>
-                      )}
-                    </RecordList>
-                  </RecordSection>
+                        <RecordRow
+                          label={t("DashboardCustody.apiKeyDetail.keyId")}
+                          copy={apiKey.id}
+                        >
+                          {apiKey.id}
+                        </RecordRow>
+                        <RecordRow label={t("DashboardCustody.apiKeyDetail.expires")}>
+                          {apiKey.expiresAt === null
+                            ? t("DashboardCustody.apiKeysPage.expiryNone")
+                            : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
+                        </RecordRow>
+                        <RecordRow label={t("DashboardCustody.created")}>
+                          {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
+                        </RecordRow>
+                        {apiKey.description === null ? null : (
+                          <RecordRow label={t("DashboardCustody.apiKeyDetail.note")}>
+                            {apiKey.description}
+                          </RecordRow>
+                        )}
+                      </RecordList>
+                    </SectionBody>
+                  </section>
 
-                  <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
-                    <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
+                  <RecordSection
+                    title={t("DashboardCustody.apiKeyDetail.accessTitle")}
+                    aside={editAside("access")}
+                  >
+                    <SectionBody
+                      view={views.access}
+                      form={(formStage) => (
+                        <AccessSectionForm
+                          {...formProps(formStage)}
+                          offeredActions={offeredActions}
+                        />
+                      )}
+                    >
+                      <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
+                    </SectionBody>
                   </RecordSection>
                 </>
               );
             case "configuration":
               return (
                 <>
-                  <WalletsSection
-                    apiKey={apiKey}
-                    walletsById={walletsById}
-                    canEdit={controls.edit}
-                    t={t}
-                  />
+                  <RecordSection
+                    title={t("DashboardCustody.apiKeyDetail.walletsTitle")}
+                    aside={editAside("wallets")}
+                  >
+                    <SectionBody
+                      view={views.wallets}
+                      form={(formStage) => (
+                        <WalletsSectionForm {...formProps(formStage)} wallets={wallets} />
+                      )}
+                    >
+                      <WalletsBody apiKey={apiKey} walletsById={walletsById} t={t} />
+                    </SectionBody>
+                  </RecordSection>
 
-                  <RecordSection title={t("DashboardCustody.apiKeyDetail.allowedIpsTitle")}>
-                    {apiKey.allowedIps === null ? (
-                      <p className="text-body text-secondary">
-                        {t("DashboardCustody.apiKeyDetail.anyIp")}
-                      </p>
-                    ) : (
-                      <RecordList>
-                        {apiKey.allowedIps.map((address, index) => (
-                          <RecordRow
-                            key={address}
-                            label={t("DashboardCustody.apiKeyDetail.allowedIpRow", {
-                              index: index + 1,
-                            })}
-                            copy={address}
-                          >
-                            {address}
-                          </RecordRow>
-                        ))}
-                      </RecordList>
-                    )}
+                  <RecordSection
+                    title={t("DashboardCustody.apiKeyDetail.allowedIpsTitle")}
+                    aside={editAside("allowedIps")}
+                  >
+                    <SectionBody
+                      view={views.allowedIps}
+                      form={(formStage) => <AllowedIpsSectionForm {...formProps(formStage)} />}
+                    >
+                      <AllowedIpsBody allowedIps={apiKey.allowedIps} t={t} />
+                    </SectionBody>
                   </RecordSection>
 
                   {controls.revoke ? (

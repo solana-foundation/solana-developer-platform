@@ -12,12 +12,10 @@ import {
 } from "@sdp/types/actions";
 import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { SdpModule } from "@sdp/types/release-channels";
-import type { ApiKeyDetail } from "./api-keys.data";
 
 export const API_KEY_AUTHORING_STEPS = ["details", "permissions", "wallets", "review"] as const;
 
 export type ApiKeyAuthoringStep = (typeof API_KEY_AUTHORING_STEPS)[number];
-export type ApiKeyAuthoringMode = "create" | "edit";
 
 export interface ApiKeyAuthoringDraft {
   name: string;
@@ -30,18 +28,6 @@ export interface ApiKeyAuthoringDraft {
   /** The key's IP allowlist as typed: one address or CIDR range per line. */
   allowedIps: string;
 }
-
-export type ApiKeyAuthoringExistingKey = Pick<
-  ApiKeyDetail,
-  | "id"
-  | "name"
-  | "environment"
-  | "grants"
-  | "expiresAt"
-  | "walletScope"
-  | "walletIds"
-  | "allowedIps"
->;
 
 export function createApiKeyAuthoringDraft(): ApiKeyAuthoringDraft {
   return {
@@ -212,7 +198,9 @@ export type EndpointWalletPayload =
   | { walletScope: "selected"; walletIds: string[] };
 
 /** The API's wallet fields: the scope, and for a selected key its custody wallet ids. */
-export function buildEndpointWalletPayload(draft: ApiKeyAuthoringDraft): EndpointWalletPayload {
+export function buildEndpointWalletPayload(
+  draft: Pick<ApiKeyAuthoringDraft, "walletScope" | "selectedWalletIds">
+): EndpointWalletPayload {
   if (draft.walletScope === "all") {
     return { walletScope: "all" };
   }

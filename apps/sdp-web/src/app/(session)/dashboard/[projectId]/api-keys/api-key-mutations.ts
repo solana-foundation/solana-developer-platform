@@ -1,8 +1,14 @@
+import type { Action } from "@sdp/types/actions";
+import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import { z } from "zod";
 import { type DashboardFetchResult, dashboardFetch } from "@/lib/dashboard-fetch";
 import { type ApiAnswer, fetchResultAnswer, isOutcomeUnknownAnswer } from "@/lib/idempotency";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
-import { type ApiKeyAuthoringDraft, buildEndpointWalletPayload } from "./api-key-authoring";
+import {
+  type ApiKeyAuthoringDraft,
+  buildEndpointWalletPayload,
+  type EndpointWalletPayload,
+} from "./api-key-authoring";
 import { API_KEYS_ROUTE, apiKeyRoute } from "./api-keys.data";
 
 export type ApiKeyRequestFailure =
@@ -94,24 +100,52 @@ export async function createApiKey(
   return answer(result, issuedKeyAnswerSchema, (data) => data.data.apiKey);
 }
 
+export type ApiKeySectionPatch =
+  | { section: "details"; name: string; expiresAt: string; description: string }
+  | { section: "access"; grants: Action[] }
+  | { section: "wallets"; walletScope: ApiKeyWalletScope; selectedWalletIds: string[] }
+  | { section: "allowedIps"; allowedIps: string };
+
+type ApiKeyUpdateBody =
+  | { name: string; expiresAt: string | null; description: string | null }
+  | { grants: Action[] }
+  | EndpointWalletPayload
+  | { allowedIps: string[] | null };
+
+function sectionPatchBody(patch: ApiKeySectionPatch): ApiKeyUpdateBody | "invalidExpiration" {
+  switch (patch.section) {
+    case "details": {
+      const expiresAt = parseOptionalExpiration(patch.expiresAt);
+      if (expiresAt === "invalid") return "invalidExpiration";
+      const description = patch.description.trim();
+      return {
+        name: patch.name.trim(),
+        expiresAt,
+        description: description.length > 0 ? description : null,
+      };
+    }
+    case "access":
+      return { grants: patch.grants };
+    case "wallets":
+      return buildEndpointWalletPayload(patch);
+    case "allowedIps": {
+      const allowedIps = parseAllowedIps(patch.allowedIps);
+      return { allowedIps: allowedIps.length > 0 ? allowedIps : null };
+    }
+    default: {
+      const unknownPatch: never = patch;
+      throw new Error(`Unknown API key section: ${JSON.stringify(unknownPatch)}`);
+    }
+  }
+}
+
 export async function updateApiKey(
   keyId: string,
-  draft: ApiKeyAuthoringDraft,
-  grantsTouched: boolean
+  patch: ApiKeySectionPatch
 ): Promise<ApiKeyMutationResult<null, ApiKeyDraftFailure>> {
-  const expiresAt = parseOptionalExpiration(draft.expiresAt);
-  if (expiresAt === "invalid") return { ok: false, failure: { kind: "invalidExpiration" } };
-  const allowedIps = parseAllowedIps(draft.allowedIps);
-  const result = await dashboardFetch<unknown>(apiKeyRoute(keyId), {
-    method: "PATCH",
-    body: {
-      name: draft.name.trim(),
-      expiresAt,
-      allowedIps: allowedIps.length > 0 ? allowedIps : null,
-      ...buildEndpointWalletPayload(draft),
-      grants: grantsTouched ? draft.grants : undefined,
-    },
-  });
+  const body = sectionPatchBody(patch);
+  if (body === "invalidExpiration") return { ok: false, failure: { kind: "invalidExpiration" } };
+  const result = await dashboardFetch<unknown>(apiKeyRoute(keyId), { method: "PATCH", body });
   return answer(result, updatedKeyAnswerSchema, () => null);
 }
 

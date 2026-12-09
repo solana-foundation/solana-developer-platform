@@ -22,7 +22,6 @@ export default async function NewApiKeyPage() {
   const wallets = await fetchApiKeyAuthoringWallets(client);
   return (
     <ApiKeyAuthoringWorkspace
-      mode="create"
       initialWallets={wallets}
       offeredActions={grantableActionsInChannel(await organizationModulePredicate())}
     />

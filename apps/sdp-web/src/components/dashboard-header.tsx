@@ -936,14 +936,6 @@ function getAccessControlPageConfig(
       contentWidthClass: "max-w-none",
     });
   }
-  if (pathname.startsWith("/dashboard/api-keys/") && pathname.endsWith("/edit")) {
-    return actionPageConfig({
-      title: t("Shared.dashboardShell.editApiKey"),
-      backHref: pathname.slice(0, -"/edit".length),
-      backLabel: t("Shared.dashboardShell.backToApiKey"),
-      contentWidthClass: "max-w-none",
-    });
-  }
   if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {
     return {
       title: t("Shared.dashboardShell.apiKey"),
