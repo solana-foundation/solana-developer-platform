@@ -35,7 +35,7 @@ export const DASHBOARD_ACTOR_MAX_REQUESTS = 300;
  * bounds invalid-key spray (a fresh hash per request) against the DB read in
  * auth. Anywhere else a presented key is never checked, so it buys nothing.
  */
-export const KEYED_IP_BACKSTOP_MAX_REQUESTS = 50_000;
+export const KEYED_IP_BACKSTOP_MAX_REQUESTS = API_KEY_MAX_REQUESTS * 5;
 
 /**
  * The mounts whose routers authenticate the caller, matched as segment
@@ -74,7 +74,7 @@ export function payLinkStatusIdentifier(clientIp: string): string {
  * key's row. It bounds the DB reads one credential, valid or not, can cost;
  * the key's own limit is then enforced per key id.
  */
-export const API_KEY_PRE_READ_MAX_REQUESTS = 10_000;
+export const API_KEY_PRE_READ_MAX_REQUESTS = API_KEY_MAX_REQUESTS;
 
 /**
  * The flood guard's counter: one key hash from one client address. An
