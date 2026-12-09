@@ -5,6 +5,7 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { cn } from "./cn";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -171,5 +172,43 @@ export function FilterMenuOptions({
         </DropdownMenuRadioItem>
       ))}
     </DropdownMenuRadioGroup>
+  );
+}
+
+/**
+ * A filter's choices as a multi-select list: each option toggles on its own, and none checked
+ * means the filter is off. The menu stays open while options are toggled.
+ */
+export function FilterMenuChecks({
+  values,
+  options,
+  onChange,
+}: {
+  values: readonly string[];
+  options: readonly FilterMenuOption[];
+  onChange: (values: string[]) => void;
+}) {
+  return (
+    <>
+      {options.map((option) => (
+        <DropdownMenuCheckboxItem
+          key={option.value}
+          checked={values.includes(option.value)}
+          onSelect={(event) => event.preventDefault()}
+          onCheckedChange={(checked) =>
+            onChange(
+              options
+                .map((candidate) => candidate.value)
+                .filter((value) =>
+                  value === option.value ? checked === true : values.includes(value)
+                )
+            )
+          }
+          className="text-body font-normal"
+        >
+          {option.label}
+        </DropdownMenuCheckboxItem>
+      ))}
+    </>
   );
 }
