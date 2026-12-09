@@ -169,6 +169,7 @@
     "unableToLoadWalletProviders": "Unable to load wallet providers",
     "unableToLoadWallets": "Unable to load wallets",
     "trackedBalancesUnavailable": "Tracked balances are unavailable right now. Showing wallet-reported balance.",
+    "balanceRefreshFailed": "Couldn't refresh balances. Showing the last read; trying again.",
     "createWallet": "Create wallet",
     "walletSearchPlaceholder": "Search by name, wallet ID, address, provider, or purpose",
     "clearWalletSearch": "Clear wallet search",

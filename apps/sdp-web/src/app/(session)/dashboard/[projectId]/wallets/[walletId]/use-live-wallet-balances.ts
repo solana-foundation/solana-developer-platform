@@ -117,6 +117,8 @@ export function watchWalletBalances(
   handlers: {
     balances: (balances: CustodyWalletTokenBalance[]) => void;
     live: (live: boolean) => void;
+    /** A poll read failed (true) or a read landed after one did (false); polling keeps going. */
+    refreshFailed: (failed: boolean) => void;
   }
 ): () => void {
   let stopped = false;
@@ -142,9 +144,13 @@ export function watchWalletBalances(
       polling = false;
       if (stopped || live) return;
       if (document.visibilityState === "visible") {
-        await fetchWalletBalance(walletId)
-          .then(handlers.balances)
-          .catch(() => {});
+        await fetchWalletBalance(walletId).then(
+          (balances) => {
+            handlers.refreshFailed(false);
+            handlers.balances(balances);
+          },
+          () => handlers.refreshFailed(true)
+        );
       }
       schedulePoll();
     });
@@ -173,7 +179,13 @@ export function watchWalletBalances(
         throw new Error(`balance stream ${response.status}`);
       }
       reconnectDelay = 1_000;
-      await consumeBalanceStream(response.body, { status: setLive, balances: handlers.balances });
+      await consumeBalanceStream(response.body, {
+        status: setLive,
+        balances: (balances) => {
+          handlers.refreshFailed(false);
+          handlers.balances(balances);
+        },
+      });
       // A stream that ended is no longer pushing: poll until the next one says it is live.
       if (!stopped) setLive(false);
     } catch {
@@ -222,10 +234,16 @@ export function watchWalletBalances(
 export function useLiveWalletBalances(
   walletId: string,
   serverBalances: Promise<WalletBalancesResult>
-): { balancesPromise: Promise<WalletBalancesResult>; state: LiveBalanceState } {
+): {
+  balancesPromise: Promise<WalletBalancesResult>;
+  state: LiveBalanceState;
+  /** The last poll read failed; the page shows its previous balances and says so. */
+  refreshFailed: boolean;
+} {
   const { mutate } = useSWRConfig();
   const [current, setCurrent] = useState({ server: serverBalances, promise: serverBalances });
   const [state, setState] = useState<LiveBalanceState>("connecting");
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const promise = current.server === serverBalances ? current.promise : serverBalances;
 
   useEffect(() => {
@@ -239,9 +257,10 @@ export function useLiveWalletBalances(
         );
       },
       live: (live) => setState(live ? "live" : "polling"),
+      refreshFailed: setRefreshFailed,
     });
     return stop;
   }, [walletId, serverBalances, mutate]);
 
-  return { balancesPromise: promise, state };
+  return { balancesPromise: promise, state, refreshFailed };
 }

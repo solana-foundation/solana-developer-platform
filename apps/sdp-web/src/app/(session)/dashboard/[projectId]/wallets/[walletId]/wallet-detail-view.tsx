@@ -44,10 +44,11 @@ export function WalletDetailView({
 }) {
   const requested = useDashboardTab();
   // The server's read, then each change the chain watcher pushes (or a 30 s poll without one).
-  const { balancesPromise, state: balanceWatch } = useLiveWalletBalances(
-    wallet.walletId,
-    serverBalancesPromise
-  );
+  const {
+    balancesPromise,
+    state: balanceWatch,
+    refreshFailed,
+  } = useLiveWalletBalances(wallet.walletId, serverBalancesPromise);
   const { replaceSearchParams } = useDashboardUrlState();
   const tab: WalletTab =
     requested === "activity" || requested === "settings" ? requested : "overview";
@@ -83,6 +84,7 @@ export function WalletDetailView({
           <WalletOverviewTab
             wallet={wallet}
             balancesPromise={balancesPromise}
+            balanceRefreshFailed={refreshFailed}
             issuedTokensPromise={issuedTokensPromise}
             issuanceEnabled={issuanceEnabled}
             onViewAllActivity={() => replaceSearchParams({ tab: "activity" })}
