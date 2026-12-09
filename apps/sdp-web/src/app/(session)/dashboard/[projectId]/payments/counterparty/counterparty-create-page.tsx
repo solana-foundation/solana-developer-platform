@@ -138,33 +138,33 @@ function CounterpartyForm() {
 }
 
 /** Asks what to do with a contact address whose save failed: try again, or skip it. */
-function FlaggedAddressDialog() {
+function UnsavedAddressDialog() {
   const t = useTranslations();
-  const { flaggedAddress, submitting, attachFlaggedAddress, skipFlaggedAddress } =
+  const { unsavedAddress, submitting, retryUnsavedAddress, skipUnsavedAddress } =
     useCounterpartyCreate();
   const title = t("DashboardPayments.counterparty.addressNotSavedTitle");
   return (
     <Modal
-      isOpen={flaggedAddress !== null}
+      isOpen={unsavedAddress !== null}
       ariaLabel={title}
-      onClose={skipFlaggedAddress}
+      onClose={skipUnsavedAddress}
       size="sm"
     >
       <div className="space-y-5 p-6">
         <div className="space-y-1">
           <h2 className="text-subheading font-medium text-primary">{title}</h2>
-          <p className="text-body text-secondary">{flaggedAddress?.message}</p>
+          <p className="text-body text-secondary">{unsavedAddress?.message}</p>
         </div>
         <div className="flex items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"
             disabled={submitting}
-            onClick={skipFlaggedAddress}
+            onClick={skipUnsavedAddress}
           >
             {t("DashboardPayments.counterparty.skipAddress")}
           </Button>
-          <Button type="button" loading={submitting} onClick={() => void attachFlaggedAddress()}>
+          <Button type="button" loading={submitting} onClick={() => void retryUnsavedAddress()}>
             {t("DashboardPayments.counterparty.tryAgain")}
           </Button>
         </div>
@@ -180,16 +180,16 @@ export function CounterpartyCreatePage({
   const t = useTranslations();
   const router = useRouter();
   const href = useProjectHref();
-  const { submit, submitting, flaggedAddress } = useCounterpartyCreate();
+  const { submit, submitting, unsavedAddress } = useCounterpartyCreate();
 
   const cancel = onCancel ?? (() => router.push(href("/dashboard/payments/counterparty")));
   // Once the contact exists, a second submit would create it again.
-  const busy = submitting || flaggedAddress !== null;
+  const busy = submitting || unsavedAddress !== null;
 
   const content = (
     <div className="space-y-6">
       <CounterpartyForm />
-      <FlaggedAddressDialog />
+      <UnsavedAddressDialog />
     </div>
   );
 

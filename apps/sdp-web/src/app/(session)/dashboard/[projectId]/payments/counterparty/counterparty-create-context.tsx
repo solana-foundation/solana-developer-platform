@@ -25,7 +25,7 @@ import { useZodForm, type ZodFormApi } from "@/lib/use-zod-form";
 import { defaultBasics } from "./counterparty-create-defaults";
 
 /** An address whose save failed after the contact was created, waiting on the person's call. */
-export interface FlaggedAddress {
+export interface UnsavedAddress {
   counterparty: Counterparty;
   address: string;
   message: string;
@@ -40,9 +40,9 @@ interface CounterpartyCreateContextValue {
   submitError: string | null;
 
   /** Set while the form waits on "Try again" or "Skip the address". */
-  flaggedAddress: FlaggedAddress | null;
-  attachFlaggedAddress: () => Promise<void>;
-  skipFlaggedAddress: () => void;
+  unsavedAddress: UnsavedAddress | null;
+  retryUnsavedAddress: () => Promise<void>;
+  skipUnsavedAddress: () => void;
 }
 
 const CounterpartyCreateContext = createContext<CounterpartyCreateContextValue | null>(null);
@@ -74,7 +74,7 @@ export function CounterpartyCreateProvider({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [flaggedAddress, setFlaggedAddress] = useState<FlaggedAddress | null>(null);
+  const [unsavedAddress, setUnsavedAddress] = useState<UnsavedAddress | null>(null);
 
   // Where the contact goes once it exists: the caller's hand-off (a dialog inside a flow), or
   // the directory.
@@ -105,7 +105,7 @@ export function CounterpartyCreateProvider({
       if (result.ok) return true;
       // The address may be on the contact already: open the contact to check.
       if (notice(fetchResultAnswer(result))) return true;
-      setFlaggedAddress({
+      setUnsavedAddress({
         counterparty: created,
         address,
         message: t("DashboardPayments.counterparty.addressNotAttached", {
@@ -163,25 +163,25 @@ export function CounterpartyCreateProvider({
     }
   }, [basics, notice, t, complete, attachAddress]);
 
-  const attachFlaggedAddress = useCallback(async () => {
-    if (!flaggedAddress) return;
+  const retryUnsavedAddress = useCallback(async () => {
+    if (!unsavedAddress) return;
     setSubmitting(true);
     try {
-      if (await attachAddress(flaggedAddress.counterparty, flaggedAddress.address)) {
-        setFlaggedAddress(null);
-        complete(flaggedAddress.counterparty);
+      if (await attachAddress(unsavedAddress.counterparty, unsavedAddress.address)) {
+        setUnsavedAddress(null);
+        complete(unsavedAddress.counterparty);
       }
     } finally {
       setSubmitting(false);
     }
-  }, [flaggedAddress, attachAddress, complete]);
+  }, [unsavedAddress, attachAddress, complete]);
 
-  const skipFlaggedAddress = useCallback(() => {
-    if (!flaggedAddress) return;
-    const { counterparty } = flaggedAddress;
-    setFlaggedAddress(null);
+  const skipUnsavedAddress = useCallback(() => {
+    if (!unsavedAddress) return;
+    const { counterparty } = unsavedAddress;
+    setUnsavedAddress(null);
     complete(counterparty);
-  }, [flaggedAddress, complete]);
+  }, [unsavedAddress, complete]);
 
   const value = useMemo(
     () => ({
@@ -189,18 +189,18 @@ export function CounterpartyCreateProvider({
       submit,
       submitting,
       submitError,
-      flaggedAddress,
-      attachFlaggedAddress,
-      skipFlaggedAddress,
+      unsavedAddress,
+      retryUnsavedAddress,
+      skipUnsavedAddress,
     }),
     [
       basics,
       submit,
       submitting,
       submitError,
-      flaggedAddress,
-      attachFlaggedAddress,
-      skipFlaggedAddress,
+      unsavedAddress,
+      retryUnsavedAddress,
+      skipUnsavedAddress,
     ]
   );
 
