@@ -95,7 +95,7 @@ export const EARN_QUEUED_POSITION_EXAMPLE = {
   shares: "0",
   withdrawableShares: "0",
   tokenValue: "0",
-  source: { walletId: "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a" },
+  source: EARN_POSITION_EXAMPLE.source,
   costBasisKnown: true,
   costBasis: null,
   earned: null,
@@ -121,7 +121,7 @@ const EXAMPLE_TOKEN_TOTAL = {
   earned: "0.37",
 };
 
-/** Both positions stay listed while only the Kamino holding contributes to the totals. */
+/** One wallet's positions with a summary of the holding outside escrow. */
 export const EARN_POSITIONS_EXAMPLE = {
   positions: [EARN_QUEUED_POSITION_EXAMPLE, EARN_POSITION_EXAMPLE],
   hasMore: false,

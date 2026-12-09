@@ -200,6 +200,8 @@ const WITHDRAWAL_CANCELLED: Operation = {
 const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   ...WITHDRAWAL_ROUTE_SWITCHED,
   id: "op_9300c970-88b6-4d86-bbaa-a096d3903869",
+  actionId: "opa_385e00fc-4247-45bc-ae38-1cab0591ef82",
+  version: 1,
   intent: {
     kind: "earn.withdraw",
     positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
@@ -209,6 +211,10 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   terms: {
     ...WITHDRAWAL_ROUTE_SWITCHED.terms,
     inputAmount: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
+  },
+  buildRef: {
+    kind: "earn.queued_transaction",
+    id: "earn_wallet_withdrawal_request_transaction_d13ac0fb-0ebd-4a51-b69c-c94be781483c",
   },
   status: "settling",
   nextAction: { type: "wait", reason: "Waiting for provider settlement" },

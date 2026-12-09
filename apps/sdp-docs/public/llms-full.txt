@@ -2115,7 +2115,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/deposit", {
 ### Balances
 
 ```typescript
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?includeSummary=true", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -35758,7 +35758,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   One SDP custody wallet's positions. Can't be combined with ownerAddress.
 
-- **`ownerAddress`** · `string`
+- **`ownerAddress`** · `string` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
   One owner address's positions, never a custody wallet's. Can't be combined with walletId.
 
@@ -36109,12 +36109,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/earn/positions?includeSummary=true' \
+curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?includeSummary=true", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36125,7 +36125,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?includeSum
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://sdp-api.solana.com/v1/earn/positions?includeSummary=true",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36149,7 +36149,7 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions?includeSummary=tr
         "withdrawableShares": "0",
         "tokenValue": "0",
         "source": {
-          "walletId": "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a"
+          "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
         },
         "costBasisKnown": true,
         "costBasis": null,
@@ -38442,8 +38442,8 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
           },
           "route": "solver_queue"
         },
-        "actionId": "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
-        "version": 2,
+        "actionId": "opa_385e00fc-4247-45bc-ae38-1cab0591ef82",
+        "version": 1,
         "nextAction": {
           "type": "wait",
           "reason": "Waiting for provider settlement"
@@ -38502,7 +38502,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
         },
         "buildRef": {
           "kind": "earn.queued_transaction",
-          "id": "earn_wallet_withdrawal_request_transaction_5a7c9e1b-3d62-4c6a-8e0b-2d4f3c5e7a9b"
+          "id": "earn_wallet_withdrawal_request_transaction_d13ac0fb-0ebd-4a51-b69c-c94be781483c"
         },
         "resourceRef": {
           "kind": "earn.withdrawal_request",
@@ -38514,7 +38514,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
         "result": {
           "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
           "source": {
-            "walletId": "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a"
+            "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
           },
           "signature": "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
           "settledAmount": null,
@@ -39065,8 +39065,8 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
         },
         "route": "solver_queue"
       },
-      "actionId": "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
-      "version": 2,
+      "actionId": "opa_385e00fc-4247-45bc-ae38-1cab0591ef82",
+      "version": 1,
       "nextAction": {
         "type": "wait",
         "reason": "Waiting for provider settlement"
@@ -39125,7 +39125,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
       },
       "buildRef": {
         "kind": "earn.queued_transaction",
-        "id": "earn_wallet_withdrawal_request_transaction_5a7c9e1b-3d62-4c6a-8e0b-2d4f3c5e7a9b"
+        "id": "earn_wallet_withdrawal_request_transaction_d13ac0fb-0ebd-4a51-b69c-c94be781483c"
       },
       "resourceRef": {
         "kind": "earn.withdrawal_request",
@@ -39137,7 +39137,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
       "result": {
         "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
         "source": {
-          "walletId": "cwlt_5a922a98-9765-4cfd-bfb2-e2cead728a8a"
+          "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
         },
         "signature": "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
         "settledAmount": null,

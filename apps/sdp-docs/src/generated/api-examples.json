@@ -31,9 +31,9 @@
     },
     "list-earn-core-positions": {
       "snippets": {
-        "curl": "curl 'https://sdp-api.solana.com/v1/earn/positions?includeSummary=true' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\"",
-        "ts": "const res = await fetch(\"https://sdp-api.solana.com/v1/earn/positions?includeSummary=true\", {\n  method: \"GET\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`\n  }\n});",
-        "py": "import os, requests\n\nr = requests.get(\"https://sdp-api.solana.com/v1/earn/positions?includeSummary=true\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\"})"
+        "curl": "curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\"",
+        "ts": "const res = await fetch(\"https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true\", {\n  method: \"GET\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`\n  }\n});",
+        "py": "import os, requests\n\nr = requests.get(\"https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\"})"
       }
     },
     "list-frozen-accounts": {

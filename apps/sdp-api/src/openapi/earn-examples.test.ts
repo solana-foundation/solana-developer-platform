@@ -20,6 +20,7 @@ import {
 } from "./schemas/earn-core";
 import {
   EARN_DISCOVERY_EXAMPLE,
+  EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_POSITION_DETAIL_EXAMPLE,
   EARN_POSITIONS_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
@@ -188,7 +189,7 @@ describe("Earn position examples", () => {
       expect(strategy.rate.value).toBe(strategy.currentApy ?? null);
   });
 
-  it("links the expired queued withdrawal to its Veda position", () => {
+  it("links the expired queued withdrawal to the owner's Veda position", () => {
     const { operation } = operationResponseSchema.parse(
       publishedExample("/v1/operations/{operationId}")
     );
@@ -199,9 +200,23 @@ describe("Earn position examples", () => {
     )
       throw new Error("The operation example needs an expired queued withdrawal");
 
+    const positionsPath = "/v1/earn/positions";
     const { positions } = earnPositionsResponseSchema.shape.data.parse(
-      publishedExample("/v1/earn/positions")
+      publishedExample(positionsPath)
     );
+    expect(document.paths[positionsPath]?.get?.parameters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          in: "query",
+          name: "ownerAddress",
+          example: EARN_OWNER_ADDRESS_EXAMPLE,
+        }),
+        expect.objectContaining({ in: "query", name: "includeSummary", example: "true" }),
+      ])
+    );
+    for (const position of positions) {
+      expect(position.source).toEqual({ ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE });
+    }
     expect(intent.positionId).toBe(result.positionId);
     expect(positions).toContainEqual(
       expect.objectContaining({
