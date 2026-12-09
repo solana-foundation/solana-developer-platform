@@ -182,6 +182,19 @@ describe("Fireblocks BYOK credentials", () => {
     }
   );
 
+  it("fails a stored secret that is not a usable private key without calling Fireblocks", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ addresses: [{ address }] }));
+    const credential = parseByokCredential("fireblocks", {
+      ...credentialPayload("fireblocks", fields),
+      apiSecretPem: "not a private key",
+    });
+
+    await expect(checkByokCredential(credential)).resolves.toEqual({ status: "failed" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("keeps malformed or transient responses retryable", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network unavailable"));
     expect(

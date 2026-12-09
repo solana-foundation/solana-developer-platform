@@ -288,8 +288,7 @@ export async function writeTestFireblocksCredentialSecret(
 }
 
 /**
- * Where a seeded BYOK credential's secret is held: one Secret Manager version, the store Safe
- * Proxy reads. Nothing in the API reads it; its requests name the version.
+ * Where a seeded BYOK credential's secret is held: one Secret Manager version.
  * @param credentialId - Provider credential id the secret belongs to.
  * @returns The stored secret location for the credential row.
  */

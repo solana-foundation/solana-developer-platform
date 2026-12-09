@@ -600,6 +600,28 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(credentials).toHaveLength(1);
   });
 
+  it("refuses a rotation naming another vault than its Connections hold before any candidate write", async () => {
+    const fetch = providerResponse();
+    const connected = await connect();
+    const registration = await newRegistration();
+    fetch.mockClear();
+
+    const response = await request(
+      `/provider-credentials/${connected.providerCredential.id}/rotate`,
+      { provider: "fireblocks", fields: { ...registration, vaultAccountId: "1" } }
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual({ reason: "provider_account_mismatch" });
+    expect(
+      await getDb(env).queryMany(
+        "SELECT id FROM provider_credentials WHERE rotated_from_provider_credential_id = ?",
+        [connected.providerCredential.id]
+      )
+    ).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("rotates only within the pinned vault and can roll back to the prior credential", async () => {
     const fetch = providerResponse();
     const connected = await connect();
