@@ -229,6 +229,13 @@ async function runSlot(
  */
 /** The least time between two wallet-change wakes of one job in one environment. */
 const WALLET_WAKE_MIN_INTERVAL_MS = 2_000;
+/**
+ * When the hot lane checks a changed wallet: around finality (32 slots, about 13 s, after the
+ * confirmed change), then spaced retries for a slow root. The scheduled 30 s slot still runs.
+ */
+const HOT_LANE_WAKE_DELAYS_MS = [13_000, 15_000, 18_000, 23_000] as const;
+/** The transfer tracker records `confirmed` at once and `finalized` around finality. */
+const TRANSFER_WAKE_DELAYS_MS = [0, 14_000] as const;
 
 function registrationKey(cron: string, environment: SdpEnvironment | null): string {
   return `${cron} ${environment ?? "global"}`;
@@ -303,6 +310,30 @@ export function startCron(deps: CronDeps): CronHandle | null {
     stopWalletWakes.push(hot.stop, transfers.stop);
   }
 
+  // A change arrives at `confirmed`, but a payment settles and a transfer finalizes only on a
+  // finalized read, about 32 slots later. So the hot lane is woken around finality, not at once,
+  // and a newer change of the same wallet restarts its follow-ups. Each follow-up costs one
+  // database check once nothing is waiting on that wallet.
+  const followUps = new Map<string, ReturnType<typeof setTimeout>[]>();
+  const wakeLater = (key: string, delays: readonly number[], wake: () => void) => {
+    for (const timer of followUps.get(key) ?? []) clearTimeout(timer);
+    followUps.set(
+      key,
+      delays.map((delay, index) => {
+        const timer = setTimeout(() => {
+          if (index === delays.length - 1) followUps.delete(key);
+          if (!stopping) wake();
+        }, delay);
+        timer.unref();
+        return timer;
+      })
+    );
+  };
+  stopWalletWakes.push(() => {
+    for (const timers of followUps.values()) for (const timer of timers) clearTimeout(timer);
+    followUps.clear();
+  });
+
   // Balance-stream hints for wallets a page or a payer is watching (PRO-2729); idle until the
   // first lease.
   const walletChainWatcher = startWalletChainWatcher(
@@ -316,14 +347,16 @@ export function startCron(deps: CronDeps): CronHandle | null {
       if (stopping) return;
       const wakes = walletWakes.get(environment);
       if (!wakes) return;
-      let wallets = hotWallets.get(environment);
-      if (!wallets) {
-        wallets = new Set();
-        hotWallets.set(environment, wallets);
-      }
-      wallets.add(walletId);
-      wakes.hot();
-      wakes.transfers();
+      wakeLater(`hot ${environment} ${walletId}`, HOT_LANE_WAKE_DELAYS_MS, () => {
+        let wallets = hotWallets.get(environment);
+        if (!wallets) {
+          wallets = new Set();
+          hotWallets.set(environment, wallets);
+        }
+        wallets.add(walletId);
+        wakes.hot();
+      });
+      wakeLater(`transfers ${environment} ${walletId}`, TRANSFER_WAKE_DELAYS_MS, wakes.transfers);
     }
   );
 
