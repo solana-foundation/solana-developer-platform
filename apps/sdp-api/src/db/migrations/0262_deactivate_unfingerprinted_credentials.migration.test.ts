@@ -18,11 +18,11 @@ import {
   seedStoredProviderCredential,
 } from "@/test/helpers/migration-db";
 
-const migrationFile = "0260_deactivate_unfingerprinted_credentials.sql";
+const migrationFile = "0262_deactivate_unfingerprinted_credentials.sql";
 const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
-const ORG = "org_0260";
-const SANDBOX = "proj_0260";
-const PRODUCTION = "proj_0260_production";
+const ORG = "org_0262";
+const SANDBOX = "proj_0262";
+const PRODUCTION = "proj_0262_production";
 const FINGERPRINT_CHECK = "provider_credentials_credential_fingerprint_check";
 const VAULT_CHECK = "custody_connections_fireblocks_vault_check";
 /** A rollback window still open when the migration runs. */
@@ -41,7 +41,7 @@ async function seedSecretManagerCredential(
        id, organization_id, project_id, provider, label, scope, source, storage_backend,
        secret_ref, secret_version_ref, status, created_by
      ) VALUES ($1, $2, $3, $4, $1, 'project', 'stored', 'gcp_secret_manager',
-               $5, $6, $7, 'user_0260')`,
+               $5, $6, $7, 'user_0262')`,
     [
       id,
       ORG,
@@ -64,7 +64,7 @@ async function seedStored(
     label: id,
     organizationId: ORG,
     projectId,
-    userId: "user_0260",
+    userId: "user_0262",
     provider,
   });
 }
@@ -139,14 +139,14 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  await seedOrgProject(client, "0260");
+  await seedOrgProject(client, "0262");
 });
 
 afterEach(async () => {
   await client.query("ROLLBACK");
 });
 
-describe("0260 deactivate unfingerprinted credentials", () => {
+describe("0262 deactivate unfingerprinted credentials", () => {
   beforeEach(async () => {
     await seedStored("pcred_privy_active", "privy", SANDBOX);
     await seedConnection(
@@ -345,7 +345,7 @@ describe("0260 deactivate unfingerprinted credentials", () => {
   });
 });
 
-describe("0260 on a Connection it cannot deactivate", () => {
+describe("0262 on a Connection it cannot deactivate", () => {
   it.each([
     ["an active Connection with an active wallet", "active", null],
     ["a pending Connection that reserved a provider account", "pending", "sha256:account"],
