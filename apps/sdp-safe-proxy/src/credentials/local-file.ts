@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { credentialSecretVersionChange } from "@sdp/types/custody";
+import { credentialSecretVersionChange, isCredentialSecretVersionLive } from "@sdp/types/custody";
 import { z } from "zod";
 import { providerSchema } from "@/endpoints/match";
 import { parseVersionRef, type SecretLocation, secretId, versionName } from "./ref";
@@ -54,7 +54,7 @@ function listed(version: CredentialVersion, listing: CredentialVersionListing): 
     case "all":
       return true;
     case "live":
-      return version.state !== "destroyed";
+      return isCredentialSecretVersionLive(version.state);
     default: {
       const unreachable: never = listing;
       return unreachable;

@@ -1,6 +1,7 @@
 import {
   type CredentialSecretVersionState,
   credentialSecretVersionChange,
+  isCredentialSecretVersionLive,
 } from "@sdp/types/custody";
 import { z } from "zod";
 import {
@@ -36,6 +37,11 @@ const GCP_STATE = {
   DISABLED: "disabled",
   DESTROYED: "destroyed",
 } as const satisfies Record<string, CredentialSecretVersionState>;
+
+const LIVE_VERSION_FILTER = `state:(${Object.entries(GCP_STATE)
+  .filter(([, state]) => isCredentialSecretVersionLive(state))
+  .map(([name]) => name)
+  .join(" OR ")})`;
 
 const STATE_ACTION = {
   disabled: "disable",
@@ -110,7 +116,7 @@ function versionFilter(listing: CredentialVersionListing): string | null {
     case "all":
       return null;
     case "live":
-      return "state:(ENABLED OR DISABLED)";
+      return LIVE_VERSION_FILTER;
     default: {
       const unreachable: never = listing;
       return unreachable;
