@@ -10,7 +10,7 @@ import {
 } from "@/db/identity";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import {
@@ -83,7 +83,7 @@ beforeEach(async () => {
     ids: { sandbox: projectId, production: `${projectId}_production` },
   });
   await seedProjectApiKey(db, testEnv, {
-    key: { id: apiKeyId, raw: "test-proposal-recovery-key", prefix: "test" },
+    key: testApiKey(apiKeyId),
     organizationId,
     projectId,
     createdBy: userId,

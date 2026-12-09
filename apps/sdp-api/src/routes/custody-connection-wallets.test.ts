@@ -1,6 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -9,6 +8,7 @@ import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import {
   insertTestStoredProviderCredential,
   seedTestFireblocksConnection,
@@ -52,18 +52,13 @@ const CONNECTION_CREDENTIAL = {
   appSecret: PRIVY_APP_SECRET,
 } as const;
 const UNKEYED_PRIVY_CREATE = { method: "POST", path: "/wallets", body: { chain_type: "solana" } };
-const API_KEY = {
-  id: "key_custody_connection_wallets",
-  raw: "sk_test_custody_connection_wallets",
-  prefix: "sk_test_ccw",
-};
+const API_KEY = testApiKey("key_custody_connection_wallets");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -76,8 +71,7 @@ const original = {
 };
 
 async function seedFixture(): Promise<void> {
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -103,16 +97,17 @@ async function seedFixture(): Promise<void> {
   await getDb(env).transaction(async (tx) => {
     await tx.execute(
       `INSERT INTO api_keys (
-         id, organization_id, project_id, created_by, name, key_prefix,
+         id, organization_id, project_id, created_by, name, key_prefix, public_id,
          key_hash, grants, status
-       ) VALUES (?, ?, ?, ?, 'Test', ?, ?, ?, 'active')`,
+       ) VALUES (?, ?, ?, ?, 'Test', ?, ?, ?, ?, 'active')`,
       [
         API_KEY.id,
         ORGANIZATION_ID,
         PROJECT_ID,
         USER_ID,
         API_KEY.prefix,
-        keyHash,
+        API_KEY.publicId,
+        await testApiKeyHash(env, API_KEY),
         ALL_API_KEY_GRANTS,
       ]
     );

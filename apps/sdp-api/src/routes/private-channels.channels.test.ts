@@ -1,9 +1,9 @@
-import { hashString } from "@sdp/payments/hash";
 import type { PrivateChannelDto } from "@sdp/types/private-channels";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -12,7 +12,7 @@ import { clearKVStores } from "@/test/mocks/kv";
 const TEST_ORG = { id: "org_pc_test", name: "Private Channels Test Org", slug: "pc-test-org" };
 const TEST_PROJECT = { id: "prj_pc_test", slug: "pc-test-project" };
 const TEST_USER = { id: "usr_pc_test", email: "pc-test@example.com" };
-const TEST_API_KEY = { id: "key_pc_test", raw: "sk_test_private_channels", prefix: "sk_test_pc" };
+const TEST_API_KEY = testApiKey("key_pc_test");
 const TEST_INSTANCE_ID = "pci_pc_test";
 
 const TEST_SEEDED_API_KEY: SeededApiKey = {
@@ -21,7 +21,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -30,8 +29,7 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
 let originalEnabled: string | undefined;
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
   await getDb(env).batch([
     getDb(env)
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -50,8 +48,9 @@ async function seedAuth(): Promise<void> {
     getDb(env)
       .prepare(
         `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+            grants, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         TEST_API_KEY.id,
@@ -60,7 +59,8 @@ async function seedAuth(): Promise<void> {
         TEST_USER.id,
         "PC Test Key",
         TEST_API_KEY.prefix,
-        keyHash,
+        TEST_API_KEY.publicId,
+        await testApiKeyHash(env, TEST_API_KEY),
         ALL_API_KEY_GRANTS,
         "active"
       ),

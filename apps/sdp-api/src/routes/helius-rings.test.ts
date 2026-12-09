@@ -6,7 +6,6 @@ import type {
   SyncPhotonInput,
   SyncPhotonResult,
 } from "@sdp/helius-rings/port";
-import { hashString } from "@sdp/payments/hash";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,6 +16,7 @@ import { HeliusRingsConnectionStore } from "@/services/stores/helius-rings-conne
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { InMemoryRingsGateway } from "@/test/fixtures/in-memory-rings-gateway";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -45,7 +45,7 @@ vi.mock("@/services/helius-rings/gateway", async (importOriginal) => {
 const TEST_ORG = { id: "org_hr_route", name: "Rings Route Org", slug: "rings-route-org" };
 const TEST_PROJECT = { id: "prj_hr_route", slug: "rings-route-project" };
 const TEST_USER = { id: "usr_hr_route", email: "rings-route@example.com" };
-const TEST_API_KEY = { id: "key_hr_route", raw: "sk_test_helius_rings", prefix: "sk_test_hr" };
+const TEST_API_KEY = testApiKey("key_hr_route");
 /** Devnet USDC, seeded active by migration 0057. */
 const USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
 /** Allowlisted by neither the asset catalogue nor the spend gate. */
@@ -57,7 +57,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -67,8 +66,6 @@ let originalFlag: string | undefined;
 let ringsWalletId: string;
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
   const db = getDb(env);
   await db.batch([
     db
@@ -84,25 +81,7 @@ async function seedAuth(): Promise<void> {
     members: [],
     ids: { sandbox: TEST_PROJECT.id, production: `${TEST_PROJECT.id}_production` },
   });
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        TEST_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        "Rings Route Key",
-        TEST_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS,
-        "active"
-      ),
-  ]);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
   // The Rings wallet links to an active custody wallet owned by the tenant.
   await seedManagedCustodyWallet(db, {
@@ -461,7 +440,7 @@ describe("Helius Rings routes", () => {
       { scope: "this wallet", walletIds: ["cw_hr_route"], status: 201 },
     ])("prepares with a key scoped to $scope: $status", async ({ walletIds, status }) => {
       gatewayOverride.current = new InMemoryRingsGateway();
-      await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: [],
@@ -504,8 +483,8 @@ describe("Helius Rings routes", () => {
         })
       ).json()) as { data: { operation: { id: string } } };
 
-      const paymentsOnlyKey = { id: "key_hr_payments_only", raw: "sk_test_helius_rings_pay" };
-      await seedApiKeyRow(env, await hashString(paymentsOnlyKey.raw, env.API_KEY_PEPPER), {
+      const paymentsOnlyKey = testApiKey("key_hr_payments_only");
+      await seedApiKeyRow(env, paymentsOnlyKey, {
         ...TEST_SEEDED_API_KEY,
         id: paymentsOnlyKey.id,
         grants: ["helius_rings.manage"],
@@ -550,8 +529,8 @@ describe("Helius Rings routes", () => {
       expect(await refusedCode(executed)).toBe("INSUFFICIENT_PERMISSIONS");
 
       // A key holding helius_rings.execute goes through to the normal path.
-      const privacyKey = { id: "key_hr_privacy_family", raw: "sk_test_helius_rings_privacy" };
-      await seedApiKeyRow(env, await hashString(privacyKey.raw, env.API_KEY_PEPPER), {
+      const privacyKey = testApiKey("key_hr_privacy_family");
+      await seedApiKeyRow(env, privacyKey, {
         ...TEST_SEEDED_API_KEY,
         id: privacyKey.id,
         grants: ["helius_rings.execute"],
@@ -864,7 +843,7 @@ describe("Helius Rings routes", () => {
       operationId = z
         .object({ data: z.object({ operation: z.object({ id: z.string() }) }) })
         .parse(await failed.json()).data.operation.id;
-      await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: [],
@@ -1053,9 +1032,8 @@ describe("Helius Rings routes", () => {
     });
 
     it("403s without payments:write", async () => {
-      const readOnlyKey = { id: "key_hr_sync_ro", raw: "sk_test_helius_rings_ro" };
-      const keyHash = await hashString(readOnlyKey.raw, env.API_KEY_PEPPER);
-      await seedApiKeyRow(env, keyHash, {
+      const readOnlyKey = testApiKey("key_hr_sync_ro");
+      await seedApiKeyRow(env, readOnlyKey, {
         ...TEST_SEEDED_API_KEY,
         id: readOnlyKey.id,
         grants: ["transfers.read"],
@@ -1125,8 +1103,8 @@ describe("Helius Rings routes", () => {
 
     // Read permission, unlike /sync's write: this advances no stored observation.
     it("answers a key holding only helius_rings.read", async () => {
-      const readOnlyKey = { id: "key_hr_identity_ro", raw: "sk_test_helius_rings_id_ro" };
-      await seedApiKeyRow(env, await hashString(readOnlyKey.raw, env.API_KEY_PEPPER), {
+      const readOnlyKey = testApiKey("key_hr_identity_ro");
+      await seedApiKeyRow(env, readOnlyKey, {
         ...TEST_SEEDED_API_KEY,
         id: readOnlyKey.id,
         grants: ["helius_rings.read"],
@@ -1140,8 +1118,8 @@ describe("Helius Rings routes", () => {
     });
 
     it("403s a key holding neither payments permission", async () => {
-      const otherKey = { id: "key_hr_identity_none", raw: "sk_test_helius_rings_id_none" };
-      await seedApiKeyRow(env, await hashString(otherKey.raw, env.API_KEY_PEPPER), {
+      const otherKey = testApiKey("key_hr_identity_none");
+      await seedApiKeyRow(env, otherKey, {
         ...TEST_SEEDED_API_KEY,
         id: otherKey.id,
         grants: ["wallets.read"],

@@ -6,7 +6,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { HUMAN_SESSION_REQUIRED_MESSAGE } from "@/middleware/human-session";
 import { resetNetworkCachesForTests } from "@/services/network/network.service";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -16,7 +16,7 @@ import { clearKVStores } from "@/test/mocks/kv";
 const ORG = { id: "org_network_test", name: "Network Test Org", slug: "network-test-org" };
 const USER = { id: "usr_network_test", email: "network-test@example.com" };
 const PROJECT_ID = `prj_${ORG.id}_sandbox`;
-const API_KEY = { id: "key_network_gate", raw: "sk_test_network_gate", prefix: "sk_test_net" };
+const API_KEY = testApiKey("key_network_gate");
 
 const DAY = {
   "Circulating Supply": "15894704166.8",

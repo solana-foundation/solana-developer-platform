@@ -34,7 +34,7 @@ import { reconcilePendingProposals } from "@/services/jobs/reconcile-pending-pro
 import { applyMembershipChange } from "@/services/organization-membership.service";
 import { applyProposalEvent } from "@/services/payments/custody-proposal-ledger";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { deferred } from "@/test/helpers/deferred";
@@ -729,15 +729,15 @@ describe("native Fireblocks BYOK payment routes", () => {
       const principal: MoneyPrincipal =
         kind === "member" ? { kind: "member", userId: USER_ID } : { kind: "api_key", apiKeyId };
       if (kind === "api_key") {
-        const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+        const apiKey = testApiKey(apiKeyId);
         await seedProjectApiKey(db, testEnv, {
-          key: { id: apiKeyId, raw, prefix: raw.slice(0, 16) },
+          key: apiKey,
           organizationId: ORGANIZATION_ID,
           projectId: PROJECT_ID,
           createdBy: USER_ID,
           grants: ["transfers.execute"],
         });
-        token = raw;
+        token = apiKey.raw;
       }
       let principalAtSubmission: MoneyPrincipal | null | undefined;
       const provider = mock.getMockImplementation();
@@ -805,15 +805,15 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(response.status, await response.clone().text()).toBe(200);
     const id = (await response.json()).data.transfer.id;
     const db = getDb(env);
-    const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+    const key = testApiKey("key_fireblocks_viewer");
     await seedProjectApiKey(db, testEnv, {
-      key: { id: "key_fireblocks_viewer", raw, prefix: raw.slice(0, 16) },
+      key,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       createdBy: USER_ID,
       grants: ["transfers.read"],
     });
-    token = raw;
+    token = key.raw;
     const detail = await refresh(id);
     expect(detail.id).toBe(id);
     expect(detail).not.toHaveProperty("initiated_by_principal");
@@ -1488,15 +1488,15 @@ describe("native Fireblocks BYOK payment routes", () => {
     async (change) => {
       const mock = await ready();
       const db = getDb(env);
-      const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+      const key = testApiKey("key_fireblocks_send");
       await seedProjectApiKey(db, testEnv, {
-        key: { id: "key_fireblocks_send", raw, prefix: raw.slice(0, 16) },
+        key,
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
         createdBy: USER_ID,
         grants: ["transfers.execute"],
       });
-      token = raw;
+      token = key.raw;
       const original = AuditService.prototype.beginCriticalWithin;
       vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockImplementation(async function (
         this: AuditService,
@@ -1707,15 +1707,15 @@ async function proposalState(id: string): Promise<z.infer<typeof proposalStateRo
 }
 
 async function useTransferApiKey(apiKeyId: string, grants: readonly Action[]) {
-  const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+  const key = testApiKey(apiKeyId);
   await seedProjectApiKey(getDb(env), testEnv, {
-    key: { id: apiKeyId, raw, prefix: raw.slice(0, 16) },
+    key,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     createdBy: USER_ID,
     grants,
   });
-  token = raw;
+  token = key.raw;
 }
 
 describe("native Fireblocks pending proposal recovery (PRO-2435 D4)", () => {

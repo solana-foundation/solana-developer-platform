@@ -1,13 +1,14 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
 import { app } from "@/index";
+import { generateSfApiKey } from "@/lib/api-key-format";
 import { rateLimited } from "@/lib/errors";
 import * as organizationAccess from "@/lib/organization-access";
 import { apiKeyFloodGuardFallback, authMiddleware, optionalAuth } from "@/middleware/auth";
 import {
   ANONYMOUS_MAX_REQUESTS,
+  API_KEY_MAX_REQUESTS,
   API_KEY_PRE_READ_MAX_REQUESTS,
   anonymousFallback,
   apiKeyFloodGuardIdentifier,
@@ -23,6 +24,7 @@ import {
 } from "@/middleware/rate-limit";
 import { TEST_API_KEY, TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_ORG } from "@/test/fixtures/organizations";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import { middlewareTestApp, TEST_CLIENT_IP } from "@/test/helpers/middleware-app";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -43,6 +45,8 @@ async function keyedRequest(): Promise<Response> {
 
 describe("Rate limiting", () => {
   let validKeyHash: string;
+  /** A well-formed key no row holds. */
+  const unknownKey = testApiKey("key_never_issued").raw;
 
   beforeEach(async () => {
     await seedTestDatabase(env);
@@ -54,13 +58,21 @@ describe("Rate limiting", () => {
       .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
       .run();
 
-    validKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
+    validKeyHash = await testApiKeyHash(env, TEST_API_KEY);
   });
 
-  /** The flood guard counts per key hash, before the key's row is read. */
-  const floodCounter = (clientIp: string) => apiKeyFloodGuardIdentifier(validKeyHash, clientIp);
-  /** The key's own tier counts per key id. */
-  const tierCounter = TEST_SEEDED_API_KEY.id;
+  /** The flood guard counts per presented key, before the key's row is read. */
+  const floodCounter = (clientIp: string) =>
+    apiKeyFloodGuardIdentifier(
+      organizationAccess.apiKeyRefusalKey({
+        kind: "secret",
+        keyHash: validKeyHash,
+        publicId: TEST_API_KEY.publicId,
+      }),
+      clientIp
+    );
+  /** The key's own limit counts per key id. */
+  const keyCounter = TEST_SEEDED_API_KEY.id;
 
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -70,10 +82,10 @@ describe("Rate limiting", () => {
     await clearKVStores(env);
   });
 
-  describe("per-key tier limits", () => {
-    it("returns 429 when a standard-tier key exceeds its limit", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, tierCounter, 100);
+  describe("per-key limit", () => {
+    it("returns 429 once a key has used its window's requests", async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedRateLimit(env, keyCounter, API_KEY_MAX_REQUESTS);
 
       const res = await keyedRequest();
 
@@ -83,58 +95,32 @@ describe("Rate limiting", () => {
       expect(body.error.code).toBe("RATE_LIMITED");
     });
 
-    it("honors the elevated tier from the key row", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        rateLimitTier: "elevated",
-      });
-      await seedRateLimit(env, tierCounter, 100);
-
-      const res = await keyedRequest();
-
-      expect(res.status).not.toBe(429);
-      expect(res.headers.get("X-RateLimit-Limit")).toBe("500");
-    });
-
-    it("honors the unlimited tier from the key row", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        rateLimitTier: "unlimited",
-      });
-      await seedRateLimit(env, tierCounter, 600);
-
-      const res = await keyedRequest();
-
-      expect(res.status).not.toBe(429);
-      expect(res.headers.get("X-RateLimit-Limit")).toBe("10000");
-    });
-
     it("counts the previous window proportionally (sliding window)", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, tierCounter, 1_000_000, 1);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedRateLimit(env, keyCounter, 1_000_000, 1);
 
       const res = await keyedRequest();
 
       expect(res.status).toBe(429);
     });
 
-    it("still admits a key's tier worth while its client stays above the tier", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, tierCounter, 99);
+    it("still admits a key's limit worth while its client stays above the limit", async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedRateLimit(env, keyCounter, 99);
 
       const statuses: number[] = [];
       for (let i = 0; i < 3; i++) statuses.push((await keyedRequest()).status);
 
       expect(statuses).toEqual([200, 429, 429]);
-      expect(await readRateLimitCount(env, tierCounter)).toBe(100);
+      expect(await readRateLimitCount(env, keyCounter)).toBe(100);
       // The first refusal is remembered, so the third attempt is refused from
       // memory before the flood guard counts it.
       expect(await readRateLimitCount(env, floodCounter(TEST_CLIENT_IP))).toBe(2);
     });
 
-    it("refuses a key its tier refused from memory, with no row read", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, tierCounter, 100);
+    it("refuses a key its limit refused from memory, with no row read", async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedRateLimit(env, keyCounter, 100);
       expect((await keyedRequest()).status).toBe(429);
       const read = vi.spyOn(organizationAccess, "authorizeApiKey");
 
@@ -147,7 +133,7 @@ describe("Rate limiting", () => {
       read.mockRestore();
     });
 
-    it("refuses a flooding key at the highest tier before reading its row", async () => {
+    it("refuses a flooding key before reading its row", async () => {
       // No row: a read would answer INVALID_API_KEY, so a 429 proves none ran.
       await seedRateLimit(env, floodCounter(TEST_CLIENT_IP), API_KEY_PRE_READ_MAX_REQUESTS);
       const readSpy = vi.spyOn(organizationAccess, "authorizeApiKey");
@@ -165,7 +151,7 @@ describe("Rate limiting", () => {
     // A leaked key flooded from outside its allowlist exhausts only the
     // attacker's own bucket.
     it("does not let a flood from another address throttle the key's owner", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
       await seedRateLimit(env, floodCounter("198.51.100.66"), API_KEY_PRE_READ_MAX_REQUESTS);
 
       const res = await keyedRequest();
@@ -181,8 +167,8 @@ describe("Rate limiting", () => {
       expect(await readRateLimitCount(env, floodCounter(TEST_CLIENT_IP))).toBe(1);
     });
 
-    it("reports the standard tier's limit and remaining quota", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+    it("reports the key's limit and remaining quota", async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await keyedRequest();
 
@@ -209,7 +195,7 @@ describe("Rate limiting", () => {
     });
 
     it("does not cap keyed requests at the anonymous limit", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
       await seedRateLimit(env, TEST_CLIENT_IP, 20);
 
       const res = await keyedRequest();
@@ -225,7 +211,7 @@ describe("Rate limiting", () => {
         {
           method: "POST",
           headers: {
-            Authorization: "Bearer sk_test_pay_header",
+            Authorization: `Bearer ${unknownKey}`,
             "x-forwarded-for": TEST_CLIENT_IP,
           },
         },
@@ -260,7 +246,7 @@ describe("Rate limiting", () => {
     });
 
     it("still caps keyed requests at the per-IP backstop", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
       await seedRateLimit(env, TEST_CLIENT_IP, KEYED_IP_BACKSTOP_MAX_REQUESTS);
 
       const res = await keyedRequest();
@@ -292,7 +278,7 @@ describe("Rate limiting", () => {
     it("rejects an unknown key by default instead of degrading to anonymous", async () => {
       const res = await optionalAuthApp({}).request(
         "/resource",
-        { headers: { Authorization: "Bearer sk_test_unknown_key" } },
+        { headers: { Authorization: `Bearer ${unknownKey}` } },
         env
       );
 
@@ -302,7 +288,7 @@ describe("Rate limiting", () => {
     it("can be configured to swallow an invalid key as anonymous", async () => {
       const res = await optionalAuthApp({ rejectInvalid: false }).request(
         "/resource",
-        { headers: { Authorization: "Bearer sk_test_unknown_key" } },
+        { headers: { Authorization: `Bearer ${unknownKey}` } },
         env
       );
 
@@ -316,8 +302,8 @@ describe("Rate limiting", () => {
     });
 
     it("rethrows RATE_LIMITED instead of degrading to anonymous", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
-      await seedRateLimit(env, tierCounter, 100);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedRateLimit(env, keyCounter, 100);
 
       const res = await optionalAuthApp({}).request(
         "/resource",
@@ -329,7 +315,7 @@ describe("Rate limiting", () => {
     });
 
     it("runs an optional-auth route under the presented key's tenant identity", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await optionalAuthApp({}).request(
         "/resource",
@@ -419,7 +405,7 @@ describe("Rate limiting", () => {
     });
 
     it("guards the API-key auth read in memory while Redis is down", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
       const fallback = vi.spyOn(apiKeyFloodGuardFallback, "enforce");
       const read = vi.spyOn(organizationAccess, "authorizeApiKey");
       const app = middlewareTestApp("unavailable");
@@ -468,8 +454,8 @@ describe("Rate limiting", () => {
         );
 
       // A fresh key per request misses every per-hash counter; the IP one counts.
-      expect((await request("sk_test_spray_one")).status).toBe(401);
-      expect((await request("sk_test_spray_two")).status).toBe(401);
+      expect((await request(generateSfApiKey().key)).status).toBe(401);
+      expect((await request(generateSfApiKey().key)).status).toBe(401);
       expect(backstop).toHaveBeenCalledTimes(2);
       expect(backstop).toHaveBeenLastCalledWith(
         expect.anything(),
@@ -482,7 +468,7 @@ describe("Rate limiting", () => {
         throw rateLimited("Rate limit exceeded.");
       });
       read.mockClear();
-      expect((await request("sk_test_spray_three")).status).toBe(429);
+      expect((await request(generateSfApiKey().key)).status).toBe(429);
       expect(read).not.toHaveBeenCalled();
     });
 

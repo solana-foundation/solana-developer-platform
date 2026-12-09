@@ -1,5 +1,4 @@
 import type { EarnVaultDirectProvider, EarnVaultPositionSnapshot } from "@sdp/earn/types";
-import { hashString } from "@sdp/payments/hash";
 import type { EarnPositionsResponse } from "@sdp/types/earn-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -13,7 +12,7 @@ import * as auth from "@/lib/auth";
 import { collectAllEarnPositionRows } from "@/routes/earn/position-summary";
 import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -37,12 +36,8 @@ vi.mock("@/services/earn/execution-registry", async (importOriginal) => ({
 const ORG = "org_address_position_reads";
 const PROJECT = "prj_address_position_reads";
 const USER = "usr_address_position_reads";
-const KEY = { id: "key_address_position_reads", raw: "sk_test_address_position_reads" };
-const PRODUCTION_KEY = {
-  id: "key_address_position_reads_production",
-  raw: "sk_live_address_position_reads",
-  prefix: "sk_live_ext",
-};
+const KEY = testApiKey("key_address_position_reads");
+const PRODUCTION_KEY = testApiKey("key_address_position_reads_production");
 const OWNER_A = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const OWNER_B = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -56,7 +51,6 @@ function cachedKey(): SeededApiKey {
     projectId: PROJECT,
     grants: ALL_API_KEY_GRANTS,
     environment: "sandbox",
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
@@ -64,8 +58,6 @@ function cachedKey(): SeededApiKey {
 }
 
 async function seedScope() {
-  const keyHash = await hashString(KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, cachedKey());
   await getDb(env).batch([
     getDb(env)
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -80,28 +72,20 @@ async function seedScope() {
     members: [],
     ids: { sandbox: PROJECT, production: `${PROJECT}_production` },
   });
-  const productionKeyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedApiKeyRow(env, KEY, cachedKey());
+  await seedProjectApiKey(getDb(env), env, {
     key: PRODUCTION_KEY,
     organizationId: ORG,
     projectId: `${PROJECT}_production`,
     createdBy: USER,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, productionKeyHash, {
+  await seedApiKeyRow(env, PRODUCTION_KEY, {
     ...cachedKey(),
     id: PRODUCTION_KEY.id,
     projectId: `${PROJECT}_production`,
     environment: "production",
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Address positions', 'sk_test_ext', ?, ?, 'active')`
-      )
-      .bind(KEY.id, ORG, PROJECT, USER, keyHash, ALL_API_KEY_GRANTS),
-  ]);
 }
 
 async function seedPosition(input: {

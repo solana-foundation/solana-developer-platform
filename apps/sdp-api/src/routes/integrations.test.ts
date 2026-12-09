@@ -18,7 +18,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { managedRampKeyName } from "@/services/ramps/runtime";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import {
@@ -61,11 +61,7 @@ const PROJECT_IDS = {
   sandbox: "prj_integrations_sandbox",
   production: "prj_integrations_production",
 } as const satisfies Record<SdpEnvironment, string>;
-const SANDBOX_API_KEY = {
-  id: "key_integrations_sandbox",
-  raw: "sk_test_integrations_sandbox",
-  prefix: "sk_test_int",
-} as const satisfies TestApiKeyMaterial;
+const SANDBOX_API_KEY = testApiKey("key_integrations_sandbox");
 const DEPLOYMENT_CREDENTIALS = {
   PRIVY_APP_ID: "privy_integrations_app",
   PRIVY_APP_SECRET: "privy_integrations_secret",

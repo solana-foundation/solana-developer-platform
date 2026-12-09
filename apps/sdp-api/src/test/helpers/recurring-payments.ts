@@ -35,6 +35,7 @@ import {
   MAINNET_USDC_MINT,
   seedCounterparty,
   sendTransactionMock,
+  TEST_API_KEY,
   TEST_CUSTODY_WALLET_ID,
   TEST_SPONSORSHIP_PROVIDER_CONFIG,
   testKoraAdapter,
@@ -59,7 +60,7 @@ const collectionResponseSchema = successResponseSchema(
 );
 
 export const RECURRING_HEADERS = {
-  Authorization: "Bearer sk_test_payments_policy",
+  Authorization: `Bearer ${TEST_API_KEY.raw}`,
   "Content-Type": "application/json",
 };
 

@@ -1,5 +1,4 @@
 import * as privySender from "@sdp/custody/providers/privy/sender";
-import { hashString } from "@sdp/payments/hash";
 import type { PrivateChannelTransfer } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -10,7 +9,7 @@ import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
 import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -90,17 +89,9 @@ const UNVERIFIED_ADDRESS = "Vote111111111111111111111111111111111111111";
 const ESCROW_PROGRAM_ID = "EscrowProgram11111111111111111111111111111";
 const WITHDRAW_PROGRAM_ID = "WithdrawProgram111111111111111111111111111";
 const ESCROW_INSTANCE_ADDRESS = "EscrowInstance111111111111111111111111111";
-const API_KEY = {
-  id: "key_pc_transfers",
-  raw: "sk_test_private_channel_transfers",
-  prefix: "sk_test_pct",
-};
+const API_KEY = testApiKey("key_pc_transfers");
 
-const SCOPED_API_KEY = {
-  id: "key_pc_transfer_scoped",
-  raw: "sk_test_private_channel_transfer_scoped",
-  prefix: "sk_test_pcts",
-};
+const SCOPED_API_KEY = testApiKey("key_pc_transfer_scoped");
 
 const UNSAFE_RECIPIENTS = [
   ["system", "11111111111111111111111111111111"],
@@ -239,20 +230,18 @@ function transferDto(overrides: Partial<PrivateChannelTransfer>): PrivateChannel
 
 async function seedRouteState(): Promise<void> {
   const db = getDb(env);
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
   const cachedApiKey: SeededApiKey = {
     id: API_KEY.id,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     grants: ["private_channels.execute"],
     environment: "sandbox",
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
   };
-  await seedApiKeyRow(env, keyHash, cachedApiKey);
-  await seedApiKeyRow(env, await hashString(SCOPED_API_KEY.raw, env.API_KEY_PEPPER), {
+  await seedApiKeyRow(env, API_KEY, cachedApiKey);
+  await seedApiKeyRow(env, SCOPED_API_KEY, {
     ...cachedApiKey,
     id: SCOPED_API_KEY.id,
     walletScope: "selected",
@@ -294,13 +283,20 @@ async function seedRouteState(): Promise<void> {
     db
       .prepare(
         `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
-            grants, status)
-         VALUES (?, ?, ?, ?, 'PC transfer key', ?, ?, ?, 'active')`
+           (id, organization_id, project_id, created_by, name, key_prefix, public_id,
+            key_hash, grants, status)
+         VALUES (?, ?, ?, ?, 'PC transfer key', ?, ?, ?, ?, 'active')`
       )
-      .bind(API_KEY.id, ORGANIZATION_ID, PROJECT_ID, ACTOR_USER_ID, API_KEY.prefix, keyHash, [
-        ...cachedApiKey.grants,
-      ]),
+      .bind(
+        API_KEY.id,
+        ORGANIZATION_ID,
+        PROJECT_ID,
+        ACTOR_USER_ID,
+        API_KEY.prefix,
+        API_KEY.publicId,
+        await testApiKeyHash(env, API_KEY),
+        [...cachedApiKey.grants]
+      ),
     db
       .prepare(
         `INSERT INTO private_channel_instances
@@ -319,16 +315,17 @@ async function seedRouteState(): Promise<void> {
       ),
     db
       .prepare(`INSERT INTO api_keys
-      (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status,
-       wallet_scope)
-      VALUES (?, ?, ?, ?, 'Scoped PC key', ?, ?, ?, 'active', 'selected')`)
+      (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+       grants, status, wallet_scope)
+      VALUES (?, ?, ?, ?, 'Scoped PC key', ?, ?, ?, ?, 'active', 'selected')`)
       .bind(
         SCOPED_API_KEY.id,
         ORGANIZATION_ID,
         PROJECT_ID,
         ACTOR_USER_ID,
         SCOPED_API_KEY.prefix,
-        await hashString(SCOPED_API_KEY.raw, env.API_KEY_PEPPER),
+        SCOPED_API_KEY.publicId,
+        await testApiKeyHash(env, SCOPED_API_KEY),
         [...cachedApiKey.grants]
       ),
     db

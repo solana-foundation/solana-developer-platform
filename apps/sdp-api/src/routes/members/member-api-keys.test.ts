@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { listActiveApiKeysCreatedBy } from "@/services/api-key.service";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { clerkHeadersWithoutProject } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { env } from "@/test/helpers/env";
@@ -40,7 +40,7 @@ async function seedKey(
   const db = getDb(env);
   await seedProjectApiKey(db, env, {
     ...owner,
-    key: { id, raw: `sk_test_${id}`, prefix: `sk_${id}` },
+    key: testApiKey(id),
     grants: ["transfers.read"],
   });
   await db
