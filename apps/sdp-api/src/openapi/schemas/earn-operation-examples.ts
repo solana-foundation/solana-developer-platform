@@ -3,7 +3,7 @@ import {
   type Operation,
   operationResponseSchema,
 } from "@sdp/types/operations";
-import { SOL_MINT } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, VEDA_DEVNET_USDC_SHARE_MINT } from "@sdp/types/well-known-tokens";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
   EARN_DEVNET_USDC_MINT,
@@ -209,7 +209,7 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
   },
   terms: {
     ...WITHDRAWAL_ROUTE_SWITCHED.terms,
-    inputAmount: { mint: "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV", value: "25.42" },
+    inputAmount: { mint: VEDA_DEVNET_USDC_SHARE_MINT, value: "25.42" },
   },
   status: "settling",
   nextAction: { type: "wait", reason: "Waiting for provider settlement" },
