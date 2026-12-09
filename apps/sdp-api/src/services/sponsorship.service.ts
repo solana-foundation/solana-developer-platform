@@ -222,8 +222,8 @@ export function createSponsorshipFeePayment<Module extends SdpModule = never>(
   const mode = getDeploymentMode(env);
   switch (mode) {
     case "managed":
-    case "local":
       return new BudgetedFeePayment(env, admitted, provider);
+    case "local":
     case "self_hosted":
       return withOwnedSubmissionLifecycle(provider, { env, scope: admitted });
     default: {
