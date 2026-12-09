@@ -18,7 +18,6 @@ describe("apiKeyRowRefusal", () => {
       { ...LIVE, rotation_deadline: "2026-10-09T11:00:00.000Z" },
       "expired",
     ],
-    ["a rotation grace period", { ...LIVE, rotation_deadline: "2026-10-09T13:00:00.000Z" }, null],
   ] as const)("judges %s", (_label, row, refusal) => {
     expect(apiKeyRowRefusal(row, NOW)).toBe(refusal);
   });
