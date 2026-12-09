@@ -192,9 +192,13 @@ function summary(
 }
 
 function shelves(overrides: Partial<ShelvesFixture> = {}): ShelvesFixture {
+  const catalogueStrategies =
+    "catalogueStrategies" in overrides ? overrides.catalogueStrategies : [strategy()];
   return {
     catalogueCluster: "mainnet-beta",
-    catalogueStrategies: [strategy()],
+    catalogueStrategies,
+    // Each shelf's last answer: the listed rows, unless a test drops a failed shelf's rows.
+    lastReadStrategies: catalogueStrategies,
     catalogueError: undefined,
     catalogueLoading: false,
     mainnetCatalogueError: undefined,
@@ -832,6 +836,21 @@ describe("EarnStrategyRecord", () => {
     expect(questions).toContain("Veda locks shares for 1 day after a deposit.");
     expect(questions).toContain("Veda has not published when it pays a withdrawal.");
     expect(questions).not.toMatch(/redemption delay/i);
+  });
+
+  it("keeps the strategy it found while a later read of its shelf fails", async () => {
+    const user = userEvent.setup();
+    mocks.shelves = shelves({
+      catalogueStrategies: [],
+      lastReadStrategies: [strategy()],
+      devnetCatalogueError: new Error("down"),
+    });
+    renderRecord();
+
+    expect(screen.queryByText("Couldn't read this strategy")).toBeNull();
+    expect(band().textContent).toContain("Active");
+    await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
+    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
   });
 
   it("re-reads both shelves from Try again when they failed", async () => {

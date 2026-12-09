@@ -163,7 +163,7 @@ export function EarnStrategyRecord({
   const onDialogUpdated = useEarnDialogUpdates(refreshSettledHoldings);
   const withdrawalRecovery = useEarnWithdrawalRecovery(balances.positions, openWithdrawalRecovery);
   const lookup = findRecordStrategy(strategyId, {
-    strategies: shelves.catalogueStrategies,
+    strategies: shelves.lastReadStrategies,
     loading: shelves.catalogueLoading,
     failed: Boolean(
       shelves.catalogueError || shelves.mainnetCatalogueError || shelves.devnetCatalogueError
@@ -231,7 +231,7 @@ export function EarnStrategyRecord({
         onUpdated={onDialogUpdated}
         operations={operations}
         positions={balances.positions}
-        strategies={shelves.catalogueStrategies}
+        strategies={shelves.lastReadStrategies}
         withdrawalRecovery={withdrawalRecovery}
       />
     </DashboardWorkspaceOverviewPanel>

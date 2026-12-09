@@ -62,7 +62,8 @@ function combinedCatalogueStrategies({
  *
  * @param sdpEnvironment - The project's environment.
  * @param ownShelf - The environment's own shelf, as `useHoldingsSummary` reads it.
- * @returns The listed strategies and each shelf's load and failure state.
+ * @returns The listed strategies, each shelf's last answer, and each shelf's load and failure
+ *   state.
  */
 export function useHoldingsCatalogueShelves(
   sdpEnvironment: SdpEnvironment,
@@ -91,6 +92,16 @@ export function useHoldingsCatalogueShelves(
       }),
     [baseCatalogueError, baseCatalogueStrategies, sandboxCatalogue, strategies, strategiesError]
   );
+  // A strategy's record keeps the row it found while a later read of that shelf fails: SWR holds
+  // each shelf's last answer beside the error, and dropping the row would take away the record's
+  // way out of a position. Strategies drops it instead, so no stale list outlives the error.
+  const lastReadStrategies = useMemo<readonly EarnCoreStrategy[] | undefined>(
+    () =>
+      sandboxCatalogue
+        ? mergeStrategyCatalogues(baseCatalogueStrategies, strategies)
+        : baseCatalogueStrategies,
+    [baseCatalogueStrategies, sandboxCatalogue, strategies]
+  );
   // Sandbox reserves the full-card error for both shelves failing; a single
   // failed shelf is reported inline above the rows the other shelf still has.
   const bothShelvesFailed = Boolean(baseCatalogueError && strategiesError);
@@ -103,6 +114,7 @@ export function useHoldingsCatalogueShelves(
   return {
     catalogueCluster,
     catalogueStrategies,
+    lastReadStrategies,
     catalogueError,
     catalogueLoading,
     mainnetCatalogueError,

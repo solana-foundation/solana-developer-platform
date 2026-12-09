@@ -131,7 +131,10 @@ both shared with the route skeleton.
 `strategy-record.ts`. It makes Strategies' reads and no others:
 `useHoldingsSummary`, both shelves (`useHoldingsCatalogueShelves`, so a Sandbox
 project's mainnet preview rows have records too) and the shared feed. A strategy
-no shelf lists reads not found once every shelf has answered. The route config
+no shelf lists reads not found once every shelf has answered. The lookup and the
+dialogs read each shelf's last answer (`lastReadStrategies`), so a strategy the
+record found stays while a later read of its shelf fails, and the failed view
+shows only when no shelf's last answer lists it. The route config
 holds the title, mark and back link and, for a member who can write, a skeleton
 in the action slot (`actionPlaceholder`) until the page sets its own, so the
 header keeps its height on a phone. A title set without actions drops that

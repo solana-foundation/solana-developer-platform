@@ -332,7 +332,9 @@ describe("strategyRecordHoldings", () => {
       strategy(),
       reads({ unrecordedShareMints: undefined, witnessPending: true })
     );
-    expect(witnessReading).toMatchObject({ position: { value: { kind: "pending" } } });
+    expect(witnessReading).toMatchObject({
+      position: { value: { kind: "pending" }, shares: { kind: "pending" } },
+    });
   });
 
   it("draws the value and shares refreshing while balances settle", () => {

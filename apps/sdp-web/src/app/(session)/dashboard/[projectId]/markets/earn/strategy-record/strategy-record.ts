@@ -87,7 +87,9 @@ export type StrategyRecordLookup =
  * still reads; it is missing only once every shelf has answered, and unread while one failed.
  *
  * @param strategyId - The strategy id from the URL.
- * @param shelves - The strategies read so far, and whether any shelf still reads or failed.
+ * @param shelves - Each shelf's last answer (`lastReadStrategies`, kept while a later read of it
+ *   fails, so a refresh error never takes the record's way out of a position), and whether any
+ *   shelf still reads or failed.
  * @returns The strategy, or why the record cannot show one yet.
  */
 export function findRecordStrategy(
@@ -598,13 +600,15 @@ export function strategyRecordHoldings(
   }
 
   const tokenMint = open[0]?.tokenMint;
+  // Value and shares wait together: while balances settle, or while the witness still reads.
+  const pending = reads.refreshing || (position.unrecorded && reads.witnessPending);
   let value: RecordFigure<string> = UNREAD;
-  if (reads.refreshing || (position.unrecorded && reads.witnessPending)) value = PENDING;
+  if (pending) value = PENDING;
   else if (!position.unrecorded && position.value !== undefined) value = figure(position.value);
 
   const shareCounts = open.map((held) => held.shares);
   let shares: RecordFigure<string> = UNREAD;
-  if (reads.refreshing) shares = PENDING;
+  if (pending) shares = PENDING;
   else if (!position.unrecorded && shareCounts.every((count) => count !== undefined)) {
     const sum = sumDecimalStrings(shareCounts);
     if (sum !== undefined) shares = figure(sum);
