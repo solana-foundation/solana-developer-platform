@@ -1096,9 +1096,7 @@ export function DvpTradeDetailWorkspace({
                   <>
                     <span aria-hidden className="h-4 w-px bg-border-default" />
                     <TimestampFact iso={expiry} label={t("DashboardMarkets.dvp.fieldExpiry")}>
-                      <span suppressHydrationWarning>
-                        ({formatRelativeTime(expiry, undefined, Date.now())})
-                      </span>
+                      <span suppressHydrationWarning>({formatRelativeTime(expiry)})</span>
                     </TimestampFact>
                   </>
                 )}

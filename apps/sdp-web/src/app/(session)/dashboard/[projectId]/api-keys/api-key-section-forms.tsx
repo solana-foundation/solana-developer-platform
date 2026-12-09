@@ -257,7 +257,7 @@ export function AllowedIpsSectionForm({
   onSave,
   onCancel,
 }: SectionFormProps) {
-  const [allowedIps, setAllowedIps] = useState((apiKey.allowedIps ?? []).join("\n"));
+  const [allowedIps, setAllowedIps] = useState(() => (apiKey.allowedIps ?? []).join("\n"));
   return (
     <SectionForm
       title={title}

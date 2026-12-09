@@ -28,12 +28,12 @@ import { useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useUrlSearchInput } from "@/lib/use-url-search-input";
+import { ApiKeyExpiryText } from "./api-key-expiry-text";
 import { ApiKeysTableSkeleton } from "./api-key-page-skeletons";
 import {
   API_KEY_EXPIRY_KINDS,
   type ApiKeyExpiry,
   type ApiKeyExpiryKind,
-  ApiKeyExpiryText,
   type ApiKeyHintLine,
   type ApiKeyLastUsed,
   apiKeyExpiry,

@@ -7,7 +7,7 @@ import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Textarea } from "@sdp/ui/textarea";
 import { Search, Wallet } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import { walletDisplayName } from "./api-key-presentation";
@@ -151,7 +151,8 @@ export function ApiKeyWalletAccessFields({
 }) {
   const t = useTranslations();
   const [search, setSearch] = useState("");
-  const selectedWallets = wallets.filter((wallet) => selectedWalletIds.includes(wallet.id));
+  const selectedIds = useMemo(() => new Set(selectedWalletIds), [selectedWalletIds]);
+  const selectedWallets = wallets.filter((wallet) => selectedIds.has(wallet.id));
   const filteredWallets = wallets.filter((wallet) => {
     const query = search.trim().toLowerCase();
     if (!query) return true;
@@ -161,7 +162,7 @@ export function ApiKeyWalletAccessFields({
   });
   const toggleWallet = (walletId: string) => {
     onChange({
-      selectedWalletIds: selectedWalletIds.includes(walletId)
+      selectedWalletIds: selectedIds.has(walletId)
         ? selectedWalletIds.filter((item) => item !== walletId)
         : [...selectedWalletIds, walletId],
     });
@@ -230,7 +231,7 @@ export function ApiKeyWalletAccessFields({
                 <WalletRow
                   key={wallet.id}
                   wallet={wallet}
-                  checked={selectedWalletIds.includes(wallet.id)}
+                  checked={selectedIds.has(wallet.id)}
                   onToggle={() => toggleWallet(wallet.id)}
                 />
               ))

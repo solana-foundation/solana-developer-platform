@@ -455,6 +455,158 @@ function AllowedIpsBody({ allowedIps, t }: { allowedIps: string[] | null; t: Tra
   );
 }
 
+type SectionEditorProps = {
+  apiKey: ApiKeyDetail;
+  stage: SectionFormStage;
+  onSave: (patch: ApiKeySectionPatch) => void;
+  onCancel: () => void;
+};
+
+type SectionControls = {
+  views: Record<EditableSection, SectionView>;
+  editControl: (
+    section: EditableSection,
+    render: (disabled: boolean, onClick: () => void) => ReactNode
+  ) => ReactNode;
+  editAside: (section: EditableSection) => ReactNode;
+  formProps: (formStage: SectionFormStage) => SectionEditorProps;
+};
+
+function ApiKeyDetailsTab({
+  apiKey,
+  sections,
+  offeredActions,
+  t,
+}: {
+  apiKey: ApiKeyDetail;
+  sections: SectionControls;
+  offeredActions: Action[];
+  t: Translate;
+}) {
+  const locale = useLocale();
+  const timeZone = useTimeZone();
+  return (
+    <>
+      <section className="flex flex-col gap-3.5">
+        <RecordList>
+          <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
+            {apiKey.keyPrefix}
+          </RecordRow>
+          <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
+            {apiKey.id}
+          </RecordRow>
+          <SectionBody
+            view={sections.views.expiry}
+            form={(formStage) => (
+              <ApiKeyExpiryEditor
+                {...sections.formProps(formStage)}
+                label={t("DashboardCustody.apiKeyDetail.expires")}
+              />
+            )}
+          >
+            <RecordRow
+              label={t("DashboardCustody.apiKeyDetail.expires")}
+              action={sections.editControl("expiry", (disabled, onClick) => (
+                <PencilButton
+                  label={t("DashboardCustody.apiKeyDetail.changeExpiry")}
+                  disabled={disabled}
+                  onClick={onClick}
+                />
+              ))}
+            >
+              {apiKey.expiresAt === null
+                ? t("DashboardCustody.apiKeysPage.expiryNone")
+                : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
+            </RecordRow>
+          </SectionBody>
+          <RecordRow label={t("DashboardCustody.created")}>
+            {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
+          </RecordRow>
+        </RecordList>
+      </section>
+
+      <EditableRecordSection
+        title={t("DashboardCustody.apiKeyDetail.accessTitle")}
+        view={sections.views.access}
+        aside={sections.editAside("access")}
+        form={(frame) => (
+          <AccessSectionForm
+            {...sections.formProps(frame.stage)}
+            title={frame.title}
+            offeredActions={offeredActions}
+          />
+        )}
+      >
+        <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
+      </EditableRecordSection>
+    </>
+  );
+}
+
+function ApiKeyConfigurationTab({
+  apiKey,
+  sections,
+  wallets,
+  canRevoke,
+  onRevoke,
+  t,
+}: {
+  apiKey: ApiKeyDetail;
+  sections: SectionControls;
+  wallets: PaymentsDashboardWallet[];
+  canRevoke: boolean;
+  onRevoke: () => void;
+  t: Translate;
+}) {
+  const walletsById = useMemo(
+    () => new Map(wallets.map((wallet) => [wallet.id, wallet])),
+    [wallets]
+  );
+  return (
+    <>
+      <EditableRecordSection
+        title={t("DashboardCustody.apiKeyDetail.walletsTitle")}
+        view={sections.views.wallets}
+        aside={sections.editAside("wallets")}
+        form={(frame) => (
+          <WalletsSectionForm
+            {...sections.formProps(frame.stage)}
+            title={frame.title}
+            wallets={wallets}
+          />
+        )}
+      >
+        <WalletsBody apiKey={apiKey} walletsById={walletsById} t={t} />
+      </EditableRecordSection>
+
+      <EditableRecordSection
+        title={t("DashboardCustody.apiKeyDetail.allowedIpsTitle")}
+        view={sections.views.allowedIps}
+        aside={sections.editAside("allowedIps")}
+        form={(frame) => (
+          <AllowedIpsSectionForm {...sections.formProps(frame.stage)} title={frame.title} />
+        )}
+      >
+        <AllowedIpsBody allowedIps={apiKey.allowedIps} t={t} />
+      </EditableRecordSection>
+
+      {canRevoke ? (
+        <RecordSection title={t("DashboardCustody.dangerZoneTitle")}>
+          <RecordActionRow
+            label={t("DashboardCustody.apiKeyDetail.revokeTitle")}
+            hint={t("DashboardCustody.apiKeyDetail.revokeDescription")}
+            control={
+              <Button variant="destructive" size="sm" onClick={onRevoke}>
+                {t("DashboardCustody.apiKeyDetail.revokeAction")}
+              </Button>
+            }
+          />
+        </RecordSection>
+      ) : null}
+    </>
+  );
+}
+
 export function ApiKeyDetailWorkspace({
   initialKey,
   initialWallets,
@@ -496,11 +648,6 @@ export function ApiKeyDetailWorkspace({
   const expiry = now === null ? null : apiKeyExpiry(apiKey.expiresAt, now);
   const status = apiKeyDisplayStatus(apiKey.status, expiry);
   const controls = keyControls(status, dashboardAccess.capabilities.canManageApiKeys);
-  const walletsById = useMemo(
-    () => new Map(wallets.map((wallet) => [wallet.id, wallet])),
-    [wallets]
-  );
-
   const save = useCallback(
     async (patch: ApiKeySectionPatch) => {
       if (stage.kind !== "editing" || stage.section !== patch.section) return;
@@ -598,12 +745,14 @@ export function ApiKeyDetailWorkspace({
       <EditButton disabled={disabled} onClick={onClick} t={t} />
     ));
 
-  const formProps = (formStage: SectionFormStage) => ({
+  const formProps = (formStage: SectionFormStage): SectionEditorProps => ({
     apiKey,
     stage: formStage,
     onSave: (patch: ApiKeySectionPatch) => void save(patch),
     onCancel: cancelEditing,
   });
+
+  const sections: SectionControls = { views, editControl, editAside, formProps };
 
   const lastUsed = lastUsedFact(formatLastUsed(apiKey.lastUsedAt, now, locale, timeZone), t);
   const environment = t(`DashboardCustody.${apiKey.environment}`);
@@ -629,108 +778,23 @@ export function ApiKeyDetailWorkspace({
           switch (activeTab.id) {
             case "details":
               return (
-                <>
-                  <section className="flex flex-col gap-3.5">
-                    <RecordList>
-                      <RecordRow label={t("DashboardCustody.apiKeyDetail.prefix")}>
-                        {apiKey.keyPrefix}
-                      </RecordRow>
-                      <RecordRow label={t("DashboardCustody.apiKeyDetail.keyId")} copy={apiKey.id}>
-                        {apiKey.id}
-                      </RecordRow>
-                      <SectionBody
-                        view={views.expiry}
-                        form={(formStage) => (
-                          <ApiKeyExpiryEditor
-                            {...formProps(formStage)}
-                            label={t("DashboardCustody.apiKeyDetail.expires")}
-                          />
-                        )}
-                      >
-                        <RecordRow
-                          label={t("DashboardCustody.apiKeyDetail.expires")}
-                          action={editControl("expiry", (disabled, onClick) => (
-                            <PencilButton
-                              label={t("DashboardCustody.apiKeyDetail.changeExpiry")}
-                              disabled={disabled}
-                              onClick={onClick}
-                            />
-                          ))}
-                        >
-                          {apiKey.expiresAt === null
-                            ? t("DashboardCustody.apiKeysPage.expiryNone")
-                            : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
-                        </RecordRow>
-                      </SectionBody>
-                      <RecordRow label={t("DashboardCustody.created")}>
-                        {formatKeyDateTime(locale, timeZone, apiKey.createdAt)}
-                      </RecordRow>
-                    </RecordList>
-                  </section>
-
-                  <EditableRecordSection
-                    title={t("DashboardCustody.apiKeyDetail.accessTitle")}
-                    view={views.access}
-                    aside={editAside("access")}
-                    form={(frame) => (
-                      <AccessSectionForm
-                        {...formProps(frame.stage)}
-                        title={frame.title}
-                        offeredActions={offeredActions}
-                      />
-                    )}
-                  >
-                    <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
-                  </EditableRecordSection>
-                </>
+                <ApiKeyDetailsTab
+                  apiKey={apiKey}
+                  sections={sections}
+                  offeredActions={offeredActions}
+                  t={t}
+                />
               );
             case "configuration":
               return (
-                <>
-                  <EditableRecordSection
-                    title={t("DashboardCustody.apiKeyDetail.walletsTitle")}
-                    view={views.wallets}
-                    aside={editAside("wallets")}
-                    form={(frame) => (
-                      <WalletsSectionForm
-                        {...formProps(frame.stage)}
-                        title={frame.title}
-                        wallets={wallets}
-                      />
-                    )}
-                  >
-                    <WalletsBody apiKey={apiKey} walletsById={walletsById} t={t} />
-                  </EditableRecordSection>
-
-                  <EditableRecordSection
-                    title={t("DashboardCustody.apiKeyDetail.allowedIpsTitle")}
-                    view={views.allowedIps}
-                    aside={editAside("allowedIps")}
-                    form={(frame) => (
-                      <AllowedIpsSectionForm {...formProps(frame.stage)} title={frame.title} />
-                    )}
-                  >
-                    <AllowedIpsBody allowedIps={apiKey.allowedIps} t={t} />
-                  </EditableRecordSection>
-
-                  {controls.revoke ? (
-                    <RecordSection title={t("DashboardCustody.dangerZoneTitle")}>
-                      <RecordActionRow
-                        label={t("DashboardCustody.apiKeyDetail.revokeTitle")}
-                        hint={t("DashboardCustody.apiKeyDetail.revokeDescription")}
-                        control={
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => setOpenDialog("revoke")}
-                          >
-                            {t("DashboardCustody.apiKeyDetail.revokeAction")}
-                          </Button>
-                        }
-                      />
-                    </RecordSection>
-                  ) : null}
-                </>
+                <ApiKeyConfigurationTab
+                  apiKey={apiKey}
+                  sections={sections}
+                  wallets={wallets}
+                  canRevoke={controls.revoke}
+                  onRevoke={() => setOpenDialog("revoke")}
+                  t={t}
+                />
               );
             default: {
               const unknownTab: never = activeTab;
