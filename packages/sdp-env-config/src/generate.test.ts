@@ -47,9 +47,9 @@ test("the default .env names no Kora, and a chosen cluster gets its Kora pair", 
   assert.doesNotMatch(env, /^KORA_MAINNET_/m);
 });
 
-test("deployment mode is emitted as the self_hosted constant", () => {
+test("deployment mode is emitted as the local constant", () => {
   const env = generateEnv(defaultValues());
-  assert.match(env, /^SDP_DEPLOYMENT_MODE=self_hosted$/m);
+  assert.match(env, /^SDP_DEPLOYMENT_MODE=local$/m);
 });
 
 test("forwarded proxy headers are untrusted by default", () => {

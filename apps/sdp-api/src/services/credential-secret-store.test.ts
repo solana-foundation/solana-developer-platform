@@ -1116,7 +1116,6 @@ describe("resolveCredentialSecretStoreBackend", () => {
   it.each([
     ["managed", "gcp_secret_manager"],
     ["local", "encrypted_db"],
-    ["self_hosted", "encrypted_db"],
   ] as const)("defaults a %s deployment to %s", (mode, backend) => {
     expect(
       resolveCredentialSecretStoreBackend({

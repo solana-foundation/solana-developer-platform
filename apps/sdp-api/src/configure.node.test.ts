@@ -129,8 +129,4 @@ describe("collectFromEnv", () => {
     const values = collectFromEnv({ SIGNING_PROVIDERS: "fireblocks,local" });
     expect(values.SIGNING_PROVIDER).toBe("fireblocks");
   });
-
-  it("emits the self_hosted deployment mode constant", () => {
-    expect(generateEnv(collectFromEnv({}))).toContain("SDP_DEPLOYMENT_MODE=self_hosted");
-  });
 });

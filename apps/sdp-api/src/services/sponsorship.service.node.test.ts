@@ -200,12 +200,12 @@ describe("sponsorship identity boundary", () => {
       expect(runInClusterScope(scope, () => isKoraSponsorshipConfigured(testEnv))).toBe(configured);
     }
   );
-  function selfHostedFeePayment(
+  function localFeePayment(
     signAsFeePayer: (transaction: Uint8Array) => Promise<Uint8Array>,
     subject: MoneyAdmissionSubject,
     movement: "payments.transfer" | "earn.deposit"
   ) {
-    return feePaymentIn("self_hosted", signAsFeePayer, subject, movement);
+    return feePaymentIn("local", signAsFeePayer, subject, movement);
   }
   function feePaymentIn(
     mode: SdpDeploymentMode,
@@ -236,7 +236,7 @@ describe("sponsorship identity boundary", () => {
         "PROVIDER_REJECTED"
       );
       const event = vi.spyOn(moneyEvents, "logEvent");
-      const sponsor = selfHostedFeePayment(
+      const sponsor = localFeePayment(
         async () => {
           throw refusal;
         },
@@ -284,7 +284,7 @@ describe("sponsorship identity boundary", () => {
   ] as const)("does not emit a deterministic refusal for %s (%s)", async (code, message) => {
     const event = vi.spyOn(moneyEvents, "logEvent");
     const error = new FeePaymentError(message, code);
-    const sponsor = selfHostedFeePayment(
+    const sponsor = localFeePayment(
       async () => {
         throw error;
       },
@@ -297,7 +297,7 @@ describe("sponsorship identity boundary", () => {
     ).toEqual([]);
   });
 
-  // With the network unreachable, only a managed sponsor refuses: local and self-hosted sign
+  // With the network unreachable, only a managed sponsor refuses: a local one signs
   // with no budget preflight.
   it("prices a managed sponsor signature for the budget before Kora signs", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
@@ -310,7 +310,7 @@ describe("sponsorship identity boundary", () => {
     });
     expect(signAsFeePayer).not.toHaveBeenCalled();
   });
-  it("signs a local sponsor signature with no budget preflight, as self-hosted does", async () => {
+  it("signs a local sponsor signature with no budget preflight", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed"));
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
     const feePayment = feePaymentIn(
@@ -324,12 +324,12 @@ describe("sponsorship identity boundary", () => {
       signedTransaction
     );
   });
-  it("refuses a self-hosted sponsor signature for a start the organization may not make", async () => {
+  it("refuses a local sponsor signature for a start the organization may not make", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(
       admittedMoneyFacts({ organizationStatus: "deleted" })
     );
     const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
-    const feePayment = selfHostedFeePayment(signAsFeePayer, SIGNING_WALLET, "payments.transfer");
+    const feePayment = localFeePayment(signAsFeePayer, SIGNING_WALLET, "payments.transfer");
 
     await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
       code: "FORBIDDEN",
@@ -347,7 +347,7 @@ describe("sponsorship identity boundary", () => {
       .mockImplementation(async (transaction) => transaction);
     const feePayment = runInClusterScope(SANDBOX, () =>
       createSponsorshipFeePayment<"payments">(
-        { ...testEnv, SDP_DEPLOYMENT_MODE: "self_hosted" },
+        { ...testEnv, SDP_DEPLOYMENT_MODE: "local" },
         SPONSORED_WALLET,
         "payments.pay_request",
         NO_CUSTODY_WALLET
@@ -386,7 +386,7 @@ describe("sponsorship identity boundary", () => {
   it("reads the sponsored custody wallet and refuses a key whose scope no longer lists it", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(selectedKey(false));
     const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
-    const feePayment = selfHostedFeePayment(signAsFeePayer, SIGNING_WALLET, "payments.transfer");
+    const feePayment = localFeePayment(signAsFeePayer, SIGNING_WALLET, "payments.transfer");
 
     await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
       code: "FORBIDDEN",
@@ -403,7 +403,7 @@ describe("sponsorship identity boundary", () => {
   it("sponsors a key that still lists the custody wallet", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(selectedKey(true));
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
-    const feePayment = selfHostedFeePayment(
+    const feePayment = localFeePayment(
       async () => signedTransaction,
       SIGNING_WALLET,
       "payments.transfer"
@@ -421,7 +421,7 @@ describe("sponsorship identity boundary", () => {
       .mockImplementation(async (transaction) => transaction);
     const feePayment = runInClusterScope(SANDBOX, () =>
       createSponsorshipFeePayment<"dvp">(
-        { ...testEnv, SDP_DEPLOYMENT_MODE: "self_hosted" },
+        { ...testEnv, SDP_DEPLOYMENT_MODE: "local" },
         SPONSORED_WALLET,
         "dvp.cancel",
         SIGNING_WALLET
@@ -438,7 +438,7 @@ describe("sponsorship identity boundary", () => {
   it("sponsors a `/pay` transaction, which names no custody wallet, without a wallet check", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(selectedKey(null));
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
-    const feePayment = selfHostedFeePayment(
+    const feePayment = localFeePayment(
       async () => signedTransaction,
       NO_CUSTODY_WALLET,
       "payments.transfer"
@@ -454,8 +454,8 @@ describe("sponsorship identity boundary", () => {
       { custodyWalletId: null }
     );
   });
-  it("refuses self-hosted sponsor bytes without the sponsor signature", async () => {
-    const feePayment = selfHostedFeePayment(
+  it("refuses local sponsor bytes without the sponsor signature", async () => {
+    const feePayment = localFeePayment(
       async (transaction) => transaction,
       SIGNING_WALLET,
       "payments.transfer"
@@ -464,8 +464,8 @@ describe("sponsorship identity boundary", () => {
       "missing the sponsor fee-payer signature"
     );
   });
-  it("refuses self-hosted sponsor bytes whose signature does not verify", async () => {
-    const feePayment = selfHostedFeePayment(
+  it("refuses local sponsor bytes whose signature does not verify", async () => {
+    const feePayment = localFeePayment(
       async (transaction) => garbageSignTestTransaction(transaction),
       SIGNING_WALLET,
       "payments.transfer"
@@ -474,8 +474,8 @@ describe("sponsorship identity boundary", () => {
       "invalid sponsor fee-payer signature"
     );
   });
-  it("refuses self-hosted sponsor bytes returned over a different message", async () => {
-    const feePayment = selfHostedFeePayment(
+  it("refuses local sponsor bytes returned over a different message", async () => {
+    const feePayment = localFeePayment(
       () => sponsorSignTestTransaction(otherTransaction()),
       SIGNING_WALLET,
       "payments.transfer"
@@ -490,9 +490,9 @@ describe("sponsorship identity boundary", () => {
     );
     expect(lifecycle.persistSigned).not.toHaveBeenCalled();
   });
-  it("adapts self-hosted providers to the owned persist-before-marker lifecycle", async () => {
+  it("adapts local providers to the owned persist-before-marker lifecycle", async () => {
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
-    const feePayment = selfHostedFeePayment(
+    const feePayment = localFeePayment(
       async () => signedTransaction,
       SIGNING_WALLET,
       "payments.transfer"

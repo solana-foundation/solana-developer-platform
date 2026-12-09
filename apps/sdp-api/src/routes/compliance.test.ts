@@ -254,45 +254,15 @@ describe("Compliance routes", () => {
     expect(res.status).toBe(429);
   });
 
-  it.each([
-    ["managed", "Compliance screening requires manual provider activation for this organization."],
-    [
-      "local",
-      "Compliance screening requires at least one configured compliance provider (set RANGE_API_KEY, ELLIPTIC_API_TOKEN, TRM_API_KEY, or CHAINALYSIS_API_KEY).",
-    ],
-    [
-      "self_hosted",
-      "Compliance screening requires at least one configured compliance provider (set RANGE_API_KEY, ELLIPTIC_API_TOKEN, TRM_API_KEY, or CHAINALYSIS_API_KEY).",
-    ],
-  ] as const)(
-    "answers 403 in a %s deployment when no compliance provider is enabled",
-    async (mode, message) => {
-      env.SDP_DEPLOYMENT_MODE = mode;
+  it("answers 403 when no compliance provider is enabled", async () => {
+    const res = await screenAddress(TEST_API_KEY.raw);
 
-      const res = await app.request(
-        "/v1/compliance/address-screenings",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-          body: JSON.stringify({
-            address: TEST_SOLANA_ADDRESSES.wallet1,
-            network: "solana",
-            intent: "transfer_destination",
-          }),
-        },
-        env
-      );
-
-      expect(res.status).toBe(403);
-      expect(await res.json()).toEqual({
-        error: { code: "FORBIDDEN", message },
-        meta: { requestId: expect.any(String) },
-      });
-    }
-  );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: { code: "FORBIDDEN", message: "No compliance provider is enabled for this project." },
+      meta: { requestId: expect.any(String) },
+    });
+  });
 
   // APE-574: screening returns provider risk intelligence about any address, so it
   // is its own action, never implied by reading payments.

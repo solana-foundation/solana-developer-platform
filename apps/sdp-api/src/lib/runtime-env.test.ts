@@ -14,12 +14,11 @@ describe("getDeploymentMode", () => {
   it("accepts the documented values", () => {
     expect(getDeploymentMode(envWith("managed"))).toBe("managed");
     expect(getDeploymentMode(envWith("local"))).toBe("local");
-    expect(getDeploymentMode(envWith("self_hosted"))).toBe("self_hosted");
   });
 
-  it("throws on a typo'd value, naming every accepted mode", () => {
-    expect(() => getDeploymentMode(envWith("selfhosted"))).toThrow(
-      'Invalid SDP_DEPLOYMENT_MODE: "selfhosted". Expected one of "managed", "local", "self_hosted".'
+  it("refuses self_hosted, naming every accepted mode", () => {
+    expect(() => getDeploymentMode(envWith("self_hosted"))).toThrow(
+      'Invalid SDP_DEPLOYMENT_MODE: "self_hosted". Expected one of "managed", "local".'
     );
   });
 

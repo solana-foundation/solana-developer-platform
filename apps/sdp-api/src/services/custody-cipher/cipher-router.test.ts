@@ -83,15 +83,12 @@ describe("CustodyCipherRouter", () => {
       ).toThrow(/CUSTODY_KMS_KEY_NAME is required/);
     });
 
-    it.each(["local", "self_hosted"] as const)(
-      "allows a %s deployment to keep the legacy key",
-      (mode) => {
-        expect(() =>
-          assertCustodyEncryptionScheme(
-            schemeEnv({ SDP_DEPLOYMENT_MODE: mode, CUSTODY_KMS_KEY_NAME: undefined })
-          )
-        ).not.toThrow();
-      }
-    );
+    it("allows a local deployment to keep the legacy key", () => {
+      expect(() =>
+        assertCustodyEncryptionScheme(
+          schemeEnv({ SDP_DEPLOYMENT_MODE: "local", CUSTODY_KMS_KEY_NAME: undefined })
+        )
+      ).not.toThrow();
+    });
   });
 });

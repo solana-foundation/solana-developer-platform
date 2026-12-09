@@ -829,13 +829,11 @@ describe("value-moving authorization and replay conformance", () => {
         deploymentEnv({ SDP_DEPLOYMENT_MODE: "managed", SIGNING_PROVIDER: "coinbase_cdp" })
       )
     ).not.toThrow();
-    for (const mode of ["local", "self_hosted"] as const) {
-      expect(() =>
-        assertSigningProviderAllowed(
-          deploymentEnv({ SDP_DEPLOYMENT_MODE: mode, SIGNING_PROVIDER: "local" })
-        )
-      ).not.toThrow();
-    }
+    expect(() =>
+      assertSigningProviderAllowed(
+        deploymentEnv({ SDP_DEPLOYMENT_MODE: "local", SIGNING_PROVIDER: "local" })
+      )
+    ).not.toThrow();
   });
 
   it("never signs with the deployment's local key in a managed deployment", async () => {
@@ -863,15 +861,13 @@ describe("value-moving authorization and replay conformance", () => {
         "local"
       )
     ).toBe(false);
-    for (const mode of ["local", "self_hosted"] as const) {
-      expect(
-        isProviderConfigured(
-          deploymentEnv({ SDP_DEPLOYMENT_MODE: mode, CUSTODY_PRIVATE_KEY: "k" }),
-          "custody",
-          "local"
-        )
-      ).toBe(true);
-    }
+    expect(
+      isProviderConfigured(
+        deploymentEnv({ SDP_DEPLOYMENT_MODE: "local", CUSTODY_PRIVATE_KEY: "k" }),
+        "custody",
+        "local"
+      )
+    ).toBe(true);
   });
 
   it("keeps durable nonce lifetimes disabled", () => {
