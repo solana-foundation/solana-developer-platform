@@ -132,22 +132,22 @@ type CredentialDisplayMetadata = {
 };
 
 export function credentialDisplayMetadata(
-  provider: ByokCustodyProvider,
-  fields: ByokCredentialFields
+  registration: ByokRegistration
 ): CredentialDisplayMetadata {
-  switch (provider) {
-    case "privy":
-      if (!("appId" in fields)) throw internalError("Privy credential fields are unavailable");
-      return { appIdSuffix: fields.appId.length > 4 ? fields.appId.slice(-4) : undefined };
-    case "fireblocks":
-      if (!("apiKey" in fields))
-        throw internalError("Fireblocks credential fields are unavailable");
+  switch (registration.provider) {
+    case "privy": {
+      const { appId } = registration.fields;
+      return { appIdSuffix: appId.length > 4 ? appId.slice(-4) : undefined };
+    }
+    case "fireblocks": {
+      const { apiKey, vaultAccountId } = registration.fields;
       return {
-        apiKeySuffix: fields.apiKey.length > 4 ? fields.apiKey.slice(-4) : undefined,
-        primaryVaultId: fields.vaultAccountId,
+        apiKeySuffix: apiKey.length > 4 ? apiKey.slice(-4) : undefined,
+        primaryVaultId: vaultAccountId,
       };
+    }
     default: {
-      const unhandled: never = provider;
+      const unhandled: never = registration;
       throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
@@ -167,6 +167,23 @@ export const byokCredentialCheckSchema = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["failed", "retry_unknown"]) }).strict(),
 ]);
 export type ByokCredentialCheck = z.infer<typeof byokCredentialCheckSchema>;
+
+/**
+ * What a credential authenticates as, computed from the submitted fields before they are stored:
+ * the Privy app, or the Fireblocks API user. Never computed from a stored payload.
+ */
+export async function credentialFingerprint(registration: ByokRegistration): Promise<string> {
+  switch (registration.provider) {
+    case "privy":
+      return getPrivyProviderAccountFingerprint(registration.fields.appId);
+    case "fireblocks":
+      return `sha256:${await hashString(registration.fields.apiKey.trim())}`;
+    default: {
+      const unhandled: never = registration;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
 
 /** One authenticated provider read; checking a Fireblocks connection never proposes a signature. */
 export async function checkByokCredential(

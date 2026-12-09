@@ -3,7 +3,12 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
-import { checkByokCredential, credentialPayload, parseByokCredential } from "./byok-credential";
+import {
+  checkByokCredential,
+  credentialFingerprint,
+  credentialPayload,
+  parseByokCredential,
+} from "./byok-credential";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const fields = {
@@ -14,6 +19,33 @@ const fields = {
 const address = syntheticAddress(1);
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("credentialFingerprint", () => {
+  it.each([
+    [
+      "the Privy app",
+      { provider: "privy", fields: { appId: " app-1 ", appSecret: "secret" } },
+      "sha256:5eb7e725e6bac43f2a906437aa7be080081de786a7d12f7b9649be47b69d6ca0",
+    ],
+    [
+      "the Fireblocks API user",
+      {
+        provider: "fireblocks",
+        fields: {
+          apiKey: " key-1 ",
+          vaultAccountId: "0",
+          signingKeyId: "fbcsr_6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
+        },
+      },
+      "sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44",
+    ],
+  ] as const)(
+    "names %s the submitted fields authenticate as",
+    async (_case, registration, fingerprint) => {
+      await expect(credentialFingerprint(registration)).resolves.toBe(fingerprint);
+    }
+  );
+});
 
 describe("reading a stored Fireblocks credential", () => {
   const stored = { apiKey: fields.apiKey, apiSecretPem: "stored-pem", vaultAccountId: "0" };

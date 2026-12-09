@@ -15,7 +15,7 @@ import type {
   TransferProposalIntent,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedUnreadByokWallet } from "@/test/helpers/custody-connections";
+import { seedUnreadByokWallet, type TestByokAccount } from "@/test/helpers/custody-connections";
 import { required } from "@/test/helpers/required";
 
 /** The Fireblocks account a seeded transfer names in its intent. */
@@ -25,6 +25,13 @@ export const TEST_FIREBLOCKS_INTENT = {
   vaultAccountId: "0",
   assetId: "SOL_TEST",
 } as const satisfies TransferProposalIntent;
+
+/** The account a seeded Fireblocks Connection is bound to: the intent's vault. */
+const TEST_FIREBLOCKS_ACCOUNT = {
+  provider: "fireblocks",
+  vaultAccountId: TEST_FIREBLOCKS_INTENT.vaultAccountId,
+  credentialFingerprint: "sha256:test_fireblocks_api_user",
+} as const satisfies TestByokAccount;
 
 /** The binding a seeded transfer's custody proposal carries. */
 export const TEST_FIREBLOCKS_BINDING = {
@@ -179,7 +186,7 @@ export function seedFireblocksWallet(
   db: DatabaseExecutor,
   wallet: { organizationId: string; projectId: string; createdBy: string; custodyWalletId: string }
 ): Promise<void> {
-  return seedUnreadByokWallet(db, "fireblocks", {
+  return seedUnreadByokWallet(db, TEST_FIREBLOCKS_ACCOUNT, {
     ...wallet,
     walletId: `fb_${TEST_FIREBLOCKS_INTENT.vaultAccountId}`,
     publicKey: TEST_SOLANA_ADDRESSES.wallet1,
