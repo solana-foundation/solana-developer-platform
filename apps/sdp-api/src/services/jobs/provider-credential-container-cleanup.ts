@@ -1,5 +1,6 @@
 import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
+import { CredentialSecretStoreError } from "@/services/credential-secret-store";
 import {
   destroyCredentialVersion,
   listCredentialVersions,
@@ -77,24 +78,29 @@ export async function scanGcpCredentialContainers(
     versionRef: string,
     credentialId?: string
   ): Promise<void> {
+    let outcome: "confirmed_destroyed" | "already_absent" = "confirmed_destroyed";
     try {
       await destroyCredentialVersion(env, versionRef, signal);
     } catch (error) {
-      if (expired()) {
-        getLogger().warn(
-          {
-            organizationId: owner.organization_id,
-            containerOwnerCredentialId: owner.id,
-            providerCredentialId: credentialId,
-            secretRef: owner.secret_ref,
-            secretVersionRef: versionRef,
-            outcome: "destruction_unconfirmed",
-            reason: "cleanup_deadline_reached",
-          },
-          "provider_credential_secret_destruction_unconfirmed"
-        );
+      if (error instanceof CredentialSecretStoreError && error.code === "MISSING_SECRET") {
+        outcome = "already_absent";
+      } else {
+        if (expired()) {
+          getLogger().warn(
+            {
+              organizationId: owner.organization_id,
+              containerOwnerCredentialId: owner.id,
+              providerCredentialId: credentialId,
+              secretRef: owner.secret_ref,
+              secretVersionRef: versionRef,
+              outcome: "destruction_unconfirmed",
+              reason: "cleanup_deadline_reached",
+            },
+            "provider_credential_secret_destruction_unconfirmed"
+          );
+        }
+        throw error;
       }
-      throw error;
     }
     getLogger().info(
       {
@@ -103,7 +109,7 @@ export async function scanGcpCredentialContainers(
         providerCredentialId: credentialId,
         secretRef: owner.secret_ref,
         secretVersionRef: versionRef,
-        outcome: "confirmed_destroyed",
+        outcome,
         kind: credentialId ? "retained_version" : "unreferenced_version",
       },
       "provider_credential_secret_destroyed"
