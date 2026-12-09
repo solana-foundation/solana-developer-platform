@@ -1062,14 +1062,16 @@ export interface SubscriptionEndpoint {
  * Solana subscriptions from another host, which this package does not derive, so it stays off the
  * subscription order until its URL has a slot of its own.
  */
-const SAME_HOST_WEBSOCKET_PROVIDERS: ReadonlySet<ManagedRpcProvider> = new Set([
-  "triton",
-  "helius",
-  "quicknode",
-  "validationcloud",
-  "nodit",
-  "default",
-]);
+/** Whether a provider serves PubSub on its HTTP endpoint's host; Alchemy does not. */
+const SAME_HOST_WEBSOCKET = {
+  triton: true,
+  helius: true,
+  quicknode: true,
+  validationcloud: true,
+  nodit: true,
+  default: true,
+  alchemy: false,
+} as const satisfies Record<ManagedRpcProvider, boolean>;
 
 /**
  * The websocket URL behind an HTTP RPC URL: `https:` to `wss:` on the same host and path. A
@@ -1102,7 +1104,7 @@ function websocketUrlFor(httpUrl: string): string {
 export function subscriptionEndpoints(cluster: SolanaCluster): SubscriptionEndpoint[] {
   assertScopeServes(cluster);
   return configuredPoolEndpoints(cluster)
-    .filter(({ provider }) => SAME_HOST_WEBSOCKET_PROVIDERS.has(provider))
+    .filter(({ provider }) => SAME_HOST_WEBSOCKET[provider])
     .map(({ provider, endpointUrl }) => ({
       provider,
       httpUrl: endpointUrl,

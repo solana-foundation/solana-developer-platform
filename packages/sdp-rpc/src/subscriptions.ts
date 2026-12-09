@@ -111,10 +111,10 @@ const notificationSchema = z.object({
   }),
 });
 
-const UNSUBSCRIBE: Record<SubscriptionMethod, string> = {
+const UNSUBSCRIBE = {
   accountSubscribe: "accountUnsubscribe",
   logsSubscribe: "logsUnsubscribe",
-};
+} as const satisfies Record<SubscriptionMethod, string>;
 
 function subscriptionParams(method: SubscriptionMethod, address: string): unknown[] {
   return method === "accountSubscribe"
