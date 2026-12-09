@@ -457,6 +457,50 @@ describe("Earn core read contracts", () => {
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
   });
 
+  it("rounds a stored boundary TVL figure for listing exactly as admission does", async () => {
+    const repo = createPostgresEarnRepository(getDb(env));
+    const seed = async (reference: string, tvlUsd: number) => {
+      const row = await repo.upsertStrategy({
+        provider: "kamino",
+        providerReference: reference,
+        name: reference,
+        sourceKind: "defi",
+        underlyingSource: null,
+        depositMints: [TOKEN],
+        shareMint: SHARE,
+        apyType: "variable",
+        currentApy: "0.05",
+        liquidityTerm: "instant",
+        redemptionDelayDays: null,
+        riskMetadata: { tvlUsd },
+        status: "active",
+        hostCluster: "mainnet-beta",
+        environment: "sandbox",
+      });
+      if (!row) throw new Error("missing strategy");
+      admitToTestEarnShelf(row);
+      return row.id;
+    };
+    const admitted = await seed("shelf-kamino-vault", Number("9999999.9999999999"));
+    await seed("off-shelf-kamino-vault", 9_999_999.99);
+    // JavaScript rounded the first fixture's figure up to exactly the floor the
+    // moment it was written. Store the sub-floor decimal as SQL text instead, so
+    // the row carries the number admission rounds up to 10000000 when it reads
+    // it through the driver: listing must keep that row, or a strategy can be
+    // depositable yet absent from every page.
+    await getDb(env).execute(
+      `UPDATE earn_strategies SET risk_metadata = '{"tvlUsd": 9999999.9999999999}'::jsonb
+        WHERE id = ?`,
+      [admitted]
+    );
+    // The dashboard's mainnet preview: an API key's own view stays devnet.
+    const body: { data: EarnDiscoveryResponse } = await (
+      await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta")
+    ).json();
+    expect(body.data.total).toBe(1);
+    expect(body.data.strategies.map(({ id }) => id)).toEqual([admitted]);
+  });
+
   it("keeps owner-address reads exact-project scoped", async () => {
     const visible = await seedPosition({ reference: "visible" });
     await seedPosition({ reference: "sibling", projectId: "prj_core_reads_production" });

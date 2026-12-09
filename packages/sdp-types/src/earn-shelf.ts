@@ -58,6 +58,13 @@ export function hasEarnDepositTvl(strategy: {
  *   offered. `earn-shelf.test.ts` (sdp-api) pins entries to the tables.
  * - Mainnet discovery and new deposits additionally require a reported USD
  *   TVL of at least $10M (`hasEarnDepositTvl`); devnet is exempt.
+ * - A vault can read as catalogue-only without leaving this list: a mainnet
+ *   TVL figure that is missing, invalid or below the floor refuses new
+ *   deposits while the row stays indexed. Before editing the list, check why
+ *   a deposit into a strategy refuses — the 400's `details.catalogueReason`
+ *   spells out `off_shelf`, `missing_tvl` or `low_tvl` (`earnShelfAdmission`
+ *   in `apps/sdp-api/src/routes/earn/strategy-catalogue.ts`). Listing a vault
+ *   here is not enough to make it depositable when its figure is not.
  * - Exits never read the shelf or TVL floor. Other stops on new deposits are a
  *   stored strategy `status` (`paused`, `deprecated`) and the per-vault
  *   exposure caps (`apps/sdp-api/src/services/earn/vault-exposure-caps.ts`).

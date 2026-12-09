@@ -463,6 +463,17 @@ const PERMISSION_WITHDRAWN: EffectRefusal = {
 };
 
 /**
+ * The deposit refusal an earlier worker pass recorded on this operation, if it
+ * is still the recorded error. Custody recovery runs across passes — the pass
+ * that refuses ends with the signing request still being cancelled at the
+ * provider — and every later pass must keep reporting it until the operation
+ * ends, instead of substituting a generic signing outcome.
+ */
+function recordedDepositRefusal(operation: Operation): Operation["error"] {
+  return operation.error?.code === "DEPOSIT_REFUSED" ? operation.error : null;
+}
+
+/**
  * Exits bypass commercial admission, but never the submitted operation's current permission.
  * Returns null when admitted, else the refusal, having restricted the attempt to observation.
  */
@@ -698,7 +709,7 @@ export async function advanceEarnOperation(
       status: "failed",
       nextAction: null,
       resourceRef: null,
-      error: refusal ?? PERMISSION_WITHDRAWN,
+      error: refusal ?? recordedDepositRefusal(claim.operation) ?? PERMISSION_WITHDRAWN,
     });
   if (!observeOnly && signedTransaction === null && transactionScope.custodyWalletId !== null)
     await admitNewEffect();
@@ -730,7 +741,10 @@ export async function advanceEarnOperation(
     return update({
       status: "awaiting_signature",
       resourceRef: null,
-      error: null,
+      // A refusal recorded this pass (or an earlier one, while the same
+      // cancellation is still in flight) stays the operation's error; the
+      // cancellation wait must not clear it.
+      error: refusal ?? recordedDepositRefusal(claim.operation),
       nextAction:
         expired || observeOnly
           ? { type: "wait", reason: "Waiting for the original signing request to be cancelled" }
@@ -870,7 +884,7 @@ export async function advanceEarnOperation(
       return update({
         status: "awaiting_signature",
         resourceRef: null,
-        error: null,
+        error: recordedDepositRefusal(claim.operation),
         nextAction: { type: "wait", reason: "Reconciling the original signing request" },
       });
     const expired =
@@ -883,7 +897,7 @@ export async function advanceEarnOperation(
         return update({
           status: "awaiting_signature",
           resourceRef: null,
-          error: null,
+          error: recordedDepositRefusal(claim.operation),
           nextAction: {
             type: "wait",
             reason: "Waiting for the provider to finish the signing request",
@@ -895,12 +909,15 @@ export async function advanceEarnOperation(
         return update({
           status: cancelled ? "cancelled" : "failed",
           resourceRef: { kind: "custody.proposal", id: observation.providerTransactionId },
+          // A deposit refusal recorded while the proposal was pending stays
+          // the reason the operation ends; the generic signing outcomes only
+          // apply when no refusal was recorded.
           error: cancelled
             ? null
-            : {
+            : (recordedDepositRefusal(claim.operation) ?? {
                 code: expired ? "TRANSACTION_EXPIRED" : "SIGNING_REJECTED",
                 message: expired ? "The signing request expired" : "The signing request ended",
-              },
+              }),
           nextAction: null,
         });
       }

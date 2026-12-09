@@ -992,6 +992,58 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("keeps a deposit refusal through an unexpired custody cancellation", async () => {
+    useExistingProposal();
+    mocks.readProposal.mockResolvedValueOnce(proposal("pending", null));
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    const pending = await advance();
+    expect(pending).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "wait",
+        reason: "Waiting for the original signing request to be cancelled",
+      },
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+    );
+    expect(mocks.cancelProposal).toHaveBeenCalledTimes(1);
+    // The cancellation ends the signing request on a later pass; the refusal
+    // recorded while approval was pending stays the reason it failed.
+    claim.operation = pending;
+    claim.attempt.observationOnly = true;
+    mocks.readProposal.mockResolvedValueOnce(proposal("cancelled", null));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.depositAdmission).toHaveBeenCalledTimes(1);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports the recorded refusal when a recovered custody pass ends unsent signatures", async () => {
+    useExistingProposal();
+    claim.attempt.dispatchStartedAt = null;
+    claim.attempt.observationOnly = true;
+    claim.operation.error = {
+      code: "DEPOSIT_REFUSED",
+      message: "Vault deposits are paused for this strategy",
+    };
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+    });
+    expect(mocks.depositAdmission).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("yields before creating a proposal when the remaining action budget is exhausted", async () => {
     let elapsed = 0;
     vi.spyOn(performance, "now").mockImplementation(() => elapsed);

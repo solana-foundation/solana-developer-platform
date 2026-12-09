@@ -20,21 +20,49 @@ import type { Env } from "@/types/env";
 import { pageWindow } from "./handlers/shared";
 
 /**
+ * The specific reason a stored row does or does not take new deposits. The
+ * public surface keeps collapsing the three refusals into `catalogue_only`
+ * (`depositUnavailableReason`, and the `reason` detail of a 400); this is the
+ * internal answer behind it, so admission can report which of the shelf list,
+ * a missing TVL figure or a too-small one stopped a deposit.
+ */
+export type EarnShelfAdmission = "listed" | "off_shelf" | "missing_tvl" | "low_tvl";
+
+/**
  * Whether a stored strategy is on the Earn shelf (`@sdp/types/earn-shelf`),
  * with enough reported USD TVL on mainnet. Discovery and new deposits use
  * the same policy; a mainnet preview does not inherit the devnet exemption.
  * Listing a row through `includeCatalogueOnly` never makes it depositable.
+ * `earnShelfAdmission` says which rule refuses when this is false.
  */
 export function isStrategyRowOnShelf(
   row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference" | "risk_metadata">
 ): boolean {
-  return (
-    isOnEarnShelf({
+  return earnShelfAdmission(row) === "listed";
+}
+
+/** `isStrategyRowOnShelf`, with the refusing rule spelled out. */
+export function earnShelfAdmission(
+  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference" | "risk_metadata">
+): EarnShelfAdmission {
+  if (
+    !isOnEarnShelf({
       hostCluster: row.host_cluster,
       provider: row.provider,
       providerReference: row.provider_reference,
-    }) && hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })
-  );
+    })
+  ) {
+    return "off_shelf";
+  }
+  if (hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })) {
+    return "listed";
+  }
+  // `hasEarnDepositTvl` refuses every figure the stored schema rejects, so the
+  // only refusal that still carries a usable figure is one below the floor;
+  // anything else means there is no figure to compare at all.
+  return typeof row.risk_metadata.tvlUsd === "number" && Number.isFinite(row.risk_metadata.tvlUsd)
+    ? "low_tvl"
+    : "missing_tvl";
 }
 
 /**

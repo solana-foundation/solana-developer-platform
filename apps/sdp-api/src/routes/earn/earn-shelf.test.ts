@@ -138,6 +138,19 @@ describe("mainnet deposit TVL policy", () => {
     expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(true);
   });
 
+  it("admits a stored 9999999.9999999999 figure by rounding to the floor as a number", () => {
+    // The one eligibility decision reads stored figures as JavaScript numbers:
+    // parsing this decimal yields the double 10000000, exactly the floor. The
+    // listing filter must round the same way (see the postgres repository) so a
+    // row admission admits is never missing from a page.
+    expect(
+      hasEarnDepositTvl({
+        hostCluster: "mainnet-beta",
+        riskMetadata: { tvlUsd: Number("9999999.9999999999") },
+      })
+    ).toBe(true);
+  });
+
   it.each([
     undefined,
     null,
