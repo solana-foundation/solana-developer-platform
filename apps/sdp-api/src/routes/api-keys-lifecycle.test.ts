@@ -172,11 +172,11 @@ function revoke(keyId: string) {
 }
 
 /**
- * Waits until a statement containing `fragment` is blocked on a lock in this
- * worker's database. Matching the statement text, not any lock waiter, keeps
- * an unrelated wait from satisfying it.
+ * Waits until `waiters` statements containing `fragment` are blocked on a lock
+ * in this worker's database. Matching the statement text, not any lock waiter,
+ * keeps an unrelated wait from satisfying it.
  */
-async function untilWaitingOn(fragment: string): Promise<void> {
+async function untilWaitingOn(fragment: string, waiters: number): Promise<void> {
   for (let attempt = 0; attempt < 250; attempt++) {
     const waiting = await getDb(env).queryOne<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM pg_stat_activity
@@ -187,10 +187,10 @@ async function untilWaitingOn(fragment: string): Promise<void> {
       [fragment]
     );
     if (!waiting) throw new Error("COUNT(*) returned no row");
-    if (waiting.count > 0) return;
+    if (waiting.count >= waiters) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`No statement containing ${fragment} started waiting on a lock`);
+  throw new Error(`Fewer than ${waiters} statements containing ${fragment} waited on a lock`);
 }
 
 /**
@@ -561,6 +561,32 @@ describe("API key lifecycle", () => {
       });
       expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.id)).toEqual([apiKey.id]);
     });
+
+    it("answers a rotation queued behind another with its replacement", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+      const holder = await holdKeyRow(TARGET_KEY_ID);
+
+      const first = rotate(TARGET_KEY_ID);
+      await untilWaitingOn("FOR UPDATE OF ak", 1);
+      const second = rotate(TARGET_KEY_ID);
+      await untilWaitingOn("FOR UPDATE OF ak", 2);
+      await holder.release();
+
+      const responses = await Promise.all([first, second]);
+      const created = required(responses.find((response) => response.status === 201));
+      const refused = required(responses.find((response) => response.status === 409));
+      const { apiKey } = successResponseSchema(rotateApiKeyResponseSchema).parse(
+        await created.json()
+      ).data;
+      expect(errorBody.parse(await refused.json()).error).toEqual({
+        code: "CONFLICT",
+        message: expect.stringContaining(`its replacement is ${apiKey.id}`),
+      });
+      expect(
+        (await replacementsOf(TARGET_KEY_ID)).map(({ id, status }) => ({ id, status }))
+      ).toEqual([{ id: apiKey.id, status: "active" }]);
+      expect(required(await readKey(TARGET_KEY_ID)).status).toBe("deactivated");
+    });
   });
 
   describe("revocation", () => {
@@ -607,9 +633,9 @@ describe("API key lifecycle", () => {
       const holder = await holdKeyRow(TARGET_KEY_ID);
 
       const rotation = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak");
+      await untilWaitingOn("FOR UPDATE OF ak", 1);
       const revocation = revoke(TARGET_KEY_ID);
-      await untilWaitingOn("SET status = 'deactivated'");
+      await untilWaitingOn("SET status = 'deactivated'", 1);
       await holder.release();
 
       expect((await rotation).status).toBe(201);
@@ -623,9 +649,9 @@ describe("API key lifecycle", () => {
       const holder = await holdKeyRow(TARGET_KEY_ID);
 
       const revocation = revoke(TARGET_KEY_ID);
-      await untilWaitingOn("SET status = 'deactivated'");
+      await untilWaitingOn("SET status = 'deactivated'", 1);
       const rotation = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak");
+      await untilWaitingOn("FOR UPDATE OF ak", 1);
       await holder.release();
 
       expect((await revocation).status).toBe(200);
