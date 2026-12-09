@@ -395,11 +395,11 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
 ## Create a key
 
-1. Open **API keys** in the sidebar. You start with an empty list.
+1. Open **API keys** in the sidebar. A project with no keys shows **No API keys yet**.
 
    ![API keys page with no keys yet](/images/getting-started/api-keys-empty.png)
 
-2. Click **Create new API key**. Once the project has keys, the button reads **New API key**. Fill in each step, then click **Continue**:
+2. Click **Create key** in the page header. The **New API key** page has four steps. Fill in each step, then click **Continue**:
    - **Details**: a **Name** (for example, "CI deploy key"), an optional **Expiration**, and optional **Allowed IP addresses**, one IPv4 or IPv6 address or CIDR range per line. An empty list allows any address. The **Environment** is the project's.
    - **Permissions**: a checkbox per verb for each module (Read, Manage, Execute); ticking Manage or Execute includes Read. **Everything** ticks every offered action, and **Clear all** clears them. Grant at least one.
    - **Access**: **All wallets**, or **Selected wallets** (an empty selection permits no SDP wallet signing).
@@ -414,7 +414,7 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
    <img src="/docs/images/getting-started/api-key-generated.png" alt="API key generated dialog with the full key redacted" width="512" height="313" style={{ display: "block", maxWidth: "100%", height: "auto" }} />
 
-5. Click **Dismiss**. The key appears in the table with its prefix, permissions, wallet access, environment, and status.
+5. Click **Done**. The new key's page opens. Back on **API keys**, the list shows the key with its prefix, permissions, wallet access, last use, and expiry.
 
    ![API keys list with one active key](/images/getting-started/api-keys-list.png)
 
