@@ -44748,7 +44748,7 @@ The configurator groups the variables into sections:
 
 | Section | What it covers |
 |---|---|
-| Basic | `ENVIRONMENT`. The deployment mode is always `self_hosted`. |
+| Basic | `ENVIRONMENT`. The deployment mode is always `local`. |
 | Database | Bundled Postgres or an external database. |
 | Cache | Bundled Redis or an external one. |
 | Solana RPC | The devnet and mainnet RPC endpoints. |
@@ -44777,7 +44777,7 @@ The configurator also requires these. The stack starts without them, but most le
 | `CLERK_ISSUER` | Clerk issuer URL. Without it, dashboard sessions can't be verified, so sign-in fails. |
 | `FRONTEND_URL` | The dashboard URL the browser loads. With `ENVIRONMENT=production`, the compose default, the API accepts only Clerk sessions issued to this origin, and won't start if it isn't an `http(s)` URL. |
 | `SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL` | The devnet endpoint Sandbox projects read and send through. Without it, they get `503 RPC_UNAVAILABLE`. |
-| `SIGNING_PROVIDER` | The configurator writes `local` unless you pick another provider. The API reads it only at startup, where `local` (also its value when unset) requires `SDP_DEPLOYMENT_MODE=self_hosted`. |
+| `SIGNING_PROVIDER` | The configurator writes `local` unless you pick another provider. The API reads it only at startup, where `local` (also its value when unset) requires `SDP_DEPLOYMENT_MODE=local`. |
 | `CUSTODY_PRIVATE_KEY` | With local signing selected: the key every project's local wallet signs with. SDP offers the local signer only while this is set. Every project on the deployment shares it, so keep it secret and use it for testing only. |
 | `CREDENTIAL_FINGERPRINT_PEPPER` | Without it, saving or rotating provider credentials in the dashboard fails. Keep it stable. |
 

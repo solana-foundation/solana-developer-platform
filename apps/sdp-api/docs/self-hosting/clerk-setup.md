@@ -1,6 +1,6 @@
 # Self-Hosted Clerk Setup
 
-This guide walks an operator through wiring up their own Clerk tenant for a self-hosted SDP deployment. Follow it after you have the API and dashboard running with `SDP_DEPLOYMENT_MODE=self_hosted` (see [`apps/sdp-api/README.md`](../../README.md#self-hosted-mode-no-third-party-providers)).
+This guide walks an operator through wiring up their own Clerk tenant for a self-hosted SDP deployment. Follow it after you have the API and dashboard running with `SDP_DEPLOYMENT_MODE=local` (see [`apps/sdp-api/README.md`](../../README.md#self-hosted-mode-no-third-party-providers)).
 
 SDP creates organizations and their memberships (ADR 0012); the Clerk webhook only syncs the name, slug and entitlements of organizations SDP already knows, and ignores membership events. Without the steps below, sign-ups will succeed in Clerk but the API will reject every authenticated request with `Clerk token missing organization` (the session token does not contain `org_id` by default — see step 3).
 

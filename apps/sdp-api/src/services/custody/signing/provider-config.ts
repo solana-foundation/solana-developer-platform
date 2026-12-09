@@ -1,7 +1,7 @@
 import type { DefinedCustodyProvider } from "@sdp/custody/client";
 import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
-import { assertLocalSigningAllowed } from "@/services/adapters/signing";
+import { assertLocalCustodyAllowed } from "@/services/adapters/signing";
 import type { Env } from "@/types/env";
 import type { CustodySenderCredential } from "./custody-sender";
 
@@ -26,7 +26,7 @@ export function managedFireblocksCredential(
 export function managedLocalCredential(
   env: Env
 ): Extract<CustodySenderCredential, { provider: "local" }> {
-  assertLocalSigningAllowed(env);
+  assertLocalCustodyAllowed(env);
   const privateKeyBase58 = env.CUSTODY_PRIVATE_KEY;
   if (!privateKeyBase58) {
     throw new SigningError(

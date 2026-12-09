@@ -68,12 +68,12 @@ export const FIELDS: EnvField[] = [
     help: "App runtime mode: production hardens logging and error handling; development is for local testing.",
   },
   {
-    // Always self-hosted for this configurator; emitted as a constant, not shown.
+    // Always local for this configurator; emitted as a constant, not shown.
     key: "SDP_DEPLOYMENT_MODE",
     section: "basic",
     kind: "text",
     label: "Deployment mode",
-    derive: () => "self_hosted",
+    derive: () => "local",
   },
 
   // Database
@@ -264,7 +264,7 @@ export const FIELDS: EnvField[] = [
       parseList(v.SIGNING_PROVIDERS).map(
         (p) => SIGNING_PROVIDER_OPTIONS.find((o) => o.value === p) ?? { value: p, label: p }
       ),
-    help: "Read only at startup, where local needs SDP_DEPLOYMENT_MODE=self_hosted, which this file always sets. Each project picks its own signer when you set up custody in the dashboard.",
+    help: "Read only at startup, where local needs SDP_DEPLOYMENT_MODE=local, which this file always sets. Each project picks its own signer when you set up custody in the dashboard.",
   },
   {
     key: "CUSTODY_PRIVATE_KEY",

@@ -62,13 +62,12 @@ export interface Env extends ManagedRpcEnv {
   //  - "managed": the Cloud Run deployment. Provider credentials go to GCP
   //    Secret Manager, custody secrets need CUSTODY_KMS_KEY_NAME, platform-held
   //    signing keys are refused, and boot requires the managed RPC config.
-  //  - "local": `pnpm dev`, the CI integration harness and the browser e2e, on
-  //    a developer machine or CI runner. Provider credentials default to the
+  //  - "local": `pnpm dev`, the CI integration harness, the browser e2e and an
+  //    operator's own compose deployment. Provider credentials default to the
   //    encrypted database, the legacy custody key and platform-held signing
-  //    keys are allowed, boot skips the managed RPC and Kora audience checks,
-  //    and sponsorship checks money admission without the managed budget.
-  //  - "self_hosted": an operator's own deployment. The same defaults as local,
-  //    except asset profiles need ENVIRONMENT=development or SDP_FLAG_ASSET_PROFILES.
+  //    keys are allowed, boot skips the managed RPC and Kora audience checks
+  //    (a cluster with no endpoint is refused per request), and sponsorship
+  //    checks money admission without the managed budget.
   SDP_DEPLOYMENT_MODE?: SdpDeploymentMode;
 
   // Release channel: which modules this deployment can run at all (`@sdp/types`

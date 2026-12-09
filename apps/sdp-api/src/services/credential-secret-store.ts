@@ -660,7 +660,6 @@ function gcpCredentialSecretOptions(env: Env): GcpSecretManagerCredentialSecretS
 const DEFAULT_CREDENTIAL_SECRET_STORE_BACKEND = {
   managed: "gcp_secret_manager",
   local: "encrypted_db",
-  self_hosted: "encrypted_db",
 } as const satisfies Record<SdpDeploymentMode, CredentialSecretStorageBackend>;
 
 export function resolveCredentialSecretStoreBackend(env: Env): CredentialSecretStorageBackend {

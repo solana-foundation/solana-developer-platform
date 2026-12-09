@@ -2,7 +2,6 @@ import { assertValidAddress } from "@sdp/solana/address";
 import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
 import { badRequest, forbidden } from "@/lib/errors";
 import { success } from "@/lib/response";
-import { getDeploymentMode, type SdpDeploymentMode } from "@/lib/runtime-env";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { createComplianceService } from "@/services/compliance/service";
 import {
@@ -10,15 +9,6 @@ import {
   refuseProjectProvider,
 } from "@/services/provider-availability.service";
 import type { screenAddressSchema } from "./schemas";
-
-const CONFIGURE_COMPLIANCE_PROVIDER_ENV =
-  "Compliance screening requires at least one configured compliance provider (set RANGE_API_KEY, ELLIPTIC_API_TOKEN, TRM_API_KEY, or CHAINALYSIS_API_KEY).";
-
-const NO_COMPLIANCE_PROVIDER_MESSAGE = {
-  managed: "Compliance screening requires manual provider activation for this organization.",
-  local: CONFIGURE_COMPLIANCE_PROVIDER_ENV,
-  self_hosted: CONFIGURE_COMPLIANCE_PROVIDER_ENV,
-} as const satisfies Record<SdpDeploymentMode, string>;
 
 /**
  * POST /v1/compliance/address-screenings: screens an address with every
@@ -54,7 +44,7 @@ export async function screenAddress(c: ValidatedBodyContext<typeof screenAddress
   );
 
   if (enabledComplianceProviders.length === 0) {
-    throw forbidden(NO_COMPLIANCE_PROVIDER_MESSAGE[getDeploymentMode(c.env)]);
+    throw forbidden("No compliance provider is enabled for this project.");
   }
 
   for (const provider of enabledComplianceProviders) {

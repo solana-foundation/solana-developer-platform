@@ -211,7 +211,7 @@ endpoint — no DFNS / Privy / Fireblocks / Coinbase / Para / etc. accounts
 required. In `apps/sdp-api/.env.local`:
 
 ```bash
-SDP_DEPLOYMENT_MODE=self_hosted
+SDP_DEPLOYMENT_MODE=local
 
 # Custody — generate values with the command below
 SIGNING_PROVIDER=local

@@ -1,6 +1,6 @@
 import type { Env } from "@/types/env";
 
-export const SDP_DEPLOYMENT_MODES = ["managed", "local", "self_hosted"] as const;
+export const SDP_DEPLOYMENT_MODES = ["managed", "local"] as const;
 export type SdpDeploymentMode = (typeof SDP_DEPLOYMENT_MODES)[number];
 
 const VALID_DEPLOYMENT_MODES: ReadonlySet<string> = new Set<SdpDeploymentMode>(

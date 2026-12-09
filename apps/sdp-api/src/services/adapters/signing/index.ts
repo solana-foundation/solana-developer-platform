@@ -10,16 +10,15 @@ export type SigningProviderType = CustodyProvider;
 
 export function assertSigningProviderAllowed(env: Env): void {
   if ((env.SIGNING_PROVIDER ?? "local") === "local") {
-    assertLocalSigningAllowed(env);
+    assertLocalCustodyAllowed(env);
   }
 }
 
-/** Platform-held signing keys exist only in local and self-hosted deployments. */
-export function localSigningAllowed(env: Pick<Env, "SDP_DEPLOYMENT_MODE">): boolean {
+/** Platform-held signing keys exist only in a local deployment. */
+export function localCustodyAllowed(env: Pick<Env, "SDP_DEPLOYMENT_MODE">): boolean {
   const mode = getDeploymentMode(env);
   switch (mode) {
     case "local":
-    case "self_hosted":
       return true;
     case "managed":
       return false;
@@ -30,8 +29,8 @@ export function localSigningAllowed(env: Pick<Env, "SDP_DEPLOYMENT_MODE">): bool
   }
 }
 
-export function assertLocalSigningAllowed(env: Pick<Env, "SDP_DEPLOYMENT_MODE">): void {
-  if (!localSigningAllowed(env)) {
+export function assertLocalCustodyAllowed(env: Pick<Env, "SDP_DEPLOYMENT_MODE">): void {
+  if (!localCustodyAllowed(env)) {
     throw new SigningError(
       "Local signing is not available in a managed deployment; configure an external custody provider",
       "PROVIDER_NOT_CONFIGURED"

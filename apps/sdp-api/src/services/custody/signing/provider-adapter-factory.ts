@@ -31,7 +31,7 @@ import {
   type VendorCallContext,
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
-import { assertLocalSigningAllowed } from "@/services/adapters/signing";
+import { assertLocalCustodyAllowed } from "@/services/adapters/signing";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import { type WalletSignerFactory, walletSignerFactory } from "./admitted-signer";
@@ -161,7 +161,7 @@ export async function createManagedSigner(
 ): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, provider, "managed");
   if (provider === "local") {
-    assertLocalSigningAllowed(env);
+    assertLocalCustodyAllowed(env);
   }
   if (hasCustodyDefinition(provider)) {
     // `return await`, not bare `return`: factories are async and can reject before

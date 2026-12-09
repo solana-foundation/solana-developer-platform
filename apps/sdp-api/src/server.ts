@@ -152,7 +152,6 @@ export function assertRequiredEnv(env: Env): void {
       assertManagedRpcConfigured(servedClusters(env));
       return;
     case "local":
-    case "self_hosted":
       // Off Cloud Run, Kora is reached without an identity token.
       assertKoraConfigured(env, { requireCloudRunAudience: false });
       return;

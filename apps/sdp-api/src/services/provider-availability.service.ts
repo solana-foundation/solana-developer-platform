@@ -59,7 +59,7 @@ import {
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
 import { logEvent } from "@/runtime/money-path-events";
-import { localSigningAllowed } from "@/services/adapters/signing/index";
+import { localCustodyAllowed } from "@/services/adapters/signing/index";
 import { isManagedRampConfigured } from "@/services/ramps/runtime";
 import type { Env } from "@/types/env";
 
@@ -112,7 +112,7 @@ function hasAllEnv(env: Env, keys: readonly (keyof Env)[]): boolean {
 }
 
 function isLocalCustodyConfigured(env: Env): boolean {
-  return localSigningAllowed(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY");
+  return localCustodyAllowed(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY");
 }
 
 /**

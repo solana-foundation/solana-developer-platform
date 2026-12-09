@@ -114,11 +114,10 @@ export function assertCustodyEncryptionScheme(env: Env): void {
   const mode = getDeploymentMode(env);
   switch (mode) {
     case "local":
-    case "self_hosted":
       return;
     case "managed":
       throw new CustodyCipherError(
-        "CUSTODY_KMS_KEY_NAME is required unless SDP_DEPLOYMENT_MODE is local or self_hosted; " +
+        "CUSTODY_KMS_KEY_NAME is required unless SDP_DEPLOYMENT_MODE is local; " +
           "refusing to write custody secrets with the legacy environment key"
       );
     default: {
