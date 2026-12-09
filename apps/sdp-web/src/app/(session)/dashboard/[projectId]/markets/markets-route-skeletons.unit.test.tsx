@@ -10,6 +10,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CUSTOMER_TABLE_FRAME, CUSTOMER_WALLET_TOOLBAR } from "./earn/embedded-yield-layout";
 import {
   HOLDINGS_MOVEMENTS_BODY,
   HOLDINGS_MOVEMENTS_SEARCH,
@@ -132,6 +133,9 @@ describe("Customers route skeleton", () => {
     expect(html).toContain('data-earn-loading="customer-strategies"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(1);
     expect(occurrences(html, "<th ")).toBe(4);
+    // The live table's flush frame, so its rules start where the loaded rows' do.
+    expect(html).toContain(CUSTOMER_TABLE_FRAME);
+    expect(html).toContain(CUSTOMER_WALLET_TOOLBAR);
   });
 });
 
