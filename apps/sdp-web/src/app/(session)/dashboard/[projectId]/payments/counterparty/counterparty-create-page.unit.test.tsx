@@ -1,14 +1,22 @@
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { dashboardRouter } from "@/test/dashboard-navigation";
+import type { UnsavedAddress } from "./counterparty-create-context";
 
-const mocks = vi.hoisted(() => ({
-  flaggedAddress: null as { message: string } | null,
-  submitting: false,
-  submit: vi.fn(),
-  attachFlaggedAddress: vi.fn(),
-  skipFlaggedAddress: vi.fn(),
-}));
+interface UnsavedAddressState {
+  unsavedAddress: Pick<UnsavedAddress, "message"> | null;
+}
+
+const mocks = vi.hoisted(() => {
+  const address: UnsavedAddressState = { unsavedAddress: null };
+  return {
+    ...address,
+    submitting: false,
+    submit: vi.fn(),
+    retryUnsavedAddress: vi.fn(),
+    skipUnsavedAddress: vi.fn(),
+  };
+});
 
 vi.mock("@/i18n/provider", () => ({
   useTranslations: () => (key: string) => key,
@@ -23,9 +31,9 @@ vi.mock("./counterparty-create-context", () => ({
     submit: mocks.submit,
     submitting: mocks.submitting,
     submitError: null,
-    flaggedAddress: mocks.flaggedAddress,
-    attachFlaggedAddress: mocks.attachFlaggedAddress,
-    skipFlaggedAddress: mocks.skipFlaggedAddress,
+    unsavedAddress: mocks.unsavedAddress,
+    retryUnsavedAddress: mocks.retryUnsavedAddress,
+    skipUnsavedAddress: mocks.skipUnsavedAddress,
   }),
 }));
 
@@ -50,8 +58,8 @@ function standalonePage() {
   }>;
 }
 
-/** The flagged-address dialog's rendered modal, from the page's content. */
-function flaggedDialog(content: ContentElement) {
+/** The unsaved-address dialog's rendered modal, from the page's content. */
+function unsavedAddressDialog(content: ContentElement) {
   const dialog = content.props.children[1] as ReactElement<Record<string, never>> & {
     type: (props: Record<string, never>) => ReactElement<{
       isOpen: boolean;
@@ -65,11 +73,11 @@ function flaggedDialog(content: ContentElement) {
 
 beforeEach(() => {
   dashboardRouter.push.mockClear();
-  mocks.flaggedAddress = null;
+  mocks.unsavedAddress = null;
   mocks.submitting = false;
   mocks.submit.mockReset();
-  mocks.attachFlaggedAddress.mockReset();
-  mocks.skipFlaggedAddress.mockReset();
+  mocks.retryUnsavedAddress.mockReset();
+  mocks.skipUnsavedAddress.mockReset();
 });
 
 describe("counterparty create flow", () => {
@@ -114,24 +122,24 @@ describe("counterparty create flow", () => {
   });
 
   it("keeps the unsaved-address dialog closed until an address fails to save", () => {
-    const modal = flaggedDialog(standalonePage().props.children);
+    const modal = unsavedAddressDialog(standalonePage().props.children);
 
     expect(modal.props.isOpen).toBe(false);
   });
 
   it("holds the form and offers Try again or Skip while an address is unsaved", () => {
-    mocks.flaggedAddress = { message: "not saved" };
+    mocks.unsavedAddress = { message: "not saved" };
     const page = standalonePage();
 
     // The contact already exists: a second submit would create it again.
     expect(page.props.footer.props.children[1].props.disabled).toBe(true);
 
-    const modal = flaggedDialog(page.props.children);
+    const modal = unsavedAddressDialog(page.props.children);
     expect(modal.props.isOpen).toBe(true);
     const [skip, tryAgain] = modal.props.children.props.children[1].props.children;
     skip.props.onClick();
     tryAgain.props.onClick();
-    expect(mocks.skipFlaggedAddress).toHaveBeenCalledOnce();
-    expect(mocks.attachFlaggedAddress).toHaveBeenCalledOnce();
+    expect(mocks.skipUnsavedAddress).toHaveBeenCalledOnce();
+    expect(mocks.retryUnsavedAddress).toHaveBeenCalledOnce();
   });
 });
