@@ -42,7 +42,7 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     provider: row.provider as string,
     provider_reference: row.provider_reference as string,
     name: row.name as string,
-    stored_name: (row.stored_name as string | undefined) ?? (row.name as string),
+    stored_name: row.stored_name as string,
     source_kind: row.source_kind as EarnStrategySourceKind,
     underlying_source: row.underlying_source as string | null,
     deposit_mints: row.deposit_mints as string[],
