@@ -10,6 +10,10 @@ import { positiveInteger, readEnv } from "./utils";
 // The local entry (`pnpm dev`). Customer credentials live in a plaintext file under this
 // worktree's ignored .secrets folder, so it never runs anywhere deployed.
 
+if (process.env.K_SERVICE !== undefined) {
+  throw new Error("invalid settings: K_SERVICE (the local entry does not run on Cloud Run)");
+}
+
 const SDP_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const sdpRootPackage = z
   .object({ name: z.literal("solana-developer-platform") })
@@ -18,10 +22,6 @@ if (!sdpRootPackage.success) {
   throw new Error(`invalid layout: ${SDP_ROOT} is not the SDP repository root`);
 }
 const CREDENTIALS_FILE = join(SDP_ROOT, ".secrets", "safe-proxy", "credentials.json");
-
-if (process.env.K_SERVICE !== undefined) {
-  throw new Error("invalid settings: K_SERVICE (the local entry does not run on Cloud Run)");
-}
 
 await startSafeProxy(async () => {
   const { SDP_SAFE_PROXY_PORT: port } = readEnv({ SDP_SAFE_PROXY_PORT: positiveInteger });
