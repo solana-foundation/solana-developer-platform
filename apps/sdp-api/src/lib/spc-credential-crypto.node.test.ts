@@ -20,8 +20,8 @@ describe("createSpcCredentialCipher", () => {
 
   it("emits un-prefixed legacy ciphertext when no KMS key is configured", async () => {
     // v1 is the only scheme available off GCP (KMS auth needs the GCE metadata
-    // server), so local dev, docker-compose, self-hosting and CI all depend on
-    // this path staying un-prefixed and self-consistent.
+    // server), so local dev and CI depend on this path staying un-prefixed and
+    // self-consistent.
     const cipher = createSpcCredentialCipher(
       envWith({ SPC_CREDENTIAL_ENCRYPTION_KEY: await generateEncryptionKey() })
     );
