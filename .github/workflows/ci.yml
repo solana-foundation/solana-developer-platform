@@ -618,10 +618,44 @@ jobs:
             exit 1
           fi
 
+      # Cloud Run always serves the metadata server; the deployed start reads its project from it.
+      - name: Start a metadata server stub
+        run: |
+          docker network create safe-proxy-ci
+          docker run -d --name metadata --network safe-proxy-ci \
+            --network-alias metadata.google.internal \
+            --entrypoint node sdp-safe-proxy:ci -e '
+              const answers = {
+                "/computeMetadata/v1/project/project-id": "sdp-ci-project",
+                "/computeMetadata/v1/project/numeric-project-id": "123456789012",
+              };
+              require("node:http").createServer((req, res) => {
+                const body = answers[req.url];
+                res.writeHead(body ? 200 : 404).end(body ?? "");
+              }).listen(80);'
+
+      - name: A deployed start naming another secret project exits non-zero
+        run: |
+          set -euo pipefail
+          if docker run --rm --network safe-proxy-ci \
+            -e K_SERVICE=ci -e K_REVISION=ci-1 -e PORT=8787 \
+            -e SDP_RELEASE_CHANNEL=stable -e SAFE_PROXY_PROVIDER_TIMEOUT_MS=30000 \
+            -e SAFE_PROXY_AUDIENCE=https://safe-proxy.invalid \
+            -e SAFE_PROXY_API_CALLER=api@example.iam.gserviceaccount.com \
+            -e SAFE_PROXY_CRON_CALLER=cron@example.iam.gserviceaccount.com \
+            -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
+            -e GCP_SECRET_MANAGER_PROJECT_ID=another-project \
+            -e GCP_SECRET_MANAGER_SECRET_PREFIX=sdp-provider-credentials \
+            -e PRIVY_APP_ID=ci -e PRIVY_APP_SECRET=ci \
+            sdp-safe-proxy:ci; then
+            echo "the container started with another project's secrets" >&2
+            exit 1
+          fi
+
       # The deployed start fetches Google's signing keys before it listens.
       - name: Start with the deployed settings
         run: |
-          docker run -d --name safe-proxy -p 8787:8787 \
+          docker run -d --name safe-proxy --network safe-proxy-ci -p 8787:8787 \
             -e K_SERVICE=ci \
             -e K_REVISION=ci-1 \
             -e PORT=8787 \
@@ -661,11 +695,15 @@ jobs:
 
       - name: Dump container logs
         if: always()
-        run: docker logs safe-proxy
+        run: |
+          docker logs safe-proxy || true
+          docker logs metadata || true
 
       - name: Tear down
         if: always()
-        run: docker rm -f safe-proxy
+        run: |
+          docker rm -f safe-proxy metadata || true
+          docker network rm safe-proxy-ci || true
 
   build_docs:
     name: Build Docs
