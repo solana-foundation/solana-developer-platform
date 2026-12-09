@@ -1113,13 +1113,18 @@ describe("EncryptedDbCredentialSecretStore", () => {
 });
 
 describe("resolveCredentialSecretStoreBackend", () => {
-  it("defaults managed SDP to GCP Secret Manager and self-hosted SDP to encrypted DB", () => {
-    expect(resolveCredentialSecretStoreBackend({ SDP_DEPLOYMENT_MODE: "managed" } as Env)).toBe(
-      "gcp_secret_manager"
-    );
-    expect(resolveCredentialSecretStoreBackend({ SDP_DEPLOYMENT_MODE: "self_hosted" } as Env)).toBe(
-      "encrypted_db"
-    );
+  it.each([
+    ["managed", "gcp_secret_manager"],
+    ["local", "encrypted_db"],
+    ["self_hosted", "encrypted_db"],
+  ] as const)("defaults a %s deployment to %s", (mode, backend) => {
+    expect(
+      resolveCredentialSecretStoreBackend({
+        ENVIRONMENT: "development",
+        API_VERSION: "v1",
+        SDP_DEPLOYMENT_MODE: mode,
+      })
+    ).toBe(backend);
   });
 
   it("wraps invalid deployment mode defaults in CredentialSecretStoreError", () => {

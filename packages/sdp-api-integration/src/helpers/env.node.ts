@@ -18,8 +18,8 @@ const testChainEnv = testChainEnvSchema.parse(process.env);
 function readEnvFromProcess(): ApiTestEnv {
   const proc: Record<string, string | undefined> = { ...process.env };
   proc.DATABASE_URL = proc.TEST_DATABASE_URL;
-  if (proc.SDP_INTEGRATION_CUSTODY_PROVIDER === "local" && !proc.SDP_DEPLOYMENT_MODE) {
-    proc.SDP_DEPLOYMENT_MODE = "self_hosted";
+  if (!proc.SDP_DEPLOYMENT_MODE) {
+    proc.SDP_DEPLOYMENT_MODE = "local";
   }
   // A deploy without an issuer-supplied uri mints the SDP-hosted metadata URL,
   // which now comes only from PUBLIC_API_ORIGIN and fails closed when unset

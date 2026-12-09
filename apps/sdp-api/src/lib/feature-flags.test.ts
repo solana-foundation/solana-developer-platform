@@ -34,8 +34,8 @@ import {
 const EXPERIMENTAL = { SDP_RELEASE_CHANNEL: "experimental" } as const;
 
 describe("isAssetProfilesEnabled", () => {
-  it.each([undefined, "managed"] as const)(
-    "keeps the managed API capability available when deployment mode is %s",
+  it.each([undefined, "managed", "local"] as const)(
+    "keeps the API capability available in production when deployment mode is %s",
     (deploymentMode) => {
       expect(
         isAssetProfilesEnabled({

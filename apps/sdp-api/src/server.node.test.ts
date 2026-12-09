@@ -77,16 +77,20 @@ describe("server boot checks", () => {
       ).not.toThrow();
     });
 
-    it("boots dev and self-hosted without an audience", () => {
+    it("boots managed dev without an audience", () => {
       expect(() =>
         assertRequiredEnv(makeEnv({ ...mainnetKora, ENVIRONMENT: "development" }))
       ).not.toThrow();
-      expect(() =>
-        assertRequiredEnv(
-          makeEnv({ ...mainnetKora, SDP_DEPLOYMENT_MODE: "self_hosted", SIGNING_PROVIDER: "local" })
-        )
-      ).not.toThrow();
     });
+
+    it.each(["local", "self_hosted"] as const)(
+      "boots a %s deployment with production ENVIRONMENT and no audience",
+      (mode) => {
+        expect(() =>
+          assertRequiredEnv(makeEnv({ ...mainnetKora, SDP_DEPLOYMENT_MODE: mode }))
+        ).not.toThrow();
+      }
+    );
   });
 
   describe("managed RPC pools", () => {
@@ -105,6 +109,13 @@ describe("server boot checks", () => {
       expect(() =>
         assertRequiredEnv(makeEnv({ SDP_ALLOW_PRODUCTION_PROJECTS: "false" }))
       ).not.toThrow();
+    });
+
+    it.each(["local", "self_hosted"] as const)("boots a %s deployment with no pool", (mode) => {
+      vi.stubEnv("SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL", "");
+      vi.stubEnv("SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL", "");
+
+      expect(() => assertRequiredEnv(makeEnv({ SDP_DEPLOYMENT_MODE: mode }))).not.toThrow();
     });
 
     it("still refuses a devnet-only deployment without a devnet pool", () => {
