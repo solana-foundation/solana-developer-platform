@@ -112,8 +112,8 @@ it("retries the Google key fetch and stays unready until the keys load", {
     child.kill();
   });
   const messages = on(child, "message", { signal: t.signal, close: ["exit"] });
-  assert.equal((await messages.next()).value?.[0], 1);
-  assert.equal((await messages.next()).value?.[0], 2);
+  assert.equal((await messages.next()).value?.[0], 0);
+  assert.equal((await messages.next()).value?.[0], 2_000);
 
   const readinessUrl = `http://127.0.0.1:${SETTINGS.PORT}/health/ready`;
   await assert.rejects(fetch(readinessUrl, { signal: t.signal }), (error: unknown) => {
@@ -134,14 +134,16 @@ it("retries the Google key fetch and stays unready until the keys load", {
   });
 });
 
-it("exits after five failed key fetch attempts", { timeout: 10_000 }, async (t) => {
+it("backs off between key fetches and exits after five failures", {
+  timeout: 10_000,
+}, async (t) => {
   const child = startupWithKeyFailures(5);
   t.after(() => {
     child.kill();
   });
-  const attempts: unknown[] = [];
-  child.on("message", (message) => attempts.push(message));
+  const fetchTimes: unknown[] = [];
+  child.on("message", (message) => fetchTimes.push(message));
   const [code] = await once(child, "close", { signal: t.signal });
   assert.equal(code, 1);
-  assert.deepEqual(attempts, [1, 2, 3, 4, 5]);
+  assert.deepEqual(fetchTimes, [0, 2_000, 6_000, 14_000, 30_000]);
 });
