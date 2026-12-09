@@ -5,6 +5,7 @@ import type {
 } from "@sdp/types/payments";
 import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
+import { withPaymentRequestChangeHint } from "@/db/change-notifications";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { internalError } from "@/lib/errors";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
@@ -142,7 +143,7 @@ async function markClosedPaymentRequestPaid(
 ): Promise<PaymentRequestRow | null> {
   const row = await db
     .prepare(
-      `UPDATE payment_requests
+      withPaymentRequestChangeHint(`UPDATE payment_requests
          SET status = 'paid',
              paid_late = ?,
              fulfilled_by_transfer_id = ?,
@@ -158,7 +159,7 @@ async function markClosedPaymentRequestPaid(
          AND organization_id = ?
          AND project_id = ?
          AND status = ?
-       RETURNING ${PAYMENT_REQUEST_COLUMNS}`
+       RETURNING ${PAYMENT_REQUEST_COLUMNS}`)
     )
     .bind(
       input.paidLate,
@@ -257,7 +258,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     async markPaymentRequest(input: MarkPaymentRequestInput) {
       const row = await db
         .prepare(
-          `UPDATE payment_requests
+          withPaymentRequestChangeHint(`UPDATE payment_requests
              SET status = ?,
                  fulfilled_by_transfer_id = COALESCE(?, fulfilled_by_transfer_id),
                  paid_late = ?,
@@ -273,7 +274,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              AND organization_id = ?
              AND project_id = ?
              AND status = 'awaiting_payment'
-           RETURNING ${PAYMENT_REQUEST_COLUMNS}`
+           RETURNING ${PAYMENT_REQUEST_COLUMNS}`)
         )
         .bind(
           input.status,
@@ -297,7 +298,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
         .prepare(
           // A sponsored transaction is a bearer instrument until its blockhash expires: the
           // request stays open while one can still land, as the expiry lane holds a lapsed one.
-          `UPDATE payment_requests
+          withPaymentRequestChangeHint(`UPDATE payment_requests
              SET status = 'canceled',
                  canceled_by_api_key_id = ?,
                  canceled_by_user_id = ?,
@@ -315,7 +316,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
                sponsored_tx_last_valid_block_height IS NULL
                OR sponsored_tx_last_valid_block_height < ?::bigint
              )
-           RETURNING ${PAYMENT_REQUEST_COLUMNS}`
+           RETURNING ${PAYMENT_REQUEST_COLUMNS}`)
         )
         .bind(
           input.canceledBy.apiKeyId,
@@ -463,7 +464,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
       };
     },
 
-    async hasHotPaymentRequests({ environment }) {
+    async hasHotPaymentRequests({ environment, custodyWalletId }) {
       const row = await db
         .prepare(
           `SELECT 1 AS present FROM payment_requests pr
@@ -473,14 +474,15 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height IS NOT NULL
               AND (pr.expires_at IS NULL OR sdp_parse_timestamp(pr.expires_at) > now())
+              AND (?::text IS NULL OR pr.custody_wallet_id = ?::text)
             LIMIT 1`
         )
-        .bind(environment)
+        .bind(environment, custodyWalletId ?? null, custodyWalletId ?? null)
         .first<{ present: number }>();
       return row !== null;
     },
 
-    async listHotPaymentRequests({ environment, minLastValidBlockHeight, limit }) {
+    async listHotPaymentRequests({ environment, minLastValidBlockHeight, limit, custodyWalletId }) {
       const result = await db
         .prepare(
           `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
@@ -490,10 +492,17 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height >= ?
               AND (pr.expires_at IS NULL OR sdp_parse_timestamp(pr.expires_at) > now())
+              AND (?::text IS NULL OR pr.custody_wallet_id = ?::text)
             ORDER BY pr.last_checked_at ASC NULLS FIRST, pr.created_at ASC, pr.id ASC
             LIMIT ?`
         )
-        .bind(environment, minLastValidBlockHeight.toString(), limit)
+        .bind(
+          environment,
+          minLastValidBlockHeight.toString(),
+          custodyWalletId ?? null,
+          custodyWalletId ?? null,
+          limit
+        )
         .all<Record<string, unknown>>();
       return result.results.map(mapPaymentRequestRow);
     },

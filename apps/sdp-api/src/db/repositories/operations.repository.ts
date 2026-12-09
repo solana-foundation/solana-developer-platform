@@ -28,6 +28,7 @@ import {
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import { z } from "zod";
+import { notifyChangeWithin } from "@/db/change-notifications";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { OPERATION_WAKE_CHANNEL } from "@/db/operation-notifications";
 import { sqlLiteralList } from "@/db/postgres-utils";
@@ -1095,6 +1096,13 @@ export function createOperationsRepository(db: DatabaseClient) {
           );
         if (isTerminalOperationStatus(update.status))
           await releaseCurrentRedemptionReleaseWithin(tx, scope, claim.attempt);
+        // Open pages re-read the operation on commit instead of on their next poll.
+        await notifyChangeWithin(tx, {
+          environment: scope.environment,
+          projectId: scope.projectId,
+          kind: "operation",
+          id: before.id,
+        });
         return parseRecord(changed).operation;
       });
     },

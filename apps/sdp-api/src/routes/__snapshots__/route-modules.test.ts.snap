@@ -13,6 +13,7 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "core GET /docs",
   "core GET /health",
   "core GET /health/ready",
+  "core GET /internal/dashboard/changes",
   "core GET /internal/dashboard/network",
   "core GET /llms.txt",
   "core GET /openapi.json",

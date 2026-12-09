@@ -1,4 +1,4 @@
-import type { ClusterAccountWatcher } from "@sdp/rpc/subscriptions";
+import type { AccountWatchHandlers, ClusterAccountWatcher } from "@sdp/rpc/subscriptions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WalletChange, WalletWatchLease } from "@/db/wallet-watch-notifications";
 import {
@@ -30,6 +30,8 @@ describe("startWalletChainWatcher", () => {
   let received: (lease: WalletWatchLease) => void;
   let watchers: ClusterAccountWatcher[];
   let listTokenAccounts: ReturnType<typeof vi.fn<WalletChainWatcherDeps["listTokenAccounts"]>>;
+  let socket: AccountWatchHandlers;
+  let walletChanged: ReturnType<typeof vi.fn<(environment: string, walletId: string) => void>>;
   let stop: () => Promise<void>;
 
   beforeEach(() => {
@@ -37,6 +39,7 @@ describe("startWalletChainWatcher", () => {
     notices = [];
     watchers = [];
     listTokenAccounts = vi.fn<WalletChainWatcherDeps["listTokenAccounts"]>();
+    walletChanged = vi.fn<(environment: string, walletId: string) => void>();
     const deps: WalletChainWatcherDeps = {
       notify: async (change) => {
         notices.push(change);
@@ -45,7 +48,8 @@ describe("startWalletChainWatcher", () => {
         received = handlers.received;
         return { connected: () => true, stop: async () => {} };
       },
-      createWatcher: () => {
+      createWatcher: (handlers) => {
+        socket = handlers;
         const watcher = fakeWatcher();
         watchers.push(watcher);
         return watcher;
@@ -56,6 +60,7 @@ describe("startWalletChainWatcher", () => {
       { DATABASE_URL: "postgresql://unused" },
       ["sandbox"],
       (_environment, work) => work(),
+      walletChanged,
       deps
     ).stop;
   });
@@ -92,5 +97,24 @@ describe("startWalletChainWatcher", () => {
     received(lease);
     await vi.advanceTimersByTimeAsync(0);
     expect(watchers).toHaveLength(2);
+  });
+
+  it("wakes settlement for a changed wallet, and for each wallet a reconnect resyncs", async () => {
+    listTokenAccounts.mockResolvedValue([]);
+    received(lease);
+    await vi.advanceTimersByTimeAsync(0);
+
+    socket.changed("wallet-1", 42n);
+    expect(walletChanged).toHaveBeenLastCalledWith("sandbox", "wallet-1");
+
+    // A payment that landed while the socket was down reaches settlement on the reconnect.
+    socket.resynced(["wallet-1"]);
+    expect(walletChanged).toHaveBeenCalledTimes(2);
+    expect(notices).toContainEqual({
+      kind: "changed",
+      environment: "sandbox",
+      walletId: "wallet-1",
+      slot: "0",
+    });
   });
 });
