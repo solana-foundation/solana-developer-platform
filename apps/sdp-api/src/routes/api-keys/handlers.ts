@@ -299,7 +299,7 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
     // — name the replacement instead and let the caller decide.
     throw new AppError(
       "CONFLICT",
-      `This API key was already rotated; its replacement is ${rotation.alreadyRotatedTo}. Revoke that key and rotate again if its secret was never received.`
+      `This API key was already rotated; its replacement is ${rotation.alreadyRotatedTo}. If its secret was never received, revoke that key and create a new one.`
     );
   }
 
