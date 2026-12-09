@@ -1,0 +1,897 @@
+// @vitest-environment jsdom
+import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { Operation } from "@sdp/types/operations";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { type ReactNode, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as dialogHost from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
+import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import * as catalogueShelves from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-catalogue-shelves";
+import * as holdingsSummary from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
+import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import {
+  DashboardPageTitleContext,
+  type DashboardPageTitleOverride,
+} from "@/components/dashboard-page-title-context";
+import * as earnOperations from "@/lib/earn-operations";
+import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
+import { EarnStrategyRecord } from "./strategy-record-view";
+
+type SummaryFixture = ReturnType<typeof holdingsSummary.useHoldingsSummary>;
+type ShelvesFixture = ReturnType<typeof catalogueShelves.useHoldingsCatalogueShelves>;
+type Position = NonNullable<SummaryFixture["balances"]["positions"]>[number];
+type DialogProps = Parameters<typeof dialogHost.EarnHoldingsDialogs>[0];
+
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
+  useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox" }),
+  useCanWrite: () => mocks.canWrite,
+}));
+
+const USDC = requiredWellKnownMint("USDC", "devnet");
+const SHARE_MINT = "Share1111111111111111111111111111111111111";
+const SIGNATURE = "5igNaTuRe1111111111111111111111111111111111111111111111111111111";
+const PROVIDER_ACCESS = { kamino: { entitled: true, configured: true, enabled: true } };
+
+function strategy(overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
+  return {
+    ...earnStrategyParticipation("kamino"),
+    id: "strategy-steakhouse",
+    provider: "kamino",
+    providerReference: "vault-steakhouse",
+    name: "Steakhouse USDC",
+    sourceKind: "defi",
+    depositMints: [USDC],
+    shareMint: SHARE_MINT,
+    apyType: "variable",
+    rate: {
+      value: "0.062",
+      measure: "apy",
+      basis: "provider_reported",
+      observedAt: "2026-12-01T00:00:00Z",
+      source: { provider: "kamino", providerReference: "vault-steakhouse" },
+    },
+    liquidityTerm: "instant",
+    riskMetadata: { tvlUsd: 31_000_000, curator: "steakhouse" },
+    status: "active",
+    depositSlippage: null,
+    withdrawalSlippage: null,
+    hostCluster: "devnet",
+    fundable: true,
+    feeSponsored: false,
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-11-01T00:00:00Z",
+    capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
+    ...overrides,
+  };
+}
+
+/** A strategy whose provider publishes nothing beyond its catalogue row. */
+function bareStrategy(): EarnCoreStrategy {
+  const { riskMetadata: _risk, shareMint: _share, rate, ...rest } = strategy();
+  return { ...rest, rate: { ...rate, value: null, observedAt: null } };
+}
+
+function position(overrides: Partial<Position> = {}): Position {
+  return {
+    id: "position-1",
+    provider: "kamino",
+    providerReference: "vault-steakhouse",
+    label: "Steakhouse USDC",
+    custodyWalletId: "wallet-1",
+    tokenMint: USDC,
+    shareMint: SHARE_MINT,
+    shares: "1000",
+    tokenValue: "1203.92",
+    createdAt: "2026-09-02T10:00:00Z",
+    closedAt: null,
+    feeSponsored: false,
+    costBasis: "1200",
+    costBasisKnown: true,
+    earned: "3.92",
+    ...overrides,
+  };
+}
+
+function positionSummary(
+  total: Partial<EarnCorePositionSummary["totalsByToken"][number]> = {}
+): EarnCorePositionSummary {
+  const totals = [
+    {
+      tokenMint: USDC,
+      walletCount: 1,
+      positionCount: 1,
+      unavailablePositionCount: 0,
+      tokenValue: "1203.92",
+      costBasis: "1200",
+      earned: "3.92",
+      ...total,
+    },
+  ];
+  return {
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 0,
+    costBasisCoverage: "complete",
+    unknownCostBasisPositionCount: 0,
+    totalsByStrategy: [
+      {
+        provider: "kamino",
+        providerReference: "vault-steakhouse",
+        label: "Steakhouse USDC",
+        walletCount: 1,
+        positionCount: 1,
+        totalsByToken: totals,
+      },
+    ],
+    totalsByToken: totals,
+  };
+}
+
+function summary(
+  overrides: { balances?: Partial<SummaryFixture["balances"]> } = {}
+): SummaryFixture {
+  const shelf = {
+    strategies: [strategy()],
+    error: undefined,
+    isLoading: false,
+    refresh: vi.fn(async () => {}),
+  };
+  return {
+    allocation: {
+      availableCash: "500",
+      depositableCash: "500",
+      deployedValue: "1203.92",
+      deployedAbsence: undefined,
+      offShelfPositionIds: new Set(),
+      unrecordedShareMints: new Set(),
+    },
+    balances: {
+      balancesRefreshing: false,
+      positions: [position()],
+      positionsError: undefined,
+      positionsLoading: false,
+      positionsReadAt: undefined,
+      positionSummary: positionSummary(),
+      lastCertifiedPositionSummary: undefined,
+      wallets: [
+        {
+          id: "wallet-1",
+          walletId: "wallet-1",
+          publicKey: "Wa11et1111111111111111111111111111111111111",
+          label: "Treasury",
+          purpose: null,
+          status: "active",
+          isRuntimeExecutionAllowed: true,
+        },
+      ],
+      walletsError: undefined,
+      walletsLoading: false,
+      balanceOf: () => ({ value: undefined, syncing: false }),
+      beginSubmission: () => () => {},
+      refresh: vi.fn(async () => {}),
+      refreshOperation: async () => {},
+      retryFailedReads: async () => {},
+      ...overrides.balances,
+    },
+    movingStrategyKeys: new Set(),
+    settlingStrategyKeys: new Set(),
+    portfolioApy: undefined,
+    readStage: "ready",
+    earnedUsd: "3.92",
+    earnedPending: false,
+    retryFailedReads: vi.fn(async () => {}),
+    refreshSettledHoldings: vi.fn(),
+    shelf,
+    shelfUnread: false,
+  };
+}
+
+function shelves(overrides: Partial<ShelvesFixture> = {}): ShelvesFixture {
+  const catalogueStrategies =
+    "catalogueStrategies" in overrides ? overrides.catalogueStrategies : [strategy()];
+  return {
+    catalogueCluster: "mainnet-beta",
+    catalogueStrategies,
+    // Each shelf's last answer: the listed rows, unless a test drops a failed shelf's rows.
+    lastReadStrategies: catalogueStrategies,
+    catalogueError: undefined,
+    catalogueLoading: false,
+    mainnetCatalogueError: undefined,
+    mainnetCatalogueLoading: false,
+    devnetCatalogueError: undefined,
+    devnetCatalogueLoading: false,
+    refreshCatalogue: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
+/** A delivered deposit into the record's strategy from wallet-1, signed and dated. */
+function signedDeposit(id: string, signature: string, createdAt: string): Operation {
+  return testEarnOperation({
+    id,
+    createdAt,
+    intent: {
+      kind: "earn.deposit",
+      strategyId: "strategy-steakhouse",
+      source: { walletId: "wallet-1" },
+      amount: { mint: USDC, value: "1200" },
+    },
+    result: {
+      strategyId: "strategy-steakhouse",
+      positionId: "position-1",
+      source: { walletId: "wallet-1" },
+      signature,
+      settledAmount: { mint: USDC, value: "1200" },
+      settlementOutcome: "delivered",
+    },
+  });
+}
+
+/** A queued withdrawal of everything from the position, waiting on the provider to pay it. */
+function waitingRequest(changes: Partial<Operation> = {}): Operation {
+  return testEarnOperation({
+    id: "request-1",
+    kind: "earn.withdraw",
+    status: "settling",
+    intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+    resourceRef: { kind: "earn.withdrawal_request", id: "queued-request" },
+    nextAction: { type: "wait", reason: "Waiting for the provider" },
+    ...changes,
+  });
+}
+
+/**
+ * A solver-queue request out of a position, in the request state the API last recorded, paid
+ * from Nov 20 and recoverable after Nov 27 (PRO-2695).
+ */
+function queuedRequest(
+  status: NonNullable<NonNullable<Operation["result"]>["withdrawalRequest"]>["status"],
+  changes: { id?: string; positionId?: string; createdAt?: string } = {}
+): Operation {
+  const positionId = changes.positionId ?? "position-1";
+  return waitingRequest({
+    id: changes.id ?? "request-1",
+    createdAt: changes.createdAt ?? "2026-11-13T12:00:00Z",
+    intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+    resourceRef: { kind: "earn.withdrawal_request", id: `queued-${positionId}` },
+    result: {
+      positionId,
+      strategyId: "strategy-steakhouse",
+      signature: null,
+      source: { walletId: "wallet-1" },
+      settledAmount: null,
+      settlementOutcome: null,
+      withdrawalRequest: {
+        status,
+        paymentCanStartAt: "2026-11-20T12:00:00Z",
+        sharesRecoverableAfter: "2026-11-27T12:00:00Z",
+      },
+    },
+  });
+}
+
+const mocks: {
+  canWrite: boolean;
+  summary: SummaryFixture;
+  shelves: ShelvesFixture;
+  operations: Operation[];
+  ended: Operation[];
+  dialog: DialogProps | undefined;
+} = {
+  canWrite: true,
+  summary: summary(),
+  shelves: shelves(),
+  operations: [],
+  ended: [],
+  dialog: undefined,
+};
+
+beforeEach(() => {
+  mocks.canWrite = true;
+  mocks.summary = summary();
+  mocks.shelves = shelves();
+  mocks.operations = [];
+  mocks.ended = [];
+  mocks.dialog = undefined;
+  vi.spyOn(holdingsSummary, "useHoldingsSummary").mockImplementation(() => mocks.summary);
+  vi.spyOn(catalogueShelves, "useHoldingsCatalogueShelves").mockImplementation(() => mocks.shelves);
+  vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() =>
+    testEarnOperationsFeed({ operations: mocks.operations, ended: mocks.ended })
+  );
+  // The dialogs are the workspace's; here only which one opens, and with what, matters.
+  vi.spyOn(dialogHost, "EarnHoldingsDialogs").mockImplementation((props) => {
+    mocks.dialog = props;
+    return props.dialog ? <div aria-label={props.dialog.kind} role="dialog" /> : null;
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** The shell's header, reduced to what the record sets in it: its title and actions. */
+function Header({ children }: { children: ReactNode }) {
+  const [title, setTitle] = useState<DashboardPageTitleOverride | null>(null);
+  return (
+    <DashboardPageTitleContext.Provider value={setTitle}>
+      <header>
+        <h1>{title?.title}</h1>
+        <div data-testid="header-actions">{title?.actions}</div>
+      </header>
+      {children}
+    </DashboardPageTitleContext.Provider>
+  );
+}
+
+function renderRecord(strategyId = "strategy-steakhouse") {
+  return render(
+    <EnglishTestI18n>
+      <Header>
+        <EarnStrategyRecord providerAccess={PROVIDER_ACCESS} strategyId={strategyId} />
+      </Header>
+    </EnglishTestI18n>
+  );
+}
+
+function headerActions() {
+  return within(screen.getByTestId("header-actions"));
+}
+
+/** A Details line's value, by its label. */
+function detail(label: string): HTMLElement {
+  const term = screen.getAllByText(label).find((element) => element.tagName === "DT");
+  const value = term?.nextElementSibling;
+  if (!(value instanceof HTMLElement)) throw new Error(`Expected a ${label} line`);
+  return value;
+}
+
+function band(): HTMLElement {
+  const body = document.querySelector("[data-strategy-record-body]");
+  const element = body?.firstElementChild?.firstElementChild;
+  if (!(element instanceof HTMLElement)) throw new Error("Expected the record band");
+  return element;
+}
+
+/** The one withdrawal request row in a state. */
+function request(state: string): HTMLElement {
+  const rows = [...document.querySelectorAll<HTMLElement>(`[data-request-state="${state}"]`)];
+  const [row] = rows;
+  if (rows.length !== 1 || row === undefined) {
+    throw new Error(`Expected one ${state} request, found ${rows.length}`);
+  }
+  return row;
+}
+
+describe("EarnStrategyRecord", () => {
+  it("names a held strategy, says it is active and offers Withdraw and Deposit", async () => {
+    const user = userEvent.setup();
+    renderRecord();
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Steakhouse USDC");
+    expect(band().textContent).toContain("Active");
+    expect(screen.getByText("1,203.92")).toBeTruthy();
+    expect(detail("Funded from").textContent).toBe("Treasury");
+
+    await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
+    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
+    await user.click(headerActions().getByRole("button", { name: "Deposit" }));
+    expect(screen.getByRole("dialog", { name: "deposit" })).toBeTruthy();
+  });
+
+  it("shows the rate alone where nothing is held, open to deposits", () => {
+    mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
+    renderRecord();
+
+    expect(band().textContent).toContain("Open to deposits");
+    expect(screen.queryByText("Position")).toBeNull();
+    expect(screen.getByText("6.2%")).toBeTruthy();
+    expect(headerActions().queryByRole("button", { name: "Withdraw" })).toBeNull();
+    expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
+  });
+
+  it("states what a provider does not publish in words, never 0 or a dash", () => {
+    const bare = bareStrategy();
+    mocks.shelves = shelves({ catalogueStrategies: [bare] });
+    mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
+    renderRecord();
+
+    for (const label of ["Curator", "Total deposits", "Deployed", "Share token", "Fees", "Audit"]) {
+      expect(detail(label).textContent).toBe("Not published yet");
+    }
+    expect(screen.getAllByText("Not published yet").length).toBeGreaterThan(6);
+    const body = document.querySelector("[data-strategy-record-body]")?.textContent ?? "";
+    expect(body).not.toContain("—");
+    expect(body).not.toMatch(/\b0(\.0+)?%/);
+  });
+
+  it("gives a member who cannot write no actions and no recovery, but lets them read a request", () => {
+    mocks.canWrite = false;
+    // The request escrowed every share, so the position reads empty while it is open.
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [waitingRequest()];
+    renderRecord();
+
+    expect(headerActions().queryAllByRole("button")).toHaveLength(0);
+    const waiting = request("waiting");
+    expect(waiting.textContent).toContain("Waiting for payment");
+    expect(waiting.textContent).toContain("Kamino pays it to Treasury. Nothing to do.");
+    expect(within(waiting).queryByRole("button")).toBeNull();
+    expect(mocks.dialog?.withdrawalRecovery).toBeUndefined();
+  });
+
+  it("says from when the provider pays a request, with nothing to press", () => {
+    const escrowed = position({ shares: "0" });
+    mocks.summary = summary({ balances: { positions: [escrowed] } });
+    mocks.operations = [queuedRequest("fulfillable")];
+    renderRecord();
+
+    const waiting = request("waiting");
+    expect(waiting.textContent).toContain("Waiting for payment");
+    expect(waiting.textContent).toContain("Kamino pays it to Treasury from Nov 20, 2026.");
+    expect(within(waiting).queryByRole("button")).toBeNull();
+    // The settling movement's review, reached from Activity, keeps the escrowed position's
+    // recovery.
+    expect(mocks.dialog?.withdrawalRecovery?.positions).toEqual([escrowed]);
+  });
+
+  it("offers Get shares back where the provider did not pay, opening the recovery's withdrawal", async () => {
+    const user = userEvent.setup();
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    const ready = request("ready");
+    expect(ready.textContent).toContain("Shares ready");
+    expect(ready.textContent).toContain(
+      "Not paid to Treasury by Nov 27, 2026. Get the shares back, then withdraw again."
+    );
+    await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
+    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
+    expect(mocks.dialog?.dialog).toMatchObject({
+      kind: "withdraw",
+      position: { id: "position-1" },
+      withdrawAll: true,
+    });
+  });
+
+  it("answers a route choice already waiting on the position from Get shares back", async () => {
+    const user = userEvent.setup();
+    const choice = waitingRequest({
+      id: "route-choice",
+      status: "prepared",
+      resourceRef: null,
+      nextAction: { type: "select_option" },
+      createdAt: "2026-11-28T12:00:00Z",
+    });
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [choice, queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    await user.click(within(request("ready")).getByRole("button", { name: "Get shares back" }));
+    expect(screen.getByRole("dialog", { name: "review" })).toBeTruthy();
+    expect(mocks.dialog?.dialog).toEqual({ kind: "review", operation: choice });
+  });
+
+  it("offers Get shares back for a request that set aside part of a position still held", async () => {
+    const user = userEvent.setup();
+    mocks.summary = summary({
+      balances: { positions: [position({ shares: "500", tokenValue: "601.96" })] },
+    });
+    mocks.operations = [
+      {
+        ...queuedRequest("expired_cancelable"),
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position-1",
+          amount: { kind: "token", mint: USDC, value: "500" },
+        },
+      },
+    ];
+    renderRecord();
+
+    const ready = request("ready");
+    expect(ready.textContent).toContain("500.00 USDC");
+    // Any withdrawal from the position lists the recovery beside its open exits, to be chosen.
+    await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
+    expect(mocks.dialog?.dialog).toMatchObject({
+      kind: "withdraw",
+      position: { id: "position-1" },
+      withdrawAll: true,
+    });
+  });
+
+  it("holds Get shares back's place while positions read, so the row keeps its height", () => {
+    mocks.summary = summary({
+      balances: { positions: undefined, positionsLoading: true, positionSummary: undefined },
+    });
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    const ready = request("ready");
+    expect(ready.textContent).toContain("Get the shares back, then withdraw again.");
+    expect(within(ready).queryByRole("button")).toBeNull();
+    expect(ready.querySelector(".animate-pulse")).not.toBeNull();
+  });
+
+  it("tells a writer nothing to press where the request's position has closed", () => {
+    mocks.summary = summary({
+      balances: { positions: [position({ shares: "0", closedAt: "2026-11-30T00:00:00Z" })] },
+    });
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    const ready = request("ready");
+    expect(ready.textContent).toContain("Not paid to Treasury by Nov 27, 2026.");
+    expect(ready.textContent).not.toContain("Get the shares back");
+    expect(within(ready).queryByRole("button")).toBeNull();
+  });
+
+  it("tells a member who cannot write that a request went unpaid, without Get shares back", () => {
+    mocks.canWrite = false;
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("expired_cancelable")];
+    renderRecord();
+
+    const ready = request("ready");
+    expect(ready.textContent).toContain("Not paid to Treasury by Nov 27, 2026.");
+    expect(ready.textContent).not.toContain("Get the shares back");
+    expect(within(ready).queryByRole("button")).toBeNull();
+  });
+
+  it("says a request's shares are on their way back while the provider returns them", () => {
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("cancelling")];
+    renderRecord();
+
+    const returning = request("returning");
+    expect(returning.textContent).toContain("Returning shares");
+    expect(returning.textContent).toContain("The shares are on their way back to Treasury.");
+    expect(within(returning).queryByRole("button")).toBeNull();
+  });
+
+  it("promises no payment for a request that closed with no outcome SDP could identify", () => {
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [queuedRequest("closed_or_unknown")];
+    renderRecord();
+
+    const checking = request("checking");
+    expect(checking.textContent).toContain("Checking the outcome");
+    expect(checking.textContent).toContain(
+      "Kamino closed the request. SDP is checking whether it paid Treasury or returned the shares."
+    );
+    expect(checking.textContent).not.toContain("Nothing to do");
+    expect(within(checking).queryByRole("button")).toBeNull();
+  });
+
+  it("lists a request whose shares came back, without opening anything", () => {
+    mocks.operations = [
+      waitingRequest({
+        status: "cancelled",
+        result: {
+          positionId: "position-1",
+          strategyId: "strategy-steakhouse",
+          signature: null,
+          source: { walletId: "wallet-1" },
+          settledAmount: null,
+          settlementOutcome: "cancelled",
+        },
+      }),
+    ];
+    renderRecord();
+
+    const returned = request("returned");
+    expect(returned.textContent).toContain("Shares returned");
+    expect(returned.textContent).toContain(
+      "Back in the position from Treasury. Requested Nov 12, 2026."
+    );
+    expect(within(returned).queryByRole("button")).toBeNull();
+  });
+
+  it("lists a request its provider did not pay above one still waiting", () => {
+    mocks.summary = summary({
+      balances: {
+        positions: [
+          position({ shares: "0" }),
+          position({ id: "position-2", custodyWalletId: "wallet-1", shares: "0" }),
+        ],
+      },
+    });
+    mocks.operations = [
+      queuedRequest("pending"),
+      queuedRequest("expired_cancelable", {
+        id: "request-2",
+        positionId: "position-2",
+        createdAt: "2026-11-01T12:00:00Z",
+      }),
+    ];
+    renderRecord();
+
+    const states = [...document.querySelectorAll("[data-request-state]")].map((row) =>
+      row.getAttribute("data-request-state")
+    );
+    expect(states).toEqual(["ready", "waiting"]);
+  });
+
+  it("says why a strategy takes no deposits in the header, with nothing held", () => {
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({
+          capabilities: { deposit: false, withdraw: true, depositEligibilityOnboarding: null },
+        }),
+      ],
+    });
+    mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
+    renderRecord();
+
+    expect(headerActions().queryByRole("button", { name: "Deposit" })).toBeNull();
+    const reason = document.querySelector<HTMLElement>("[data-strategy-record-closed]");
+    expect(reason?.textContent).toContain("Not taking deposits");
+  });
+
+  it("writes net principal below zero with a minus, never a dash", () => {
+    mocks.summary = summary({
+      balances: { positionSummary: positionSummary({ costBasis: "-50", earned: "1253.92" }) },
+    });
+    renderRecord();
+
+    expect(screen.getByText("−50.00 USDC")).toBeTruthy();
+  });
+
+  it("waits on the feed to name a state, then says a provider's settlement in words", () => {
+    // The API withholds earned and deposited while a movement is unsettled.
+    const withheld = summary({
+      balances: { positionSummary: positionSummary({ costBasis: null, earned: null }) },
+    });
+    mocks.summary = withheld;
+    const feed = vi.spyOn(earnOperations, "useEarnOperations");
+    feed.mockImplementation(() =>
+      testEarnOperationsFeed({ operations: undefined, ended: undefined })
+    );
+    const view = renderRecord();
+
+    expect(band().getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getAllByRole("status", { name: "Updating balance…" })).toHaveLength(2);
+    expect(screen.queryByText("Could not read")).toBeNull();
+
+    mocks.summary = {
+      ...withheld,
+      settlingStrategyKeys: new Set([earnStrategyReferenceKey("kamino", "vault-steakhouse")]),
+    };
+    feed.mockImplementation(() => testEarnOperationsFeed({ operations: [], ended: [] }));
+    view.rerender(
+      <EnglishTestI18n>
+        <Header>
+          <EarnStrategyRecord providerAccess={PROVIDER_ACCESS} strategyId="strategy-steakhouse" />
+        </Header>
+      </EnglishTestI18n>
+    );
+    expect(band().textContent).toContain("Active");
+    expect(screen.getAllByText("Waiting for settlement")).toHaveLength(2);
+  });
+
+  it("states what it can when the feed fails, and reads withheld figures unread", () => {
+    mocks.summary = summary({
+      balances: { positionSummary: positionSummary({ costBasis: null, earned: null }) },
+    });
+    vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() =>
+      testEarnOperationsFeed({
+        operations: undefined,
+        ended: undefined,
+        error: new Error("Operation history unavailable"),
+      })
+    );
+    renderRecord();
+
+    expect(band().textContent).toContain("Active");
+    expect(screen.getAllByText("Could not read")).toHaveLength(2);
+  });
+
+  it("opens Deployed's allocation on a click or a key press, never on hover", async () => {
+    const user = userEvent.setup();
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({
+          composition: {
+            asOf: "2026-12-01T00:00:00Z",
+            fetchedAt: "2026-12-01T00:00:00Z",
+            allocations: [
+              { reserve: "reserve-1", marketName: "Main Market", actualPct: "60" },
+              { reserve: "reserve-2", marketName: "JLP Market", actualPct: "35" },
+            ],
+            unallocated: { pct: "5" },
+          },
+        }),
+      ],
+    });
+    renderRecord();
+
+    const toggle = within(detail("Deployed")).getByRole("button", {
+      name: /Show where it is deployed/,
+    });
+    expect(toggle.textContent).toContain("95.0%");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.pointerEnter(toggle);
+    fireEvent.mouseEnter(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Main Market")).toBeNull();
+
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const allocation = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    if (!allocation) throw new Error("Expected the allocation");
+    expect(
+      within(allocation)
+        .getAllByRole("term")
+        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
+    ).toEqual([
+      ["Main Market", "60.0%"],
+      ["JLP Market", "35.0%"],
+      ["Held in vault", "5.0%"],
+    ]);
+
+    await user.keyboard("{Enter}");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await user.keyboard(" ");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("links the last transaction to the explorer on the strategy's cluster", () => {
+    mocks.operations = [signedDeposit("deposit-1", SIGNATURE, "2026-12-01T10:00:00.000Z")];
+    renderRecord();
+
+    const link = within(detail("Last transaction")).getByRole("link", {
+      name: "View the transaction in Solana Explorer",
+    });
+    const href = new URL(link.getAttribute("href") ?? "");
+    expect(href.pathname).toBe(`/tx/${SIGNATURE}`);
+    expect(href.searchParams.get("cluster")).toBe("devnet");
+  });
+
+  it("keeps a newer transaction the feed holds only as ended", () => {
+    const older = "o1derSig1111111111111111111111111111111111111111111111111111111";
+    mocks.operations = [signedDeposit("deposit-old", older, "2026-11-01T10:00:00.000Z")];
+    mocks.ended = [signedDeposit("deposit-new", SIGNATURE, "2026-12-01T10:00:00.000Z")];
+    renderRecord();
+
+    const link = within(detail("Last transaction")).getByRole("link", {
+      name: "View the transaction in Solana Explorer",
+    });
+    expect(new URL(link.getAttribute("href") ?? "").pathname).toBe(`/tx/${SIGNATURE}`);
+  });
+
+  it("draws nothing that reads on its own beside the hooks it shares with Strategies", () => {
+    // useHoldingsSummary, both shelves and the feed are mocked here, so any request is a read
+    // something else on the record makes.
+    const network = vi.fn(async () => new Response(null, { status: 599 }));
+    vi.stubGlobal("fetch", network);
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
+    mocks.operations = [
+      queuedRequest("expired_cancelable"),
+      signedDeposit("deposit-1", SIGNATURE, "2026-11-30T12:00:00Z"),
+    ];
+    renderRecord();
+
+    expect(request("ready")).toBeTruthy();
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("says when a strategy no shelf lists has no record, with the way back", () => {
+    renderRecord("strategy-retired");
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Strategy");
+    expect(screen.getByText("Strategy not found")).toBeTruthy();
+    const back = screen.getByRole("link", { name: "Back to Earn" });
+    expect(back.getAttribute("href")).toContain("/dashboard/prj_test_sandbox/markets/earn");
+    // A writer's header keeps the action row the route held, empty and hidden.
+    const space = screen.getByTestId("header-actions").firstElementChild;
+    expect(space?.getAttribute("aria-hidden")).toBe("true");
+    expect(headerActions().queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("holds no action space in a viewer's header, which offers them no action", () => {
+    mocks.canWrite = false;
+    renderRecord("strategy-retired");
+
+    expect(screen.getByTestId("header-actions").childElementCount).toBe(0);
+  });
+
+  it("links the provider's terms and promises no swap or payment date it cannot keep", () => {
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({ hostCluster: "mainnet-beta", liquidityTerm: "delayed", redemptionDelayDays: 7 }),
+      ],
+    });
+    renderRecord();
+
+    const terms = within(detail("Terms")).getByRole("link", { name: "Kamino terms" });
+    expect(terms.getAttribute("href")).toBe("https://kamino.com/terms");
+    expect(terms.getAttribute("target")).toBe("_blank");
+    expect(detail("Liquidity").textContent).toBe("T+7 days");
+    const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
+    expect(questions).toContain("Kamino states a redemption delay of 7 days.");
+    expect(questions).not.toContain("has not published when it pays");
+    expect(questions).toContain("USDC only, from a custody wallet that holds it.");
+    expect(questions).not.toMatch(/swap/i);
+  });
+
+  it("states Veda's share lock as a lock, never as when a withdrawal pays", () => {
+    mocks.shelves = shelves({
+      catalogueStrategies: [
+        strategy({
+          ...earnStrategyParticipation("veda"),
+          provider: "veda",
+          liquidityTerm: "delayed",
+          redemptionDelayDays: 1,
+        }),
+      ],
+    });
+    renderRecord();
+
+    // Details states the same lock, never T+1, which would say when a withdrawal pays.
+    expect(detail("Liquidity").textContent).toBe("1-day share lock");
+    const questions = document.querySelector("[data-strategy-record-questions]")?.textContent;
+    expect(questions).toContain("Veda locks shares for 1 day after a deposit.");
+    expect(questions).toContain("Veda has not published when it pays a withdrawal.");
+    expect(questions).not.toMatch(/redemption delay/i);
+  });
+
+  it("keeps the strategy it found while a later read of its shelf fails", async () => {
+    const user = userEvent.setup();
+    mocks.shelves = shelves({
+      catalogueStrategies: [],
+      lastReadStrategies: [strategy()],
+      devnetCatalogueError: new Error("down"),
+    });
+    renderRecord();
+
+    expect(screen.queryByText("Couldn't read this strategy")).toBeNull();
+    expect(band().textContent).toContain("Active");
+    await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
+    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
+  });
+
+  it("re-reads both shelves from Try again when they failed", async () => {
+    const user = userEvent.setup();
+    mocks.shelves = shelves({
+      catalogueStrategies: undefined,
+      catalogueError: new Error("down"),
+      mainnetCatalogueError: new Error("down"),
+      devnetCatalogueError: new Error("down"),
+    });
+    renderRecord();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(mocks.summary.shelf.refresh).toHaveBeenCalledOnce();
+    expect(mocks.shelves.refreshCatalogue).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the rate when the position read fails, with Try again beside it", async () => {
+    const user = userEvent.setup();
+    mocks.summary = summary({
+      balances: { positions: undefined, positionsError: new Error("down") },
+    });
+    renderRecord();
+
+    expect(screen.getByText("6.2%")).toBeTruthy();
+    expect(screen.getByText("Your position could not be read just now.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(mocks.summary.retryFailedReads).toHaveBeenCalledOnce();
+  });
+
+  it("holds its place while the shelves read", () => {
+    mocks.shelves = shelves({ catalogueStrategies: undefined, catalogueLoading: true });
+    renderRecord();
+
+    expect(
+      document.querySelector('[data-strategy-record="loading"]')?.getAttribute("aria-busy")
+    ).toBe("true");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});

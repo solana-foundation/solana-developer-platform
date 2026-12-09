@@ -18,6 +18,7 @@ import {
   CurrentIssuancePageSkeleton,
 } from "@/app/(session)/dashboard/[projectId]/issuance/issuance-route-skeletons";
 import { EarnPageSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-skeleton";
+import { EarnStrategyRecordSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-record/strategy-record-skeleton";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
@@ -102,6 +103,8 @@ function resolveCurrentPageLoadingComponent(
       return MarketsOverviewFlagsSkeleton;
     case "earn":
       return EarnPageSkeleton;
+    case "earn-strategy":
+      return EarnStrategyRecordSkeleton;
     case "dvp-trades":
       return DvpTradesSkeleton;
     case "dvp-trade-create":

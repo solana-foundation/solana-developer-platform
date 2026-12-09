@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import {
   OPERATION_NETWORK_FEE_KIND,
@@ -23,7 +23,6 @@ import {
   EarnOperationReviewModal,
   EarnTransactionModal,
 } from "./earn-transaction-modal";
-import type { StrategyForDetails } from "./strategy-details-sections";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
@@ -115,8 +114,7 @@ function operation(overrides: Partial<Operation> = {}): Operation {
     ...overrides,
   };
 }
-// A vault reporting holdings, so the deposit dialog offers its details.
-const strategy: StrategyForDetails & Pick<EarnCoreStrategy, "capabilities"> = {
+const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("provider"),
   id: "strategy",
   name: "Strategy",
@@ -135,12 +133,6 @@ const strategy: StrategyForDetails & Pick<EarnCoreStrategy, "capabilities"> = {
   createdAt: "2026-11-18T12:00:00Z",
   updatedAt: "2026-11-18T12:00:00Z",
   capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
-  composition: {
-    asOf: "2026-11-18T12:00:00Z",
-    fetchedAt: "2026-11-18T12:00:00Z",
-    allocations: [{ reserve: "pool", marketName: "Main pool", actualPct: "100" }],
-    unallocated: { pct: "0" },
-  },
 };
 
 function intermediatePosition(withdrawableAmount: string): EarnVaultPosition {
@@ -314,53 +306,6 @@ describe("Earn operation review", () => {
     expect(screen.getByRole("status").textContent).toBe("eligibilityUnavailable");
     expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
     expect(mocks.deposit).not.toHaveBeenCalled();
-  });
-
-  it("visits vault details in the same dialog and keeps the deposit draft when returning", async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
-    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={onClose} />);
-    const dialog = screen.getByRole("dialog", { name: "deposit" });
-    await user.click(screen.getByRole("combobox", { name: "wallet" }));
-    await user.click(await screen.findByRole("option", { name: "Reserve" }));
-    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "123.45" } });
-    fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "75" } });
-    await user.click(screen.getByRole("button", { name: "show" }));
-    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
-    expect(screen.getByRole("tabpanel", { name: "composition" })).toBeTruthy();
-    expect(screen.queryByRole("textbox", { name: "amount" })).toBeNull();
-    await user.click(screen.getByRole("tab", { name: "liquidity" }));
-    await user.click(screen.getByText("backToDeposit"));
-    expect(screen.getByRole("dialog", { name: "deposit" })).toBe(dialog);
-    expect(screen.getByRole("textbox", { name: "amount" }).getAttribute("value")).toBe("123.45");
-    expect(screen.getByRole("textbox", { name: "slippage" }).getAttribute("value")).toBe("75");
-    expect(screen.getByRole("combobox", { name: "wallet" }).textContent).toContain("Reserve");
-    await user.click(screen.getByRole("button", { name: "show" }));
-    expect(screen.getByRole("tabpanel", { name: "liquidity" })).toBeTruthy();
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "deposit" })).toBe(dialog);
-    expect(onClose).not.toHaveBeenCalled();
-    expect(mocks.deposit).not.toHaveBeenCalled();
-    expect(mocks.submit).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalledOnce();
-  });
-
-  it("preserves a prepared deposit and its submission error across a visit to details", async () => {
-    const user = userEvent.setup();
-    mocks.deposit.mockResolvedValue(operation());
-    mocks.submit.mockRejectedValue(new Error("Submission response unknown"));
-    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
-    await user.click(screen.getByRole("button", { name: "review" }));
-    await user.click(await screen.findByRole("button", { name: "submit" }));
-    await screen.findByText("Submission response unknown");
-    await user.click(screen.getByRole("button", { name: "show" }));
-    await user.click(screen.getByText("backToDeposit"));
-    expect(screen.getByText("Submission response unknown")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "submit" })).toBeTruthy();
-    expect(mocks.deposit).toHaveBeenCalledOnce();
-    expect(mocks.submit).toHaveBeenCalledOnce();
   });
 
   it("offers the routes still open when SDP's own pick can't be built", async () => {
@@ -736,28 +681,7 @@ describe("Earn operation review", () => {
     for (const label of ["wallet", "payWith", "amount", "slippage"]) {
       expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
     }
-    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
     await act(async () => finish?.(operation()));
-    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
-  });
-
-  it("keeps the details trigger locked while the prepared action's request is in flight", async () => {
-    mocks.deposit.mockResolvedValue(operation());
-    let finish: ((value: Operation) => void) | undefined;
-    mocks.submit.mockReturnValue(
-      new Promise<Operation>((resolve) => {
-        finish = resolve;
-      })
-    );
-    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
-    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
-    await act(async () =>
-      finish?.(operation({ status: "queued", nextAction: { type: "wait", reason: "Queued" } }))
-    );
-    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("locks the withdrawal's unit and All choice while its preparation is in flight", async () => {
@@ -1120,11 +1044,9 @@ describe("Earn operation review", () => {
       expect(screen.getByText("sdpPaysNetworkFee")).toBeDefined();
       expect(screen.getByText("accountRentSeparate")).toBeDefined();
 
-      fireEvent.click(screen.getByRole("button", { name: "show" }));
       expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
-      await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      await act(async () => vi.advanceTimersByTimeAsync(24_999));
       expect(mocks.refresh).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByText("backToDeposit"));
       await act(async () => vi.advanceTimersByTimeAsync(1));
 
       expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
@@ -1133,7 +1055,6 @@ describe("Earn operation review", () => {
         expect.any(String)
       );
       expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
-      expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
       await act(async () => vi.advanceTimersByTimeAsync(25_000));
       expect(mocks.refresh).toHaveBeenCalledTimes(1);
 
@@ -1154,7 +1075,6 @@ describe("Earn operation review", () => {
       expect(screen.queryByText("0.000005001 SOL")).toBeNull();
       expect(screen.getByText("0.000005021 SOL")).toBeDefined();
       expect(screen.getByText("walletPaysNetworkFee")).toBeDefined();
-      expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
       mocks.submit.mockResolvedValue(
         operation({ actionId: "renewed", version: 2, status: "queued" })
       );

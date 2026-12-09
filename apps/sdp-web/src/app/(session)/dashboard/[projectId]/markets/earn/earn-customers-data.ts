@@ -1,12 +1,6 @@
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
-import {
-  compareUnsignedDecimals,
-  isPositiveDecimal,
-  knownWireDecimal,
-  sortByOptionalDecimal,
-  sumDecimalStrings,
-} from "./earn-decimal";
-import { formatProviderAmount, tokenSymbol } from "./earn-format";
+import { knownWireDecimal, sortByOptionalDecimal, sumDecimalStrings } from "./earn-decimal";
+import { formatProviderAmount, formatTickerAmount } from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 import { isWellKnownUsdStableMint } from "./holdings/holdings-allocation";
@@ -265,11 +259,7 @@ export function formatCustomerAmount(
   locale: string,
   bare = false
 ): string {
-  const symbol = bare ? undefined : tokenSymbol(tokenMint);
-  if (isPositiveDecimal(value) && compareUnsignedDecimals(value, "0.01") === -1) {
-    return `<${formatProviderAmount("0.01", locale, symbol, 2, 2)}`;
-  }
-  return formatProviderAmount(value, locale, symbol, 2, 2);
+  return formatTickerAmount(value, tokenMint, locale, bare);
 }
 
 /** What sits between a holding's amounts as it reads. */

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -16,7 +16,6 @@ import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import { EarnMovements } from "./earn-movements";
 import { EarnOperationReviewModal } from "./earn-transaction-modal";
-import type { StrategyForDetails } from "./strategy-details-sections";
 import type { EarnActivityLink } from "./use-earn-activity-link";
 
 // Activity over its real feed, filtered reads and review dialog: only the transport is fake, so
@@ -33,7 +32,7 @@ const POLL_MS = 15_000;
 /** Minutes past noon on one day, so rows sort by the minute they started. */
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 18, 12, minute)).toISOString();
 
-function strategy(id: string, name: string): StrategyForDetails {
+function strategy(id: string, name: string): EarnStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
     id,
