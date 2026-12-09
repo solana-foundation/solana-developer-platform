@@ -16,7 +16,7 @@ import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
 import type { Context, Next } from "hono";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
-import { extractApiKey, parsePresentedApiKey, presentsApiKey } from "@/lib/api-key-format";
+import { extractApiKey, parseSfApiKey, presentsApiKey } from "@/lib/api-key-format";
 import { hashApiKey } from "@/lib/api-key-hash";
 import {
   assertNoCachedTerminalRefusal,
@@ -32,11 +32,11 @@ import { recordOrganizationEntitlements } from "@/lib/production-entitlement";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import {
+  API_KEY_MAX_REQUESTS,
   API_KEY_PRE_READ_MAX_REQUESTS,
   apiKeyFloodGuardIdentifier,
   enforceRateLimit,
   InProcessRateLimiter,
-  RATE_LIMIT_TIERS,
 } from "./rate-limit";
 
 const NODE_LAST_USED_WRITE_INTERVAL_MS = 5 * 60_000;
@@ -229,27 +229,19 @@ async function resolveApiKeyLookup(c: Context<{ Bindings: Env }>): Promise<ApiKe
     throw new AppError("UNAUTHORIZED", "API key required");
   }
 
-  // Validate key format. An `sf_` key's checksum rejects a typo here, before
-  // any hash, Redis call or DB read.
-  const presented = parsePresentedApiKey(apiKey);
+  // Validate key format. The checksum rejects a typo here, before any hash,
+  // Redis call or DB read.
+  const presented = parseSfApiKey(apiKey);
   if (!presented) {
     throw new AppError("INVALID_API_KEY", "Invalid API key format");
   }
-  if (gatewayIdentity && (presented.format !== "sf" || presented.keyId !== gatewayIdentity.keyId)) {
+  if (gatewayIdentity && presented.keyId !== gatewayIdentity.keyId) {
     throw new AppError("INVALID_API_KEY", "API key does not match the gateway identity");
   }
 
-  // Hash the key: an `sf_` key's secret alone, as the gateway will; a legacy
-  // `sk_` key whole, as it was issued.
-  const keyHash = await hashApiKey(
-    presented.format === "sf" ? presented.secret : presented.key,
-    c.env.API_KEY_PEPPER
-  );
-  return {
-    kind: "secret",
-    keyHash,
-    publicId: presented.format === "sf" ? presented.keyId : null,
-  };
+  // The secret alone is hashed, as the gateway will.
+  const keyHash = await hashApiKey(presented.secret, c.env.API_KEY_PEPPER);
+  return { kind: "secret", keyHash, publicId: presented.keyId };
 }
 
 async function authenticateApiKeyRequest(c: Context<{ Bindings: Env }>): Promise<ApiKeyContext> {
@@ -283,9 +275,9 @@ async function authenticateApiKeyRequest(c: Context<{ Bindings: Env }>): Promise
   // request. It refuses an unknown, revoked, expired or out-of-scope key.
   const key = await authorizeApiKey(c, lookup);
 
-  // The key's own tier, per key id. Only admitted requests count, so a client
-  // above its tier still gets its tier's worth through.
-  await enforceRateLimit(c, key.id, RATE_LIMIT_TIERS[key.rateLimitTier], {
+  // The key's own limit, per key id. Only admitted requests count, so a client
+  // above the limit still gets its limit's worth through.
+  await enforceRateLimit(c, key.id, API_KEY_MAX_REQUESTS, {
     onRefused: (admitAtMs) => rememberThrottled(refusalKey, admitAtMs),
   });
 

@@ -19,7 +19,7 @@ Keys use the shared Solana Foundation format, `sf_<key id>_<secret><checksum>`:
 | `<secret>` | 43 base62 characters (256 random bits) |
 | `<checksum>` | 6 base62 characters, so a mistyped key is refused at once and secret scanners can match a leaked one |
 
-The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta). Keys created before this format, prefixed `sk_test_` or `sk_live_`, keep working until they are revoked.
+The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta).
 
 ## Grants by module
 
