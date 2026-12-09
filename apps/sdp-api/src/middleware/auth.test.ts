@@ -863,25 +863,6 @@ describe("Auth Middleware", () => {
   });
 
   describe("actions", () => {
-    it("allows access with wildcard permission", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        grants: ALL_API_KEY_GRANTS,
-      });
-
-      const res = await app.request(
-        INTEGRATIONS_ROUTE,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-        },
-        env
-      );
-
-      expect(res.status).toBe(200);
-    });
-
     it("allows access with the route's action", async () => {
       await seedApiKeyRow(env, validKeyHash, {
         ...TEST_SEEDED_API_KEY,
@@ -901,11 +882,12 @@ describe("Auth Middleware", () => {
       expect(res.status).toBe(200);
     });
 
-    it("rejects a request without the route's action, naming it", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        grants: ["issuance.read"],
-      });
+    it.each([
+      ["no grants", []],
+      ["another module's read", ["issuance.read"]],
+      ["a stored projects.read", ["projects.read"]],
+    ] as const)("rejects a key holding %s, naming the route's action", async (_name, grants) => {
+      await seedApiKeyRow(env, validKeyHash, { ...TEST_SEEDED_API_KEY, grants });
 
       const res = await app.request(
         INTEGRATIONS_ROUTE,

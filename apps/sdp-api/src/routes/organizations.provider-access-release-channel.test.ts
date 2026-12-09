@@ -25,9 +25,10 @@ const providerAccessSchema = z.object({
 });
 
 async function rampsEnabled(on: typeof app, releaseChannel: string) {
+  const headers = await testAdminSessionHeaders();
   const response = await on.request(
     `/v1/organizations/${TEST_ORG.id}/provider-availability`,
-    { headers: await testAdminSessionHeaders() },
+    { headers },
     { ...env, SDP_RELEASE_CHANNEL: releaseChannel }
   );
   expect(response.status).toBe(200);
