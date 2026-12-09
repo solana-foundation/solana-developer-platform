@@ -9,6 +9,12 @@ import {
 import { unsealApiKeyFlash } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-flash-seal";
 import { requestProjectId } from "@/lib/sdp-api";
 
+/** The flash can carry a new key's secret, so no cache may keep a copy of the answer. */
+function noStore(response: NextResponse): NextResponse {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
 async function clearFlashCookie(response: NextResponse) {
   response.cookies.set(
     API_KEY_FLASH_COOKIE,
@@ -41,7 +47,7 @@ export async function POST() {
   if (!sessionId || !userId || !orgId) {
     // Not authenticated: destroy any pending secret rather than leave it for
     // whoever signs in on this browser next.
-    const response = NextResponse.json({ flash: null }, { status: 401 });
+    const response = noStore(NextResponse.json({ flash: null }, { status: 401 }));
     if (raw) {
       await clearFlashCookie(response);
     }
@@ -58,7 +64,7 @@ export async function POST() {
     });
   }
 
-  const response = NextResponse.json({ flash });
+  const response = noStore(NextResponse.json({ flash }));
   if (raw) {
     await clearFlashCookie(response);
   }
@@ -66,7 +72,7 @@ export async function POST() {
 }
 
 export async function DELETE() {
-  const response = NextResponse.json({ ok: true });
+  const response = noStore(NextResponse.json({ ok: true }));
   await clearFlashCookie(response);
   return response;
 }
