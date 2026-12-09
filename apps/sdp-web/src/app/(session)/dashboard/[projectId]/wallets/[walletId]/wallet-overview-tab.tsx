@@ -334,12 +334,13 @@ function TokensBlock({
   issuanceEnabled: boolean;
 }) {
   const t = useTranslations();
-  const { offersDevnetSol, canRequestDevnetSol } = useWalletActions({
+  const { offersTestFunds, canRequestTestFunds } = useWalletActions({
     walletId: wallet.walletId,
+    isRuntimeExecutionAllowed: wallet.isRuntimeExecutionAllowed,
   });
   const [isTestFundsOpen, setTestFundsOpen] = useState(false);
-  // Offered to a wallet that can sign, and to an admin: funding is wallets.execute.
-  const offersFaucet = offersDevnetSol && wallet.isRuntimeExecutionAllowed && canRequestDevnetSol;
+  // Offered to an admin (funding is wallets.execute); the hook already excludes restricted wallets.
+  const offersFaucet = offersTestFunds && canRequestTestFunds;
   return (
     <RecordBlock
       title={t("DashboardCustody.walletTokens")}
