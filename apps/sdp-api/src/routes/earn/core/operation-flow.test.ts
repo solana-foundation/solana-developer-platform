@@ -1,6 +1,7 @@
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import {
   EARN_WITHDRAWAL_ROUTES,
@@ -1881,19 +1882,19 @@ describe("Earn core operation HTTP flow", () => {
       paymentCanStartAt: "2025-01-02T00:00:00.000Z",
       sharesRecoverableAfter: "2025-01-05T00:00:00.000Z",
     };
-    await repository.advanceRequest({
-      ...scope,
-      toStatus: "pending",
-      nonce: "7",
-      creationTimestamp: "1735689600",
-      maturityTimestamp: "1735776000",
-      deadlineTimestamp: "1736035200",
-    });
-    await expectQueueRead("settling", { status: "pending", ...dates });
-    for (const status of ["fulfillable", "expired_cancelable", "closed_or_unknown"] as const) {
-      await repository.advanceRequest({ ...scope, toStatus: status });
+    for (const status of EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES) {
+      await repository.advanceRequest({
+        ...scope,
+        toStatus: status,
+        nonce: "7",
+        creationTimestamp: "1735689600",
+        maturityTimestamp: "1735776000",
+        deadlineTimestamp: "1736035200",
+      });
       await expectQueueRead("settling", { status, ...dates });
     }
+    await repository.advanceRequest({ ...scope, toStatus: "closed_or_unknown" });
+    await expectQueueRead("settling", { status: "closed_or_unknown", ...dates });
     await repository.advanceRequest({
       ...scope,
       toStatus: "cancelled",
