@@ -4,6 +4,7 @@ import type {
   PaymentTransferStatus,
   PaymentTransferSummary,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
@@ -169,7 +170,7 @@ export function formatElapsedShort(
   now: number = Date.now()
 ): string | null {
   if (!iso) return null;
-  const time = new Date(iso).getTime();
+  const time = parseStoredTimestamp(iso);
   if (Number.isNaN(time)) return null;
   const elapsed = now - time;
   if (elapsed < 0 || elapsed >= 7 * 86_400_000) {
@@ -283,7 +284,7 @@ export function formatDateTime(
   timeZone: string
 ): string | null {
   if (!iso) return null;
-  const time = new Date(iso).getTime();
+  const time = parseStoredTimestamp(iso);
   if (Number.isNaN(time)) return null;
   return new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -309,7 +310,7 @@ export function formatDate(
   timeZone: string
 ): string | null {
   if (!iso) return null;
-  const time = new Date(iso).getTime();
+  const time = parseStoredTimestamp(iso);
   if (Number.isNaN(time)) return null;
   return new Intl.DateTimeFormat(locale, {
     month: "short",

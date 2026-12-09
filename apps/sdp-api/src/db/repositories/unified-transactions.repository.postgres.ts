@@ -1,3 +1,4 @@
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import {
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
@@ -117,11 +118,11 @@ export function createPostgresUnifiedTransactionsRepository(
       }
       if (input.createdAtFrom !== undefined) {
         clauses.push("created_at >= ?");
-        values.push(input.createdAtFrom);
+        values.push(normalizeStoredTimestamp(input.createdAtFrom));
       }
       if (input.createdAtTo !== undefined) {
         clauses.push("created_at <= ?");
-        values.push(input.createdAtTo);
+        values.push(normalizeStoredTimestamp(input.createdAtTo));
       }
       if (input.cursor !== undefined) {
         const cursor = parseCursor(input.cursor);
@@ -132,16 +133,24 @@ export function createPostgresUnifiedTransactionsRepository(
         `SELECT ${UNIFIED_TRANSACTION_COLUMNS} FROM unified_transactions WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, module DESC, id DESC LIMIT ?`,
         [...values, input.limit + 1]
       );
-      const rows = result.map((row) => unifiedTransactionSchema.parse(row));
-      if (rows.length <= input.limit) {
+      const page = result.slice(0, input.limit);
+      const rows = page.map((row) => {
+        const createdAt = z.string().parse(row.createdAt);
+        return unifiedTransactionSchema.parse({
+          ...row,
+          createdAt: normalizeStoredTimestamp(createdAt),
+        });
+      });
+      if (result.length <= input.limit) {
         return { rows, nextCursor: null };
       }
-      const page = rows.slice(0, input.limit);
-      const last = page[input.limit - 1];
+      const last = rows[input.limit - 1];
+      // The cursor must use the exact value compared by the indexed text sort.
+      const orderedCreatedAt = z.string().parse(page[input.limit - 1].createdAt);
       return {
-        rows: page,
+        rows,
         nextCursor: encodeKeysetCursor(
-          JSON.stringify({ createdAt: last.createdAt, module: last.module }),
+          JSON.stringify({ createdAt: orderedCreatedAt, module: last.module }),
           last.id
         ),
       };

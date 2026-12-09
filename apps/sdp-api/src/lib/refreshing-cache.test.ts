@@ -149,8 +149,23 @@ describe("createRefreshingCache", () => {
     const secondLoad = vi.fn(async () => 2);
 
     await expect(first.read({ waitUntil, kv, load: firstLoad })).resolves.toBe(1);
+    expect(await kv.get(OPTIONS.key, "json")).toEqual({
+      value: 1,
+      storedAtMs: Date.now(),
+      storedAt: Date.now(),
+    });
     await expect(second.read({ waitUntil, kv, load: secondLoad })).resolves.toBe(1);
     expect(secondLoad).not.toHaveBeenCalled();
+  });
+
+  it("reuses a healthy timestamp from the previous serving revision", async () => {
+    const kv = sharedStore();
+    await kv.put(OPTIONS.key, JSON.stringify({ value: 1, storedAt: Date.now() }));
+    const cache = createRefreshingCache<number>(OPTIONS);
+    const load = vi.fn(async () => 2);
+
+    await expect(cache.read({ waitUntil, kv, load })).resolves.toBe(1);
+    expect(load).not.toHaveBeenCalled();
   });
 
   it("has a cold instance wait for the claimer's copy instead of reading the source too", async () => {

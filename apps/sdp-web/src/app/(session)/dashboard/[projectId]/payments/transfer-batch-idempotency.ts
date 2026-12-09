@@ -102,7 +102,13 @@ function transferBatchRequestFingerprint(request: DashboardTransferBatchRequest)
 const DEFAULT_REFERENCE_STORE_PREFIX = "sdp:payments:transfer-batch:reference:v1:";
 /** How long a generated name outlives an unsettled send: past any recovery. */
 const DEFAULT_REFERENCE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const storedReferenceSchema = z.object({ reference: z.string(), savedAt: z.number() });
+const storedReferenceSchema = z.union([
+  z.object({ reference: z.string(), savedAtMs: z.number() }),
+  z.object({ reference: z.string(), savedAt: z.number() }).transform(({ reference, savedAt }) => ({
+    reference,
+    savedAtMs: savedAt,
+  })),
+]);
 
 /**
  * `localStorage`, not the key store's `sessionStorage`: the run's name has to
@@ -154,7 +160,7 @@ function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchReque
   try {
     const raw = storage?.getItem(name);
     const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
-    if (stored?.success && now.getTime() - stored.data.savedAt < DEFAULT_REFERENCE_TTL_MS) {
+    if (stored?.success && now.getTime() - stored.data.savedAtMs < DEFAULT_REFERENCE_TTL_MS) {
       return stored.data.reference;
     }
   } catch {
@@ -162,7 +168,9 @@ function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchReque
   }
   const reference = defaultTransferBatchReference(unnamed, now.toISOString().slice(0, 10));
   try {
-    storage?.setItem(name, JSON.stringify({ reference, savedAt: now.getTime() }));
+    const savedAtMs = now.getTime();
+    // Open tabs running the old bundle still need to recover the same run name.
+    storage?.setItem(name, JSON.stringify({ reference, savedAtMs, savedAt: savedAtMs }));
   } catch {
     // Kept for this send only; the day's name still dedupes it today.
   }

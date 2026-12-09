@@ -67,6 +67,22 @@ describe("saveApiKeyAuthoringAction: create", () => {
     });
   });
 
+  it("normalizes an expiry with an offset and refuses an ambiguous server-local time", async () => {
+    await saveApiKeyAuthoringAction({
+      mode: "create",
+      draft: draft({ expiresAt: "2026-12-09T09:00:00-05:00" }),
+    });
+    expect(lastBody()).toMatchObject({ expiresAt: "2026-12-09T14:00:00.000Z" });
+
+    client.fetch.mockClear();
+    const invalid = await saveApiKeyAuthoringAction({
+      mode: "create",
+      draft: draft({ expiresAt: "2026-12-09T09:00:00" }),
+    });
+    expect(invalid).toEqual({ ok: false, message: "DashboardCustody.invalidExpirationDate" });
+    expect(client.fetch).not.toHaveBeenCalled();
+  });
+
   it("creates a key with its IP allowlist, one entry per address", async () => {
     await saveApiKeyAuthoringAction({
       mode: "create",

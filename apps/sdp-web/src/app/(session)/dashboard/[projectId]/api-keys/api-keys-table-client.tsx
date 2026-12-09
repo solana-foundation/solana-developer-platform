@@ -3,6 +3,7 @@
 import type { Action } from "@sdp/types/actions";
 import type { ApiKeyEnvironment, ApiKeyStatus, ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { TableCell } from "@sdp/ui/table";
@@ -13,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate, formatDateTimeWithZone } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { ApiKeyActionsMenu } from "./api-key-actions-menu";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
@@ -43,7 +45,7 @@ export interface ApiKeyRecord {
 /** When the key stops working: its rotation deadline or expiry, whichever is first. */
 function effectiveExpiry(key: ApiKeyRecord): string | null {
   if (key.rotationDeadline && key.expiresAt) {
-    return new Date(key.rotationDeadline) < new Date(key.expiresAt)
+    return parseStoredTimestamp(key.rotationDeadline) < parseStoredTimestamp(key.expiresAt)
       ? key.rotationDeadline
       : key.expiresAt;
   }
@@ -59,46 +61,12 @@ function isRotating(key: ApiKeyRecord, now = Date.now()): boolean {
   return (
     key.status === "active" &&
     key.rotationDeadline !== null &&
-    new Date(key.rotationDeadline).getTime() > now
+    parseStoredTimestamp(key.rotationDeadline) > now
   );
 }
 
 function statusLabel(key: ApiKeyRecord, t: ReturnType<typeof useTranslations>): string {
   return isRotating(key) ? t("DashboardCustody.apiKeyRotatingStatus") : key.status;
-}
-
-/**
- * The rotation deadline with its time, in UTC: the table renders on the
- * server too, so a viewer-local time zone would not hydrate.
- */
-function formatRotationDeadline(value: string, locale: string): string {
-  // Component fields, not dateStyle/timeStyle: those refuse timeZoneName.
-  return new Date(value).toLocaleString(locale, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-    timeZoneName: "short",
-  });
-}
-
-function formatDate(
-  value: string | null,
-  locale: string,
-  timeZone: string,
-  t: ReturnType<typeof useTranslations>
-): string {
-  if (!value) return t("DashboardCustody.never");
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString(locale, {
-    month: "short",
-    day: "2-digit",
-    year: "numeric",
-    timeZone,
-  });
 }
 
 function formatWalletLabel(wallet: PaymentsDashboardWallet): string {
@@ -178,7 +146,7 @@ export function ApiKeysTableClient({
 
   const sortedApiKeys = useMemo(() => {
     return [...apiKeys].sort((a, b) => {
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return parseStoredTimestamp(b.createdAt) - parseStoredTimestamp(a.createdAt);
     });
   }, [apiKeys]);
 
@@ -260,7 +228,8 @@ export function ApiKeysTableClient({
                   title={
                     key.rotationDeadline && isRotating(key)
                       ? t("DashboardCustody.apiKeyRotatingUntil", {
-                          date: formatRotationDeadline(key.rotationDeadline, locale),
+                          date:
+                            formatDateTimeWithZone(locale, timeZone, key.rotationDeadline) ?? "—",
                         })
                       : undefined
                   }
@@ -269,13 +238,13 @@ export function ApiKeysTableClient({
                 </span>
               </TableCell>
               <TableCell className={`${LAST_USED_COLUMN_CLASS} text-xs text-secondary`}>
-                {formatDate(key.lastUsedAt, locale, timeZone, t)}
+                {formatDate(locale, timeZone, key.lastUsedAt) ?? t("DashboardCustody.never")}
               </TableCell>
               <TableCell className={`${EXPIRES_COLUMN_CLASS} text-xs text-secondary`}>
-                {formatDate(effectiveExpiry(key), locale, timeZone, t)}
+                {formatDate(locale, timeZone, effectiveExpiry(key)) ?? t("DashboardCustody.never")}
               </TableCell>
               <TableCell className={`${CREATED_COLUMN_CLASS} text-xs text-secondary`}>
-                {formatDate(key.createdAt, locale, timeZone, t)}
+                {formatDate(locale, timeZone, key.createdAt) ?? t("DashboardCustody.never")}
               </TableCell>
               <TableCell>
                 {canManageApiKeys ? (

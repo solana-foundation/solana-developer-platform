@@ -32,8 +32,10 @@ import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs"
 import { ReadStamp } from "@/components/read-stamp";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useDashboardTab, useDashboardUrlState } from "@/lib/dashboard-url-state";
+import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useDebounce } from "@/lib/use-debounce";
 import { syncWalletFavorites, type WalletFavorite } from "@/lib/wallet-favorites";
@@ -59,7 +61,6 @@ type WalletsView = "grid" | "list";
 
 const VIEW_QUERY_PARAM = "view";
 /** "Sep 19, 2026, 7:57 PM": when the wallets and balances last arrived. */
-const REFRESHED_AT_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 /**
  * The design's page has no search field: a handful of wallets reads at a glance. Past this many
  * the grid runs off the screen, so the field appears above it.
@@ -341,13 +342,10 @@ function WalletsToolbar({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const router = useRouter();
   const { data, error, isValidating, mutate } = useWalletCardBalances();
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
-  const refreshedAtFormat = useMemo(
-    () => new Intl.DateTimeFormat(locale, REFRESHED_AT_FORMAT),
-    [locale]
-  );
   const wasValidatingRef = useRef(false);
 
   // Stamped when a read finishes, or on arrival when the cards' read already finished before
@@ -373,7 +371,10 @@ function WalletsToolbar({
         onRefresh={refresh}
         readAt={
           refreshedAt
-            ? { text: refreshedAtFormat.format(refreshedAt), dateTime: refreshedAt.toISOString() }
+            ? {
+                text: formatDateTime(locale, timeZone, refreshedAt.getTime()) ?? "—",
+                dateTime: refreshedAt.toISOString(),
+              }
             : undefined
         }
         refreshing={isValidating}

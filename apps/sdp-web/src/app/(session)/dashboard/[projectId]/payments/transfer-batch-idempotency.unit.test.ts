@@ -156,8 +156,21 @@ describe("sendTransferBatchUnderKey", () => {
         id: `["prj_1","${runName}","cwlt_1","${BATCH.token}",[["cp_1","acct_1","1.5"],["cp_2","acct_2","2"]]]`,
         value: required(sent).idempotencyKey,
         claimedAt: 1794312000000,
+        claimedAtMs: 1794312000000,
       },
     ]);
+  });
+
+  it("recovers a run reference written by the previous dashboard", async () => {
+    today("2026-11-11T12:00:00Z");
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+    const reference = "batch-2026-11-10-a8f2988e4b666114";
+    window.localStorage.setItem(
+      "sdp:payments:transfer-batch:reference:v1:a8f2988e4b666114",
+      JSON.stringify({ reference, savedAt: Date.parse("2026-11-10T12:00:00Z") })
+    );
+    await sendTransferBatchUnderKey(BATCH, t);
+    expect(sentSends(fetchMock)[0]?.body).toMatchObject({ externalId: reference });
   });
 
   it("resends a lost batch under its key after a reload", async () => {

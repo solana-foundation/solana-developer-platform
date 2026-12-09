@@ -8,11 +8,11 @@ afterEach(() => {
 describe("createMintLookupCache", () => {
   it("preserves a shared entry's original expiry instead of restarting its TTL", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const expiresAt = Date.now() + 1_000;
-    const cache = createMintLookupCache<{ expiresAt: number }>(60_000, {
-      expiresAtOf: (value) => value.expiresAt,
+    const expiresAtMs = Date.now() + 1_000;
+    const cache = createMintLookupCache<{ expiresAtMs: number }>(60_000, {
+      expiresAtMsOf: (value) => value.expiresAtMs,
     });
-    const fetchMissing = vi.fn(async () => new Map([["A", { expiresAt }]]));
+    const fetchMissing = vi.fn(async () => new Map([["A", { expiresAtMs }]]));
     await cache.lookup("mainnet-beta", ["A"], fetchMissing);
     vi.advanceTimersByTime(1_000);
     await cache.lookup("mainnet-beta", ["A"], fetchMissing);

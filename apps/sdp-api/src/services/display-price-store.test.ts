@@ -36,8 +36,8 @@ describe("shared Tokens price coordination", () => {
     return {
       kind: "priced",
       usdPrice,
-      snapshotFetchedAt: Date.now(),
-      expiresAt: Date.now() + 60_000,
+      snapshotFetchedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
     };
   }
 
@@ -81,14 +81,46 @@ describe("shared Tokens price coordination", () => {
     expect(one.claimed.length + two.claimed.length).toBe(2);
     expect(one.pending.length + two.pending.length).toBe(2);
     const owner = one.claimed.length > 0 ? "owner-1" : "owner-2";
-    const answer = new Map([["A", price(2)]]);
+    const priced = price(2);
+    const answer = new Map([["A", priced]]);
     await store.complete(["A", "B"], owner, answer);
     const read = await replica.lookup(["A", "B"], null);
     expect(read.prices).toEqual(answer);
+    const stored = await first.get(`${prefix}:price:A`);
+    if (stored === null) throw new Error("Missing shared price");
+    expect(JSON.parse(stored)).toEqual({
+      ...priced,
+      snapshotFetchedAt: priced.snapshotFetchedAtMs,
+      expiresAt: priced.expiresAtMs,
+    });
     expect(read.pending).toEqual([]);
     expect(await first.exists(`${prefix}:price:B`)).toBe(0);
     expect(await first.pttl(`${prefix}:price:A`)).toBeGreaterThan(59_000);
     expect(await first.pttl(`${prefix}:price:A`)).toBeLessThanOrEqual(60_000);
+  });
+
+  it("reuses prices and confirmed absences written by the previous serving revision", async () => {
+    const snapshotFetchedAtMs = Date.now();
+    const expiresAtMs = snapshotFetchedAtMs + 60_000;
+    const oldPrice = {
+      kind: "priced",
+      usdPrice: 2,
+      snapshotFetchedAt: snapshotFetchedAtMs,
+      expiresAt: expiresAtMs,
+    };
+    const oldAbsence = { kind: "missing", expiresAt: expiresAtMs };
+    await first.set(`${prefix}:price:A`, JSON.stringify(oldPrice), "PX", 60_000);
+    await first.set(`${prefix}:price:B`, JSON.stringify(oldAbsence), "PX", 60_000);
+
+    const read = await replica.lookup(["A", "B"], "new-owner");
+
+    expect(read.prices).toEqual(
+      new Map<string, DisplayPriceAnswer>([
+        ["A", { kind: "priced", usdPrice: 2, snapshotFetchedAtMs, expiresAtMs }],
+        ["B", { kind: "missing", expiresAtMs }],
+      ])
+    );
+    expect(read.claimed).toEqual([]);
   });
 
   it("releases failed mints without remembering a missing price", async () => {
@@ -100,7 +132,7 @@ describe("shared Tokens price coordination", () => {
   it("shares confirmed absences across replicas with the same bounded TTL as prices", async () => {
     await store.lookup(["A", "B"], "one");
     const answer = new Map<string, DisplayPriceAnswer>([
-      ["A", { kind: "missing", expiresAt: Date.now() + 60_000 }],
+      ["A", { kind: "missing", expiresAtMs: Date.now() + 60_000 }],
       ["B", price(2)],
     ]);
     await store.complete(["A", "B"], "one", answer);

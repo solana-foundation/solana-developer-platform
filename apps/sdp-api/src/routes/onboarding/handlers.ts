@@ -1,5 +1,6 @@
 import { CUSTODY_PROVIDERS, type CustodyProvider } from "@sdp/types/custody";
 import { normalizeOrganizationTier, type OrganizationSettings } from "@sdp/types/organizations";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { parseOptionalPostgresJson } from "@/db/postgres-utils";
@@ -47,9 +48,9 @@ async function fetchOrganization(db: DatabaseClient, orgId: string) {
     tier: normalizeOrganizationTier(org.tier),
     status: org.status as "active" | "suspended" | "deleted",
     settings: storedSettings === null ? null : projectOrganizationSettings(storedSettings),
-    createdAt: org.created_at,
-    updatedAt: org.updated_at,
-    onboardingCompletedAt: org.onboarding_completed_at,
+    createdAt: normalizeStoredTimestamp(org.created_at),
+    updatedAt: normalizeStoredTimestamp(org.updated_at),
+    onboardingCompletedAt: normalizeNullableStoredTimestamp(org.onboarding_completed_at),
     onboardingVersion: org.onboarding_version,
   };
 }

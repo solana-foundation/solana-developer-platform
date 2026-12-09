@@ -1,3 +1,5 @@
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
+
 export function toTitleCase(value: string): string {
   return value
     .replace(/_/g, " ")
@@ -8,12 +10,12 @@ export function toTitleCase(value: string): string {
 }
 
 export function formatRelativeTime(value: string, locale?: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
+  const dateMs = parseStoredTimestamp(value);
+  if (Number.isNaN(dateMs)) {
     return "—";
   }
 
-  const diffMs = date.getTime() - Date.now();
+  const diffMs = dateMs - Date.now();
   const diffMinutes = Math.round(diffMs / 60_000);
   const formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" });
 

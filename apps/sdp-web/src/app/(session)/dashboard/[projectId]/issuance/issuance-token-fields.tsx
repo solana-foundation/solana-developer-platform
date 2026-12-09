@@ -21,12 +21,12 @@ import {
 import type { AppLocale } from "@/i18n/config";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatDate } from "@/lib/date-format";
 import { profileToDraftState } from "./[tokenId]/asset-profile/asset-profile-mapping";
 import {
   classifyAuthorityControl,
   findWalletByCustodyWalletId,
   findWalletByPublicKey,
-  formatDate as formatDateLong,
   getDisplayedAuthorityAddress,
 } from "./[tokenId]/token-management-workspace.utils";
 import { type AccessControlMode, getTokenAccessControlMode } from "./access-control.utils";
@@ -438,20 +438,25 @@ interface SmartDate {
  * the created date in the (i); a draft just shows created. Shared by the list row,
  * the grid tile and the hero so a token reads the same in all three.
  */
-function buildSmartDate(view: IssuanceTokenView, t: Translate, locale: AppLocale): SmartDate {
+function buildSmartDate(
+  view: IssuanceTokenView,
+  t: Translate,
+  locale: AppLocale,
+  timeZone: string
+): SmartDate {
   if (view.deployedAt) {
     return {
       label: t("DashboardIssuance.overview.deployed"),
-      value: formatDateLong(view.deployedAt, locale),
+      value: formatDate(locale, timeZone, view.deployedAt) ?? "—",
       hint: {
         label: t("DashboardIssuance.overview.draftCreated"),
-        value: formatDateLong(view.createdAt, locale),
+        value: formatDate(locale, timeZone, view.createdAt) ?? "—",
       },
     };
   }
   return {
     label: t("DashboardIssuance.list.created"),
-    value: formatDateLong(view.createdAt, locale),
+    value: formatDate(locale, timeZone, view.createdAt) ?? "—",
     hint: null,
   };
 }
@@ -460,14 +465,15 @@ export function buildOverviewHeroData(
   view: IssuanceTokenView,
   authorityWallets: PaymentsDashboardWallet[],
   t: Translate,
-  locale: AppLocale
+  locale: AppLocale,
+  timeZone: string
 ): ListCardHeroData {
   const token = viewAsToken(view);
   const controlKnown = authorityWallets.length > 0;
   const draft = view.assetProfile
     ? profileToDraftState(viewToProfile(view.assetProfile, view), token)
     : null;
-  const smartDate = buildSmartDate(view, t, locale);
+  const smartDate = buildSmartDate(view, t, locale, timeZone);
   return {
     description: view.description,
     website: draft?.website ?? null,

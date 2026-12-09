@@ -36,7 +36,8 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
          (SELECT COUNT(*)::int FROM (
            SELECT 1 FROM invitations WHERE pii_pseudonymized_at IS NULL
              AND email NOT LIKE '%@users.invalid' AND expires_at < ?
-             AND GREATEST(expires_at::timestamptz, created_at::timestamptz, accepted_at::timestamptz)
+             AND GREATEST(sdp_parse_timestamp(expires_at), sdp_parse_timestamp(created_at),
+                          sdp_parse_timestamp(accepted_at))
                  <= ?::timestamptz
            LIMIT ?
          ) candidates) AS invitations,
@@ -86,8 +87,8 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
          WHERE id IN (
            SELECT id FROM invitations WHERE pii_pseudonymized_at IS NULL
              AND email NOT LIKE '%@users.invalid' AND expires_at < ?
-             AND GREATEST(expires_at::timestamptz, created_at::timestamptz,
-                          accepted_at::timestamptz) <= ?::timestamptz
+             AND GREATEST(sdp_parse_timestamp(expires_at), sdp_parse_timestamp(created_at),
+                          sdp_parse_timestamp(accepted_at)) <= ?::timestamptz
            ORDER BY expires_at, id LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
         [invitationBefore, cutoff, RETENTION_BATCH_SIZE]

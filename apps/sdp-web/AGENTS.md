@@ -59,6 +59,10 @@ priced; a mint anyone created stays unpriced). Value a
 token by its market price or, for a well-known USD stablecoin, by its mint;
 never by its symbol, since anyone can mint a "USDC".
 
+Use the shared `src/lib/date-format.ts` helpers for instant display and keep
+browser cache timestamps in explicitly named Unix-millisecond fields. See the
+[timestamp rules](../../docs/contributing/code-standards.md#timestamps).
+
 A date a viewer reads is formatted in their zone, passed as `timeZone`:
 `useTimeZone()` in a client component, `await getRequestTimeZone()` on the
 server (`src/i18n`). Left to the environment, the server formats in UTC and

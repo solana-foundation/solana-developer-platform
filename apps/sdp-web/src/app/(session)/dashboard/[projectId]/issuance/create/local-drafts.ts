@@ -1,5 +1,6 @@
 "use client";
 
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -53,12 +54,18 @@ export function parseStoredDraft(value: unknown): StoredDraft {
 
 const storedLocalDraftSchema = z.object({
   id: z.string(),
-  savedAt: z.string(),
+  savedAtMs: z.number().int(),
   /** The step it was left on, 0-based. */
   step: z.number(),
   access: z.enum(["blocklist", "allowlist", "off"]),
   draft: storedDraftSchema,
 });
+
+const legacyLocalDraftSchema = storedLocalDraftSchema
+  .omit({ savedAtMs: true })
+  .extend({ savedAt: z.string().transform(parseStoredTimestamp).pipe(z.number().int()) })
+  .transform(({ savedAt, ...draft }) => ({ ...draft, savedAtMs: savedAt }));
+const readableLocalDraftSchema = z.union([storedLocalDraftSchema, legacyLocalDraftSchema]);
 
 /**
  * A draft the flow could not store in SDP yet, because the API takes only a complete draft:
@@ -91,7 +98,7 @@ function parseDrafts(raw: string | null): readonly LocalDraft[] {
   const list = z.array(z.unknown()).safeParse(json);
   if (!list.success) return EMPTY;
   const drafts = list.data.flatMap((entry) => {
-    const parsedEntry = storedLocalDraftSchema.safeParse(entry);
+    const parsedEntry = readableLocalDraftSchema.safeParse(entry);
     return parsedEntry.success ? [parsedEntry.data] : [];
   });
   return drafts.length > 0 ? drafts : EMPTY;
@@ -116,8 +123,16 @@ export function readLocalDrafts(key: string): readonly LocalDraft[] {
 
 function writeDrafts(key: string, next: readonly LocalDraft[]) {
   try {
-    if (next.length === 0) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(next));
+    if (next.length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      // An already-open tab still reads the ISO field. Both come from the same instant.
+      const compatible = next.map((draft) => ({
+        ...draft,
+        savedAt: new Date(draft.savedAtMs).toISOString(),
+      }));
+      window.localStorage.setItem(key, JSON.stringify(compatible));
+    }
     memory.delete(key);
   } catch {
     // Still kept for this session when browser storage is unavailable.

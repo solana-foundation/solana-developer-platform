@@ -5,6 +5,7 @@
  * and sets a Clerk auth context for downstream handlers.
  */
 
+import { invitationHasExpired } from "@sdp/types/organizations";
 import { normalizeOrganizationRole, type OrganizationRole } from "@sdp/types/roles";
 import type { Context, ContextVariableMap, Next } from "hono";
 import { getDb } from "@/db/client";
@@ -158,7 +159,7 @@ async function repairClerkEmails(
   if (!isPlausibleEmail(identityEmail)) {
     await db
       .prepare(
-        `UPDATE auth_user_identities SET email = ?, updated_at = sdp_datetime_now()
+        `UPDATE auth_user_identities SET email = ?, updated_at = sdp_iso_now()
          WHERE provider = 'clerk' AND provider_user_id = ?`
       )
       .bind(email, clerkUserId)
@@ -255,7 +256,9 @@ async function ensureMembership(
     if (!pendingInvite) {
       throw await uninvitedRefusal(db, params);
     }
-    if (new Date(pendingInvite.expiresAt) <= new Date()) {
+    if (
+      invitationHasExpired({ status: "pending", expiresAt: pendingInvite.expiresAt }, new Date())
+    ) {
       await db
         .prepare("UPDATE invitations SET status = 'expired' WHERE id = ? AND status = 'pending'")
         .bind(pendingInvite.id)
@@ -291,7 +294,7 @@ async function ensureMembership(
       const claimed = await tx
         .prepare(
           `UPDATE invitations
-              SET status = 'accepted', accepted_at = datetime('now'), role = ?
+              SET status = 'accepted', accepted_at = sdp_iso_now(), role = ?
             WHERE id = ? AND status = 'pending'`
         )
         .bind(role, pendingInvite.id)

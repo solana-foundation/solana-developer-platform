@@ -193,7 +193,8 @@ export async function runPostgresMigrations({ databaseUrl, migrationsDir }) {
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY,
-        applied_at TEXT NOT NULL DEFAULT timezone('UTC', now())::text
+        applied_at TEXT NOT NULL
+          DEFAULT to_char(timezone('UTC', now()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
       )
     `);
 

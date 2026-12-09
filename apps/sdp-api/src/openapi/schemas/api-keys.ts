@@ -273,7 +273,8 @@ export const createApiKeyRequestSchema = apiKeyCreateSchemaBase
       example: ["203.0.113.0/24"],
     }),
     expiresAt: withOpenApi(apiKeyCreateSchemaBase.shape.expiresAt, {
-      description: "Optional expiration timestamp.",
+      description:
+        "Optional expiration timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds.",
       example: "2025-12-31T00:00:00.000Z",
     }),
   })
@@ -317,7 +318,7 @@ export const updateApiKeyRequestSchema = apiKeyUpdateSchemaBase
       example: ["transfers.read", "transfers.execute"],
     }),
     expiresAt: withOpenApi(apiKeyUpdateSchemaBase.shape.expiresAt, {
-      description: "Updated expiration. Use null to clear.",
+      description: "Updated expiration with Z or an explicit UTC offset. Use null to clear.",
       example: "2026-01-01T00:00:00.000Z",
     }),
   })

@@ -49,7 +49,7 @@ const RECENT_OPERATION_EXECUTION_SQL = `error IS NULL
       AND attempt.environment = operations.environment
       AND attempt.action_id = operations.action_id
       AND attempt.action_version = operations.action_version
-      AND attempt.execution_requested_at::timestamptz > now() - interval '2 minutes')`;
+      AND sdp_parse_timestamp(attempt.execution_requested_at) > now() - interval '2 minutes')`;
 
 /** Every operation access carries exact tenant, project and cluster scope. */
 export interface OperationScope {
@@ -209,7 +209,7 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
   action_version, action_purpose, next_action, terms, swap_terms, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
-  CASE WHEN claim_until IS NULL THEN NULL ELSE to_char(claim_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS claim_until,
+  sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
     WHERE attempt.operation_id = operations.id
       AND attempt.organization_id = operations.organization_id

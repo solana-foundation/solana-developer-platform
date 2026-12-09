@@ -168,7 +168,7 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
       .prepare(
         `UPDATE organizations
          SET status = 'deleted', deleted_at = COALESCE(deleted_at, sdp_iso_now()),
-             updated_at = datetime('now')
+             updated_at = sdp_iso_now()
          WHERE id = ?`
       )
       .bind(mapping.organization_id),
@@ -187,7 +187,7 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
     db
       .prepare(
         `UPDATE api_keys
-         SET status = 'revoked', revoked_at = datetime('now')
+         SET status = 'revoked', revoked_at = sdp_iso_now()
          WHERE organization_id = ? AND status = 'active'`
       )
       .bind(mapping.organization_id),
@@ -472,7 +472,7 @@ async function ensureUserMapping(
       await tx
         .prepare(
           `UPDATE auth_user_identities
-           SET email = ?, updated_at = datetime('now')
+           SET email = ?, updated_at = sdp_iso_now()
            WHERE provider = 'clerk' AND provider_user_id = ?`
         )
         .bind(identityEmail, user.id)

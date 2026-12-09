@@ -1,10 +1,12 @@
 "use server";
 
 import { auth } from "@clerk/nextjs/server";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getRequestLocale, getRequestTimeZone, getTranslations } from "@/i18n/server";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { createSdpApiClient, requestProjectHref, requestProjectId } from "@/lib/sdp-api";
 import {
@@ -78,11 +80,7 @@ function parseOptionalExpiration(value: string): string | null {
   if (!value.trim()) {
     return null;
   }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error("invalid_expiration");
-  }
-  return parsed.toISOString();
+  return timestampInputSchema.parse(value);
 }
 
 function validateAuthoringDraft(draft: ApiKeyAuthoringDraft): "name" | "grants" | null {
@@ -312,9 +310,8 @@ export async function rotateApiKeyAction(formData: FormData) {
     await setFlash({
       level: "success",
       message: t("DashboardCustody.apiKeyRotated", {
-        deadline: new Date(response.previousKey.rotationDeadline).toLocaleString(locale, {
-          timeZone,
-        }),
+        deadline:
+          formatDateTimeWithZone(locale, timeZone, response.previousKey.rotationDeadline) ?? "—",
       }),
       key: response.apiKey.key,
       keyPrefix: response.apiKey.keyPrefix,

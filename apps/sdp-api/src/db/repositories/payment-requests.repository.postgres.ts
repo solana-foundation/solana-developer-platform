@@ -3,6 +3,7 @@ import type {
   PaymentRequestLifecycleEvent,
   PaymentRequestStatus,
 } from "@sdp/types/payments";
+import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { internalError } from "@/lib/errors";
@@ -25,8 +26,49 @@ import {
   SETTLEMENT_BLOCKED_REASONS,
 } from "./payment-requests.repository";
 
+// An explicit projection keeps prepared result types stable when the next
+// rollout adds native timestamp columns to payment_requests.
+const paymentRequestColumns = [
+  "id",
+  "public_token",
+  "organization_id",
+  "project_id",
+  "custody_wallet_id",
+  "wallet_id",
+  "destination_address",
+  "token",
+  "amount",
+  "reference",
+  "status",
+  "expires_at",
+  "fulfilled_by_transfer_id",
+  "canceled_by_api_key_id",
+  "canceled_by_user_id",
+  "canceled_at",
+  "lifecycle",
+  "created_by",
+  "created_at",
+  "updated_at",
+  "last_checked_at",
+  "last_verified_at",
+  "settlement_blocked_reason",
+  "paid_late",
+  "signature_scan_cursor",
+  "signature_scan_before",
+  "signature_scan_progress",
+  "signature_scan_cycle_had_retry",
+  "signature_scan_stuck_signature",
+  "signature_scan_stuck_since",
+  "sponsored_tx_last_valid_block_height",
+];
+const PAYMENT_REQUEST_COLUMNS = paymentRequestColumns.join(", ");
+const QUALIFIED_PAYMENT_REQUEST_COLUMNS = paymentRequestColumns
+  .map((column) => `pr.${column}`)
+  .join(", ");
+
 const reconcilerColumnsSchema = z.object({
   project_id: z.string(),
+  expires_at: z.string().nullable(),
   last_checked_at: z.string().nullable(),
   last_verified_at: z.string().nullable(),
   settlement_blocked_reason: z.enum(SETTLEMENT_BLOCKED_REASONS).nullable(),
@@ -61,7 +103,7 @@ function mapPaymentRequestRow(row: Record<string, unknown>): PaymentRequestRow {
     amount: row.amount as string,
     reference: row.reference as string,
     status: row.status as PaymentRequestStatus,
-    expires_at: row.expires_at as string | null,
+    expires_at: normalizeNullableStoredTimestamp(reconciler.expires_at),
     fulfilled_by_transfer_id: row.fulfilled_by_transfer_id as string | null,
     canceled_by_api_key_id: reconciler.canceled_by_api_key_id,
     canceled_by_user_id: reconciler.canceled_by_user_id,
@@ -116,7 +158,7 @@ async function markClosedPaymentRequestPaid(
          AND organization_id = ?
          AND project_id = ?
          AND status = ?
-       RETURNING *`
+       RETURNING ${PAYMENT_REQUEST_COLUMNS}`
     )
     .bind(
       input.paidLate,
@@ -130,6 +172,15 @@ async function markClosedPaymentRequestPaid(
   return row ? mapPaymentRequestRow(row) : null;
 }
 
+// Keep the legacy expiry index usable. The extra UTC day covers any stored
+// offset, and the typed predicate decides whether the instant has passed.
+const LAPSED_PAYMENT_REQUEST_EXPIRY = `pr.expires_at < left(sdp_format_timestamp(now() + interval '48 hours'), 10)
+              AND sdp_parse_timestamp(pr.expires_at) <= now()`;
+
+function expiryLookupDay(closedSince: string): string {
+  return new Date(Date.parse(closedSince) - 86_400_000).toISOString().slice(0, 10);
+}
+
 function paymentRequestStatusFilter(status: PaymentRequestStatus | undefined): {
   sql: string;
   binds: string[];
@@ -139,12 +190,12 @@ function paymentRequestStatusFilter(status: PaymentRequestStatus | undefined): {
       return { sql: "TRUE", binds: [] };
     case "awaiting_payment":
       return {
-        sql: "status = 'awaiting_payment' AND (expires_at IS NULL OR expires_at > sdp_iso_now())",
+        sql: "status = 'awaiting_payment' AND (expires_at IS NULL OR sdp_parse_timestamp(expires_at) > now())",
         binds: [],
       };
     case "expired":
       return {
-        sql: "(status = 'expired' OR (status = 'awaiting_payment' AND expires_at IS NOT NULL AND expires_at <= sdp_iso_now()))",
+        sql: "(status = 'expired' OR (status = 'awaiting_payment' AND expires_at IS NOT NULL AND sdp_parse_timestamp(expires_at) <= now()))",
         binds: [],
       };
     default:
@@ -179,7 +230,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              jsonb_build_array(jsonb_build_object('status', 'awaiting_payment', 'at', sdp_iso_now()))
            )
-           RETURNING *`
+           RETURNING ${PAYMENT_REQUEST_COLUMNS}`
         )
         .bind(
           id,
@@ -192,7 +243,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
           input.token,
           input.amount,
           reference,
-          input.expiresAt,
+          normalizeNullableStoredTimestamp(input.expiresAt),
           input.createdBy
         )
         .first<Record<string, unknown>>();
@@ -222,7 +273,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              AND organization_id = ?
              AND project_id = ?
              AND status = 'awaiting_payment'
-           RETURNING *`
+           RETURNING ${PAYMENT_REQUEST_COLUMNS}`
         )
         .bind(
           input.status,
@@ -259,12 +310,12 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              AND organization_id = ?
              AND project_id = ?
              AND status = 'awaiting_payment'
-             AND (expires_at IS NULL OR expires_at > sdp_iso_now())
+             AND (expires_at IS NULL OR sdp_parse_timestamp(expires_at) > now())
              AND (
                sponsored_tx_last_valid_block_height IS NULL
                OR sponsored_tx_last_valid_block_height < ?::bigint
              )
-           RETURNING *`
+           RETURNING ${PAYMENT_REQUEST_COLUMNS}`
         )
         .bind(
           input.canceledBy.apiKeyId,
@@ -283,7 +334,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     async getPaymentRequestById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM payment_requests
+          `SELECT ${PAYMENT_REQUEST_COLUMNS} FROM payment_requests
              WHERE id = ?
                AND organization_id = ?
                AND project_id = ?`
@@ -304,7 +355,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
                  updated_at = sdp_iso_now()
            WHERE id = ?
              AND status = 'awaiting_payment'
-             AND (expires_at IS NULL OR expires_at > sdp_iso_now())
+             AND (expires_at IS NULL OR sdp_parse_timestamp(expires_at) > now())
              AND (
                sponsored_tx_last_valid_block_height IS NULL
                OR sponsored_tx_last_valid_block_height < ?
@@ -377,7 +428,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
 
     async getPaymentRequestByPublicToken(publicToken) {
       const row = await db
-        .prepare(`SELECT * FROM payment_requests WHERE public_token = ?`)
+        .prepare(`SELECT ${PAYMENT_REQUEST_COLUMNS} FROM payment_requests WHERE public_token = ?`)
         .bind(publicToken)
         .first<Record<string, unknown>>();
       return row ? mapPaymentRequestRow(row) : null;
@@ -393,7 +444,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT * FROM payment_requests ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+            `SELECT ${PAYMENT_REQUEST_COLUMNS} FROM payment_requests ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
           )
           .bind(...scopeBinds, params.limit, params.offset)
           .all<Record<string, unknown>>(),
@@ -421,7 +472,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height IS NOT NULL
-              AND (pr.expires_at IS NULL OR pr.expires_at > sdp_iso_now())
+              AND (pr.expires_at IS NULL OR sdp_parse_timestamp(pr.expires_at) > now())
             LIMIT 1`
         )
         .bind(environment)
@@ -432,13 +483,13 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     async listHotPaymentRequests({ environment, minLastValidBlockHeight, limit }) {
       const result = await db
         .prepare(
-          `SELECT pr.* FROM payment_requests pr
+          `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height >= ?
-              AND (pr.expires_at IS NULL OR pr.expires_at > sdp_iso_now())
+              AND (pr.expires_at IS NULL OR sdp_parse_timestamp(pr.expires_at) > now())
             ORDER BY pr.last_checked_at ASC NULLS FIRST, pr.created_at ASC, pr.id ASC
             LIMIT ?`
         )
@@ -456,12 +507,12 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     }) {
       const result = await db
         .prepare(
-          `SELECT pr.* FROM payment_requests pr
+          `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
-              AND (pr.expires_at IS NULL OR pr.expires_at > sdp_iso_now())
+              AND (pr.expires_at IS NULL OR sdp_parse_timestamp(pr.expires_at) > now())
               AND (
                 pr.last_checked_at IS NULL
                 OR (pr.created_at >= ? AND pr.last_checked_at < ?)
@@ -490,7 +541,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.expires_at IS NOT NULL
-              AND pr.expires_at <= sdp_iso_now()
+              AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}
               AND (pr.last_checked_at IS NULL OR pr.last_checked_at < ?)
             LIMIT 1`
         )
@@ -507,18 +558,18 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     }) {
       const result = await db
         .prepare(
-          `SELECT pr.* FROM payment_requests pr
+          `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.expires_at IS NOT NULL
-              AND pr.expires_at <= sdp_iso_now()
+              AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}
               AND (pr.last_checked_at IS NULL OR pr.last_checked_at < ?)
               AND (
                 pr.sponsored_tx_last_valid_block_height IS NULL
                 OR pr.sponsored_tx_last_valid_block_height < ?
               )
-            ORDER BY pr.last_checked_at ASC NULLS FIRST, pr.expires_at ASC, pr.id ASC
+            ORDER BY pr.last_checked_at ASC NULLS FIRST, sdp_parse_timestamp(pr.expires_at) ASC, pr.id ASC
             LIMIT ?`
         )
         .bind(environment, checkedBefore, liveClaimMinLastValidBlockHeight.toString(), limit)
@@ -534,19 +585,29 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     }) {
       const result = await db
         .prepare(
-          `SELECT pr.* FROM payment_requests pr
+          `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
               AND (
-                (pr.status = 'expired' AND (pr.expires_at >= ? OR pr.signature_scan_stuck_signature IS NOT NULL))
+                (pr.status = 'expired' AND (
+                  (pr.expires_at >= ? AND sdp_parse_timestamp(pr.expires_at) >= ?::timestamptz)
+                  OR pr.signature_scan_stuck_signature IS NOT NULL
+                ))
                 OR (pr.status = 'canceled' AND (pr.canceled_at >= ? OR pr.signature_scan_stuck_signature IS NOT NULL))
               )
               AND pr.custody_wallet_id IS NOT NULL
               AND (pr.last_checked_at IS NULL OR pr.last_checked_at < ?)
-            ORDER BY pr.last_checked_at ASC NULLS FIRST, COALESCE(pr.canceled_at, pr.expires_at) ASC, pr.id ASC
+            ORDER BY pr.last_checked_at ASC NULLS FIRST, sdp_parse_timestamp(COALESCE(pr.canceled_at, pr.expires_at)) ASC, pr.id ASC
             LIMIT ?`
         )
-        .bind(environment, closedSince, closedSince, checkedBefore, limit)
+        .bind(
+          environment,
+          expiryLookupDay(closedSince),
+          closedSince,
+          closedSince,
+          checkedBefore,
+          limit
+        )
         .all<Record<string, unknown>>();
       return result.results.map(mapPaymentRequestRow);
     },
@@ -637,7 +698,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
-              AND (pr.expires_at IS NULL OR pr.expires_at > sdp_iso_now())
+              AND (pr.expires_at IS NULL OR sdp_parse_timestamp(pr.expires_at) > now())
               AND pr.settlement_blocked_reason IS NULL
               AND COALESCE(pr.last_verified_at, pr.created_at) < ?`
         )
@@ -658,8 +719,8 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.expires_at IS NOT NULL
-              AND pr.expires_at <= sdp_iso_now()
-              AND COALESCE(pr.last_verified_at, pr.expires_at) < ?`
+              AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}
+              AND sdp_parse_timestamp(COALESCE(pr.last_verified_at, pr.expires_at)) < ?::timestamptz`
         )
         .bind(environment, checkedBefore)
         .first<{ stale: number }>();
@@ -676,14 +737,17 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
               AND (
-                (pr.status = 'expired' AND (pr.expires_at >= ? OR pr.signature_scan_stuck_signature IS NOT NULL))
+                (pr.status = 'expired' AND (
+                  (pr.expires_at >= ? AND sdp_parse_timestamp(pr.expires_at) >= ?::timestamptz)
+                  OR pr.signature_scan_stuck_signature IS NOT NULL
+                ))
                 OR (pr.status = 'canceled' AND (pr.canceled_at >= ? OR pr.signature_scan_stuck_signature IS NOT NULL))
               )
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.settlement_blocked_reason IS NULL
               AND COALESCE(pr.last_verified_at, pr.updated_at) < ?`
         )
-        .bind(environment, closedSince, closedSince, checkedBefore)
+        .bind(environment, expiryLookupDay(closedSince), closedSince, closedSince, checkedBefore)
         .first<{ stale: number }>();
       if (!row) {
         throw internalError("payment_requests late-watch stale COUNT returned no row");

@@ -60,6 +60,30 @@ const lookupResultSchema = z.array(
   z.tuple([z.enum(["cached", "claimed", "pending", "missing"]), z.string()])
 );
 
+// Old and new replicas share the value, lease and quota keys through a rollout.
+const storedPriceSchema = displayPriceAnswerSchema.or(
+  z
+    .discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("priced"),
+        usdPrice: z.number().finite().positive(),
+        snapshotFetchedAt: z.number().finite(),
+        expiresAt: z.number().finite(),
+      }),
+      z.object({ kind: z.literal("missing"), expiresAt: z.number().finite() }),
+    ])
+    .transform((price): DisplayPriceAnswer => {
+      const expiresAtMs = price.expiresAt;
+      if (price.kind === "missing") return { kind: price.kind, expiresAtMs };
+      return {
+        kind: price.kind,
+        usdPrice: price.usdPrice,
+        snapshotFetchedAtMs: price.snapshotFetchedAt,
+        expiresAtMs,
+      };
+    })
+);
+
 /** Cached values, owned misses, and misses another replica is already fetching. */
 export interface DisplayPriceClaim {
   readonly prices: Map<string, DisplayPriceAnswer>;
@@ -107,8 +131,8 @@ export class RedisDisplayPriceStore implements DisplayPriceStore {
       if (mint === undefined) throw new Error("Missing price lookup mint");
       const [state, raw] = row;
       if (state === "cached") {
-        const price = displayPriceAnswerSchema.parse(JSON.parse(raw));
-        if (price.expiresAt > Date.now()) result.prices.set(mint, price);
+        const price = storedPriceSchema.parse(JSON.parse(raw));
+        if (price.expiresAtMs > Date.now()) result.prices.set(mint, price);
       } else if (state === "claimed") {
         result.claimed.push(mint);
       } else if (state === "pending") {
@@ -153,7 +177,12 @@ export class RedisDisplayPriceStore implements DisplayPriceStore {
     const keys = this.mintKeys(mints);
     const values = mints.map((mint) => {
       const price = prices.get(mint);
-      return price && price.expiresAt > Date.now() ? JSON.stringify(price) : "";
+      if (!price || price.expiresAtMs <= Date.now()) return "";
+      // Keep aliases readable by the previous serving revision.
+      const entry = { ...price, expiresAt: price.expiresAtMs };
+      return JSON.stringify(
+        price.kind === "priced" ? { ...entry, snapshotFetchedAt: price.snapshotFetchedAtMs } : entry
+      );
     });
     await client.eval(COMPLETE, keys.length, ...keys, owner, PRICE_CACHE_TTL_MS, ...values);
   }

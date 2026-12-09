@@ -18,7 +18,7 @@ import type { Env } from "@/types/env";
 const LOOKUP_BUDGET_MS = 4_000;
 const MAX_REQUESTS_IN_FLIGHT = 2;
 const priceCache = createMintLookupCache<DisplayPriceAnswer>(PRICE_CACHE_TTL_MS, {
-  expiresAtOf: (price) => price.expiresAt,
+  expiresAtMsOf: (price) => price.expiresAtMs,
 });
 /**
  * Each devnet mint of a well-known token mapped to that token's mainnet mint. Only these are
@@ -225,8 +225,8 @@ export async function fetchDisplayUsdPrices(
     const price = snapshots.get(mainnetMint);
     if (
       price?.kind === "priced" &&
-      price.expiresAt > now &&
-      snapshotAgeIsAllowed(price.snapshotFetchedAt, now)
+      price.expiresAtMs > now &&
+      snapshotAgeIsAllowed(price.snapshotFetchedAtMs, now)
     ) {
       prices.set(mint, price.usdPrice);
     }

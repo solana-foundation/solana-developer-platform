@@ -50,7 +50,7 @@ describe("local drafts", () => {
   const key = "sdp:issuance-local-drafts:v1:user:org:project";
   const entry = (id: string, name: string) => ({
     id,
-    savedAt: "2026-10-01T09:00:00.000Z",
+    savedAtMs: Date.parse("2026-10-01T09:00:00.000Z"),
     step: 2,
     access: "blocklist" as const,
     draft: { ...fresh, name },
@@ -76,6 +76,21 @@ describe("local drafts", () => {
     removeLocalDraft(key, "one");
     expect(readLocalDrafts(key)).toEqual([]);
     expect(window.localStorage.getItem(key)).toBeNull();
+  });
+
+  it("keeps drafts stored by older pages and preserves their save time on rewrite", async () => {
+    const { savedAtMs, ...legacyDraft } = entry("one", "First");
+    const savedAt = new Date(savedAtMs).toISOString();
+    window.localStorage.setItem(key, JSON.stringify([{ ...legacyDraft, savedAt }]));
+    const { readLocalDrafts, saveLocalDraft } = await import("./local-drafts");
+
+    expect(readLocalDrafts(key)).toEqual([entry("one", "First")]);
+    saveLocalDraft(key, entry("two", "Second"));
+    expect(JSON.parse(window.localStorage.getItem(key) ?? "[]")[1]).toMatchObject({
+      id: "one",
+      savedAt,
+      savedAtMs,
+    });
   });
 
   it("ignores stored entries that are not drafts", async () => {

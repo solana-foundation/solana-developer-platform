@@ -1,3 +1,4 @@
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 /**
  * Audit Logging Service
  *
@@ -1107,8 +1108,8 @@ export class AuditService {
           }>(
             `INSERT INTO audit_logs (
                id, organization_id, user_id, api_key_id, action, resource_type,
-               resource_id, metadata, ip_address, user_agent, request_id, status
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               resource_id, metadata, ip_address, user_agent, request_id, status, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, sdp_iso_now())
              RETURNING ledger_sequence,
                        encode(previous_entry_hash, 'hex') AS previous_entry_hash,
                        encode(entry_hash, 'hex') AS entry_hash`,
@@ -1265,7 +1266,8 @@ export class AuditService {
       params.push(endDate);
     }
 
-    query += " ORDER BY created_at DESC LIMIT ? OFFSET ?";
+    query +=
+      " ORDER BY sdp_parse_timestamp(created_at) DESC, ledger_sequence DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
     const results = await this.db
@@ -1285,7 +1287,7 @@ export class AuditService {
       ipAddress: row.ip_address as string | null,
       requestId: row.request_id as string | null,
       status: row.status as "success" | "failure",
-      createdAt: row.created_at as string,
+      createdAt: normalizeStoredTimestamp(row.created_at as string),
     }));
   }
 
@@ -1365,7 +1367,8 @@ export class AuditService {
     query += filter.clause;
     params.push(...filter.params);
 
-    query += " ORDER BY a.created_at DESC LIMIT ? OFFSET ?";
+    query +=
+      " ORDER BY sdp_parse_timestamp(a.created_at) DESC, a.ledger_sequence DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
     const results = await this.db
@@ -1398,7 +1401,7 @@ export class AuditService {
         actorLabel,
         metadata: parseOptionalPostgresJson<Record<string, unknown>>(row.metadata),
         status: row.status as "success" | "failure",
-        createdAt: row.created_at as string,
+        createdAt: normalizeStoredTimestamp(row.created_at as string),
       };
     });
   }

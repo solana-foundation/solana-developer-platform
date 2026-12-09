@@ -10,7 +10,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { TableRow } from "@solana/design-system/table";
 import { ArrowUpRightIcon, ChevronDownIcon, MinusIcon, PlusIcon } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import useSWR from "swr";
 import {
   getOperationGroups,
@@ -36,6 +36,8 @@ import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { LockSupplyForm, SupplyOperationForm } from "./supply-operation-form";
@@ -105,13 +107,6 @@ const OPERATION_COPY: Record<string, { title: MessageKey; desc: MessageKey; acti
 const PAUSE = "pause";
 const RESUME = "resume";
 const FREEZE = "freeze";
-const DATE_TIME_FORMAT: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-};
 
 const DANGER_OPERATIONS = new Set(["burn", "seize", "force-burn", "lock-supply"]);
 const LOCK_SUPPLY = "lock-supply";
@@ -577,13 +572,13 @@ function TokenTransactions({ tokenId }: { tokenId: string }) {
   const t = useTranslations();
   const cluster = useSolanaCluster();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const [page, setPage] = useState(1);
   const { data, error } = useSWR<TokenTransactionsPage, Error>(
     issuanceQueryKeys.tokenTransactions({ tokenId, page, pageSize: TRANSACTIONS_PAGE_SIZE }),
     () => fetchTokenTransactionsPage(tokenId, { page, pageSize: TRANSACTIONS_PAGE_SIZE }),
     { keepPreviousData: true }
   );
-  const dateTime = useMemo(() => new Intl.DateTimeFormat(locale, DATE_TIME_FORMAT), [locale]);
   const transactions = data?.transactions ?? [];
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / TRANSACTIONS_PAGE_SIZE));
 
@@ -642,7 +637,7 @@ function TokenTransactions({ tokenId }: { tokenId: string }) {
                 )}
               </TableCell>
               <TableCell className={`${PAYMENTS_TABLE_CELL} text-primary tabular-nums`}>
-                {dateTime.format(new Date(transaction.createdAt))}
+                {formatDateTime(locale, timeZone, transaction.createdAt) ?? "—"}
               </TableCell>
             </TableRow>
           ))}

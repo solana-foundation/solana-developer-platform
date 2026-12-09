@@ -1,3 +1,4 @@
+import { offsetTimestampSchema, utcTimestampSchema } from "@sdp/types/timestamps";
 import {
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
@@ -20,7 +21,7 @@ const commonFields = {
   amount: z.string().nullable(),
   counterpartyId: z.string().nullable(),
   signature: z.string().nullable(),
-  createdAt: z.string(),
+  createdAt: utcTimestampSchema,
 };
 
 function transactionSchemaFor<
@@ -100,8 +101,8 @@ export const unifiedTransactionsQuerySchema = z
         "Prefix match against transaction id, module id, or signature — not a substring search."
       )
       .optional(),
-    createdAtFrom: z.string().datetime().optional(),
-    createdAtTo: z.string().datetime().optional(),
+    createdAtFrom: offsetTimestampSchema.describe("Inclusive lower timestamp bound.").optional(),
+    createdAtTo: offsetTimestampSchema.describe("Inclusive upper timestamp bound.").optional(),
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })

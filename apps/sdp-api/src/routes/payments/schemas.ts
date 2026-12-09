@@ -1,5 +1,6 @@
 import { isDecimalString } from "@sdp/solana/amount";
 import { PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES } from "@sdp/types/payments";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { isWellKnownTokenSymbol, SOL_MINT } from "@sdp/types/well-known-tokens";
 import { assertIsAddress, isAddress } from "@solana/addresses";
 import {
@@ -91,10 +92,7 @@ export const paymentAmountSchema = z
  * (`toISOString()`): the columns are TEXT and compared lexically, so every
  * stored or compared value must share one spelling.
  */
-export const recurringTimestampSchema = z
-  .string()
-  .datetime({ offset: true })
-  .transform((value) => new Date(value).toISOString());
+export const recurringTimestampSchema = timestampInputSchema;
 export const u64StringSchema = z
   .string()
   .regex(/^\d+$/, { message: "Value must be an unsigned integer string" })

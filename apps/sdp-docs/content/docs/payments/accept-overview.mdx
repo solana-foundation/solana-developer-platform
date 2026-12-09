@@ -11,6 +11,11 @@ In the dashboard, open **Payments** > **Requests**, click **New**, and set the a
 
 When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
 
+When creating a link through the API, give `expiresAt` an explicit time zone,
+such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
+`2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
+never expires.
+
 ## Share a wallet address
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.

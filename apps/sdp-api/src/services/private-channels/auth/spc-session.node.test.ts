@@ -116,7 +116,7 @@ describe("getSpcSession caching", () => {
     expect(kv.store.has(KEY)).toBe(true);
   });
 
-  it("returns the cached token without logging in on a hit", async () => {
+  it("returns a cached token written by the previous serving revision", async () => {
     const kv = memoryKv();
     await seedEntry(kv, "cached-tok", Date.now() + 3_600_000);
     const { client, login } = authClient("fresh");
@@ -128,6 +128,21 @@ describe("getSpcSession caching", () => {
 
     expect(session.token).toBe("cached-tok");
     expect(login).not.toHaveBeenCalled();
+  });
+
+  it("logs in again when the cache entry has no expiry", async () => {
+    const kv = memoryKv();
+    const ciphertext = await createSpcCredentialCipher(env).encrypt(ORG, "cached-tok");
+    kv.store.set(KEY, JSON.stringify({ tokenCiphertext: ciphertext }));
+    const { client, login } = authClient("fresh");
+
+    const session = await getSpcSession(env, ORG, pcUser(), client, {
+      cache: kv,
+      instanceId: INSTANCE,
+    });
+
+    expect(session.token).toBe("fresh");
+    expect(login).toHaveBeenCalledTimes(1);
   });
 
   it("re-logs in when the cached token is within the refresh skew", async () => {
@@ -214,6 +229,7 @@ describe("getSpcSession caching", () => {
     const opts = kv.put.mock.calls[0][2] as { expirationTtl: number };
     expect(opts.expirationTtl).toBeGreaterThan(0);
     const stored = JSON.parse(kv.store.get(KEY) as string);
+    expect(stored.expiresAtMs).toBe(exp * 1000);
     expect(stored.expiresAt).toBe(exp * 1000);
   });
 

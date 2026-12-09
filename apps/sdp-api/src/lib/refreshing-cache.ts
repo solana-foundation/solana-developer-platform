@@ -46,7 +46,14 @@ export interface RefreshingCache<T> {
 
 interface Stored<T> {
   value: T;
-  storedAt: number;
+  storedAtMs: number;
+}
+
+/** Values from either revision can share the same Redis key and refresh claim. */
+interface SharedStored<T> {
+  value: T;
+  storedAtMs?: number;
+  storedAt?: number;
 }
 
 type StoreCall = "read" | "claim" | "write" | "release";
@@ -67,10 +74,11 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
   const servableMs = options.freshForMs + options.servableForMs;
   let local: Stored<T> | null = null;
   let refreshing: Promise<Stored<T>> | null = null;
-  let failure: { at: number; error: unknown } | null = null;
+  let failure: { atMs: number; error: unknown } | null = null;
 
-  const isFresh = (entry: Stored<T>, now: number) => now - entry.storedAt < options.freshForMs;
-  const isServable = (entry: Stored<T>, now: number) => now - entry.storedAt < servableMs;
+  const isFresh = (entry: Stored<T>, nowMs: number) =>
+    nowMs - entry.storedAtMs < options.freshForMs;
+  const isServable = (entry: Stored<T>, nowMs: number) => nowMs - entry.storedAtMs < servableMs;
 
   function storeFailed(call: StoreCall, error: unknown): void {
     getLogger().warn(
@@ -85,10 +93,18 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
   }
 
   async function readShared(kv: KVStore): Promise<Stored<T> | null> {
-    return kv.get<Stored<T>>(options.key, "json").catch((error: unknown) => {
+    try {
+      const entry = await kv.get<SharedStored<T>>(options.key, "json");
+      if (entry === null) return null;
+      const storedAtMs = entry.storedAtMs ?? entry.storedAt;
+      if (storedAtMs === undefined || !Number.isSafeInteger(storedAtMs)) {
+        throw new Error("Invalid shared cache timestamp");
+      }
+      return { value: entry.value, storedAtMs };
+    } catch (error) {
       storeFailed("read", error);
       return null;
-    });
+    }
   }
 
   /** The claimer's copy once stored, or null once it gave up the claim without one or the wait ran
@@ -136,19 +152,20 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
       }
     }
     try {
-      const entry = { value: await request.load(), storedAt: Date.now() };
+      const entry = { value: await request.load(), storedAtMs: Date.now() };
       local = entry;
       failure = null;
       if (kv) {
         await kv
-          .put(options.key, JSON.stringify(entry), {
+          // Keep the alias readable by the previous serving revision.
+          .put(options.key, JSON.stringify({ ...entry, storedAt: entry.storedAtMs }), {
             expirationTtl: Math.ceil(servableMs / 1000),
           })
           .catch((error: unknown) => storeFailed("write", error));
       }
       return entry;
     } catch (error) {
-      failure = { at: Date.now(), error };
+      failure = { atMs: Date.now(), error };
       throw error;
     } finally {
       if (kv && claim) {
@@ -178,15 +195,15 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
       if (
         shared &&
         isServable(shared, Date.now()) &&
-        (local === null || shared.storedAt > local.storedAt)
+        (local === null || shared.storedAtMs > local.storedAtMs)
       ) {
         local = shared;
       }
-      const now = Date.now();
-      if (local && isFresh(local, now)) return local.value;
+      const nowMs = Date.now();
+      if (local && isFresh(local, nowMs)) return local.value;
       const lastFailure = failure;
-      const coolingDown = lastFailure !== null && now - lastFailure.at < options.retryAfterMs;
-      if (local && isServable(local, now)) {
+      const coolingDown = lastFailure !== null && nowMs - lastFailure.atMs < options.retryAfterMs;
+      if (local && isServable(local, nowMs)) {
         // The stale copy answers this request either way; the refresh records its own failure,
         // which the next read reports, and the runner owns its rejection.
         if (!coolingDown) request.waitUntil(startRefresh(request, shared));

@@ -63,6 +63,23 @@ describe("claim", () => {
     }
   });
 
+  it("does not extend the retry window for a key stored with the previous timestamp field", () => {
+    vi.useFakeTimers();
+    try {
+      const first = store.claim(fingerprint);
+      const [name] = Object.keys(sessionStorage);
+      if (name === undefined) throw new Error("the claim stored no entry");
+      sessionStorage.setItem(
+        name,
+        JSON.stringify([{ id: fingerprint, value: first.key, claimedAt: Date.now() }])
+      );
+      vi.setSystemTime(Date.now() + KEPT_KEY_WINDOW_MS);
+      expect(store.claim(fingerprint)).toMatchObject({ key: first.key, outlived: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ages out an entry an earlier build wrote without a claim time", () => {
     vi.useFakeTimers();
     try {

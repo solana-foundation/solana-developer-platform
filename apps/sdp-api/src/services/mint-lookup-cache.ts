@@ -9,7 +9,7 @@
  */
 
 interface CacheEntry<T> {
-  expiresAt: number;
+  expiresAtMs: number;
   value: T;
 }
 
@@ -37,7 +37,7 @@ export interface MintLookupCache<T> {
 /** Bounded local cache that can preserve a shared entry's original deadline. */
 export function createMintLookupCache<T>(
   ttlMs: number,
-  options: { expiresAtOf?: (value: T) => number; maxEntries?: number } = {}
+  options: { expiresAtMsOf?: (value: T) => number; maxEntries?: number } = {}
 ): MintLookupCache<T> {
   const maxEntries = options.maxEntries ?? 10_000;
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
@@ -45,14 +45,14 @@ export function createMintLookupCache<T>(
   }
   const entries = new Map<string, CacheEntry<T>>();
   const inFlight = new Map<string, Promise<T | undefined>>();
-  let nextSweepAt = 0;
+  let nextSweepAtMs = 0;
 
   function readEntry(key: string): CacheEntry<T> | null {
     const entry = entries.get(key);
     if (!entry) {
       return null;
     }
-    if (entry.expiresAt <= Date.now()) {
+    if (entry.expiresAtMs <= Date.now()) {
       entries.delete(key);
       return null;
     }
@@ -68,10 +68,10 @@ export function createMintLookupCache<T>(
    */
   function sweepExpired(): void {
     const now = Date.now();
-    if (now < nextSweepAt) return;
-    nextSweepAt = now + ttlMs;
+    if (now < nextSweepAtMs) return;
+    nextSweepAtMs = now + ttlMs;
     for (const [key, entry] of entries) {
-      if (entry.expiresAt <= now) {
+      if (entry.expiresAtMs <= now) {
         entries.delete(key);
       }
     }
@@ -107,11 +107,11 @@ export function createMintLookupCache<T>(
               (answered) => {
                 const value = answered.get(mint);
                 if (value !== undefined) {
-                  const expiresAt = options.expiresAtOf
-                    ? Math.min(Date.now() + ttlMs, options.expiresAtOf(value))
+                  const expiresAtMs = options.expiresAtMsOf
+                    ? Math.min(Date.now() + ttlMs, options.expiresAtMsOf(value))
                     : Date.now() + ttlMs;
-                  if (expiresAt > Date.now()) {
-                    entries.set(key, { value, expiresAt });
+                  if (expiresAtMs > Date.now()) {
+                    entries.set(key, { value, expiresAtMs });
                     if (entries.size > maxEntries) {
                       const oldest = entries.keys().next().value;
                       if (oldest !== undefined) entries.delete(oldest);
@@ -145,7 +145,7 @@ export function createMintLookupCache<T>(
     clearForTests() {
       entries.clear();
       inFlight.clear();
-      nextSweepAt = 0;
+      nextSweepAtMs = 0;
     },
     entryCountForTests() {
       return entries.size;

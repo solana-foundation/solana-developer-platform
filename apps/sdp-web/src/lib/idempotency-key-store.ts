@@ -29,13 +29,20 @@ import {
  * build carry extra fields (an expiry, a pending mark); they are read as plain
  * kept keys, so an upgrade never drops a key for a request in flight.
  */
-const storedEntrySchema = z.object({
-  /** The request fingerprint this key belongs to. */
-  id: z.string().min(1),
-  value: z.string().min(1),
-  /** When the key was first claimed, epoch ms; absent on an entry an earlier build wrote. */
-  claimedAt: z.number().optional(),
-});
+const storedEntrySchema = z
+  .object({
+    /** The request fingerprint this key belongs to. */
+    id: z.string().min(1),
+    value: z.string().min(1),
+    /** The claim time, absent on an entry an earlier build wrote. */
+    claimedAtMs: z.number().optional(),
+    claimedAt: z.number().optional(),
+  })
+  .transform(({ id, value, claimedAtMs, claimedAt }) => ({
+    id,
+    value,
+    claimedAtMs: claimedAtMs ?? claimedAt,
+  }));
 
 /**
  * How long a kept key may still go out on a route that only the API's
@@ -181,7 +188,9 @@ function writeEntries(storeKey: string, entries: readonly StoredEntry[]): boolea
   const store = storage();
   if (!store) return false;
   try {
-    store.setItem(storeKey, JSON.stringify(entries));
+    // Keep an older dashboard in this tab from restamping a still-live key.
+    const compatible = entries.map((entry) => ({ ...entry, claimedAt: entry.claimedAtMs }));
+    store.setItem(storeKey, JSON.stringify(compatible));
     storageDivergedKeys.delete(storeKey);
     return true;
   } catch {
@@ -221,7 +230,7 @@ export interface IdempotencyKeyStore {
     /** The key itself. */
     key: string;
     /** When the key was first claimed, epoch ms; absent on an earlier build's entry. */
-    claimedAt: number | undefined;
+    claimedAtMs: number | undefined;
   }>;
   /**
    * The request's key: the one kept for it, or a new one minted the first
@@ -269,10 +278,14 @@ export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore
 
     keptEntries() {
       return readEntries(scopedKey(storeKey))
-        .map((entry) => ({ fingerprint: entry.id, key: entry.value, claimedAt: entry.claimedAt }))
+        .map((entry) => ({
+          fingerprint: entry.id,
+          key: entry.value,
+          claimedAtMs: entry.claimedAtMs,
+        }))
         .sort((left, right) => {
-          const leftAt = left.claimedAt ?? Number.NEGATIVE_INFINITY;
-          const rightAt = right.claimedAt ?? Number.NEGATIVE_INFINITY;
+          const leftAt = left.claimedAtMs ?? Number.NEGATIVE_INFINITY;
+          const rightAt = right.claimedAtMs ?? Number.NEGATIVE_INFINITY;
           if (leftAt !== rightAt) return leftAt < rightAt ? -1 : 1;
           if (left.fingerprint < right.fingerprint) return -1;
           if (left.fingerprint > right.fingerprint) return 1;
@@ -285,18 +298,18 @@ export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore
       const entries = readEntries(name);
       const keptEntry = entries.find((entry) => entry.id === fingerprint);
       const kept = keptEntry?.value;
-      const claimedAt = keptEntry?.claimedAt ?? Date.now();
-      const outlived = kept !== undefined && Date.now() - claimedAt >= KEPT_KEY_WINDOW_MS;
+      const claimedAtMs = keptEntry?.claimedAtMs ?? Date.now();
+      const outlived = kept !== undefined && Date.now() - claimedAtMs >= KEPT_KEY_WINDOW_MS;
       if (kept !== undefined && storedValue(name, fingerprint) === kept) {
         // Already persisted: the retry needs no rewrite, so a store that now
         // refuses writes never blocks the retry of an earlier attempt.
-        if (keptEntry?.claimedAt === undefined) {
+        if (keptEntry?.claimedAtMs === undefined) {
           // An entry an earlier build wrote has no claim time: it is stamped
           // now, so it ages out like any other instead of never. The key is
           // stored either way, so a refused stamp changes nothing about it.
           writeEntries(name, [
             ...entries.filter((entry) => entry.id !== fingerprint),
-            { id: fingerprint, value: kept, claimedAt },
+            { id: fingerprint, value: kept, claimedAtMs },
           ]);
         }
         claimedIn.set(JSON.stringify([fingerprint, kept]), name);
@@ -306,7 +319,7 @@ export function createIdempotencyKeyStore(storeKey: string): IdempotencyKeyStore
       // A new key, or one kept only in memory, must reach storage to count.
       const persisted = writeEntries(name, [
         ...entries.filter((entry) => entry.id !== fingerprint),
-        { id: fingerprint, value: key, claimedAt },
+        { id: fingerprint, value: key, claimedAtMs },
       ]);
       claimedIn.set(JSON.stringify([fingerprint, key]), name);
       return { key, persisted, outlived };

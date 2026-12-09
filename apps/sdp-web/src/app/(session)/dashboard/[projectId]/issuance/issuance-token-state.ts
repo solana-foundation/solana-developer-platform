@@ -1,3 +1,4 @@
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { isInFlightTokenTransactionStatus, type TokenTransactionStatus } from "@sdp/types/tokens";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
@@ -99,7 +100,7 @@ export function formatTokenDay(
   timeZone: string
 ): string | null {
   if (!iso) return null;
-  const time = new Date(iso).getTime();
+  const time = parseStoredTimestamp(iso);
   if (Number.isNaN(time)) return null;
   return new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -123,7 +124,7 @@ export function formatTokenMoment(
   timeZone: string
 ): { day: string; time: string } | null {
   if (!iso) return null;
-  const time = new Date(iso).getTime();
+  const time = parseStoredTimestamp(iso);
   if (Number.isNaN(time)) return null;
   return {
     day: new Intl.DateTimeFormat(locale, {

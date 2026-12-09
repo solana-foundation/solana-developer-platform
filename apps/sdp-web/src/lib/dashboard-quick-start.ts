@@ -1,3 +1,4 @@
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DashboardCacheScope, getDashboardCacheScopeKey } from "./dashboard-cache-scope";
 
@@ -40,23 +41,23 @@ export interface QuickStartPrefs {
   /** The sidebar card is folded to its header. */
   sidebarCollapsed: boolean;
   /** When each skippable step was skipped. */
-  skipped: Partial<Record<"custody", string>>;
+  skippedAtMs: Partial<Record<"custody", number>>;
 }
 
 export const EMPTY_QUICK_START_PREFS: QuickStartPrefs = Object.freeze({
   dismissed: false,
   collapsed: false,
   sidebarCollapsed: false,
-  skipped: Object.freeze({}),
+  skippedAtMs: Object.freeze({}),
 });
 
 /** A wallet in the open project wins over an earlier skip. */
 function resolveCustodyState(
   status: QuickStartStatus,
-  skipped: QuickStartPrefs["skipped"]
+  skipped: QuickStartPrefs["skippedAtMs"]
 ): QuickStartStepState {
   if (status.hasWallet) return "done";
-  if (skipped.custody) return "skipped";
+  if (skipped.custody !== undefined) return "skipped";
   return "pending";
 }
 
@@ -72,7 +73,7 @@ export function resolveQuickStartSteps({
   skipped,
 }: {
   status: QuickStartStatus;
-  skipped: QuickStartPrefs["skipped"];
+  skipped: QuickStartPrefs["skippedAtMs"];
 }): QuickStartStep[] {
   const firstCall: QuickStartStepState = status.lastCallAt ? "done" : "pending";
   return [
@@ -107,6 +108,7 @@ const storedPrefsSchema = z.object({
   dismissed: z.boolean().catch(false),
   collapsed: z.boolean().catch(false),
   sidebarCollapsed: z.boolean().catch(false),
+  skippedAtMs: z.object({ custody: z.number().optional().catch(undefined) }).catch({}),
   skipped: z.object({ custody: z.string().optional().catch(undefined) }).catch({}),
 });
 
@@ -120,8 +122,12 @@ function parsePrefs(raw: string | null): QuickStartPrefs {
   }
   const result = storedPrefsSchema.safeParse(json);
   if (!result.success) return EMPTY_QUICK_START_PREFS;
-  const { skipped, ...flags } = result.data;
-  return { ...flags, skipped: skipped.custody ? { custody: skipped.custody } : {} };
+  const { skipped, skippedAtMs, ...flags } = result.data;
+  const custodyAtMs = skippedAtMs.custody ?? parseStoredTimestamp(skipped.custody ?? "");
+  return {
+    ...flags,
+    skippedAtMs: Number.isNaN(new Date(custodyAtMs).getTime()) ? {} : { custody: custodyAtMs },
+  };
 }
 
 /**
@@ -147,7 +153,11 @@ export function readQuickStartPrefs(key: string): QuickStartPrefs {
 function writePrefs(key: string, update: (current: QuickStartPrefs) => QuickStartPrefs): void {
   const next = update(readQuickStartPrefs(key));
   try {
-    window.localStorage.setItem(key, JSON.stringify(next));
+    const custodyAtMs = next.skippedAtMs.custody;
+    // Keep already-open pages able to read a skipped step written by this one.
+    const skipped =
+      custodyAtMs === undefined ? {} : { custody: new Date(custodyAtMs).toISOString() };
+    window.localStorage.setItem(key, JSON.stringify({ ...next, skipped }));
     memory.delete(key);
   } catch {
     // The guide still works for this session when browser storage is unavailable.
@@ -183,7 +193,7 @@ export function setQuickStartCollapsed(
 export function skipQuickStartStep(key: string, step: "custody", now = new Date()): void {
   writePrefs(key, (current) => ({
     ...current,
-    skipped: { ...current.skipped, [step]: now.toISOString() },
+    skippedAtMs: { ...current.skippedAtMs, [step]: now.getTime() },
   }));
 }
 

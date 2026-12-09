@@ -21,7 +21,7 @@ describe("resolveQuickStartSteps", () => {
       await import("./dashboard-quick-start");
     const steps = resolveQuickStartSteps({
       status,
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skipped: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
     });
     expect(steps).toEqual([
       { id: "custody", state: "skipped" },
@@ -35,7 +35,7 @@ describe("resolveQuickStartSteps", () => {
     const { resolveQuickStartSteps } = await import("./dashboard-quick-start");
     const steps = resolveQuickStartSteps({
       status: { ...status, hasWallet: true },
-      skipped: { custody: "2026-09-20T09:00:00.000Z" },
+      skipped: { custody: Date.parse("2026-09-20T09:00:00.000Z") },
     });
     expect(steps[0]).toEqual({ id: "custody", state: "done" });
   });
@@ -46,7 +46,7 @@ describe("resolveQuickStartSteps", () => {
     );
     const skipped = resolveQuickStartSteps({
       status: { ...status, lastCallAt: "2026-09-25T09:30:00.000Z", apiKeyCount: 1 },
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skipped: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
     });
     expect(isQuickStartComplete(skipped)).toBe(false);
     const done = resolveQuickStartSteps({
@@ -76,13 +76,25 @@ describe("quick start preferences", () => {
       dismissed: true,
       collapsed: false,
       sidebarCollapsed: true,
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skippedAtMs: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
     });
     nextPage.resumeQuickStart(key);
     expect(nextPage.readQuickStartPrefs(key)).toMatchObject({
       dismissed: false,
       sidebarCollapsed: false,
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skippedAtMs: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
+    });
+  });
+
+  it("keeps skipped steps written by the previous dashboard", async () => {
+    const custody = "2026-09-25T09:00:00.000Z";
+    window.localStorage.setItem(key, JSON.stringify({ skipped: { custody } }));
+    const { readQuickStartPrefs, setQuickStartCollapsed } = await import("./dashboard-quick-start");
+    expect(readQuickStartPrefs(key).skippedAtMs.custody).toBe(Date.parse(custody));
+    setQuickStartCollapsed(key, "sidebar", true);
+    expect(JSON.parse(window.localStorage.getItem(key) ?? "{}")).toMatchObject({
+      skipped: { custody },
+      skippedAtMs: { custody: Date.parse(custody) },
     });
   });
 

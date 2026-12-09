@@ -2,6 +2,7 @@
 
 import type { Action } from "@sdp/types/actions";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { DateTimePicker } from "@sdp/ui/date-picker";
@@ -13,8 +14,14 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import { useTranslations } from "@/i18n/provider";
+import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
+import {
+  dateTimePickerValue,
+  formatDateTimeWithZone,
+  parseBrowserDateTimePickerValue,
+} from "@/lib/date-format";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useStepFade } from "@/lib/use-step-fade";
@@ -42,21 +49,13 @@ interface ApiKeyAuthoringWorkspaceProps {
   initialKey?: ApiKeyAuthoringExistingKey;
 }
 
-function toLocalDateTime(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
-}
-
 function draftFromInitialKey(initialKey?: ApiKeyAuthoringExistingKey): ApiKeyAuthoringDraft {
   const empty = createApiKeyAuthoringDraft();
   if (!initialKey) return empty;
   return {
     ...empty,
     name: initialKey.name,
-    expiresAt: toLocalDateTime(initialKey.expiresAt),
+    expiresAt: normalizeNullableStoredTimestamp(initialKey.expiresAt) ?? "",
     walletScope: initialKey.walletScope,
     selectedWalletIds: initialKey.walletIds,
     grants: initialKey.grants,
@@ -153,10 +152,14 @@ function WizardProgress({ currentStep }: { currentStep: ApiKeyAuthoringStep }) {
 function DetailsStep({
   draft,
   environment,
+  expiryInput,
+  updateExpiry,
   update,
 }: {
   draft: ApiKeyAuthoringDraft;
   environment: string;
+  expiryInput: string;
+  updateExpiry: (value: string) => void;
   update: (patch: Partial<ApiKeyAuthoringDraft>) => void;
 }) {
   const t = useTranslations();
@@ -196,8 +199,8 @@ function DetailsStep({
               <DateTimePicker
                 id="api-key-expiration"
                 className="mt-2"
-                value={draft.expiresAt}
-                onChange={(value) => update({ expiresAt: value })}
+                value={expiryInput}
+                onChange={updateExpiry}
               />
             </div>
           </div>
@@ -430,6 +433,8 @@ function ReviewStep({
   wallets: PaymentsDashboardWallet[];
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
   const selectedWallets = wallets.filter((wallet) => draft.selectedWalletIds.includes(wallet.id));
 
   return (
@@ -445,7 +450,10 @@ function ReviewStep({
           <ReviewLine label={t("DashboardCustody.name")} value={draft.name} />
           <ReviewLine
             label={t("DashboardCustody.expirationOptional")}
-            value={draft.expiresAt || t("DashboardCustody.none")}
+            value={
+              formatDateTimeWithZone(locale, timeZone, draft.expiresAt) ??
+              t("DashboardCustody.none")
+            }
           />
           <ReviewLine
             label={t("DashboardCustody.apiKeyAllowedIps")}
@@ -570,11 +578,14 @@ export function ApiKeyAuthoringWorkspace({
   initialKey,
 }: ApiKeyAuthoringWorkspaceProps) {
   const t = useTranslations();
+  const timeZone = useTimeZone();
   const router = useRouter();
   const href = useProjectHref();
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");
   const [draft, setDraft] = useState(() => draftFromInitialKey(initialKey));
+  const [editedExpiry, setEditedExpiry] = useState<string | null>(null);
+  const expiryInput = editedExpiry ?? dateTimePickerValue(draft.expiresAt, timeZone);
   // A new key's wallet scope follows its grants until the person picks one:
   // an execute grant starts it on Selected wallets (HOO-2099).
   const [walletScopeChosen, setWalletScopeChosen] = useState(mode === "edit");
@@ -626,6 +637,15 @@ export function ApiKeyAuthoringWorkspace({
 
   const handlePrimary = () => {
     if (!canContinue || isPending) return;
+    if (currentStep === "details" && editedExpiry !== null) {
+      const expiresAt =
+        editedExpiry === "" ? "" : parseBrowserDateTimePickerValue(editedExpiry, timeZone);
+      if (expiresAt === null) {
+        toast.error(t("DashboardCustody.invalidExpirationDate"), { position: "bottom-right" });
+        return;
+      }
+      update({ expiresAt });
+    }
     if (currentStep !== "review") {
       setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex + 1]);
       return;
@@ -652,7 +672,13 @@ export function ApiKeyAuthoringWorkspace({
         <div className="mx-auto grid w-full max-w-6xl gap-8 pb-8 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div ref={stepRef} className="min-w-0">
             {currentStep === "details" ? (
-              <DetailsStep draft={draft} environment={environment} update={update} />
+              <DetailsStep
+                draft={draft}
+                environment={environment}
+                expiryInput={expiryInput}
+                updateExpiry={setEditedExpiry}
+                update={update}
+              />
             ) : null}
             {currentStep === "permissions" ? (
               <PermissionsStep

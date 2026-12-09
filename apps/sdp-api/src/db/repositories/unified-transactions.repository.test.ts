@@ -124,6 +124,27 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     expect(result.rows.map((row) => row.id)).toEqual(["xfr_unified_match"]);
   });
 
+  it("includes the same instant at both bounds regardless of fractional precision and offset", async () => {
+    await seedTransfer({
+      id: "xfr_exact_boundary",
+      type: "transfer",
+      status: "confirmed",
+      custodyWalletId: CUSTODY_WALLET,
+      counterpartyId: null,
+    });
+    const result = await createPostgresUnifiedTransactionsRepository(getDb(env)).list({
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT,
+      modules: ["payments"],
+      excludedRampProviders: [],
+      paymentKinds: PAYMENT_TRANSACTION_KINDS,
+      createdAtFrom: "2026-09-15T10:00:00Z",
+      createdAtTo: "2026-09-15T05:00:00.0-05:00",
+      limit: 25,
+    });
+    expect(result.rows.map((row) => row.id)).toEqual(["xfr_exact_boundary"]);
+  });
+
   it("matches search as a prefix of the identifier, never a substring", async () => {
     await seedTransfer({
       id: "xfr_unified_searchable",
