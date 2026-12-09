@@ -14,12 +14,10 @@ import { requestMainnetAccessSchema } from "./schemas";
 // decides from it where a member lands (Production, or the mainnet request page).
 export const organizationMainnetAccess = new Hono<{ Bindings: Env }>();
 
-// The action first, as every read an API key may be granted checks it; a key holding it is still
-// refused, by the human-session check after it.
 organizationMainnetAccess.get(
   "/",
-  requireAction("organizations.read"),
   requireHumanSession(),
+  requireAction("organizations.read"),
   getMainnetAccess
 );
 // Both writes may email the SDP alias through Iterable, so they share one budget: a request needs
