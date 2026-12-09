@@ -1520,8 +1520,12 @@ stored figure) or `low_tvl` (the latest figure is below the floor).
 
 An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
 SDP will not broadcast it. Exposed signed bytes remain under observation until
-their outcome is known, and a refusal recorded while custody approval is still
-pending stays the reported reason through that recovery.
+their outcome is known.
+
+A refusal recorded while custody approval is still pending stays the reported
+reason unless a recovery error replaces it. For example, a cancellation timeout
+can replace `DEPOSIT_REFUSED` with `SERVICE_UNAVAILABLE`; if the provider later
+reports the proposal cancelled, the operation can finish with `SIGNING_REJECTED`.
 
 A later successful snapshot at or above the floor
 restores eligibility if the strategy still meets the other deposit checks.
