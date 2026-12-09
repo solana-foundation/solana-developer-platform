@@ -94,7 +94,6 @@ function draftFromInitialKey(initialKey?: ApiKeyAuthoringExistingKey): ApiKeyAut
   };
 }
 
-/** The wallets the key's scope reaches: every wallet, or the selected ones. */
 function shortAddress(value: string): string {
   if (value.length <= 16) return value;
   return `${value.slice(0, 7)}...${value.slice(-7)}`;

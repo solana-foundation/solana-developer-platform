@@ -426,11 +426,8 @@ Rotation replaces the secret in one step. The new key is a fresh record with the
 
 Deploy the new secret to every caller right after you rotate. To switch callers over without an outage, create a second key with the same grants, deploy it, then revoke the old one.
 
-1. In the API keys table, open the key's **Actions** menu, click **Rotate key**, then confirm with **Rotate key**.
-
-   ![Actions menu with Edit API key, Rotate key and Delete key](/images/getting-started/api-key-rotate.png)
-
-2. Copy the new key from the **API key generated** dialog. It's shown once.
+1. Open the key's page, click **Rotate key**, then confirm with **Rotate key**.
+2. Copy the new key from the **API key generated** dialog. It's shown once. **Done** opens the new key's page.
 
 ## Revoke a key
 
