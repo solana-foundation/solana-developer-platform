@@ -8,7 +8,7 @@ import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnMovementsRepository,
-  type EarnPositionRow,
+  type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { internalError, notFound, providerUnavailable } from "@/lib/errors";
@@ -52,9 +52,9 @@ function requireDiscoveredHolding(value: HydratedVaultPositionValue | undefined)
 
 async function readPersistedClosure(
   repository: EarnMovementsRepository,
-  row: EarnPositionRow,
+  row: EarnReadablePositionRow,
   justClosed: boolean
-): Promise<EarnPositionRow> {
+): Promise<EarnReadablePositionRow> {
   if (!justClosed) return row;
   // Return the persisted close time on the first refresh, while respecting a
   // deposit that has already reopened the holding.
@@ -85,7 +85,7 @@ export async function readEarnPosition(
   const repository = createPostgresEarnMovementsRepository(getDb(c.env));
   const catalogue = getEarnRepository(c);
   const strategies: EarnStrategyRow[] = [];
-  let row: EarnPositionRow | null;
+  let row: EarnReadablePositionRow | null;
   if (selector) {
     if ("walletId" in selector.source && !addresses.has(selector.source.walletId))
       throw notFound("Earn position");

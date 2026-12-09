@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnMovementsRepository,
-  type EarnPositionRow,
+  type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth } from "@/lib/auth";
 import { internalError } from "@/lib/errors";
@@ -22,7 +22,7 @@ import { type EarnSettledPrincipal, earnedFigures } from "./position-ledger";
 /** List and detail resolve the same identities before one batched provider read. */
 export async function hydrateEarnPositionRows(
   c: AppContext,
-  rows: readonly EarnPositionRow[],
+  rows: readonly EarnReadablePositionRow[],
   walletAddresses: ReadonlyMap<string, string>,
   options: Omit<VaultPositionHydrationOptions, "rowsReadAt"> & {
     discoveredIds?: ReadonlySet<string>;
@@ -44,7 +44,9 @@ export async function hydrateEarnPositionRows(
       id: row.id,
       provider: row.provider,
       providerReference: row.vault_address,
-      label: row.label,
+      // The saved title when an override is active; `label` stays the raw
+      // value a write must save.
+      label: row.display_label,
       ownerAddress,
       tokenMint: row.token_mint,
       shareMint: row.share_mint,
@@ -129,7 +131,7 @@ export function earnStrategyIdsByInstrument(
  * null when unknown.
  */
 export function projectEarnCorePosition(
-  row: EarnPositionRow,
+  row: EarnReadablePositionRow,
   holding: EarnPositionHolding,
   live: HydratedVaultPositionValue | undefined,
   input: {
@@ -148,7 +150,7 @@ export function projectEarnCorePosition(
     strategyId: row.strategy_id ?? input.strategyIds.get(instrumentKey(holding)),
     provider: row.provider,
     providerReference: holding.providerReference,
-    label: row.label,
+    label: row.display_label,
     tokenMint: holding.tokenMint,
     shareMint: holding.shareMint,
     createdAt: input.discovered ? null : row.created_at,

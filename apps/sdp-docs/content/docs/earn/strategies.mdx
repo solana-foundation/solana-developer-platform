@@ -38,6 +38,12 @@ Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
 doesn't take deposits for, such as the strategy behind a
 [holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
 
+The strategy's `name` is its display title. For Kamino vaults, SDP uses a saved
+title from Kamino's website when available, otherwise the provider-supplied
+catalogue name. The same saved title applies to existing holdings; without an
+override, a holding keeps its stored label. Saved titles are maintained manually.
+Use `id` or `providerReference` to identify a strategy rather than its title.
+
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
