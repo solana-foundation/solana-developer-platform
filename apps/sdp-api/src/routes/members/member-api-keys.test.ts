@@ -59,7 +59,7 @@ function listedKey(id: string, project: SeededProject, createdAt: string) {
   return {
     id,
     name: id,
-    keyPrefix: `sk_${id}`,
+    keyPrefix: testApiKey(id).prefix,
     projectId: project.id,
     projectName: project.name,
     environment: project.environment,
