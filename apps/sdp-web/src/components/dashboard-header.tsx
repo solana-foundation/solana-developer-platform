@@ -434,8 +434,9 @@ export function StackedDashboardTopBar({
       {action ? (
         <div
           className={cn(
-            "col-span-3 mt-2 flex items-center justify-start group-has-[[data-hides-page-action]]/page:hidden md:col-span-1 md:col-start-3 md:row-start-1 md:mt-0 md:ml-3 md:has-[[data-align-title]]:self-end",
+            "col-span-3",
             subline ? "row-start-4" : "row-start-3",
+            "mt-2 flex items-center justify-start group-has-[[data-hides-page-action]]/page:hidden md:col-span-1 md:col-start-3 md:row-start-1 md:mt-0 md:ml-3 md:has-[[data-align-title]]:self-end",
             above && "md:self-end"
           )}
         >
