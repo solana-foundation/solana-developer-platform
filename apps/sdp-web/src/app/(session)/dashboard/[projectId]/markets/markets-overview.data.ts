@@ -68,6 +68,8 @@ export function resolveMarketsHeroState(input: {
 /** One strategy the project holds, summed across the wallets that hold it. */
 export interface MarketsHeldStrategy {
   key: string;
+  /** The shelf strategy it holds, whose record the row opens; undefined off the shelf. */
+  strategyId: string | undefined;
   name: string;
   provider: string;
   /** The rate its shelf row shows (a decimal, `0.062` is 6.2%), or undefined off the shelf. */
@@ -128,7 +130,7 @@ export function heldStrategies(
   strategies:
     | readonly Pick<
         EarnCoreStrategy,
-        "currentApy" | "name" | "provider" | "providerReference" | "rate" | "shareMint"
+        "currentApy" | "id" | "name" | "provider" | "providerReference" | "rate" | "shareMint"
       >[]
     | undefined,
   unrecordedShareMints: HoldingsAllocation["unrecordedShareMints"]
@@ -163,6 +165,7 @@ export function heldStrategies(
     return [
       {
         key,
+        strategyId: strategy?.id,
         name: strategy?.name ?? positionDisplayName(first),
         provider: first.provider,
         rate: strategy ? earnStrategyRateValue(strategy) : undefined,

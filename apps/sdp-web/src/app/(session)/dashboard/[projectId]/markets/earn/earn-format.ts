@@ -11,7 +11,7 @@ import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { compareUnsignedDecimals } from "./earn-decimal";
+import { compareUnsignedDecimals, isPositiveDecimal } from "./earn-decimal";
 import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
@@ -77,6 +77,34 @@ export function formatProviderAmount(
   );
   if (amount === undefined) return "—";
   return symbol ? `${amount} ${symbol}` : amount;
+}
+
+/**
+ * A token amount as Earn's records write one: two decimals and the ticker after it, never a
+ * dollar sign. An amount above zero but under a hundredth reads "<0.01" rather than nothing.
+ *
+ * @param value - The unsigned decimal amount.
+ * @param mint - The token's mint, which names its ticker.
+ * @param locale - The viewer's locale.
+ * @param bare - Leave the ticker off, where the line already names it.
+ * @returns The amount as it reads.
+ *
+ * @example
+ * ```ts
+ * formatTickerAmount("24180", USDC_MINT, "en-US"); // "24,180.00 USDC"
+ * ```
+ */
+export function formatTickerAmount(
+  value: string,
+  mint: string,
+  locale: string,
+  bare = false
+): string {
+  const symbol = bare ? undefined : tokenSymbol(mint);
+  if (isPositiveDecimal(value) && compareUnsignedDecimals(value, "0.01") === -1) {
+    return `<${formatProviderAmount("0.01", locale, symbol, 2, 2)}`;
+  }
+  return formatProviderAmount(value, locale, symbol, 2, 2);
 }
 
 /** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
@@ -407,6 +435,28 @@ export function earnProviderLabel(provider: string): string {
 }
 
 /**
+ * Display labels for the curator ids providers report (`riskMetadata.curator`). A Map, since the
+ * id is open wire data and a prototype key like "toString" must not resolve.
+ */
+const EARN_CURATOR_LABELS: ReadonlyMap<string, string> = new Map([
+  ["hastra", "Hastra"],
+  ["jupiter", "Jupiter"],
+  ["ondo", "Ondo"],
+  ["plume", "Plume"],
+  ["wisdomtree", "WisdomTree"],
+]);
+
+/**
+ * A strategy's curator as a viewer reads it.
+ *
+ * @param curator - The curator id the provider reports.
+ * @returns Its label, or the id as supplied when no label is known.
+ */
+export function earnCuratorLabel(curator: string): string {
+  return EARN_CURATOR_LABELS.get(curator) ?? curator;
+}
+
+/**
  * Liquidity term for a catalogue row. `liquidityTerm` is typed closed but the
  * read model is open wire data, so a value outside the vocabulary returns
  * undefined and the caller renders its placeholder: a term is never invented.
@@ -439,20 +489,47 @@ export type EarnDepositAvailabilityLabels = Readonly<
   Record<EarnVaultDepositAvailability | "production_only", MessageKey>
 >;
 
+/**
+ * Why a strategy takes no deposit here, in a sentence: the reason under the Embed picker and in
+ * a strategy record's state band.
+ */
+export const EARN_DEPOSIT_AVAILABILITY_HINTS = {
+  available: "DashboardMarkets.treasury.deposit",
+  cluster_unavailable: "DashboardMarkets.embeddedYield.unavailableClusterDescription",
+  strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
+  environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
+  region_unavailable: "DashboardMarkets.embeddedYield.unavailableRegionDescription",
+  access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
+  provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
+  provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
+  production_only: "DashboardMarkets.embeddedYield.unavailableEnvironmentProductionDescription",
+} as const satisfies EarnDepositAvailabilityLabels;
+
+/**
+ * An availability verdict in the words of the labels given. Every label may name the strategy's
+ * cluster or provider, so both are always passed.
+ *
+ * @param availability - The deposit verdict (`earnVaultDepositAvailability`).
+ * @param labels - The words for each verdict.
+ * @param strategy - The strategy the verdict is about.
+ * @param t - The translator.
+ * @returns The verdict as it reads.
+ */
 export function earnDepositAvailabilityLabel(
   availability: EarnVaultDepositAvailability,
   labels: EarnDepositAvailabilityLabels,
   strategy: Pick<EarnStrategy, "hostCluster" | "provider">,
   t: (key: MessageKey, values?: TranslationValues) => string
 ): string {
-  if (availability === "cluster_unavailable") {
-    return t(labels.cluster_unavailable, { cluster: SOLANA_CLUSTER_LABELS[strategy.hostCluster] });
-  }
+  const values = {
+    cluster: SOLANA_CLUSTER_LABELS[strategy.hostCluster],
+    provider: earnProviderLabel(strategy.provider),
+  };
   if (
     availability === "environment_unavailable" &&
     earnVaultDepositOnlyEnvironment(strategy.provider) === "production"
   ) {
-    return t(labels.production_only);
+    return t(labels.production_only, values);
   }
-  return t(labels[availability]);
+  return t(labels[availability], values);
 }

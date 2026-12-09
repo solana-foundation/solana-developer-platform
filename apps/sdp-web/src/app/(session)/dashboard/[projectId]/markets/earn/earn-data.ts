@@ -2,7 +2,11 @@
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
+import type {
+  EarnCorePosition,
+  EarnCorePositionSummary,
+  EarnCoreStrategy,
+} from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +17,13 @@ import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
+
+/**
+ * A custody holding as the positions read returns it: the vault position with the ledger figures
+ * behind its earnings (`costBasis`, `earned`), each null while the ledger can't state it.
+ */
+export type EarnCustodyPosition = EarnVaultPosition &
+  Pick<EarnCorePosition, "costBasis" | "costBasisKnown" | "earned">;
 
 /** Strategy discovery and live positions shared by every Earn product. */
 async function requestJson<T>(path: string): Promise<{ status: number; body: T | undefined }> {
@@ -229,7 +240,7 @@ export async function fetchEarnVaultPositions(
   afterMovementIds: readonly string[] = [],
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
-): Promise<EarnVaultPosition[]> {
+): Promise<EarnCustodyPosition[]> {
   const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
     (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
     "Vault positions",
@@ -250,7 +261,7 @@ export async function fetchEarnVaultPositions(
 
 /** A positions snapshot and client read times, used to refresh after confirmation. */
 export interface EarnVaultPositionsRead {
-  positions: EarnVaultPosition[];
+  positions: EarnCustodyPosition[];
   summary?: EarnCorePositionSummary;
   /**
    * While a targeted or superseded read withholds `summary`, the last one a full read certified,
@@ -303,7 +314,7 @@ function vaultBalanceReadBatches(
 async function readVaultBalanceBatches(batches: readonly string[][]) {
   const results: {
     batch: string[];
-    positions: EarnVaultPosition[];
+    positions: EarnCustodyPosition[];
     minimumSlot?: number;
     summary?: EarnCorePositionSummary;
   }[] = [];
@@ -345,8 +356,8 @@ export async function readEarnVaultPositions(
 ): Promise<EarnVaultPositionsRead> {
   const startedAt = Date.now();
   const batches = vaultBalanceReadBatches(afterMovementIds, positionIds);
-  const verified = new Map<string, { position: EarnVaultPosition | undefined; slot: number }>();
-  let positions: EarnVaultPosition[] = [];
+  const verified = new Map<string, { position: EarnCustodyPosition | undefined; slot: number }>();
+  let positions: EarnCustodyPosition[] = [];
   let minimumSlot: number | undefined;
   const reads = await readVaultBalanceBatches(batches);
   for (const { batch, positions: batchPositions, minimumSlot: batchSlot } of reads) {
@@ -398,7 +409,7 @@ async function readTargetedVaultPositions(
     groups.set(positionId, ids);
   }
   const pending = [...groups];
-  const positions: EarnVaultPosition[] = [];
+  const positions: EarnCustodyPosition[] = [];
   const minimumSlotsByPositionId = new Map<string, number>();
   const minimumSlotMovementIdsByPositionId = new Map<string, string>();
   let minimumSlot: number | undefined;

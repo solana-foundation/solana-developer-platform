@@ -46,6 +46,22 @@ export function earnTabHref(tab: EarnTabId, params?: Readonly<Record<string, str
 }
 
 /**
+ * The href of one strategy's record page, project-less like every dashboard href.
+ *
+ * @param strategyId - The strategy's id, as discovery returns it.
+ * @returns The record page's href.
+ *
+ * @example
+ * ```ts
+ * earnStrategyHref("earn_strategy_1");
+ * // "/dashboard/markets/earn/earn_strategy_1"
+ * ```
+ */
+export function earnStrategyHref(strategyId: string): string {
+  return `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/${encodeURIComponent(strategyId)}`;
+}
+
+/**
  * The href that opens one movement's row on Movements, marked for that visit
  * (`EARN_MOVEMENT_PARAM`).
  *

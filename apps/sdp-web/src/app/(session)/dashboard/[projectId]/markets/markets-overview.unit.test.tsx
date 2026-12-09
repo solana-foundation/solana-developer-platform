@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { UNKNOWN_EARN_STRATEGY_PARTICIPATION } from "@sdp/types/earn-participation";
 import type { Operation } from "@sdp/types/operations";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EarnCustodyPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import * as earnOperations from "@/lib/earn-operations";
 import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
@@ -78,8 +78,8 @@ const SHELF: EarnCoreStrategy[] = [
 function position(
   id: string,
   providerReference: string,
-  overrides: Partial<EarnVaultPosition> = {}
-): EarnVaultPosition {
+  overrides: Partial<EarnCustodyPosition> = {}
+): EarnCustodyPosition {
   return {
     id,
     provider: "kamino",
@@ -93,7 +93,9 @@ function position(
     tokenValue: "100",
     shares: "100",
     feeSponsored: false,
-
+    costBasis: null,
+    costBasisKnown: true,
+    earned: null,
     ...overrides,
   };
 }
@@ -212,6 +214,8 @@ function summary(
       retryFailedReads: async () => {},
       ...overrides.balances,
     },
+    movingStrategyKeys: new Set(),
+    settlingStrategyKeys: new Set(),
     portfolioApy: undefined,
     readStage: overrides.readStage ?? "ready",
     earnedUsd: Object.hasOwn(overrides, "earnedUsd") ? overrides.earnedUsd : "12.34",
@@ -441,7 +445,7 @@ describe("MarketsOverview", () => {
     );
   });
 
-  it("lists what waits on a member who can write", () => {
+  it("lists what waits on a member who can write, a failed deposit opening its strategy", () => {
     renderOverview();
     const block = screen.getByRole("heading", { name: /^Needs action/ }).closest("section");
     if (!block) throw new Error("Expected Needs action");
@@ -449,7 +453,7 @@ describe("MarketsOverview", () => {
       within(block)
         .getAllByRole("link")
         .map((link) => link.getAttribute("href"))
-    ).toEqual([`${PROJECT}/markets/earn?tab=movements&transaction=failed`]);
+    ).toEqual([`${PROJECT}/markets/earn/strategy_gauntlet`]);
   });
 
   it("shows a recent movement that settled after the history snapshot expanded", () => {

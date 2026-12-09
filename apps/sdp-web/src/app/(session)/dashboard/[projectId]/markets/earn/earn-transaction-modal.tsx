@@ -53,19 +53,14 @@ import {
   tokenSymbol,
 } from "./earn-format";
 import { useEarnFundingWallets, walletDisplayName } from "./earn-funding-wallets";
-import { EARN_TRANSACTION_MODAL_FRAME, STRATEGY_DETAILS_MODAL_FRAME } from "./earn-modal";
-import { EarnStrategyDetails } from "./earn-strategy-details";
+import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { routesStillOpen } from "./earn-withdrawal-route-refusal";
 import {
   EarnWithdrawalOpenRoutes,
   EarnWithdrawalRoutePicker,
   EarnWithdrawalRouteRow,
 } from "./earn-withdrawal-routes";
-import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
-import { StrategyDetailsContent } from "./strategy-details-modal";
-import { hasStrategyDetails } from "./strategy-details-sections";
 import { useEarnDepositEligibility } from "./use-earn-deposit-eligibility";
-import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1");
 
@@ -357,22 +352,11 @@ function useEarnPreparation(props: ActionProps) {
 /** Preparation reviews terms; only the following explicit action can request wallet signing. */
 export function EarnTransactionModal(props: ActionProps) {
   const t = useTranslations();
-  const details = useStrategyDisclosure();
   const title =
     props.kind === "deposit" ? t("DashboardEarn.core.deposit") : t("DashboardEarn.core.withdraw");
   return (
-    <Modal
-      {...(details.isOpen ? STRATEGY_DETAILS_MODAL_FRAME : EARN_TRANSACTION_MODAL_FRAME)}
-      isOpen
-      ariaLabel={
-        details.isOpen && props.kind === "deposit"
-          ? t("DashboardMarkets.strategyDetails.title", { name: props.strategy.name })
-          : title
-      }
-      onClose={details.isOpen ? details.close : props.onClose}
-      closeLabel={details.isOpen ? t("DashboardMarkets.strategyDetails.backToDeposit") : undefined}
-    >
-      <EarnTransactionContent action={props} details={details} title={title} />
+    <Modal {...EARN_TRANSACTION_MODAL_FRAME} isOpen ariaLabel={title} onClose={props.onClose}>
+      <EarnTransactionContent action={props} title={title} />
     </Modal>
   );
 }
@@ -444,96 +428,51 @@ export function EarnOperationReviewModal({
   );
 }
 
-/** Keep the form and operation mounted while details replace the visible content. */
-function EarnTransactionContent({
-  action: props,
-  details,
-  title,
-}: {
-  action: ActionProps;
-  details: ReturnType<typeof useStrategyDisclosure>;
-  title: string;
-}) {
-  const t = useTranslations();
+/** The dialog's form, then its operation's review, under the title and strategy name. */
+function EarnTransactionContent({ action: props, title }: { action: ActionProps; title: string }) {
   const preparation = useEarnPreparation(props);
-  // The review's own requests join the preparation's, so the details trigger also waits on them.
-  const [reviewPending, setReviewPending] = useState(false);
   const { prepared, setPrepared } = preparation;
   const focusRef = useModalFocus({
-    focusKey: details.isOpen ? "provider-details" : (prepared?.id ?? "details"),
-    initialFocusSelector: details.isOpen ? "[data-details-heading]" : "[data-modal-focus-target]",
+    focusKey: prepared?.id ?? "details",
+    initialFocusSelector: "[data-modal-focus-target]",
     fallbackAttribute: "data-earn-strategy-id",
     fallbackValue: props.kind === "deposit" ? props.strategy.id : props.position.id,
   });
   const stepRef = useStepFade<HTMLDivElement>(actionStep(prepared));
-  const viewRef = useStepFade<HTMLDivElement>(details.isOpen ? "info" : "action");
   const strategyName = props.kind === "deposit" ? props.strategy.name : props.position.label;
-  // Only a deposit names a strategy, and only one that reports details offers them.
-  const detailed =
-    props.kind === "deposit" && hasStrategyDetails(props.strategy) ? props.strategy : undefined;
 
   return (
     <div ref={focusRef} className="flex min-h-0 flex-1 flex-col">
-      <div ref={viewRef} className="flex min-h-0 flex-1 flex-col">
-        <div className="p-6" hidden={details.isOpen} inert={details.isOpen}>
-          <h2
-            className="pr-8 text-subheading font-medium text-primary outline-none"
-            data-modal-focus-target
-            tabIndex={-1}
-          >
-            {title}
-          </h2>
-          <p className="mt-2 flex items-center text-body text-secondary">
-            <span className="min-w-0 break-words">{strategyName}</span>
-            {detailed ? (
-              <StrategyDetailsTrigger
-                detailsId={details.detailsId}
-                name={strategyName}
-                onOpen={details.open}
-                disabled={preparation.busy || reviewPending}
-              />
-            ) : null}
-          </p>
-          <div ref={stepRef}>
-            {prepared ? (
-              <EarnOperationReview
-                operation={prepared}
-                onUpdated={(operation) => {
-                  setPrepared(operation);
-                  props.onUpdated?.(operation);
-                }}
-                onDone={props.onClose}
-                onPendingChange={setReviewPending}
-                foreground
-                reviewVisible={!details.isOpen}
-                shareMint={
-                  props.kind === "deposit" ? props.strategy.shareMint : props.position.shareMint
-                }
-              />
-            ) : (
-              <EarnPreparationForm action={props} preparation={preparation} />
-            )}
-          </div>
-        </div>
-        {detailed ? (
-          <div
-            id={details.detailsId}
-            hidden={!details.isOpen}
-            inert={!details.isOpen}
-            className={details.isOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
-          >
-            <StrategyDetailsContent
-              name={strategyName}
-              action={
-                <Button type="button" onClick={details.close}>
-                  {t("DashboardMarkets.strategyDetails.backToDeposit")}
-                </Button>
+      <div className="p-6">
+        <h2
+          className="pr-8 text-subheading font-medium text-primary outline-none"
+          data-modal-focus-target
+          tabIndex={-1}
+        >
+          {title}
+        </h2>
+        <p className="mt-2 text-body text-secondary">
+          <span className="min-w-0 break-words">{strategyName}</span>
+        </p>
+        <div ref={stepRef}>
+          {prepared ? (
+            <EarnOperationReview
+              operation={prepared}
+              onUpdated={(operation) => {
+                setPrepared(operation);
+                props.onUpdated?.(operation);
+              }}
+              onDone={props.onClose}
+              foreground
+              reviewVisible
+              shareMint={
+                props.kind === "deposit" ? props.strategy.shareMint : props.position.shareMint
               }
-            >
-              <EarnStrategyDetails strategy={detailed} />
-            </StrategyDetailsContent>
-          </div>
-        ) : null}
+            />
+          ) : (
+            <EarnPreparationForm action={props} preparation={preparation} />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -828,7 +767,6 @@ export function EarnOperationReview({
   onUpdated,
   onDone,
   onRecover,
-  onPendingChange,
   shareMint,
   foreground,
   reviewVisible,
@@ -839,8 +777,6 @@ export function EarnOperationReview({
   onDone?: () => void;
   /** Offers Recovery options beside Close while accepted work waits (`EarnOperationReviewModal`). */
   onRecover?: () => void;
-  /** Reports this review's requests, so the hosting dialog keeps its controls disabled while one runs. */
-  onPendingChange?: (pending: boolean) => void;
   /** The strategy's share mint, so amounts in it read as shares; unknown leaves mints as they are. */
   shareMint?: string;
   /** Set by the dialog the viewer has open: its recent operation joins the shared one-second observation batch. */
@@ -860,13 +796,7 @@ export function EarnOperationReview({
   const expired =
     operation.terms.expiresAt !== null && Date.parse(operation.terms.expiresAt) <= Date.now();
 
-  const { busy, error, act } = useEarnOperationActions(
-    operation,
-    onUpdated,
-    update,
-    refresh,
-    onPendingChange
-  );
+  const { busy, error, act } = useEarnOperationActions(operation, onUpdated, update, refresh);
 
   const review = useEarnReviewRefresh(operation, reviewVisible === true, busy, act);
 
@@ -1375,8 +1305,7 @@ function useEarnOperationActions(
   operation: Operation,
   onUpdated: ((operation: Operation) => void) | undefined,
   update: (operation: Operation) => Promise<Operation | undefined>,
-  refresh: () => Promise<Operation | undefined>,
-  onPendingChange?: (pending: boolean) => void
+  refresh: () => Promise<Operation | undefined>
 ) {
   const t = useTranslations();
   const [busy, setBusy] = useState(false);
@@ -1395,7 +1324,6 @@ function useEarnOperationActions(
     if (action === "cancel" && !operation.canCancel) return;
     pending.current = true;
     setBusy(true);
-    onPendingChange?.(true);
     setFailure(undefined);
     try {
       const fingerprint = JSON.stringify([
@@ -1422,7 +1350,6 @@ function useEarnOperationActions(
     } finally {
       pending.current = false;
       setBusy(false);
-      onPendingChange?.(false);
     }
   }
 

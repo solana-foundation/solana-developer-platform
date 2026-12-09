@@ -1,6 +1,6 @@
 "use client";
 
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { OPERATION_KINDS, type Operation } from "@sdp/types/operations";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
@@ -13,6 +13,7 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import Link from "next/link";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   EarnMovementsSkeleton,
@@ -29,7 +30,8 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { formatDateTime } from "@/lib/date-format";
 import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/lib/earn-operations";
-import { EARN_MOVEMENT_PARAM } from "@/lib/earn-routes";
+import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   formatIntentAmount,
@@ -57,7 +59,6 @@ import {
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
-import { EarnStrategyDetails } from "./earn-strategy-details";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import {
   HOLDINGS_MOVEMENT_COLUMNS,
@@ -65,11 +66,8 @@ import {
   HOLDINGS_MOVEMENTS_SEARCH,
   HOLDINGS_MOVEMENTS_TOOLBAR,
 } from "./holdings/holdings-layout";
-import { StrategyDetailsModal } from "./strategy-details-modal";
-import { hasStrategyDetails, type StrategyForDetails } from "./strategy-details-sections";
 import { type EarnActivityLink, isLinkedMovement } from "./use-earn-activity-link";
 import { useEarnActiveMovementIds, useEarnMovementHistory } from "./use-earn-movement-reads";
-import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 /** What a recovery or a provider cancellation gave back, as its reason reads. */
 const SETTLED_MESSAGE = {
@@ -93,8 +91,8 @@ interface EarnActivityRow {
   direction: string;
   /** What it moved money in (`earnMovementHolding`), undefined when no read has it. */
   name: string | undefined;
-  /** The strategy the row opens once it has ended, when it reports details. */
-  details: StrategyForDetails | undefined;
+  /** The strategy whose record the row opens once it has ended, when a shelf lists it. */
+  record: { id: string; name: string } | undefined;
   amount: string;
   status: { label: string; tone: StatusTone };
   reason: string | undefined;
@@ -145,7 +143,7 @@ function movementReason(
   return `${t(SETTLED_MESSAGE[outcome])}: ${formatOperationAmount(settled, shareMint, locale, t)}`;
 }
 
-interface EarnActivityReads<Strategy extends StrategyForDetails> {
+interface EarnActivityReads<Strategy extends EarnStrategy> {
   strategies: readonly Strategy[] | undefined;
   positions: readonly EarnVaultPosition[] | undefined;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
@@ -153,7 +151,7 @@ interface EarnActivityReads<Strategy extends StrategyForDetails> {
   t: ReturnType<typeof useTranslations>;
 }
 
-function earnActivityRow<Strategy extends StrategyForDetails>(
+function earnActivityRow<Strategy extends EarnStrategy>(
   operation: EarnMovement,
   { strategies, positions, walletById, locale, t }: EarnActivityReads<Strategy>
 ): EarnActivityRow {
@@ -178,7 +176,7 @@ function earnActivityRow<Strategy extends StrategyForDetails>(
     asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
     direction,
     name: holding.name,
-    details: strategy !== undefined && hasStrategyDetails(strategy) ? strategy : undefined,
+    record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
     amount,
     status,
     reason: movementReason(operation, shareMint, locale, t),
@@ -281,7 +279,7 @@ function EarnActivityToolbar({
 /**
  * One movement: what moved and in what, its amount, where it stands and why, its wallet and when
  * it started. A row still moving opens its review; one that has ended opens its strategy's
- * details, and stays a plain row when there are none to show.
+ * record, and stays a plain row when no shelf lists the strategy.
  */
 function EarnActivityRowView({
   linked,
@@ -296,7 +294,7 @@ function EarnActivityRowView({
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
-  const details = useStrategyDisclosure();
+  const href = useProjectHref();
   const anchorRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!linked) return;
@@ -306,7 +304,7 @@ function EarnActivityRowView({
   }, [linked]);
   const { operation } = row;
   const pending = !isEarnOperationTerminal(operation);
-  const detailed = pending ? undefined : row.details;
+  const record = pending ? undefined : row.record;
   const identity = (
     <EarnRowIdentity asset={row.asset} detail={row.name ?? "—"} name={row.direction} />
   );
@@ -326,98 +324,85 @@ function EarnActivityRowView({
         {identity}
       </button>
     );
-  } else if (detailed) {
+  } else if (record) {
     opener = (
-      <button
-        aria-haspopup="dialog"
-        aria-label={t("DashboardMarkets.strategyDetails.show", { name: detailed.name })}
+      <Link
+        aria-label={t("DashboardEarn.activity.openStrategy", { name: record.name })}
         className={cn(DASHBOARD_TABLE_ROW_LINK.link, "block w-full min-w-0 text-left")}
         data-earn-activity-row={operation.id}
-        data-earn-details-id={details.detailsId}
-        onClick={details.open}
-        type="button"
+        href={href(earnStrategyHref(record.id))}
+        prefetch={false}
       >
         {identity}
-      </button>
+      </Link>
     );
   }
   const time = formatDateTime(locale, timeZone, operation.createdAt);
   return (
-    <>
-      <TableRow
-        aria-current={linked ? "true" : undefined}
+    <TableRow
+      aria-current={linked ? "true" : undefined}
+      className={cn(
+        (pending || record) && DASHBOARD_TABLE_ROW_LINK.row,
+        // The linked row takes the rail's wash.
+        linked && "bg-primary/4"
+      )}
+      data-earn-movement-id={operation.id}
+    >
+      <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.movement)}>
+        <span className="block min-w-0" ref={anchorRef}>
+          {opener}
+        </span>
+      </TableCell>
+      <TableCell
         className={cn(
-          (pending || detailed) && DASHBOARD_TABLE_ROW_LINK.row,
-          // The linked row takes the rail's wash.
-          linked && "bg-primary/4"
+          PAYMENTS_TABLE_CELL,
+          HOLDINGS_MOVEMENT_COLUMNS.amount,
+          "text-primary tabular-nums"
         )}
-        data-earn-movement-id={operation.id}
       >
-        <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.movement)}>
-          <span className="block min-w-0" ref={anchorRef}>
-            {opener}
-          </span>
-        </TableCell>
-        <TableCell
-          className={cn(
-            PAYMENTS_TABLE_CELL,
-            HOLDINGS_MOVEMENT_COLUMNS.amount,
-            "text-primary tabular-nums"
-          )}
-        >
-          <span className="block whitespace-nowrap">{row.amount}</span>
-          {/* On a phone the status column drops out, so its word and reason read here. The
+        <span className="block whitespace-nowrap">{row.amount}</span>
+        {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
-          <span className="block @2xl:hidden">
-            <StatusText className="block truncate" tone={row.status.tone}>
-              {row.status.label}
-            </StatusText>
-            {row.reason ? (
-              <span className="block whitespace-normal text-pretty break-words text-tertiary">
-                {row.reason}
-              </span>
-            ) : null}
-          </span>
-        </TableCell>
-        <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
+        <span className="block @2xl:hidden">
           <StatusText className="block truncate" tone={row.status.tone}>
             {row.status.label}
           </StatusText>
           {row.reason ? (
-            <span className="line-clamp-2 text-pretty text-tertiary" title={row.reason}>
+            <span className="block whitespace-normal text-pretty break-words text-tertiary">
               {row.reason}
             </span>
           ) : null}
-        </TableCell>
-        <TableCell
-          className={cn(
-            PAYMENTS_TABLE_CELL,
-            HOLDINGS_MOVEMENT_COLUMNS.wallet,
-            "truncate text-secondary"
-          )}
-        >
-          {row.wallet}
-        </TableCell>
-        <TableCell
-          className={cn(
-            PAYMENTS_TABLE_CELL,
-            HOLDINGS_MOVEMENT_COLUMNS.created,
-            "text-secondary tabular-nums"
-          )}
-        >
-          <time dateTime={operation.createdAt}>{time}</time>
-        </TableCell>
-      </TableRow>
-      {details.isOpen && detailed ? (
-        <StrategyDetailsModal
-          detailsId={details.detailsId}
-          name={detailed.name}
-          onClose={details.close}
-        >
-          <EarnStrategyDetails strategy={detailed} />
-        </StrategyDetailsModal>
-      ) : null}
-    </>
+        </span>
+      </TableCell>
+      <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_MOVEMENT_COLUMNS.status)}>
+        <StatusText className="block truncate" tone={row.status.tone}>
+          {row.status.label}
+        </StatusText>
+        {row.reason ? (
+          <span className="line-clamp-2 text-pretty text-tertiary" title={row.reason}>
+            {row.reason}
+          </span>
+        ) : null}
+      </TableCell>
+      <TableCell
+        className={cn(
+          PAYMENTS_TABLE_CELL,
+          HOLDINGS_MOVEMENT_COLUMNS.wallet,
+          "truncate text-secondary"
+        )}
+      >
+        {row.wallet}
+      </TableCell>
+      <TableCell
+        className={cn(
+          PAYMENTS_TABLE_CELL,
+          HOLDINGS_MOVEMENT_COLUMNS.created,
+          "text-secondary tabular-nums"
+        )}
+      >
+        <time dateTime={operation.createdAt}>{time}</time>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -667,9 +652,9 @@ export interface EarnMovementsProps {
   onReview: (operation: Operation) => void;
   positions?: readonly EarnVaultPosition[];
   /** The project's own shelf: the strategies the Filter offers. */
-  shelf?: readonly Pick<StrategyForDetails, "id" | "name">[];
-  /** Every strategy the workspace read, to name a row and open its details. */
-  strategies?: readonly StrategyForDetails[];
+  shelf?: readonly Pick<EarnStrategy, "id" | "name">[];
+  /** Every strategy the workspace read, to name a row and open its record. */
+  strategies?: readonly EarnStrategy[];
   /** The custody wallets, to name a row's wallet. */
   wallets?: readonly EarnFundingWallet[];
 }

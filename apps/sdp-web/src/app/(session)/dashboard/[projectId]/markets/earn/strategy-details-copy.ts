@@ -2,10 +2,10 @@ import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { MessageKey } from "@/i18n/messages";
 
 /**
- * What a provider adds to the shared strategy details: wording and links, never
- * figures. Every figure comes from the strategy itself (its catalogue fields and
- * the composition snapshot discovery attaches), so a DeFi vault and an RWA fund
- * render through the same view and differ only in this data.
+ * What a provider adds to its strategy record's Details and Questions: wording
+ * and links, never figures. Every figure comes from the strategy itself (its
+ * catalogue fields and the composition snapshot discovery attaches), so a DeFi
+ * vault and an RWA fund render through the same page and differ only in this data.
  */
 export interface StrategyDetailsCopy {
   /** Above the holdings: how the strategy's assets earn. */
@@ -20,10 +20,6 @@ export interface StrategyDetailsCopy {
   readonly scheduleExplanation: MessageKey;
   /** Under a reported liquidity schedule: how to read its cumulative tiers. */
   readonly scheduleNote: MessageKey;
-  /** The timing tab's deposit heading, naming the route SDP uses where it has several. */
-  readonly depositLabel: MessageKey;
-  /** The timing tab's withdrawal heading, naming the route SDP uses where it has several. */
-  readonly withdrawalLabel: MessageKey;
   /** Deposit timing the provider publishes for the route SDP uses. */
   readonly depositTiming?: MessageKey;
   /** Withdrawal timing the provider publishes for the route SDP uses. */
@@ -38,8 +34,6 @@ const DEFAULT_STRATEGY_DETAILS_COPY = {
   unallocatedLabel: "DashboardMarkets.strategyDetails.liquidAssets",
   scheduleExplanation: "DashboardMarkets.strategyDetails.scheduleExplanation",
   scheduleNote: "DashboardMarkets.strategyDetails.scheduleNote",
-  depositLabel: "DashboardMarkets.strategyDetails.deposit",
-  withdrawalLabel: "DashboardMarkets.strategyDetails.withdrawal",
 } as const satisfies StrategyDetailsCopy;
 
 /**
@@ -59,8 +53,6 @@ const PROVIDER_STRATEGY_DETAILS_COPY = {
     compositionNote: "DashboardMarkets.strategyDetails.plume.compositionNote",
     scheduleExplanation: "DashboardMarkets.strategyDetails.plume.scheduleExplanation",
     scheduleNote: "DashboardMarkets.strategyDetails.plume.scheduleNote",
-    depositLabel: "DashboardMarkets.strategyDetails.plume.depositLabel",
-    withdrawalLabel: "DashboardMarkets.strategyDetails.plume.withdrawalLabel",
     depositTiming: "DashboardMarkets.strategyDetails.plume.depositTiming",
     withdrawalTiming: "DashboardMarkets.strategyDetails.plume.withdrawalTiming",
     source: {
@@ -77,7 +69,7 @@ const COPY_BY_PROVIDER: ReadonlyMap<string, StrategyDetailsCopy> = new Map(
 );
 
 /**
- * The details wording for a strategy's provider.
+ * The record's wording for a strategy's provider.
  *
  * @param provider - The strategy's open provider id.
  * @returns The provider's entry, or the neutral copy for any other id.

@@ -3,8 +3,9 @@
 Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
 them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
-naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
-Activity are views of one holdings workspace (`EarnHoldingsWorkspace`),
+naming none of them (a stale `?tab=cash`) opens Strategies. Each strategy also
+has a record page (see Strategy record). Strategies and Activity are views of
+one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
 Customers shows external-wallet holdings. Embed (`?tab=integration`) uses
 this project's shelf and the same OpenAPI-generated request examples as the
@@ -37,8 +38,7 @@ strategies by its own holding in each the same way. By wallet groups
 wallet that holds the strategy at all. Unread positions still count, and a
 total that includes one reads Could not read, never a short sum. An open
 strategy lists its five largest wallets: Show all filters By wallet to it, and
-Open the strategy opens the shared details modal until the strategy record
-exists (PRO-2678).
+Open the strategy links to its record.
 
 ## Strategies tab
 
@@ -55,8 +55,12 @@ shelf strategy takes, and waits for that shelf. A position's status is its
 newest movement under way in the shared feed (`earnInFlightMovementByPosition`),
 as a word and its reason; while that is a withdrawal, its exit reads Withdraw
 more. SDP names a deposit's position only once it lands, so a queued or unsigned
-top-up finds its row by wallet and strategy (`earnTopUpPosition`). Available
-strategies (`holdings-strategies.tsx`) works out each row once
+top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
+Available strategies and Active positions row links to its strategy's record
+(`EarnStrategyRecordRow`: the strategy cell's link covers the row, and controls
+in other cells sit above it with `EARN_ROW_CONTROL`); No longer offered rows
+stay plain, since no shelf lists their strategy. Available strategies
+(`holdings-strategies.tsx`) works out each row once
 (`holdings-strategy-list.ts`). Filter (Holding, Asset class, Provider), the sort
 select and search only narrow and reorder those rows in the same table, 25 a
 page, the project's own shelf above a Sandbox mainnet preview whatever the sort.
@@ -75,8 +79,8 @@ whole reason.
 The word comes from `status` and `settlementOutcome` as SDP projects them
 (`earnMovementStatus`), never from which fields are present. A row still under
 way opens its review in `EarnOperationReviewModal`, the workspace's one dialog
-(`EarnHoldingsDialog`); an ended one opens its strategy's details where
-`hasStrategyDetails` allows, else stays plain. No row renders review UI.
+(`EarnHoldingsDialog`); an ended one links to its strategy's record when a
+shelf lists it, else stays plain. No row renders review UI.
 
 Filter (Direction is `kind`, Status the word, Strategy) and search narrow the
 one list (`earn-movement-list.ts`); search covers the rows loaded. The feed
@@ -108,18 +112,58 @@ With Earn on it calls `useHoldingsSummary`, the hook Strategies calls, so the
 two share every SWR key and its "In strategies" is Strategies' figure from the
 same read: never give it a read or a sum of its own. It reads the shared feed
 for Needs action and Recent activity; the settlement refresh comes with
-`useHoldingsSummary`. Each recent movement opens its Activity row; held
-strategies stay plain rows until the strategy record exists (PRO-2678). "Nothing
-at work yet" shows only once the feed has nothing on the move, and the failure
-panel replaces the hero only when a first positions or wallets read failed. With
-Earn off it draws DvP's tiles and reads nothing from Earn; with DvP off it names
-no trade. Earnings come from the API's custody position summary on the first
-positions page, and wait on a settlement as Strategies' do (see Positions and
-balances). A negative net return displays as a loss. A holding off the shelf is
-in none of its figures but keeps the hero off zero. Derivations live in
-`markets-overview.data.ts`, the tiles rule in
+`useHoldingsSummary`. Each recent movement opens its Activity row and each held
+strategy its record. "Nothing at work yet" shows only once the feed has nothing
+on the move, and the failure panel replaces the hero only when a first positions
+or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
+from Earn; with DvP off it names no trade. Earnings come from the API's custody
+position summary on the first positions page, and wait on a settlement as
+Strategies' do (see Positions and balances). A negative net return displays as a
+loss. A holding off the shelf is in none of its figures but keeps the hero off
+zero. Derivations live in `markets-overview.data.ts`, the tiles rule in
 `markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
 both shared with the route skeleton.
+
+## Strategy record
+
+`markets/earn/[strategyId]` renders `EarnStrategyRecord`
+(`strategy-record/strategy-record-view.tsx`), whose derivations live in
+`strategy-record.ts`. It makes Strategies' reads and no others:
+`useHoldingsSummary`, both shelves (`useHoldingsCatalogueShelves`, so a Sandbox
+project's mainnet preview rows have records too) and the shared feed. A strategy
+no shelf lists reads not found once every shelf has answered. The route config
+holds the title, mark and back link and, for a member who can write, a skeleton
+in the action slot (`actionPlaceholder`) until the page sets its own, so the
+header keeps its height on a phone.
+
+The header offers Withdraw (Redeem for a par intermediate, a wallet menu when
+several hold it) where the project holds the strategy and Deposit while it takes
+deposits, else the reason it takes none with its (i), which also keeps the
+phone's action row. A member who cannot write sees no actions and no recovery.
+The dialogs are the holdings workspace's (`earn-holdings-dialog.tsx`). The
+blocks: the state band, Position (the APY alone when nothing is held),
+Withdrawal requests, By wallet (more than one wallet), Details and Questions. A
+missing fact reads Not published yet or Could not read, never 0 or a dash;
+Earned and Deposited, which the API withholds while a movement settles, read
+Waiting for settlement while one waits on its provider (`settlingStrategyKeys`).
+Until the feed first answers, the band holds its place and those two refresh,
+since only the feed tells which movement is under way.
+
+Withdrawal requests lists the strategy's custody requests only
+(`strategyRecordRequests`), each in the state the API last recorded
+(`result.withdrawalRequest.status`, never a deadline against the clock): Shares
+ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
+(from `paymentCanStartAt`), Returning shares (`cancelling`), then Shares
+returned. A ready request offers a member who can write Get shares back: the
+route choice Needs action already names for its position, else the withdraw
+dialog with All selected. A recovery is never requested up front, so that
+preparation answers `select_option` with the recovery beside the open exits,
+even for a position still holding shares, and nothing moves until the member
+picks one. Only a row with the button says to get the shares back, and its place
+is held until positions read. Rows open nothing, since Activity lists the same
+movements. In Details, Deployed's allocation and Liquidity's redemption schedule
+open in place, and Last transaction links to the explorer on the strategy's
+cluster. Timing answers live in Questions.
 
 ## Data and action seams
 
@@ -246,9 +290,10 @@ attempt counts: the latest deposit from a wallet into a strategy failed (one its
 owner cancelled does not count), or the latest withdrawal from a position waits
 on a recovery route (`select_option`). An item leaves on the read that resolves
 it or brings a newer attempt. A preparation closed unsigned is not listed:
-closing the dialog leaves it `prepared`, and nothing moved. Each item links to
-its Activity row, or opens its review when Activity lists none. The Strategies
-tab label counts the items (`useHeaderTabCount`) while the holdings workspace
+closing the dialog leaves it `prepared`, and nothing moved. A failed deposit
+links to its strategy's record, where Deposit is, while a shelf lists the
+strategy, else to its Activity row; a route to choose links to Activity, which
+opens its review. The Strategies tab label counts the items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity;
 Customers and Integration never read the feed and show none. The feed holds the
 newest page of history and any older page a reader loaded, so an older failure
@@ -357,16 +402,12 @@ never submits on Enter. A `TableCell` reads in the secondary ink unless it
 names its own (the theme maps its default `text-text-high` there), and the
 design sets names and amounts in full ink, so those cells say `text-primary`.
 
-Every strategy, DeFi vault or RWA fund, opens one details view
-(`EarnStrategyDetails` in the `StrategyDetailsModal` frame). Providers differ
+Every strategy, DeFi vault or RWA fund, has one record page. Providers differ
 only in data: the composition snapshot discovery attaches, catalogue fields, and
 their entry in `strategy-details-copy.ts` (wording and a source link, never
-figures). Never branch the view on provider and never add a hover popover: the
-info icon opens the modal by click or keyboard. `hasStrategyDetails` is the one
-rule for showing that icon: holdings, a liquidity schedule or published timing,
-never the catalogue term alone, which the row already states. Sections without
-data are hidden and a lone section drops the tab bar; inside a shown section a
-gap is stated, never an invented or zero figure.
+figures). Never branch the page on provider and never add a hover popover: a
+line's disclosure opens by click or keyboard. A fact the strategy does not
+report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.

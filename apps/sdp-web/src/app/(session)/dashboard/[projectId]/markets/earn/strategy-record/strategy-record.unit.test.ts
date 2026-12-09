@@ -1,0 +1,792 @@
+import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
+import type { Operation, OperationSource } from "@sdp/types/operations";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import { describe, expect, it } from "vitest";
+import type { HoldingsStrategy } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-strategy-list";
+import { testEarnOperation } from "@/test/earn-operations";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
+import {
+  findRecordStrategy,
+  type StrategyRecordPositionInput,
+  type StrategyRecordReads,
+  strategyRecordDeployment,
+  strategyRecordFacts,
+  strategyRecordHoldings,
+  strategyRecordIncoming,
+  strategyRecordLastTransaction,
+  strategyRecordRequests,
+  strategyRecordState,
+  strategyRecordWithdrawals,
+} from "./strategy-record";
+
+const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+const KEY = JSON.stringify(["kamino", "vault-steakhouse"]);
+
+function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
+  return {
+    ...earnStrategyParticipation("kamino"),
+    id: "strategy-steakhouse",
+    provider: "kamino",
+    providerReference: "vault-steakhouse",
+    name: "Steakhouse USDC",
+    sourceKind: "defi",
+    depositMints: [USDC],
+    shareMint: "share-steakhouse",
+    apyType: "variable",
+    currentApy: "0.062",
+    liquidityTerm: "instant",
+    riskMetadata: { tvlUsd: 31_000_000, curator: "steakhouse" },
+    status: "active",
+    depositSlippage: null,
+    withdrawalSlippage: null,
+    hostCluster: "devnet",
+    fundable: true,
+    feeSponsored: false,
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-11-01T00:00:00Z",
+    capabilities: { deposit: true, withdraw: true },
+    ...overrides,
+  };
+}
+
+/** A strategy as a provider that publishes nothing but its catalogue row lists it. */
+function bareStrategy(): HoldingsStrategy {
+  const { currentApy: _apy, riskMetadata: _risk, shareMint: _share, ...rest } = strategy();
+  return rest;
+}
+
+function position(
+  overrides: Partial<StrategyRecordPositionInput> = {}
+): StrategyRecordPositionInput {
+  return {
+    id: "position-1",
+    provider: "kamino",
+    providerReference: "vault-steakhouse",
+    closedAt: null,
+    createdAt: "2026-09-02T10:00:00Z",
+    custodyWalletId: "wallet-1",
+    shareMint: "share-steakhouse",
+    shares: "1000",
+    tokenMint: USDC,
+    tokenValue: "1203.92",
+    costBasis: "1200",
+    earned: "3.92",
+    ...overrides,
+  };
+}
+
+function summary(
+  totalsByToken: { costBasis: string | null; earned: string | null; tokenValue?: string }[]
+): Pick<EarnCorePositionSummary, "costBasisCoverage" | "totalsByStrategy" | "totalsByToken"> {
+  const tokenTotals = totalsByToken.map((total) => ({
+    tokenMint: USDC,
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 0,
+    tokenValue: "1845.99",
+    ...total,
+  }));
+  return {
+    costBasisCoverage: "complete",
+    totalsByToken: tokenTotals,
+    totalsByStrategy: [
+      {
+        provider: "kamino",
+        providerReference: "vault-steakhouse",
+        label: "Steakhouse USDC",
+        walletCount: 1,
+        positionCount: 1,
+        totalsByToken: tokenTotals,
+      },
+    ],
+  };
+}
+
+function reads(overrides: Partial<StrategyRecordReads> = {}): StrategyRecordReads {
+  return {
+    positions: [position()],
+    positionsError: false,
+    summary: summary([{ costBasis: "1840", earned: "5.99" }]),
+    movingStrategyKeys: new Set(),
+    settlingStrategyKeys: new Set(),
+    unrecordedShareMints: new Set(),
+    witnessPending: false,
+    refreshing: false,
+    operations: [],
+    feedPending: false,
+    ...overrides,
+  };
+}
+
+function withdrawal(changes: Partial<Operation> & { positionId?: string } = {}): Operation {
+  const { positionId = "position-1", ...rest } = changes;
+  return testEarnOperation({
+    id: `withdraw-${positionId}`,
+    kind: "earn.withdraw",
+    status: "settling",
+    intent: {
+      kind: "earn.withdraw",
+      positionId,
+      amount: { kind: "token", mint: USDC, value: "500" },
+    },
+    ...rest,
+  });
+}
+
+describe("findRecordStrategy", () => {
+  const shelf = [strategy(), strategy({ id: "strategy-preview", hostCluster: "mainnet-beta" })];
+
+  it("finds a strategy any shelf returned while another still reads or failed", () => {
+    expect(
+      findRecordStrategy("strategy-preview", { strategies: shelf, loading: true, failed: true })
+    ).toEqual({ kind: "found", strategy: shelf[1] });
+  });
+
+  it("waits while a shelf reads, and calls a strategy missing only once every shelf answered", () => {
+    const missing = { strategies: shelf, loading: false, failed: false };
+    expect(findRecordStrategy("strategy-gone", { ...missing, loading: true })).toEqual({
+      kind: "loading",
+    });
+    expect(findRecordStrategy("strategy-gone", { ...missing, failed: true })).toEqual({
+      kind: "failed",
+    });
+    expect(findRecordStrategy("strategy-gone", missing)).toEqual({ kind: "not_found" });
+  });
+});
+
+describe("strategyRecordHoldings", () => {
+  it("states the position, its signed ledger figures and its shares", () => {
+    const holdings = strategyRecordHoldings(
+      strategy(),
+      reads({
+        positions: [
+          position(),
+          position({
+            id: "position-2",
+            custodyWalletId: "wallet-2",
+            createdAt: "2026-09-08T10:00:00Z",
+            shares: "839.91",
+            tokenValue: "642.07",
+            earned: "2.07",
+          }),
+        ],
+      })
+    );
+    expect(holdings).toMatchObject({
+      kind: "held",
+      position: {
+        tokenMint: USDC,
+        value: { kind: "value", value: "1845.99" },
+        shares: { kind: "value", value: "1839.91" },
+        earned: { kind: "value", value: "5.99" },
+        deposited: { kind: "value", value: "1840" },
+      },
+    });
+  });
+
+  it("keeps a loss and payouts beyond deposits signed", () => {
+    const holdings = strategyRecordHoldings(
+      strategy(),
+      reads({ summary: summary([{ costBasis: "-120.5", earned: "-3.1" }]) })
+    );
+    expect(holdings).toMatchObject({
+      position: {
+        earned: { kind: "value", value: "-3.1" },
+        deposited: { kind: "value", value: "-120.5" },
+      },
+    });
+  });
+
+  it("refreshes earned while the API withholds it for a settlement, and reads it unread otherwise", () => {
+    const withheld = strategyRecordHoldings(
+      strategy(),
+      reads({ summary: summary([{ costBasis: "1840", earned: null }]) })
+    );
+    expect(withheld).toMatchObject({
+      position: { earned: { kind: "pending" }, deposited: { kind: "value", value: "1840" } },
+    });
+
+    const moving = strategyRecordHoldings(
+      strategy(),
+      reads({
+        summary: summary([{ costBasis: null, earned: null }]),
+        movingStrategyKeys: new Set([KEY]),
+      })
+    );
+    expect(moving).toMatchObject({
+      position: { earned: { kind: "pending" }, deposited: { kind: "pending" } },
+    });
+
+    const settling = strategyRecordHoldings(
+      strategy(),
+      reads({
+        summary: summary([{ costBasis: null, earned: null }]),
+        settlingStrategyKeys: new Set([KEY]),
+      })
+    );
+    expect(settling).toMatchObject({
+      position: { earned: { kind: "settling" }, deposited: { kind: "settling" } },
+    });
+
+    // Until the feed answers, which wait it is cannot be told.
+    const unanswered = strategyRecordHoldings(
+      strategy(),
+      reads({
+        summary: summary([{ costBasis: null, earned: null }]),
+        operations: undefined,
+        feedPending: true,
+      })
+    );
+    expect(unanswered).toMatchObject({
+      position: { earned: { kind: "pending" }, deposited: { kind: "pending" } },
+    });
+
+    const lasting = strategyRecordHoldings(
+      strategy(),
+      reads({ summary: summary([{ costBasis: null, earned: null }]) })
+    );
+    expect(lasting).toMatchObject({
+      position: { earned: { kind: "unread" }, deposited: { kind: "unread" } },
+    });
+  });
+
+  it("waits on the next full read while a targeted read withholds the summary", () => {
+    const holdings = strategyRecordHoldings(
+      strategy(),
+      reads({
+        summary: undefined,
+        lastCertifiedSummary: summary([{ costBasis: "1840", earned: "5.99" }]),
+      })
+    );
+    expect(holdings).toMatchObject({
+      position: { earned: { kind: "pending" }, deposited: { kind: "pending" } },
+    });
+  });
+
+  it("reads every ledger figure unread once a positions read fails over a stale one", () => {
+    expect(strategyRecordHoldings(strategy(), reads({ positionsError: true }))).toMatchObject({
+      position: { earned: { kind: "unread" }, deposited: { kind: "unread" } },
+    });
+  });
+
+  it("is loading or failed until positions read, and holds nothing without an open position", () => {
+    expect(strategyRecordHoldings(strategy(), reads({ positions: undefined }))).toEqual({
+      kind: "loading",
+    });
+    expect(
+      strategyRecordHoldings(strategy(), reads({ positions: undefined, positionsError: true }))
+    ).toEqual({ kind: "failed" });
+    expect(
+      strategyRecordHoldings(
+        strategy(),
+        reads({
+          positions: [
+            position({ closedAt: "2026-10-01T00:00:00Z" }),
+            position({ id: "elsewhere", providerReference: "vault-other" }),
+            position({ id: "escrowed", shares: "0" }),
+          ],
+        })
+      )
+    ).toEqual({ kind: "none", withdrewAll: false });
+  });
+
+  it("says when every position it held in the strategy is closed", () => {
+    expect(
+      strategyRecordHoldings(
+        strategy(),
+        reads({
+          positions: [
+            position({ closedAt: "2026-10-01T00:00:00Z" }),
+            position({ id: "elsewhere", providerReference: "vault-other" }),
+          ],
+        })
+      )
+    ).toEqual({ kind: "none", withdrewAll: true });
+  });
+
+  it("claims no absence without the witness of unrecorded shares", () => {
+    const empty = { positions: [], unrecordedShareMints: undefined };
+    expect(strategyRecordHoldings(strategy(), reads({ ...empty, witnessPending: true }))).toEqual({
+      kind: "loading",
+    });
+    expect(strategyRecordHoldings(strategy(), reads(empty))).toEqual({ kind: "failed" });
+  });
+
+  it("withholds the value while a wallet holds shares no position records", () => {
+    const unrecorded = strategyRecordHoldings(
+      strategy(),
+      reads({ unrecordedShareMints: new Set(["share-steakhouse"]) })
+    );
+    expect(unrecorded).toMatchObject({
+      kind: "held",
+      position: { value: { kind: "unread" }, shares: { kind: "unread" }, wallets: [] },
+    });
+
+    const shelfOnly = strategyRecordHoldings(
+      strategy(),
+      reads({ positions: [], unrecordedShareMints: new Set(["share-steakhouse"]) })
+    );
+    expect(shelfOnly).toMatchObject({ kind: "held", position: { value: { kind: "unread" } } });
+
+    const witnessReading = strategyRecordHoldings(
+      strategy(),
+      reads({ unrecordedShareMints: undefined, witnessPending: true })
+    );
+    expect(witnessReading).toMatchObject({ position: { value: { kind: "pending" } } });
+  });
+
+  it("draws the value and shares refreshing while balances settle", () => {
+    expect(strategyRecordHoldings(strategy(), reads({ refreshing: true }))).toMatchObject({
+      position: { value: { kind: "pending" }, shares: { kind: "pending" } },
+    });
+  });
+
+  it("lists each wallet largest first, dropping a clause it cannot state", () => {
+    const holdings = strategyRecordHoldings(
+      strategy(),
+      reads({
+        positions: [
+          position({
+            id: "small",
+            custodyWalletId: "wallet-small",
+            tokenValue: "50",
+            earned: null,
+          }),
+          position(),
+          position({
+            id: "discovered",
+            custodyWalletId: "wallet-1",
+            createdAt: null,
+            tokenValue: "10",
+            earned: "0.5",
+          }),
+        ],
+        operations: [
+          testEarnOperation({
+            status: "queued",
+            intent: {
+              kind: "earn.deposit",
+              strategyId: "strategy-steakhouse",
+              source: { walletId: "wallet-small" },
+              amount: { mint: USDC, value: "250" },
+            },
+          }),
+        ],
+      })
+    );
+    expect(holdings.kind === "held" && holdings.position.wallets).toEqual([
+      {
+        walletId: "wallet-1",
+        value: { kind: "value", value: "1213.92" },
+        earned: "4.42",
+        since: undefined,
+        incoming: [],
+      },
+      {
+        walletId: "wallet-small",
+        value: { kind: "value", value: "50" },
+        earned: undefined,
+        since: "2026-09-02T10:00:00Z",
+        incoming: [{ mint: USDC, value: "250" }],
+      },
+    ]);
+  });
+});
+
+describe("strategyRecordIncoming", () => {
+  it("sums custody deposits still moving into the strategy, per wallet and mint", () => {
+    const deposit = (id: string, walletId: string, value: string, status: Operation["status"]) =>
+      testEarnOperation({
+        id,
+        status,
+        intent: {
+          kind: "earn.deposit",
+          strategyId: "strategy-steakhouse",
+          source: { walletId },
+          amount: { mint: USDC, value },
+        },
+      });
+    const incoming = strategyRecordIncoming(
+      [
+        deposit("a", "wallet-1", "100", "queued"),
+        deposit("b", "wallet-1", "150.5", "settling"),
+        deposit("c", "wallet-2", "20", "awaiting_signature"),
+        deposit("done", "wallet-1", "999", "completed"),
+        deposit("unsent", "wallet-1", "999", "prepared"),
+        testEarnOperation({
+          id: "external",
+          status: "queued",
+          intent: {
+            kind: "earn.deposit",
+            strategyId: "strategy-steakhouse",
+            source: { ownerAddress: "owner" },
+            amount: { mint: USDC, value: "999" },
+          },
+        }),
+      ],
+      strategy()
+    );
+    expect(incoming.byWallet.get("wallet-1")).toEqual([{ mint: USDC, value: "250.5" }]);
+    expect(incoming.total).toEqual([{ mint: USDC, value: "270.5" }]);
+  });
+});
+
+describe("strategyRecordState", () => {
+  const held = strategyRecordHoldings(strategy(), reads());
+
+  it("reads Withdrawing while an exit is under way, an escrowed-only position included", () => {
+    const withdrawals = strategyRecordWithdrawals(
+      [
+        withdrawal({ positionId: "escrowed" }),
+        withdrawal({ id: "withdraw-2", positionId: "escrowed" }),
+        withdrawal({ id: "done", status: "completed" }),
+        withdrawal({ id: "other", positionId: "position-other" }),
+      ],
+      strategy(),
+      new Set(["escrowed", "position-1"])
+    );
+    expect(withdrawals.map(({ id }) => id)).toEqual(["withdraw-escrowed", "withdraw-2"]);
+    expect(
+      strategyRecordState("available", { kind: "none", withdrewAll: false }, withdrawals)
+    ).toEqual({
+      kind: "withdrawing",
+      count: 2,
+      amount: { mint: USDC, value: "1000" },
+    });
+  });
+
+  it("names no amount while a withdrawal of everything has none", () => {
+    const withdrawals = [
+      withdrawal(),
+      withdrawal({
+        id: "all",
+        intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+      }),
+    ];
+    expect(strategyRecordState("available", held, withdrawals)).toEqual({
+      kind: "withdrawing",
+      count: 2,
+      amount: undefined,
+    });
+  });
+
+  it("matches a withdrawal SDP recorded against the strategy", () => {
+    const recorded = withdrawal({
+      positionId: "untracked",
+      result: {
+        positionId: "untracked",
+        strategyId: "strategy-steakhouse",
+        signature: null,
+        source: { walletId: "wallet-1" },
+        settledAmount: null,
+        settlementOutcome: null,
+      },
+    });
+    expect(strategyRecordWithdrawals([recorded], strategy(), new Set())).toEqual([recorded]);
+    const customer = withdrawal({
+      positionId: "customer",
+      result: {
+        positionId: "customer",
+        strategyId: "strategy-steakhouse",
+        signature: null,
+        source: { ownerAddress: "owner" },
+        settledAmount: null,
+        settlementOutcome: null,
+      },
+    });
+    expect(strategyRecordWithdrawals([customer], strategy(), new Set())).toEqual([]);
+  });
+
+  it("reads Active while held, else open or the reason deposits are closed", () => {
+    expect(strategyRecordState("region_unavailable", held, [])).toEqual({ kind: "active" });
+    expect(strategyRecordState("available", { kind: "none", withdrewAll: false }, [])).toEqual({
+      kind: "open",
+    });
+    expect(strategyRecordState("cluster_unavailable", { kind: "failed" }, [])).toEqual({
+      kind: "closed",
+      availability: "cluster_unavailable",
+    });
+  });
+});
+
+describe("strategyRecordRequests", () => {
+  const request = (id: string, changes: Partial<Operation> = {}) =>
+    withdrawal({
+      id,
+      resourceRef: { kind: "earn.withdrawal_request", id: `request-${id}` },
+      ...changes,
+    });
+  const recorded = (source: OperationSource) => ({
+    positionId: "untracked",
+    strategyId: "strategy-steakhouse",
+    signature: null,
+    source,
+    settledAmount: null,
+    settlementOutcome: null,
+  });
+
+  it("lists waiting requests before returned ones, and paid or plain exits never", () => {
+    const requests = strategyRecordRequests(
+      [
+        request("returned", {
+          status: "cancelled",
+          result: { ...recorded({ walletId: "wallet-2" }), settlementOutcome: "cancelled" },
+        }),
+        request("waiting"),
+        request("paid", { status: "completed" }),
+        request("confirming", { status: "submitted" }),
+        withdrawal({ id: "instant" }),
+        withdrawal({ id: "cancelled-preparation", status: "cancelled" }),
+      ],
+      strategy(),
+      [position()]
+    );
+    expect(
+      requests.map(({ operation, state, walletId }) => [operation.id, state, walletId])
+    ).toEqual([
+      ["waiting", "waiting", "wallet-1"],
+      ["returned", "returned", "wallet-2"],
+    ]);
+  });
+
+  it("keeps to the project's holding: a customer's request in the strategy is not listed", () => {
+    expect(
+      strategyRecordRequests(
+        [
+          request("customer", {
+            intent: {
+              kind: "earn.withdraw",
+              positionId: "customer-position",
+              amount: { kind: "all" },
+            },
+            result: recorded({ ownerAddress: "owner" }),
+          }),
+          request("custody", {
+            intent: { kind: "earn.withdraw", positionId: "untracked", amount: { kind: "all" } },
+            result: recorded({ walletId: "wallet-3" }),
+          }),
+          request("elsewhere", {
+            intent: {
+              kind: "earn.withdraw",
+              positionId: "position-other",
+              amount: { kind: "all" },
+            },
+          }),
+        ],
+        strategy(),
+        [position()]
+      ).map(({ operation, walletId }) => [operation.id, walletId])
+    ).toEqual([["custody", "wallet-3"]]);
+    expect(strategyRecordRequests(undefined, strategy(), [position()])).toEqual([]);
+  });
+
+  /** A solver-queue request in the state the API last recorded, with both of its dates. */
+  const queued = (
+    id: string,
+    status: NonNullable<NonNullable<Operation["result"]>["withdrawalRequest"]>["status"],
+    positionId = "position-1"
+  ) =>
+    request(id, {
+      intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+      result: {
+        ...recorded({ walletId: "wallet-1" }),
+        positionId,
+        withdrawalRequest: {
+          status,
+          paymentCanStartAt: "2026-11-20T12:00:00Z",
+          sharesRecoverableAfter: "2026-11-27T12:00:00Z",
+        },
+      },
+    });
+
+  it("reads each request's state and date from the API's request record, unpaid ones first", () => {
+    const requests = strategyRecordRequests(
+      [
+        queued("pending", "pending"),
+        queued("returning", "cancelling"),
+        queued("fulfillable", "fulfillable"),
+        queued("expired", "expired_cancelable"),
+        request("unobserved"),
+        request("returned", {
+          status: "cancelled",
+          createdAt: "2026-11-02T00:00:00Z",
+          result: { ...recorded({ walletId: "wallet-1" }), settlementOutcome: "cancelled" },
+        }),
+      ],
+      strategy(),
+      [position()]
+    );
+    expect(requests.map(({ operation, state, date }) => [operation.id, state, date])).toEqual([
+      ["expired", "ready", "2026-11-27T12:00:00Z"],
+      ["pending", "waiting", "2026-11-20T12:00:00Z"],
+      ["fulfillable", "waiting", "2026-11-20T12:00:00Z"],
+      ["unobserved", "waiting", undefined],
+      ["returning", "returning", undefined],
+      ["returned", "returned", "2026-11-02T00:00:00Z"],
+    ]);
+  });
+
+  it("lists a recovered request once: the recovery that returned its shares adds no row", () => {
+    const requests = strategyRecordRequests(
+      [
+        withdrawal({
+          id: "recovery",
+          status: "completed",
+          intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+          resourceRef: { kind: "earn.withdrawal_recovery", id: "recovery-action" },
+          result: { ...recorded({ walletId: "wallet-1" }), settlementOutcome: "recovered" },
+        }),
+        withdrawal({
+          id: "recovering",
+          status: "submitted",
+          intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+          resourceRef: { kind: "earn.withdrawal_recovery", id: "recovery-action-2" },
+        }),
+        request("original", {
+          status: "cancelled",
+          result: {
+            ...recorded({ walletId: "wallet-1" }),
+            settlementOutcome: "cancelled",
+            withdrawalRequest: {
+              status: "cancelled",
+              paymentCanStartAt: "2026-11-20T12:00:00Z",
+              sharesRecoverableAfter: "2026-11-27T12:00:00Z",
+            },
+          },
+        }),
+      ],
+      strategy(),
+      [position()]
+    );
+    expect(requests.map(({ operation, state }) => [operation.id, state])).toEqual([
+      ["original", "returned"],
+    ]);
+  });
+
+  it("names the open position a request's shares are set aside from, never a closed one", () => {
+    const requests = strategyRecordRequests(
+      [queued("open", "expired_cancelable"), queued("closed", "expired_cancelable", "position-2")],
+      strategy(),
+      [position(), position({ id: "position-2", closedAt: "2026-11-30T00:00:00Z" })]
+    );
+    expect(requests.map(({ operation, positionId }) => [operation.id, positionId])).toEqual([
+      ["open", "position-1"],
+      ["closed", undefined],
+    ]);
+  });
+});
+
+describe("strategyRecordLastTransaction", () => {
+  it("picks the newest signed custody movement in the strategy", () => {
+    const signed = (id: string, createdAt: string, changes: Partial<Operation> = {}) =>
+      testEarnOperation({
+        id,
+        createdAt,
+        result: {
+          positionId: "position-1",
+          strategyId: "strategy-steakhouse",
+          signature: `sig-${id}`,
+          source: { walletId: "wallet-1" },
+          settledAmount: null,
+          settlementOutcome: null,
+        },
+        ...changes,
+      });
+    const last = strategyRecordLastTransaction(
+      [
+        signed("deposit", "2026-09-08T09:47:00Z"),
+        withdrawal({
+          id: "withdraw",
+          createdAt: "2026-09-19T22:41:00Z",
+          result: {
+            positionId: "position-1",
+            signature: "sig-withdraw",
+            source: { walletId: "wallet-1" },
+            settledAmount: null,
+            settlementOutcome: null,
+          },
+        }),
+        signed("other-strategy", "2026-10-01T00:00:00Z", {
+          intent: {
+            kind: "earn.deposit",
+            strategyId: "strategy-other",
+            source: { walletId: "wallet-1" },
+            amount: { mint: USDC, value: "1" },
+          },
+        }),
+        signed("external", "2026-10-02T00:00:00Z", {
+          intent: {
+            kind: "earn.deposit",
+            strategyId: "strategy-steakhouse",
+            source: { ownerAddress: "owner" },
+            amount: { mint: USDC, value: "1" },
+          },
+        }),
+        testEarnOperation({ id: "unsigned", createdAt: "2026-10-03T00:00:00Z" }),
+      ],
+      strategy(),
+      new Set(["position-1"])
+    );
+    expect(last).toEqual({ signature: "sig-withdraw", at: "2026-09-19T22:41:00Z" });
+    expect(strategyRecordLastTransaction(undefined, strategy(), new Set())).toBeUndefined();
+  });
+});
+
+describe("strategyRecordFacts", () => {
+  it("names every fact a bare strategy lacks, never a zero", () => {
+    expect(strategyRecordFacts(bareStrategy())).toEqual({
+      curator: { kind: "unpublished" },
+      totalDeposits: { kind: "unpublished" },
+      deployed: { kind: "unpublished" },
+      shareMint: { kind: "unpublished" },
+      apy: { kind: "unpublished" },
+    });
+  });
+
+  it("states the facts a strategy carries", () => {
+    expect(
+      strategyRecordFacts(
+        strategy({
+          rate: {
+            value: "0.0702",
+            measure: "apy",
+            basis: "provider_reported",
+            observedAt: "2026-12-09T10:00:00Z",
+            source: { provider: "kamino", providerReference: "vault-steakhouse" },
+          },
+        })
+      )
+    ).toMatchObject({
+      curator: { kind: "value", value: "steakhouse" },
+      totalDeposits: { kind: "value", value: "31000000" },
+      shareMint: { kind: "value", value: "share-steakhouse" },
+      apy: { kind: "value", value: { value: "0.0702", observedAt: "2026-12-09T10:00:00Z" } },
+    });
+  });
+});
+
+describe("strategyRecordDeployment", () => {
+  const composition = {
+    asOf: "2026-12-09T10:00:00Z",
+    fetchedAt: "2026-12-09T10:01:00Z",
+    allocations: [
+      { reserve: "reserve-a", marketName: "Main market", actualPct: "60.25" },
+      { reserve: "reserve-b", marketName: "JLP market", actualPct: "39.35" },
+    ],
+    unallocated: { pct: "0.4" },
+  };
+
+  it("deploys everything but the unallocated share, exactly", () => {
+    const deployed = strategyRecordDeployment({ composition });
+    expect(deployed.kind === "value" && deployed.value.pct).toBe("99.6");
+    expect(deployed.kind === "value" && deployed.value.rows).toHaveLength(3);
+  });
+
+  it("publishes nothing for a snapshot naming no capital", () => {
+    expect(
+      strategyRecordDeployment({
+        composition: { ...composition, allocations: [], unallocated: { pct: "0" } },
+      })
+    ).toEqual({ kind: "unpublished" });
+  });
+});
