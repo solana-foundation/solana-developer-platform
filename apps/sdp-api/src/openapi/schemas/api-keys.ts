@@ -314,7 +314,7 @@ export const updateApiKeyRequestSchema = apiKeyUpdateSchemaBase
   })
   .openapi({ description: "Update API key request body." });
 
-export const rotateApiKeyRequestSchema = apiKeyRotateSchemaBase.openapi({
+export const rotateApiKeyRequestSchema = withOpenApi(apiKeyRotateSchemaBase, {
   description:
     "Rotate API key request body: empty. The old key stops working when the rotation commits.",
 });
