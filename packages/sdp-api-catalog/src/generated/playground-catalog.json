@@ -8564,7 +8564,7 @@
     "list-earn-core-positions": {
       "method": "GET",
       "request": {
-        "path": "/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true",
+        "path": "/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
         "body": null
       },
       "auth": "apiKey",

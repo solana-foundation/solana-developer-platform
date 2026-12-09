@@ -2115,7 +2115,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/deposit", {
 ### Balances
 
 ```typescript
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -35778,7 +35778,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Up to 100 comma-separated earn.movement ids, each an operation's resourceRef.id. Balances are read at or after the slot where they confirmed, and balanceReadContext reports it.
 
-- **`includeSummary`** · `string` · one of `true`, `false` · example `true`
+- **`includeSummary`** · `string` · one of `true`, `false`
 
   true adds summary, which totals every position the filter selects, across all pages, by strategy and by token.
 
@@ -36109,12 +36109,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true' \
+curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36125,7 +36125,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddre
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM&includeSummary=true",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36179,44 +36179,6 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzD
     ],
     "hasMore": false,
     "nextCursor": null,
-    "summary": {
-      "walletCount": 1,
-      "positionCount": 1,
-      "unavailablePositionCount": 0,
-      "totalsByStrategy": [
-        {
-          "provider": "kamino",
-          "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
-          "label": "Steakhouse USDC",
-          "walletCount": 1,
-          "positionCount": 1,
-          "totalsByToken": [
-            {
-              "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "walletCount": 1,
-              "positionCount": 1,
-              "unavailablePositionCount": 0,
-              "tokenValue": "100.37",
-              "costBasis": "100",
-              "earned": "0.37"
-            }
-          ]
-        }
-      ],
-      "totalsByToken": [
-        {
-          "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "walletCount": 1,
-          "positionCount": 1,
-          "unavailablePositionCount": 0,
-          "tokenValue": "100.37",
-          "costBasis": "100",
-          "earned": "0.37"
-        }
-      ],
-      "costBasisCoverage": "complete",
-      "unknownCostBasisPositionCount": 0
-    },
     "coverage": "sdp_tracked_positions"
   },
   "meta": {

@@ -111,39 +111,11 @@ export const EARN_POSITION_DETAIL_EXAMPLE = {
   },
 } satisfies EarnCorePosition;
 
-const EXAMPLE_TOKEN_TOTAL = {
-  tokenMint: EARN_DEVNET_USDC_MINT,
-  walletCount: 1,
-  positionCount: 1,
-  unavailablePositionCount: 0,
-  tokenValue: "100.37",
-  costBasis: "100",
-  earned: "0.37",
-};
-
-/** One wallet's positions with a summary of the holding outside escrow. */
+/** One wallet's tracked positions, including the position with shares in escrow. */
 export const EARN_POSITIONS_EXAMPLE = {
   positions: [EARN_QUEUED_POSITION_EXAMPLE, EARN_POSITION_EXAMPLE],
   hasMore: false,
   nextCursor: null,
-  summary: {
-    walletCount: 1,
-    positionCount: 1,
-    unavailablePositionCount: 0,
-    totalsByStrategy: [
-      {
-        provider: EARN_POSITION_EXAMPLE.provider,
-        providerReference: EARN_POSITION_EXAMPLE.providerReference,
-        label: EARN_POSITION_EXAMPLE.label,
-        walletCount: 1,
-        positionCount: 1,
-        totalsByToken: [EXAMPLE_TOKEN_TOTAL],
-      },
-    ],
-    totalsByToken: [EXAMPLE_TOKEN_TOTAL],
-    costBasisCoverage: "complete",
-    unknownCostBasisPositionCount: 0,
-  },
   coverage: "sdp_tracked_positions",
 } satisfies EarnPositionsResponse;
 

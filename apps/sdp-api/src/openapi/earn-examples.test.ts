@@ -201,19 +201,17 @@ describe("Earn position examples", () => {
       throw new Error("The operation example needs an expired queued withdrawal");
 
     const positionsPath = "/v1/earn/positions";
-    const { positions } = earnPositionsResponseSchema.shape.data.parse(
+    const { positions, summary } = earnPositionsResponseSchema.shape.data.parse(
       publishedExample(positionsPath)
     );
-    expect(document.paths[positionsPath]?.get?.parameters).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          in: "query",
-          name: "ownerAddress",
-          example: EARN_OWNER_ADDRESS_EXAMPLE,
-        }),
-        expect.objectContaining({ in: "query", name: "includeSummary", example: "true" }),
-      ])
+    expect(document.paths[positionsPath]?.get?.parameters).toContainEqual(
+      expect.objectContaining({
+        in: "query",
+        name: "ownerAddress",
+        example: EARN_OWNER_ADDRESS_EXAMPLE,
+      })
     );
+    expect(summary).toBeUndefined();
     for (const position of positions) {
       expect(position.source).toEqual({ ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE });
     }
@@ -247,20 +245,6 @@ describe("Earn position examples", () => {
           ? addDecimalAmounts(position.tokenValue, position.parIntermediate.tokenValue)
           : position.tokenValue;
       expect(position.earned).toBe(expectedEarned(value, position.costBasis));
-    }
-    const summary = page.summary;
-    if (summary === undefined) throw new Error("The positions example needs a summary");
-    const unknown = page.positions.filter((position) => !position.costBasisKnown).length;
-    expect(summary.unknownCostBasisPositionCount).toBe(unknown);
-    expect(summary.costBasisCoverage).toBe(unknown === 0 ? "complete" : "unknown");
-    const totals = [
-      ...summary.totalsByToken,
-      ...summary.totalsByStrategy.flatMap((strategy) => strategy.totalsByToken),
-    ];
-    for (const total of totals) {
-      if (total.unavailablePositionCount > 0) expect(total.tokenValue).toBeUndefined();
-      if (summary.costBasisCoverage === "unknown") expect(total.costBasis).toBeNull();
-      expect(total.earned).toBe(expectedEarned(total.tokenValue, total.costBasis));
     }
     const context = detail.balanceReadContext;
     if (context === undefined) throw new Error("The detail example needs a balance read context");

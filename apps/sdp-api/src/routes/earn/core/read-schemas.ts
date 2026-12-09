@@ -128,14 +128,11 @@ export const earnPositionsQuerySchema = z
     ),
     afterMovementIds:
       earnVaultPositionsQuerySchema.shape.afterMovementIds.describe(AFTER_MOVEMENT_IDS),
-    includeSummary: withOpenApi(
-      booleanFlag
-        .describe(
-          "true adds summary, which totals every position the filter selects, across all pages, by strategy and by token."
-        )
-        .optional(),
-      { param: { example: "true" } }
-    ),
+    includeSummary: booleanFlag
+      .describe(
+        "true adds summary, which totals every position the filter selects, across all pages, by strategy and by token."
+      )
+      .optional(),
     includeOwnerAddresses: booleanFlag
       .describe(
         "With includeSummary=true, true lists the owner addresses behind each summary.totalsByStrategy entry."
