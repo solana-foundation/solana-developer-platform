@@ -15,6 +15,7 @@ import { type Address, address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
+import { providerCallErrorResponse } from "@/services/custody/custody-error-responses";
 import {
   type CustodyProposals,
   type CustodyTransfers,
@@ -378,17 +379,20 @@ function proposalClient(
   return custodyClient({ credential, custodyMode: "byok", admit });
 }
 
-/** A provider answer about a request other than the recorded one is a conflict. */
+/**
+ * A provider answer that does not fit the recorded request becomes the API error a provider call
+ * answers with, keeping its provider, operation and reason. Callers branch on that `AppError`:
+ * a reconciler cancels nothing on a `CONFLICT` record in doubt.
+ */
 export async function refuseMismatchedAnswer<T>(
   call: Promise<T>,
-  mismatch: readonly ProviderCallFailure[],
-  message: string
+  mismatch: readonly ProviderCallFailure[]
 ): Promise<T> {
   try {
     return await call;
   } catch (error) {
     if (error instanceof ProviderCallError && mismatch.includes(error.kind))
-      throw conflict(message);
+      throw providerCallErrorResponse(error);
     throw error;
   }
 }
@@ -406,8 +410,7 @@ async function readRecorded(
       { by: "external_id", id: externalId },
       { wallet: access.wallet, assetId: recorded.assetId }
     ),
-    ["conflict"],
-    "Fireblocks transaction does not match the payment intent"
+    ["conflict"]
   );
 }
 

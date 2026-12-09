@@ -135,15 +135,12 @@ function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
 }
 
 /**
- * A provider answer that is not the recorded sign-only request, shows a broadcast, or carries a
- * signature that is not the wallet's one signature over the prepared transaction is a conflict.
+ * A provider answer that is not the recorded sign-only request or shows a broadcast is a conflict;
+ * a signature that is not the wallet's one signature over the prepared transaction is a custody
+ * error. Both keep the provider's details.
  */
 function answered<T>(call: Promise<T>): Promise<T> {
-  return refuseMismatchedAnswer(
-    call,
-    ["conflict", "invalid_signature"],
-    "Provider proposal does not match its recorded transaction"
-  );
+  return refuseMismatchedAnswer(call, ["conflict", "invalid_signature"]);
 }
 
 /**
