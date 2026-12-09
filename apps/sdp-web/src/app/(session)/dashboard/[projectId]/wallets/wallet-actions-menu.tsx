@@ -116,12 +116,12 @@ export function WalletActionsMenu({
     useWalletActions({
       walletId,
       supportsSignerCheck,
+      isRuntimeExecutionAllowed,
     });
   const [isTestFundsOpen, setTestFundsOpen] = useState(false);
   // The overview renders each wallet's menu twice (cards, and the desktop list), so the dialog
   // hands focus back to this menu's trigger, not the first one carrying the wallet's id.
   const triggerId = useId();
-  const offersTestFundsHere = offersTestFunds && isRuntimeExecutionAllowed;
   const resolvedWalletLabel = formatWalletLabel(walletLabel, walletAddress);
   const resolvedTriggerLabel = triggerLabel ?? t("DashboardCustody.actions");
 
@@ -167,7 +167,7 @@ export function WalletActionsMenu({
               })
             )}
           </DropdownMenuItem>
-          {offersTestFundsHere ? (
+          {offersTestFunds ? (
             <>
               <DropdownMenuSeparator />
               <TestFundsMenuItem
@@ -178,7 +178,7 @@ export function WalletActionsMenu({
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
-      {offersTestFundsHere && canRequestTestFunds ? (
+      {offersTestFunds && canRequestTestFunds ? (
         <GetTestFundsDialog
           isOpen={isTestFundsOpen}
           onClose={() => setTestFundsOpen(false)}

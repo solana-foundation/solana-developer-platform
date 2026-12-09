@@ -19,9 +19,12 @@ export interface WalletOwnershipProof {
 export function useWalletActions({
   walletId,
   supportsSignerCheck = true,
+  isRuntimeExecutionAllowed,
 }: {
   walletId: string;
   supportsSignerCheck?: boolean;
+  /** False for a restricted wallet, which cannot sign and so is never offered test funds. */
+  isRuntimeExecutionAllowed: boolean;
 }) {
   const t = useTranslations();
   const { dashboardAccess, sandboxProject, sdpEnvironment } = useDashboardWorkspace();
@@ -71,8 +74,8 @@ export function useWalletActions({
     });
   };
 
-  // The faucets fund devnet, so only a sandbox project's wallets are offered test funds.
-  const offersTestFunds = sdpEnvironment === "sandbox";
+  // The faucets fund devnet, so only a sandbox project's wallets that can sign are offered test funds.
+  const offersTestFunds = sdpEnvironment === "sandbox" && isRuntimeExecutionAllowed;
   const canRequestTestFunds = dashboardAccess.capabilities.canUseWalletFaucet;
 
   return {
