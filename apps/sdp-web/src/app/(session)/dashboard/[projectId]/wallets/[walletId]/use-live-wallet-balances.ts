@@ -180,9 +180,13 @@ export function watchWalletBalances(
         { method: "GET", cache: "no-store", signal: own.signal }
       );
       if (!response.ok || response.body === null) {
-        // A refused stream (no access, module off) will not start working on retry.
+        // A refused stream (no access, module off) will not start working on retry; a 429 is the
+        // stream quota and backs off like a server error.
         setLive(false);
-        if (response.status >= 400 && response.status < 500) return;
+        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+          if (controller === own) controller = null;
+          return;
+        }
         throw new Error(`balance stream ${response.status}`);
       }
       reconnectDelay = 1_000;

@@ -91,7 +91,8 @@ async function wellKnownTokenAccounts(owner: string): Promise<string[]> {
 }
 
 /**
- * Start the lease listener; each environment's watcher opens on its first lease.
+ * Start the lease listener; each environment's watcher opens on its first lease and closes
+ * once its last lease lapses.
  *
  * @param env - Database bindings for LISTEN and NOTIFY.
  * @param environments - The environments this cron service serves.
@@ -253,21 +254,29 @@ export function startWalletChainWatcher(
     void scan(watch, lease.walletId, fresh);
   }
 
+  /** Drop lapsed leases, retry unfinished ones, and close the socket when none are left. */
+  function sweepWatch(watch: EnvironmentWatch, now: number): void {
+    for (const [walletId, lease] of watch.leases) {
+      if (lease.expiresAt > now) continue;
+      watch.leases.delete(walletId);
+      if (lease.trailingScan !== null) clearTimeout(lease.trailingScan);
+      watch.watcher.unwatch(walletId);
+    }
+    for (const [walletId, lease] of watch.leases) {
+      if (lease.scan !== null) continue;
+      if (!lease.discovered) void scan(watch, walletId, lease);
+      else if (!lease.accepted) subscribeLease(watch, walletId, lease);
+    }
+    // No page watches this environment: close its socket; the next lease opens it again.
+    if (watch.leases.size === 0) {
+      watch.watcher.close();
+      watches.delete(watch.environment);
+    }
+  }
+
   const sweep = setInterval(() => {
     const now = Date.now();
-    for (const watch of watches.values()) {
-      for (const [walletId, lease] of watch.leases) {
-        if (lease.expiresAt > now) continue;
-        watch.leases.delete(walletId);
-        if (lease.trailingScan !== null) clearTimeout(lease.trailingScan);
-        watch.watcher.unwatch(walletId);
-      }
-      for (const [walletId, lease] of watch.leases) {
-        if (lease.scan !== null) continue;
-        if (!lease.discovered) void scan(watch, walletId, lease);
-        else if (!lease.accepted) subscribeLease(watch, walletId, lease);
-      }
-    }
+    for (const watch of watches.values()) sweepWatch(watch, now);
   }, LEASE_SWEEP_MS);
   sweep.unref();
 

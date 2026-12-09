@@ -112,8 +112,3 @@ export function watchWallet(
     },
   };
 }
-
-/** Streams open in this process, for the harness. */
-export function watchedWalletCount(): number {
-  return hub?.entries.size ?? 0;
-}

@@ -207,10 +207,11 @@ export function createClusterAccountWatcher(
     }
   }
 
-  /** Whether every target `key` watches is confirmed on the open socket. */
+  /** Whether `key` watches at least one target and every one is confirmed on the open socket. */
   function keyConfirmed(key: string): boolean {
-    if (!open) return false;
-    for (const target of targetsByKey.get(key) ?? []) {
+    const targets = targetsByKey.get(key);
+    if (!open || !targets || targets.size === 0) return false;
+    for (const target of targets) {
       if (subscriptions.get(target)?.id == null) return false;
     }
     return true;
