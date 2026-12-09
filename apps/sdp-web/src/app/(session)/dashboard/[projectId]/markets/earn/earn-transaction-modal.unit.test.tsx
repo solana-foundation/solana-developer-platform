@@ -353,6 +353,61 @@ describe("Earn operation review", () => {
     expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();
   });
 
+  /** Rewrites the one stored claim's intent in place, as a tampered tab would. */
+  function tamperStoredIntent(change: (intent: Record<string, unknown>) => void): void {
+    const stored = sessionStorage.getItem("sdp:earn:core-actions:v1");
+    const entries = JSON.parse(stored ?? "[]") as Array<{ id: string; value: string }>;
+    const entry = entries[0];
+    if (!entry) throw new Error("No stored claim to tamper with");
+    const claim = JSON.parse(entry.value) as { key: string; intent: Record<string, unknown> };
+    change(claim.intent);
+    entry.value = JSON.stringify(claim);
+    sessionStorage.setItem("sdp:earn:core-actions:v1", JSON.stringify(entries));
+  }
+
+  it("does not send a restored preparation whose intent left the position shown", async () => {
+    mocks.withdraw.mockRejectedValue(new Error("Response outcome unknown"));
+    render(
+      <EarnTransactionModal
+        kind="withdraw"
+        intermediate
+        position={intermediatePosition("10")}
+        onClose={vi.fn()}
+      />
+    );
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "withdrawAll" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    // A claim that still parses but names another position is refused, not sent.
+    tamperStoredIntent((intent) => {
+      intent.positionId = "other-position";
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    expect(mocks.withdraw).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();
+  });
+
+  it("does not send a restored preparation whose typed amount was changed", async () => {
+    mocks.withdraw.mockRejectedValue(new Error("Response outcome unknown"));
+    render(
+      <EarnTransactionModal
+        kind="withdraw"
+        intermediate
+        position={intermediatePosition("10")}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "3" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    // Unlike an All amount, a typed one is the request itself: a changed
+    // value is a different request, never replayed under the kept key.
+    tamperStoredIntent((intent) => {
+      intent.amount = { kind: "intermediate", mint: "intermediate", value: "99" };
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    expect(mocks.withdraw).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();
+  });
+
   it("retires the saved preparation body only after a successful response", async () => {
     mocks.withdraw.mockResolvedValue(operation());
     const view = render(

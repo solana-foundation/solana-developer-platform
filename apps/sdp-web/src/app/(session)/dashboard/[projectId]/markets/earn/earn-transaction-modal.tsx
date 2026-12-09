@@ -36,6 +36,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
+import { storageFingerprint } from "@/lib/idempotency";
 import { createIdempotencyKeyStore } from "@/lib/idempotency-key-store";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useModalFocus } from "@/lib/use-modal-focus";
@@ -115,14 +116,45 @@ const preparationClaimSchema = z.strictObject({
   intent: operationIntentSchema,
 });
 
+/** A claim this dialog cannot vouch for is refused, never sent or rebuilt. */
+function unavailablePreparation(): Error {
+  return new Error(
+    "The saved preparation is unavailable. Check activity before starting another request."
+  );
+}
+
 function restorePreparation(kept: string) {
   try {
     return preparationClaimSchema.parse(JSON.parse(kept));
   } catch {
-    throw new Error(
-      "The saved preparation is unavailable. Check activity before starting another request."
-    );
+    throw unavailablePreparation();
   }
+}
+
+/** The stored intent may only drop an intermediate All amount's live value. */
+function maskLiveAmount(intent: OperationIntent, liveIntermediateAll: boolean): OperationIntent {
+  if (!liveIntermediateAll) return intent;
+  if (intent.kind !== "earn.withdraw" || intent.amount.kind !== "intermediate") return intent;
+  return { ...intent, amount: { kind: "intermediate", mint: intent.amount.mint, value: "" } };
+}
+
+/**
+ * A restored claim replays its stored intent verbatim, so it may only be the
+ * request the dialog is preparing now: every field the user chose must agree,
+ * and a claim that disagrees with the visible choices is refused like a
+ * corrupt one rather than sent. The one exception is an intermediate All
+ * amount, resolved from the live balance when the key was minted — its value
+ * may differ, its mint may not.
+ */
+function retainedIntentAgrees(
+  retained: OperationIntent,
+  current: OperationIntent,
+  liveIntermediateAll: boolean
+): boolean {
+  return (
+    JSON.stringify(maskLiveAmount(retained, liveIntermediateAll)) ===
+    JSON.stringify(maskLiveAmount(current, liveIntermediateAll))
+  );
 }
 
 function durableKey(fingerprint: string, mint?: () => string): string {
@@ -283,20 +315,24 @@ function useEarnPreparation(props: ActionProps) {
     } else {
       intent = withdrawalIntent(props, amount, withdrawAll, withdrawUnit, slippageBps, route);
     }
-    const fingerprint = JSON.stringify([
-      workspace?.selectedProjectId,
-      "prepare",
-      props.kind,
-      props.kind === "deposit" ? props.strategy.id : props.position.id,
-      props.kind === "deposit" ? selectedWallet : props.position.custodyWalletId,
-      tokenMint,
-      props.kind === "withdraw" && props.intermediate === true,
-      withdrawAll ? null : amount,
-      withdrawAll,
-      withdrawUnit,
-      slippage,
-      route ?? null,
-    ]);
+    // Digest the choices before they reach the store: request inputs are kept
+    // only as digests, never as readable material (`storageFingerprint`).
+    const fingerprint = storageFingerprint(
+      JSON.stringify([
+        workspace?.selectedProjectId,
+        "prepare",
+        props.kind,
+        props.kind === "deposit" ? props.strategy.id : props.position.id,
+        props.kind === "deposit" ? selectedWallet : props.position.custodyWalletId,
+        tokenMint,
+        props.kind === "withdraw" && props.intermediate === true,
+        withdrawAll ? null : amount,
+        withdrawAll,
+        withdrawUnit,
+        slippage,
+        route ?? null,
+      ])
+    );
     setBusy(true);
     try {
       // Store the exact request with its key: All can depend on a live balance.
@@ -304,6 +340,17 @@ function useEarnPreparation(props: ActionProps) {
         JSON.stringify({ key: crypto.randomUUID(), intent })
       );
       const retained = restorePreparation(kept);
+      // The stored intent is sent verbatim, so it may only be the request the
+      // dialog just built; anything else is refused like a corrupt claim.
+      if (
+        !retainedIntentAgrees(
+          retained.intent,
+          intent,
+          props.kind === "withdraw" && withdrawAll && props.intermediate === true
+        )
+      ) {
+        throw unavailablePreparation();
+      }
       if (props.kind === "deposit" && form.values.walletId === null && selectedWallet) {
         form.setField("walletId", selectedWallet);
       }
@@ -1322,13 +1369,10 @@ function useEarnOperationActions(
     onPendingChange?.(true);
     setFailure(undefined);
     try {
-      const fingerprint = JSON.stringify([
-        operation.id,
-        action,
-        operation.actionId,
-        operation.version,
-        optionId,
-      ]);
+      // Digest before the store, like every other holder of request inputs.
+      const fingerprint = storageFingerprint(
+        JSON.stringify([operation.id, action, operation.actionId, operation.version, optionId])
+      );
       const key = durableKey(fingerprint);
       const updated = await sendOperationAction(operation, action, optionId, key);
       if (action !== "submit") operationKeys.release(fingerprint, key);
