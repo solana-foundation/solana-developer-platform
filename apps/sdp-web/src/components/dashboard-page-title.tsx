@@ -15,6 +15,8 @@ import { useDashboardPathname } from "@/lib/use-dashboard-project";
  *   stable element (memoized), since a new one each render sets the header again.
  * @param props.badge - Shown after the title on its line (a connection's status). Pass a stable
  *   element (memoized), as with `actions`.
+ * @param props.subline - Shown under the title (a record's facts). Pass a stable element
+ *   (memoized), as with `actions`.
  * @param props.navigationLocked - Makes the back link and the sidebar inert, as a flow does
  *   while a request it cannot replay elsewhere is in flight.
  * @param props.alwaysVisible - Shows the title even where the route hides its own.
@@ -25,6 +27,7 @@ export function DashboardPageTitle({
   mark,
   actions,
   badge,
+  subline,
   navigationLocked,
   alwaysVisible,
 }: {
@@ -32,14 +35,15 @@ export function DashboardPageTitle({
   mark?: ReactNode;
   actions?: ReactNode;
   badge?: ReactNode;
+  subline?: ReactNode;
   navigationLocked?: true;
   alwaysVisible?: true;
 }) {
   const setTitle = useContext(DashboardPageTitleContext);
   const pathname = useDashboardPathname();
   useLayoutEffect(() => {
-    setTitle?.({ pathname, title, mark, actions, badge, navigationLocked, alwaysVisible });
+    setTitle?.({ pathname, title, mark, actions, badge, subline, navigationLocked, alwaysVisible });
     return () => setTitle?.(null);
-  }, [setTitle, pathname, title, mark, actions, badge, navigationLocked, alwaysVisible]);
+  }, [setTitle, pathname, title, mark, actions, badge, subline, navigationLocked, alwaysVisible]);
   return null;
 }

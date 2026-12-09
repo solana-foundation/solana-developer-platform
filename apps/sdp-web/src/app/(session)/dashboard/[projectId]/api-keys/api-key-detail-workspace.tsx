@@ -361,18 +361,22 @@ export function ApiKeyDetailWorkspace({
     apiKey.lastUsedAt === null || lastUsed === null
       ? lastUsed
       : t("DashboardCustody.apiKeyDetail.lastUsed", { time: lastUsed });
+  const environment = t(`DashboardCustody.${apiKey.environment}`);
+  const subline = useMemo(
+    () => <RecordFacts facts={[apiKey.keyPrefix, environment, lastUsedFact]} />,
+    [apiKey.keyPrefix, environment, lastUsedFact]
+  );
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col">
-      <DashboardPageTitle title={apiKey.name} badge={badge} actions={actions} />
+      <DashboardPageTitle
+        title={apiKey.name}
+        badge={badge}
+        actions={actions}
+        subline={subline}
+      />
       <ApiKeyFlashSurface />
       <div className="@container flex min-w-0 flex-col gap-8" data-api-key-detail={apiKey.id}>
-        <p className="-mt-3 text-body text-secondary">
-          <RecordFacts
-            facts={[apiKey.keyPrefix, t(`DashboardCustody.${apiKey.environment}`), lastUsedFact]}
-          />
-        </p>
-
         <RecordSection title={t("DashboardCustody.apiKeyDetail.accessTitle")}>
           <AccessGrid grants={apiKey.grants} offeredActions={offeredActions} t={t} />
         </RecordSection>

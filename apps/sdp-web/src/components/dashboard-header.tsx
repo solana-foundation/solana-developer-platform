@@ -245,6 +245,8 @@ type DashboardTopBarProps = {
   description?: string;
   /** Set after the title on its line (a record's status). */
   badge?: ReactNode;
+  /** Set under a left title (a record's facts). */
+  subline?: ReactNode;
 };
 
 export function HeaderBackAction({
@@ -369,6 +371,7 @@ export function StackedDashboardTopBar({
   mark,
   description,
   badge,
+  subline,
 }: {
   navigation: ReactNode;
   title: string;
@@ -382,6 +385,8 @@ export function StackedDashboardTopBar({
   description?: string;
   /** Set after the title on its line. */
   badge?: ReactNode;
+  /** Its own row under the title, so the action keeps the title's row from md. */
+  subline?: ReactNode;
 }) {
   return (
     <div
@@ -410,6 +415,11 @@ export function StackedDashboardTopBar({
           <PageTitleLine title={title} mark={mark} description={description} badge={badge} />
         </div>
       )}
+      {subline && !hideTitle ? (
+        <div className="col-span-3 row-start-3 min-w-0 text-body text-secondary md:col-span-1 md:col-start-1 md:row-start-2">
+          {subline}
+        </div>
+      ) : null}
       {/* An empty state whose action repeats this one (New, Add) hides it: the shell's
           section is the `page` group and the state carries the attribute. Under a back link
           the design sets the action on the title's row (a contact's Pay, a token's Explorer),
@@ -418,7 +428,8 @@ export function StackedDashboardTopBar({
       {action ? (
         <div
           className={cn(
-            "col-span-3 row-start-3 mt-2 flex items-center justify-start group-has-[[data-hides-page-action]]/page:hidden md:col-span-1 md:col-start-3 md:row-start-1 md:mt-0 md:ml-3 md:has-[[data-align-title]]:self-end",
+            "col-span-3 mt-2 flex items-center justify-start group-has-[[data-hides-page-action]]/page:hidden md:col-span-1 md:col-start-3 md:row-start-1 md:mt-0 md:ml-3 md:has-[[data-align-title]]:self-end",
+            subline ? "row-start-4" : "row-start-3",
             above && "md:self-end"
           )}
         >
@@ -524,6 +535,7 @@ export function DashboardTopBar({
   mark,
   description,
   badge,
+  subline,
 }: DashboardTopBarProps) {
   const centersPageTitle =
     titleVisibility !== "screen-reader-only" &&
@@ -540,6 +552,7 @@ export function DashboardTopBar({
         mark={mark}
         description={description}
         badge={badge}
+        subline={subline}
         action={action}
       />
     );
