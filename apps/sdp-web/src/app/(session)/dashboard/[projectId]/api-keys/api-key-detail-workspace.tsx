@@ -7,7 +7,7 @@ import {
   actionVerbOf,
   grantsCoverAction,
 } from "@sdp/types/actions";
-import type { ApiKeyStatus } from "@sdp/types/api-keys";
+import { type ApiKeyStatus, apiKeyAllows } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
@@ -87,20 +87,11 @@ interface KeyControls {
 }
 
 function keyControls(status: ApiKeyStatus, canManage: boolean): KeyControls {
-  if (!canManage) return { rotate: false, edit: false, revoke: false };
-  switch (status) {
-    case "active":
-      return { rotate: true, edit: true, revoke: true };
-    case "expired":
-      return { rotate: false, edit: true, revoke: true };
-    case "deactivated":
-    case "revoked":
-      return { rotate: false, edit: false, revoke: false };
-    default: {
-      const unknownStatus: never = status;
-      throw new Error(`Unknown API key status: ${String(unknownStatus)}`);
-    }
-  }
+  return {
+    rotate: canManage && apiKeyAllows(status, "rotate"),
+    edit: canManage && apiKeyAllows(status, "edit"),
+    revoke: canManage && apiKeyAllows(status, "revoke"),
+  };
 }
 
 type AccessCell = "held" | "notHeld" | "notOffered";
