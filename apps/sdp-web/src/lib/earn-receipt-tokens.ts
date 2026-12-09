@@ -6,16 +6,20 @@ import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
-import { fetchEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import {
+  fetchAllCursorPages,
+  fetchEarnStrategies,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { compareUnsignedDecimals } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { EarnPositionsQuery } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
 const EMPTY: ReadonlyMap<string, string> = new Map();
 const NO_HOLDINGS: ReadonlyMap<string, EarnReceiptHolding> = new Map();
-/** The API's page ceiling; one custody wallet holds far fewer Earn positions. */
-const WALLET_HOLDINGS_LIMIT = 100;
+/** The API's page ceiling: one custody wallet's holdings almost always fit in one page. */
+const WALLET_HOLDINGS_PAGE_SIZE = 100;
 
 /** Whether this deployment and organization run Earn, so its reads may be made. */
 function useEarnOpenProjectId(): string | null {
@@ -197,12 +201,20 @@ export function withWalletReceiptTokenNames(
 // SWR keeps plain data: its comparison hashes a `Map` as empty, so a read that returned new
 // holdings in one would compare equal to the old and never reach the page.
 async function readWalletPositions(custodyWalletId: string) {
-  // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
-  const page = await earnDashboardClient.positions({
-    walletId: custodyWalletId,
-    limit: WALLET_HOLDINGS_LIMIT,
+  return fetchAllCursorPages({
+    subject: "Earn wallet holdings",
+    pageSize: WALLET_HOLDINGS_PAGE_SIZE,
+    async fetchPage(before) {
+      // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
+      const query: EarnPositionsQuery = {
+        walletId: custodyWalletId,
+        limit: WALLET_HOLDINGS_PAGE_SIZE,
+      };
+      if (before) query.before = before;
+      const page = await earnDashboardClient.positions(query);
+      return { items: page.positions, hasMore: page.hasMore, nextCursor: page.nextCursor };
+    },
   });
-  return page.positions;
 }
 
 /**

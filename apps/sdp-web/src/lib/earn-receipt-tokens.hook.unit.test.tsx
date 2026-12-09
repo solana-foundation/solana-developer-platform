@@ -20,29 +20,31 @@ const shares = (uiAmount: string): CustodyWalletTokenBalance => ({
   decimals: 6,
 });
 
+function position(shareMint: string, count: string) {
+  return {
+    id: `position_${shareMint}`,
+    provider: "kamino",
+    providerReference: "vault",
+    label: `Vault ${shareMint}`,
+    tokenMint: "UsdcMint",
+    shareMint,
+    createdAt: "2026-12-07T00:00:00.000Z",
+    closedAt: null,
+    feeSponsored: false,
+    shares: count,
+    tokenValue: count,
+    source: { walletId: "cwlt_one" },
+    costBasisKnown: true,
+    costBasis: count,
+    earned: "0",
+  };
+}
+
 function servePositions(...shareCounts: string[]) {
   const spy = vi.spyOn(earnDashboardClient, "positions");
   for (const count of shareCounts) {
     spy.mockResolvedValueOnce({
-      positions: [
-        {
-          id: "position_one",
-          provider: "kamino",
-          providerReference: "vault",
-          label: "Steakhouse USDC",
-          tokenMint: "UsdcMint",
-          shareMint: "ShareMint",
-          createdAt: "2026-12-07T00:00:00.000Z",
-          closedAt: null,
-          feeSponsored: false,
-          shares: count,
-          tokenValue: count,
-          source: { walletId: "cwlt_one" },
-          costBasisKnown: true,
-          costBasis: count,
-          earned: "0",
-        },
-      ],
+      positions: [position("ShareMint", count)],
       hasMore: false,
       nextCursor: null,
       coverage: "sdp_tracked_positions",
@@ -64,6 +66,34 @@ describe("useWalletEarnHoldings", () => {
     });
     await waitFor(() => expect(result.current.get("ShareMint")?.shares).toBe("15"));
     expect(positions).toHaveBeenCalledOnce();
+  });
+
+  it("reads every page of a wallet's holdings", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => position(`Mint${index}`, "1"));
+    const positions = vi
+      .spyOn(earnDashboardClient, "positions")
+      .mockResolvedValueOnce({
+        positions: firstPage,
+        hasMore: true,
+        nextCursor: "cursor_one",
+        coverage: "sdp_tracked_positions",
+      })
+      .mockResolvedValueOnce({
+        positions: [position("LaterMint", "2")],
+        hasMore: false,
+        nextCursor: null,
+        coverage: "sdp_tracked_positions",
+      });
+    const { result } = renderHook(() => useWalletEarnHoldings("cwlt_one"), {
+      wrapper: FreshSWRCache,
+    });
+    await waitFor(() => expect(result.current.get("LaterMint")?.label).toBe("Vault LaterMint"));
+    expect(result.current.size).toBe(101);
+    expect(positions).toHaveBeenLastCalledWith({
+      walletId: "cwlt_one",
+      limit: 100,
+      before: "cursor_one",
+    });
   });
 
   // A second deposit pushes a new share count while the holding is cached.
