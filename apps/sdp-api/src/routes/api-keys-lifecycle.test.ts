@@ -36,6 +36,7 @@ const ORGANIZATION_ID = "org_api_key_lifecycle";
 const PROJECT_ID = "prj_api_key_lifecycle";
 const USER_ID = "usr_api_key_lifecycle";
 const TARGET_KEY_ID = "key_lifecycle_target";
+const REPLACEMENT_KEY_ID = "key_lifecycle_replacement";
 const AUDIT_FAILURE_CONSTRAINT = "sdp_test_fail_api_key_audit";
 const RECOVERY_FAILURE_CONSTRAINT = "sdp_test_fail_key_recovery_wake";
 
@@ -44,9 +45,19 @@ let headers: Record<string, string>;
 const errorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 const NO_LONGER_ACTIVE = {
   code: "CONFLICT",
-  message:
-    "This API key is no longer active, so it can't be rotated. If a rotation's response was lost, revoke the replacement and create a new key.",
+  message: "This API key is no longer active, so it can't be rotated; create a new key instead",
 };
+
+function alreadyRotated(replacementKeyId: string) {
+  return {
+    error: {
+      code: "CONFLICT",
+      message: `This API key was already rotated; its replacement is ${replacementKeyId}. If that rotation's response was lost, revoke the replacement and create a new key.`,
+      details: { replacementKeyId },
+    },
+    meta: { requestId: expect.any(String) },
+  };
+}
 
 interface KeyRow {
   id: string;
@@ -59,13 +70,13 @@ interface KeyRow {
 }
 
 async function insertKey(
-  overrides: Partial<KeyRow> & { id: string; keyHash?: string }
+  overrides: Partial<KeyRow> & { id: string; keyHash?: string; rotationDeadline?: string }
 ): Promise<void> {
   await getDb(env).execute(
     `INSERT INTO api_keys
        (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, allowed_ips, status, expires_at,
-        rotated_from)
-     VALUES (?, ?, ?, ?, 'Lifecycle key', 'sk_test_lif', ?, ?, ?, ?, ?, ?)`,
+        rotated_from, rotation_deadline)
+     VALUES (?, ?, ?, ?, 'Lifecycle key', 'sk_test_lif', ?, ?, ?, ?, ?, ?, ?)`,
     [
       overrides.id,
       ORGANIZATION_ID,
@@ -77,6 +88,7 @@ async function insertKey(
       overrides.status ?? "active",
       overrides.expires_at ?? null,
       overrides.rotated_from ?? null,
+      overrides.rotationDeadline ?? null,
     ]
   );
 }
@@ -574,15 +586,42 @@ describe("API key lifecycle", () => {
       expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
     });
 
-    it("refuses a retry of a rotation that already committed, and mints nothing", async () => {
+    it("answers a retry of a committed rotation with its replacement, and mints nothing", async () => {
       await insertKey({ id: TARGET_KEY_ID });
       const { apiKey } = await rotated(TARGET_KEY_ID);
 
       const repeat = await rotate(TARGET_KEY_ID);
 
       expect(repeat.status).toBe(409);
-      expect(errorBody.parse(await repeat.json()).error).toEqual(NO_LONGER_ACTIVE);
+      expect(await repeat.json()).toEqual(alreadyRotated(apiKey.id));
       expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.id)).toEqual([apiKey.id]);
+    });
+
+    it("refuses to rotate a still-active key that has a live replacement, and mints nothing", async () => {
+      await insertKey({ id: TARGET_KEY_ID, rotationDeadline: "2999-01-01T00:00:00.000Z" });
+      await insertKey({ id: REPLACEMENT_KEY_ID, rotated_from: TARGET_KEY_ID });
+
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual(alreadyRotated(REPLACEMENT_KEY_ID));
+      expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.id)).toEqual([
+        REPLACEMENT_KEY_ID,
+      ]);
+    });
+
+    it("refuses to rotate a rotated key once its replacement is revoked", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+      const { apiKey } = await rotated(TARGET_KEY_ID);
+      expect((await revoke(apiKey.id)).status).toBe(200);
+
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(409);
+      expect(errorBody.parse(await response.json()).error).toEqual(NO_LONGER_ACTIVE);
+      expect(
+        (await replacementsOf(TARGET_KEY_ID)).map(({ id, status }) => ({ id, status }))
+      ).toEqual([{ id: apiKey.id, status: "deactivated" }]);
     });
 
     it("mints one replacement when two rotations queue on the key, and refuses the second", async () => {
@@ -602,7 +641,7 @@ describe("API key lifecycle", () => {
       const { apiKey } = successResponseSchema(rotateApiKeyResponseSchema).parse(
         await created.json()
       ).data;
-      expect(errorBody.parse(await refused.json()).error).toEqual(NO_LONGER_ACTIVE);
+      expect(await refused.json()).toEqual(alreadyRotated(apiKey.id));
       expect(
         (await replacementsOf(TARGET_KEY_ID)).map(({ id, status }) => ({ id, status }))
       ).toEqual([{ id: apiKey.id, status: "active" }]);
