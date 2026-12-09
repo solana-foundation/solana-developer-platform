@@ -104,7 +104,7 @@ ENV NEXT_BUILD_STANDALONE=1
 # Fail fast on missing NEXT_PUBLIC_* that are required for the app to function.
 # These are baked into the client bundle at build time, so a missing value
 # silently ships an empty string and the container starts "healthy" but every
-# request fails — a debugging nightmare for self-hosted operators.
+# request fails.
 #
 #  - SDP_API_BASE_URL / API_BASE_URL: api-playground + sdp-api client
 #  - CLERK_PUBLISHABLE_KEY:           Clerk middleware throws 500 on every hit

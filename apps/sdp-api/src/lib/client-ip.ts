@@ -26,8 +26,8 @@ function parseForwardedFor(value: string | undefined): string[] {
  * - "gclb": ingress is restricted to a Google External Application Load
  *   Balancer, which appends the verified client and load-balancer addresses
  *   to any caller-supplied prefix; the next-to-last entry is the client.
- * - "true": a self-hosted ingress replaces caller-supplied forwarding
- *   headers, so the first entry is the client.
+ * - "true": an ingress that replaces caller-supplied forwarding headers,
+ *   so the first entry is the client.
  * - anything else: forwarding headers are caller-controlled; resolve nothing.
  */
 export function resolveClientIp(

@@ -56,9 +56,9 @@ const nextConfig: NextConfig = {
       {
         // Baseline hardening for every route. nosniff and the referrer
         // default are safe universally; HSTS is ignored over plain HTTP, so
-        // self-hosted plain-HTTP deployments are unaffected. No page is
-        // framed, by this app or any other: frame-ancestors is the standard
-        // and X-Frame-Options covers older browsers.
+        // local plain-HTTP runs are unaffected. No page is framed, by this
+        // app or any other: frame-ancestors is the standard and
+        // X-Frame-Options covers older browsers.
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
