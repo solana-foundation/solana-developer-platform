@@ -1,7 +1,9 @@
 -- sdp:migration-compat: breaking
 -- sdp:migration-locks: blocking
--- No CSR row holds key material, and an active CSR names the provider credential
--- id and key version Safe Proxy keeps its signing key under.
+-- No CSR row holds key material, and each status names what it must: a
+-- `generating` row names the provider credential id its key will be kept under
+-- and nothing more; an `active` row also names the key's version and holds the
+-- CSR.
 --
 -- A CSR still holding an encrypted key, or active without both names, is
 -- archived and its key erased: its registration starts again from a new CSR.
@@ -22,10 +24,15 @@ ALTER TABLE fireblocks_csr_requests
     ADD CONSTRAINT fireblocks_csr_requests_key_check
         CHECK (
             encrypted_private_key IS NULL
-            AND (
-                status <> 'active'
-                OR (provider_credential_id IS NOT NULL AND key_version_ref IS NOT NULL)
-            )
+            AND CASE status
+                WHEN 'generating' THEN provider_credential_id IS NOT NULL
+                    AND key_version_ref IS NULL
+                    AND csr_pem IS NULL
+                WHEN 'active' THEN provider_credential_id IS NOT NULL
+                    AND key_version_ref IS NOT NULL
+                    AND csr_pem IS NOT NULL
+                ELSE true
+            END
         );
 
 DROP INDEX idx_fireblocks_csr_pending;
