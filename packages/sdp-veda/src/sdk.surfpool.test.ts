@@ -150,24 +150,11 @@ async function readSurfpoolClock(): Promise<{ slot: bigint; unixTimestamp: bigin
   };
 }
 
-async function setSurfpoolClockUnixSecond(timestamp: bigint): Promise<void> {
-  const account = await rpcCall<{
-    value: { data: [string, "base64"] } | null;
-  }>("getAccountInfo", [CLOCK_SYSVAR, { encoding: "base64", commitment: "confirmed" }]);
-  if (!account.value) throw new Error("Surfpool did not return its Clock sysvar");
-  const data = Buffer.from(account.value.data[0], "base64");
-  if (data.byteLength < 40) {
-    throw new Error(`Surfpool returned a ${data.byteLength}-byte Clock sysvar`);
-  }
-  data.writeBigInt64LE(timestamp, 32);
-  // Surfpool does not support backwards `surfnet_timeTravel`. Updating only
-  // the Clock sysvar is the supported deterministic test control here; no
-  // Veda program, request, escrow, mint or token balance is rewritten.
-  await cheat("surfnet_setAccount", [CLOCK_SYSVAR, { data: data.toString("hex") }]);
-  expect((await readSurfpoolClock()).unixTimestamp).toBe(timestamp);
-}
-
-async function proxyRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function proxyRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  reportedUnixSecond: bigint | undefined
+): Promise<void> {
   if (!RPC_URL) throw new Error("SOLANA_RPC_URL is required for the Veda Surfpool proof");
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
@@ -194,7 +181,7 @@ async function proxyRequest(request: IncomingMessage, response: ServerResponse):
     const requestedSlot = rpcRequest.params?.[0];
     const clock = await readSurfpoolClock();
     if (Number(requestedSlot) === Number(clock.slot)) {
-      payload.result = Number(clock.unixTimestamp) as never;
+      payload.result = Number(reportedUnixSecond ?? clock.unixTimestamp) as never;
     }
   }
 
@@ -203,9 +190,16 @@ async function proxyRequest(request: IncomingMessage, response: ServerResponse):
   response.end(JSON.stringify(payload));
 }
 
-async function startContextAlignedRpc(): Promise<{ url: string; close: () => Promise<void> }> {
+/**
+ * `reportedUnixSecond` changes only the block time this pass-through reports to
+ * the provider for Surfpool's current slot; the chain's own Clock, and every
+ * program execution, stay as they are.
+ */
+async function startContextAlignedRpc(
+  reportedUnixSecond?: bigint
+): Promise<{ url: string; close: () => Promise<void> }> {
   const server = createServer((request, response) => {
-    proxyRequest(request, response).catch((error: unknown) => {
+    proxyRequest(request, response, reportedUnixSecond).catch((error: unknown) => {
       response.statusCode = 500;
       response.setHeader("Content-Type", "application/json");
       response.end(
@@ -557,19 +551,37 @@ describe.skipIf(!ENABLED).each(
 
     const deadlineSeconds = BigInt(requestPlan.expectedRequest.deadlineTimestamp);
     const creationSeconds = BigInt(liveRequest.creationTimestamp);
-    const beforeDeadlineSeconds = creationSeconds + (deadlineSeconds - creationSeconds) / 2n;
-    expect(beforeDeadlineSeconds).toBeGreaterThan(creationSeconds);
-    expect(beforeDeadlineSeconds).toBeLessThan(deadlineSeconds);
+    expect((await readSurfpoolClock()).unixTimestamp).toBeLessThan(deadlineSeconds);
+    expect(deadlineSeconds).toBeGreaterThan(creationSeconds);
 
     // The pinned SDK correctly refuses to *build* a cancellation before its
     // deadline. That guard alone does not prove the deployed queue program's
-    // rule, so first move past the deadline and build the real instruction.
+    // rule. Surfpool 1.7+ refuses writes to the Clock sysvar, so the chain
+    // clock only moves forward: build the real instruction through a
+    // pass-through that reports a post-deadline time to the SDK's `now` read
+    // (getBlockTime(context.slot)), then simulate it against the real,
+    // pre-deadline Clock. The failure must come from Veda's real queue program
+    // and name its deadline rule. A separate URL keeps the SDK's per-endpoint
+    // client and block-time cache apart from the live one.
+    const pastDeadlineRpc = await startContextAlignedRpc(deadlineSeconds + 1n);
+    let earlyCancelPlan: VedaInstructionPlan;
+    try {
+      earlyCancelPlan = await buildVedaQueuedWithdrawalCancelPlan(
+        { cluster: CLUSTER, rpcUrl: pastDeadlineRpc.url },
+        config,
+        { vault, owner: owner.address, request: requestPlan.requestAddress }
+      );
+    } finally {
+      await pastDeadlineRpc.close();
+    }
+    const refused = await simulatePlan(earlyCancelPlan, owner);
+    expect(refused.err).not.toBeNull();
+    expect(refused.logs?.join("\n") ?? "").toMatch(/invalid_queue_parameters|deadline/i);
+    expect(await accountExists(String(requestPlan.requestAddress))).toBe(true);
+
     await travelToUnixSecond(deadlineSeconds + 1n);
-    // Surfpool 1.5 advances its current bank and Clock correctly, but account
-    // reads keep the original fork slot in `context.slot`. Veda intentionally
-    // derives `now` through getBlockTime(context.slot). This local pass-through
-    // aligns only that context with Surfpool's own current slot; account bytes,
-    // block time, instructions and every Veda program execution stay upstream.
+    // Veda derives `now` through getBlockTime(context.slot); the provider
+    // reads through the context-aligned pass-through opened in beforeAll.
     await alignProviderRpcContext();
 
     const expired = await readVedaQueuedWithdrawalRequest(runtime(), config, {
@@ -583,27 +595,6 @@ describe.skipIf(!ENABLED).each(
       owner: owner.address,
       request: requestPlan.requestAddress,
     });
-
-    // Set only the actual Surfpool Clock back before the deadline, then
-    // simulate the exact instruction that will later land. The failure must
-    // come from Veda's real queue program and name its deadline rule—not from
-    // our SDK preflight guard. All Veda-owned state remains untouched.
-    await setSurfpoolClockUnixSecond(beforeDeadlineSeconds);
-    const refused = await simulatePlan(cancelPlan, owner);
-    expect(refused.err).not.toBeNull();
-    expect(refused.logs?.join("\n") ?? "").toMatch(/invalid_queue_parameters|deadline/i);
-    expect(await accountExists(String(requestPlan.requestAddress))).toBe(true);
-
-    await setSurfpoolClockUnixSecond(deadlineSeconds + 1n);
-    expect(
-      (
-        await readVedaQueuedWithdrawalRequest(runtime(), config, {
-          vault,
-          request: requestPlan.requestAddress,
-        })
-      ).status
-    ).toBe("expiredCancelable");
-
     const cancelSignature = await sendPlan(cancelPlan, owner);
     expect(cancelSignature).toBeTruthy();
     const cancelEvents = parseVedaWithdrawalLifecycleEvents(
