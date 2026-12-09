@@ -31,7 +31,8 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
-const OPEN_CSR = `status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})`;
+const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
+  AND csr.provider_credential_id IS NOT NULL AND csr.expires_at > sdp_iso_now()`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -56,9 +57,7 @@ const HOLDS_SECRETS = `(
   OR EXISTS (SELECT 1 FROM helius_rings_connections h
     WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
-    WHERE csr.organization_id = o.id AND csr.status = 'active'
-      AND csr.provider_credential_id IS NOT NULL AND csr.key_version_ref IS NOT NULL
-      AND csr.expires_at > sdp_iso_now())
+    WHERE csr.organization_id = o.id AND ${OPEN_CSR_KEY})
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
@@ -311,9 +310,8 @@ async function retireWithin(
   }
 
   const csrKeys = await tx.execute(
-    `UPDATE fireblocks_csr_requests SET expires_at = sdp_iso_now()
-     WHERE organization_id = ? AND ${OPEN_CSR} AND provider_credential_id IS NOT NULL
-       AND expires_at > sdp_iso_now()`,
+    `UPDATE fireblocks_csr_requests csr SET expires_at = sdp_iso_now()
+     WHERE csr.organization_id = ? AND ${OPEN_CSR_KEY}`,
     [organizationId]
   );
   const privateChannelCredentials = await tx.execute(
