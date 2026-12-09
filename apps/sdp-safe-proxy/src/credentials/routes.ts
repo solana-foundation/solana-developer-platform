@@ -8,7 +8,6 @@ import { inReleaseChannel } from "@/utils";
 import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "./failures";
 import { fireblocksCsr, generateFireblocksKey } from "./fireblocks-csr";
 import {
-  type CredentialWrite,
   credentialWriteSchema,
   type GeneratedKeyWrite,
   generatedFireblocksKey,
@@ -86,10 +85,7 @@ function answered(version: CredentialVersion) {
   return { ref: version.ref, state: version.state };
 }
 
-function credentialWrite(
-  c: Context<AppEnv>,
-  body: z.infer<typeof jsonSchema>
-): { write: CredentialWrite; payload: string } {
+function credentialWrite(c: Context<AppEnv>, body: z.infer<typeof jsonSchema>) {
   const parsed = credentialWriteSchema.safeParse(body);
   if (!parsed.success) throw badRequest("invalid_request");
   const write = parsed.data;
