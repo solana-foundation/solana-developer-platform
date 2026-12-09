@@ -10,7 +10,6 @@ import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { type ScheduledTask, schedule } from "node-cron";
 import { accountPiiCron } from "@/cron/account-pii";
 import { adminAlertEmailsCron } from "@/cron/admin-alert-emails";
-import { coalescedWake } from "@/cron/coalesced-wake";
 import { custodyProviderPoliciesCron } from "@/cron/custody-provider-policies";
 import { deletedOrganizationSecretsCron } from "@/cron/deleted-organization-secrets";
 import { dvpTradesCron } from "@/cron/dvp-trades";
@@ -38,6 +37,7 @@ import { secretRetirementsCron } from "@/cron/secret-retirements";
 import { slackDailyGrowthCron } from "@/cron/slack-daily-growth";
 import { sponsorshipBudgetsCron } from "@/cron/sponsorship-budgets";
 import { subscriptionAuthoritiesCron } from "@/cron/subscription-authorities";
+import { startWalletWakes } from "@/cron/wallet-wakes";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { assertProjectEnvironmentsConfig, environmentAllowed } from "@/lib/production-entitlement";
 import type { BackgroundRunner } from "@/runtime/background";
@@ -228,8 +228,6 @@ async function runSlot(
  * @param deps - Process environment and background runner.
  * @returns A handle that stops every registration, or `null` when cron is disabled here.
  */
-/** The least time between two wallet-change wakes of one job in one environment. */
-const WALLET_WAKE_MIN_INTERVAL_MS = 2_000;
 /**
  * When the hot lane checks a changed wallet. A payment settles only on a finalized read: on
  * mainnet and devnet that follows the confirmed change by a slot or two, so the first checks run
@@ -277,76 +275,35 @@ export function startCron(deps: CronDeps): CronHandle | null {
   // Wallet changes the chain watcher sees wake the work that settles against that wallet, for
   // that wallet only: its payment requests' hot lane and its transfers' chain reads. Hints only:
   // each reads the chain itself, and the full schedules still run.
-  const hotWallets = new Map<SdpEnvironment, Set<string>>();
-  const transferWallets = new Map<SdpEnvironment, Set<string>>();
-  const walletWakes = new Map<SdpEnvironment, { hot: () => void; transfers: () => void }>();
-  const stopWalletWakes: (() => void)[] = [];
-  /**
-   * One environment's wake for per-wallet work: wallets queued since the last run each get
-   * `work`, and the run is handed to the background runner so shutdown waits for it.
-   */
-  const walletWork = (
-    environment: SdpEnvironment,
-    queued: Map<SdpEnvironment, Set<string>>,
-    cron: string,
-    work: (walletId: string) => Promise<void>
-  ) =>
-    coalescedWake(
-      WALLET_WAKE_MIN_INTERVAL_MS,
-      () => {
-        const run = (async () => {
-          const wallets = [...(queued.get(environment) ?? [])];
-          queued.get(environment)?.clear();
-          for (const walletId of wallets) {
-            if (stopping) return;
-            await runWithLogContext({ cron: `${cron}:wallet` }, () =>
-              runWithSystemDatabaseIdentity(`cron:${cron}`, () =>
-                runInEnvironmentClusterScope(environment, () => work(walletId))
-              )
-            );
-          }
-        })();
-        deps.bg.run(run);
-        return run;
+  const walletJob =
+    (cron: string, work: (walletId: string) => Promise<void>) =>
+    (environment: SdpEnvironment, walletId: string) =>
+      runWithLogContext({ cron: `${cron}:wallet` }, () =>
+        runWithSystemDatabaseIdentity(`cron:${cron}`, () =>
+          runInEnvironmentClusterScope(environment, () => work(walletId))
+        )
+      );
+  const walletWakes = startWalletWakes({
+    environments: operationEnvironments,
+    jobs: [
+      {
+        name: paymentRequestsHotCron.name,
+        delaysMs: HOT_LANE_WAKE_DELAYS_MS,
+        work: walletJob(paymentRequestsHotCron.name, (walletId) =>
+          reconcileHotPaymentRequests(deps.env, walletId)
+        ),
       },
-      (error) => getLogger().warn({ error, environment, cron }, "wallet wake failed")
-    );
-  for (const environment of operationEnvironments) {
-    const hot = walletWork(environment, hotWallets, paymentRequestsHotCron.name, (walletId) =>
-      reconcileHotPaymentRequests(deps.env, walletId)
-    );
-    const transfers = walletWork(
-      environment,
-      transferWallets,
-      pendingTransfersCron.name,
-      (walletId) => trackWalletTransfers(deps.env, walletId)
-    );
-    walletWakes.set(environment, { hot: hot.wake, transfers: transfers.wake });
-    stopWalletWakes.push(hot.stop, transfers.stop);
-  }
-
-  // A change arrives at `confirmed`, but a payment settles and a transfer finalizes only on a
-  // finalized read. So each wake is followed by checks spaced to the cluster's finality, and a
-  // newer change of the same wallet restarts them. A follow-up costs one database check once
-  // nothing is waiting on that wallet.
-  const followUps = new Map<string, ReturnType<typeof setTimeout>[]>();
-  const wakeLater = (key: string, delays: readonly number[], wake: () => void) => {
-    for (const timer of followUps.get(key) ?? []) clearTimeout(timer);
-    followUps.set(
-      key,
-      delays.map((delay, index) => {
-        const timer = setTimeout(() => {
-          if (index === delays.length - 1) followUps.delete(key);
-          if (!stopping) wake();
-        }, delay);
-        timer.unref();
-        return timer;
-      })
-    );
-  };
-  stopWalletWakes.push(() => {
-    for (const timers of followUps.values()) for (const timer of timers) clearTimeout(timer);
-    followUps.clear();
+      {
+        name: pendingTransfersCron.name,
+        delaysMs: TRANSFER_WAKE_DELAYS_MS,
+        work: walletJob(pendingTransfersCron.name, (walletId) =>
+          trackWalletTransfers(deps.env, walletId)
+        ),
+      },
+    ],
+    track: (run) => deps.bg.run(run),
+    failed: (error, environment, cron) =>
+      getLogger().warn({ error, environment, cron }, "wallet wake failed"),
   });
 
   // Balance-stream hints for wallets a page or a payer is watching (PRO-2729); idle until the
@@ -358,30 +315,7 @@ export function startCron(deps: CronDeps): CronHandle | null {
       runWithLogContext({ cron: "wallet-chain-watcher" }, () =>
         runInEnvironmentClusterScopeSync(environment, work)
       ),
-    (environment, walletId) => {
-      if (stopping) return;
-      const wakes = walletWakes.get(environment);
-      if (!wakes) return;
-      const queue = (queued: Map<SdpEnvironment, Set<string>>, wake: () => void) => () => {
-        let wallets = queued.get(environment);
-        if (!wallets) {
-          wallets = new Set();
-          queued.set(environment, wallets);
-        }
-        wallets.add(walletId);
-        wake();
-      };
-      wakeLater(
-        `hot ${environment} ${walletId}`,
-        HOT_LANE_WAKE_DELAYS_MS,
-        queue(hotWallets, wakes.hot)
-      );
-      wakeLater(
-        `transfers ${environment} ${walletId}`,
-        TRANSFER_WAKE_DELAYS_MS,
-        queue(transferWallets, wakes.transfers)
-      );
-    }
+    walletWakes.walletChanged
   );
 
   for (const definition of CRON_DEFINITIONS) {
@@ -445,7 +379,7 @@ export function startCron(deps: CronDeps): CronHandle | null {
       for (const task of tasks) {
         task.stop();
       }
-      for (const stopWake of stopWalletWakes) stopWake();
+      walletWakes.stop();
       await Promise.all([
         operationWorker.stop(),
         transactionObserver.stop(),

@@ -28,9 +28,9 @@ import { watchProjectChanges } from "@/services/wallet-watch/stream-hub";
 import type { Env } from "@/types/env";
 
 export const CHANGE_STREAM_LIFETIME_MS = 270_000;
-const HEARTBEAT_MS = 15_000;
+export const HEARTBEAT_MS = 15_000;
 /** Hints waiting on a slow reader past this become one `resync`. */
-const MAX_QUEUED_HINTS = 256;
+export const MAX_QUEUED_HINTS = 256;
 
 /** The read each hint kind's rows need; its owner is the module that must be open to the caller. */
 const KIND_ACTIONS: Record<ChangeKind, Action> = {
@@ -56,76 +56,104 @@ export async function streamProjectChanges(c: Context<{ Bindings: Env }>) {
   c.header("Cache-Control", "no-store");
   c.header("X-Accel-Buffering", "no");
 
-  return streamSSE(c, async (stream) => {
-    let closed = false;
-    let wake: (() => void) | null = null;
-    const queue: ChangeHint[] = [];
-    let resync = false;
-    let announced: boolean | null = null;
-    const poke = () => {
-      const resolve = wake;
-      wake = null;
-      resolve?.();
-    };
+  return streamSSE(c, (stream) =>
+    pumpChangeStream({
+      kinds,
+      watch: (listener, onReconnect) =>
+        watchProjectChanges(c.env, { environment, projectId }, listener, onReconnect),
+      write: (event, data) => stream.writeSSE({ event, data }),
+      keepAlive: () => stream.write(": keep-alive\n\n"),
+      onAbort: (aborted) => stream.onAbort(aborted),
+    })
+  );
+}
 
-    stream.onAbort(() => {
-      closed = true;
-      poke();
-    });
-    const watch = watchProjectChanges(
-      c.env,
-      { environment, projectId },
-      (hint) => {
-        if (!kinds.has(hint.kind)) return;
-        if (queue.length >= MAX_QUEUED_HINTS) resync = true;
-        else queue.push(hint);
-        poke();
-      },
-      () => {
-        resync = true;
-        poke();
-      }
-    );
-    const lifetime = setTimeout(() => {
-      closed = true;
-      poke();
-    }, CHANGE_STREAM_LIFETIME_MS);
-    lifetime.unref?.();
+/** What {@link pumpChangeStream} needs from the hub and the response. */
+export interface ChangeStreamPorts {
+  /** The kinds this caller may receive; other hints are dropped. */
+  kinds: ReadonlySet<ChangeKind>;
+  watch: (
+    listener: (hint: ChangeHint) => void,
+    onReconnect: () => void
+  ) => { listening: () => boolean; stop: () => void };
+  write: (event: string, data: string) => Promise<void>;
+  keepAlive: () => Promise<unknown>;
+  onAbort: (aborted: () => void) => void;
+}
 
-    try {
-      while (!closed) {
-        const live = watch.listening();
-        if (live !== announced) {
-          announced = live;
-          await stream.writeSSE({ event: "status", data: JSON.stringify({ live }) });
-        }
-        if (resync) {
-          resync = false;
-          queue.length = 0;
-          await stream.writeSSE({ event: "resync", data: "{}" });
-          continue;
-        }
-        const hint = queue.shift();
-        if (hint) {
-          await stream.writeSSE({
-            event: "change",
-            data: JSON.stringify({ kind: hint.kind, id: hint.id }),
-          });
-          continue;
-        }
-        const timedOut = await new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(true), HEARTBEAT_MS);
-          timer.unref?.();
-          wake = () => {
-            clearTimeout(timer);
-            resolve(false);
-          };
-        });
-        if (!closed && timedOut) await stream.write(": keep-alive\n\n");
-      }
-    } finally {
-      clearTimeout(lifetime);
-      watch.stop();
-    }
+/**
+ * Forward one project's hints to one response until the caller leaves or the lifetime ends:
+ * `status` whenever the listener's state changes, `change` per hint, one `resync` for a
+ * reconnect or for hints past `MAX_QUEUED_HINTS` a slow reader left queued, and a keep-alive
+ * comment after each quiet `HEARTBEAT_MS`.
+ *
+ * @param ports - The hub watch and the response writer.
+ * @returns Resolves when the stream ends; the watch is stopped either way.
+ */
+export async function pumpChangeStream(ports: ChangeStreamPorts): Promise<void> {
+  let closed = false;
+  let wake: (() => void) | null = null;
+  const queue: ChangeHint[] = [];
+  let resync = false;
+  let announced: boolean | null = null;
+  const poke = () => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+
+  ports.onAbort(() => {
+    closed = true;
+    poke();
   });
+  const watch = ports.watch(
+    (hint) => {
+      if (!ports.kinds.has(hint.kind)) return;
+      if (queue.length >= MAX_QUEUED_HINTS) resync = true;
+      else queue.push(hint);
+      poke();
+    },
+    () => {
+      resync = true;
+      poke();
+    }
+  );
+  const lifetime = setTimeout(() => {
+    closed = true;
+    poke();
+  }, CHANGE_STREAM_LIFETIME_MS);
+  lifetime.unref?.();
+
+  try {
+    while (!closed) {
+      const live = watch.listening();
+      if (live !== announced) {
+        announced = live;
+        await ports.write("status", JSON.stringify({ live }));
+      }
+      if (resync) {
+        resync = false;
+        queue.length = 0;
+        await ports.write("resync", "{}");
+        continue;
+      }
+      const hint = queue.shift();
+      if (hint) {
+        await ports.write("change", JSON.stringify({ kind: hint.kind, id: hint.id }));
+        continue;
+      }
+      const timedOut = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(true), HEARTBEAT_MS);
+        timer.unref?.();
+        wake = () => {
+          clearTimeout(timer);
+          resolve(false);
+        };
+      });
+      if (!closed && timedOut) await ports.keepAlive();
+    }
+  } finally {
+    clearTimeout(lifetime);
+    watch.stop();
+  }
 }

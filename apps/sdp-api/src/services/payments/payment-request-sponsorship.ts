@@ -373,13 +373,22 @@ async function issueSponsoredTransaction(
  * costs only that latency. The wake reads the chain like any slot and authorizes nothing.
  */
 function leaseDestinationWatch(env: Env, request: PaymentRequestRow): void {
-  notifyWalletChannel(env, WALLET_WATCH_CHANNEL, {
-    environment: currentClusterScope().environment,
-    walletId: request.wallet_id,
-    address: request.destination_address,
-  }).catch((error) =>
-    getLogger().warn({ error, paymentRequestId: request.id }, "pay: destination watch lease failed")
-  );
+  // Everything, the scope lookup included, runs inside the promise: the transaction is already
+  // signed and stored, so a lease that cannot be sent must never fail the response.
+  Promise.resolve()
+    .then(() =>
+      notifyWalletChannel(env, WALLET_WATCH_CHANNEL, {
+        environment: currentClusterScope().environment,
+        walletId: request.wallet_id,
+        address: request.destination_address,
+      })
+    )
+    .catch((error) =>
+      getLogger().warn(
+        { error, paymentRequestId: request.id },
+        "pay: destination watch lease failed"
+      )
+    );
 }
 
 /**
