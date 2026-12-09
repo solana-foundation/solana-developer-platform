@@ -9,12 +9,15 @@
  * traffic and however many instances run. A store that fails only costs the sharing: the instance
  * carries on with its own copy and the source, and logs each failed store call.
  */
+import { z } from "zod";
 import type { KVStore } from "@/runtime/kv";
 import { getLogger } from "@/runtime/logger";
 
-export interface RefreshingCacheOptions {
+export interface RefreshingCacheOptions<T> {
   /** Names the value in the shared store; bump its version when the value's shape changes. */
   key: string;
+  /** Validates values read from the shared store. */
+  valueSchema: z.ZodType<T>;
   freshForMs: number;
   /** How long past fresh a copy is still served while a refresh runs. */
   servableForMs: number;
@@ -49,27 +52,37 @@ interface Stored<T> {
   storedAtMs: number;
 }
 
-/** Values from either revision can share the same Redis key and refresh claim. */
-interface SharedStored<T> {
-  value: T;
-  storedAtMs?: number;
-  storedAt?: number;
-}
-
 type StoreCall = "read" | "claim" | "write" | "release";
 
 /** A claim outlives a slow source read, then lapses so a crashed instance cannot hold it. */
 const REFRESH_CLAIM_TTL_SECONDS = 60;
 const CLAIMED_REFRESH_POLL_MS = 250;
+const storedAtMsSchema = z.int();
 
 /**
  * A value kept warm from its source and, given a `kv` on read, shared across instances.
  *
- * @param options - The shared store's key, how long a copy stays fresh and then servable, how
- *   long a failed read holds off the next one, and how long to wait on another instance's refresh.
+ * @param options - The shared store's key and value schema, how long a copy stays fresh and then
+ *   servable, how long a failed read holds off the next one, and how long to wait on another
+ *   instance's refresh.
  * @returns The cache; its `read` answers from memory, the shared store or the source.
  */
-export function createRefreshingCache<T>(options: RefreshingCacheOptions): RefreshingCache<T> {
+export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): RefreshingCache<T> {
+  const sharedEntrySchema = z
+    .object({
+      value: options.valueSchema,
+      storedAtMs: z.unknown().optional(),
+      storedAt: z.unknown().optional(),
+    })
+    .transform(({ value, storedAtMs, storedAt }, ctx): Stored<T> => {
+      // Both revisions share the key. Use the legacy field only when the new one is absent.
+      const timestamp = storedAtMsSchema.safeParse(storedAtMs ?? storedAt);
+      if (!timestamp.success) {
+        ctx.addIssue({ code: "custom", path: ["storedAtMs"], message: "Invalid timestamp" });
+        return z.NEVER;
+      }
+      return { value, storedAtMs: timestamp.data };
+    });
   const claimKey = `${options.key}:refresh`;
   const servableMs = options.freshForMs + options.servableForMs;
   let local: Stored<T> | null = null;
@@ -94,13 +107,8 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
 
   async function readShared(kv: KVStore): Promise<Stored<T> | null> {
     try {
-      const entry = await kv.get<SharedStored<T>>(options.key, "json");
-      if (entry === null) return null;
-      const storedAtMs = entry.storedAtMs ?? entry.storedAt;
-      if (storedAtMs === undefined || !Number.isSafeInteger(storedAtMs)) {
-        throw new Error("Invalid shared cache timestamp");
-      }
-      return { value: entry.value, storedAtMs };
+      const entry = await kv.get<unknown>(options.key, "json");
+      return entry === null ? null : sharedEntrySchema.parse(entry);
     } catch (error) {
       storeFailed("read", error);
       return null;

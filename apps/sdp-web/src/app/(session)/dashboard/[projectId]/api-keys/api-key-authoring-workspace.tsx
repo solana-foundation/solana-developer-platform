@@ -1,8 +1,9 @@
 "use client";
 
-import type { Action } from "@sdp/types/actions";
+import { ACTIONS, type Action } from "@sdp/types/actions";
+import { API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
-import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
+import { normalizeNullableStoredTimestamp, utcTimestampSchema } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { DateTimePicker } from "@sdp/ui/date-picker";
@@ -11,8 +12,9 @@ import { Label } from "@sdp/ui/label";
 import { Textarea } from "@sdp/ui/textarea";
 import { CircleCheck, FileText, Globe, KeyRound, Layers, Search, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState, useTransition } from "react";
+import { type ReactNode, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -25,6 +27,7 @@ import {
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useStepFade } from "@/lib/use-step-fade";
+import { useZodForm } from "@/lib/use-zod-form";
 import { saveApiKeyAuthoringAction } from "./actions";
 import {
   API_KEY_AUTHORING_STEPS,
@@ -40,6 +43,50 @@ import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import { ApiKeyGrantPicker } from "./api-key-grant-picker";
 
 const API_KEYS_PATH = "/dashboard/api-keys";
+
+const apiKeyFormSchema = z.object({
+  name: z.string(),
+  expiresAt: z.string(),
+  walletScope: z.enum(API_KEY_WALLET_SCOPES),
+  selectedWalletIds: z.array(z.string()),
+  grants: z.array(z.enum(ACTIONS)),
+  allowedIps: z.string(),
+});
+
+const savedExpirySchema = z.union([z.literal(""), utcTimestampSchema]);
+
+function apiKeyAuthoringStepSchema(
+  step: ApiKeyAuthoringStep,
+  timeZone: string,
+  t: ReturnType<typeof useTranslations>
+) {
+  const name = apiKeyFormSchema.shape.name.refine((value) => value.trim().length > 0, {
+    message: t("DashboardCustody.apiKeyNameRequired"),
+  });
+  const grants = apiKeyFormSchema.shape.grants.min(1, t("DashboardCustody.apiKeyGrantsRequired"));
+
+  switch (step) {
+    case "details":
+      return apiKeyFormSchema.extend({
+        name,
+        expiresAt: z.string().transform((value, ctx) => {
+          // Untouched keys keep their exact instant, including the later hour of a DST fold.
+          const saved = savedExpirySchema.safeParse(value);
+          if (saved.success) return saved.data;
+          const expiresAt = parseBrowserDateTimePickerValue(value, timeZone);
+          if (expiresAt !== null) return expiresAt;
+          ctx.addIssue({ code: "custom", message: t("DashboardCustody.invalidExpirationDate") });
+          return z.NEVER;
+        }),
+      });
+    case "permissions":
+      return apiKeyFormSchema.extend({ grants });
+    case "wallets":
+      return apiKeyFormSchema;
+    case "review":
+      return apiKeyFormSchema.extend({ name, grants, expiresAt: savedExpirySchema });
+  }
+}
 
 interface ApiKeyAuthoringWorkspaceProps {
   mode: ApiKeyAuthoringMode;
@@ -152,17 +199,20 @@ function WizardProgress({ currentStep }: { currentStep: ApiKeyAuthoringStep }) {
 function DetailsStep({
   draft,
   environment,
-  expiryInput,
-  updateExpiry,
+  timeZone,
+  expiryError,
   update,
 }: {
   draft: ApiKeyAuthoringDraft;
   environment: string;
-  expiryInput: string;
-  updateExpiry: (value: string) => void;
+  timeZone: string;
+  expiryError: string | undefined;
   update: (patch: Partial<ApiKeyAuthoringDraft>) => void;
 }) {
   const t = useTranslations();
+  const expiryInput = utcTimestampSchema.safeParse(draft.expiresAt).success
+    ? dateTimePickerValue(draft.expiresAt, timeZone)
+    : draft.expiresAt;
   return (
     <div>
       <h2 className="text-2xl font-medium text-primary">
@@ -200,8 +250,15 @@ function DetailsStep({
                 id="api-key-expiration"
                 className="mt-2"
                 value={expiryInput}
-                onChange={updateExpiry}
+                onChange={(value) => {
+                  if (value !== expiryInput) update({ expiresAt: value });
+                }}
               />
+              {expiryError ? (
+                <p role="alert" className="mt-2 text-sm text-error">
+                  {expiryError}
+                </p>
+              ) : null}
             </div>
           </div>
         </WorkSection>
@@ -583,9 +640,9 @@ export function ApiKeyAuthoringWorkspace({
   const href = useProjectHref();
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");
-  const [draft, setDraft] = useState(() => draftFromInitialKey(initialKey));
-  const [editedExpiry, setEditedExpiry] = useState<string | null>(null);
-  const expiryInput = editedExpiry ?? dateTimePickerValue(draft.expiresAt, timeZone);
+  const initialDraft = useMemo(() => draftFromInitialKey(initialKey), [initialKey]);
+  const form = useZodForm(apiKeyAuthoringStepSchema(currentStep, timeZone, t), initialDraft);
+  const draft = form.values;
   // A new key's wallet scope follows its grants until the person picks one:
   // an execute grant starts it on Selected wallets (HOO-2099).
   const [walletScopeChosen, setWalletScopeChosen] = useState(mode === "edit");
@@ -606,20 +663,19 @@ export function ApiKeyAuthoringWorkspace({
     if ("walletScope" in patch) {
       setWalletScopeChosen(true);
     }
-    setDraft((current) => {
-      const next = { ...current, ...patch };
-      return patch.grants !== undefined && !walletScopeChosen && !("walletScope" in patch)
-        ? { ...next, walletScope: defaultWalletScopeForGrants(patch.grants) }
-        : next;
-    });
+    form.setFields(
+      patch.grants !== undefined && !walletScopeChosen && !("walletScope" in patch)
+        ? { ...patch, walletScope: defaultWalletScopeForGrants(patch.grants) }
+        : patch
+    );
   };
 
-  const submit = () => {
+  const submit = (validatedDraft: ApiKeyAuthoringDraft) => {
     startTransition(async () => {
       const result = await saveApiKeyAuthoringAction({
         mode,
         keyId: initialKey?.id,
-        draft,
+        draft: validatedDraft,
         grantsTouched,
       });
       if (!result.ok) {
@@ -637,20 +693,16 @@ export function ApiKeyAuthoringWorkspace({
 
   const handlePrimary = () => {
     if (!canContinue || isPending) return;
-    if (currentStep === "details" && editedExpiry !== null) {
-      const expiresAt =
-        editedExpiry === "" ? "" : parseBrowserDateTimePickerValue(editedExpiry, timeZone);
-      if (expiresAt === null) {
-        toast.error(t("DashboardCustody.invalidExpirationDate"), { position: "bottom-right" });
-        return;
-      }
-      update({ expiresAt });
+    const result = form.validate();
+    if (!result.ok) return;
+    if (currentStep === "details" && result.data.expiresAt !== draft.expiresAt) {
+      form.setField("expiresAt", result.data.expiresAt);
     }
     if (currentStep !== "review") {
       setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex + 1]);
       return;
     }
-    submit();
+    submit(result.data);
   };
 
   const handleBack = () => {
@@ -675,8 +727,8 @@ export function ApiKeyAuthoringWorkspace({
               <DetailsStep
                 draft={draft}
                 environment={environment}
-                expiryInput={expiryInput}
-                updateExpiry={setEditedExpiry}
+                timeZone={timeZone}
+                expiryError={form.errors.expiresAt}
                 update={update}
               />
             ) : null}

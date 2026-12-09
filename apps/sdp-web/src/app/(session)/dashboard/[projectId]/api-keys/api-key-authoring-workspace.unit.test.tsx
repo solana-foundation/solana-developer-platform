@@ -72,9 +72,49 @@ async function openAccessStep() {
   return user;
 }
 
+function openExistingKey(expiresAt: string | null = null) {
+  const initialKey: ApiKeyAuthoringExistingKey = {
+    id: "key_1",
+    name: "Payouts",
+    environment: "sandbox",
+    grants: ["transfers.execute"],
+    expiresAt,
+    walletScope: "all",
+    walletIds: [],
+    allowedIps: null,
+  };
+  const user = userEvent.setup();
+  render(
+    <I18nProvider locale="en" messages={getMessages("en")}>
+      <ApiKeyAuthoringWorkspace
+        mode="edit"
+        wallets={WALLETS}
+        offeredActions={STABLE_ACTIONS}
+        initialKey={initialKey}
+      />
+    </I18nProvider>
+  );
+  return user;
+}
+
+async function saveExistingKeyFromDetails(user: ReturnType<typeof userEvent.setup>) {
+  for (let step = 0; step < 3; step++) {
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+  }
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+}
+
+async function setExpiryHour(user: ReturnType<typeof userEvent.setup>, hour: string) {
+  await user.click(screen.getByLabelText("Expiration (optional)"));
+  await user.click(screen.getByRole("combobox", { name: "Time Hours" }));
+  await user.click(screen.getByRole("option", { name: hour }));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("ApiKeyAuthoringWorkspace permissions", () => {
@@ -126,27 +166,7 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
   });
 
   it("opens an existing key on its own grants", async () => {
-    const initialKey: ApiKeyAuthoringExistingKey = {
-      id: "key_1",
-      name: "Payouts",
-      environment: "sandbox",
-      grants: ["transfers.execute"],
-      expiresAt: null,
-      walletScope: "all",
-      walletIds: [],
-      allowedIps: null,
-    };
-    const user = userEvent.setup();
-    render(
-      <I18nProvider locale="en" messages={getMessages("en")}>
-        <ApiKeyAuthoringWorkspace
-          mode="edit"
-          wallets={WALLETS}
-          offeredActions={STABLE_ACTIONS}
-          initialKey={initialKey}
-        />
-      </I18nProvider>
-    );
+    const user = openExistingKey();
     await user.click(screen.getByRole("button", { name: "Continue" }));
 
     const execute = screen.getByRole("checkbox", { name: "Execute on Transfers" });
@@ -181,5 +201,49 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     const draft = vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft;
     expect(draft?.walletScope).toBe("selected");
     expect(draft?.selectedWalletIds).toEqual([WALLET_B.id]);
+  });
+});
+
+describe("ApiKeyAuthoringWorkspace expiry", () => {
+  it("preserves the full instant in the second hour of a DST fold when unchanged", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    vi.mocked(saveApiKeyAuthoringAction).mockResolvedValue({ ok: true, message: "saved" });
+    const expiry = "2026-11-01T06:30:45.123Z";
+    const user = openExistingKey(expiry);
+    await user.click(screen.getByLabelText("Expiration (optional)"));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await saveExistingKeyFromDetails(user);
+
+    expect(vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft.expiresAt).toBe(expiry);
+  });
+
+  it("rejects a DST gap and submits the corrected local time in UTC", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    vi.mocked(saveApiKeyAuthoringAction).mockResolvedValue({ ok: true, message: "saved" });
+    const user = openExistingKey("2026-03-08T06:30:45.123Z");
+    await setExpiryHour(user, "02");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(screen.getByRole("alert").textContent).toBe("Invalid expiration date.");
+    expect(saveApiKeyAuthoringAction).not.toHaveBeenCalled();
+
+    await setExpiryHour(user, "03");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await saveExistingKeyFromDetails(user);
+
+    expect(vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft.expiresAt).toBe(
+      "2026-03-08T07:30:00.000Z"
+    );
+  });
+
+  it("can clear an existing expiry", async () => {
+    vi.mocked(saveApiKeyAuthoringAction).mockResolvedValue({ ok: true, message: "saved" });
+    const user = openExistingKey("2026-11-01T06:30:45.123Z");
+    await user.click(screen.getByLabelText("Expiration (optional)"));
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.keyboard("{Escape}");
+    await saveExistingKeyFromDetails(user);
+
+    expect(vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft.expiresAt).toBe("");
   });
 });
