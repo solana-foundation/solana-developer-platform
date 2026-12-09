@@ -1,4 +1,3 @@
-import { isCredentialSecretVersionReadable } from "@sdp/types/custody";
 import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
@@ -17,12 +16,7 @@ import {
   storablePayload,
 } from "./payload";
 import { credentialIdSchema, versionNumberSchema } from "./ref";
-import {
-  type CredentialStore,
-  CredentialStoreError,
-  type CredentialVersion,
-  type CredentialVersionTarget,
-} from "./store";
+import type { CredentialStore, CredentialVersion, CredentialVersionTarget } from "./store";
 
 const jsonSchema = z.json();
 
@@ -95,20 +89,6 @@ function credentialWrite(c: Context<AppEnv>, body: z.infer<typeof jsonSchema>) {
   return { write, payload };
 }
 
-/** The credential's versions, oldest first; none when the secret does not exist yet. */
-async function versionsOf(
-  store: CredentialStore,
-  credentialId: string,
-  signal: AbortSignal
-): Promise<CredentialVersion[]> {
-  try {
-    return await store.listVersions(credentialId, signal);
-  } catch (error) {
-    if (error instanceof CredentialStoreError && error.failure === "not_found") return [];
-    throw error;
-  }
-}
-
 /** The customer's half joined to the key `generate` stored at `secretRef`, as JSON text to store. */
 async function joinedPayload(
   c: Context<AppEnv>,
@@ -118,15 +98,9 @@ async function joinedPayload(
   write: GeneratedKeyWrite
 ): Promise<string> {
   admitProvider(c, write.provider);
-  const versions = await call((signal) => store.listVersions(credentialId, signal));
-  // The ref names an enabled version of this credential, spelled as `generate` answered it.
-  const keyVersion = versions.find((version) => version.ref === write.secretRef);
-  if (keyVersion === undefined || !isCredentialSecretVersionReadable(keyVersion.state)) {
-    throw notFound();
-  }
-  const apiSecretPem = generatedFireblocksKey(
-    await call((signal) => store.read(keyVersion.ref, signal))
-  );
+  const keyVersion = await call((signal) => store.readFirst(credentialId, signal));
+  if (keyVersion.kind !== "readable" || keyVersion.ref !== write.secretRef) throw notFound();
+  const apiSecretPem = generatedFireblocksKey(keyVersion.payload);
   if (apiSecretPem === null) throw badRequest("credential_payload_invalid");
   const payload = storablePayload({
     provider: write.provider,
@@ -174,24 +148,28 @@ export function credentialRoutes(options: {
     if (!body.success) throw badRequest("invalid_request");
     const { provider } = body.data;
     admitProvider(c, provider);
-    const [stored, ...later] = await call((signal) => versionsOf(store, credentialId, signal));
-    if (stored === undefined) {
-      const apiSecretPem = await generateFireblocksKey();
-      const ref = await call((signal) =>
-        store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal)
-      );
-      return c.json({ ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
+    const first = await call((signal) => store.readFirst(credentialId, signal));
+    switch (first.kind) {
+      case "absent": {
+        const apiSecretPem = await generateFireblocksKey();
+        const ref = await call((signal) =>
+          store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal)
+        );
+        return c.json({ ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
+      }
+      case "unreadable":
+        throw conflict("credential_exists");
+      case "readable": {
+        // A repeat whose first call landed: the same key gives the same CSR.
+        const apiSecretPem = generatedFireblocksKey(first.payload);
+        if (apiSecretPem === null) throw conflict("credential_exists");
+        return c.json({ ref: first.ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
+      }
+      default: {
+        const unreachable: never = first;
+        return unreachable;
+      }
     }
-    // A repeat whose first call landed: the secret holds that call's key and nothing else, and
-    // the same key gives the same CSR.
-    if (later.length > 0 || !isCredentialSecretVersionReadable(stored.state)) {
-      throw conflict("credential_exists");
-    }
-    const apiSecretPem = generatedFireblocksKey(
-      await call((signal) => store.read(stored.ref, signal))
-    );
-    if (apiSecretPem === null) throw conflict("credential_exists");
-    return c.json({ ref: stored.ref, csrPem: fireblocksCsr(apiSecretPem, credentialId) }, 201);
   });
 
   // A whole credential, or with `secretRef` the customer's half of one whose key `generate` made.

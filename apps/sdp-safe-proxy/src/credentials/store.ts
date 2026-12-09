@@ -7,6 +7,11 @@ export interface CredentialVersion {
   state: CredentialSecretVersionState;
 }
 
+export type FirstVersion =
+  | { kind: "absent" }
+  | { kind: "unreadable"; ref: string }
+  | { kind: "readable"; ref: string; payload: string };
+
 /** A version is born enabled; these are the states a caller may move it to. */
 export type CredentialVersionTarget = Exclude<CredentialSecretVersionState, "enabled">;
 
@@ -32,6 +37,7 @@ export interface CredentialStore {
   listVersions(credentialId: string, signal: AbortSignal): Promise<CredentialVersion[]>;
   /** The payload of an enabled exact version; a disabled or destroyed one is `not_found`. */
   read(ref: string, signal: AbortSignal): Promise<string>;
+  readFirst(credentialId: string, signal: AbortSignal): Promise<FirstVersion>;
   /** Follows `CREDENTIAL_SECRET_VERSION_TRANSITIONS`; a repeated change answers the current state. */
   changeVersionState(
     credentialId: string,

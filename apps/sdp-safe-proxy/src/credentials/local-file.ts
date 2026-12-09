@@ -8,6 +8,7 @@ import {
   type CredentialStore,
   type CredentialVersion,
   type CredentialVersionTarget,
+  type FirstVersion,
   storeRefusal,
   storeUnavailable,
 } from "./store";
@@ -165,6 +166,24 @@ export function createLocalFileStore(options: {
           case "disabled":
           case "destroyed":
             throw storeRefusal("not_found");
+          default: {
+            const unreachable: never = version;
+            return unreachable;
+          }
+        }
+      });
+    },
+
+    readFirst(credentialId, signal) {
+      return exclusive(signal, async (): Promise<FirstVersion> => {
+        const version = (await load()).secrets[secretId(location, credentialId)]?.versions[0];
+        if (version === undefined) return { kind: "absent" };
+        switch (version.state) {
+          case "enabled":
+            return { kind: "readable", ref: ref(credentialId, 1), payload: version.payload };
+          case "disabled":
+          case "destroyed":
+            return { kind: "unreadable", ref: ref(credentialId, 1) };
           default: {
             const unreachable: never = version;
             return unreachable;

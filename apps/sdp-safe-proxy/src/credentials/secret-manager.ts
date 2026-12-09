@@ -16,6 +16,7 @@ import {
   type CredentialStoreError,
   type CredentialVersion,
   type CredentialVersionTarget,
+  type FirstVersion,
   storeRefusal,
   storeUnavailable,
 } from "./store";
@@ -309,6 +310,26 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     throw storeUnavailable("secret manager version kept changing");
   }
 
+  async function access(id: CredentialVersionId, signal: AbortSignal): Promise<FirstVersion> {
+    const ref = versionName(location, id);
+    const response = await call("GET", `${ref}:access`, null, signal);
+    if (response.status === 404) return { kind: "absent" };
+    if (response.status === 400) {
+      const status = await errorStatus(response);
+      if (status === FAILED_PRECONDITION) return { kind: "unreadable", ref };
+      throw storeUnavailable(`secret manager 400 ${status}`);
+    }
+    const accessed = await json("secret manager", response, accessedVersionSchema);
+    if (issuedId(accessed.name, id.credentialId).version !== id.version) {
+      throw storeUnavailable("secret manager answered another version");
+    }
+    return {
+      kind: "readable",
+      ref,
+      payload: Buffer.from(accessed.payload.data, "base64").toString("utf8"),
+    };
+  }
+
   return {
     async create(credentialId, provider, payload, signal) {
       const response = await call(
@@ -323,7 +344,9 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
       // Retry contract: a create whose answer was lost can leave the secret with no version; the
       // repeat completes it. Only a secret holding a version is `exists`.
       if (response.status === 409) {
-        if ((await listVersions(credentialId, signal)).length > 0) throw storeRefusal("exists");
+        if ((await access({ credentialId, version: 1 }, signal)).kind !== "absent") {
+          throw storeRefusal("exists");
+        }
       } else {
         await json("secret manager", response, namedResourceSchema);
       }
@@ -339,20 +362,22 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     async read(ref, signal) {
       const id = parseVersionRef(ref, location, projectSpellings);
       if (id === null) throw storeRefusal("invalid_ref");
-      const response = await call("GET", `${versionName(location, id)}:access`, null, signal);
-      if (response.status === 404) throw storeRefusal("not_found");
-      if (response.status === 400) {
-        const status = await errorStatus(response);
-        // Accessing a disabled or destroyed version is refused as a failed precondition.
-        if (status === FAILED_PRECONDITION) throw storeRefusal("not_found");
-        throw storeUnavailable(`secret manager 400 ${status}`);
+      const accessed = await access(id, signal);
+      switch (accessed.kind) {
+        case "readable":
+          return accessed.payload;
+        case "absent":
+        case "unreadable":
+          throw storeRefusal("not_found");
+        default: {
+          const unreachable: never = accessed;
+          return unreachable;
+        }
       }
-      const accessed = await json("secret manager", response, accessedVersionSchema);
-      const answered = issuedId(accessed.name, id.credentialId);
-      if (answered.version !== id.version) {
-        throw storeUnavailable("secret manager answered another version");
-      }
-      return Buffer.from(accessed.payload.data, "base64").toString("utf8");
+    },
+
+    readFirst(credentialId, signal) {
+      return access({ credentialId, version: 1 }, signal);
     },
 
     changeVersionState,
