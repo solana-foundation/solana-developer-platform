@@ -22,7 +22,6 @@ function inChannel(releaseChannel: SdpReleaseChannel, module: SdpModule): boolea
 export function dashboardFlagsAt(releaseChannel: SdpReleaseChannel): DashboardFlags {
   const payments = inChannel(releaseChannel, "payments");
   return {
-    compliance: inChannel(releaseChannel, "compliance"),
     custody: inChannel(releaseChannel, "custody"),
     dvp: inChannel(releaseChannel, "dvp"),
     earn: inChannel(releaseChannel, "earn"),

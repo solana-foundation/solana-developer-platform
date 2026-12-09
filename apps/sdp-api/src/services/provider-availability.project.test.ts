@@ -60,7 +60,6 @@ const MOONPAY_LIVE_KEYS_UNDER_SANDBOX_NAMES = {
   MOONPAY_SANDBOX_SECRET_KEY: "sk_live_project_provider_rule",
 } as const satisfies Partial<Env>;
 const MOONPAY: ProjectProviderRequest = { family: "ramps", provider: "moonpay" };
-const RANGE: ProjectProviderRequest = { family: "compliance", provider: "range" };
 const UPSHIFT: ProjectProviderRequest = { family: "earn", provider: "upshift" };
 const MANAGED_PRIVY: ProjectProviderRequest = {
   family: "custody",
@@ -171,30 +170,6 @@ describe("assertProjectProviderAdmitted", () => {
     );
     await expect(
       admit(projects.sandbox, deploymentEnv(MOONPAY_SANDBOX_CREDENTIALS), MOONPAY)
-    ).resolves.toBeUndefined();
-  });
-
-  it("checks a below-stable compliance provider's channel, entitlement and credentials in that order in a Production project", async () => {
-    providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "experimental" };
-
-    await expect(
-      admit(projects.production, deploymentEnv(BETA_CHANNEL), RANGE)
-    ).rejects.toMatchObject(
-      refusal("Range is not available in this release channel.", "provider_not_in_release_channel")
-    );
-    await expect(admit(projects.production, deploymentEnv({}), RANGE)).rejects.toMatchObject(
-      refusal("Range requires manual activation for this organization.", "provider_not_entitled")
-    );
-    await setProviderOverrides({ compliance: { range: true } });
-    await expect(admit(projects.production, deploymentEnv({}), RANGE)).rejects.toMatchObject(
-      notConfigured("Range is not configured for production projects in this deployment.")
-    );
-    await expect(
-      admit(
-        projects.production,
-        deploymentEnv({ RANGE_API_KEY: "range_project_provider_rule_key" }),
-        RANGE
-      )
     ).resolves.toBeUndefined();
   });
 

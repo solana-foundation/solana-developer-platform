@@ -1,5 +1,5 @@
 import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
-import { COMPLIANCE_PROVIDERS, RAMP_PROVIDERS } from "@sdp/types/provider-access";
+import { RAMP_PROVIDERS } from "@sdp/types/provider-access";
 import type { Context } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "@/types/env";
@@ -35,9 +35,6 @@ describe("provider setup registry", () => {
   it("covers every supported provider in each setup family", () => {
     expect(Object.keys(PROVIDER_SETUP_REGISTRY.custody).sort()).toEqual(
       [...CUSTODY_PROVIDERS].sort()
-    );
-    expect(Object.keys(PROVIDER_SETUP_REGISTRY.compliance).sort()).toEqual(
-      [...COMPLIANCE_PROVIDERS].sort()
     );
     expect(Object.keys(PROVIDER_SETUP_REGISTRY.ramps).sort()).toEqual([...RAMP_PROVIDERS].sort());
   });
@@ -97,22 +94,6 @@ describe("provider setup registry", () => {
       false
     );
     expect(privy.validateSetupPayload({ provider: "privy" }).success).toBe(false);
-  });
-
-  it("checks compliance configuration without screening an address", () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const range = getProviderSetupDefinition("compliance", "range");
-
-    expect(range.setupMode).toBe("contact");
-    expect(range.checkConnection({ env: { RANGE_API_KEY: "range-key" } as Env })).toMatchObject({
-      kind: "configuration",
-      status: "configured",
-    });
-    expect(range.checkConnection({ env: {} as Env })).toMatchObject({
-      kind: "configuration",
-      status: "not_configured",
-    });
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("reports ramps as platform-managed and respects sandbox configuration", () => {

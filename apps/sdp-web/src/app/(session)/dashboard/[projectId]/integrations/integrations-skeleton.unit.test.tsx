@@ -1,4 +1,3 @@
-import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
 import { MANAGED_RPC_PROVIDERS } from "@sdp/types/rpc";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +39,6 @@ describe("integrations catalog skeleton", () => {
       { family: "custody", rows: VISIBLE_CUSTODY_PROVIDERS },
       { family: "rpc", rows: VISIBLE_RPC_PROVIDERS },
       { family: "ramps", rows: rampProvidersInReleaseChannel("experimental").length },
-      { family: "compliance", rows: COMPLIANCE_PROVIDERS.length },
     ]);
   });
 
@@ -50,7 +48,7 @@ describe("integrations catalog skeleton", () => {
       ramps: false,
     });
 
-    expect(sections.map((section) => section.family)).toEqual(["custody", "rpc", "compliance"]);
+    expect(sections.map((section) => section.family)).toEqual(["custody", "rpc"]);
   });
 
   it("draws custody and RPC on the client path before flags arrive", () => {

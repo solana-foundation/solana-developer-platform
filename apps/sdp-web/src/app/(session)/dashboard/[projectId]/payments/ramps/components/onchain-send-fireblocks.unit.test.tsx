@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import type { CounterpartyAccount } from "@sdp/types/counterparties";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -13,6 +12,7 @@ import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { stubClerkSession } from "@/test/clerk";
+import { cryptoWalletAccount } from "@/test/counterparty-accounts";
 import { OnchainSendStepContent } from "./onchain-send-step-content";
 
 beforeEach(() => {
@@ -20,19 +20,12 @@ beforeEach(() => {
 });
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const account: CounterpartyAccount = {
+const account = cryptoWalletAccount({
   id: "account_test",
-  organizationId: "org_test",
-  projectId: "prj_test_sandbox",
   counterpartyId: "cpty_test",
-  accountKind: "crypto_wallet",
   label: "Destination",
   details: { address: "11111111111111111111111111111111" },
-  providerAccountData: {},
-  status: "active",
-  createdAt: "2026-10-20T00:00:00.000Z",
-  updatedAt: "2026-10-20T00:00:00.000Z",
-};
+});
 const managedWallet: PaymentsDashboardWallet = {
   id: "wallet_managed",
   walletId: "provider_managed",
@@ -65,7 +58,6 @@ function wrapper({ children }: { children: ReactNode }) {
         scopeRefreshFallback={null}
         dashboardAccess={resolveDashboardAccess("admin")}
         flags={{
-          compliance: false,
           custody: true,
           dvp: false,
           earn: false,

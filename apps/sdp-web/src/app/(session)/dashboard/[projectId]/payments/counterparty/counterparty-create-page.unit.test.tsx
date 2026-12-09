@@ -113,14 +113,14 @@ describe("counterparty create flow", () => {
     expect(page.props.onCancel).toBe(onClose);
   });
 
-  it("keeps the flagged-address dialog closed until the screening flags one", () => {
+  it("keeps the unsaved-address dialog closed until an address fails to save", () => {
     const modal = flaggedDialog(standalonePage().props.children);
 
     expect(modal.props.isOpen).toBe(false);
   });
 
-  it("holds the form and offers Add anyway or Skip while an address is flagged", () => {
-    mocks.flaggedAddress = { message: "flagged" };
+  it("holds the form and offers Try again or Skip while an address is unsaved", () => {
+    mocks.flaggedAddress = { message: "not saved" };
     const page = standalonePage();
 
     // The contact already exists: a second submit would create it again.
@@ -128,9 +128,9 @@ describe("counterparty create flow", () => {
 
     const modal = flaggedDialog(page.props.children);
     expect(modal.props.isOpen).toBe(true);
-    const [skip, addAnyway] = modal.props.children.props.children[1].props.children;
+    const [skip, tryAgain] = modal.props.children.props.children[1].props.children;
     skip.props.onClick();
-    addAnyway.props.onClick();
+    tryAgain.props.onClick();
     expect(mocks.skipFlaggedAddress).toHaveBeenCalledOnce();
     expect(mocks.attachFlaggedAddress).toHaveBeenCalledOnce();
   });

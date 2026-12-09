@@ -42,7 +42,6 @@ const dashboardShell = vi.hoisted(() => ({
 const DASHBOARD_FLAGS = vi.hoisted(
   () =>
     ({
-      compliance: false,
       custody: false,
       dvp: false,
       earn: false,

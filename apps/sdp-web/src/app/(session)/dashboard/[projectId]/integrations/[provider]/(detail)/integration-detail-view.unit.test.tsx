@@ -256,8 +256,11 @@ describe("IntegrationDetailView", () => {
     );
     const stable = await usesOn("stable");
     expect(stable).toContain(labels.transfers);
-    for (const module of ["issuance", "compliance"] as const) {
-      expect(stable.includes(labels[module]), module).toBe(
+    for (const [use, module] of [
+      ["issuance", "issuance"],
+      ["compliance", "issuance"],
+    ] as const) {
+      expect(stable.includes(labels[use]), use).toBe(
         isModuleInReleaseChannel("stable", module, SDP_RAMP_PROVIDER_MATURITY)
       );
     }

@@ -60,21 +60,20 @@ describe("integrationDisplayState", () => {
     ).toBeNull();
   });
 
-  it.each([
-    { family: "compliance", provider: "range" },
-    { family: "ramps", provider: "moonpay" },
-  ] as const)("shows an available $family provider as provided by SDP", (entry) => {
-    expect(integrationDisplayState({ ...entry, available: true })).toEqual({
-      status: "provided",
-    });
+  it("shows an available ramps provider as provided by SDP", () => {
+    expect(
+      integrationDisplayState({ family: "ramps", provider: "moonpay", available: true })
+    ).toEqual({ status: "provided" });
   });
 
-  it.each([
-    { family: "compliance", provider: "range" },
-    { family: "ramps", provider: "moonpay" },
-  ] as const)("does not list a $family provider the project cannot use", (entry) => {
+  it("does not list a ramps provider the project cannot use", () => {
     expect(
-      integrationDisplayState({ ...entry, available: false, reason: "provider_not_entitled" })
+      integrationDisplayState({
+        family: "ramps",
+        provider: "moonpay",
+        available: false,
+        reason: "provider_not_entitled",
+      })
     ).toBeNull();
   });
 

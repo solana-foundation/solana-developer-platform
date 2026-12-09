@@ -22,7 +22,6 @@ const PRIVY_CONNECTED_IN_BYOK = projectProviderAvailability({
   project: PRODUCTION_PROJECT,
   custody: [{ provider: "privy", modes: ["byok"] }],
   connected: ["privy"],
-  compliance: ["range"],
   ramps: ["moonpay"],
   earn: [],
   rpc: ["helius"],
@@ -61,13 +60,10 @@ afterEach(() => {
 });
 
 describe("IntegrationDetailPage", () => {
-  it.each(["moonpay", "range"])(
-    "404s %s, which has no provider page, before any read",
-    async (provider) => {
-      await expect(renderPage(provider)).rejects.toThrow("NEXT_NOT_FOUND");
-      expect(auth).not.toHaveBeenCalled();
-    }
-  );
+  it("404s a ramp provider, which has no provider page, before any read", async () => {
+    await expect(renderPage("moonpay")).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(auth).not.toHaveBeenCalled();
+  });
 
   it("404s a custody provider the project cannot set up in any mode", async () => {
     await expect(renderPage("turnkey")).rejects.toThrow("NEXT_NOT_FOUND");
@@ -90,7 +86,6 @@ describe("IntegrationDetailPage", () => {
         project: SANDBOX_PROJECT,
         custody: [{ provider: "privy", modes: ["managed"] }],
         connected: [],
-        compliance: [],
         ramps: [],
         earn: [],
         rpc: [],
