@@ -31,7 +31,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { grantModuleRows } from "./api-key-authoring";
+import { grantModuleRows, heldGrantsNotOffered } from "./api-key-authoring";
 import { grantModuleLabel, grantVerbLabel } from "./api-key-grant-labels";
 import {
   apiKeyDisplayStatus,
@@ -105,6 +105,11 @@ function keyControls(status: ApiKeyStatus, canManage: boolean): KeyControls {
 
 type AccessCell = "held" | "notHeld" | "notOffered";
 
+function accessCell(grants: readonly Action[], action: Action | undefined): AccessCell {
+  if (action === undefined) return "notOffered";
+  return grantsCoverAction(grants, action) ? "held" : "notHeld";
+}
+
 function AccessCellMark({ cell }: { cell: AccessCell }) {
   switch (cell) {
     case "held":
@@ -135,7 +140,8 @@ function AccessGrid({
     offeredActions.some((action) => actionVerbOf(action) === verb)
   );
   const columns = { gridTemplateColumns: `minmax(0,1fr) repeat(${verbs.length}, 4rem)` };
-  const listFormat = new Intl.ListFormat(locale, { type: "conjunction" });
+  const listFormat = useMemo(() => new Intl.ListFormat(locale, { type: "conjunction" }), [locale]);
+  const notOffered = heldGrantsNotOffered(grants, offeredActions);
   const heldVerbs = (moduleActions: readonly Action[]): ActionVerb[] =>
     moduleActions.filter((action) => grantsCoverAction(grants, action)).map(actionVerbOf);
 
@@ -176,15 +182,13 @@ function AccessGrid({
               </span>
               {verbs.map((verb) => {
                 const action = row.actions.find((candidate) => actionVerbOf(candidate) === verb);
-                const cell: AccessCell =
-                  action === undefined ? "notOffered" : held.includes(verb) ? "held" : "notHeld";
                 return (
                   <span
                     key={verb}
                     aria-hidden="true"
                     className="flex h-4 items-center justify-center"
                   >
-                    <AccessCellMark cell={cell} />
+                    <AccessCellMark cell={accessCell(grants, action)} />
                   </span>
                 );
               })}
@@ -192,6 +196,23 @@ function AccessGrid({
           );
         })}
       </ul>
+      {notOffered.length > 0 ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <p className="text-meta text-secondary">
+            {t("DashboardCustody.apiKeyDetail.accessNotOffered")}
+          </p>
+          <ul className="flex flex-wrap gap-2">
+            {notOffered.map((action) => (
+              <li
+                key={action}
+                className="rounded-md bg-fill-subtle px-2 py-1 font-mono text-xs text-primary"
+              >
+                {action}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -237,10 +237,9 @@ function HintedPhrase({
   lines: readonly ApiKeyHintLine[] | null;
 }) {
   const locale = useLocale();
+  const listFormat = useMemo(() => new Intl.ListFormat(locale, { type: "conjunction" }), [locale]);
   if (lines === null) return <span>{label}</span>;
-  const spoken = new Intl.ListFormat(locale, { type: "conjunction" }).format(
-    lines.map((line) => line.text)
-  );
+  const spoken = listFormat.format(lines.map((line) => line.text));
   return (
     <TooltipProvider>
       <Tooltip>
@@ -358,6 +357,73 @@ function ApiKeyRow({
   );
 }
 
+function ApiKeysTable({
+  rows,
+  sort,
+  onSort,
+  now,
+  walletsById,
+}: {
+  rows: readonly { apiKey: ApiKeyListItem; expiry: ApiKeyExpiry | null }[];
+  sort: ApiKeySort;
+  onSort: (column: SortColumn) => void;
+  now: number | null;
+  walletsById: ReadonlyMap<string, PaymentsDashboardWallet>;
+}) {
+  const t = useTranslations();
+  return (
+    <Table className="-mx-3 min-w-0 rounded-none border-0 [&_table]:table-fixed">
+      <TableHeader>
+        <TableRow>
+          <SortableHead
+            column="key"
+            sort={sort}
+            onSort={onSort}
+            label={t("DashboardCustody.apiKeysPage.columnKey")}
+          />
+          <SortableHead
+            column="lastUsed"
+            sort={sort}
+            onSort={onSort}
+            label={t("DashboardCustody.apiKeysPage.columnLastUsed")}
+            className={LAST_USED_COLUMN}
+          />
+          <SortableHead
+            column="expires"
+            sort={sort}
+            onSort={onSort}
+            label={t("DashboardCustody.apiKeysPage.columnExpires")}
+            className={EXPIRES_COLUMN}
+          />
+          <TableHead className={cn(PAYMENTS_TABLE_HEAD, "w-10")}>
+            <span className="sr-only">{t("DashboardCustody.apiKeysPage.openKey")}</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(({ apiKey, expiry }) => (
+          <ApiKeyRow
+            key={apiKey.id}
+            apiKey={apiKey}
+            expiry={expiry}
+            now={now}
+            walletsById={walletsById}
+            t={t}
+          />
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+
+/** What the list area shows once the Project has keys. */
+type KeysView = "awaitingClock" | "noMatches" | "table";
+
+function keysView(awaitingClock: boolean, rowCount: number): KeysView {
+  if (awaitingClock) return "awaitingClock";
+  return rowCount === 0 ? "noMatches" : "table";
+}
+
 function EmptyApiKeys() {
   const t = useTranslations();
   const { dashboardAccess } = useDashboardWorkspace();
@@ -396,6 +462,7 @@ export function ApiKeysWorkspace({
   const search = useUrlSearchInput(SEARCH_PARAM, 300, trimSearch);
   const rawExpiryKinds = searchParams.get(EXPIRY_PARAM);
   const expiryKinds = useMemo(() => parseExpiryKinds(rawExpiryKinds), [rawExpiryKinds]);
+  const expiryKindSet = useMemo(() => new Set(expiryKinds), [expiryKinds]);
   const [sort, setSort] = useState<ApiKeySort>(null);
 
   const walletsById = useMemo(
@@ -416,9 +483,9 @@ export function ApiKeysWorkspace({
       .filter(
         ({ apiKey, expiry }) =>
           (needle === "" || matchesSearch(apiKey, needle)) &&
-          (expiryKinds.length === 0 || (expiry !== null && expiryKinds.includes(expiry.kind)))
+          (expiryKindSet.size === 0 || (expiry !== null && expiryKindSet.has(expiry.kind)))
       );
-  }, [apiKeys, collator, expiryKinds, now, search.value, sort]);
+  }, [apiKeys, collator, expiryKindSet, now, search.value, sort]);
 
   const onSort = (column: SortColumn) => {
     setSort((current) =>
@@ -448,60 +515,38 @@ export function ApiKeysWorkspace({
             }
           />
           <div className="@container/api-keys min-w-0">
-            {awaitingClock ? (
-              <ApiKeysTableSkeleton />
-            ) : rows.length === 0 ? (
-              <ListEmptyState
-                message={t("DashboardCustody.apiKeysPage.noMatches")}
-                action={
-                  <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
-                    {t("DashboardCustody.apiKeysPage.clearFilters")}
-                  </Button>
-                }
-              />
-            ) : (
-              <Table className="-mx-3 min-w-0 rounded-none border-0 [&_table]:table-fixed">
-                <TableHeader>
-                  <TableRow>
-                    <SortableHead
-                      column="key"
+            {(() => {
+              const view = keysView(awaitingClock, rows.length);
+              switch (view) {
+                case "awaitingClock":
+                  return <ApiKeysTableSkeleton />;
+                case "noMatches":
+                  return (
+                    <ListEmptyState
+                      message={t("DashboardCustody.apiKeysPage.noMatches")}
+                      action={
+                        <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                          {t("DashboardCustody.apiKeysPage.clearFilters")}
+                        </Button>
+                      }
+                    />
+                  );
+                case "table":
+                  return (
+                    <ApiKeysTable
+                      rows={rows}
                       sort={sort}
                       onSort={onSort}
-                      label={t("DashboardCustody.apiKeysPage.columnKey")}
-                    />
-                    <SortableHead
-                      column="lastUsed"
-                      sort={sort}
-                      onSort={onSort}
-                      label={t("DashboardCustody.apiKeysPage.columnLastUsed")}
-                      className={LAST_USED_COLUMN}
-                    />
-                    <SortableHead
-                      column="expires"
-                      sort={sort}
-                      onSort={onSort}
-                      label={t("DashboardCustody.apiKeysPage.columnExpires")}
-                      className={EXPIRES_COLUMN}
-                    />
-                    <TableHead className={cn(PAYMENTS_TABLE_HEAD, "w-10")}>
-                      <span className="sr-only">{t("DashboardCustody.apiKeysPage.openKey")}</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map(({ apiKey, expiry }) => (
-                    <ApiKeyRow
-                      key={apiKey.id}
-                      apiKey={apiKey}
-                      expiry={expiry}
                       now={now}
                       walletsById={walletsById}
-                      t={t}
                     />
-                  ))}
-                </TableBody>
-              </Table>
-            )}
+                  );
+                default: {
+                  const unknownView: never = view;
+                  throw new Error(`Unknown API keys view: ${String(unknownView)}`);
+                }
+              }
+            })()}
           </div>
         </>
       )}

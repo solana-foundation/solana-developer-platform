@@ -20,7 +20,7 @@ export function useUrlSearchInput(
   const { searchParams, replaceSearchParams } = useDashboardUrlState();
   const [value, setValue] = useState(() => normalize(searchParams.get(param) ?? ""));
   const debounced = useDebounce(normalize(value), debounceMs);
-  const lastUrlValueRef = useRef(normalize(searchParams.get(param) ?? ""));
+  const lastUrlValueRef = useRef(value);
   // Set while the box takes a value from the URL, so its debounce does not write it back.
   const syncingFromUrlRef = useRef<string | null>(null);
 

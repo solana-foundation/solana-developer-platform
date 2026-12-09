@@ -894,6 +894,7 @@
       "accessListLabel": "What this key may do",
       "accessRowModuleVerbs": "{module}, {verbs}",
       "accessRowModuleNone": "{module}, none",
+      "accessNotOffered": "This key also holds grants for modules this deployment doesn't run. They stay on the key.",
       "walletsTitle": "Wallets",
       "noWallets": "This key signs with no wallet.",
       "walletNotListed": "Not among this project's wallets",
