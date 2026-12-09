@@ -81,9 +81,6 @@ export function ApiKeyDetailSkeleton() {
     >
       <div className="flex min-w-0 flex-col gap-8">
         <section className="flex flex-col gap-3.5" data-loading-section="details">
-          <div className="flex h-8 items-center justify-end">
-            <SkeletonBlock className="h-control-sm w-16 rounded-control" />
-          </div>
           <div className="flex flex-col">
             {API_KEY_DETAIL_ROW_IDS.map((id) => (
               <div

@@ -25,6 +25,7 @@ import {
   RecordSection,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -534,10 +535,10 @@ export function ApiKeyDetailWorkspace({
             case "details":
               return (
                 <>
+                  {detailsAside === undefined ? null : (
+                    <DashboardHeaderTabsTrailing>{detailsAside}</DashboardHeaderTabsTrailing>
+                  )}
                   <section className="flex flex-col gap-3.5">
-                    {detailsAside === undefined ? null : (
-                      <div className="flex h-8 items-center justify-end gap-2">{detailsAside}</div>
-                    )}
                     <SectionBody
                       view={views.details}
                       form={(formStage) => <DetailsSectionForm {...formProps(formStage)} />}
