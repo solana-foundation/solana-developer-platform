@@ -6,11 +6,12 @@ import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@sdp/types/safe-proxy"
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { createLocalJWKSet, importPKCS8, type JWTVerifyGetKey, SignJWT } from "jose";
 import { z } from "zod";
-import { type AppDependencies, createApp, type ProviderCredentials } from "@/app";
+import { type AppDependencies, createApp } from "@/app";
 import type { CredentialStore } from "@/credentials/store";
 import { providerSchema } from "@/endpoints/match";
 import { logger, type RequestLogEntry } from "@/logger";
 import { googleCaller } from "@/middleware";
+import type { ProviderCredentials } from "@/provider-auth";
 import { EVERY_PROVIDER_CHANNEL } from "./release-channels";
 
 const AUDIENCE = "https://safe-proxy.mock.invalid";
