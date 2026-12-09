@@ -40,11 +40,15 @@ import { subscriptionAuthoritiesCron } from "@/cron/subscription-authorities";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { assertProjectEnvironmentsConfig, environmentAllowed } from "@/lib/production-entitlement";
 import type { BackgroundRunner } from "@/runtime/background";
-import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import {
+  runInEnvironmentClusterScope,
+  runInEnvironmentClusterScopeSync,
+} from "@/runtime/cluster-scope-runs";
 import { runWithLogContext } from "@/runtime/logger";
 import { startEarnTransactionObserver } from "@/services/jobs/earn-transaction-observer";
 import { observeEarnTransactions } from "@/services/jobs/observe-earn-transactions";
 import { startOperationWorker } from "@/services/jobs/operation-worker";
+import { startWalletChainWatcher } from "@/services/wallet-watch/chain-watcher";
 import type { Env } from "@/types/env";
 import type { CronDefinition, CronRunContext } from "./define-cron";
 import { type CronRegistration, logCronRun } from "./run-event";
@@ -255,6 +259,16 @@ export function startCron(deps: CronDeps): CronHandle | null {
       ),
   });
 
+  // Balance-stream hints for wallets a page is watching (PRO-2729); idle until the first lease.
+  const walletChainWatcher = startWalletChainWatcher(
+    deps.env,
+    operationEnvironments,
+    (environment, work) =>
+      runWithLogContext({ cron: "wallet-chain-watcher" }, () =>
+        runInEnvironmentClusterScopeSync(environment, work)
+      )
+  );
+
   for (const definition of CRON_DEFINITIONS) {
     const enabled = definition.enabled(deps.env);
     for (const environment of registrationEnvironments(definition, deps.env)) {
@@ -316,7 +330,11 @@ export function startCron(deps: CronDeps): CronHandle | null {
       for (const task of tasks) {
         task.stop();
       }
-      await Promise.all([operationWorker.stop(), transactionObserver.stop()]);
+      await Promise.all([
+        operationWorker.stop(),
+        transactionObserver.stop(),
+        walletChainWatcher.stop(),
+      ]);
     },
   };
 }

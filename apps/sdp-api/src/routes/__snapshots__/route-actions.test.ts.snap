@@ -242,6 +242,7 @@ exports[`route actions > pins each route's action 1`] = `
   "wallets.manage PATCH /v1/wallets/:walletId",
   "wallets.manage POST /v1/wallets",
   "wallets.read GET /internal/dashboard/fireblocks/destination-eligibility",
+  "wallets.read GET /internal/dashboard/wallets/:walletId/balance-stream",
   "wallets.read GET /internal/dashboard/wallets/faucet",
   "wallets.read GET /v1/payments/wallets/:walletId/balances",
   "wallets.read GET /v1/wallets",

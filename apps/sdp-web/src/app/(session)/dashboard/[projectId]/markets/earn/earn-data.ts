@@ -144,7 +144,7 @@ interface PositionPage<Position> {
  *   collected so far — a partial portfolio is worse than an error because it
  *   can hide money.
  */
-async function fetchAllCursorPages<T>(input: {
+export async function fetchAllCursorPages<T>(input: {
   /** Names the collection in the thrown pagination errors. */
   subject: string;
   pageSize: number;

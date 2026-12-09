@@ -24,7 +24,11 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
+import {
+  useEarnReceiptTokens,
+  useWalletEarnHoldings,
+  withWalletReceiptTokenNames,
+} from "@/lib/earn-receipt-tokens";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useOpenRow } from "@/lib/use-open-row";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -134,10 +138,13 @@ function WalletActivityDetails({ row }: { row: WalletActivityRow }) {
  * the other side and the explorer; one row is open at a time.
  */
 export function WalletActivityTable({
+  custodyWalletId,
   rows,
   symbols,
   issued,
 }: {
+  /** The custody wallet (`cwlt_…`), whose Earn holdings name its receipt tokens. */
+  custodyWalletId: string;
   rows: readonly WalletActivityRow[];
   symbols: Record<string, string>;
   /** The project's issued tokens by mint; their mints never read as unknown. */
@@ -151,7 +158,9 @@ export function WalletActivityTable({
   const incoming = t("DashboardCustody.incoming");
   const outgoing = t("DashboardCustody.outgoing");
   const detailsLabel = t("DashboardCustody.walletActivityDetails");
-  const names = withReceiptTokenNames(symbols, useEarnReceiptTokens());
+  // The same holdings read the Overview's balances make: SWR shares it by key.
+  const holdings = useWalletEarnHoldings(custodyWalletId);
+  const names = withWalletReceiptTokenNames(symbols, useEarnReceiptTokens(), holdings);
   return (
     <div className="overflow-x-auto -mx-3">
       <Table
@@ -220,6 +229,7 @@ export function WalletActivityTable({
                         <UnknownMintBadge
                           mint={row.mint}
                           issued={Boolean(row.mint && row.mint in issued)}
+                          receiptToken={Boolean(row.mint && holdings.has(row.mint))}
                         />
                       </span>
                     ) : (

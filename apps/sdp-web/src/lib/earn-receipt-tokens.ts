@@ -1,12 +1,33 @@
 "use client";
 
+import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { useParams } from "next/navigation";
+import { useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
-import { fetchEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import {
+  fetchAllCursorPages,
+  fetchEarnStrategies,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { compareUnsignedDecimals } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { EarnPositionsQuery } from "@/lib/earn-client";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
 const EMPTY: ReadonlyMap<string, string> = new Map();
+const NO_HOLDINGS: ReadonlyMap<string, EarnReceiptHolding> = new Map();
+/** The API's page ceiling: one custody wallet's holdings almost always fit in one page. */
+const WALLET_HOLDINGS_PAGE_SIZE = 100;
+
+/** Whether this deployment and organization run Earn, so its reads may be made. */
+function useEarnOpenProjectId(): string | null {
+  const workspace = useOptionalDashboardWorkspace();
+  const projectId = useParams<{ projectId?: string }>()?.projectId;
+  const earnOpen = workspace?.flags.markets === true && workspace.flags.earn;
+  return earnOpen && projectId ? projectId : null;
+}
 
 /**
  * The receipt tokens SDP's own Earn vaults mint, keyed by mint, valued by the strategy's name.
@@ -44,10 +65,8 @@ async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
  * @returns Receipt-token mints mapped to their strategy's name.
  */
 export function useEarnReceiptTokens(): ReadonlyMap<string, string> {
-  const workspace = useOptionalDashboardWorkspace();
-  const projectId = useParams<{ projectId?: string }>()?.projectId;
-  const earnOpen = workspace?.flags.markets === true && workspace.flags.earn;
-  const key = earnOpen && projectId ? earnQueryKeys.receiptTokens(projectId) : null;
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
   const { data } = useSWR(key, readReceiptTokens, {
     revalidateOnFocus: false,
     dedupingInterval: 10 * 60_000,
@@ -69,4 +88,192 @@ export function withReceiptTokenNames(
   receiptTokens: ReadonlyMap<string, string>
 ): Record<string, string> {
   return { ...symbols, ...Object.fromEntries(receiptTokens) };
+}
+
+/** One custody wallet's Earn holding, as its receipt-token balance row shows it. */
+export interface EarnReceiptHolding {
+  /** The strategy's name. */
+  label: string;
+  /** The deposit token `tokenValue` is in. */
+  tokenMint: string;
+  /** Shares SDP counts in the position; absent when the provider read failed. */
+  shares?: string;
+  /** The shares' value in the deposit token; absent when the provider read failed. */
+  tokenValue?: string;
+}
+
+/**
+ * A wallet's Earn holdings by receipt-token mint. A mint held in two positions (a vault SDP
+ * reopened) has no single figure to show, so it keeps its name and drops its value.
+ *
+ * @param positions - The wallet's positions, from `GET /v1/earn/positions?walletId=`.
+ * @returns Each share mint mapped to its holding.
+ */
+export function receiptHoldingsFromPositions(
+  positions: readonly Pick<
+    EarnCorePosition,
+    "label" | "shareMint" | "tokenMint" | "shares" | "tokenValue"
+  >[]
+): ReadonlyMap<string, EarnReceiptHolding> {
+  const holdings = new Map<string, EarnReceiptHolding>();
+  for (const position of positions) {
+    const first = holdings.get(position.shareMint);
+    if (first) {
+      holdings.set(position.shareMint, { label: first.label, tokenMint: first.tokenMint });
+      continue;
+    }
+    const holding: EarnReceiptHolding = { label: position.label, tokenMint: position.tokenMint };
+    if (position.shares !== undefined) holding.shares = position.shares;
+    if (position.tokenValue !== undefined) holding.tokenValue = position.tokenValue;
+    holdings.set(position.shareMint, holding);
+  }
+  return holdings;
+}
+
+/**
+ * A receipt-token balance's value in its deposit token. Shown only when the position counts
+ * exactly the shares the wallet holds on chain: a quote-based provider's value does not scale
+ * to another share count, and shares in flight (a pending withdrawal) leave the position's
+ * figures, so any other balance has no value SDP can state.
+ *
+ * @param holding - The wallet's holding of this receipt token.
+ * @param uiAmount - The balance row's share count.
+ * @returns The deposit-token value, or undefined.
+ */
+export function receiptHoldingValue(
+  holding: EarnReceiptHolding | undefined,
+  uiAmount: string
+): string | undefined {
+  if (holding?.shares === undefined || holding.tokenValue === undefined) return undefined;
+  if (compareUnsignedDecimals(holding.tokenValue, "0") === undefined) return undefined;
+  return compareUnsignedDecimals(holding.shares, uiAmount) === 0 ? holding.tokenValue : undefined;
+}
+
+/**
+ * A wallet's balances with each receipt token valued in dollars, for totals: its holding's
+ * deposit-token value (where `receiptHoldingValue` states one) times the deposit token's quoted
+ * market price from the same read. Without a quote there is no dollar value to state: a wallet
+ * that deposited all its USDC has no USDC row, and a dollar per USDC would overstate the shares
+ * during a depeg. A balance the API already priced keeps that price, and any other receipt token
+ * stays unpriced, out of the total.
+ *
+ * @param balances - The wallet's balances.
+ * @param holdings - From {@link useWalletEarnHoldings}.
+ * @returns The balances, with `usdValue` set on the receipt tokens it can state.
+ */
+export function withReceiptHoldingValues(
+  balances: readonly CustodyWalletTokenBalance[],
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): CustodyWalletTokenBalance[] {
+  return balances.map((balance) => {
+    if (typeof balance.usdValue === "number") return balance;
+    const holding = holdings.get(balance.mint);
+    const value = receiptHoldingValue(holding, balance.uiAmount);
+    if (value === undefined || holding === undefined) return balance;
+    const unitPrice = balances.find((row) => row.mint === holding.tokenMint)?.usdPrice;
+    if (typeof unitPrice !== "number" || !Number.isFinite(unitPrice)) return balance;
+    // `receiptHoldingValue` vouched for `value` as a decimal, and the price is finite. The
+    // product is exact; it turns into a number only for the display total.
+    const usdValue = Number(multiplyDecimalAmounts(value, decimalStringFromNumber(unitPrice)));
+    return Number.isFinite(usdValue) ? { ...balance, usdValue } : balance;
+  });
+}
+
+/**
+ * Display names by mint with a wallet's receipt tokens added: its own holdings' strategy names
+ * over discovery's, over whatever the surface already held.
+ *
+ * @param symbols - Names a surface already holds, by mint.
+ * @param receiptTokens - From {@link useEarnReceiptTokens}.
+ * @param holdings - From {@link useWalletEarnHoldings}.
+ * @returns The merged names.
+ */
+export function withWalletReceiptTokenNames(
+  symbols: Readonly<Record<string, string>>,
+  receiptTokens: ReadonlyMap<string, string>,
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): Record<string, string> {
+  const names = withReceiptTokenNames(symbols, receiptTokens);
+  for (const [mint, holding] of holdings) names[mint] = holding.label;
+  return names;
+}
+
+// SWR keeps plain data: its comparison hashes a `Map` as empty, so a read that returned new
+// holdings in one would compare equal to the old and never reach the page.
+async function readWalletPositions(custodyWalletId: string) {
+  return fetchAllCursorPages({
+    subject: "Earn wallet holdings",
+    pageSize: WALLET_HOLDINGS_PAGE_SIZE,
+    async fetchPage(before) {
+      // Earn's `walletId` filter names the custody wallet (`cwlt_…`), not the provider wallet id.
+      const query: EarnPositionsQuery = {
+        walletId: custodyWalletId,
+        limit: WALLET_HOLDINGS_PAGE_SIZE,
+      };
+      if (before) query.before = before;
+      const page = await earnDashboardClient.positions(query);
+      return { items: page.positions, hasMore: page.hasMore, nextCursor: page.nextCursor };
+    },
+  });
+}
+
+/**
+ * The receipt-token balances whose share count differs from the holding SDP read, as one
+ * string, empty when every holding matches. A holding without a share count (a failed provider
+ * read, a reopened vault) is not compared.
+ */
+function staleHoldingsSignature(
+  balances: readonly CustodyWalletTokenBalance[],
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): string {
+  return balances
+    .filter((balance) => {
+      const shares = holdings.get(balance.mint)?.shares;
+      return shares !== undefined && compareUnsignedDecimals(shares, balance.uiAmount) !== 0;
+    })
+    .map((balance) => `${balance.mint}:${balance.uiAmount}`)
+    .sort()
+    .join(",");
+}
+
+/**
+ * One custody wallet's Earn holdings by receipt-token mint, so its balances can name each
+ * receipt token and value it in the deposit token. The positions SDP tracks for the wallet,
+ * hydrated live by the API, which reads each vault's share mint on chain. A receipt token SDP
+ * did not deposit (sent in from elsewhere) is not among them.
+ *
+ * Empty while loading, without Earn, and when the read fails: the row then falls back to
+ * discovery's name and shows no value.
+ *
+ * Given the wallet's balances, it reads the holdings again when a receipt token's share count
+ * stops matching them (a second deposit while the page is open), once per new count: a
+ * mismatch that persists, like shares in a pending withdrawal, costs one read, not a loop. Pass
+ * them from one caller only; the others share its read through the key.
+ *
+ * @param custodyWalletId - The custody wallet's id (`cwlt_…`), which Earn positions name.
+ * @param balances - The wallet's balances, to watch for share changes.
+ * @returns Share mints mapped to the wallet's holding.
+ */
+export function useWalletEarnHoldings(
+  custodyWalletId: string,
+  balances?: readonly CustodyWalletTokenBalance[]
+): ReadonlyMap<string, EarnReceiptHolding> {
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null;
+  const { data: positions, mutate } = useSWR(key, ([, , id]) => readWalletPositions(id), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
+  const holdings = useMemo(
+    () => (positions ? receiptHoldingsFromPositions(positions) : NO_HOLDINGS),
+    [positions]
+  );
+  const stale = balances && positions ? staleHoldingsSignature(balances, holdings) : "";
+  const revalidatedFor = useRef("");
+  useEffect(() => {
+    if (stale === revalidatedFor.current) return;
+    revalidatedFor.current = stale;
+    if (stale !== "") void mutate();
+  }, [stale, mutate]);
+  return holdings;
 }
