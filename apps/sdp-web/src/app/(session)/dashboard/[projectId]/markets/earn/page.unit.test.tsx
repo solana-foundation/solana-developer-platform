@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as connectionPage from "@/lib/custody-connection-page.server";
 import { type StubSdpApiClient, stubSdpApiClient } from "@/test/sdp-api-client";
 import * as providerAccess from "./earn-provider-access.server";
 import EarnPage from "./page";
@@ -10,6 +11,7 @@ let client: StubSdpApiClient;
 beforeEach(() => {
   client = stubSdpApiClient();
   vi.spyOn(providerAccess, "loadEarnProviderAccess").mockResolvedValue(null);
+  vi.spyOn(connectionPage, "custodyConnectionPageOpens").mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -46,5 +48,16 @@ describe("Earn page API key notice", () => {
     client.fetch.mockRejectedValue(new Error("unavailable"));
 
     expect((await EarnPage()).props.hasEarnApiKey).toBeNull();
+  });
+});
+
+describe("Earn page wallet import", () => {
+  it("offers Import wallets from Fireblocks only where that connection page opens", async () => {
+    client.fetch.mockResolvedValue({ apiKeys: [] });
+    expect((await EarnPage()).props.canImportFireblocks).toBe(false);
+
+    vi.mocked(connectionPage.custodyConnectionPageOpens).mockResolvedValue(true);
+    expect((await EarnPage()).props.canImportFireblocks).toBe(true);
+    expect(connectionPage.custodyConnectionPageOpens).toHaveBeenLastCalledWith("fireblocks");
   });
 });

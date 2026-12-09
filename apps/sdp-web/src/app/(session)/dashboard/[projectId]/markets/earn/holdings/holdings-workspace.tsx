@@ -67,15 +67,19 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
  * across the switch; only the blocks drawn change.
  *
  * @param props - The workspace props.
+ * @param props.canImportFireblocks - Whether the deposit dialog offers Import wallets from
+ *   Fireblocks, which shows only where that connection page opens.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
  * @param props.view - The tab to draw.
  * @returns The tab's blocks and any open deposit, withdrawal or review dialog.
  */
 export function EarnHoldingsWorkspace({
+  canImportFireblocks,
   providerAccess,
   view,
 }: {
+  canImportFireblocks: boolean;
   providerAccess: EarnProviderAccess | null;
   view: EarnHoldingsView;
 }) {
@@ -225,6 +229,7 @@ export function EarnHoldingsWorkspace({
       {panel}
 
       <EarnHoldingsDialogs
+        canImportFireblocks={canImportFireblocks}
         dialog={dialog}
         onClose={closeDialog}
         onRecover={openWithdrawalRecovery}

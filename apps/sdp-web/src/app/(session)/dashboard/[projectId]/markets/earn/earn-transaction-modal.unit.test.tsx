@@ -16,13 +16,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import {
+  stubFundingWallets,
+  testFundingWallet,
+  testTokenBalance,
+} from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
-import * as fundingWallets from "./earn-funding-wallets";
+import type * as fundingWallets from "./earn-funding-wallets";
 import {
   EarnOperationReview,
   EarnOperationReviewModal,
   EarnTransactionModal,
 } from "./earn-transaction-modal";
+import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
@@ -67,18 +73,16 @@ vi.mock("@/lib/earn-operations", () => ({
   },
 }));
 
-/** A schema-complete funding wallet: only `id` and `label` matter to these tests. */
-function fundingWallet(id: string, label: string): fundingWallets.EarnFundingWallet {
-  return {
-    id,
-    walletId: `provider-${id}`,
-    publicKey: `Pubkey${id.toUpperCase()}1111111111111111111111111111111111`,
-    label,
-    purpose: null,
-    status: "active",
-    isRuntimeExecutionAllowed: true,
-    balances: [],
-  };
+/**
+ * A funding wallet holding 1,000 of the fixture strategy's token unless the test says
+ * otherwise, so a deposit of a few tokens fits its balance.
+ */
+function fundingWallet(
+  id: string,
+  label: string,
+  balances: fundingWallets.EarnFundingWallet["balances"] = [testTokenBalance("usdc", "1000")]
+): fundingWallets.EarnFundingWallet {
+  return testFundingWallet(id, label, balances);
 }
 
 function operation(overrides: Partial<Operation> = {}): Operation {
@@ -186,12 +190,12 @@ beforeEach(() => {
   // Wallet inventory enters through the hook's real interface, spied on the
   // module instance (Tests — Module mocking reserves `vi.mock` for
   // single-valued ambient inputs); `walletDisplayName` stays the real thing.
-  vi.spyOn(fundingWallets, "useEarnFundingWallets").mockReturnValue({
-    wallets: [fundingWallet("wallet", "Treasury"), fundingWallet("reserve", "Reserve")],
-    error: undefined,
-    isLoading: false,
-    refresh: () => undefined,
-    refreshBalances: async () => undefined,
+  stubFundingWallets(fundingWallet("wallet", "Treasury"), fundingWallet("reserve", "Reserve"));
+  // The consent line's organization and country, as Clerk and SDP answer them.
+  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
+    status: "ready",
+    organization: "Acme",
+    country: "the United States",
   });
 });
 afterEach(() => {
@@ -289,7 +293,7 @@ describe("Earn operation review", () => {
     expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(false);
     const pending = Promise.withResolvers<{ eligible: boolean }>();
     mocks.depositEligibility.mockReturnValueOnce(pending.promise);
-    await user.click(screen.getByRole("combobox", { name: "wallet" }));
+    await user.click(screen.getByRole("combobox", { name: "from" }));
     await user.click(await screen.findByRole("option", { name: "Reserve" }));
     expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
     expect(mocks.depositEligibility).toHaveBeenLastCalledWith({
@@ -520,32 +524,26 @@ describe("Earn operation review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("rejects slippage beyond the API limit before preparing a transaction", async () => {
-    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+  it("rejects a withdrawal's slippage beyond the API limit before preparing a transaction", async () => {
+    render(<EarnTransactionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "501" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(screen.getByText("invalidSlippage")).toBeDefined();
-    expect(mocks.deposit).not.toHaveBeenCalled();
+    expect(mocks.withdraw).not.toHaveBeenCalled();
   });
 
   it("names a missing amount before an invalid slippage, and prepares nothing", async () => {
-    render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    render(<EarnTransactionModal kind="withdraw" position={escrowedPosition} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "501" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(screen.getByText("positiveAmount")).toBeDefined();
     expect(screen.queryByText("invalidSlippage")).toBeNull();
-    expect(mocks.deposit).not.toHaveBeenCalled();
+    expect(mocks.withdraw).not.toHaveBeenCalled();
   });
 
   it("says a project with no custody wallet has none, and where a manager makes one", () => {
-    vi.spyOn(fundingWallets, "useEarnFundingWallets").mockReturnValue({
-      wallets: [],
-      error: undefined,
-      isLoading: false,
-      refresh: () => undefined,
-      refreshBalances: async () => undefined,
-    });
+    stubFundingWallets();
     const view = render(
       <EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />
     );
@@ -565,18 +563,47 @@ describe("Earn operation review", () => {
   it("prepares a deposit from the first eligible wallet and the strategy's mint", async () => {
     mocks.deposit.mockResolvedValue(operation());
     render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    // A builder that needs no floor takes no tolerance, so the dialog asks for none.
+    expect(screen.queryByRole("button", { name: /^slippageTolerance/ })).toBeNull();
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
-    fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "75" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
       {
         strategyId: "strategy",
         source: { walletId: "wallet" },
         amount: { mint: "usdc", value: "10" },
-        slippageBps: 75,
       },
       expect.any(String)
     );
+  });
+
+  it("sends the strategy's default tolerance, or the preset chosen instead", async () => {
+    mocks.deposit.mockResolvedValue(operation());
+    const view = render(
+      <EarnTransactionModal
+        kind="deposit"
+        strategy={{
+          ...strategy,
+          depositSlippage: { quoteRequired: true, defaultToleranceBps: 50 },
+        }}
+        onClose={vi.fn()}
+      />
+    );
+    const user = userEvent.setup();
+    const tolerance = screen.getByRole("button", { name: /^slippageTolerance/ });
+    expect(tolerance.textContent).toContain("0.5%");
+    expect(tolerance.getAttribute("aria-expanded")).toBe("false");
+    await user.click(tolerance);
+    expect(tolerance.getAttribute("aria-expanded")).toBe("true");
+    await user.click(screen.getByRole("radio", { name: "1%" }));
+    expect(tolerance.textContent).toContain("1%");
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    await user.click(screen.getByRole("button", { name: "review" }));
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ slippageBps: 100 }),
+      expect.any(String)
+    );
+    view.unmount();
   });
 
   it("prepares a Mainnet deposit in the chosen stablecoin and reviews the swap before signing", async () => {
@@ -589,6 +616,15 @@ describe("Earn operation review", () => {
       depositAmount: { mint: usdc, value: "9.98" },
     };
     mocks.deposit.mockResolvedValue(prepared);
+    stubFundingWallets(
+      fundingWallet(
+        "wallet",
+        "Treasury",
+        (["USDC", "USDG", "PYUSD", "USDT"] as const).map((symbol) =>
+          testTokenBalance(WELL_KNOWN_TOKENS[symbol].mints["mainnet-beta"].address, "250")
+        )
+      )
+    );
     render(
       <EarnTransactionModal
         kind="deposit"
@@ -607,7 +643,10 @@ describe("Earn operation review", () => {
     expect(options.map((option) => option.textContent)).toEqual(["USDC", "USDG", "PYUSD", "USDT"]);
     await user.click(screen.getByRole("option", { name: "PYUSD" }));
     expect(screen.getByText("swapFundingNotice")).toBeDefined();
-    expect(screen.getByLabelText<HTMLInputElement>("slippage").value).toBe("2");
+    // A swap opens on Jupiter's default tolerance.
+    expect(screen.getByRole("button", { name: /^slippageTolerance/ }).textContent).toContain(
+      "0.02%"
+    );
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: amount.value } });
     await user.click(screen.getByRole("button", { name: "review" }));
     expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
@@ -615,8 +654,10 @@ describe("Earn operation review", () => {
       expect.any(String)
     );
     expect(await screen.findByText("10 PYUSD")).toBeDefined();
-    expect(screen.getByText("9.99 USDC")).toBeDefined();
-    expect(screen.getByText("9.98 USDC")).toBeDefined();
+    // The route names the swap, then what enters the vault.
+    expect(screen.getByText("routeSwap")).toBeDefined();
+    expect(screen.getByText("routeDeposit")).toBeDefined();
+    expect(screen.getByRole("button", { name: "submitDeposit" })).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -627,6 +668,9 @@ describe("Earn operation review", () => {
     "offers direct funding for $provider on $hostCluster",
     async ({ hostCluster, provider }) => {
       const usdc = WELL_KNOWN_TOKENS.USDC.mints[hostCluster].address;
+      // Unread balances offer every funding mint, so only the cluster and settlement rules
+      // can narrow Pay with to the strategy's own token.
+      stubFundingWallets(testFundingWallet("wallet", "Treasury", undefined));
       render(
         <EarnTransactionModal
           kind="deposit"
@@ -678,9 +722,34 @@ describe("Earn operation review", () => {
     render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
-    for (const label of ["wallet", "payWith", "amount", "slippage"]) {
+    for (const label of ["from", "payWith", "amount"]) {
       expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
     }
+    await act(async () => finish?.(operation()));
+  });
+
+  it("locks the deposit's tolerance while its preparation is in flight", async () => {
+    let finish: ((value: Operation) => void) | undefined;
+    mocks.deposit.mockReturnValue(
+      new Promise<Operation>((resolve) => {
+        finish = resolve;
+      })
+    );
+    render(
+      <EarnTransactionModal
+        kind="deposit"
+        strategy={{
+          ...strategy,
+          depositSlippage: { quoteRequired: true, defaultToleranceBps: 50 },
+        }}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    expect(
+      screen.getByRole("button", { name: /^slippageTolerance/ }).hasAttribute("disabled")
+    ).toBe(true);
     await act(async () => finish?.(operation()));
   });
 
@@ -1014,7 +1083,7 @@ describe("Earn operation review", () => {
     mocks.submit.mockResolvedValue(
       operation({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
     );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submitDeposit" })));
     expect(mocks.submit).toHaveBeenCalledWith(
       "operation",
       { actionId: "action", version: 1 },
@@ -1054,7 +1123,9 @@ describe("Earn operation review", () => {
         { actionId: "action", version: 1 },
         expect.any(String)
       );
-      expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
+      expect(screen.getByRole("button", { name: "submitDeposit" }).hasAttribute("disabled")).toBe(
+        true
+      );
       await act(async () => vi.advanceTimersByTimeAsync(25_000));
       expect(mocks.refresh).toHaveBeenCalledTimes(1);
 
@@ -1078,7 +1149,7 @@ describe("Earn operation review", () => {
       mocks.submit.mockResolvedValue(
         operation({ actionId: "renewed", version: 2, status: "queued" })
       );
-      await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "submitDeposit" })));
       expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
         "operation",
         { actionId: "renewed", version: 2 },
@@ -1100,7 +1171,9 @@ describe("Earn operation review", () => {
       fireEvent(document, new Event("visibilitychange"));
       await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(screen.getByText("Could not refresh the withdrawal")).toBeDefined();
-      expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
+      expect(screen.getByRole("button", { name: "submitDeposit" }).hasAttribute("disabled")).toBe(
+        true
+      );
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
       expect(mocks.refresh).toHaveBeenCalledTimes(1);
       const key = mocks.refresh.mock.calls[0]?.[2];
@@ -1176,10 +1249,9 @@ describe("Earn operation review", () => {
     };
     render(<EarnOperationReview operation={step} />);
     expect(screen.getByText("100 USDC")).toBeDefined();
-    expect(screen.getByText("quotedSwapOutput")).toBeDefined();
-    expect(screen.getByText("99.874531 PYUSD")).toBeDefined();
-    expect(screen.getByText("vaultDepositAmount")).toBeDefined();
-    expect(screen.getByText("99.854556 PYUSD")).toBeDefined();
+    // Without the strategy's name, the deposit step says less.
+    expect(screen.getByText("routeSwap")).toBeDefined();
+    expect(screen.getByText("routeDepositUnnamed")).toBeDefined();
     expect(screen.getByText("swapRemainder")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
@@ -1200,7 +1272,7 @@ describe("Earn operation review", () => {
       />
     );
     expect(screen.getByText("Sign in Fireblocks")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "submit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -1254,7 +1326,7 @@ describe("Earn operation review", () => {
       />
     );
     expect(screen.queryByRole("button", { name: "refreshTerms" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "submit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
   });
 
   it("retries cancellation of an unsubmitted preparation with its saved key", async () => {
@@ -1309,7 +1381,9 @@ describe("Earn operation review", () => {
     const expired = operation();
     expired.terms.expiresAt = "2000-01-01T00:00:00.000Z";
     render(<EarnOperationReview operation={expired} />);
-    expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "submitDeposit" }).hasAttribute("disabled")).toBe(
+      true
+    );
     expect(screen.getByText("expired")).toBeDefined();
   });
 
@@ -1354,7 +1428,8 @@ describe("Earn operation review", () => {
     render(
       <EarnOperationReview operation={operation({ status: "completed", nextAction: null })} />
     );
-    expect(screen.queryByRole("button")).toBeNull();
+    // Without a dialog to close, the review offers no exit; a row's (i) is not one.
+    expect(screen.queryByRole("button", { name: /^(done|close)$/ })).toBeNull();
   });
 
   it("lets accepted work continue in activity, but not an undecided preparation", () => {

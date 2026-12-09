@@ -142,13 +142,17 @@ function StrategyRecordMissingTitle() {
  * feed), so moving between the two reads nothing again.
  *
  * @param props.strategyId - The strategy the URL names.
+ * @param props.canImportFireblocks - Whether the deposit dialog offers Import wallets from
+ *   Fireblocks, which shows only where that connection page opens.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
  */
 export function EarnStrategyRecord({
+  canImportFireblocks,
   providerAccess,
   strategyId,
 }: {
+  canImportFireblocks: boolean;
   providerAccess: EarnProviderAccess | null;
   strategyId: string;
 }) {
@@ -225,6 +229,7 @@ export function EarnStrategyRecord({
     >
       {body}
       <EarnHoldingsDialogs
+        canImportFireblocks={canImportFireblocks}
         dialog={dialog}
         onClose={closeDialog}
         onRecover={openWithdrawalRecovery}
