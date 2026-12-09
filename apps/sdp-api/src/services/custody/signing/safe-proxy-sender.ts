@@ -28,7 +28,7 @@ export interface SafeProxyTarget {
   credential: CustodyCredential;
 }
 
-type SafeProxyEnv = Pick<
+export type SafeProxyEnv = Pick<
   Env,
   | "K_SERVICE"
   | "DISABLE_CRON"
@@ -37,7 +37,7 @@ type SafeProxyEnv = Pick<
   | "SDP_SAFE_PROXY_PORT"
 >;
 
-interface SafeProxyRoute {
+export interface SafeProxyRoute {
   origin: string;
   callerHeaders: () => Promise<Record<string, string>>;
 }
@@ -57,7 +57,7 @@ const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413
  *
  * @throws When a setting the runtime needs is missing or invalid.
  */
-function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
+export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
   if (env.K_SERVICE === undefined) {
     const port = localPortSchema.safeParse(env.SDP_SAFE_PROXY_PORT);
     if (!port.success) {

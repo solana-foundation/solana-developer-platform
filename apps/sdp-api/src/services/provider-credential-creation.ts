@@ -1,8 +1,9 @@
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
-import { conflict, providerUnavailable } from "@/lib/errors";
+import { conflict, internalError, providerUnavailable } from "@/lib/errors";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import type { StoredCredentialSecret } from "@/services/credential-secret-store";
+import { destroySecretVersion } from "@/services/secret-retirement";
 import {
   type ProviderCredentialRow,
   ProviderCredentialStore,
@@ -79,5 +80,32 @@ export async function recoverCredentialCreation(
       ...describeError(error),
     });
     return { kind: "unknown" };
+  }
+}
+
+export async function abandonRefusedCredential(
+  c: Context<{ Bindings: Env }>,
+  organizationId: string,
+  credentialId: string,
+  provider: "privy" | "fireblocks",
+  written: StoredCredentialSecret
+): Promise<"abandoned" | "unknown"> {
+  const recovered = await recoverCredentialCreation(c, organizationId, credentialId, written);
+  switch (recovered.kind) {
+    case "abandoned":
+      await destroySecretVersion(c.env, written, {
+        provider,
+        orgId: organizationId,
+        sourceId: credentialId,
+      });
+      return "abandoned";
+    case "unknown":
+      return "unknown";
+    case "adopted":
+      throw internalError();
+    default: {
+      const unhandled: never = recovered;
+      throw new Error(`Unhandled credential creation recovery: ${JSON.stringify(unhandled)}`);
+    }
   }
 }

@@ -204,7 +204,7 @@ export const CAPABILITIES = [
   },
   {
     id: "unstored-candidate-sender",
-    why: "Reaches a provider from the API with a credential not yet stored; only the Privy submission check and Fireblocks vault discovery may, until both read a stored credential through Safe Proxy.",
+    why: "Reaches a provider from the API with a credential not yet stored; only Fireblocks vault discovery may, until it reads a stored credential through Safe Proxy.",
     symbols: [
       {
         file: `${API}/services/custody/signing/unstored-candidate-sender.ts`,
@@ -212,10 +212,7 @@ export const CAPABILITIES = [
       },
     ],
     owners: [`${API}/services/custody/signing/unstored-candidate-sender.ts`],
-    allow: [
-      `${API}/services/custody/privy-credential.ts`,
-      `${API}/services/custody/fireblocks-registration.service.ts`,
-    ],
+    allow: [`${API}/services/custody/fireblocks-registration.service.ts`],
   },
   {
     id: "provider-check-sender",
@@ -226,6 +223,7 @@ export const CAPABILITIES = [
     owners: [`${API}/services/custody/signing/admitted-signer.ts`],
     allow: [
       `${API}/services/custody/byok-credential.ts`,
+      `${API}/services/custody/privy-credential.ts`,
       `${API}/services/custody/provider-policy.ts`,
       `${API}/services/provider-credential-installation.service.ts`,
     ],

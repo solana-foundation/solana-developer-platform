@@ -963,6 +963,9 @@ jobs:
         if: matrix.provider == 'kora' && env.CI_HAS_DOPPLER_TOKEN == 'true'
         env:
           DOPPLER_CONFIG: dev_ci
+          DOPPLER_PRESERVE_ENV: GCP_SECRET_MANAGER_PROJECT_ID,GCP_SECRET_MANAGER_SECRET_PREFIX
+          GCP_SECRET_MANAGER_PROJECT_ID: sdp-local
+          GCP_SECRET_MANAGER_SECRET_PREFIX: sdp-provider-credentials
           SDP_SAFE_PROXY_PORT: "8791"
           SAFE_PROXY_PROVIDER_TIMEOUT_MS: "60000"
         run: |
@@ -1159,6 +1162,9 @@ jobs:
         if: env.E2E_AFFECTED == 'true' && env.CI_HAS_DOPPLER_TOKEN == 'true'
         env:
           DOPPLER_CONFIG: dev_ci
+          DOPPLER_PRESERVE_ENV: GCP_SECRET_MANAGER_PROJECT_ID,GCP_SECRET_MANAGER_SECRET_PREFIX
+          GCP_SECRET_MANAGER_PROJECT_ID: sdp-local
+          GCP_SECRET_MANAGER_SECRET_PREFIX: sdp-provider-credentials
           SOLANA_RPC_CI_PREFERRED_PROVIDER: quicknode
           SDP_SAFE_PROXY_PORT: "8791"
           SAFE_PROXY_PROVIDER_TIMEOUT_MS: "60000"

@@ -21,6 +21,7 @@ import {
 } from "@/lib/errors";
 import { enforceMeteredQuota } from "@/middleware/metered-quota";
 import { AuditService } from "@/services/audit.service";
+import { createCredentialSecretStore } from "@/services/credential-secret-store";
 import {
   assertCustodyEncryptionScheme,
   createCustodyCipher,
@@ -35,8 +36,14 @@ import {
   type ByokCredentialFields,
   credentialPayload,
   fireblocksRegistrationSchema,
+  privyAuthenticationSchema,
 } from "./byok-credential";
 import { generateFireblocksCsr } from "./fireblocks-csr";
+import {
+  addCredentialVersion,
+  createCredential,
+  type PrivyCredentialWrite,
+} from "./safe-proxy-credentials";
 import { createUnstoredCandidateSender } from "./signing/unstored-candidate-sender";
 
 type AppContext = Context<{ Bindings: Env }>;
@@ -122,17 +129,20 @@ export async function createFireblocksCsr(
   return publicCsr(row);
 }
 
-// Request-local deduplication avoids repeated key reads/decrypts during validation and storage.
-const requestPayloads = new WeakMap<AppContext, Map<string, Promise<Record<string, string>>>>();
-export async function resolveRegistrationPayload(
+export type RegistrationSecret =
+  | { provider: "privy"; write: PrivyCredentialWrite }
+  | { provider: "fireblocks"; payload: Record<string, string> };
+
+export async function resolveRegistrationSecret(
   c: AppContext,
   provider: ByokCustodyProvider,
   fields: ByokCredentialFields,
   idempotencyKey: string
-): Promise<Record<string, string>> {
+): Promise<RegistrationSecret> {
   if (provider === "privy") {
-    if (!("appId" in fields)) throw badRequest("Invalid provider credential fields");
-    return credentialPayload(provider, fields);
+    const privy = privyAuthenticationSchema.safeParse(fields);
+    if (!privy.success) throw badRequest("Invalid provider credential fields");
+    return { provider, write: { provider, payload: privy.data } };
   }
   const parsed = fireblocksRegistrationSchema.safeParse(fields);
   if (!parsed.success) throw badRequest("Use a generated Fireblocks CSR to register an API user");
@@ -146,38 +156,58 @@ export async function resolveRegistrationPayload(
     input.apiKey,
     input.vaultAccountId,
   ]);
-  let cache = requestPayloads.get(c);
-  if (!cache) {
-    cache = new Map();
-    requestPayloads.set(c, cache);
-  }
-  const cached = cache.get(fingerprint);
-  if (cached) return cached;
-  const payload = (async () => {
-    const scope = await admitFireblocksRegistration(c);
-    const row = await new FireblocksCsrRepository(getDb(c.env)).claimForRegistration(
-      scope,
-      input.signingKeyId,
-      fingerprint
-    );
-    if (!row) throw notFound("Available Fireblocks CSR");
-    const secret = JSON.parse(
-      await createCustodyCipher(c.env).decrypt(scope.organizationId, row.encrypted_private_key)
-    );
-    if (
-      secret.id !== row.id ||
-      secret.projectId !== scope.projectId ||
-      typeof secret.privateKeyPem !== "string"
-    )
-      throw internalError("Fireblocks registration key is unavailable");
-    return credentialPayload("fireblocks", {
+  const scope = await admitFireblocksRegistration(c);
+  const row = await new FireblocksCsrRepository(getDb(c.env)).claimForRegistration(
+    scope,
+    input.signingKeyId,
+    fingerprint
+  );
+  if (!row) throw notFound("Available Fireblocks CSR");
+  const secret = JSON.parse(
+    await createCustodyCipher(c.env).decrypt(scope.organizationId, row.encrypted_private_key)
+  );
+  if (
+    secret.id !== row.id ||
+    secret.projectId !== scope.projectId ||
+    typeof secret.privateKeyPem !== "string"
+  )
+    throw internalError("Fireblocks registration key is unavailable");
+  return {
+    provider,
+    payload: credentialPayload("fireblocks", {
       apiKey: input.apiKey,
       vaultAccountId: input.vaultAccountId,
       apiSecretPem: secret.privateKeyPem,
-    });
-  })();
-  cache.set(fingerprint, payload);
-  return payload;
+    }),
+  };
+}
+
+export async function storeRegistrationSecret(
+  env: Env,
+  secret: RegistrationSecret,
+  target: { organizationId: string; credentialId: string; secretRef: string; existing: boolean }
+): Promise<string> {
+  switch (secret.provider) {
+    case "privy":
+      return target.existing
+        ? addCredentialVersion(env, target.secretRef, secret.write)
+        : createCredential(env, target.secretRef, secret.write);
+    case "fireblocks": {
+      const stored = await createCredentialSecretStore(env, "gcp_secret_manager").write({
+        orgId: target.organizationId,
+        provider: secret.provider,
+        providerCredentialId: target.credentialId,
+        payload: secret.payload,
+        existingSecretRef: target.existing ? target.secretRef : undefined,
+      });
+      if (!stored.secretVersionRef) throw internalError();
+      return stored.secretVersionRef;
+    }
+    default: {
+      const unhandled: never = secret;
+      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+    }
+  }
 }
 
 /** Erase the staging copy only after the credential lifecycle durably owns the key. */

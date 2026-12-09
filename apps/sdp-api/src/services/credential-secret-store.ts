@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { getDeploymentMode, type SdpDeploymentMode } from "@/lib/runtime-env";
-import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
 
 export type CredentialSecretStorageBackend = "gcp_secret_manager" | "encrypted_db";
@@ -91,70 +90,6 @@ export class CredentialSecretStoreError extends Error {
   ) {
     super(message);
     this.name = "CredentialSecretStoreError";
-  }
-}
-
-export class EncryptedDbCredentialSecretStore implements CredentialSecretStore {
-  readonly storageBackend = "encrypted_db" as const;
-
-  constructor(private readonly encryption: CustodyCipher) {}
-
-  async write(params: WriteCredentialSecretParams): Promise<StoredCredentialSecret> {
-    let encryptedSecretPayload: string;
-    try {
-      encryptedSecretPayload = await this.encryption.encrypt(
-        params.orgId,
-        JSON.stringify(params.payload)
-      );
-    } catch (error) {
-      if (error instanceof CredentialSecretStoreError) {
-        throw error;
-      }
-
-      throw new CredentialSecretStoreError(
-        "Encrypted DB credential payload could not be encrypted",
-        "INVALID_CONFIGURATION"
-      );
-    }
-
-    return {
-      storageBackend: this.storageBackend,
-      encryptedSecretPayload,
-    };
-  }
-
-  async read(params: ReadCredentialSecretParams): Promise<CredentialSecretPayload> {
-    const encryptedPayload = params.stored.encryptedSecretPayload;
-    if (!encryptedPayload) {
-      throw new CredentialSecretStoreError(
-        "Encrypted DB credential is missing encrypted_secret_payload",
-        "MISSING_SECRET"
-      );
-    }
-
-    try {
-      return parseSecretPayload(await this.encryption.decrypt(params.orgId, encryptedPayload));
-    } catch (error) {
-      if (error instanceof CredentialSecretStoreError) {
-        throw error;
-      }
-
-      throw new CredentialSecretStoreError(
-        "Encrypted DB credential payload could not be decrypted",
-        "MISSING_SECRET"
-      );
-    }
-  }
-
-  async destroyVersion(_params: DestroyCredentialSecretVersionParams): Promise<void> {
-    throw new CredentialSecretStoreError(
-      "Encrypted DB credentials do not have external versions to destroy",
-      "UNSUPPORTED_OPERATION"
-    );
-  }
-
-  predictFirstVersionRef(): string | null {
-    return null;
   }
 }
 
@@ -629,13 +564,19 @@ export function createCredentialSecretStore(
   persistedBackend?: CredentialSecretStorageBackend
 ): CredentialSecretStore {
   const backend = persistedBackend ?? resolveCredentialSecretStoreBackend(env);
-
-  if (backend === "gcp_secret_manager") {
-    return new GcpSecretManagerCredentialSecretStore(gcpCredentialSecretOptions(env));
+  switch (backend) {
+    case "gcp_secret_manager":
+      return new GcpSecretManagerCredentialSecretStore(gcpCredentialSecretOptions(env));
+    case "encrypted_db":
+      throw new CredentialSecretStoreError(
+        "The encrypted_db credential store is no longer available",
+        "UNSUPPORTED_OPERATION"
+      );
+    default: {
+      const unhandled: never = backend;
+      throw new Error(`Unhandled credential storage backend: ${String(unhandled)}`);
+    }
   }
-
-  requireEnv(env.CUSTODY_ENCRYPTION_KEY, "CUSTODY_ENCRYPTION_KEY");
-  return new EncryptedDbCredentialSecretStore(createCustodyCipher(env));
 }
 
 /** Reserve this location durably before the first external write for this credential ID. */
@@ -649,12 +590,21 @@ export function prepareGcpCredentialSecret(
   };
 }
 
-function gcpCredentialSecretOptions(env: Env): GcpSecretManagerCredentialSecretStoreOptions {
+export interface CredentialSecretLocation {
+  projectId: string;
+  secretPrefix: string;
+}
+
+export function credentialSecretLocation(env: Env): CredentialSecretLocation {
   const projectId = requireEnv(env.GCP_SECRET_MANAGER_PROJECT_ID, "GCP_SECRET_MANAGER_PROJECT_ID");
   const secretPrefix = env.GCP_SECRET_MANAGER_SECRET_PREFIX ?? "sdp-provider-credentials";
   assertGcpProjectId(projectId);
   assertGcpSecretPrefix(secretPrefix);
-  return { projectId, secretPrefix, apiBaseUrl: env.GCP_SECRET_MANAGER_API_BASE_URL };
+  return { projectId, secretPrefix };
+}
+
+function gcpCredentialSecretOptions(env: Env): GcpSecretManagerCredentialSecretStoreOptions {
+  return { ...credentialSecretLocation(env), apiBaseUrl: env.GCP_SECRET_MANAGER_API_BASE_URL };
 }
 
 const DEFAULT_CREDENTIAL_SECRET_STORE_BACKEND = {
