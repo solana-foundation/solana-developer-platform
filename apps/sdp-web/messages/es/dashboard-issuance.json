@@ -42,6 +42,7 @@
       "assetProfileUpdateFailed": "Se guardaron los detalles del Token, pero la actualización del perfil del activo falló ({status}): {error}. Vuelve a intentarlo.",
       "changesSaved": "Cambios guardados.",
       "unableToSaveChanges": "No se pudieron guardar los cambios.",
+      "assetProfilesDisabled": "Los perfiles de activo no están habilitados para este entorno.",
       "assetDraftCreateFailed": "No se pudo crear el borrador del activo ({status}): {error}",
       "assetDraftCreated": "Borrador de activo creado.",
       "unableToCreateAssetDraft": "No se pudo crear el borrador del activo.",
