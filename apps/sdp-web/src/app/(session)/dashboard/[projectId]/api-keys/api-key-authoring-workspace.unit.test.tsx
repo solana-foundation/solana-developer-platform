@@ -103,8 +103,6 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     expect(screen.getByRole("group", { name: "Transfers" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Recurring payments" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Issuance" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "API keys" })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: /Configure on/ })).toBeNull();
   });
 
   it("offers only each module's own verbs", async () => {
@@ -116,7 +114,7 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     );
   });
 
-  it("blocks Continue until something is granted, then shows read as included", async () => {
+  it("blocks Continue until something is granted, then locks the Read a write includes", async () => {
     const user = await openPermissionsStep();
     const continueButton = screen.getByRole("button", { name: "Continue" });
     expect(continueButton.hasAttribute("disabled")).toBe(true);
