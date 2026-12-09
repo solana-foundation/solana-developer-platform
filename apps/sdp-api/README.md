@@ -127,10 +127,9 @@ SDP_DEPLOYMENT_MODE=local
 # Use an RPC endpoint that supports the methods exercised by the API
 SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL=https://devnet.helius-rpc.com/?api-key=<your-key>
 
-# Wallet signer (generate both values with `pnpm --filter @sdp/api keygen:local`)
+# Wallet signer (generate the keypair with `pnpm --filter @sdp/api keygen:local`)
 SIGNING_PROVIDER=local
 CUSTODY_PRIVATE_KEY=<base58-encoded keypair>
-CUSTODY_ENCRYPTION_KEY=<base64-encoded 256-bit key>
 
 # API keys are stored as HMAC-SHA-256 under this pepper; the API refuses to
 # start without it. Generate with `openssl rand -hex 32`.
@@ -211,7 +210,6 @@ SDP_DEPLOYMENT_MODE=local
 # Custody — generate values with the command below
 SIGNING_PROVIDER=local
 CUSTODY_PRIVATE_KEY=<base58-encoded keypair>
-CUSTODY_ENCRYPTION_KEY=<base64-encoded 256-bit key>  # required by EncryptionService
 
 # Fee payment — a Kora per cluster you sponsor on: its URL and the RPC it reads
 KORA_DEVNET_URL=<your Kora URL>
@@ -225,7 +223,7 @@ KORA_DEVNET_RPC_URL=<the Solana RPC that Kora reads>
 SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL=https://devnet.helius-rpc.com/?api-key=<your-key>
 ```
 
-Generate `CUSTODY_PRIVATE_KEY` and `CUSTODY_ENCRYPTION_KEY` values:
+Generate the `CUSTODY_PRIVATE_KEY` value:
 
 ```bash
 pnpm --filter @sdp/api keygen:local
