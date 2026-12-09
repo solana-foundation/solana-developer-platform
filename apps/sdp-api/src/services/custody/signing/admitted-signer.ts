@@ -25,7 +25,11 @@ import {
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
-import { type CustodyAccess, createCustodySender } from "./custody-sender";
+import {
+  type CustodyAccess,
+  createCustodySender,
+  type FireblocksGeneratedKeyAccess,
+} from "./custody-sender";
 import { type ProposalTracking, signingTimedOut, signWithWallet } from "./sign-with-wallet";
 
 export interface WalletSignerInput {
@@ -58,7 +62,10 @@ export function walletCreateHooks(custodyMode: CustodyMode): CustodyClientHooks 
   };
 }
 
-function scopedSender(env: Env, access: CustodyAccess): Promise<Sender> {
+function scopedSender(
+  env: Env,
+  access: CustodyAccess | FireblocksGeneratedKeyAccess
+): Promise<Sender> {
   return createCustodySender(env, access);
 }
 
@@ -89,7 +96,7 @@ export async function createWalletWithCredential(
  */
 export function providerCheckSender(
   env: Env,
-  access: Extract<CustodyAccess, { provider: SafeProxyProvider }>
+  access: Extract<CustodyAccess, { provider: SafeProxyProvider }> | FireblocksGeneratedKeyAccess
 ): Promise<Sender> {
   return scopedSender(env, access);
 }

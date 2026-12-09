@@ -7,6 +7,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
   SAFE_PROXY_ERROR_CODES,
+  SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
   type SafeProxyCaller,
@@ -23,12 +24,17 @@ import type { Env } from "@/types/env";
  */
 export type CustodyCredential = { mode: "managed" } | { mode: "byok"; ref: string };
 
-export interface SafeProxyTarget {
-  provider: SafeProxyProvider;
-  credential: CustodyCredential;
+export interface FireblocksGeneratedKeyCredential {
+  mode: "byok_generated_key";
+  ref: string;
+  fireblocksApiKey: string;
 }
 
-export type SafeProxyEnv = Pick<
+export type SafeProxyTarget =
+  | { provider: SafeProxyProvider; credential: CustodyCredential }
+  | { provider: "fireblocks"; credential: FireblocksGeneratedKeyCredential };
+
+type SafeProxyEnv = Pick<
   Env,
   | "K_SERVICE"
   | "DISABLE_CRON"
@@ -37,13 +43,13 @@ export type SafeProxyEnv = Pick<
   | "SDP_SAFE_PROXY_PORT"
 >;
 
-export interface SafeProxyRoute {
+interface SafeProxyRoute {
   origin: string;
   callerHeaders: () => Promise<Record<string, string>>;
 }
 
 /** Bounds the read of a refusal's body: Safe Proxy's own is a few bytes of JSON. */
-const REFUSAL_MAX_RESPONSE_BYTES = 64 * 1024;
+export const SAFE_PROXY_ANSWER_MAX_BYTES = 64 * 1024;
 
 const localPortSchema = z.coerce.number().int().min(1).max(65_535);
 
@@ -95,22 +101,30 @@ export function assertSafeProxyConfigured(env: SafeProxyEnv): void {
 /** The credential a request names; a managed request names none. */
 interface CredentialHeaders {
   readonly [SAFE_PROXY_CREDENTIAL_REF_HEADER]?: string;
+  readonly [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]?: string;
 }
 
-function credentialHeaders(credential: CustodyCredential): CredentialHeaders {
+function credentialHeaders(
+  credential: CustodyCredential | FireblocksGeneratedKeyCredential
+): CredentialHeaders {
   switch (credential.mode) {
     case "managed":
       return {};
     case "byok":
       return { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: credential.ref };
+    case "byok_generated_key":
+      return {
+        [SAFE_PROXY_CREDENTIAL_REF_HEADER]: credential.ref,
+        [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]: credential.fireblocksApiKey,
+      };
     default: {
       const unhandled: never = credential;
-      throw new Error(`Unhandled custody credential: ${JSON.stringify(unhandled)}`);
+      throw new Error(`Unhandled custody credential mode: ${String(unhandled)}`);
     }
   }
 }
 
-const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
+export const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
 
 /**
  * An answer Safe Proxy gave itself, rather than passed on from the provider. A refusal it makes
@@ -133,7 +147,7 @@ async function proxyAnswer(response: Response): Promise<UnattributedCallError | 
 /** Safe Proxy's error code, or null for a body that does not name one. */
 async function refusalCode(response: Response): Promise<SafeProxyErrorCode | null> {
   const parsed = safeProxyErrorSchema.safeParse(
-    await readJsonBody(response, REFUSAL_MAX_RESPONSE_BYTES)
+    await readJsonBody(response, SAFE_PROXY_ANSWER_MAX_BYTES)
   );
   return parsed.success ? parsed.data.error : null;
 }

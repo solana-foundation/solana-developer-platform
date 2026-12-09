@@ -11,7 +11,7 @@ import { normalizeForFingerprint, resolveIdempotencyReplay } from "@/lib/idempot
 import { requireEnv } from "@/lib/runtime-env";
 import { enforceMeteredQuota } from "@/middleware/metered-quota";
 import { getLogger } from "@/runtime/logger";
-import { logEvent } from "@/runtime/money-path-events";
+import { describeError, logEvent } from "@/runtime/money-path-events";
 import { type AuditIntent, AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
 import {
@@ -24,13 +24,14 @@ import {
   credentialFingerprint,
 } from "@/services/custody/byok-credential";
 import {
+  type RegistrationContainer,
   type RegistrationSecret,
-  registrationCredentialId,
+  registrationContainer,
   resolveRegistrationSecret,
   retireFireblocksCsr,
   storeRegistrationSecret,
 } from "@/services/custody/fireblocks-registration.service";
-import { privyCredentialRefusal } from "@/services/custody/privy-credential";
+import { PrivyCheckError, privyCredentialRefusal } from "@/services/custody/privy-credential";
 import {
   admitByokCustodySetup,
   refuseCustodySetup,
@@ -123,7 +124,7 @@ interface PersistedSubmission extends PreparedSubmission {
   providerCredentialId: string;
   connectionId: string;
   stored: StoredCredentialSecret;
-  existingSecretRef?: string;
+  container: RegistrationContainer;
 }
 
 class SetupConflict extends Error {
@@ -361,7 +362,15 @@ async function prepareSetup(
 async function persistPreparedSubmission(
   prepared: PreparedSubmission
 ): Promise<ProviderCredentialSubmissionResult> {
-  const providerCredentialId = registrationCredentialId(prepared.registration);
+  const container = await registrationContainer(prepared.registration, async () =>
+    prepared.preflightPlan.kind === "replacement"
+      ? prepared.store.findGcpContainerRef(
+          prepared.organizationId,
+          prepared.preflightPlan.currentCredential.id
+        )
+      : null
+  );
+  const providerCredentialId = container.credentialId;
   const connectionId =
     prepared.preflightPlan.kind === "replacement"
       ? prepared.preflightPlan.connection.id
@@ -381,23 +390,17 @@ async function persistPreparedSubmission(
   });
 
   try {
-    const existingSecretRef =
-      prepared.preflightPlan.kind === "replacement" && prepared.registration.provider === "privy"
-        ? ((await prepared.store.findGcpContainerRef(
-            prepared.organizationId,
-            prepared.preflightPlan.currentCredential.id
-          )) ?? undefined)
-        : undefined;
-    const stored = existingSecretRef
-      ? { storageBackend: "gcp_secret_manager" as const, secretRef: existingSecretRef }
-      : await prepareSubmissionSecret(prepared, providerCredentialId, connectionId);
+    const stored =
+      container.existingSecretRef === null
+        ? await prepareSubmissionSecret(prepared, providerCredentialId, connectionId)
+        : { storageBackend: "gcp_secret_manager" as const, secretRef: container.existingSecretRef };
 
     const transaction = await commitSubmission({
       ...prepared,
       providerCredentialId,
       connectionId,
       stored,
-      existingSecretRef,
+      container,
     });
 
     if (transaction.kind === "committed") {
@@ -482,7 +485,8 @@ async function writeSubmissionSecret(
     const secretVersionRef = await storeRegistrationSecret(
       submission.c.env,
       submission.registration,
-      { secretRef, existing: submission.existingSecretRef !== undefined }
+      submission.container,
+      secretRef
     );
     return { storageBackend: "gcp_secret_manager", secretRef, secretVersionRef };
   } catch (error) {
@@ -493,10 +497,21 @@ async function writeSubmissionSecret(
         storageBackend: "gcp_secret_manager",
         requestId: submission.c.get("requestId"),
         reason: "secret_write_outcome_unknown",
+        cause: error,
       });
       throw new SubmissionOutcomeUnknown(
         providerUnavailable("Credential storage is temporarily unavailable")
       );
+    }
+    if (!(error instanceof CredentialSecretStoreError) && !(error instanceof AppError)) {
+      logOrphanRisk({
+        provider: submission.input.provider,
+        providerCredentialId: submission.providerCredentialId,
+        storageBackend: "gcp_secret_manager",
+        requestId: submission.c.get("requestId"),
+        reason: "secret_write_failed",
+        cause: error,
+      });
     }
     await auditFailure(submission.c, submission.audit, submission.auditBase, {
       reason: "secret_store_failure",
@@ -520,7 +535,7 @@ async function submissionRefusal(
       return null;
     default: {
       const unhandled: never = submission.registration;
-      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
 }
@@ -599,7 +614,7 @@ async function commitSubmission(submission: PersistedSubmission): Promise<Transa
     if (error instanceof SetupConflict) throw setupConflictResponse(error);
     if (error instanceof AppError) throw error;
     await auditFailure(submission.c, submission.audit, submission.auditBase, {
-      reason: "database_failure",
+      reason: error instanceof PrivyCheckError ? "provider_check_failed" : "database_failure",
       resourceId: submission.providerCredentialId,
       storageBackend: "gcp_secret_manager",
       compensationOutcome: "deferred",
@@ -695,7 +710,7 @@ async function insertSubmissionCredential(
     idempotencyFingerprint: submission.fingerprint,
     createdBy: submission.userId,
     status: "creating",
-    ownsGcpContainer: !submission.existingSecretRef,
+    ownsGcpContainer: submission.container.existingSecretRef === null,
   });
 }
 
@@ -1117,7 +1132,8 @@ function logOrphanRisk(params: {
   storageBackend: "gcp_secret_manager";
   providerResourceVersion?: number;
   requestId: string;
-  reason: "secret_write_outcome_unknown" | "secret_cleanup_failed";
+  reason: "secret_write_outcome_unknown" | "secret_write_failed" | "secret_cleanup_failed";
+  cause?: unknown;
 }): void {
   getLogger().error(
     {
@@ -1129,6 +1145,7 @@ function logOrphanRisk(params: {
       }),
       requestId: params.requestId,
       reason: params.reason,
+      ...(params.cause !== undefined && describeError(params.cause)),
     },
     "provider_credential_orphan_risk"
   );

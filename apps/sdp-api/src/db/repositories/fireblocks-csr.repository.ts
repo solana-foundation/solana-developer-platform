@@ -9,6 +9,7 @@ export interface FireblocksCsrPublicRow {
   id: string;
   csr_pem: string;
   expires_at: string;
+  provider_credential_id: string;
 }
 export interface FireblocksCsrKeyRow {
   id: string;
@@ -31,7 +32,7 @@ export class FireblocksCsrRepository {
 
   getPending(scope: FireblocksCsrScope): Promise<FireblocksCsrPublicRow | null> {
     return this.db.queryOne<FireblocksCsrPublicRow>(
-      `SELECT id, csr_pem, expires_at FROM fireblocks_csr_requests
+      `SELECT id, csr_pem, expires_at, provider_credential_id FROM fireblocks_csr_requests
        WHERE organization_id = ? AND project_id = ? AND status = 'active' AND ${KEYED}
          AND claim_fingerprint IS NULL AND expires_at > sdp_iso_now()
        ORDER BY created_at DESC LIMIT 1`,
@@ -44,7 +45,7 @@ export class FireblocksCsrRepository {
     key: string
   ): Promise<FireblocksCsrPublicRow | null> {
     return this.db.queryOne<FireblocksCsrPublicRow>(
-      `SELECT id, csr_pem, expires_at FROM fireblocks_csr_requests
+      `SELECT id, csr_pem, expires_at, provider_credential_id FROM fireblocks_csr_requests
        WHERE organization_id = ? AND project_id = ? AND idempotency_key = ? AND ${KEYED}`,
       [scope.organizationId, scope.projectId, key]
     );
@@ -77,7 +78,7 @@ export class FireblocksCsrRepository {
        (id, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
         key_version_ref, created_by, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, to_char(timezone('UTC', now()) + interval '7 days', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
-       RETURNING id, csr_pem, expires_at`,
+       RETURNING id, csr_pem, expires_at, provider_credential_id`,
       [
         input.id,
         scope.organizationId,

@@ -2,6 +2,8 @@ import { eraseExpiredFireblocksCsrs } from "@/services/custody/fireblocks-regist
 import { retireOrphanedSecrets } from "@/services/jobs/retire-orphaned-secrets";
 import { alwaysEnabled, defineCron } from "./define-cron";
 
+const CSR_ERASE_BUDGET_MS = 60_000;
+
 /**
  * Orphaned secret retirement. Every five minutes rather than every minute: the queue is empty
  * unless a destroy failed, and a queued row's own backoff starts at five minutes. Behind no
@@ -15,7 +17,7 @@ export const secretRetirementsCron = defineCron({
   effect: "observes",
   enabled: alwaysEnabled,
   run: async (env) => {
-    await eraseExpiredFireblocksCsrs(env);
+    await eraseExpiredFireblocksCsrs(env, { deadlineMs: performance.now() + CSR_ERASE_BUDGET_MS });
     await retireOrphanedSecrets(env);
   },
 });

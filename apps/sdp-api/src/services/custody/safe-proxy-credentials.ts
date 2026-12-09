@@ -3,19 +3,26 @@ import {
   CREDENTIAL_SECRET_VERSION_STATES,
   type CredentialSecretVersionState,
 } from "@sdp/types/custody";
-import { SAFE_PROXY_ERROR_CODES, type SafeProxyErrorCode } from "@sdp/types/safe-proxy";
+import {
+  SAFE_PROXY_CREDENTIAL_ID_PATTERN,
+  SAFE_PROXY_VERSION_NUMBER_PATTERN,
+  type SafeProxyErrorCode,
+} from "@sdp/types/safe-proxy";
 import { z } from "zod";
+import { getLogger } from "@/runtime/logger";
 import {
   CredentialSecretStoreError,
   credentialSecretLocation,
 } from "@/services/credential-secret-store";
-import { safeProxyRoute } from "@/services/custody/signing/safe-proxy-sender";
+import {
+  SAFE_PROXY_ANSWER_MAX_BYTES,
+  safeProxyErrorSchema,
+  safeProxyRoute,
+} from "@/services/custody/signing/safe-proxy-sender";
 import type { Env } from "@/types/env";
 
-const CREDENTIAL_ID = /^pcred_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const VERSION_NUMBER = /^[1-9][0-9]{0,9}$/;
-const VERSIONS_SEGMENT = "/versions/";
-const ANSWER_MAX_BYTES = 64 * 1024;
+const SECRET_REF = /^projects\/[^/]+\/secrets\/([^/]+)$/;
+const VERSION_REF = /^(projects\/[^/]+\/secrets\/[^/]+)\/versions\/([^/]+)$/;
 const REQUEST_TIMEOUT_MS = 25_000;
 const REFUSED_BEFORE_STORE: ReadonlySet<number> = new Set([400, 401, 403, 413]);
 
@@ -35,6 +42,11 @@ interface FireblocksKeyJoin {
   payload: { apiKey: string };
 }
 
+interface VersionRef {
+  credentialId: string;
+  version: string;
+}
+
 type CredentialRequest =
   | { kind: "read" }
   | { kind: "action" }
@@ -47,7 +59,6 @@ const versionAnswer = z.object({
   state: z.enum(CREDENTIAL_SECRET_VERSION_STATES),
 });
 const versionsAnswer = z.object({ versions: z.array(versionAnswer) });
-const errorAnswer = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
 
 function invalidRef(message: string): CredentialSecretStoreError {
   return new CredentialSecretStoreError(message, "INVALID_SECRET_REF");
@@ -58,39 +69,53 @@ function upstream(message: string): CredentialSecretStoreError {
 }
 
 function credentialIdOf(env: Env, secretRef: string): string {
-  const { projectId, secretPrefix } = credentialSecretLocation(env);
-  const head = `projects/${projectId}/secrets/${secretPrefix}-`;
-  const credentialId = secretRef.startsWith(head) ? secretRef.slice(head.length) : "";
-  if (!CREDENTIAL_ID.test(credentialId)) {
+  const { secretPrefix } = credentialSecretLocation(env);
+  const head = `${secretPrefix}-`;
+  const secret = SECRET_REF.exec(secretRef)?.[1];
+  if (secret === undefined || !secret.startsWith(head)) {
+    throw invalidRef("Credential secret ref is outside this deployment's credentials");
+  }
+  const credentialId = secret.slice(head.length);
+  if (!SAFE_PROXY_CREDENTIAL_ID_PATTERN.test(credentialId)) {
     throw invalidRef("Credential secret ref is outside this deployment's credentials");
   }
   return credentialId;
 }
 
-function versionNumberOf(secretRef: string, versionRef: string): string {
-  const head = `${secretRef}${VERSIONS_SEGMENT}`;
-  const version = versionRef.startsWith(head) ? versionRef.slice(head.length) : "";
-  if (!VERSION_NUMBER.test(version)) {
-    throw invalidRef("Credential version ref is outside the credential's secret");
+function versionRefOf(env: Env, versionRef: string): VersionRef {
+  const match = VERSION_REF.exec(versionRef);
+  const secretRef = match?.[1];
+  const version = match?.[2];
+  if (
+    secretRef === undefined ||
+    version === undefined ||
+    !SAFE_PROXY_VERSION_NUMBER_PATTERN.test(version)
+  ) {
+    throw invalidRef("Credential version ref names no version");
   }
-  return version;
+  return { credentialId: credentialIdOf(env, secretRef), version };
 }
 
-function secretRefOf(versionRef: string): string {
-  const index = versionRef.lastIndexOf(VERSIONS_SEGMENT);
-  if (index <= 0) throw invalidRef("Credential version ref names no version");
-  return versionRef.slice(0, index);
+function isVersionOf(env: Env, credentialId: string, versionRef: string): boolean {
+  try {
+    return versionRefOf(env, versionRef).credentialId === credentialId;
+  } catch (error) {
+    if (error instanceof CredentialSecretStoreError && error.code === "INVALID_SECRET_REF") {
+      return false;
+    }
+    throw error;
+  }
 }
 
 function refusal(status: number, code: SafeProxyErrorCode | null): CredentialSecretStoreError {
   const message = `Safe Proxy refused the credential request (${status} ${code ?? "without an error code"})`;
   if (
-    code === "sdp_safe_proxy_not_found" ||
+    code === "sdp_safe_proxy_credential_not_found" ||
     code === "sdp_safe_proxy_credential_version_destroyed"
   ) {
     return new CredentialSecretStoreError(message, "MISSING_SECRET");
   }
-  if (code !== null && REFUSED_BEFORE_STORE.has(status)) {
+  if (code !== null && code !== "sdp_safe_proxy_not_found" && REFUSED_BEFORE_STORE.has(status)) {
     return new CredentialSecretStoreError(message, "INVALID_CONFIGURATION");
   }
   return upstream(message);
@@ -122,7 +147,7 @@ async function send(
         });
       default: {
         const unhandled: never = request;
-        throw new Error(`Unhandled credential request: ${JSON.stringify(unhandled)}`);
+        throw new Error(`Unhandled credential request: ${String(unhandled)}`);
       }
     }
   } catch {
@@ -137,12 +162,12 @@ async function answer<Schema extends z.ZodType>(
 ): Promise<z.infer<Schema>> {
   let body: unknown;
   try {
-    body = await readJsonBody(response, ANSWER_MAX_BYTES);
+    body = await readJsonBody(response, SAFE_PROXY_ANSWER_MAX_BYTES);
   } catch {
     throw upstream(`Safe Proxy credential answer (${response.status}) could not be read`);
   }
   if (response.status !== status) {
-    const error = errorAnswer.safeParse(body);
+    const error = safeProxyErrorSchema.safeParse(body);
     throw refusal(response.status, error.success ? error.data.error : null);
   }
   const parsed = schema.safeParse(body);
@@ -152,15 +177,28 @@ async function answer<Schema extends z.ZodType>(
   return parsed.data;
 }
 
+function writtenVersion(env: Env, credentialId: string, answeredRef: string): string {
+  if (isVersionOf(env, credentialId, answeredRef)) return answeredRef;
+  getLogger().error(
+    {
+      providerCredentialId: credentialId,
+      answeredRef,
+      storageBackend: "gcp_secret_manager",
+      reason: "secret_write_answer_unrecognized",
+    },
+    "provider_credential_orphan_risk"
+  );
+  throw upstream("Safe Proxy answered a version outside the credential's secret");
+}
+
 async function versionWrite(
   env: Env,
-  secretRef: string,
+  credentialId: string,
   path: string,
   body: PrivyCredentialWrite | FireblocksKeyJoin
 ): Promise<string> {
   const { ref } = await answer(await send(env, path, { kind: "write", body }), 201, refAnswer);
-  versionNumberOf(secretRef, ref);
-  return ref;
+  return writtenVersion(env, credentialId, ref);
 }
 
 export async function createCredential(
@@ -168,7 +206,8 @@ export async function createCredential(
   secretRef: string,
   write: PrivyCredentialWrite
 ): Promise<string> {
-  return versionWrite(env, secretRef, credentialIdOf(env, secretRef), write);
+  const credentialId = credentialIdOf(env, secretRef);
+  return versionWrite(env, credentialId, credentialId, write);
 }
 
 export async function addCredentialVersion(
@@ -176,7 +215,8 @@ export async function addCredentialVersion(
   secretRef: string,
   write: PrivyCredentialWrite
 ): Promise<string> {
-  return versionWrite(env, secretRef, `${credentialIdOf(env, secretRef)}/versions`, write);
+  const credentialId = credentialIdOf(env, secretRef);
+  return versionWrite(env, credentialId, `${credentialId}/versions`, write);
 }
 
 export async function generateFireblocksKey(
@@ -192,8 +232,7 @@ export async function generateFireblocksKey(
     201,
     generatedAnswer
   );
-  versionNumberOf(secretRef, generated.ref);
-  return generated;
+  return { ref: writtenVersion(env, credentialId, generated.ref), csrPem: generated.csrPem };
 }
 
 export async function joinFireblocksApiKey(
@@ -202,8 +241,11 @@ export async function joinFireblocksApiKey(
   keyVersionRef: string,
   apiKey: string
 ): Promise<string> {
-  versionNumberOf(secretRef, keyVersionRef);
-  return versionWrite(env, secretRef, `${credentialIdOf(env, secretRef)}/versions`, {
+  const credentialId = credentialIdOf(env, secretRef);
+  if (versionRefOf(env, keyVersionRef).credentialId !== credentialId) {
+    throw invalidRef("Credential version ref is outside the credential's secret");
+  }
+  return versionWrite(env, credentialId, `${credentialId}/versions`, {
     provider: "fireblocks",
     secretRef: keyVersionRef,
     payload: { apiKey },
@@ -219,7 +261,7 @@ export async function listCredentialVersions(
   let listed: z.infer<typeof versionsAnswer>;
   try {
     listed = await answer(
-      await send(env, `${credentialId}/versions`, { kind: "read" }, signal),
+      await send(env, `${credentialId}/versions?live=true`, { kind: "read" }, signal),
       200,
       versionsAnswer
     );
@@ -227,7 +269,11 @@ export async function listCredentialVersions(
     if (error instanceof CredentialSecretStoreError && error.code === "MISSING_SECRET") return [];
     throw error;
   }
-  for (const version of listed.versions) versionNumberOf(secretRef, version.ref);
+  for (const version of listed.versions) {
+    if (!isVersionOf(env, credentialId, version.ref)) {
+      throw upstream("Safe Proxy listed a version outside the credential's secret");
+    }
+  }
   return listed.versions;
 }
 
@@ -236,15 +282,17 @@ export async function destroyCredentialVersion(
   versionRef: string,
   signal?: AbortSignal
 ): Promise<void> {
-  const secretRef = secretRefOf(versionRef);
-  const credentialId = credentialIdOf(env, secretRef);
-  const version = versionNumberOf(secretRef, versionRef);
+  const { credentialId, version } = versionRefOf(env, versionRef);
   const destroyed = await answer(
     await send(env, `${credentialId}/versions/${version}/destroy`, { kind: "action" }, signal),
     200,
     versionAnswer
   );
-  if (destroyed.ref !== versionRef || destroyed.state !== "destroyed") {
+  if (
+    !isVersionOf(env, credentialId, destroyed.ref) ||
+    versionRefOf(env, destroyed.ref).version !== version ||
+    destroyed.state !== "destroyed"
+  ) {
     throw upstream("Safe Proxy did not confirm the version destroyed");
   }
 }

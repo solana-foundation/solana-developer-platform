@@ -33,13 +33,14 @@ import {
   credentialFingerprint,
 } from "@/services/custody/byok-credential";
 import {
+  type RegistrationContainer,
   type RegistrationSecret,
-  registrationCredentialId,
+  registrationContainer,
   resolveRegistrationSecret,
   retireFireblocksCsr,
   storeRegistrationSecret,
 } from "@/services/custody/fireblocks-registration.service";
-import { privyCredentialRefusal } from "@/services/custody/privy-credential";
+import { PrivyCheckError, privyCredentialRefusal } from "@/services/custody/privy-credential";
 import { destroyCredentialVersion } from "@/services/custody/safe-proxy-credentials";
 import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
@@ -222,7 +223,10 @@ async function submitRotationCandidate(
   fingerprint: string
 ): Promise<ProviderCredentialRotationResult> {
   const c = context.c;
-  const candidateId = registrationCredentialId(secret);
+  const container = await registrationContainer(secret, () =>
+    context.store.findGcpContainerRef(context.organizationId, current.credential.id)
+  );
+  const candidateId = container.credentialId;
   const auditIntent = await context.audit.beginCritical(c, {
     organizationId: context.organizationId,
     userId: context.userId,
@@ -237,15 +241,11 @@ async function submitRotationCandidate(
     },
   });
   let stored: StoredCredentialSecret;
-  let existingSecretRef: string | null;
   try {
-    existingSecretRef =
-      secret.provider === "privy"
-        ? await context.store.findGcpContainerRef(context.organizationId, current.credential.id)
-        : null;
-    stored = existingSecretRef
-      ? { storageBackend: "gcp_secret_manager", secretRef: existingSecretRef }
-      : prepareRotationSecret(c, candidateId);
+    stored =
+      container.existingSecretRef === null
+        ? prepareRotationSecret(c, candidateId)
+        : { storageBackend: "gcp_secret_manager", secretRef: container.existingSecretRef };
   } catch (error) {
     await closeRejectedIntent(
       context,
@@ -295,7 +295,7 @@ async function submitRotationCandidate(
         idempotencyFingerprint: fingerprint,
         createdBy: context.userId,
         status: "creating",
-        ownsGcpContainer: !existingSecretRef,
+        ownsGcpContainer: container.existingSecretRef === null,
       });
       return { kind: "committed" as const, id: inserted.id };
     });
@@ -356,7 +356,7 @@ async function submitRotationCandidate(
   if (!stored.secretRef) throw internalError();
   return finishGcpRotationCreation(context, current, candidate, secret, auditIntent, {
     secretRef: stored.secretRef,
-    existing: existingSecretRef !== null,
+    container,
   });
 }
 
@@ -379,7 +379,7 @@ async function finishGcpRotationCreation(
   candidate: LifecycleCredentialRow,
   secret: RegistrationSecret,
   auditIntent: AuditIntent,
-  target: { secretRef: string; existing: boolean }
+  target: { secretRef: string; container: RegistrationContainer }
 ): Promise<ProviderCredentialRotationResult> {
   const c = context.c;
   const candidateId = candidate.id;
@@ -426,6 +426,15 @@ async function finishGcpRotationCreation(
       logUnresolvedAuditIntent(context, auditIntent, candidateId);
       throw providerUnavailable("Credential creation outcome is temporarily unknown");
     }
+    if (error instanceof PrivyCheckError) {
+      logLifecycleFailure(c, "provider_check", candidateId, error);
+      await closeRejectedIntent(
+        context,
+        auditIntent,
+        "provider_credential_rotation_provider_check_failed"
+      );
+      throw internalError();
+    }
     await closeRejectedIntent(
       context,
       auditIntent,
@@ -452,7 +461,7 @@ async function rotationRefusal(
       return null;
     default: {
       const unhandled: never = secret;
-      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
 }
@@ -1700,7 +1709,7 @@ function replacementAccount(
     }
     default: {
       const unhandled: never = replacement;
-      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
 }
@@ -1729,7 +1738,7 @@ function assertRotationKeepsAccount(
       return;
     default: {
       const unhandled: never = registration;
-      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
     }
   }
 }
@@ -1871,16 +1880,24 @@ async function writeRotationSecret(
   context: LifecycleContext,
   candidateId: string,
   secret: RegistrationSecret,
-  target: { secretRef: string; existing: boolean }
+  target: { secretRef: string; container: RegistrationContainer }
 ): Promise<StoredCredentialSecret> {
   try {
-    const secretVersionRef = await storeRegistrationSecret(context.c.env, secret, target);
+    const secretVersionRef = await storeRegistrationSecret(
+      context.c.env,
+      secret,
+      target.container,
+      target.secretRef
+    );
     return { storageBackend: "gcp_secret_manager", secretRef: target.secretRef, secretVersionRef };
   } catch (error) {
     logLifecycleFailure(context.c, "secret_write", candidateId, error);
     if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
-      logSecretWriteOutcomeUnknown(context.c, candidateId, "gcp_secret_manager");
+      logSecretWriteOrphanRisk(context.c, candidateId, "secret_write_outcome_unknown", error);
       throw providerUnavailable("Credential storage is temporarily unavailable");
+    }
+    if (!(error instanceof CredentialSecretStoreError) && !(error instanceof AppError)) {
+      logSecretWriteOrphanRisk(context.c, candidateId, "secret_write_failed", error);
     }
     throw internalError();
   }
@@ -1978,18 +1995,19 @@ function logCleanupFailure(
   );
 }
 
-function logSecretWriteOutcomeUnknown(
+function logSecretWriteOrphanRisk(
   c: Context<{ Bindings: Env }>,
   credentialId: string,
-  storageBackend: StoredCredentialSecret["storageBackend"]
+  reason: "secret_write_outcome_unknown" | "secret_write_failed",
+  cause: unknown
 ): void {
-  if (storageBackend !== "gcp_secret_manager") return;
   getLogger().error(
     {
       providerCredentialId: credentialId,
-      storageBackend,
+      storageBackend: "gcp_secret_manager",
       requestId: c.get("requestId"),
-      reason: "secret_write_outcome_unknown",
+      reason,
+      ...describeError(cause),
     },
     "provider_credential_orphan_risk"
   );

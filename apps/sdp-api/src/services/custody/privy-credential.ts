@@ -8,16 +8,28 @@ const PRIVY_CREDENTIALS_REJECTED_MESSAGE =
 const PRIVY_CREDENTIALS_UNCONFIRMED_MESSAGE =
   "Privy did not confirm these credentials, so nothing was saved. Try again.";
 
+export class PrivyCheckError extends Error {
+  constructor(cause: unknown) {
+    super("The Privy credential check failed", { cause });
+    this.name = "PrivyCheckError";
+  }
+}
+
 export async function privyCredentialRefusal(
   env: Env,
   secretVersionRef: string
 ): Promise<AppError | null> {
-  const result = await checkPrivyCredential(
-    await providerCheckSender(env, {
-      provider: "privy",
-      credential: { mode: "byok", ref: secretVersionRef },
-    })
-  );
+  let result: Awaited<ReturnType<typeof checkPrivyCredential>>;
+  try {
+    result = await checkPrivyCredential(
+      await providerCheckSender(env, {
+        provider: "privy",
+        credential: { mode: "byok", ref: secretVersionRef },
+      })
+    );
+  } catch (error) {
+    throw new PrivyCheckError(error);
+  }
   switch (result) {
     case "success":
       return null;
