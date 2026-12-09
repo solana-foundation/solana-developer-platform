@@ -44,8 +44,6 @@ const VAULT_PROVIDER_ERROR_ANSWERS = {
   REQUEST_UNREADABLE: "unavailable",
   POSITION_UNREADABLE: "unavailable",
   SWAP_UNAVAILABLE: "unavailable",
-  // SDP's own workflow budget, not a provider's failure — but a boundary that
-  // did not answer in time is the same retryable outage to the caller.
   DEPLOYMENT_NOT_CONFIGURED: "bubbles",
   CLUSTER_UNSUPPORTED: "bubbles",
   UNSUPPORTED_VAULT: "bubbles",
@@ -91,6 +89,8 @@ export function isVaultProviderRefusal(cause: unknown): cause is Error {
 function isVaultProviderUnavailable(error: unknown): boolean {
   return (
     vaultProviderFailure(error)?.answer === "unavailable" ||
+    // SDP's own workflow budget, not a provider's failure — but a boundary
+    // that did not answer in time is the same retryable outage to the caller.
     error instanceof VaultDeadlineExceededError ||
     error instanceof RpcUnavailableError ||
     isRpcUpstreamUnavailable(error)

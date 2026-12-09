@@ -6,10 +6,7 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import {
-  EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS,
-  useEarnDepositEligibility,
-} from "./use-earn-deposit-eligibility";
+import { useEarnDepositEligibility } from "./use-earn-deposit-eligibility";
 
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
@@ -45,7 +42,7 @@ describe("deposit eligibility polling", () => {
     expect(result.current.status).toBe("approved");
     const pending = Promise.withResolvers<{ eligible: boolean }>();
     fetch.mockReturnValueOnce(pending.promise);
-    await act(async () => vi.advanceTimersByTimeAsync(EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS));
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(result.current.status).toBe("approved");
     await act(async () => pending.resolve({ eligible: false }));

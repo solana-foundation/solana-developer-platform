@@ -5,7 +5,6 @@ import {
   WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
 } from "@sdp/earn/providers/wisdomtree/connect";
 import type {
-  EarnDepositEligibility,
   EarnDepositEligibilityInput,
   EarnProvenRpcResolver,
   EarnProviderSettlementCandidate,
@@ -21,6 +20,7 @@ import type {
   EarnVaultTransactionPlan,
   EarnVaultWithdrawInput,
 } from "@sdp/earn/types";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { EARN_PROVIDER_DESCRIPTORS } from "@sdp/types/provider-access";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
@@ -115,12 +115,14 @@ export class WisdomTreeVaultDirectClient
     ctx: EarnRuntimeContext,
     input: EarnDepositEligibilityInput
   ): Promise<EarnDepositEligibility> {
-    const verdict = await super.checkDepositEligibility(ctx, input);
-    if (!verdict.eligible) return verdict;
     return this.withRuntime(
       ctx,
       "Checking WisdomTree wallet eligibility",
       async (runtime, assertActive) => {
+        // The Connect read shares the chain reads' workflow budget, so a hung
+        // issuer API is the same retryable outage as a hung RPC.
+        const verdict = await super.checkDepositEligibility(ctx, input);
+        if (!verdict.eligible) return verdict;
         const fund = this.fundFor(input.providerReference, runtime.cluster);
         const eligible = await hasWisdomTreeDepositCredential(
           this.createReader(runtime.rpcUrl),

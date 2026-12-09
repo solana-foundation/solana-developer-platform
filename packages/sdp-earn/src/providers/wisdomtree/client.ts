@@ -1,11 +1,11 @@
 import type { CounterpartyEntityType } from "@sdp/types/counterparties";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { wisdomTreeFundByMint, wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
 import type { SdpEarnError } from "#/errors";
 import { StubEarnClient } from "#/providers/stub";
 import type {
   EarnDeclaredStrategySupport,
-  EarnDepositEligibility,
   EarnDepositEligibilityInput,
   EarnDepositEligibilityProvider,
   EarnOnboardingApplicationResult,

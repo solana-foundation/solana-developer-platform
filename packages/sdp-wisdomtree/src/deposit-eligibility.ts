@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
 import { WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS } from "@sdp/types/wisdomtree-programs";
@@ -21,6 +20,10 @@ import { SdpWisdomTreeError } from "./errors";
 // The measured issuer-owned Anchor config is 138 bytes, including its trailing policy fields.
 const COMPLIANCE_CONFIG_MIN_SIZE = 138;
 
+// Only the base Token-2022 mint layout matters here; unknown extensions must
+// not fail the read.
+const MINT_BASE_SIZE = 82;
+
 function eligibilityUnavailable(cause?: unknown): SdpWisdomTreeError {
   return new SdpWisdomTreeError(
     "VAULT_UNREADABLE",
@@ -29,10 +32,8 @@ function eligibilityUnavailable(cause?: unknown): SdpWisdomTreeError {
   );
 }
 
-const CONFIG_DISCRIMINATOR = createHash("sha256")
-  .update("account:ComplianceConfigPDA")
-  .digest()
-  .subarray(0, 8);
+/** First 8 bytes of sha256("account:ComplianceConfigPDA") — pinned by the real mainnet config fixture. */
+const CONFIG_DISCRIMINATOR = Uint8Array.from([110, 88, 226, 115, 225, 234, 164, 138]);
 
 /**
  * Live money-in proof. Never cache a wallet verdict or use a fund-token balance as approval.
@@ -63,7 +64,7 @@ export async function hasWisdomTreeDepositCredential(
     config === null ||
     config.owner !== hook ||
     config.data.length < COMPLIANCE_CONFIG_MIN_SIZE ||
-    !CONFIG_DISCRIMINATOR.equals(config.data.subarray(0, 8)) ||
+    !CONFIG_DISCRIMINATOR.every((byte, index) => config.data[index] === byte) ||
     !Buffer.from(encoder.encode(fundMint)).equals(config.data.subarray(8, 40))
   ) {
     throw eligibilityUnavailable();
@@ -82,7 +83,7 @@ export async function hasWisdomTreeDepositCredential(
     throw eligibilityUnavailable();
   }
   try {
-    const mintInfo = getMintDecoder().decode(mint.data);
+    const mintInfo = getMintDecoder().decode(mint.data.subarray(0, MINT_BASE_SIZE));
     if (!mintInfo.isInitialized || mintInfo.decimals !== 0) throw eligibilityUnavailable();
   } catch (cause) {
     throw eligibilityUnavailable(cause);

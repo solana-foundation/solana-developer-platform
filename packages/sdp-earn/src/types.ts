@@ -11,6 +11,7 @@ import type {
 } from "@sdp/types/earn";
 import type { EarnVaultComposition } from "@sdp/types/earn-composition";
 import type { EarnDepositEligibilityOnboarding } from "@sdp/types/earn-core";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import type {
   EarnProviderRedemptionMode,
   EarnProviderSettlementObservation,
@@ -998,12 +999,6 @@ export interface EarnDepositEligibilityInput {
   providerReference: string;
   /** The wallet whose deposit would settle — the address the provider must have verified. */
   owner: string;
-}
-
-export interface EarnDepositEligibility {
-  eligible: boolean;
-  /** The provider's stated reason when ineligible — customer-renderable prose. */
-  reason?: string;
 }
 
 /**

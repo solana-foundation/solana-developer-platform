@@ -1,22 +1,36 @@
 "use client";
 
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
+import {
+  type EarnDepositEligibility,
+  type EarnDepositEligibilityStatus,
+  isEarnDepositReviewAllowed,
+} from "@sdp/types/earn-deposit-eligibility";
 import useSWR from "swr";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnQueryKeys } from "./earn-query-key";
 
-export const EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS = 30_000;
+const EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS = 30_000;
 
-export type EarnDepositEligibilityStatus =
-  | "not_required"
-  | "select_wallet"
-  | "checking"
-  | "approved"
-  | "not_approved"
-  | "unavailable";
+/** Map one live read onto the shared preflight states, in gate order. */
+function depositEligibilityStatus(
+  required: boolean,
+  walletId: string | undefined,
+  data: EarnDepositEligibility | undefined,
+  error: unknown
+): EarnDepositEligibilityStatus {
+  if (!required) return "not_required";
+  if (!walletId) return "select_wallet";
+  if (error) return "unavailable";
+  if (!data) return "checking";
+  return data.eligible ? "approved" : "not_approved";
+}
 
-/** A background read retains approval for this key; a changed wallet never inherits it. */
+/**
+ * An in-flight recheck retains the last verdict for this key; a changed wallet
+ * never inherits it, and a failed recheck drops approval.
+ */
 export function useEarnDepositEligibility(
   strategy: Pick<EarnStrategyWithCapabilities, "id" | "capabilities"> | undefined,
   walletId: string | undefined
@@ -34,21 +48,16 @@ export function useEarnDepositEligibility(
       // Dashboard readers normally retain the previous key's data.
       keepPreviousData: false,
       refreshInterval: EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS,
-      shouldRetryOnError: false,
+      // A failed poll leaves the key errored, which halts interval polling, so
+      // retry once instead of waiting for the user's next Check again.
+      errorRetryCount: 1,
     }
   );
-  let status: EarnDepositEligibilityStatus = "not_required";
-  if (required) {
-    status = "select_wallet";
-    if (walletId) {
-      status = "checking";
-      if (data) status = data.eligible ? "approved" : "not_approved";
-      if (error) status = "unavailable";
-    }
-  }
+  const status = depositEligibilityStatus(required, walletId, data, error);
   return {
     status,
-    // SWR owns the error state; a button retry must not leak its rejected promise.
-    refresh: () => mutate().catch(() => undefined),
+    reviewAllowed: isEarnDepositReviewAllowed(status),
+    // The bound mutate never rejects; SWR owns the error state.
+    refresh: () => mutate(),
   };
 }

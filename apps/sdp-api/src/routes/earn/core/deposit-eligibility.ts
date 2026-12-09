@@ -1,4 +1,3 @@
-import { earnDepositEligibilityQuerySchema } from "@sdp/types/earn-deposit-eligibility";
 import { serviceUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
@@ -13,6 +12,7 @@ import {
   earnOperationActor,
   resolveStrategySource,
 } from "./prepare";
+import { earnDepositEligibilityQuerySchema } from "./read-schemas";
 
 /** Authenticated, metered advisory read. It never prepares or authorizes a transfer. */
 export async function getEarnDepositEligibility(c: AppContext) {

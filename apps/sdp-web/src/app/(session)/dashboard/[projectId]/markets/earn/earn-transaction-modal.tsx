@@ -264,8 +264,7 @@ function useEarnPreparation(props: ActionProps) {
     props.kind === "deposit" && !prepared ? props.strategy : undefined,
     selectedWallet
   );
-  const depositReviewAllowed =
-    depositEligibility.status === "not_required" || depositEligibility.status === "approved";
+  const depositReviewAllowed = depositEligibility.reviewAllowed;
   const tokenMint = preparationMint(props, form.values.mint);
   async function prepare(event: FormEvent) {
     event.preventDefault();

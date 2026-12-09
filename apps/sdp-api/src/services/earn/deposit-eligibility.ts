@@ -1,11 +1,8 @@
 import { supportsDepositEligibility } from "@sdp/earn/capabilities";
-import type {
-  EarnDepositEligibility,
-  EarnRuntimeContext,
-  EarnVaultProvider,
-} from "@sdp/earn/types";
+import type { EarnRuntimeContext, EarnVaultProvider } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable } from "@sdp/rpc/transient";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { type DatabaseBindings, getDb } from "@/db/client";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest } from "@/lib/errors";
