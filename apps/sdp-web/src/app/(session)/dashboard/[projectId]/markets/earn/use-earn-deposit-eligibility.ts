@@ -1,51 +1,54 @@
 "use client";
 
-import type { EarnStrategy } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import useSWR from "swr";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnQueryKeys } from "./earn-query-key";
 
-/** A strategy row as discovery serves it: with the adapter capabilities. */
-type GatedStrategy = EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
+export const EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS = 30_000;
 
-/** Only money-in needs issuer whitelisting. Never carry the previous wallet's approval. */
+export type EarnDepositEligibilityStatus =
+  | "not_required"
+  | "select_wallet"
+  | "checking"
+  | "approved"
+  | "not_approved"
+  | "unavailable";
+
+/** A background read retains approval for this key; a changed wallet never inherits it. */
 export function useEarnDepositEligibility(
-  strategy: GatedStrategy | undefined,
+  strategy: Pick<EarnStrategyWithCapabilities, "id" | "capabilities"> | undefined,
   walletId: string | undefined
 ) {
   const workspace = useOptionalDashboardWorkspace();
-  // The API's own capability dispatch (`supportsDepositEligibility`), carried
-  // on the strategy row: a second gated provider turns this on without the
-  // dashboard ever naming it.
-  const required = strategy?.capabilities.depositEligibilityGate === true;
-  const { data, error, isValidating, mutate } = useSWR(
+  const required =
+    strategy !== undefined && strategy.capabilities.depositEligibilityOnboarding !== null;
+  const { data, error, mutate } = useSWR(
     required && walletId
       ? earnQueryKeys.depositEligibility(workspace?.selectedProjectId, strategy.id, walletId)
       : null,
     ([, , strategyId, walletId]) =>
       earnDashboardClient.depositEligibility({ strategyId, walletId }),
     {
+      // Dashboard readers normally retain the previous key's data.
       keepPreviousData: false,
-      revalidateOnMount: true,
-      revalidateOnFocus: true,
-      refreshInterval: 30_000,
-      dedupingInterval: 1_000,
+      refreshInterval: EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS,
       shouldRetryOnError: false,
     }
   );
-  let notice: "checking" | "unavailable" | "notApproved" | null = null;
-  if (required && walletId) {
-    notice = data?.eligible === true ? null : "notApproved";
-    if (isValidating || !data) notice = "checking";
-    if (error) notice = "unavailable";
+  let status: EarnDepositEligibilityStatus = "not_required";
+  if (required) {
+    status = "select_wallet";
+    if (walletId) {
+      status = "checking";
+      if (data) status = data.eligible ? "approved" : "not_approved";
+      if (error) status = "unavailable";
+    }
   }
   return {
-    allowed: !required || (!error && !isValidating && data?.eligible === true),
-    notice,
-    checking: isValidating,
-    // SWR exposes the failure above; a button retry must not leak a rejected promise.
+    status,
+    // SWR owns the error state; a button retry must not leak its rejected promise.
     refresh: () => mutate().catch(() => undefined),
   };
 }

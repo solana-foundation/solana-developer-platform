@@ -62,7 +62,7 @@ describe("Earn core contract examples", () => {
                 providerReference: EARN_STRATEGY_EXAMPLE.providerReference,
               },
             },
-            capabilities: { deposit: true, withdraw: true, depositEligibilityGate: false },
+            capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
           },
         ],
         total: 1,

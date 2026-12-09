@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createVaultDeadline, withVaultDeadline } from "./vault-deadline";
+import {
+  createVaultDeadline,
+  VaultDeadlineExceededError,
+  withVaultDeadline,
+} from "./vault-deadline";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -20,12 +24,10 @@ describe("withVaultDeadline", () => {
     await rejection;
   });
 
-  it("carries the shared vault code on its timeout, so the failure mapping answers it", async () => {
+  it("classifies an elapsed deadline with its own error type", async () => {
     vi.useFakeTimers();
     const result = withVaultDeadline(new Promise<never>(() => undefined), "test call", 25);
-    const rejection = expect(result).rejects.toMatchObject({
-      code: "VAULT_DEADLINE_EXCEEDED",
-    });
+    const rejection = expect(result).rejects.toBeInstanceOf(VaultDeadlineExceededError);
 
     await vi.advanceTimersByTimeAsync(25);
 

@@ -8,11 +8,26 @@ import {
   getAddressEncoder,
   getProgramDerivedAddress,
 } from "@solana/kit";
-import { AccountState, findAssociatedTokenPda, getTokenDecoder } from "@solana-program/token-2022";
+import {
+  AccountState,
+  findAssociatedTokenPda,
+  getMintDecoder,
+  getTokenDecoder,
+  getTokenSize,
+} from "@solana-program/token-2022";
 import type { WisdomTreeChainReader } from "./chain";
 import { SdpWisdomTreeError } from "./errors";
-import type { ParsedFundMint } from "./mint";
-import { parseFundMint } from "./mint";
+
+// The measured issuer-owned Anchor config is 138 bytes, including its trailing policy fields.
+const COMPLIANCE_CONFIG_MIN_SIZE = 138;
+
+function eligibilityUnavailable(cause?: unknown): SdpWisdomTreeError {
+  return new SdpWisdomTreeError(
+    "VAULT_UNREADABLE",
+    "WisdomTree wallet eligibility is unavailable.",
+    { cause }
+  );
+}
 
 const CONFIG_DISCRIMINATOR = createHash("sha256")
   .update("account:ComplianceConfigPDA")
@@ -32,7 +47,11 @@ export async function hasWisdomTreeDepositCredential(
   owner: string
 ): Promise<boolean> {
   const hook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS[fund.cluster];
-  if (hook === undefined) return false;
+  if (hook === undefined)
+    throw new SdpWisdomTreeError(
+      "CLUSTER_UNSUPPORTED",
+      "WisdomTree compliance is not configured for this cluster."
+    );
   const fundMint = address(fund.mint);
   const encoder = getAddressEncoder();
   const [configAddress] = await getProgramDerivedAddress({
@@ -43,14 +62,11 @@ export async function hasWisdomTreeDepositCredential(
   if (
     config === null ||
     config.owner !== hook ||
-    config.data.length < 138 ||
+    config.data.length < COMPLIANCE_CONFIG_MIN_SIZE ||
     !CONFIG_DISCRIMINATOR.equals(config.data.subarray(0, 8)) ||
     !Buffer.from(encoder.encode(fundMint)).equals(config.data.subarray(8, 40))
   ) {
-    throw new SdpWisdomTreeError(
-      "VAULT_UNREADABLE",
-      "WisdomTree wallet eligibility is unavailable."
-    );
+    throw eligibilityUnavailable();
   }
   const credentialMint = getAddressDecoder().decode(config.data.subarray(40, 72));
   const tokenProgram = SPL_TOKEN_PROGRAMS["token-2022"];
@@ -63,43 +79,25 @@ export async function hasWisdomTreeDepositCredential(
   // mint changes, a burn, closure or freeze must stop the next new send.
   const [mint, credential] = await reader.getAccounts([credentialMint, credentialAddress]);
   if (mint === null || mint === undefined || mint.owner !== tokenProgram) {
-    throw new SdpWisdomTreeError(
-      "VAULT_UNREADABLE",
-      "WisdomTree wallet eligibility is unavailable."
-    );
+    throw eligibilityUnavailable();
   }
-  let mintInfo: ParsedFundMint;
   try {
-    // The package's mint parser: it reads the named base fields and the TLV
-    // extensions the stock token-2022 decoder cannot parse, and fails closed
-    // on anything structurally surprising.
-    mintInfo = parseFundMint(mint.data);
-  } catch {
-    throw new SdpWisdomTreeError(
-      "VAULT_UNREADABLE",
-      "WisdomTree wallet eligibility is unavailable."
-    );
-  }
-  if (!mintInfo.initialized || mintInfo.decimals !== 0) {
-    throw new SdpWisdomTreeError(
-      "VAULT_UNREADABLE",
-      "WisdomTree wallet eligibility is unavailable."
-    );
+    const mintInfo = getMintDecoder().decode(mint.data);
+    if (!mintInfo.isInitialized || mintInfo.decimals !== 0) throw eligibilityUnavailable();
+  } catch (cause) {
+    throw eligibilityUnavailable(cause);
   }
   if (credential === null || credential === undefined) return false;
   if (credential.owner !== tokenProgram) return false;
   try {
-    const token = getTokenDecoder().decode(credential.data);
+    const token = getTokenDecoder().decode(credential.data.subarray(0, getTokenSize()));
     return (
       token.mint === credentialMint &&
       token.owner === owner &&
       token.amount === 1n &&
       token.state === AccountState.Initialized
     );
-  } catch {
-    throw new SdpWisdomTreeError(
-      "VAULT_UNREADABLE",
-      "WisdomTree wallet eligibility is unavailable."
-    );
+  } catch (cause) {
+    throw eligibilityUnavailable(cause);
   }
 }

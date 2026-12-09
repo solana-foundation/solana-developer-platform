@@ -1,6 +1,5 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { EarnStrategy } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import {
   type EarnProviderId,
   earnDepositStyle,
@@ -43,7 +42,7 @@ export type EarnVaultDepositAvailability =
  * must not be guessed in the browser.
  */
 export function earnVaultDepositAvailability(
-  strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities">,
+  strategy: EarnStrategyWithCapabilities,
   environment: SdpEnvironment,
   providerAccess: EarnProviderAccess | null
 ): EarnVaultDepositAvailability {

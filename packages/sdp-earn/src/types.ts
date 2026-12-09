@@ -250,14 +250,7 @@ export type VaultProviderErrorCode =
   /** An instruction or account named a program that is not this cluster's. */
   | "PROGRAM_MISMATCH"
   /** The live mint does not match SDP's measured registry. */
-  | "MINT_MISMATCH"
-  /**
-   * The workflow's own absolute time budget expired before an external boundary
-   * answered. Raised by the API's `VaultDeadline`, not by a provider package:
-   * an upstream that did not answer in time is an outage, so this classifies
-   * with the unreadable states as a retryable 503.
-   */
-  | "VAULT_DEADLINE_EXCEEDED";
+  | "MINT_MISMATCH";
 
 /**
  * One provider's subset of `VaultProviderErrorCode`. Declaring a provider's

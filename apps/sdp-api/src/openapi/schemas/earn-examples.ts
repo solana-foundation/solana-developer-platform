@@ -143,7 +143,7 @@ export const EARN_DISCOVERY_EXAMPLE = {
       },
       // Kamino applies no issuer eligibility gate of its own; a gated provider
       // (WisdomTree) would also carry `depositEligibilityOnboarding` here.
-      capabilities: { deposit: true, withdraw: true, depositEligibilityGate: false },
+      capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
     },
   ],
   total: 1,

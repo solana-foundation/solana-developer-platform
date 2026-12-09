@@ -137,10 +137,9 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       capabilities: z.object({
         deposit: z.boolean(),
         withdraw: z.boolean(),
-        // Optional at the wire: an API older than this flag omits it, and
-        // absent means ungated, so a rollback or preview still loads Earn.
-        depositEligibilityGate: z.boolean().optional(),
-        depositEligibilityOnboarding: z.object({ label: z.string(), url: z.url() }).optional(),
+        depositEligibilityOnboarding: z
+          .object({ label: z.string(), url: z.url({ protocol: /^https$/ }) })
+          .nullable(),
         depositUnavailableReason: z
           .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
           .optional(),

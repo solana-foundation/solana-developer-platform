@@ -37,6 +37,7 @@ import {
   conflict,
   custodyPolicyRefused,
   forbidden,
+  providerUnavailable,
   serviceUnavailable,
   vaultExposureCapExceeded,
 } from "@/lib/errors";
@@ -819,11 +820,11 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("retries an issuer outage with the original durable signed bytes", async () => {
+  it("retries a provider outage before broadcast with the original durable signed bytes", async () => {
     useExistingProposal();
     target.provider = "wisdomtree";
     mocks.readProposal.mockResolvedValue(proposal("signed", signed));
-    mocks.eligibility.mockRejectedValueOnce(serviceUnavailable("Issuer is unavailable"));
+    mocks.eligibility.mockRejectedValueOnce(providerUnavailable("Issuer is unavailable"));
 
     await expect(advance()).rejects.toThrow("Issuer is unavailable");
     expect(mocks.recordSigned).toHaveBeenCalledOnce();

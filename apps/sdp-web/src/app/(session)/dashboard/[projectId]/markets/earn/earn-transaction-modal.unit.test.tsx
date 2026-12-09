@@ -134,7 +134,7 @@ const strategy: StrategyForDetails & Pick<EarnCoreStrategy, "capabilities"> = {
   feeSponsored: false,
   createdAt: "2026-11-18T12:00:00Z",
   updatedAt: "2026-11-18T12:00:00Z",
-  capabilities: { deposit: true, withdraw: true, depositEligibilityGate: false },
+  capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
   composition: {
     asOf: "2026-11-18T12:00:00Z",
     fetchedAt: "2026-11-18T12:00:00Z",
@@ -219,7 +219,14 @@ describe("Earn operation review", () => {
           strategy={{
             ...strategy,
             provider: "wisdomtree",
-            capabilities: { deposit: true, withdraw: true, depositEligibilityGate: true },
+            capabilities: {
+              deposit: true,
+              withdraw: true,
+              depositEligibilityOnboarding: {
+                label: "WisdomTree Connect",
+                url: "https://www.wisdomtreeconnect.com",
+              },
+            },
           }}
           onClose={vi.fn()}
         />
@@ -264,7 +271,6 @@ describe("Earn operation review", () => {
             capabilities: {
               deposit: true,
               withdraw: true,
-              depositEligibilityGate: true,
               // Provider data, not a dashboard provider table: the dialog
               // links whatever destination the strategy row publishes.
               depositEligibilityOnboarding: {
@@ -1096,7 +1102,6 @@ describe("Earn operation review", () => {
         expect.any(String)
       );
     } finally {
-      vi.useRealTimers();
     }
   });
 
@@ -1125,7 +1130,6 @@ describe("Earn operation review", () => {
       );
       expect(mocks.submit).not.toHaveBeenCalled();
     } finally {
-      vi.useRealTimers();
     }
   });
 
@@ -1138,7 +1142,6 @@ describe("Earn operation review", () => {
       fireEvent(document, new Event("visibilitychange"));
       expect(mocks.refresh).not.toHaveBeenCalled();
     } finally {
-      vi.useRealTimers();
     }
   });
 

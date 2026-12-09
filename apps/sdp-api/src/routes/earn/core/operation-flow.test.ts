@@ -1,4 +1,5 @@
 import { SigningError } from "@sdp/custody/signing";
+import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import * as earnShelf from "@sdp/types/earn-shelf";
@@ -570,6 +571,33 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
 }
 
 describe("Earn core operation HTTP flow", () => {
+  it("refuses an eligibility read for a wallet outside the API key's binding", async () => {
+    const walletId = await seedOperationCustodyWallet("eligibility_unbound");
+    await getDb(env).execute("UPDATE api_keys SET wallet_scope = 'selected' WHERE id = ?", [
+      apiKey.id,
+    ]);
+    const check = vi.spyOn(depositEligibility, "readVaultDepositEligibility");
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    );
+    expect(response.status, await response.clone().text()).toBe(403);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("preserves RPC_UNAVAILABLE and Retry-After on eligibility reads", async () => {
+    const walletId = await seedOperationCustodyWallet("eligibility_rpc");
+    vi.spyOn(depositEligibility, "readVaultDepositEligibility").mockRejectedValueOnce(
+      new RpcUnavailableError("upstream_unavailable", "RPC unavailable", { cluster: "devnet" })
+    );
+    const response = await request(
+      `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toMatch(/^\d+$/);
+    expect(await response.json()).toMatchObject({
+      error: { code: "RPC_UNAVAILABLE", details: { reason: "upstream_unavailable" } },
+    });
+  });
   it("reads wallet deposit eligibility without preparing, signing or broadcasting", async () => {
     const walletId = await seedOperationCustodyWallet("eligibility");
     const check = vi

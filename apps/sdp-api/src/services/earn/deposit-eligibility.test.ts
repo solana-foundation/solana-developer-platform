@@ -1,4 +1,5 @@
 import type { EarnRuntimeContext, EarnVaultProvider } from "@sdp/earn/types";
+import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/errors";
 import { assertVaultDepositEligible, readVaultDepositEligibility } from "./deposit-eligibility";
@@ -25,6 +26,15 @@ const baseClient = {
 } as unknown as EarnVaultProvider;
 
 describe("assertVaultDepositEligible", () => {
+  it("preserves RPC outage identity for the API's RPC_UNAVAILABLE retry response", async () => {
+    const outage = new RpcUnavailableError("upstream_unavailable", "RPC unavailable", {
+      cluster: "mainnet-beta",
+    });
+    const client = Object.assign(Object.create(baseClient), {
+      checkDepositEligibility: vi.fn().mockRejectedValue(outage),
+    });
+    await expect(readVaultDepositEligibility(client, runtime, input)).rejects.toBe(outage);
+  });
   it("is a no-op for providers without the capability (today's permissionless vaults)", async () => {
     await expect(assertVaultDepositEligible(baseClient, runtime, input)).resolves.toBeUndefined();
   });
@@ -87,7 +97,7 @@ describe("assertVaultDepositEligible", () => {
 
   it("answers a verdict whose deadline expired with the same retryable 503", async () => {
     // The chain read outlived the workflow's VaultDeadline, which throws the
-    // shared deadline code — a slow issuer is an outage a caller can retry,
+    // deadline error type — a slow issuer is an outage a caller can retry,
     // never an internal 500.
     const client = Object.assign(Object.create(baseClient), {
       checkDepositEligibility: vi

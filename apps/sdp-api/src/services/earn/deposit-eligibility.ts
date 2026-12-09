@@ -4,6 +4,8 @@ import type {
   EarnRuntimeContext,
   EarnVaultProvider,
 } from "@sdp/earn/types";
+import { RpcUnavailableError } from "@sdp/rpc/errors";
+import { isRpcUpstreamUnavailable } from "@sdp/rpc/transient";
 import { type DatabaseBindings, getDb } from "@/db/client";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest } from "@/lib/errors";
@@ -74,6 +76,7 @@ export async function readVaultDepositEligibility(
       ? await client.checkDepositEligibility(runtime, input)
       : await client.checkDepositEligibility(runtime, { ...input, customer });
   } catch (error) {
+    if (error instanceof RpcUnavailableError || isRpcUpstreamUnavailable(error)) throw error;
     // A verdict reads live issuer state, so an unreadable compliance config is
     // an outage with the documented retryable 503 — not an internal 500. All
     // three callers (admission, preparation, the advisory read) share this

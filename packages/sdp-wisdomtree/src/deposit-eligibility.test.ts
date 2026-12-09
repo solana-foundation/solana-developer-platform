@@ -10,6 +10,7 @@ import { AccountState, findAssociatedTokenPda, getTokenEncoder } from "@solana-p
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WisdomTreeChainAccount } from "./chain";
 import { WisdomTreeVaultDirectClient } from "./client";
+import { WISDOMTREE_CREDENTIAL_FIXTURE } from "./credential-fixtures.test-helper";
 import { hasWisdomTreeDepositCredential } from "./deposit-eligibility";
 import { fakeReader } from "./fixtures.test-helper";
 
@@ -66,6 +67,38 @@ async function fixture() {
 afterEach(() => vi.restoreAllMocks());
 
 describe("WisdomTree on-chain deposit eligibility", () => {
+  it("decodes the real issuer mint and a real active holder's credential", async () => {
+    const f = await fixture();
+    const real = WISDOMTREE_CREDENTIAL_FIXTURE;
+    const reader = fakeReader({
+      [configAddress]: f.config,
+      [real.mintAddress]: {
+        owner: tokenProgram,
+        data: Uint8Array.from(Buffer.from(real.mintDataBase64, "base64")),
+      },
+      [real.holderAddress]: {
+        owner: tokenProgram,
+        data: Uint8Array.from(Buffer.from(real.holderDataBase64, "base64")),
+      },
+    });
+    expect(await hasWisdomTreeDepositCredential(reader, fund, real.holderOwner)).toBe(true);
+    expect(reader.requests).toEqual([[configAddress], [real.mintAddress, real.holderAddress]]);
+  });
+
+  it("ignores unknown account extensions after the verified token base", async () => {
+    const f = await fixture();
+    const extended = new Uint8Array(180);
+    extended.set(f.credential.data);
+    extended.fill(255, 165);
+    f.credential.data = extended;
+    expect(await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)).toBe(true);
+  });
+
+  it("reports a missing cluster deployment as configuration failure", async () => {
+    await expect(
+      hasWisdomTreeDepositCredential(fakeReader({}), { ...fund, cluster: "devnet" }, owner)
+    ).rejects.toMatchObject({ code: "CLUSTER_UNSUPPORTED" });
+  });
   it("requires the issuer's live credential and reads every account once in two requests", async () => {
     const f = await fixture();
     const reader = fakeReader(f.accounts);

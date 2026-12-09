@@ -5,7 +5,7 @@ import {
   type EarnStrategy,
   type EarnVaultPosition,
 } from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import {
   type EarnWithdrawalExitRouteId,
   earnWithdrawalRouteOf,
@@ -169,7 +169,7 @@ type ActionProps = {
   | {
       kind: "deposit";
       /** A discovery row, whose capabilities carry the eligibility preflight flag. */
-      strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
+      strategy: EarnStrategyWithCapabilities;
     }
   | {
       kind: "withdraw";
@@ -264,6 +264,8 @@ function useEarnPreparation(props: ActionProps) {
     props.kind === "deposit" && !prepared ? props.strategy : undefined,
     selectedWallet
   );
+  const depositReviewAllowed =
+    depositEligibility.status === "not_required" || depositEligibility.status === "approved";
   const tokenMint = preparationMint(props, form.values.mint);
   async function prepare(event: FormEvent) {
     event.preventDefault();
@@ -272,7 +274,7 @@ function useEarnPreparation(props: ActionProps) {
 
   /** Prepare on SDP's route, or on the route the user took after SDP's pick was refused. */
   async function prepareRoute(route: EarnWithdrawalExitRouteId | undefined) {
-    if (busy || !tokenMint || !depositEligibility.allowed) return;
+    if (busy || !tokenMint || !depositReviewAllowed) return;
     setFailure(undefined);
     const parsed = form.validate();
     if (!parsed.ok) return;
@@ -342,6 +344,7 @@ function useEarnPreparation(props: ActionProps) {
     noWallets: wallets?.length === 0,
     selectedWallet,
     depositEligibility,
+    depositReviewAllowed,
     tokenMint,
     prepared,
     setPrepared,
@@ -617,8 +620,7 @@ function EarnPreparationForm({
           type="submit"
           loading={busy}
           disabled={
-            action.kind === "deposit" &&
-            (!selectedWallet || !preparation.depositEligibility.allowed)
+            action.kind === "deposit" && (!selectedWallet || !preparation.depositReviewAllowed)
           }
         >
           {t("DashboardEarn.core.review")}
@@ -636,33 +638,34 @@ function EarnDepositEligibilityNotice({
   strategy: Extract<ActionProps, { kind: "deposit" }>["strategy"] | undefined;
 }) {
   const t = useTranslations();
-  const { notice, checking, refresh } = preparation.depositEligibility;
-  if (notice === null) return null;
+  const { status, refresh } = preparation.depositEligibility;
   // The issuer's own onboarding destination, published on the strategy's
   // capability row: the dashboard never names a gated provider itself.
   const onboarding = strategy?.capabilities.depositEligibilityOnboarding;
   let message: MessageKey;
-  switch (notice) {
+  switch (status) {
+    case "not_required":
+    case "select_wallet":
+    case "approved":
+      return null;
     case "checking":
       message = "DashboardEarn.core.eligibilityChecking";
       break;
     case "unavailable":
       message = "DashboardEarn.core.eligibilityUnavailable";
       break;
-    case "notApproved":
+    case "not_approved":
       message = "DashboardEarn.core.eligibilityNotApproved";
       break;
     default: {
-      const exhaustive: never = notice;
+      const exhaustive: never = status;
       throw new Error(`Unexpected deposit eligibility state: ${exhaustive}`);
     }
   }
   return (
     <Callout variant="info">
       <p role="status">{t(message)}</p>
-      {notice === "notApproved" &&
-      onboarding !== undefined &&
-      new URL(onboarding.url).protocol === "https:" ? (
+      {status === "not_approved" && onboarding != null ? (
         <a
           className="mt-3 block underline"
           href={onboarding.url}
@@ -672,12 +675,12 @@ function EarnDepositEligibilityNotice({
           {t("DashboardEarn.core.eligibilityOnboarding", { issuer: onboarding.label })}
         </a>
       ) : null}
-      {notice !== "checking" ? (
+      {status !== "checking" ? (
         <Button
           type="button"
           variant="secondary"
           className="mt-3"
-          disabled={preparation.busy || checking}
+          disabled={preparation.busy}
           onClick={() => void refresh()}
         >
           {t("DashboardEarn.core.eligibilityRetry")}

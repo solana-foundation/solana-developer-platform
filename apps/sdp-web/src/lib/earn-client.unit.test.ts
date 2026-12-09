@@ -58,7 +58,7 @@ function strategy(): EarnCoreStrategy {
       observedAt: null,
       source: { provider: "kamino", providerReference: "vault" },
     },
-    capabilities: { deposit: true, withdraw: true, depositEligibilityGate: false },
+    capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
   };
 }
 
@@ -85,9 +85,7 @@ describe("Earn core client", () => {
     await expect(client.discovery()).rejects.toThrow();
   });
 
-  it("accepts an older API's discovery row that omits the eligibility gate flag", async () => {
-    // A rolled-back or older API predates the flag; absent means ungated, so
-    // the whole response — ungated strategies included — still loads.
+  it("requires the discovery eligibility capability at the response boundary", async () => {
     const row = {
       ...strategy(),
       capabilities: { deposit: true, withdraw: true },
@@ -95,8 +93,7 @@ describe("Earn core client", () => {
     const client = createEarnClient(async () =>
       Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
     );
-    const result = await client.discovery();
-    expect(result.strategies[0].capabilities.depositEligibilityGate).toBeUndefined();
+    await expect(client.discovery()).rejects.toThrow();
   });
 
   it("carries the issuer's onboarding destination through the boundary", async () => {
@@ -109,7 +106,6 @@ describe("Earn core client", () => {
       capabilities: {
         deposit: true,
         withdraw: true,
-        depositEligibilityGate: true,
         depositEligibilityOnboarding: onboarding,
       },
     };
@@ -119,6 +115,23 @@ describe("Earn core client", () => {
     const result = await client.discovery();
     expect(result.strategies[0].capabilities.depositEligibilityOnboarding).toEqual(onboarding);
   });
+
+  it.each(["http://issuer.example/onboarding", "javascript:alert(1)"])(
+    "rejects unsafe onboarding URL %s",
+    async (url) => {
+      const row = {
+        ...strategy(),
+        capabilities: {
+          ...strategy().capabilities,
+          depositEligibilityOnboarding: { label: "Issuer", url },
+        },
+      };
+      const client = createEarnClient(async () =>
+        Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
+      );
+      await expect(client.discovery()).rejects.toThrow();
+    }
+  );
 
   it("rejects unsafe terms links at the dashboard response boundary", async () => {
     const row = { ...strategy(), termsUrl: "javascript:alert(1)" };

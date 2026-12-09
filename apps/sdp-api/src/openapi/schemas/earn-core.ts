@@ -38,23 +38,19 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
                 "Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.",
             }),
             withdraw: z.boolean(),
-            depositEligibilityGate: z.boolean().openapi({
-              description:
-                "Whether the provider gates money-in on a live issuer check of the receiving wallet. The check runs when you prepare a deposit with POST /v1/earn/deposit, which refuses an unverified wallet. false means the provider applies no eligibility gate of its own.",
-            }),
             depositEligibilityOnboarding: z
               .object({
                 label: z.string().openapi({
                   description: "The issuer's display name, as onboarding guidance quotes it.",
                 }),
-                url: z.url().openapi({
+                url: z.url({ protocol: /^https$/ }).openapi({
                   description: "The issuer's onboarding URL for KYC/KYB and wallet whitelisting.",
                 }),
               })
-              .optional()
+              .nullable()
               .openapi({
                 description:
-                  "Where to send a wallet this provider's eligibility gate rejects: the issuer's own onboarding destination. Present only when depositEligibilityGate is true.",
+                  "The issuer's onboarding destination when deposits require a live wallet eligibility check. Null means the provider applies no eligibility gate. The check runs when preparing a deposit with POST /v1/earn/deposit; an unverified wallet is refused.",
               }),
             depositUnavailableReason: z
               .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])

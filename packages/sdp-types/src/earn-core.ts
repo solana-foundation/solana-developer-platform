@@ -35,23 +35,11 @@ export interface EarnCoreStrategy extends EarnStrategy {
     deposit: boolean;
     withdraw: boolean;
     /**
-     * The provider gates MONEY-IN on a live issuer check of the receiving
-     * wallet (`supportsDepositEligibility`), so a dashboard runs that preflight
-     * before review and a deposit fails closed on it. A provider without the
-     * capability is simply not eligibility-gated.
-     *
-     * Optional at the wire: an API older than this flag omits it, and absent
-     * means the same as `false` — a reader must not refuse the whole discovery
-     * response over the missing field.
+     * The issuer's onboarding destination when a live wallet eligibility check
+     * gates deposits. Null means the provider has no eligibility gate. The same
+     * capability both enables the dashboard preflight and supplies its guidance.
      */
-    depositEligibilityGate?: boolean;
-    /**
-     * Where a wallet the gate rejected goes to get approved: the issuer's own
-     * onboarding destination, quoted by the dashboard verbatim so adding a
-     * gated provider is an adapter change. Present only when the gate is on,
-     * and optional at the wire the same way the gate is.
-     */
-    depositEligibilityOnboarding?: EarnDepositEligibilityOnboarding;
+    depositEligibilityOnboarding: EarnDepositEligibilityOnboarding | null;
     /**
      * Why `deposit` is false: `region_unavailable` means the organization's
      * declared jurisdiction is outside what the strategy's provider terms admit.
@@ -59,6 +47,9 @@ export interface EarnCoreStrategy extends EarnStrategy {
     depositUnavailableReason?: "catalogue_only" | "adapter_unavailable" | "region_unavailable";
   };
 }
+
+/** A discovery row passed to deposit controls, including its admission capabilities. */
+export type EarnStrategyWithCapabilities = EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
 
 /** The paginated catalogue of validated, ingested strategies. */
 export interface EarnDiscoveryResponse {

@@ -146,13 +146,8 @@ export async function readEarnDiscovery(
               supportsVaultWithdraw(client)) ||
               supportsVaultQueuedWithdraw(client) ||
               supportsVaultParRedemption(client)),
-          // Capability-dispatched from the same client, so a second provider
-          // implementing the eligibility contract is gated here without
-          // another change: the dashboard preflight reads this flag.
-          depositEligibilityGate: gated,
-          // The same capability supplies the issuer's own onboarding
-          // destination, so the dashboard never names a gated provider.
-          depositEligibilityOnboarding: gated ? client.depositEligibilityOnboarding : undefined,
+          // One capability enables preflight and supplies the issuer's guidance.
+          depositEligibilityOnboarding: gated ? client.depositEligibilityOnboarding : null,
         };
         capabilities.set(row.provider, capability);
       }
