@@ -137,7 +137,7 @@ export function InboundRows({ trades }: { trades: DvpInboundTrade[] }) {
         <TableCell>
           <Link
             className={DASHBOARD_TABLE_ROW_LINK.link}
-            href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${trade.id}`)}
+            href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${encodeURIComponent(trade.id)}`)}
           >
             <Badge variant={funded ? "success" : "warning"}>
               {t(

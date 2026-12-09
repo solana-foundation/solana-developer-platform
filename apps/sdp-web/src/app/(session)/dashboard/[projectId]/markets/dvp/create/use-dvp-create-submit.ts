@@ -154,7 +154,7 @@ export function useDvpCreateSubmit(cluster: SolanaCluster): DvpCreateSubmit {
         ...DVP_TOAST_POSITION,
         action: dvpToastAction(t, createSignature, cluster),
       });
-      router.push(href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${createdId}`));
+      router.push(href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${encodeURIComponent(createdId)}`));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Create failed.");
     } finally {

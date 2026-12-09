@@ -240,7 +240,7 @@ function OwnTradeRow({ trade }: { trade: DvpTrade }) {
       <TableCell>
         <Link
           className={cn("inline-flex items-center gap-1.5", DASHBOARD_TABLE_ROW_LINK.link)}
-          href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${trade.id}`)}
+          href={href(`${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/${encodeURIComponent(trade.id)}`)}
         >
           <DvpStatusBadge
             settlementAvailability={trade.settlementAvailability}
