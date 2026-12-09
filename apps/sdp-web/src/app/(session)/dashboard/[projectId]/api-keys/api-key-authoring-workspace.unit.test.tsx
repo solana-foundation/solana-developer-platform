@@ -7,8 +7,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { testApiKey } from "@/test/api-keys";
 import {
   dashboardDataResponse,
+  dashboardErrorResponse,
   type SentDashboardRequest,
   sentDashboardRequests,
   stubDashboardFetch,
@@ -18,11 +20,7 @@ import { EnglishI18n } from "@/test/i18n";
 import { required } from "@/test/required";
 import { FreshSWRCache } from "@/test/swr";
 import { syntheticWalletAddress } from "@/test/wallets";
-import {
-  type ApiKeyAuthoringExistingKey,
-  everythingGrants,
-  grantableActionsInChannel,
-} from "./api-key-authoring";
+import { everythingGrants, grantableActionsInChannel } from "./api-key-authoring";
 import { ApiKeyAuthoringWorkspace } from "./api-key-authoring-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -51,16 +49,7 @@ const WALLET_B: PaymentsDashboardWallet = {
 };
 const WALLETS = [WALLET_A, WALLET_B];
 
-const EXISTING_KEY: ApiKeyAuthoringExistingKey = {
-  id: "key_1",
-  name: "Payouts",
-  environment: "sandbox",
-  grants: ["transfers.execute"],
-  expiresAt: null,
-  walletScope: "all",
-  walletIds: [],
-  allowedIps: null,
-};
+const EXISTING_KEY = testApiKey({ id: "key_1", name: "Payouts", grants: ["transfers.execute"] });
 
 // A stable deployment, as production runs (code standards: gate with stable-capped flags).
 const STABLE_ACTIONS = grantableActionsInChannel((module) =>
@@ -77,9 +66,18 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-/** The one request the workspace sent. */
+/** Answers the background wallet read with the seeded wallets, and every write with `write`. */
+function answerWalletsAnd(write: () => Response) {
+  return stubDashboardFetch(({ method }) =>
+    method === "GET" ? Response.json({ data: { wallets: WALLETS } }) : write()
+  );
+}
+
+/** The one write the workspace sent. */
 function sentWrite(fetchMock: Parameters<typeof sentDashboardRequests>[0]): SentDashboardRequest {
-  const [write, ...more] = sentDashboardRequests(fetchMock);
+  const [write, ...more] = sentDashboardRequests(fetchMock).filter(
+    (request) => request.method !== "GET"
+  );
   expect(more).toEqual([]);
   return required(write);
 }
@@ -87,7 +85,11 @@ function sentWrite(fetchMock: Parameters<typeof sentDashboardRequests>[0]): Sent
 async function openPermissionsStep() {
   const user = userEvent.setup();
   render(
-    <ApiKeyAuthoringWorkspace mode="create" wallets={WALLETS} offeredActions={STABLE_ACTIONS} />,
+    <ApiKeyAuthoringWorkspace
+      mode="create"
+      initialWallets={WALLETS}
+      offeredActions={STABLE_ACTIONS}
+    />,
     { wrapper: Providers }
   );
   await user.type(screen.getByLabelText("Name"), "Partner backend");
@@ -104,6 +106,7 @@ async function openAccessStep() {
 
 beforeEach(() => {
   resetDashboardNavigation();
+  answerWalletsAnd(() => dashboardErrorResponse(400, "No write expected"));
 });
 
 afterEach(() => {
@@ -146,7 +149,7 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
   });
 
   it("saves Everything as the explicit list of offered actions, less included reads", async () => {
-    const fetchMock = stubDashboardFetch(() =>
+    const fetchMock = answerWalletsAnd(() =>
       dashboardDataResponse(201, {
         apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
       })
@@ -170,7 +173,7 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     render(
       <ApiKeyAuthoringWorkspace
         mode="edit"
-        wallets={WALLETS}
+        initialWallets={WALLETS}
         offeredActions={STABLE_ACTIONS}
         initialKey={EXISTING_KEY}
       />,
@@ -191,7 +194,7 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
 
 describe("ApiKeyAuthoringWorkspace saving", () => {
   it("creates the key on the wallets picked, shows its secret once, and Done opens the new key", async () => {
-    const fetchMock = stubDashboardFetch(() =>
+    const fetchMock = answerWalletsAnd(() =>
       dashboardDataResponse(201, {
         apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
       })
@@ -222,13 +225,25 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
     );
   });
 
+  it("tells the user to check the list when a create's answer is lost", async () => {
+    answerWalletsAnd(() => dashboardErrorResponse(503, "Service unavailable"));
+    const user = await openAccessStep();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "We couldn’t confirm whether this was created — check the list before trying again."
+    );
+    expect(dashboardRouter.push).not.toHaveBeenCalled();
+  });
+
   it("saves an edit without the grants it never touched, then opens the key", async () => {
-    const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
+    const fetchMock = answerWalletsAnd(() => dashboardDataResponse(200, { success: true }));
     const user = userEvent.setup();
     render(
       <ApiKeyAuthoringWorkspace
         mode="edit"
-        wallets={WALLETS}
+        initialWallets={WALLETS}
         offeredActions={STABLE_ACTIONS}
         initialKey={EXISTING_KEY}
       />,

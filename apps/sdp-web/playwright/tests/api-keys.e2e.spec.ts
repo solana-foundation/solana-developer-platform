@@ -79,7 +79,7 @@ test.describe
       await keyRow.getByRole("link", { name: keyName }).click();
       await page.getByRole("button", { name: "Revoke key…" }).click();
       await page.getByLabel("Confirm key name").fill(keyName);
-      await page.getByRole("button", { name: "Delete key", exact: true }).click();
+      await page.getByRole("button", { name: "Revoke key", exact: true }).click();
       await expect(page).toHaveURL((url) => url.pathname === listPath);
       await expect(keyRow).toHaveCount(0, { timeout: 120_000 });
     });
