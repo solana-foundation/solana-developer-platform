@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
@@ -10,16 +11,23 @@ import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
 import * as fundingWallets from "./earn-funding-wallets";
-import { EarnOperationReview, EarnTransactionModal } from "./earn-transaction-modal";
+import {
+  EarnOperationReview,
+  EarnOperationReviewModal,
+  EarnTransactionModal,
+} from "./earn-transaction-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
+  depositEligibility: vi.fn(),
   withdraw: vi.fn(),
   submit: vi.fn(),
   cancel: vi.fn(),
@@ -42,7 +50,6 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
-vi.mock("@/lib/earn-dashboard-client", () => ({ earnDashboardClient: mocks }));
 vi.mock("@/lib/earn-operations", () => ({
   isEarnOperationTerminal: (operation: Operation) =>
     ["completed", "failed", "cancelled"].includes(operation.status),
@@ -109,7 +116,7 @@ function operation(overrides: Partial<Operation> = {}): Operation {
   };
 }
 // A vault reporting holdings, so the deposit dialog offers its details.
-const strategy: StrategyForDetails = {
+const strategy: StrategyForDetails & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("provider"),
   id: "strategy",
   name: "Strategy",
@@ -127,6 +134,7 @@ const strategy: StrategyForDetails = {
   feeSponsored: false,
   createdAt: "2026-11-18T12:00:00Z",
   updatedAt: "2026-11-18T12:00:00Z",
+  capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
   composition: {
     asOf: "2026-11-18T12:00:00Z",
     fetchedAt: "2026-11-18T12:00:00Z",
@@ -174,6 +182,12 @@ const escrowedPosition: EarnVaultPosition = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(earnDashboardClient, "deposit").mockImplementation(mocks.deposit);
+  vi.spyOn(earnDashboardClient, "depositEligibility").mockImplementation(mocks.depositEligibility);
+  vi.spyOn(earnDashboardClient, "withdraw").mockImplementation(mocks.withdraw);
+  vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
+  vi.spyOn(earnDashboardClient, "cancel").mockImplementation(mocks.cancel);
+  vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
   sessionStorage.clear();
   workspace.dashboardAccess.capabilities.canManageCustody = true;
   resetIdempotencyKeyStoresForTests();
@@ -194,6 +208,114 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  function renderWisdomTree() {
+    const cache = new Map();
+    return render(
+      <SWRConfig value={{ provider: () => cache }}>
+        <EarnTransactionModal
+          kind="deposit"
+          // The preflight runs because discovery reported the capability, not
+          // because of the provider's name.
+          strategy={{
+            ...strategy,
+            provider: "wisdomtree",
+            capabilities: {
+              deposit: true,
+              withdraw: true,
+              depositEligibilityOnboarding: {
+                label: "WisdomTree Connect",
+                url: "https://www.wisdomtreeconnect.com",
+              },
+            },
+          }}
+          onClose={vi.fn()}
+        />
+      </SWRConfig>
+    );
+  }
+
+  it("blocks WisdomTree preparation while checking and when unapproved, and allows an explicit recheck", async () => {
+    const pending = Promise.withResolvers<{ eligible: boolean }>();
+    mocks.depositEligibility.mockReturnValueOnce(pending.promise);
+    renderWisdomTree();
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("eligibilityChecking");
+    const form = screen.getByLabelText("amount").closest("form");
+    if (!form) throw new Error("Expected deposit form");
+    await act(async () => fireEvent.submit(form));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ eligible: false }));
+    expect(screen.getByRole("status").textContent).toBe("eligibilityNotApproved");
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "eligibilityRetry" }))
+    );
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(false);
+    mocks.deposit.mockResolvedValueOnce(operation());
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+  });
+
+  it("renders the issuer's own onboarding destination from the strategy's capability data", async () => {
+    const cache = new Map();
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: false });
+    render(
+      <SWRConfig value={{ provider: () => cache }}>
+        <EarnTransactionModal
+          kind="deposit"
+          strategy={{
+            ...strategy,
+            provider: "wisdomtree",
+            capabilities: {
+              deposit: true,
+              withdraw: true,
+              // Provider data, not a dashboard provider table: the dialog
+              // links whatever destination the strategy row publishes.
+              depositEligibilityOnboarding: {
+                label: "WisdomTree Connect",
+                url: "https://www.wisdomtreeconnect.com",
+              },
+            },
+          }}
+          onClose={vi.fn()}
+        />
+      </SWRConfig>
+    );
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe("eligibilityNotApproved");
+    const link = screen.getByRole("link", { name: "eligibilityOnboarding" });
+    expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");
+  });
+
+  it("drops the first wallet's approval immediately on switching and fails closed on an outage", async () => {
+    const user = userEvent.setup();
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    renderWisdomTree();
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(false);
+    const pending = Promise.withResolvers<{ eligible: boolean }>();
+    mocks.depositEligibility.mockReturnValueOnce(pending.promise);
+    await user.click(screen.getByRole("combobox", { name: "wallet" }));
+    await user.click(await screen.findByRole("option", { name: "Reserve" }));
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    expect(mocks.depositEligibility).toHaveBeenLastCalledWith({
+      strategyId: strategy.id,
+      walletId: "reserve",
+    });
+    await act(async () => pending.reject(new Error("RPC unavailable")));
+    expect(screen.getByRole("status").textContent).toBe("eligibilityUnavailable");
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    mocks.depositEligibility.mockRejectedValueOnce(new Error("Still unavailable"));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "eligibilityRetry" }))
+    );
+    expect(screen.getByRole("status").textContent).toBe("eligibilityUnavailable");
+    expect(screen.getByRole("button", { name: "review" }).hasAttribute("disabled")).toBe(true);
+    expect(mocks.deposit).not.toHaveBeenCalled();
+  });
+
   it("visits vault details in the same dialog and keeps the deposit draft when returning", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -980,7 +1102,6 @@ describe("Earn operation review", () => {
         expect.any(String)
       );
     } finally {
-      vi.useRealTimers();
     }
   });
 
@@ -1009,7 +1130,6 @@ describe("Earn operation review", () => {
       );
       expect(mocks.submit).not.toHaveBeenCalled();
     } finally {
-      vi.useRealTimers();
     }
   });
 
@@ -1022,7 +1142,6 @@ describe("Earn operation review", () => {
       fireEvent(document, new Event("visibilitychange"));
       expect(mocks.refresh).not.toHaveBeenCalled();
     } finally {
-      vi.useRealTimers();
     }
   });
 
@@ -1184,8 +1303,17 @@ describe("Earn operation review", () => {
   );
 
   it("blocks preparation when its retry key cannot be saved", async () => {
-    vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage denied");
+    // Replace the storage boundary itself: Storage's prototype can belong to a
+    // different jsdom realm under the current Node runtime.
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue({
+      length: 0,
+      key: () => null,
+      clear: () => {},
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new Error("Storage denied");
+      },
     });
     render(<EarnTransactionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
@@ -1305,5 +1433,99 @@ describe("Earn operation review", () => {
     );
     expect(settling.container.querySelector('[class*="earn-pending-halo"]')).toBeNull();
     expect(screen.getByText("Provider settlement").className).not.toContain("earn-pending");
+  });
+});
+
+describe("Earn movement review dialog", () => {
+  /** A withdrawal whose provider request holds every share, as the feed reports one. */
+  function escrowedWithdrawal(overrides: Partial<Operation> = {}): Operation {
+    return operation({
+      id: "escrowed",
+      kind: "earn.withdraw",
+      status: "settling",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      nextAction: { type: "wait", reason: "Waiting for the provider request" },
+      terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+      resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+      ...overrides,
+    });
+  }
+
+  it("titles the review by its direction and names the holding it moves", () => {
+    render(
+      <EarnOperationReviewModal
+        operation={escrowedWithdrawal()}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible
+        onClose={vi.fn()}
+      />
+    );
+    const dialog = screen.getByRole("dialog", { name: "withdraw" });
+    expect(within(dialog).getByRole("heading", { name: "withdraw" })).toBeDefined();
+    expect(within(dialog).getByText("Treasury vault")).toBeDefined();
+    expect(within(dialog).getByText("Waiting for the provider request")).toBeDefined();
+    // The open review joins the shared observation batch instead of reading on its own.
+    expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
+  });
+
+  it.each<[string, Operation]>([
+    ["while its provider request is open", escrowedWithdrawal()],
+    [
+      "after that request expired unfilled",
+      escrowedWithdrawal({
+        terms: {
+          expiresAt: "2026-11-01T00:00:00.000Z",
+          estimate: null,
+          minimum: null,
+          fees: null,
+          options: [],
+        },
+      }),
+    ],
+  ])("offers Recovery options beside Close %s", (_, withdrawal) => {
+    const onRecover = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <EarnOperationReviewModal
+        operation={withdrawal}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible
+        onClose={onClose}
+        onRecover={onRecover}
+      />
+    );
+    expect(screen.getByText("continuesInActivity")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "recoveryOptions" }));
+    expect(onRecover).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "close" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("offers no recovery the workspace did not pass, and none once the movement ends", () => {
+    const view = render(
+      <EarnOperationReviewModal
+        operation={escrowedWithdrawal()}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible={false}
+        onClose={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
+    expect(screen.getByRole("button", { name: "close" })).toBeDefined();
+    view.rerender(
+      <EarnOperationReviewModal
+        operation={escrowedWithdrawal({ status: "completed", nextAction: null })}
+        name="Treasury vault"
+        shareMint={undefined}
+        reviewVisible
+        onClose={vi.fn()}
+        onRecover={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
+    expect(screen.getByRole("button", { name: "done" })).toBeDefined();
   });
 });

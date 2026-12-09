@@ -1258,7 +1258,7 @@ Read. Each endpoint links to its full reference.
 | [`GET /v1/earn/positions/{positionId}`](/docs/reference/api/earn/get-earn-position) | A position `id` | One [position](#position) |
 | [`POST /v1/earn/deposit`](/docs/reference/api/earn/prepare-earn-deposit) | `strategyId`, `source.ownerAddress`, `amount` | An [operation](#operation) to sign |
 | [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind`, optional `route` | An [operation](#operation) to sign, on the best open route |
-| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind`, `operationIds` and `movementId` | A page of [operations](#operation) |
+| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind`, `strategyId`, `operationIds` and `movementId` | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Nothing | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version`, `signedTransaction` | The [operation](#operation), now `queued` |
 | [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version`, optional `optionId` | The [operation](#operation), with new terms or the route you chose |
@@ -1398,7 +1398,7 @@ and every call after that returns its new state:
 | `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), the [Solana network fee and its payer](/docs/earn/integration-details#fees-and-rates), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
+| `result` | Once SDP tracks a transaction: `positionId` and `signature`. A solver-queue withdrawal includes `withdrawalRequest` with its [stored state and dates](/docs/earn/withdrawals#track-a-queued-request). `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
@@ -1407,7 +1407,7 @@ and every call after that returns its new state:
 | `queued` | Submitted. SDP is about to broadcast it. |
 | `awaiting_signature` | Waiting on a signature step. Keep polling. |
 | `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
-| `settling` | Confirmed. SDP is verifying the outcome or waiting for the provider to pay out. |
+| `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
 | `failed` | Final, without a verified result. `error` says why. |
 | `cancelled` | Ended without a payout: stopped before anything moved, or its queued request was cancelled unfilled. |
@@ -1493,6 +1493,41 @@ in error, contact SDP to request a review.
 A listed strategy can still refuse a deposit. SDP checks the strategy's status,
 the provider's availability and limits, and SDP's own exposure caps live when
 you prepare it.
+
+## Minimum mainnet vault size
+
+A mainnet strategy must have at least **$10 million in provider-reported USD
+TVL** to be offered for new deposits. Missing or invalid TVL does not qualify.
+Devnet test vaults are exempt. A mainnet preview from a sandbox project uses
+the mainnet rule.
+
+Discovery checks the latest successful catalogue or metrics snapshot stored
+by SDP, without making a provider request. For providers with metrics refresh,
+production figures normally update every five minutes; other figures and
+sandbox mainnet previews update with the hourly catalogue pass. Failed reads
+retain the last successful figure, so this is a cached policy rather than an
+instantaneous on-chain TVL guarantee.
+
+A strategy below the floor, or without a valid figure, is absent from default
+discovery. With `includeCatalogueOnly=true`, it can appear with
+`capabilities.deposit: false` and `depositUnavailableReason: "catalogue_only"`.
+
+Preparation, submit and the worker's pre-broadcast admission check the latest
+stored figure again. Preparation and submit refuse with `400 BAD_REQUEST`
+and `details.reason: "catalogue_only"`. `details.catalogueReason` says why:
+`off_shelf` (the strategy is not on SDP's Earn shelf), `missing_tvl` (no valid
+stored figure) or `low_tvl` (the latest figure is below the floor).
+
+An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
+SDP will not broadcast it. Exposed signed bytes remain under observation until
+their outcome is known, and a refusal recorded while custody approval is still
+pending stays the reported reason through that recovery.
+
+A later successful snapshot at or above the floor
+restores eligibility if the strategy still meets the other deposit checks.
+
+Positions remain readable and withdrawals do not check this deposit floor.
+Already broadcast transactions continue to be tracked.
 
 ## Catalogue and availability
 
@@ -1593,6 +1628,18 @@ declared when it requested mainnet access, at prepare and again at submit. A
 deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
+
+Mainnet strategies also require at least $10M in the latest stored
+provider-reported USD TVL. Missing or invalid TVL refuses new deposits.
+Preparation, submit and pre-broadcast worker admission recheck this policy.
+
+Preparation and submit refuse with `400 BAD_REQUEST` and
+`details.reason: "catalogue_only"`. An accepted deposit that later loses
+eligibility records `DEPOSIT_REFUSED`; SDP will not broadcast it and keeps
+observing any exposed signed transaction until its outcome is known.
+Devnet test vaults are exempt, and existing positions can still withdraw.
+See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+for refresh timing.
 
 If SDP configures a rolling deposit limit for your project and funding mint,
 all API keys in the project share the allowance. Each successful preparation
@@ -1786,6 +1833,8 @@ so don't add up `earned` to reproduce it. With a balance of 10 and cost bases of
 Shares in a pending queued withdrawal leave the position's `shares`,
 `tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
 Show the pending amount from the withdrawal operation's `terms.inputAmount`.
+Read the [queued request](/docs/earn/withdrawals#track-a-queued-request) on the
+same operation for its state and dates.
 
 ## Activity
 
@@ -1799,6 +1848,8 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 - `status=movement` for movement history. Preparations are excluded before
   pagination, so they never take a slot on a page of movements.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
+- `strategyId` for deposits into one strategy and withdrawals from its
+  positions.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
 - `movementId` for the operation behind one Earn movement, such as an Earn
@@ -1973,7 +2024,7 @@ Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
 - A delayed withdrawal shows `submitted` until its request confirms, then
-  `settling` until the provider pays out. Poll it every few minutes.
+  `settling` while SDP tracks its outcome. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step. If the request is cancelled unfilled, the operation
   ends `cancelled` with no payout. An expired request keeps its shares in
@@ -1988,6 +2039,30 @@ queued. If it ends `failed`, you can prepare a new one with a new
 `Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
 ends tracking without proving the withdrawal never ran, so never retry it
 automatically. An unknown outcome isn't a failure, so keep tracking it.
+
+### Track a queued request
+
+Both operation reads return `result.withdrawalRequest` for a solver-queue
+withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
+to show its progress and when to offer recovery.
+
+| Request status | What it means |
+| --- | --- |
+| `creating` | SDP is waiting to confirm the request was created. |
+| `pending` | The request is waiting for its payment window to open. |
+| `fulfillable` | The solver can pay during this window. |
+| `expired_cancelable` | The window elapsed. [Prepare recovery](#recoveries) to check that the request still holds shares. |
+| `cancelling` | Recovery of the escrowed shares is in progress. |
+| `closed_or_unknown` | SDP is still verifying the outcome. Keep polling. |
+| `fulfilled` | SDP verified the payout. |
+| `cancelled` | SDP verified that the shares were returned. |
+| `failed` | Request creation failed. |
+
+`paymentCanStartAt` is the earliest time the solver can pay.
+`sharesRecoverableAfter` is the deadline after which the owner can recover
+shares that remain in escrow. Both are stored UTC dates. They read `null`
+until SDP observes the request's creation. Use `terms.options` for timing
+estimates before submission.
 
 ---
 
@@ -2009,8 +2084,9 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
-- **Your backend** holds the SDP API key and makes every Earn call. Never send
-  the key to the browser.
+- **Your backend** holds the SDP API key with Earn Execute access and makes
+  every Earn call. One key covers the strategies your project can access.
+  Never send the key to the browser.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
@@ -2026,6 +2102,11 @@ If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
 project, confirm the funding mints and rolling window during onboarding. All
 API keys in the project share the allowance.
 
+Mainnet strategies must also meet SDP's [$10M minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+using the latest stored provider-reported USD TVL. Missing or invalid TVL
+refuses new deposits. Devnet test vaults are exempt, and withdrawals do not
+check this deposit floor.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
@@ -2040,11 +2121,80 @@ API keys in the project share the allowance.
 
 Withdrawals follow the same steps with a `positionId`. SDP prepares the best
 open route, instant when it can be. To offer a customer a queued withdrawal
-instead, [take another route](/docs/earn/withdrawals#take-another-route). Before you
-handle retries, refresh or cancellation, read
+instead, [take another route](/docs/earn/withdrawals#take-another-route).
+Once submitted, show its [request state and dates](/docs/earn/withdrawals#track-a-queued-request)
+from the operation. Before you handle retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details). To scope reads to each
 customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
+
+## Server requests
+
+In your project's API Keys, grant **Execute** under **Earn** (`earn.execute`).
+It includes Earn Read access. Set `SDP_API_KEY` on your backend and use the API
+URL for your project. For deposits, use your strategy ID, the customer's
+wallet address and a funding mint the strategy accepts. Use that same wallet
+address to read balances and take the withdrawal's position ID from that
+response.
+Follow the [quickstart](/docs/earn/quickstart) to review, sign and submit
+the prepared operations.
+
+### Deposits
+
+```typescript
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/earn/deposit", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
+    "Content-Type": "application/json"
+  },
+  body: JSON.stringify({
+    "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+    "source": {
+      "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+    },
+    "amount": {
+      "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "value": "100"
+    }
+  })
+});
+```
+
+### Balances
+
+```typescript
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`
+  }
+});
+```
+
+### Withdrawals
+
+```typescript
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/earn/withdraw", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
+    "Content-Type": "application/json"
+  },
+  body: JSON.stringify({
+    "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+    "amount": {
+      "kind": "all"
+    }
+  })
+});
+```
 
 ---
 
@@ -2165,8 +2315,9 @@ The other `409` reasons:
 
 ## Recover expired withdrawal escrow
 
-A queued withdrawal that isn't filled before its deadline can leave its shares
-in the provider's escrow. To get them back, send `POST /v1/earn/withdraw` for
+When `result.withdrawalRequest.status` reads `expired_cancelable`, the solver's
+payment window has passed. Its `sharesRecoverableAfter` gives the stored
+deadline. To get escrowed shares back, send `POST /v1/earn/withdraw` for
 the same tracked `positionId` with `amount: { "kind": "all" }`. When the
 provider proves the recorded request still holds those expired shares,
 `terms.options` offers **Recover expired escrowed shares** through
@@ -2348,8 +2499,13 @@ product agreements can apply.
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody
 signing. A refusal stops new broadcasts while Earn keeps observing any exposed
-signed transaction. Provider outages leave the operation retryable. Eligibility
-can still change before issuer delivery.
+signed transaction. Provider outages leave the operation retryable.
+
+Where the issuer requires an on-chain wallet credential, off-chain approval
+alone is insufficient: the sender must also hold its active credential for the
+selected fund. Missing, burned or frozen credentials block
+new deposits. Unreadable credential state blocks sending until verification
+succeeds. Eligibility can still change before issuer delivery.
 
 Where a provider has no eligibility check, screen customers yourself and confirm
 the issuer's terms before you offer a strategy. Earn adds no eligibility check
@@ -2790,11 +2946,11 @@ Any of:
 
         - **`usdPrice`** · `number` · example `1`
 
-          Resolved USD price per token when available.
+          Display estimate of the USD price per token, when available. On devnet, only well-known tokens are priced, at their mainnet price.
 
         - **`usdValue`** · `number` · example `125.5`
 
-          Resolved USD value of this balance when pricing is available.
+          Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.
 
   - **`meta`** · `object` · required
 
@@ -3051,11 +3207,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         - **`usdPrice`** · `number` · example `1`
 
-          Resolved USD price per token when available.
+          Display estimate of the USD price per token, when available. On devnet, only well-known tokens are priced, at their mainnet price.
 
         - **`usdValue`** · `number` · example `125.5`
 
-          Resolved USD value of this balance when pricing is available.
+          Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.
 
   - **`meta`** · `object` · required
 
@@ -3238,11 +3394,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         - **`usdPrice`** · `number` · example `1`
 
-          Resolved USD price per token when available.
+          Display estimate of the USD price per token, when available. On devnet, only well-known tokens are priced, at their mainnet price.
 
         - **`usdValue`** · `number` · example `125.5`
 
-          Resolved USD value of this balance when pricing is available.
+          Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.
 
   - **`meta`** · `object` · required
 
@@ -3930,11 +4086,11 @@ Update wallet request body.
 
         - **`usdPrice`** · `number` · example `1`
 
-          Resolved USD price per token when available.
+          Display estimate of the USD price per token, when available. On devnet, only well-known tokens are priced, at their mainnet price.
 
         - **`usdValue`** · `number` · example `125.5`
 
-          Resolved USD value of this balance when pricing is available.
+          Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.
 
   - **`meta`** · `object` · required
 
@@ -4342,7 +4498,7 @@ r = requests.get("https://sdp-api.solana.com/v1/integrations",
           },
           {
             "mode": "byok",
-            "reason": "custody_provider_not_in_release_channel"
+            "reason": "provider_not_entitled"
           }
         ],
         "setup": {
@@ -15422,11 +15578,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         - **`usdPrice`** · `number` · example `1`
 
-          Resolved USD price per token when available.
+          Display estimate of the USD price per token, when available. On devnet, only well-known tokens are priced, at their mainnet price.
 
         - **`usdValue`** · `number` · example `100`
 
-          Resolved USD value of this balance when pricing is available.
+          Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.
 
         - **`confidential`** · `boolean` · example `false`
 
@@ -35215,7 +35371,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Hidden providers are excluded even when their catalogue rows remain indexed. Jupiter Lend includes the admitted mainnet USDC and USDT markets; their sandbox copies are browse-only. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live.
+Hidden providers are excluded even when their catalogue rows remain indexed. Jupiter Lend includes the admitted mainnet USDC and USDT markets; their sandbox copies are browse-only. Mainnet strategies require at least $10M in the latest stored provider-reported USD TVL; missing or invalid TVL is not eligible. Devnet test vaults are exempt, but mainnet previews use the mainnet rule. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only, including strategies below the TVL floor or without a valid figure. The TVL decision uses the latest successful catalogue or metrics snapshot, not an on-demand provider read. Preparation, submit and worker broadcast recheck the latest stored figure. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only when the strategy no longer qualifies. An already accepted deposit records DEPOSIT_REFUSED and SDP will not broadcast it; exposed signed bytes remain under observation until their outcome is known. Withdrawals do not check the deposit TVL floor. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -35469,9 +35625,21 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`withdraw`** · `boolean` · required
 
+        - **`depositEligibilityOnboarding`** · `object | null` · required
+
+          The issuer's onboarding destination when deposits require a live wallet eligibility check. Null means the provider applies no eligibility gate. The check runs when preparing a deposit with POST /v1/earn/deposit; an unverified wallet is refused.
+
+          - **`label`** · `string` · required
+
+            The issuer's display name, as onboarding guidance quotes it.
+
+          - **`url`** · `string` · required · format `uri`
+
+            The issuer's onboarding URL for KYC/KYB and wallet whitelisting.
+
         - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
 
-          Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
+          Why deposit is false. catalogue_only: not offered for deposits, including a mainnet strategy below the $10M provider-reported USD TVL floor or without valid TVL. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
 
     - **`total`** · `integer` · required · example `6`
 
@@ -35606,7 +35774,8 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         },
         "capabilities": {
           "deposit": true,
-          "withdraw": true
+          "withdraw": true,
+          "depositEligibilityOnboarding": null
         }
       }
     ],
@@ -35659,7 +35828,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   One SDP custody wallet's positions. Can't be combined with ownerAddress.
 
-- **`ownerAddress`** · `string`
+- **`ownerAddress`** · `string` · example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
   One owner address's positions, never a custody wallet's. Can't be combined with walletId.
 
@@ -36010,12 +36179,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/earn/positions' \
+curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/earn/positions", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36026,7 +36195,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/positions", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36036,6 +36205,26 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
 {
   "data": {
     "positions": [
+      {
+        "id": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+        "provider": "veda",
+        "providerReference": "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU",
+        "label": "Veda Test Vault",
+        "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+        "shareMint": "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
+        "createdAt": "2026-11-20T16:00:41.000Z",
+        "closedAt": null,
+        "feeSponsored": false,
+        "shares": "0",
+        "withdrawableShares": "0",
+        "tokenValue": "0",
+        "source": {
+          "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+        },
+        "costBasisKnown": true,
+        "costBasis": null,
+        "earned": null
+      },
       {
         "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "provider": "kamino",
@@ -36060,44 +36249,6 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
     ],
     "hasMore": false,
     "nextCursor": null,
-    "summary": {
-      "walletCount": 1,
-      "positionCount": 1,
-      "unavailablePositionCount": 0,
-      "totalsByStrategy": [
-        {
-          "provider": "kamino",
-          "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
-          "label": "Steakhouse USDC",
-          "walletCount": 1,
-          "positionCount": 1,
-          "totalsByToken": [
-            {
-              "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "walletCount": 1,
-              "positionCount": 1,
-              "unavailablePositionCount": 0,
-              "tokenValue": "100.37",
-              "costBasis": "100",
-              "earned": "0.37"
-            }
-          ]
-        }
-      ],
-      "totalsByToken": [
-        {
-          "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "walletCount": 1,
-          "positionCount": 1,
-          "unavailablePositionCount": 0,
-          "tokenValue": "100.37",
-          "costBasis": "100",
-          "earned": "0.37"
-        }
-      ],
-      "costBasisCoverage": "complete",
-      "unknownCostBasisPositionCount": 0
-    },
     "coverage": "sdp_tracked_positions"
   },
   "meta": {
@@ -36405,7 +36556,9 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. Mainnet strategies must be on the Earn shelf and have at least $10M in the latest stored provider-reported USD TVL. Missing or invalid TVL refuses new deposits. Preparation, submit and worker broadcast recheck that policy. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only on refusal. An accepted deposit that later loses eligibility records DEPOSIT_REFUSED and SDP will not broadcast it; exposed signed bytes remain under observation until their outcome is known. Devnet test vaults are exempt, and withdrawals do not check the deposit TVL floor. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+
+Where an issuer requires wallet eligibility, preparation and the worker before broadcast verify the sender live, including after delayed custody approval. Off-chain approval alone does not satisfy an on-chain credential requirement: the sender must hold the fund's active credential. Missing, burned or frozen credentials refuse a new deposit; unreadable issuer or chain state blocks sending until verification succeeds. The check never gates withdrawals.
 
 If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. For swap funding, a 400 can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
 
@@ -36748,6 +36901,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -37435,6 +37604,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -37819,7 +38004,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/list-operations
 
 `GET /v1/operations`
 
-Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. status=movement excludes preparations before pagination. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution.
+Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. status=movement excludes preparations before pagination. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. strategyId returns deposits into one strategy and withdrawals from its positions. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Solver-queue operations include the stored request state and dates in result.withdrawalRequest. Requires earn.read. Reading never starts execution.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -37852,6 +38037,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`positionId`** · `string` · min length 1 · max length 1024
 
   Only this position's deposits and withdrawals.
+
+- **`strategyId`** · `string` · min length 1 · max length 256
+
+  Only deposits into this strategy and withdrawals from its positions.
 
 - **`movementId`** · `string` · min length 1 · max length 1024
 
@@ -38157,6 +38346,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -38259,40 +38464,36 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
   "data": {
     "operations": [
       {
-        "id": "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
+        "id": "op_9300c970-88b6-4d86-bbaa-a096d3903869",
         "kind": "earn.withdraw",
-        "status": "prepared",
+        "status": "settling",
         "environment": "sandbox",
         "intent": {
           "kind": "earn.withdraw",
-          "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+          "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
           "amount": {
             "kind": "all"
-          }
+          },
+          "route": "solver_queue"
         },
-        "actionId": "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
+        "actionId": "opa_385e00fc-4247-45bc-ae38-1cab0591ef82",
         "version": 1,
         "nextAction": {
-          "type": "sign_transaction",
-          "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQACBX6MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyAcUXmthoicMvwQoemkkh8VYuH2cWunAQDIuT/GkDUJ0KYgMMHq4BIvb2PBZ0fI2yv1bG0iLGqFi+JMFe0tIQCTtELLORIVfxOpM9ATQoLQMrX/7NAaLb8bd5BgjfAC6nCWPLASE2WfQBsHH1iKEwbap6S3HQJ5LgWwCcHCsv79/MSQ6SjNLjhzuzQ/yV2jMXnKYPTb9GwsNukSmdVdTmuQEEBAABAgMQ8iPGiVLh8rYA4fUFAAAAAAA=",
-          "lastValidBlockHeight": "312401250",
-          "expiresAt": null
+          "type": "wait",
+          "reason": "Waiting for provider settlement"
         },
         "terms": {
           "inputAmount": {
-            "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+            "mint": "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
             "value": "25.42"
           },
-          "description": "Instant withdrawal",
+          "description": "Queued withdrawal",
           "expiresAt": null,
           "estimate": {
             "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-            "value": "25.81"
+            "value": "25.80"
           },
-          "minimum": {
-            "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-            "value": "25.68"
-          },
+          "minimum": null,
           "fees": [
             {
               "kind": "network_wallet",
@@ -38301,6 +38502,20 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             }
           ],
           "options": [
+            {
+              "id": "solver_queue",
+              "label": "Queued withdrawal",
+              "settlement": "delayed",
+              "estimatedSeconds": 86400,
+              "mechanism": "solver_queue",
+              "amount": {
+                "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+                "value": "25.80"
+              },
+              "minimum": null,
+              "discountBps": 25,
+              "fillWindowSeconds": 259200
+            },
             {
               "id": "direct",
               "label": "Instant withdrawal",
@@ -38315,35 +38530,37 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
                 "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
                 "value": "25.68"
               }
-            },
-            {
-              "id": "solver_queue",
-              "label": "Queued withdrawal",
-              "settlement": "delayed",
-              "estimatedSeconds": 86400,
-              "mechanism": "solver_queue",
-              "amount": {
-                "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-                "value": "25.80"
-              },
-              "minimum": null,
-              "discountBps": 25,
-              "fillWindowSeconds": 259200
             }
           ],
-          "selectedOptionId": "direct"
+          "selectedOptionId": "solver_queue"
         },
         "buildRef": {
-          "kind": "earn.strategy_transaction",
-          "id": "earn_wallet_transaction_3c5e7a9b-2d4f-4c6a-8e0b-5a7c9e1b3d62"
+          "kind": "earn.queued_transaction",
+          "id": "earn_wallet_withdrawal_request_transaction_d13ac0fb-0ebd-4a51-b69c-c94be781483c"
         },
-        "resourceRef": null,
+        "resourceRef": {
+          "kind": "earn.withdrawal_request",
+          "id": "earn_vault_withdrawal_request_46ae8b30-5f20-4bfc-b51b-2459ce9d3e42"
+        },
         "canCancel": false,
         "cancelRequestedAt": null,
         "error": null,
-        "result": null,
+        "result": {
+          "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+          "source": {
+            "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+          },
+          "signature": "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
+          "settledAmount": null,
+          "settlementOutcome": null,
+          "withdrawalRequest": {
+            "status": "expired_cancelable",
+            "paymentCanStartAt": "2026-11-22T09:30:45.000Z",
+            "sharesRecoverableAfter": "2026-11-25T09:30:45.000Z"
+          }
+        },
         "createdAt": "2026-11-21T09:30:00.000Z",
-        "updatedAt": "2026-11-21T09:30:00.000Z"
+        "updatedAt": "2026-11-25T09:31:00.000Z"
       },
       {
         "id": "op_5f2a9c1e-8d4b-4f6a-9b3e-2c7d1a0e6f84",
@@ -38451,7 +38668,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming. A solver-queue withdrawal can stay settling after its payment window expires. Read result.withdrawalRequest for the stored request state, earliest payment time and end of the solver's payment window. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -38755,6 +38972,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
+
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
           recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
@@ -38854,35 +39087,34 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
 {
   "data": {
     "operation": {
-      "id": "op_5f2a9c1e-8d4b-4f6a-9b3e-2c7d1a0e6f84",
-      "kind": "earn.deposit",
-      "status": "completed",
+      "id": "op_9300c970-88b6-4d86-bbaa-a096d3903869",
+      "kind": "earn.withdraw",
+      "status": "settling",
       "environment": "sandbox",
       "intent": {
-        "kind": "earn.deposit",
-        "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
-        "source": {
-          "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
-        },
+        "kind": "earn.withdraw",
+        "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
         "amount": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "100"
+          "kind": "all"
         },
-        "slippageBps": 50
+        "route": "solver_queue"
       },
-      "actionId": "opa_0c8e1f4a-6b2d-4e9a-8f3c-5d7b9a1e2c40",
+      "actionId": "opa_385e00fc-4247-45bc-ae38-1cab0591ef82",
       "version": 1,
-      "nextAction": null,
+      "nextAction": {
+        "type": "wait",
+        "reason": "Waiting for provider settlement"
+      },
       "terms": {
         "inputAmount": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "100"
+          "mint": "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
+          "value": "25.42"
         },
-        "description": "Deposit into the strategy",
+        "description": "Queued withdrawal",
         "expiresAt": null,
         "estimate": {
-          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
-          "value": "98.41"
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "value": "25.80"
         },
         "minimum": null,
         "fees": [
@@ -38892,34 +39124,66 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
             "value": "0.000005"
           }
         ],
-        "options": []
+        "options": [
+          {
+            "id": "solver_queue",
+            "label": "Queued withdrawal",
+            "settlement": "delayed",
+            "estimatedSeconds": 86400,
+            "mechanism": "solver_queue",
+            "amount": {
+              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+              "value": "25.80"
+            },
+            "minimum": null,
+            "discountBps": 25,
+            "fillWindowSeconds": 259200
+          },
+          {
+            "id": "direct",
+            "label": "Instant withdrawal",
+            "settlement": "instant",
+            "estimatedSeconds": null,
+            "mechanism": "direct",
+            "amount": {
+              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+              "value": "25.81"
+            },
+            "minimum": {
+              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+              "value": "25.68"
+            }
+          }
+        ],
+        "selectedOptionId": "solver_queue"
       },
       "buildRef": {
-        "kind": "earn.strategy_transaction",
-        "id": "earn_wallet_transaction_7d3e9b2a-1c5f-4a8e-b6d0-3f9a2e7c1b58"
+        "kind": "earn.queued_transaction",
+        "id": "earn_wallet_withdrawal_request_transaction_d13ac0fb-0ebd-4a51-b69c-c94be781483c"
       },
       "resourceRef": {
-        "kind": "earn.movement",
-        "id": "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"
+        "kind": "earn.withdrawal_request",
+        "id": "earn_vault_withdrawal_request_46ae8b30-5f20-4bfc-b51b-2459ce9d3e42"
       },
       "canCancel": false,
       "cancelRequestedAt": null,
       "error": null,
       "result": {
-        "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
-        "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
-        "signature": "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW",
+        "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
         "source": {
           "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
         },
-        "settledAmount": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "100"
-        },
-        "settlementOutcome": "delivered"
+        "signature": "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
+        "settledAmount": null,
+        "settlementOutcome": null,
+        "withdrawalRequest": {
+          "status": "expired_cancelable",
+          "paymentCanStartAt": "2026-11-22T09:30:45.000Z",
+          "sharesRecoverableAfter": "2026-11-25T09:30:45.000Z"
+        }
       },
-      "createdAt": "2026-11-20T15:00:00.000Z",
-      "updatedAt": "2026-11-20T15:00:41.000Z"
+      "createdAt": "2026-11-21T09:30:00.000Z",
+      "updatedAt": "2026-11-25T09:31:00.000Z"
     }
   },
   "meta": {
@@ -39278,6 +39542,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -39846,6 +40126,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -40428,6 +40724,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`withdrawalRequest`** · `object`
+
+          Present for solver-queue requests. resourceRef.id identifies the request.
+
+          - **`status`** · `string` · required · one of `creating`, `pending`, `fulfillable`, `expired_cancelable`, `cancelling`, `closed_or_unknown`, `fulfilled`, `cancelled`, `failed`
+
+            The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved.
+
+          - **`paymentCanStartAt`** · `string | null` · required · format `date-time`
+
+            The earliest time the solver can pay, in UTC. Null until SDP observes the request.
+
+          - **`sharesRecoverableAfter`** · `string | null` · required · format `date-time`
+
+            The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request.
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
@@ -41646,7 +41958,7 @@ Per-balance fields:
 
 ## Pricing freshness
 
-SDP prices balances only on mainnet. In a sandbox project on devnet, `usdPrice` and `usdValue` are always absent.
+In a sandbox project on devnet, SDP prices only the well-known tokens it recognizes by mint, such as SOL, liquid staked SOL (JitoSOL, mSOL, bSOL) and stablecoins, at their mainnet price, so a devnet balance reads like its production counterpart. Devnet tokens have no market value, and any other devnet mint has no `usdPrice` or `usdValue`.
 
 `usdPrice` is a display estimate from Tokens.xyz. SDP caches each price for up to 60 seconds. Some source snapshots refresh hourly; SDP omits snapshots older than two hours or without a timestamp. The snapshot timestamp doesn't prove when its underlying price was observed.
 

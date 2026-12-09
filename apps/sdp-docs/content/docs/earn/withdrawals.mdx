@@ -156,7 +156,7 @@ Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
 - A delayed withdrawal shows `submitted` until its request confirms, then
-  `settling` until the provider pays out. Poll it every few minutes.
+  `settling` while SDP tracks its outcome. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step. If the request is cancelled unfilled, the operation
   ends `cancelled` with no payout. An expired request keeps its shares in
@@ -171,3 +171,27 @@ queued. If it ends `failed`, you can prepare a new one with a new
 `Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
 ends tracking without proving the withdrawal never ran, so never retry it
 automatically. An unknown outcome isn't a failure, so keep tracking it.
+
+### Track a queued request
+
+Both operation reads return `result.withdrawalRequest` for a solver-queue
+withdrawal. `resourceRef.id` identifies the request. Use the recorded `status`
+to show its progress and when to offer recovery.
+
+| Request status | What it means |
+| --- | --- |
+| `creating` | SDP is waiting to confirm the request was created. |
+| `pending` | The request is waiting for its payment window to open. |
+| `fulfillable` | The solver can pay during this window. |
+| `expired_cancelable` | The window elapsed. [Prepare recovery](#recoveries) to check that the request still holds shares. |
+| `cancelling` | Recovery of the escrowed shares is in progress. |
+| `closed_or_unknown` | SDP is still verifying the outcome. Keep polling. |
+| `fulfilled` | SDP verified the payout. |
+| `cancelled` | SDP verified that the shares were returned. |
+| `failed` | Request creation failed. |
+
+`paymentCanStartAt` is the earliest time the solver can pay.
+`sharesRecoverableAfter` is the deadline after which the owner can recover
+shares that remain in escrow. Both are stored UTC dates. They read `null`
+until SDP observes the request's creation. Use `terms.options` for timing
+estimates before submission.

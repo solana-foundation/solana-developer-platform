@@ -34,6 +34,14 @@ clears the window only after a read lands, so a window equal to the cadence
 still drops every other tick. Tests that pass `dedupingInterval: 0` cannot
 see this; test a poll's cadence under the dashboard config.
 
+SWR starts a hook's focus throttle (`focusThrottleInterval`, 15 s on the
+dashboard) at mount and revalidates on focus from a timer, so a test of focus
+reads fires its focus event past that window and the 10 s dedupe, then runs
+timers. User-event hangs under plain `vi.useFakeTimers()`: Testing Library
+settles each event on a zero-delay timer it advances only under Jest. Use
+`vi.useFakeTimers({ shouldAdvanceTime: true })` with
+`userEvent.setup({ advanceTimers: vi.advanceTimersByTime })`.
+
 The public pay page (`app/pay/[token]`) reads the API's `/pay/:token` on the
 web server, whose one address every payer shares under the API's per-address
 limit for link reads (20 a minute, counted apart from the wallet's
@@ -45,8 +53,9 @@ the web server resolves (`http://sdp-api:8787` in Docker).
 Dollar totals come from `payments/payments-overview.utils.ts`:
 `resolveTotalBalance` sums held rows only and is null when nothing held has a
 price, `formatTotalBalance` shows that null as a dash, and
-`UnpricedHoldingsHint` sits beside a total that leaves holdings out. Off
-mainnet the API prices no mint, so SOL arrives unpriced on devnet. Value a
+`UnpricedHoldingsHint` sits beside a total that leaves holdings out. On
+devnet the API prices only well-known tokens, at their mainnet price (SOL is
+priced; a mint anyone created stays unpriced). Value a
 token by its market price or, for a well-known USD stablecoin, by its mint;
 never by its symbol, since anyone can mint a "USDC".
 

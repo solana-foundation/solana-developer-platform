@@ -10,6 +10,7 @@ import {
   EARN_EXAMPLE_IDS,
   EARN_EXAMPLE_VAULT,
   EARN_OWNER_ADDRESS_EXAMPLE,
+  EARN_QUEUED_POSITION_EXAMPLE,
 } from "./earn-examples";
 
 /** Devnet USDC and the example position's share mint, as in the positions examples. */
@@ -195,6 +196,49 @@ const WITHDRAWAL_CANCELLED: Operation = {
   updatedAt: "2026-11-21T09:31:05.000Z",
 };
 
+/** A devnet Veda request past its payment window with its shares still in escrow. */
+const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
+  ...WITHDRAWAL_ROUTE_SWITCHED,
+  id: "op_9300c970-88b6-4d86-bbaa-a096d3903869",
+  actionId: "opa_385e00fc-4247-45bc-ae38-1cab0591ef82",
+  version: 1,
+  intent: {
+    kind: "earn.withdraw",
+    positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
+    amount: { kind: "all" },
+    route: "solver_queue",
+  },
+  terms: {
+    ...WITHDRAWAL_ROUTE_SWITCHED.terms,
+    inputAmount: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
+  },
+  buildRef: {
+    kind: "earn.queued_transaction",
+    id: "earn_wallet_withdrawal_request_transaction_d13ac0fb-0ebd-4a51-b69c-c94be781483c",
+  },
+  status: "settling",
+  nextAction: { type: "wait", reason: "Waiting for provider settlement" },
+  resourceRef: {
+    kind: "earn.withdrawal_request",
+    id: "earn_vault_withdrawal_request_46ae8b30-5f20-4bfc-b51b-2459ce9d3e42",
+  },
+  canCancel: false,
+  result: {
+    positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
+    source: EARN_QUEUED_POSITION_EXAMPLE.source,
+    signature:
+      "3WfmfgfFTW7yNcvNjmyGvv8rAfNHqHsk26SAtX9vi1ocLiDF8oX3wkbJdaNmEGu4LsXHpvYBmmHGMHTNwHbpHfar",
+    settledAmount: null,
+    settlementOutcome: null,
+    withdrawalRequest: {
+      status: "expired_cancelable",
+      paymentCanStartAt: "2026-11-22T09:30:45.000Z",
+      sharesRecoverableAfter: "2026-11-25T09:30:45.000Z",
+    },
+  },
+  updatedAt: "2026-11-25T09:31:00.000Z",
+};
+
 /** One realistic response per operation route, each checked against the public schema. */
 export const EARN_OPERATION_EXAMPLES = {
   deposit: DEPOSIT_PREPARED,
@@ -202,8 +246,8 @@ export const EARN_OPERATION_EXAMPLES = {
   submit: DEPOSIT_QUEUED,
   refresh: WITHDRAWAL_ROUTE_SWITCHED,
   cancel: WITHDRAWAL_CANCELLED,
-  get: DEPOSIT_COMPLETED,
-  list: { operations: [WITHDRAWAL_PREPARED, DEPOSIT_COMPLETED], nextCursor: null },
+  get: WITHDRAWAL_ESCROW_EXPIRED,
+  list: { operations: [WITHDRAWAL_ESCROW_EXPIRED, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
 
 /** The shared operation envelope, carrying one route's example. */

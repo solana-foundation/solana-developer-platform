@@ -37,7 +37,7 @@ import { WalletDetailView } from "./wallet-detail-view";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const USDC = WELL_KNOWN_TOKENS.USDC;
-// A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
+// The balances below carry no API price, so USDC is valued by its mint.
 const USDC_MINT = requiredWellKnownMint("USDC", "devnet");
 const USDC_BALANCE: CustodyWalletTokenBalance = {
   token: USDC.symbol,

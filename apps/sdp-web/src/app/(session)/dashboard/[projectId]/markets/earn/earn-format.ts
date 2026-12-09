@@ -47,13 +47,14 @@ function formatDecimalString(
   value: string,
   locale: string,
   maximumFractionDigits: number,
-  minimumFractionDigits: number
+  minimumFractionDigits: number,
+  roundingMode: Intl.NumberFormatOptions["roundingMode"] = "trunc"
 ): string | undefined {
   if (!isIntlDecimalLiteral(value)) return undefined;
   return new Intl.NumberFormat(locale, {
     maximumFractionDigits,
     minimumFractionDigits,
-    roundingMode: "trunc",
+    roundingMode,
   }).format(value);
 }
 
@@ -63,10 +64,17 @@ export function formatProviderAmount(
   locale: string,
   symbol?: string,
   maximumFractionDigits = 6,
-  minimumFractionDigits = 0
+  minimumFractionDigits = 0,
+  roundingMode?: Intl.NumberFormatOptions["roundingMode"]
 ): string {
   if (value === undefined) return "—";
-  const amount = formatDecimalString(value, locale, maximumFractionDigits, minimumFractionDigits);
+  const amount = formatDecimalString(
+    value,
+    locale,
+    maximumFractionDigits,
+    minimumFractionDigits,
+    roundingMode
+  );
   if (amount === undefined) return "—";
   return symbol ? `${amount} ${symbol}` : amount;
 }
@@ -262,6 +270,28 @@ export function formatShareAmount(
       ? "DashboardEarn.core.shareUnitOne"
       : "DashboardEarn.core.shareUnit";
   return formatTokenQuantity(value, locale, t(unit));
+}
+
+/**
+ * An amount in an operation's terms. A strategy's share token carries no symbol, so an amount in
+ * the strategy's own share mint reads as shares; every other mint formats as itself, an unknown
+ * one as its shortened address rather than a unit it might not be.
+ *
+ * @param amount - The quoted mint and decimal value.
+ * @param shareMint - The strategy's share mint, when the caller knows it.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount as the review and the activity list show it.
+ */
+export function formatOperationAmount(
+  amount: { mint: string; value: string },
+  shareMint: string | undefined,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  return amount.mint === shareMint
+    ? formatShareAmount(amount.value, locale, t)
+    : formatTokenValue(amount.value, amount.mint, locale);
 }
 
 /**

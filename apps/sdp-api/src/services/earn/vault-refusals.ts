@@ -3,6 +3,7 @@ import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
 import { badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
+import { VaultDeadlineExceededError } from "./vault-deadline";
 
 /**
  * How the API answers each shared vault provider code. Exhaustive, so a code
@@ -88,6 +89,9 @@ export function isVaultProviderRefusal(cause: unknown): cause is Error {
 function isVaultProviderUnavailable(error: unknown): boolean {
   return (
     vaultProviderFailure(error)?.answer === "unavailable" ||
+    // SDP's own workflow budget, not a provider's failure — but a boundary
+    // that did not answer in time is the same retryable outage to the caller.
+    error instanceof VaultDeadlineExceededError ||
     error instanceof RpcUnavailableError ||
     isRpcUpstreamUnavailable(error)
   );

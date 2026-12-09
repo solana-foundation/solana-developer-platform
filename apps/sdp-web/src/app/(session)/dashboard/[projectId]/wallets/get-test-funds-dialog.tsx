@@ -80,11 +80,18 @@ export function GetTestFundsDialog({
   onClose,
   walletId,
   walletAddress,
+  triggerId = walletId,
 }: {
   isOpen: boolean;
   onClose: () => void;
   walletId: string;
   walletAddress: string;
+  /**
+   * The `data-test-funds-trigger` value on the element that gets focus back if the one that
+   * opened the dialog is gone. Defaults to the wallet's id; a surface that renders the same
+   * wallet's trigger twice (the overview's card and list layouts) passes one of its own.
+   */
+  triggerId?: string;
 }) {
   const t = useTranslations();
   const router = useRouter();
@@ -165,7 +172,7 @@ export function GetTestFundsDialog({
       closeDisabled={isPending}
       size="md"
     >
-      <FocusScope walletId={walletId}>
+      <FocusScope walletId={walletId} triggerId={triggerId}>
         <div className="flex flex-col gap-1.5">
           <h2 data-test-funds-heading tabIndex={-1} className="font-medium text-lg text-primary">
             {t("DashboardCustody.testFunds.title")}
@@ -247,12 +254,20 @@ function rowDetail(
  * Mounted only while the modal shows: moves focus to the heading, keeps Tab inside the dialog,
  * and hands focus back to the trigger on close.
  */
-function FocusScope({ walletId, children }: { walletId: string; children: ReactNode }) {
+function FocusScope({
+  walletId,
+  triggerId,
+  children,
+}: {
+  walletId: string;
+  triggerId: string;
+  children: ReactNode;
+}) {
   const focusRef = useModalFocus({
     focusKey: walletId,
     initialFocusSelector: "[data-test-funds-heading]",
     fallbackAttribute: "data-test-funds-trigger",
-    fallbackValue: walletId,
+    fallbackValue: triggerId,
   });
   return (
     <div ref={focusRef} className="flex flex-col gap-5 p-6">

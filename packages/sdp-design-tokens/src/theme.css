@@ -13,6 +13,7 @@
 
 @theme inline {
   --color-primary: var(--emph-xh);
+  --color-primary-hover: color-mix(in oklab, var(--emph-xh) 80%, var(--surface-raised));
   --color-secondary: var(--emph-m);
   --color-tertiary: var(--emph-l);
   --color-muted: var(--emph-xl);
@@ -64,6 +65,10 @@
   /* Fonts are not mapped here: tokens.css declares --font-sans and --font-mono directly,
      the names Tailwind's font-sans / font-mono utilities already read. */
 
+  --font-system-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --tracking-meta: 0.01em;
+  --tracking-reference: 0.02em;
+
   /* Type scale: text-amount, text-quote, text-heading, text-subheading, text-field, text-nav,
      text-body, text-meta, and text-page-title for the shell title. */
   --text-amount: var(--font-size-amount);
@@ -114,4 +119,8 @@
   /* ease-reveal: the motion tokens' ease-out curve, for a disclosure's chevron turning with
      its panel (HeightReveal mirrors the same curve in JavaScript). */
   --ease-reveal: var(--motion-ease-out);
+}
+
+@utility no-contextual-ligatures {
+  font-variant-ligatures: no-contextual;
 }

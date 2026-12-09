@@ -1,11 +1,11 @@
 import type { CounterpartyEntityType } from "@sdp/types/counterparties";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { wisdomTreeFundByMint, wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
 import type { SdpEarnError } from "#/errors";
 import { StubEarnClient } from "#/providers/stub";
 import type {
   EarnDeclaredStrategySupport,
-  EarnDepositEligibility,
   EarnDepositEligibilityInput,
   EarnDepositEligibilityProvider,
   EarnOnboardingApplicationResult,
@@ -63,6 +63,12 @@ export class WisdomTreeEarnClient
   readonly depositEligibilityCustomerScope = {
     required: true,
     ineligibleReason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
+  } as const;
+  // The issuer's own onboarding portal: the dashboard links it verbatim for a
+  // wallet the deposit gate rejects, so the destination moves with the provider.
+  readonly depositEligibilityOnboarding = {
+    label: "WisdomTree Connect",
+    url: "https://www.wisdomtreeconnect.com",
   } as const;
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     sourceKinds: ["rwa"],

@@ -409,7 +409,12 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
   it("refuses a strategy hosted on another cluster", async () => {
     await seedAuth();
     await seedConnectionWallet();
-    const strategy = await seedStrategy({ hostCluster: "mainnet-beta" });
+    const strategy = await seedStrategy({
+      hostCluster: "mainnet-beta",
+      // Above the mainnet deposit TVL floor, so this test exercises the
+      // cluster rule rather than the TVL refusal.
+      riskMetadata: { tvlUsd: 50_000_000 },
+    });
     const res = await post("deposit", deposit(strategy.id));
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("mainnet-beta");
@@ -436,6 +441,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     const strategy = await seedStrategy({
       hostCluster: "mainnet-beta",
       environment: "production",
+      // Above the mainnet deposit TVL floor, so admission reaches the
+      // provider-availability check this test is about.
+      riskMetadata: { tvlUsd: 50_000_000 },
     });
     vi.spyOn(providerAvailability, "assertProviderAvailable").mockRejectedValueOnce(
       providerNotConfigured("Provider configuration is unavailable")
@@ -502,6 +510,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
         providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
         hostCluster: "mainnet-beta",
         environment: "production",
+        // Above the mainnet deposit TVL floor, so preparation reaches the
+        // provider builder this test is about.
+        riskMetadata: { tvlUsd: 50_000_000 },
       });
       const scopes = recordCallScopes(build);
       const res = await post(
@@ -572,6 +583,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       providerReference: KAMINO_PROD_VAULT,
       hostCluster: "mainnet-beta",
       environment: "production",
+      // Above the mainnet deposit TVL floor, so admission reaches the
+      // jurisdiction gate this test is about.
+      riskMetadata: { tvlUsd: 50_000_000 },
     });
     const res = await post(
       "deposit",
@@ -602,6 +616,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       providerReference: KAMINO_PROD_VAULT,
       hostCluster: "mainnet-beta",
       environment: "production",
+      // Above the mainnet deposit TVL floor, so admission reaches the
+      // jurisdiction gate this test is about.
+      riskMetadata: { tvlUsd: 50_000_000 },
     });
     const prepared = await post(
       "deposit",

@@ -41,7 +41,7 @@ const STRATEGY_DEFAULTS = {
   hostCluster: "mainnet-beta",
   fundable: true,
   feeSponsored: false,
-  capabilities: { deposit: true, withdraw: true },
+  capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
   createdAt: "2026-10-01T00:00:00Z",
   updatedAt: "2026-12-07T10:00:00Z",
 } satisfies Omit<EarnCoreStrategy, "id" | "name" | "providerReference" | "rate">;
@@ -349,7 +349,7 @@ describe("MarketsOverview", () => {
     const latest = vi.spyOn(earnOperations, "useLatestEarnMovementHistory");
     latest.mockReturnValue({ operations: undefined, isLoading: true });
     const { rerender } = renderOverview();
-    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent activity" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
     latest.mockReturnValue({ operations: FEED, isLoading: false });
     rerender(
@@ -357,7 +357,7 @@ describe("MarketsOverview", () => {
         <MarketsOverview />
       </EnglishTestI18n>
     );
-    expect(screen.getByRole("heading", { name: "Recent movements" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Recent activity" })).toBeDefined();
     expect(screen.getByRole("heading", { name: /^Needs action/ })).toBeDefined();
   });
 
@@ -409,13 +409,13 @@ describe("MarketsOverview", () => {
     renderOverview();
     expectTiles(["Offer yield"]);
     expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Recent movements" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "Recent activity" })).not.toBeNull();
   });
 
-  it("lists the five newest movements, each opening its Movements row", () => {
+  it("lists the five newest movements, each opening its Activity row", () => {
     renderOverview();
-    const block = screen.getByRole("heading", { name: "Recent movements" }).closest("section");
-    if (!block) throw new Error("Expected Recent movements");
+    const block = screen.getByRole("heading", { name: "Recent activity" }).closest("section");
+    if (!block) throw new Error("Expected Recent activity");
     const rows = within(block).getAllByRole("row").slice(1);
     expect(rows.map((row) => within(row).getByRole("link").getAttribute("href"))).toEqual(
       ["deposited", "failed", "withdrawn", "withdrawing", "depositing"].map(
@@ -436,7 +436,7 @@ describe("MarketsOverview", () => {
       ["Withdrawing", "Kamino gauntletWithdrawing", "All holdings"],
       ["Depositing", "Steakhouse USDCDepositing", "−$50.00"],
     ]);
-    expect(within(block).getByRole("link", { name: "All movements" }).getAttribute("href")).toBe(
+    expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`
     );
   });
@@ -470,24 +470,24 @@ describe("MarketsOverview", () => {
     mocks.feed = feed({ operations: undefined });
     const { container } = renderOverview();
     expect(overviewState(container)).toBe("ready");
-    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent activity" })).toBeNull();
     expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
   });
 
   it("says a failed feed failed rather than claiming no movements", () => {
     mocks.feed = feed({ operations: undefined, error: new Error("feed unavailable") });
     renderOverview();
-    const block = screen.getByRole("heading", { name: "Recent movements" }).closest("section");
-    expect(block?.textContent).toContain("Recent movements could not be read.");
+    const block = screen.getByRole("heading", { name: "Recent activity" }).closest("section");
+    expect(block?.textContent).toContain("Recent activity could not be read.");
     expect(within(block ?? document.body).queryByRole("table")).toBeNull();
   });
 
-  it("leaves Recent movements out when nothing has moved", () => {
+  it("leaves Recent activity out when nothing has moved", () => {
     mocks.feed = feed({
       operations: [deposit("prepared", "2026-12-07T11:00:00Z", { status: "prepared" })],
     });
     renderOverview();
-    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent activity" })).toBeNull();
   });
 
   it("holds the ready footprint while the first reads load", () => {
@@ -496,7 +496,7 @@ describe("MarketsOverview", () => {
     expect(overviewState(container)).toBe("loading");
     expect(container.querySelectorAll('[data-markets-loading="hero"]')).toHaveLength(1);
     expect(container.querySelector('[data-markets-loading="tiles"]')?.children).toHaveLength(4);
-    expect(screen.getByRole("heading", { name: "Recent movements" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Recent activity" })).toBeDefined();
   });
 
   it("waits on the shelf as Strategies does", () => {
@@ -519,7 +519,7 @@ describe("MarketsOverview", () => {
     const panel = screen.getByRole("alert");
     expect(panel.textContent).toContain("Couldn't load Markets");
     expect(screen.queryByRole("heading", { name: "In strategies" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Recent movements" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Recent activity" })).toBeDefined();
     expect(screen.getByRole("heading", { name: /^Needs action/ })).toBeDefined();
     await userEvent.click(within(panel).getByRole("button", { name: "Try again" }));
     expect(mocks.summary.retryFailedReads).toHaveBeenCalledTimes(1);
@@ -596,6 +596,6 @@ describe("MarketsOverview", () => {
       { label: "New trade", href: `${PROJECT}/markets/dvp/create` },
     ]);
     expect(screen.queryByRole("heading", { name: "In strategies" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Recent movements" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Recent activity" })).toBeNull();
   });
 });

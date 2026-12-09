@@ -4,14 +4,16 @@ Earn is one page, `markets/earn` (`page.tsx`, gated by `layout.tsx`), whose
 header tabs switch by `?tab=`. `EARN_TABS` in `src/lib/earn-routes.ts` lists
 them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Strategies and
-Movements are views of one holdings workspace (`EarnHoldingsWorkspace`),
+Activity are views of one holdings workspace (`EarnHoldingsWorkspace`),
 kept mounted across them so an open dialog and its reads survive a switch.
-Customers shows external-wallet holdings and Integration is the guide.
-No Earn tab lists custody wallets; the Strategies summary carries their
-stablecoins to deposit, and the deposit dialog offers Create wallet to a
-custody manager on projects without one. The server renders the requested
-tab. The holdings workspace starts its RPC-backed reads on Strategies and
-Movements.
+Customers shows external-wallet holdings. Embed (`?tab=integration`) uses
+this project's shelf and the same OpenAPI-generated request examples as the
+Embedded Yield guide. Link the guide only when the release channel publishes
+Earn. The key notice checks for an active project key with Earn Execute access.
+The server renders the requested tab. The holdings
+workspace starts its RPC-backed reads on Strategies and Activity.
+The Strategies summary carries the stablecoins available to deposit, and the
+deposit dialog offers Create wallet to custody managers on projects with none.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
@@ -21,10 +23,22 @@ program creation and allocation configuration.
 ## Customers tab
 
 Customers refreshes one project-scoped position summary from the tab row's
-read stamp. The wallet table groups the summary's
-`totalsByStrategy[].positions` by `ownerAddress`. Unread positions still count,
-and their value totals stay hidden. Breakdown allocates shares across strategies
-with readable values. The accordion opens the shared strategy details modal.
+read stamp, and `earn-customers-data.ts` derives every view from it. A row
+holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
+Held for customers and Breakdown show dollars, by one rule (`dollarTotal`): the
+USD stablecoin holdings added up and other currencies left out, Held saying so
+behind its (i). A strategy in another currency gets no slice and states its
+amount. Only an unread dollar position withholds Held, and then Breakdown
+draws no ring, since a share of what was read is a share of a short total:
+every strategy states its amount. Rows sort largest first, unread last: by the
+dollar part, then by what they hold in other currencies, and a wallet lists its
+strategies by its own holding in each the same way. By wallet groups
+`totalsByStrategy[].positions` by `ownerAddress`; its strategy filter keeps a
+wallet that holds the strategy at all. Unread positions still count, and a
+total that includes one reads Could not read, never a short sum. An open
+strategy lists its five largest wallets: Show all filters By wallet to it, and
+Open the strategy opens the shared details modal until the strategy record
+exists (PRO-2678).
 
 ## Strategies tab
 
@@ -49,14 +63,52 @@ page, the project's own shelf above a Sandbox mainnet preview whatever the sort.
 A filter offers only choices some row has, and Holding only while every row can
 say.
 
+## Activity tab
+
+Activity is `?tab=movements`: the slug, files and message keys keep `movements`,
+and a row is still a movement. `earn-movements.tsx` lists every movement newest
+first, 25 a page: Movement (token, Deposit or Withdrawal, strategy), Amount (a
+deposit negative, a withdrawal positive; the delivered amount once SDP verifies
+it, the one asked until then), Status (word and reason), Wallet and Created.
+On a phone only Movement and Amount show, so Amount carries the word and the
+whole reason.
+The word comes from `status` and `settlementOutcome` as SDP projects them
+(`earnMovementStatus`), never from which fields are present. A row still under
+way opens its review in `EarnOperationReviewModal`, the workspace's one dialog
+(`EarnHoldingsDialog`); an ended one opens its strategy's details where
+`hasStrategyDetails` allows, else stays plain. No row renders review UI.
+
+Filter (Direction is `kind`, Status the word, Strategy) and search narrow the
+one list (`earn-movement-list.ts`); search covers the rows loaded. The feed
+answers no filter and an in-flight word whole, since it holds every active
+operation. Any other filter reads its history from `GET /v1/operations`,
+narrowed on the server and a page at a time on Load more
+(`useEarnMovementHistory`). A strategy also walks its active ids
+(`useEarnActiveMovementIds`) once, then only when the feed names active work no
+walk has seen, so a completion reads nothing and its row stays listed. Neither
+read polls, so the list stays one batched poll, and the feed and these reads
+never write each other's caches: SWR drops a read in flight when its key is
+mutated. The feed keeps the last 100 operations it watched end (`ended`),
+which Activity lists, so a movement that ends past the feed's newest page keeps
+its row and final word under a filter. The read stamp re-reads the filtered
+reads (`isEarnFilteredMovementKey`) and turns the list back to its first page
+(the feed's `refreshes`, `usePagedList`'s `restart`). Load more keeps each
+filter's pages beside its read, never in its cache, and they belong to the
+read they follow, so a refresh clears a failed page, drops one still loading,
+and holds Load more until the newest page is read.
+A row's word is the feed's projection, never the stored status a read matched.
+`earn-activity-requests.unit.test.tsx` mounts the tab over the real feed, reads
+and review dialog with only the transport mocked, and pins every request it
+makes: a change to any of them updates those counts.
+
 ## Markets overview
 
 `markets/page.tsx` renders `MarketsOverview` (`markets/markets-overview.tsx`).
 With Earn on it calls `useHoldingsSummary`, the hook Strategies calls, so the
 two share every SWR key and its "In strategies" is Strategies' figure from the
 same read: never give it a read or a sum of its own. It reads the shared feed
-for Needs action and Recent movements; the settlement refresh comes with
-`useHoldingsSummary`. Each recent movement opens its Movements row; held
+for Needs action and Recent activity; the settlement refresh comes with
+`useHoldingsSummary`. Each recent movement opens its Activity row; held
 strategies stay plain rows until the strategy record exists (PRO-2678). "Nothing
 at work yet" shows only once the feed has nothing on the move, and the failure
 panel replaces the hero only when a first positions or wallets read failed. With
@@ -78,16 +130,23 @@ both shared with the route skeleton.
 - `earn-transaction-modal.tsx` collects intent, shows current operation terms,
   then requires explicit submission. For a funding swap, show the quoted output
   and encoded deposit amount from the current action's `terms.swap`.
-- `earn-movements.tsx` shows requested and verified settled amounts
-  separately. Queue acceptance or Solana submission never means payout.
+  `useEarnDepositEligibility` checks the selected custody wallet when discovery
+  declares a deposit eligibility gate,
+  before Review, with separate checking, unapproved and unavailable states.
+  Never carry another wallet's verdict or treat the read as transfer authority;
+  the API rechecks preparation and broadcast. Exits do not read eligibility.
+- `earn-movements.tsx` shows the amount asked until SDP verifies what was
+  delivered, and its Status word says which. Queue acceptance or Solana
+  submission never means payout.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
   endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
   Preserve project, environment, auth and idempotency headers through the seam.
 - `earn-data.ts` supplies shared discovery and position reads. Activity and
   outstanding exits use current operations.
   Do not add a second history model or obsolete API proxies.
-- `earn-integration-snippets.ts` supplies every guide code tab and Copy all.
-  Keep it on the same core contract as the application.
+- `earn-integration-snippets.ts` renders the three Embed requests from the
+  shared API catalog. The deposit example fills in the selected strategy ID
+  and deposit mint.
 
 ## Operations and recovery
 
@@ -111,18 +170,23 @@ entries. The history query excludes preparations before pagination. The active
 query still includes route choices waiting on the project.
 Older pages load on demand and keep their snapshot while expanded. In that case
 Markets reads a live newest page without changing the saved cursor. The tab
-row's read stamp returns Movements to the newest page. Paging state lives in one
+row's read stamp returns Activity to the newest page. Paging state lives in one
 cache key every reader shares (the stamp refreshes the workspace's reader, not
 the list's), so a refresh clears a failed page, drops one still loading, and
 holds Load more until the newest page is read. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
-either feed or detail must refresh holdings on Strategies and Movements alike:
+either feed or detail must refresh holdings on Strategies and Activity alike:
 `useHoldingsSummary` watches the feed (`useEarnOperationStatusChanges`) and
 refreshes what a settlement changed (`refreshSettledHoldings`), so the holdings
 workspace, whichever tab is open, and the Markets overview get it by calling it.
 A transaction's View in Earn (`earnMovementHref`) opens
-`?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
-the row whose operation id or `earn.movement` reference matches. When the
+`?tab=movements&transaction=<earn movement id>`. The holdings workspace reads it
+(`useEarnActivityLink`) and hands it to the list, which clears its Filter and
+search, turns to the page of the row whose operation id or `earn.movement`
+reference matches (`usePagedList`'s landing), marks it and scrolls to it. The
+workspace's dialog state opens the review of linked work still under way, once
+per link: a preparation, which Activity never lists (a route choice Needs action
+names), is reached only that way. When the
 loaded feed has no such row, one read (`useEarnLinkedOperation`,
 `GET /v1/operations?movementId=`) returns the operation behind the movement, a
 queued payout's withdrawal included, and the list places it by date without
@@ -131,7 +195,7 @@ watch see only the feed, and a failed or empty read names nothing. The lookup
 turns off the dashboard's `keepPreviousData`, which would mark the last link's
 row while a new one reads. Once shown, the row drops
 `transaction` from the URL and stays marked for that visit, so switching back
-to Movements later opens unmarked. A recovery refreshes holdings and
+to Activity later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report
 no settled amount; current available wYLDS comes from the live position read.
 Timestamp-only updates must not trigger another balance read.
@@ -165,12 +229,13 @@ deposit or withdrawal request.
 
 A queued exit that escrows every share drops its position from the holdings
 table while the request stays open, expired included, and its operation stays
-`wait`. The holdings workspace passes those positions as `withdrawalRecovery`,
-so the settling row offers Recovery options: the withdraw dialog with All selected, whose
-preparation returns any recovery route or the API's refusal. Active positions
-on Strategies, which no longer lists the position, links to that row by the
-same rule (`firstRecoverableWithdrawal`), unless Needs action already lists a
-recovery its owner opened for that position.
+`wait`. The holdings workspace keeps those positions as `withdrawalRecovery`,
+so the settling movement's review offers Recovery options beside Close, which
+replaces the review with the withdraw dialog, All selected, whose preparation
+returns any recovery route or the API's refusal. A viewer gets none. Active
+positions on Strategies, which no longer lists the position, links to that
+movement's Activity row by the same rule (`firstRecoverableWithdrawal`), unless
+Needs action already lists a recovery its owner opened for that position.
 
 Needs action (`earn-needs-you.ts`, read through `useEarnNeedsYouItems`, which
 lists nothing for a member who cannot write, and drawn by `EarnNeedsYouBlock`
@@ -181,19 +246,22 @@ attempt counts: the latest deposit from a wallet into a strategy failed (one its
 owner cancelled does not count), or the latest withdrawal from a position waits
 on a recovery route (`select_option`). An item leaves on the read that resolves
 it or brings a newer attempt. A preparation closed unsigned is not listed:
-closing the dialog leaves it `prepared`, and nothing moved. Each row opens its
-Movements row. The Strategies tab label counts the items (`useHeaderTabCount`)
-while the holdings workspace is mounted, so on Strategies and Movements;
+closing the dialog leaves it `prepared`, and nothing moved. Each item links to
+its Activity row, or opens its review when Activity lists none. The Strategies
+tab label counts the items (`useHeaderTabCount`) while the holdings workspace
+is mounted, so on Strategies and Activity;
 Customers and Integration never read the feed and show none. The feed holds the
 newest page of history and any older page a reader loaded, so an older failure
-appears only once Movements loads its page. A queued request past its payment
-date is not listed: every open request reads `settling` (PRO-2695). Only the
-label says Needs action: files, components and message keys keep `needsYou`.
+appears only once Activity loads its page. PRO-2711 adds one row per expired
+`resourceRef.id` from `result.withdrawalRequest`, with the wait measured from
+`sharesRecoverableAfter`. Only the label says Needs action. Files, components
+and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh
-on Strategies and Movements: positions and wallets once each, both shelves,
-whose errors say to refresh, and the activity feed.
+on Strategies and Activity: positions and wallets once each, both shelves,
+whose errors say to refresh, and the activity feed with Activity's filtered
+reads.
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,
@@ -243,10 +311,10 @@ catalogue-only rows. Every surface lists the project's own shelf. The Strategies
 alone adds another cluster: a sandbox project shows the mainnet shelf as a preview
 (`cluster=mainnet-beta`) below its devnet shelf, and the dashboard curates
 neither shelf. Show returned rows even when deposits are unavailable
-(another cluster or adapter). The Strategies tab's rows
-carry their reason; the Embedded Yield picker lists every strategy as a plain
-option and says why the selected one can't be funded under it, code still
-shown. Earn has no organization gate (ADR 0002), so a provider's access entry
+(another cluster or adapter). The Strategies tab's rows carry their reason.
+The Embed picker lists fundable strategies first, then the remaining ones.
+The selected strategy's reason appears below the picker alongside its code.
+Earn has no organization gate (ADR 0002), so a provider's access entry
 refuses a deposit only when the deployment lacks its credentials or doesn't run
 it; `entitled` is never read. The API owns filtering; the dashboard's deposit check
 (`earn-deposit-availability.ts`) follows discovery's `capabilities` and never carries a copy of the shelf. Display APY basis and
@@ -285,7 +353,9 @@ Use `@sdp/design-tokens`, shared UI primitives and the established row, summary
 and table blocks. Keep Inter, status as words and `tabular-nums` for numbers;
 monospace is only for code. Use `EARN_TRANSACTION_MODAL_FRAME` for action
 modals. Input steps are forms; money execution requires its own button and
-never submits on Enter.
+never submits on Enter. A `TableCell` reads in the secondary ink unless it
+names its own (the theme maps its default `text-text-high` there), and the
+design sets names and amounts in full ink, so those cells say `text-primary`.
 
 Every strategy, DeFi vault or RWA fund, opens one details view
 (`EarnStrategyDetails` in the `StrategyDetailsModal` frame). Providers differ

@@ -2,7 +2,13 @@ import { isClusterFundableInEnvironment } from "@sdp/earn/support";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
-import { EARN_SHELF_PROVIDERS, earnShelfEntries, isOnEarnShelf } from "@sdp/types/earn-shelf";
+import {
+  EARN_SHELF_PROVIDERS,
+  earnShelfEntries,
+  hasEarnDepositTvl,
+  isComparableEarnTvlUsd,
+  isOnEarnShelf,
+} from "@sdp/types/earn-shelf";
 import {
   earnDepositSlippagePolicy,
   earnStrategyParticipation,
@@ -15,18 +21,48 @@ import type { Env } from "@/types/env";
 import { pageWindow } from "./handlers/shared";
 
 /**
+ * The specific reason a stored row does or does not take new deposits. The
+ * public surface keeps collapsing the three refusals into `catalogue_only`
+ * (`depositUnavailableReason`, and the `reason` detail of a 400); this is the
+ * internal answer behind it, so admission can report which of the shelf list,
+ * a missing TVL figure or a too-small one stopped a deposit.
+ */
+export type EarnShelfAdmission = "listed" | "off_shelf" | "missing_tvl" | "low_tvl";
+
+/**
  * Whether a stored strategy is on the Earn shelf (`@sdp/types/earn-shelf`),
- * the one list that decides what discovery shows and what takes new deposits.
+ * with enough reported USD TVL on mainnet. Discovery and new deposits use
+ * the same policy; a mainnet preview does not inherit the devnet exemption.
  * Listing a row through `includeCatalogueOnly` never makes it depositable.
+ * `earnShelfAdmission` says which rule refuses when this is false.
  */
 export function isStrategyRowOnShelf(
-  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference">
+  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference" | "risk_metadata">
 ): boolean {
-  return isOnEarnShelf({
-    hostCluster: row.host_cluster,
-    provider: row.provider,
-    providerReference: row.provider_reference,
-  });
+  return earnShelfAdmission(row) === "listed";
+}
+
+/** `isStrategyRowOnShelf`, with the refusing rule spelled out. */
+export function earnShelfAdmission(
+  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference" | "risk_metadata">
+): EarnShelfAdmission {
+  if (
+    !isOnEarnShelf({
+      hostCluster: row.host_cluster,
+      provider: row.provider,
+      providerReference: row.provider_reference,
+    })
+  ) {
+    return "off_shelf";
+  }
+  if (hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })) {
+    return "listed";
+  }
+  // A figure the stored schema could hold is simply below the floor; every
+  // other stored value — absent, malformed, or beyond JavaScript's safe
+  // range, where the figure says nothing about vault size — is no figure to
+  // compare at all.
+  return isComparableEarnTvlUsd(row.risk_metadata.tvlUsd) ? "low_tvl" : "missing_tvl";
 }
 
 /**

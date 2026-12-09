@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiReferenceSchema } from "@sdp/api-catalog/reference";
-import { buildSnippets } from "@sdp/api-catalog/snippets";
+import { buildSnippets, operationSnippetRequest } from "@sdp/api-catalog/snippets";
 import type { Parent } from "mdast";
 import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
@@ -76,13 +76,7 @@ async function main(): Promise<void> {
       );
     }
     examples.operations[name] = {
-      snippets: buildSnippets({
-        method: operation.method,
-        url: `${canonicalSite.apiUrl}${operation.request.path}`,
-        body: operation.request.body,
-        auth: operation.auth,
-        takesIdempotencyKey: operation.takesIdempotencyKey,
-      }),
+      snippets: buildSnippets(operationSnippetRequest(operation, canonicalSite.apiUrl)),
     };
   }
 

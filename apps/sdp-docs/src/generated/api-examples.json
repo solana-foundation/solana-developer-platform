@@ -29,6 +29,13 @@
         "py": "import os, requests\n\nr = requests.get(\"https://sdp-api.solana.com/v1/issuance/tokens/tok_example\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\"})"
       }
     },
+    "list-earn-core-positions": {
+      "snippets": {
+        "curl": "curl 'https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\"",
+        "ts": "const res = await fetch(\"https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\", {\n  method: \"GET\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`\n  }\n});",
+        "py": "import os, requests\n\nr = requests.get(\"https://sdp-api.solana.com/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\"})"
+      }
+    },
     "list-frozen-accounts": {
       "snippets": {
         "curl": "curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\"",
@@ -69,6 +76,20 @@
         "curl": "IDEMPOTENCY_KEY=$(uuidgen)\ncurl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\" \\\n  -H \"Idempotency-Key: $IDEMPOTENCY_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"signingCustodyWalletId\": \"cwlt_example\"\n  }'",
         "ts": "// Reuse this key when you retry this request.\nconst idempotencyKey = crypto.randomUUID();\nconst res = await fetch(\"https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause\", {\n  method: \"POST\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`,\n    \"Idempotency-Key\": idempotencyKey,\n    \"Content-Type\": \"application/json\"\n  },\n  body: JSON.stringify({\n    \"signingCustodyWalletId\": \"cwlt_example\"\n  })\n});",
         "py": "import os, requests, uuid\n\n# Reuse this key when you retry this request.\nidempotency_key = str(uuid.uuid4())\nr = requests.post(\"https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\", \"Idempotency-Key\": idempotency_key},\n  json={\n    \"signingCustodyWalletId\": \"cwlt_example\"\n  })"
+      }
+    },
+    "prepare-earn-deposit": {
+      "snippets": {
+        "curl": "IDEMPOTENCY_KEY=$(uuidgen)\ncurl -X POST 'https://sdp-api.solana.com/v1/earn/deposit' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\" \\\n  -H \"Idempotency-Key: $IDEMPOTENCY_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n    \"source\": {\n      \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n    },\n    \"amount\": {\n      \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n      \"value\": \"100\"\n    }\n  }'",
+        "ts": "// Reuse this key when you retry this request.\nconst idempotencyKey = crypto.randomUUID();\nconst res = await fetch(\"https://sdp-api.solana.com/v1/earn/deposit\", {\n  method: \"POST\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`,\n    \"Idempotency-Key\": idempotencyKey,\n    \"Content-Type\": \"application/json\"\n  },\n  body: JSON.stringify({\n    \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n    \"source\": {\n      \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n    },\n    \"amount\": {\n      \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n      \"value\": \"100\"\n    }\n  })\n});",
+        "py": "import os, requests, uuid\n\n# Reuse this key when you retry this request.\nidempotency_key = str(uuid.uuid4())\nr = requests.post(\"https://sdp-api.solana.com/v1/earn/deposit\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\", \"Idempotency-Key\": idempotency_key},\n  json={\n    \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n    \"source\": {\n      \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n    },\n    \"amount\": {\n      \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n      \"value\": \"100\"\n    }\n  })"
+      }
+    },
+    "prepare-earn-withdrawal": {
+      "snippets": {
+        "curl": "IDEMPOTENCY_KEY=$(uuidgen)\ncurl -X POST 'https://sdp-api.solana.com/v1/earn/withdraw' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\" \\\n  -H \"Idempotency-Key: $IDEMPOTENCY_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n    \"amount\": {\n      \"kind\": \"all\"\n    }\n  }'",
+        "ts": "// Reuse this key when you retry this request.\nconst idempotencyKey = crypto.randomUUID();\nconst res = await fetch(\"https://sdp-api.solana.com/v1/earn/withdraw\", {\n  method: \"POST\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`,\n    \"Idempotency-Key\": idempotencyKey,\n    \"Content-Type\": \"application/json\"\n  },\n  body: JSON.stringify({\n    \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n    \"amount\": {\n      \"kind\": \"all\"\n    }\n  })\n});",
+        "py": "import os, requests, uuid\n\n# Reuse this key when you retry this request.\nidempotency_key = str(uuid.uuid4())\nr = requests.post(\"https://sdp-api.solana.com/v1/earn/withdraw\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\", \"Idempotency-Key\": idempotency_key},\n  json={\n    \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n    \"amount\": {\n      \"kind\": \"all\"\n    }\n  })"
       }
     },
     "refresh-token-supply": {

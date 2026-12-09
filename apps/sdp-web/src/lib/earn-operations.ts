@@ -3,7 +3,11 @@
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import {
+  earnQueryKeys,
+  isEarnFilteredMovementKey,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import type { EarnOperationsQuery } from "./earn-client";
 import { earnDashboardClient } from "./earn-dashboard-client";
 import { type EarnObservationProgress, EarnOperationObserver } from "./earn-operation-observer";
 
@@ -12,7 +16,8 @@ export function isEarnOperationTerminal(operation: Operation): boolean {
   return isTerminalOperationStatus(operation.status);
 }
 
-const OPERATIONS_HISTORY_PAGE_SIZE = 50;
+/** One page of movement history: the feed's newest page, and each page Activity reads. */
+export const OPERATIONS_HISTORY_PAGE_SIZE = 50;
 const OPERATIONS_POLL_MS = 15_000;
 
 function readMovementHistory(cursor?: string) {
@@ -29,6 +34,12 @@ export interface EarnOperationsFeed {
   activeIds: string[];
   nextCursor: string | null;
   expanded: boolean;
+  /**
+   * What the feed watched end, latest first: operations it held under way and then saw final.
+   * It lets an ended row go once that row falls outside the newest page; Activity keeps listing
+   * it from here, so a movement never drops out of a list the moment it finishes.
+   */
+  ended: Operation[];
 }
 
 /**
@@ -99,13 +110,76 @@ export function mergeOperations(...groups: readonly (readonly Operation[])[]): O
   return [...byId.values()].sort(compareOperationsNewestFirst);
 }
 
-/** Walk only active work; terminal history is one explicit page at a time. */
-async function fetchActiveOperations(): Promise<Operation[]> {
+/** How many operations the feed keeps after watching them end. */
+const ENDED_KEPT = 100;
+
+/**
+ * The feed's `ended` after a read: operations `held` under way that `observed` shows final go
+ * first, and a later observation of one already kept replaces it.
+ */
+function recordEnded(
+  ended: Operation[],
+  held: readonly Operation[],
+  observed: readonly Operation[]
+): Operation[] {
+  const underWay = new Set(
+    held.filter((operation) => !isEarnOperationTerminal(operation)).map(({ id }) => id)
+  );
+  const final = new Map(
+    observed.filter(isEarnOperationTerminal).map((operation) => [operation.id, operation])
+  );
+  const newly = [...final.values()].filter(({ id }) => underWay.has(id));
+  const newlyIds = new Set(newly.map(({ id }) => id));
+  const kept = ended
+    .filter(({ id }) => !newlyIds.has(id))
+    .map((operation) => {
+      const seen = final.get(operation.id);
+      return seen === undefined ? operation : preferredObservation(operation, seen);
+    });
+  if (newly.length === 0 && kept.every((operation, index) => operation === ended[index]))
+    return ended;
+  return [...newly, ...kept].slice(0, ENDED_KEPT);
+}
+
+/**
+ * The feed with newer observations of its operations merged in, such as the shared observer's
+ * batch or an action's answer, keeping any it saw end.
+ *
+ * @param current - The feed as cached, or undefined before its first read.
+ * @param operations - What was observed.
+ * @returns The feed to cache.
+ */
+export function observeInEarnFeed(
+  current: EarnOperationsFeed | undefined,
+  operations: readonly Operation[]
+): EarnOperationsFeed {
+  const held = current?.operations ?? [];
+  return {
+    activeIds: current?.activeIds ?? [],
+    nextCursor: current?.nextCursor ?? null,
+    expanded: current?.expanded ?? false,
+    operations: mergeOperations(held, operations),
+    ended: recordEnded(current?.ended ?? [], held, operations),
+  };
+}
+
+/**
+ * Walk only active work, all of it or one strategy's; terminal history is one explicit page at a
+ * time.
+ */
+export async function walkActiveOperations(
+  narrowing: Pick<EarnOperationsQuery, "kind" | "strategyId"> = {}
+): Promise<Operation[]> {
   const operations: Operation[] = [];
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page += 1) {
-    const result = await earnDashboardClient.operations({ status: "active", limit: 100, cursor });
+    const result = await earnDashboardClient.operations({
+      ...narrowing,
+      status: "active",
+      limit: 100,
+      cursor,
+    });
     operations.push(...result.operations);
     if (result.nextCursor === null) return operations;
     if (seen.has(result.nextCursor)) throw new Error("Earn operation pagination did not advance");
@@ -145,13 +219,7 @@ function operationObserver({ cache, mutate }: ReturnType<typeof useSWRConfig>) {
       );
       await mutate<EarnOperationsFeed>(
         earnQueryKeys.operations(),
-        (current) =>
-          current
-            ? {
-                ...current,
-                operations: mergeOperations(current.operations, operations),
-              }
-            : current,
+        (current) => (current ? observeInEarnFeed(current, operations) : current),
         { revalidate: false }
       );
     },
@@ -192,7 +260,7 @@ export function useEarnOperations() {
   async function readFeed(): Promise<EarnOperationsFeed> {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
-      fetchActiveOperations(),
+      walkActiveOperations(),
       expanded ? undefined : readMovementHistory(),
     ]);
     const previous = currentFeed();
@@ -232,6 +300,7 @@ export function useEarnOperations() {
       activeIds: active.map(({ id }) => id),
       nextCursor: expanded ? (previous?.nextCursor ?? null) : (recent?.nextCursor ?? null),
       expanded,
+      ended: recordEnded(previous?.ended ?? [], previous?.operations ?? [], observed),
     };
   }
   const { data, error, isLoading, mutate } = useSWR(key, () => readFeed(), {
@@ -284,6 +353,8 @@ export function useEarnOperations() {
   return {
     operations: data?.operations,
     activeIds: data?.activeIds,
+    /** What the feed watched end, kept after it lets those rows go (`EarnOperationsFeed`). */
+    ended: data?.ended,
     error:
       error ??
       (paging?.stage.kind === "failed" ? paging.stage.error : undefined) ??
@@ -294,6 +365,8 @@ export function useEarnOperations() {
     isLoadingMore: paging?.stage.kind === "loading",
     /** A refresh is reading the newest page, so Load more waits for it. */
     isRefreshingHistory: paging?.stage.kind === "refreshing",
+    /** How many refreshes have started: each takes every reader back to the newest page. */
+    refreshes: paging?.generation ?? 0,
     loadMore,
     retry: () => mutate(),
     refresh: async () => {
@@ -305,7 +378,9 @@ export function useEarnOperations() {
         await mutate((current) => (current ? { ...current, expanded: false } : current), {
           revalidate: false,
         });
-        return await mutate();
+        // Activity's filtered reads go back to their newest page with the feed.
+        const [feed] = await Promise.all([mutate(), config.mutate(isEarnFilteredMovementKey)]);
+        return feed;
       } finally {
         // A later refresh owns the stage from here.
         await updatePaging((current) =>

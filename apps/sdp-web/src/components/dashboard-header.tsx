@@ -807,7 +807,7 @@ function getMarketsRoutePageConfig(
     };
   }
   // One page for every Earn surface: its view tabs switch Strategies, Movements, Customers and
-  // Integration in place (`?tab=`).
+  // Embed in place (`?tab=`).
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) {
     return {
       title: t("Shared.dashboardShell.earn"),

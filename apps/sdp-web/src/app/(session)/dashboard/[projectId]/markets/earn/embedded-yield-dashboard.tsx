@@ -1,12 +1,14 @@
 "use client";
 
-import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
+import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
+import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { useMemo, useRef, useState } from "react";
 import { EmbeddedYieldPortfolioSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
+import { RecordLoadError } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { TabRowReadStamp } from "@/components/read-stamp";
@@ -14,29 +16,81 @@ import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { buildCustomersPortfolio } from "./earn-customers-data";
+import { buildCustomersPortfolio, type CustomerDollarTotal } from "./earn-customers-data";
 import { CustomersByStrategy } from "./earn-customers-strategies";
-import { CustomersByWallet, CustomerValue } from "./earn-customers-wallets";
+import { CustomersByWallet } from "./earn-customers-wallets";
 import { useEarnStrategies, useEarnWalletPositionSummary } from "./earn-data";
+import { formatUsd } from "./earn-format";
 import { CUSTOMER_READINGS } from "./embedded-yield-layout";
 
+interface CustomerReading {
+  id: string;
+  label: string;
+  value: string;
+  /** What the figure leaves out, or why it is withheld, behind an (i). */
+  hint?: string;
+  quiet?: boolean;
+}
+
+/**
+ * Held for customers as the dollar total reads: a sum that leaves other currencies out says so
+ * behind its (i), as a wallet's total says what it excludes (`UnpricedHoldingsHint`).
+ */
+function heldReading(
+  held: CustomerDollarTotal,
+  t: ReturnType<typeof useTranslations>,
+  locale: string
+): CustomerReading {
+  const label = t("DashboardMarkets.customers.heldForCustomers");
+  switch (held.status) {
+    case "read":
+      return {
+        id: "held",
+        label,
+        value: formatUsd(held.value, locale),
+        hint: held.leavesOut ? t("DashboardMarkets.customers.heldExcludesHint") : undefined,
+      };
+    case "unread":
+      return {
+        id: "held",
+        label,
+        value: t("DashboardMarkets.customers.couldNotRead"),
+        hint: t("DashboardMarkets.customers.heldHint"),
+        quiet: true,
+      };
+    case "none":
+      return {
+        id: "held",
+        label,
+        value: formatUsd(undefined, locale),
+        hint: t("DashboardMarkets.customers.nonDollarHint"),
+        quiet: true,
+      };
+    default: {
+      const exhaustive: never = held;
+      throw new Error(`Unhandled dollar total: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+/**
+ * The design's lead readings: a 13px label over its 24px figure. A total that is withheld reads
+ * `Could not read` in the quiet ink, with an (i) on why.
+ */
 function CustomerReadings({
   summary,
-  heldValue,
-  hasNonDollarAssets,
+  held,
 }: {
   summary: EarnCorePositionSummary;
-  heldValue: string | undefined;
-  hasNonDollarAssets: boolean;
+  held: CustomerDollarTotal;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const count = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-  const readings = [
+  const readings: CustomerReading[] = [
     {
       id: "wallets",
       label: t("DashboardMarkets.customers.customerWallets"),
-      hint: t("DashboardMarkets.customers.customerWalletsHint"),
       value: count.format(summary.walletCount),
     },
     {
@@ -44,34 +98,23 @@ function CustomerReadings({
       label: t("DashboardMarkets.customers.openPositions"),
       value: count.format(summary.positionCount),
     },
-    {
-      id: "held",
-      label: t("DashboardMarkets.customers.heldForCustomers"),
-      hint: t(
-        hasNonDollarAssets
-          ? "DashboardMarkets.customers.nonDollarHint"
-          : "DashboardMarkets.customers.heldHint"
-      ),
-      value:
-        heldValue === undefined ? (
-          <span className="text-body">
-            <CustomerValue locale={locale} />
-          </span>
-        ) : (
-          <CustomerValue locale={locale} value={heldValue} />
-        ),
-    },
+    heldReading(held, t, locale),
   ];
 
   return (
     <dl className={CUSTOMER_READINGS}>
       {readings.map((reading) => (
-        <div className="min-w-0 space-y-2" key={reading.id}>
-          <dt className="flex min-h-5 items-center gap-1.5 text-meta text-secondary">
+        <div className="flex min-w-0 flex-col gap-1" key={reading.id}>
+          <dt className="flex min-h-4 items-center gap-1 text-meta text-secondary">
             {reading.label}
             {reading.hint ? <InfoHint text={reading.hint} /> : null}
           </dt>
-          <dd className="min-h-7 text-xl font-medium text-primary tabular-nums @lg:text-2xl">
+          <dd
+            className={cn(
+              "text-heading font-normal tabular-nums",
+              reading.quiet ? "text-tertiary" : "text-primary"
+            )}
+          >
             {reading.value}
           </dd>
         </div>
@@ -80,19 +123,115 @@ function CustomerReadings({
   );
 }
 
-/** Read-only view of the project's external-wallet holdings, grouped from one summary. */
-export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: string }) {
+/** No customer positions yet: the first step, worded for the project's environment. */
+function CustomersEmpty({ integrationHref }: { integrationHref: string }) {
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
   const href = useProjectHref();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const sandbox = sdpEnvironment === "sandbox";
+  return (
+    <ListEmptyState
+      action={
+        <Button asChild>
+          <DashboardTabLink href={href(integrationHref)}>
+            {t("DashboardMarkets.customers.openEmbed")}
+          </DashboardTabLink>
+        </Button>
+      }
+      description={t(
+        sandbox
+          ? "DashboardMarkets.customers.emptySandboxLine"
+          : "DashboardMarkets.customers.emptyLine"
+      )}
+      message={t(
+        sandbox ? "DashboardMarkets.customers.emptySandbox" : "DashboardMarkets.customers.empty"
+      )}
+    />
+  );
+}
+
+interface CustomersPortfolioProps {
+  summary: EarnCorePositionSummary | undefined;
+  strategies: readonly EarnCoreStrategy[] | undefined;
+  detailsLoading: boolean;
+  selectedId: string | null;
+  onToggle: (id: string | null) => void;
+  onRetry: () => void;
+  integrationHref: string;
+}
+
+/**
+ * What Customers holds under its read stamp: the readings, then the holdings by strategy and by
+ * wallet; the failure while nothing was read, and the first step while nothing is held.
+ */
+function CustomersPortfolio({
+  summary,
+  strategies,
+  detailsLoading,
+  selectedId,
+  onToggle,
+  onRetry,
+  integrationHref,
+}: CustomersPortfolioProps) {
+  const t = useTranslations();
   const [walletJump, setWalletJump] = useState<{ strategyId: string; version: number }>();
   const walletHeading = useRef<HTMLSpanElement>(null);
+  const portfolio = useMemo(() => summary && buildCustomersPortfolio(summary), [summary]);
+
+  if (!summary || !portfolio) {
+    return (
+      <RecordLoadError
+        description={t("DashboardMarkets.customers.readFailedLine")}
+        onRetry={onRetry}
+        title={t("DashboardMarkets.customers.readFailed")}
+      />
+    );
+  }
+  if (summary.positionCount === 0) return <CustomersEmpty integrationHref={integrationHref} />;
+
+  return (
+    <>
+      <CustomerReadings held={portfolio.held} summary={summary} />
+      {portfolio.hasIncompleteWallets ? (
+        <Callout variant="warning">{t("DashboardMarkets.customers.incompleteWallets")}</Callout>
+      ) : null}
+      <CustomersByStrategy
+        definitions={strategies}
+        detailsLoading={detailsLoading}
+        onShowAll={(strategyId) => {
+          setWalletJump((current) => ({ strategyId, version: (current?.version ?? 0) + 1 }));
+          walletHeading.current?.focus();
+        }}
+        onToggle={onToggle}
+        rows={portfolio.strategies}
+        selectedId={selectedId}
+      />
+      <RecordBlock
+        title={
+          <span className="scroll-mt-24" ref={walletHeading} tabIndex={-1}>
+            {t("DashboardMarkets.customers.byWallet")}
+          </span>
+        }
+      >
+        <CustomersByWallet
+          defaultStrategyId={walletJump?.strategyId}
+          key={walletJump?.version}
+          strategies={portfolio.strategies}
+          wallets={portfolio.wallets}
+        />
+      </RecordBlock>
+    </>
+  );
+}
+
+/** Read-only view of the project's external-wallet holdings, grouped from one summary. */
+export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: string }) {
+  const t = useTranslations();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const { strategies, isLoading: detailsLoading } = useEarnStrategies();
   const { summary, error, isInitialLoading, readAt, refresh } = useEarnWalletPositionSummary({
     detailsVisible: selectedId !== null,
   });
-  const portfolio = useMemo(() => summary && buildCustomersPortfolio(summary), [summary]);
 
   if (isInitialLoading) return <EmbeddedYieldPortfolioSkeleton />;
 
@@ -109,65 +248,15 @@ export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: s
             <Callout variant="warning">{t("DashboardMarkets.customers.refreshFailed")}</Callout>
           </div>
         ) : null}
-        {!summary || !portfolio ? (
-          <ListEmptyState
-            message={t("DashboardMarkets.customers.readFailed")}
-            description={t("DashboardMarkets.customers.tryRefresh")}
-          />
-        ) : summary.positionCount === 0 ? (
-          <ListEmptyState
-            action={
-              <Button asChild>
-                <DashboardTabLink href={href(integrationHref)}>
-                  {t("DashboardMarkets.customers.openEmbed")}
-                </DashboardTabLink>
-              </Button>
-            }
-            message={t(
-              sdpEnvironment === "sandbox"
-                ? "DashboardMarkets.customers.emptySandbox"
-                : "DashboardMarkets.customers.empty"
-            )}
-          />
-        ) : (
-          <>
-            <CustomerReadings
-              hasNonDollarAssets={portfolio.hasNonDollarAssets}
-              heldValue={portfolio.heldValue}
-              summary={summary}
-            />
-            {portfolio.hasIncompleteWallets ? (
-              <Callout variant="warning">
-                {t("DashboardMarkets.customers.incompleteWallets")}
-              </Callout>
-            ) : null}
-            <CustomersByStrategy
-              definitions={strategies}
-              detailsLoading={detailsLoading}
-              onShowAll={(strategyId) => {
-                setWalletJump((current) => ({ strategyId, version: (current?.version ?? 0) + 1 }));
-                walletHeading.current?.focus();
-              }}
-              onToggle={(id) => setSelectedId((current) => (current === id ? null : id))}
-              rows={portfolio.strategies}
-              selectedId={selectedId}
-            />
-            <RecordBlock
-              title={
-                <span className="scroll-mt-24" ref={walletHeading} tabIndex={-1}>
-                  {t("DashboardMarkets.customers.byWallet")}
-                </span>
-              }
-            >
-              <CustomersByWallet
-                defaultStrategyId={walletJump?.strategyId}
-                key={walletJump?.version}
-                strategies={portfolio.strategies}
-                wallets={portfolio.wallets}
-              />
-            </RecordBlock>
-          </>
-        )}
+        <CustomersPortfolio
+          detailsLoading={detailsLoading}
+          integrationHref={integrationHref}
+          onRetry={() => void refresh()}
+          onToggle={(id) => setSelectedId((current) => (current === id ? null : id))}
+          selectedId={selectedId}
+          strategies={strategies}
+          summary={summary}
+        />
       </RecordStack>
     </DashboardWorkspaceOverviewPanel>
   );

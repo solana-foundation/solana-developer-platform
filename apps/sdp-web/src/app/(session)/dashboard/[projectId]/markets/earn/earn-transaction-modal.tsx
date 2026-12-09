@@ -5,6 +5,7 @@ import {
   type EarnStrategy,
   type EarnVaultPosition,
 } from "@sdp/types/earn";
+import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import {
   type EarnWithdrawalExitRouteId,
   earnWithdrawalRouteOf,
@@ -45,8 +46,8 @@ import { isPositiveDecimal } from "./earn-decimal";
 import {
   EARN_OPERATION_STATUS_TONE,
   formatIntentAmount,
+  formatOperationAmount,
   formatProviderAmount,
-  formatShareAmount,
   formatTokenQuantity,
   formatTokenValue,
   tokenSymbol,
@@ -63,6 +64,7 @@ import {
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsContent } from "./strategy-details-modal";
 import { hasStrategyDetails } from "./strategy-details-sections";
+import { useEarnDepositEligibility } from "./use-earn-deposit-eligibility";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1");
@@ -166,7 +168,8 @@ type ActionProps = {
 } & (
   | {
       kind: "deposit";
-      strategy: EarnStrategy;
+      /** A discovery row, whose capabilities carry the eligibility preflight flag. */
+      strategy: EarnStrategyWithCapabilities;
     }
   | {
       kind: "withdraw";
@@ -257,6 +260,11 @@ function useEarnPreparation(props: ActionProps) {
   }>();
   const eligibleWallets = wallets?.filter((wallet) => wallet.isRuntimeExecutionAllowed) ?? [];
   const selectedWallet = form.values.walletId ?? eligibleWallets[0]?.id;
+  const depositEligibility = useEarnDepositEligibility(
+    props.kind === "deposit" && !prepared ? props.strategy : undefined,
+    selectedWallet
+  );
+  const depositReviewAllowed = depositEligibility.reviewAllowed;
   const tokenMint = preparationMint(props, form.values.mint);
   async function prepare(event: FormEvent) {
     event.preventDefault();
@@ -265,7 +273,7 @@ function useEarnPreparation(props: ActionProps) {
 
   /** Prepare on SDP's route, or on the route the user took after SDP's pick was refused. */
   async function prepareRoute(route: EarnWithdrawalExitRouteId | undefined) {
-    if (busy || !tokenMint) return;
+    if (busy || !tokenMint || !depositReviewAllowed) return;
     setFailure(undefined);
     const parsed = form.validate();
     if (!parsed.ok) return;
@@ -334,6 +342,8 @@ function useEarnPreparation(props: ActionProps) {
     // Read, and the project has none: nothing to choose, so the dialog says where to make one.
     noWallets: wallets?.length === 0,
     selectedWallet,
+    depositEligibility,
+    depositReviewAllowed,
     tokenMint,
     prepared,
     setPrepared,
@@ -363,6 +373,73 @@ export function EarnTransactionModal(props: ActionProps) {
       closeLabel={details.isOpen ? t("DashboardMarkets.strategyDetails.backToDeposit") : undefined}
     >
       <EarnTransactionContent action={props} details={details} title={title} />
+    </Modal>
+  );
+}
+
+/**
+ * A movement still under way, opened from its Activity row: the same review the action dialog
+ * shows, kept current from the shared feed. Activity draws no review of its own.
+ *
+ * @param props.operation - The movement as the row read it.
+ * @param props.name - What it moves money in, as the row names it.
+ * @param props.shareMint - The strategy's share mint, so amounts in it read as shares.
+ * @param props.reviewVisible - Renews a custody review while it shows; only for a member who can
+ *   submit it.
+ * @param props.onRecover - Reopens the position's exit while a provider request holds its
+ *   shares (`recoverableWithdrawalPosition`); absent offers no recovery.
+ * @returns The review dialog.
+ */
+export function EarnOperationReviewModal({
+  operation,
+  name,
+  shareMint,
+  reviewVisible,
+  onClose,
+  onRecover,
+  onUpdated,
+}: {
+  operation: Operation;
+  name: string | undefined;
+  shareMint: string | undefined;
+  reviewVisible: boolean;
+  onClose: () => void;
+  onRecover?: () => void;
+  onUpdated?: (operation: Operation) => void;
+}) {
+  const t = useTranslations();
+  const title = t(
+    operation.kind === "earn.deposit" ? "DashboardEarn.core.deposit" : "DashboardEarn.core.withdraw"
+  );
+  const focusRef = useModalFocus({
+    focusKey: operation.id,
+    initialFocusSelector: "[data-modal-focus-target]",
+    fallbackAttribute: "data-earn-activity-row",
+    fallbackValue: operation.id,
+  });
+  return (
+    <Modal {...EARN_TRANSACTION_MODAL_FRAME} isOpen ariaLabel={title} onClose={onClose}>
+      <div ref={focusRef} className="flex min-h-0 flex-1 flex-col">
+        <div className="p-6">
+          <h2
+            className="pr-8 text-subheading font-medium text-primary outline-none"
+            data-modal-focus-target
+            tabIndex={-1}
+          >
+            {title}
+          </h2>
+          {name ? <p className="mt-2 break-words text-body text-secondary">{name}</p> : null}
+          <EarnOperationReview
+            operation={operation}
+            onUpdated={onUpdated}
+            onDone={onClose}
+            onRecover={onRecover}
+            foreground
+            reviewVisible={reviewVisible}
+            shareMint={shareMint}
+          />
+        </div>
+      </div>
     </Modal>
   );
 }
@@ -522,6 +599,10 @@ function EarnPreparationForm({
         onChange={(value) => form.setField("slippage", value)}
       />
       <p className="text-caption text-secondary">{t("DashboardEarn.core.prepareNote")}</p>
+      <EarnDepositEligibilityNotice
+        preparation={preparation}
+        strategy={action.kind === "deposit" ? action.strategy : undefined}
+      />
       {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
       {failure?.openRoutes ? (
         <EarnWithdrawalOpenRoutes
@@ -537,12 +618,74 @@ function EarnPreparationForm({
         <Button
           type="submit"
           loading={busy}
-          disabled={action.kind === "deposit" && !selectedWallet}
+          disabled={
+            action.kind === "deposit" && (!selectedWallet || !preparation.depositReviewAllowed)
+          }
         >
           {t("DashboardEarn.core.review")}
         </Button>
       </div>
     </form>
+  );
+}
+
+function EarnDepositEligibilityNotice({
+  preparation,
+  strategy,
+}: {
+  preparation: ReturnType<typeof useEarnPreparation>;
+  strategy: Extract<ActionProps, { kind: "deposit" }>["strategy"] | undefined;
+}) {
+  const t = useTranslations();
+  const { status, refresh } = preparation.depositEligibility;
+  // The issuer's own onboarding destination, published on the strategy's
+  // capability row: the dashboard never names a gated provider itself.
+  const onboarding = strategy?.capabilities.depositEligibilityOnboarding;
+  let message: MessageKey;
+  switch (status) {
+    case "not_required":
+    case "select_wallet":
+    case "approved":
+      return null;
+    case "checking":
+      message = "DashboardEarn.core.eligibilityChecking";
+      break;
+    case "unavailable":
+      message = "DashboardEarn.core.eligibilityUnavailable";
+      break;
+    case "not_approved":
+      message = "DashboardEarn.core.eligibilityNotApproved";
+      break;
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unexpected deposit eligibility state: ${exhaustive}`);
+    }
+  }
+  return (
+    <Callout variant="info">
+      <p role="status">{t(message)}</p>
+      {status === "not_approved" && onboarding != null ? (
+        <a
+          className="mt-3 block underline"
+          href={onboarding.url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("DashboardEarn.core.eligibilityOnboarding", { issuer: onboarding.label })}
+        </a>
+      ) : null}
+      {status !== "checking" ? (
+        <Button
+          type="button"
+          variant="secondary"
+          className="mt-3"
+          disabled={preparation.busy}
+          onClick={() => void refresh()}
+        >
+          {t("DashboardEarn.core.eligibilityRetry")}
+        </Button>
+      ) : null}
+    </Callout>
   );
 }
 
@@ -684,6 +827,7 @@ export function EarnOperationReview({
   operation: initial,
   onUpdated,
   onDone,
+  onRecover,
   onPendingChange,
   shareMint,
   foreground,
@@ -691,8 +835,10 @@ export function EarnOperationReview({
 }: {
   operation: Operation;
   onUpdated?: (operation: Operation) => void;
-  /** Closes the dialog hosting this review; activity rows leave it out. */
+  /** Closes the dialog hosting this review. */
   onDone?: () => void;
+  /** Offers Recovery options beside Close while accepted work waits (`EarnOperationReviewModal`). */
+  onRecover?: () => void;
   /** Reports this review's requests, so the hosting dialog keeps its controls disabled while one runs. */
   onPendingChange?: (pending: boolean) => void;
   /** The strategy's share mint, so amounts in it read as shares; unknown leaves mints as they are. */
@@ -762,6 +908,7 @@ export function EarnOperationReview({
         renewalStage={review.stage}
         onAction={review.act}
         onDone={onDone}
+        onRecover={onRecover}
       />
     </div>
   );
@@ -782,8 +929,9 @@ interface EarnOperationActionButtonProps {
 
 function EarnOperationActions({
   onDone,
+  onRecover,
   ...actions
-}: EarnOperationActionButtonProps & { onDone?: () => void }) {
+}: EarnOperationActionButtonProps & { onDone?: () => void; onRecover?: () => void }) {
   const t = useTranslations();
   const { operation } = actions;
   if (isEarnOperationTerminal(operation)) {
@@ -804,13 +952,21 @@ function EarnOperationActions({
     !operation.canCancel &&
     operation.nextAction?.type !== "submit"
   ) {
-    // Accepted work with nothing left to decide: the dialog can close while it carries on.
+    // Accepted work with nothing left to decide: the dialog can close while it carries on. A
+    // provider request holding every share can still be recovered from here.
     return onDone ? (
       <div className="flex items-center justify-between gap-3 pt-4">
         <p className="text-caption text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>
-        <Button variant="secondary" onClick={onDone}>
-          {t("DashboardEarn.core.close")}
-        </Button>
+        <div className="flex shrink-0 gap-3">
+          {onRecover ? (
+            <Button variant="secondary" onClick={onRecover}>
+              {t("DashboardEarn.core.recoveryOptions")}
+            </Button>
+          ) : null}
+          <Button variant="secondary" onClick={onDone}>
+            {t("DashboardEarn.core.close")}
+          </Button>
+        </div>
       </div>
     ) : null;
   }
@@ -1001,28 +1157,6 @@ function EarnOperationPending({ reason, live }: { reason: string; live: boolean 
       </span>
     </p>
   );
-}
-
-/**
- * An amount in an operation's terms. A strategy's share token carries no symbol, so an amount in
- * the strategy's own share mint reads as shares; every other mint formats as itself, an unknown
- * one as its shortened address rather than a unit it might not be.
- *
- * @param amount - The quoted mint and decimal value.
- * @param shareMint - The strategy's share mint, when the caller knows it.
- * @param locale - The viewer's locale.
- * @param t - The translator.
- * @returns The amount as the review shows it.
- */
-function formatOperationAmount(
-  amount: { mint: string; value: string },
-  shareMint: string | undefined,
-  locale: string,
-  t: ReturnType<typeof useTranslations>
-): string {
-  return amount.mint === shareMint
-    ? formatShareAmount(amount.value, locale, t)
-    : formatTokenValue(amount.value, amount.mint, locale);
 }
 
 function formatReviewTokenQuantity(
