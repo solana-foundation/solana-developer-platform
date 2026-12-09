@@ -34,8 +34,7 @@ export function signingProposalObserver(
       const access = await loadAccess();
       return refuseMismatchedAnswer(
         (await proposalsFor(access)).status({ by: "external_id", id: externalId }, access.wallet),
-        ["conflict"],
-        "Fireblocks proposal identity changed"
+        ["conflict"]
       );
     },
     prepare: loadAccess,
