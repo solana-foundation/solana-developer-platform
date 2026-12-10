@@ -17,11 +17,10 @@ import { compareDecimalAmounts } from "@sdp/solana/amount";
 import {
   EARN_WITHDRAWAL_ROUTE_BY_ID,
   type EarnWithdrawalRoute,
-  earnWithdrawalRouteOf,
   earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { OperationOption } from "@sdp/types/operations";
-import { type EarnProviderId, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
+import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -56,67 +55,15 @@ import {
   vaultProviderErrorCode,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
-
-/** One withdrawal route SDP can prepare, with everything its build needs. */
-export interface PreparedStrategyWithdrawalChoice {
-  id: string;
-  /** Which builder prepares it: the vault's own exit, a provider request, or a recovery. */
-  kind: "direct" | "queued" | "recovery";
-  option: OperationOption;
-  terms?: AsyncWithdrawalTermsInput;
-  recovery?: EarnVaultWithdrawalRequestRow;
-  /** Reuse only the live proof from this call's choice planning. Never store it. */
-  recoveryProof?: EarnVaultQueuedWithdrawalRequestLookup;
-  /** The owner authorizes the current request at execution, including replacements. */
-  currentRedemptionRelease?: {
-    request: EarnVaultWithdrawalRequestRow;
-    plan: EarnVaultTransactionPlan;
-  };
-}
-
-/**
- * What planning found for one exit. `closed` means the provider or the vault said no to this
- * request (its sentence, when it gave one). `unreadable` means SDP couldn't tell, so that exit
- * can't be passed over for a slower one.
- */
-export type PlannedWithdrawalExitOutcome =
-  | { readonly status: "open"; readonly choice: PreparedStrategyWithdrawalChoice }
-  | { readonly status: "closed"; readonly reason: string | null }
-  | { readonly status: "unreadable"; readonly cause: unknown };
-
-/** One exit the strategy offers for this withdrawal, and what planning found. */
-export interface PlannedWithdrawalExit {
-  readonly route: EarnWithdrawalRoute;
-  readonly outcome: PlannedWithdrawalExitOutcome;
-}
-
-/** Every route one withdrawal could take, read and quoted once. */
-export interface StrategyWithdrawalPlan {
-  readonly provider: EarnProviderId;
-  /** Exits the strategy's capabilities offer, best first. */
-  readonly exits: readonly PlannedWithdrawalExit[];
-  /** Recoveries on record. They pay nothing, so the caller always picks one. */
-  readonly recoveries: readonly PreparedStrategyWithdrawalChoice[];
-  /** A recorded recovery SDP couldn't confirm in this call; retryable. */
-  readonly deferred: StrategyWithdrawalRecoveryDeferredError | null;
-}
-
-/** What a withdrawal prepares, and the routes its terms list beside it. */
-export type StrategyWithdrawalSelection =
-  | {
-      readonly kind: "prepare";
-      readonly choice: PreparedStrategyWithdrawalChoice;
-      /** The prepared route first, then every other open exit. */
-      readonly options: OperationOption[];
-    }
-  | {
-      readonly kind: "choose";
-      /** Open exits and the recoveries on record, best first. */
-      readonly options: OperationOption[];
-    };
-
-/** A route a caller names: an option from reviewed terms, or a request's exit route id. */
-export type WithdrawalRouteRequest = Pick<OperationOption, "id" | "mechanism">;
+import {
+  decideNamedWithdrawalRoute,
+  decideUnnamedWithdrawalRoute,
+  type PlannedWithdrawalExit,
+  type PlannedWithdrawalExitOutcome,
+  type PreparedStrategyWithdrawalChoice,
+  type StrategyWithdrawalPlan,
+  type WithdrawalRouteRequest,
+} from "./withdrawal-route-selection";
 
 /** Logged whenever SDP passes over a closed exit, so a slower payout is never silent. */
 const EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT = "sdp_api_earn_withdrawal_route_closed";
@@ -482,61 +429,30 @@ export async function planStrategyWithdrawal(
   };
 }
 
-const openChoices = (plan: StrategyWithdrawalPlan): PreparedStrategyWithdrawalChoice[] =>
-  plan.exits.flatMap(({ outcome }) => (outcome.status === "open" ? [outcome.choice] : []));
-
-function prepareChoice(
-  plan: StrategyWithdrawalPlan,
-  choice: PreparedStrategyWithdrawalChoice
-): StrategyWithdrawalSelection {
-  // A recovery is reviewed alone; an exit lists the other open exits as alternatives.
-  const others =
-    choice.kind === "recovery" ? [] : openChoices(plan).filter((other) => other.id !== choice.id);
-  return { kind: "prepare", choice, options: [choice.option, ...others.map((o) => o.option)] };
-}
-
-/** Prepare the route a caller named, or say why it can't be taken now. */
-function prepareNamedRoute(
-  plan: StrategyWithdrawalPlan,
-  wanted: WithdrawalRouteRequest
-): StrategyWithdrawalSelection {
-  const route = earnWithdrawalRouteOf(wanted);
-  if (route === null) throw badRequest("Choose one of the reviewed withdrawal options");
-  if (route.purpose === "recovery") {
-    const recovery = plan.recoveries.find((choice) => choice.id === wanted.id);
-    if (recovery === undefined)
-      throw badRequest("That recovery is no longer available for this position");
-    return prepareChoice(plan, recovery);
-  }
-  const exit = plan.exits.find((planned) => planned.route.id === route.id);
-  if (exit === undefined)
-    throw badRequest(`This strategy has no ${route.label.toLowerCase()} route`);
-  switch (exit.outcome.status) {
-    case "open":
-      return prepareChoice(plan, exit.outcome.choice);
-    case "closed":
-      throw badRequest(exit.outcome.reason ?? `${route.label} isn't available right now`);
-    case "unreadable":
-      return rethrowVaultProviderFailure(exit.outcome.cause);
-    default: {
-      const unknownOutcome: never = exit.outcome;
-      throw internalError(`Unknown withdrawal route outcome: ${JSON.stringify(unknownOutcome)}`);
+/**
+ * What a withdrawal prepares, and the routes its terms list beside it.
+ */
+export type StrategyWithdrawalSelection =
+  | {
+      readonly kind: "prepare";
+      readonly choice: PreparedStrategyWithdrawalChoice;
+      /** The prepared route first, then every other open exit. */
+      readonly options: OperationOption[];
     }
-  }
-}
-
-const NO_OPEN_ROUTE = "No supported withdrawal route is currently available";
+  | {
+      readonly kind: "choose";
+      /** Open exits and the recoveries on record, best first. */
+      readonly options: OperationOption[];
+    };
 
 /**
- * SDP's one withdrawal routing rule, for every provider and every caller.
+ * SDP's one withdrawal routing rule, for every provider and every caller (ADR 0013).
  *
- * 1. A route the caller names (the request's `route`, a refresh's `optionId`, or the route a
- *    refresh keeps) is prepared when it's open, and answered with its reason when it isn't.
- * 2. Otherwise a recovery on record waits for the caller to choose (`select_option`): it pays
- *    nothing, so SDP never picks it.
- * 3. Otherwise SDP prepares the first open exit, instant before delayed. A closed exit is
- *    passed over and logged. An exit SDP couldn't read stops here with its 503, so an outage
- *    never moves anyone onto a slower route.
+ * The decision is made by the pure, formally verified `decideUnnamedWithdrawalRoute` /
+ * `decideNamedWithdrawalRoute` (`withdrawal-route-selection.ts`); this wrapper performs the
+ * rule's effects: logging every closed exit it passes over, building the selection's options,
+ * and raising the decision's error — a recorded recovery that couldn't be confirmed first, a
+ * 400 with the decision's reason, or the unreadable exit's sanitized 503.
  *
  * @param plan - What `planStrategyWithdrawal` found.
  * @param wanted - The option the caller named, when it named one.
@@ -548,31 +464,14 @@ export function selectStrategyWithdrawal(
   plan: StrategyWithdrawalPlan,
   wanted?: WithdrawalRouteRequest
 ): StrategyWithdrawalSelection {
-  if (wanted !== undefined) return prepareNamedRoute(plan, wanted);
-  if (plan.recoveries.length > 0) {
-    // The caller chooses among every exit, so one SDP couldn't read is a 503, never dropped.
-    for (const { outcome } of plan.exits)
-      if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
-    return {
-      kind: "choose",
-      options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
-    };
-  }
-  const reasons: string[] = [];
-  for (const { route, outcome } of plan.exits) {
+  // The verified decision core is total over the three outcome statuses a plan can carry;
+  // this restores the original selector's guard for a status its type forbids — and keeps a
+  // future variant a compile error here, not a silent fallback.
+  for (const { outcome } of plan.exits) {
     switch (outcome.status) {
       case "open":
-        return prepareChoice(plan, outcome.choice);
-      case "unreadable":
-        return rethrowVaultProviderFailure(outcome.cause);
       case "closed":
-        if (outcome.reason !== null) reasons.push(outcome.reason);
-        logEvent("info", {
-          event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
-          provider: plan.provider,
-          route: route.id,
-          reason: outcome.reason,
-        });
+      case "unreadable":
         break;
       default: {
         const unknownOutcome: never = outcome;
@@ -580,11 +479,32 @@ export function selectStrategyWithdrawal(
       }
     }
   }
-  if (plan.deferred !== null) throw plan.deferred;
-  // Every route's own reason, so the caller sees why each one is closed, not just the first.
-  throw badRequest(
-    reasons.length === 0 ? NO_OPEN_ROUTE : `${NO_OPEN_ROUTE}: ${reasons.join("; ")}`
-  );
+  const decision =
+    wanted === undefined
+      ? decideUnnamedWithdrawalRoute(plan)
+      : decideNamedWithdrawalRoute(plan, wanted);
+  for (const { route, reason } of decision.closedLog)
+    logEvent("info", {
+      event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+      provider: plan.provider,
+      route,
+      reason,
+    });
+  switch (decision.action) {
+    case "prepare":
+      return {
+        kind: "prepare",
+        choice: decision.choice,
+        options: [decision.choice.option, ...decision.others.map((other) => other.option)],
+      };
+    case "choose":
+      return { kind: "choose", options: decision.choices.map((choice) => choice.option) };
+    case "refuse":
+      if (wanted === undefined && plan.deferred !== null) throw plan.deferred;
+      throw badRequest(decision.message);
+    case "provider-failure":
+      return rethrowVaultProviderFailure(decision.cause);
+  }
 }
 
 /** One unsigned approval target for either custody or an owner. */

@@ -68,11 +68,8 @@ import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
 import * as strategyMint from "@/services/earn/strategy-mint";
 import type {
-  PlannedWithdrawalExit,
-  PreparedStrategyWithdrawalChoice,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
-  StrategyWithdrawalPlan,
 } from "@/services/earn/strategy-queued-operations.service";
 import * as queuedOperations from "@/services/earn/strategy-queued-operations.service";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
@@ -82,6 +79,11 @@ import type {
   WalletWithdrawalBuildInput,
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
+import type {
+  PlannedWithdrawalExit,
+  PreparedStrategyWithdrawalChoice,
+  StrategyWithdrawalPlan,
+} from "@/services/earn/withdrawal-route-selection";
 import * as operationsService from "@/services/operations.service";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";

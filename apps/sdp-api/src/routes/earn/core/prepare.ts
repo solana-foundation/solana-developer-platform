@@ -69,13 +69,11 @@ import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
   type PreparedQueuedStrategyTransaction,
-  type PreparedStrategyWithdrawalChoice,
   planStrategyWithdrawal,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
   prepareQueuedStrategyWithdrawal,
   selectStrategyWithdrawal,
-  type WithdrawalRouteRequest,
 } from "@/services/earn/strategy-queued-operations.service";
 import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
@@ -86,6 +84,10 @@ import {
   type WalletBuiltTransaction,
   WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
+import type {
+  PreparedStrategyWithdrawalChoice,
+  WithdrawalRouteRequest,
+} from "@/services/earn/withdrawal-route-selection";
 import { createOperationsService } from "@/services/operations.service";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
