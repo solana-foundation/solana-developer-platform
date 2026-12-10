@@ -316,7 +316,7 @@ function moveSubscriptionStatus(
     projectId: key.projectId,
     status: move.to,
     expectedStatus: move.from,
-    ...(move.from === "authorizing" ? { forAuthorizeBuildId: key.id } : {}),
+    forAuthorizeBuildId: move.from === "authorizing" ? key.id : undefined,
     updatedAt: new Date().toISOString(),
   });
 }
