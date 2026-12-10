@@ -52,10 +52,11 @@ import {
   broadcastVaultTransaction,
   compileUnsignedVaultTransaction,
   simulateVaultPlan,
+  VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { readConfirmedBlockHeight } from "./vault-intent-execution.service";
 import { findClosingParEventInHistoryPage } from "./vault-queued-withdrawal-reconciliation.service";
-import { rethrowVaultProviderFailure } from "./vault-refusals";
+import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
@@ -249,7 +250,6 @@ async function quoteAndBuildRequest(
   input: {
     position: QueuedWithdrawalPosition;
     terms: AsyncWithdrawalTermsInput;
-    memoId: string;
     rentPayer?: string;
   }
 ): Promise<{
@@ -375,16 +375,7 @@ async function quoteAndBuildRequest(
       `Asynchronous withdrawal builder returned a ${built.cluster} plan for the configured ${cluster} cluster`
     );
   }
-  return {
-    quote,
-    plan: {
-      ...built,
-      ...appendVaultRequestMemo(built, "strategy-withdrawal-request", input.memoId),
-      requestAddress: built.requestAddress,
-      expectedRequest: built.expectedRequest,
-    },
-    mechanism,
-  };
+  return { quote, plan: built, mechanism };
 }
 
 async function broadcastQueuedAction(
@@ -426,10 +417,20 @@ function queuedActionFeePayer(
   return input.feePayer === ownerAddress ? undefined : input.feePayer;
 }
 
+/**
+ * Simulate and compile one asynchronous withdrawal action with its idempotency
+ * memo. The full binding goes first. A plan it pushes past the packet limit (a
+ * sponsored first Veda queue request: 1248 bytes) is refused before any RPC
+ * read and retried with the compact binding over the same provider plan, so
+ * neither the request nor its provider reads change. One that still cannot fit
+ * is the caller's typed 400 before anything is signed.
+ */
 async function compileWalletPlan(input: {
   actor: QueuedWithdrawalActor;
   position: QueuedWithdrawalPosition;
+  /** The provider plan, without a memo: this binds it. */
   plan: EarnVaultTransactionPlan;
+  memo: { kind: "strategy-withdrawal-request" | "strategy-withdrawal-cancel"; id: string };
   feePayer?: string;
   fee?: VaultFeeMode;
 }) {
@@ -440,30 +441,45 @@ async function compileWalletPlan(input: {
       ? { kind: "caller-provided", feePayer: address(input.feePayer) }
       : { kind: "wallet-pays" });
   const payer = vaultRentPayer(fee);
+  const owner = address(input.position.ownerAddress);
   const expectedAssetIdentity = {
     depositTokenMint: input.position.tokenMint,
     shareMint: input.position.shareMint,
   };
-  const simulation = await simulateVaultPlan({
-    deadline,
-    expectedAssetIdentity,
-    plan: input.plan,
-    owner: address(input.position.ownerAddress),
-    fee,
-  });
-  if (!simulation.ok)
-    throw badRequest(
-      `Asynchronous withdrawal simulation failed: ${simulation.error}`,
-      rawSimulationDetails(simulation.raw)
-    );
-  return compileUnsignedVaultTransaction({
-    deadline,
-    expectedAssetIdentity,
-    plan: input.plan,
-    owner: address(input.position.ownerAddress),
-    feePayer: payer ? address(payer) : undefined,
-    prepared: simulation.prepared,
-  });
+  const compile = async (compact: boolean) => {
+    const plan = appendVaultRequestMemo(input.plan, input.memo.kind, input.memo.id, { compact });
+    const simulation = await simulateVaultPlan({
+      deadline,
+      expectedAssetIdentity,
+      plan,
+      owner,
+      fee,
+    });
+    if (!simulation.ok)
+      throw badRequest(
+        `Asynchronous withdrawal simulation failed: ${simulation.error}`,
+        rawSimulationDetails(simulation.raw)
+      );
+    return compileUnsignedVaultTransaction({
+      deadline,
+      expectedAssetIdentity,
+      plan,
+      owner,
+      feePayer: payer ? address(payer) : undefined,
+      prepared: simulation.prepared,
+    });
+  };
+  try {
+    return await compile(false);
+  } catch (error) {
+    if (!(error instanceof VaultTransactionTooLargeError)) throw error;
+  }
+  try {
+    return await compile(true);
+  } catch (error) {
+    if (error instanceof VaultTransactionTooLargeError) throw withdrawalTooLargeRefusal(fee);
+    throw error;
+  }
 }
 
 export async function buildWalletQueuedWithdrawalRequest(
@@ -484,13 +500,13 @@ export async function buildWalletQueuedWithdrawalRequest(
   const { quote, plan, mechanism } = await quoteAndBuildRequest(env, {
     position: input.position,
     terms: input.terms,
-    memoId: transactionId,
     rentPayer: feePayer,
   });
   const unsigned = await compileWalletPlan({
     actor: input.actor,
     position: input.position,
     plan,
+    memo: { kind: "strategy-withdrawal-request", id: transactionId },
     fee: input.fee,
     feePayer,
   });
@@ -597,15 +613,11 @@ export async function buildWalletQueuedWithdrawalRecovery(
     }));
   assertExpiredStrategyEscrow(request, lookup);
   const transactionId = generateEarnWalletWithdrawalRequestTransactionId();
-  const plan = appendVaultRequestMemo(
-    await client.buildQueuedWithdrawalCancel(runtime, {
-      providerReference: request.vault_address,
-      owner: request.owner_address,
-      requestAddress: request.request_address,
-    }),
-    "strategy-withdrawal-cancel",
-    transactionId
-  );
+  const plan = await client.buildQueuedWithdrawalCancel(runtime, {
+    providerReference: request.vault_address,
+    owner: request.owner_address,
+    requestAddress: request.request_address,
+  });
   if (
     plan.cluster !== cluster ||
     plan.assetIdentity.depositTokenMint !== request.token_mint ||
@@ -619,6 +631,7 @@ export async function buildWalletQueuedWithdrawalRecovery(
     actor: input.actor,
     position: input.position,
     plan,
+    memo: { kind: "strategy-withdrawal-cancel", id: transactionId },
     fee: input.fee,
     feePayer,
   });
@@ -697,12 +710,12 @@ export async function buildCurrentRedemptionRelease(
   )
     throw conflict("Redemption release does not match the authorized position and source");
   const transactionId = generateEarnWalletWithdrawalRequestTransactionId();
-  const plan = appendVaultRequestMemo(input.plan, "strategy-withdrawal-cancel", transactionId);
   const feePayer = queuedActionFeePayer(input, position.ownerAddress);
   const unsigned = await compileWalletPlan({
     actor: input.actor,
     position,
-    plan,
+    plan: input.plan,
+    memo: { kind: "strategy-withdrawal-cancel", id: transactionId },
     fee: input.fee,
     feePayer,
   });
@@ -797,6 +810,9 @@ async function resolveSignedDiscoveredQueueClaim(
     strategyReference: strategy.provider_reference,
     tokenMint: build.token_mint,
     shareMint: build.share_mint,
+    // The raw catalogue name: `name` is the stored column (the saved title
+    // answers only as `display_name`), and this claims a position whose label
+    // must survive an archived override as the provider's name.
     label: strategy.name,
     source: build.custody_wallet_id
       ? { walletId: build.custody_wallet_id }

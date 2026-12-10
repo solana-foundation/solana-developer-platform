@@ -252,7 +252,7 @@ describe("vault execution validation", () => {
     expect(Object.keys(decoded.signatures)).toEqual([ownerAddress]);
   });
 
-  it("classifies an oversized simulation locally before calling RPC", async () => {
+  it("classifies an oversized simulation locally before any RPC read", async () => {
     const oversizedPlan: EarnVaultTransactionPlan = {
       ...planForOwner(ownerAddress),
       instructions: [
@@ -273,6 +273,10 @@ describe("vault execution validation", () => {
         fee: { kind: "caller-provided", feePayer: feePayerAddress },
       })
     ).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
+    // A plan without lookup tables is sized before its blockhash is read, so a
+    // caller's compact retry spends no extra round trip.
+    expect(factory.createClusterRpc).not.toHaveBeenCalled();
+    expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
     expect(simulateSend).not.toHaveBeenCalled();
   });
 

@@ -397,24 +397,30 @@ export interface PaymentsRepository {
    * @param params - The project environment and the page size.
    * @param params.environment - Only transfers whose project is in this environment.
    * @param params.limit - The page size.
+   * @param params.custodyWalletId - Only this custody wallet's transfers (`custody_wallets.id`),
+   *   for a wake on its change.
    * @returns The next page of the settlement tracker's queue.
    */
   listProcessingSignedSubmissions(params: {
     environment: SdpEnvironment;
     limit: number;
+    custodyWalletId?: string;
   }): Promise<SignedSubmissionTransferRow[]>;
   /**
    * Lists the page of confirmed transfers whose finalization should be polled
    * next: least-recently-polled first (never-polled rows first), bounded to
    * rows confirmed after the given floor. System-only.
    *
-   * @param params - The project environment, the confirmed_at eligibility floor and the page size.
+   * @param params - The project environment, the confirmed_at eligibility floor, the page size,
+   *   and optionally one custody wallet (`custody_wallets.id`; a wake on its change reads only
+   *   its transfers).
    * @returns The next page of the finalization poll queue.
    */
   listConfirmedTransfersToPoll(params: {
     environment: SdpEnvironment;
     confirmedAfter: string;
     limit: number;
+    custodyWalletId?: string;
   }): Promise<PaymentTransferRow[]>;
   /**
    * Records one finalization poll over a page of confirmed transfers in one

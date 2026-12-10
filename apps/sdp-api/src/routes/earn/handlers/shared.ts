@@ -36,15 +36,11 @@ export function pageWindow({ page, pageSize }: EarnPageQuery): { limit: number; 
 
 /**
  * Normalize a deposit request's swap-funding fields into a validated swap
- * input, or null when no swap is needed:
+ * input, or null for a direct deposit.
  *
- * - the source mint must be one of the open cluster scope's supported
- *   swap-source stablecoins (`earnSwapSourceTokens` — pinned mints, never
- *   caller-shaped);
- * - a source equal to the vault's own deposit mint is a NO-OP, not an error,
- *   so a picker can always send its selection;
- * - `swapSlippageBps` without a swap is refused rather than ignored, because
- *   a caller who sent it believed it would do something.
+ * Funding swaps require an allowlisted mainnet mint. A source equal to the
+ * strategy's deposit mint goes directly into the vault. A swap tolerance
+ * requires a source mint.
  */
 export function resolveDepositSwapRequest(
   body: { sourceTokenMint?: string; swapSlippageBps?: number },
@@ -61,6 +57,15 @@ export function resolveDepositSwapRequest(
   }
   const { cluster } = currentClusterScope();
   const supported = earnSwapSourceTokens(cluster);
+  if (supported.length === 0) {
+    throw badRequest(
+      "Funding swaps are only available on Mainnet. Use the strategy's deposit token.",
+      {
+        reason: "swap_requires_mainnet",
+        depositTokenMint,
+      }
+    );
+  }
   if (!supported.some((token) => token.mint === body.sourceTokenMint)) {
     throw badRequest(
       `sourceTokenMint is not a supported swap funding token on ${cluster}: ` +

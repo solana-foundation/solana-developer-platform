@@ -38,9 +38,10 @@ function strategy(
   overrides: Partial<EarnCoreStrategy> = {}
 ): Pick<
   EarnCoreStrategy,
-  "currentApy" | "name" | "provider" | "providerReference" | "rate" | "shareMint"
+  "currentApy" | "id" | "name" | "provider" | "providerReference" | "rate" | "shareMint"
 > {
   return {
+    id: "strategy-kamino",
     name: "Kamino Vault USDC",
     provider: "kamino",
     providerReference: "vault-kamino",
@@ -140,6 +141,7 @@ describe("heldStrategies", () => {
       [
         strategy(),
         strategy({
+          id: "strategy-steak",
           name: "Steakhouse USDC",
           provider: "veda",
           providerReference: "vault-steak",
@@ -149,10 +151,17 @@ describe("heldStrategies", () => {
       ],
       NOTHING_UNRECORDED
     );
-    expect(held.rows.map(({ name, rate, value }) => ({ name, rate, value }))).toEqual([
-      { name: "Kamino Vault USDC", rate: "0.0641", value: "2515.66" },
+    expect(
+      held.rows.map(({ name, rate, strategyId, value }) => ({ name, rate, strategyId, value }))
+    ).toEqual([
+      {
+        name: "Kamino Vault USDC",
+        rate: "0.0641",
+        strategyId: "strategy-kamino",
+        value: "2515.66",
+      },
       // An observed rate the provider has not published yet shows none, as the shelf row does.
-      { name: "Steakhouse USDC", rate: undefined, value: "1203.92" },
+      { name: "Steakhouse USDC", rate: undefined, strategyId: "strategy-steak", value: "1203.92" },
     ]);
     expect(held.more).toBeUndefined();
   });

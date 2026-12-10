@@ -56,24 +56,17 @@ const nextConfig: NextConfig = {
       {
         // Baseline hardening for every route. nosniff and the referrer
         // default are safe universally; HSTS is ignored over plain HTTP, so
-        // self-hosted plain-HTTP deployments are unaffected.
+        // self-hosted plain-HTTP deployments are unaffected. No page is
+        // framed, by this app or any other: frame-ancestors is the standard
+        // and X-Frame-Options covers older browsers.
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
         ],
-      },
-      {
-        // Clickjacking protection where the money-movement actions live.
-        // Scoped to the dashboard and the BFF: the public /pay/:token request
-        // page stays embeddable for issuers.
-        source: "/dashboard/:path*",
-        headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
-      },
-      {
-        source: "/api/:path*",
-        headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
       },
       {
         // public/ files are served with max-age=0 by default. The homepage

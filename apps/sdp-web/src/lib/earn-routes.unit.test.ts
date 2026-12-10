@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { EARN_MOVEMENT_PARAM, EARN_STRATEGY_PARAM, earnTabHref } from "./earn-routes";
+import {
+  EARN_MOVEMENT_PARAM,
+  EARN_STRATEGY_PARAM,
+  earnStrategyHref,
+  earnTabHref,
+} from "./earn-routes";
 
 describe("earnTabHref", () => {
   it("opens the default tab with no query", () => {
@@ -25,6 +30,15 @@ describe("earnTabHref", () => {
   it("keeps a parameter on the default tab without naming the tab", () => {
     expect(earnTabHref("strategies", { [EARN_STRATEGY_PARAM]: "strat_1" })).toBe(
       "/dashboard/markets/earn?strategy=strat_1"
+    );
+  });
+});
+
+describe("earnStrategyHref", () => {
+  it("opens the strategy's record under Earn, its id encoded as one segment", () => {
+    expect(earnStrategyHref("earn_strategy_1")).toBe("/dashboard/markets/earn/earn_strategy_1");
+    expect(earnStrategyHref("kamino/usdc vault")).toBe(
+      "/dashboard/markets/earn/kamino%2Fusdc%20vault"
     );
   });
 });

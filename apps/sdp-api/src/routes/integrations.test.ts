@@ -454,9 +454,9 @@ describe("GET /v1/integrations", () => {
       }
     );
 
-    // Beta runs only Managed Fireblocks; BYOK setup stays on experimental.
+    // Beta and experimental both run Fireblocks BYOK; stable runs neither mode.
     it.each([
-      ["beta", []],
+      ["beta", ["byok"]],
       ["experimental", ["byok"]],
     ] as const)("advertises the actual Fireblocks BYOK stage in %s", async (channel, modes) => {
       await setProviderOverrides({ custody: { fireblocks: true } });

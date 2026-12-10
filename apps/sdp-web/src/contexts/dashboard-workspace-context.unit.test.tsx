@@ -87,7 +87,6 @@ function WorkspaceFixture({
         scopeRefreshFallback={<div>Refreshing scope</div>}
         dashboardAccess={resolveDashboardAccess("admin")}
         flags={{
-          assetProfiles: false,
           compliance: false,
           custody: false,
           dvp: false,

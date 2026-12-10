@@ -7,7 +7,8 @@ program creation, allocation configuration or automation.
 
 ## Route contract
 
-`index.ts` mounts five core endpoints and six WisdomTree eligibility operations:
+`index.ts` mounts five core endpoints, an internal deposit eligibility read,
+and six WisdomTree onboarding operations:
 
 - `GET /discovery`: the Earn shelf (`EARN_SHELF`, `packages/sdp-types/src/earn-shelf.ts`),
   rates and execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
@@ -17,6 +18,11 @@ program creation, allocation configuration or automation.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
+- `GET /deposit-eligibility`: advisory, uncached eligibility for the selected
+  project's custody wallet and strategy. It shares live money-in admission and
+  customer mapping; it never prepares or authorizes a transfer. `earn.read`,
+  wallet bindings and actor/organization metered quotas apply. Provider
+  eligibility stays out of the pinned public OpenAPI contract.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
 
@@ -41,6 +47,12 @@ Regenerate OpenAPI, route actions, served paths, playground, API reference,
 Postman, AI resources and module map using their owning generators. Generated
 files must not be edited manually. The consumer integration guide lives at
 `apps/sdp-docs/content/docs/earn/integration-details.mdx`.
+
+Mainnet listing and deposit admission additionally apply the $10M provider USD
+TVL floor through `isStrategyRowOnShelf` and `hasEarnDepositTvl`. Default discovery
+filters before pagination; `includeCatalogueOnly=true` retains disqualified rows
+with deposits disabled. Devnet is exempt; mainnet previews are not. The provider
+maintenance guide owns TVL sources, refresh timing and unavailable figures.
 
 Discovery publishes `requiresKyc`, `requiresKyb`, `geographicallyRestricted`
 and `termsUrl` on every strategy. Read reviewed provider defaults at the read
@@ -145,6 +157,14 @@ Only providers that deliver the position asset in the deposit transaction
 support swap funding. The vault cap checks the exact deposit amount after
 sizing the swap, including when a compact route changes the minimum output.
 The final route supplies the quoted output and deposit amount in `terms.swap`.
+
+Every withdrawal binds the full idempotency memo first, then the compact one if
+the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
+1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
+re-bind the same provider plan, so nothing is re-read, and a plan without lookup
+tables is sized before any RPC, so the retry costs no round trip. One still too
+large refuses before signing with `400` `details.reason: transaction_too_large`
+(`withdrawalTooLargeRefusal`).
 
 To verify rollback locally, start a mainnet Surfpool on loopback and run the
 proof with Docker available. It uses real Jupiter instructions and a disposable

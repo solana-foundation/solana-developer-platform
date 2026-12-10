@@ -163,11 +163,13 @@ const custodyWalletTokenBalanceSchema = z
       example: 6,
     }),
     usdPrice: z.number().optional().openapi({
-      description: "Resolved USD price per token when available.",
+      description:
+        "Display estimate of the USD price per token, when available. On devnet, only well-known tokens are priced, at their mainnet price.",
       example: 1,
     }),
     usdValue: z.number().optional().openapi({
-      description: "Resolved USD value of this balance when pricing is available.",
+      description:
+        "Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.",
       example: 125.5,
     }),
   })

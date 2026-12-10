@@ -38,12 +38,26 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
                 "Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.",
             }),
             withdraw: z.boolean(),
+            depositEligibilityOnboarding: z
+              .object({
+                label: z.string().openapi({
+                  description: "The issuer's display name, as onboarding guidance quotes it.",
+                }),
+                url: z.url({ protocol: /^https$/ }).openapi({
+                  description: "The issuer's onboarding URL for KYC/KYB and wallet whitelisting.",
+                }),
+              })
+              .nullable()
+              .openapi({
+                description:
+                  "The issuer's onboarding destination when deposits require a live wallet eligibility check. Null means the provider applies no eligibility gate. The check runs when preparing a deposit with POST /v1/earn/deposit; an unverified wallet is refused.",
+              }),
             depositUnavailableReason: z
               .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
               .optional()
               .openapi({
                 description:
-                  "Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.",
+                  "Why deposit is false. catalogue_only: not offered for deposits, including a mainnet strategy below the $10M provider-reported USD TVL floor or without valid TVL. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.",
               }),
           }),
         })

@@ -199,19 +199,27 @@ export function RecordRow({
 /**
  * A label in a 132px column and its value beside it, left-aligned, on one 44px rule: the
  * design's plan rows ("Pays", "Repeats", "Next run"), 13px then 14px. A hint puts an (i) after
- * the label.
+ * the label. `detail`, a second `dd`, wraps under both and spans the line: what a value's
+ * disclosure opens.
  */
 export function RecordLine({
   label,
   hint,
+  detail,
   children,
 }: {
   label: string;
   hint?: string;
+  detail?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-3 border-b border-border-subtle py-3 last:border-b-0">
+    <div
+      className={cn(
+        "flex items-start gap-3 border-b border-border-subtle py-3 last:border-b-0",
+        detail !== undefined && "flex-wrap"
+      )}
+    >
       <dt className="flex w-33 shrink-0 items-center gap-1.5 text-meta leading-5 text-secondary">
         {label}
         {hint ? <InfoHint text={hint} /> : null}
@@ -219,6 +227,7 @@ export function RecordLine({
       <dd className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-body text-primary tabular-nums">
         {children}
       </dd>
+      {detail}
     </div>
   );
 }

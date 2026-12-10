@@ -1047,3 +1047,87 @@ function pooledClusterRpc(
   memo.rpcs.set(poolKey, rpc);
   return rpc;
 }
+
+/** One managed endpoint's websocket, for `subscriptions.ts` only (its URL carries the key). */
+export interface SubscriptionEndpoint {
+  provider: ManagedRpcProvider;
+  /** The provider's HTTP slot URL, the one the genesis proof keys on. */
+  httpUrl: string;
+  /** The slot's websocket URL, derived from `httpUrl`. */
+  wsUrl: string;
+}
+
+/**
+ * Providers whose websocket is the slot's own host and path with a `wss:` scheme. Alchemy serves
+ * Solana subscriptions from another host, which this package does not derive, so it stays off the
+ * subscription order until its URL has a slot of its own.
+ */
+/** Whether a provider serves PubSub on its HTTP endpoint's host; Alchemy does not. */
+const SAME_HOST_WEBSOCKET = {
+  triton: true,
+  helius: true,
+  quicknode: true,
+  validationcloud: true,
+  nodit: true,
+  default: true,
+  alchemy: false,
+} as const satisfies Record<ManagedRpcProvider, boolean>;
+
+/**
+ * The websocket URL behind an HTTP RPC URL: `https:` to `wss:` on the same host and path. A
+ * loopback `http:` URL with a port maps to the next port, the local validator's (and surfpool's)
+ * convention for its pubsub listener.
+ */
+function websocketUrlFor(httpUrl: string): string {
+  const url = new URL(httpUrl);
+  const host = url.hostname.toLowerCase();
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  if (url.protocol === "http:") {
+    url.protocol = "ws:";
+    if (isLoopback && url.port) url.port = String(Number(url.port) + 1);
+  } else {
+    url.protocol = "wss:";
+  }
+  return url.toString();
+}
+
+/**
+ * The open scope's managed endpoints that serve websocket subscriptions, in failover order. Only
+ * `subscriptions.ts` reads it; it returns secret-bearing URLs, so nothing outside this package
+ * may import it (biome.json fences it).
+ *
+ * @param cluster - The cluster to subscribe on; it must be the scope's.
+ * @returns The endpoints, possibly none.
+ * @throws SdpRpcError `CLUSTER_SCOPE_MISSING` outside a cluster scope.
+ * @throws SdpRpcError `CLUSTER_SCOPE_CONFLICT` when the scope serves the other cluster.
+ */
+export function subscriptionEndpoints(cluster: SolanaCluster): SubscriptionEndpoint[] {
+  assertScopeServes(cluster);
+  return configuredPoolEndpoints(cluster)
+    .filter(({ provider }) => SAME_HOST_WEBSOCKET[provider])
+    .map(({ provider, endpointUrl }) => ({
+      provider,
+      httpUrl: endpointUrl,
+      wsUrl: websocketUrlFor(endpointUrl),
+    }));
+}
+
+/**
+ * Prove a subscription endpoint's HTTP slot serves `cluster`, sharing the pool's genesis proof
+ * cache, before its websocket is trusted: the socket is the same host.
+ *
+ * @param cluster - The scope's cluster.
+ * @param endpoint - One of `subscriptionEndpoints(cluster)`.
+ * @throws RpcUnavailableError `cluster_mismatch` when the endpoint serves another cluster.
+ */
+export async function proveSubscriptionEndpoint(
+  cluster: SolanaCluster,
+  endpoint: SubscriptionEndpoint
+): Promise<void> {
+  assertScopeServes(cluster);
+  await proveGenesis(
+    withReadSocketRetry(createDefaultRpcTransport({ url: endpoint.httpUrl }), endpoint.httpUrl),
+    cluster,
+    `${cluster} ${endpoint.httpUrl}`
+  );
+}

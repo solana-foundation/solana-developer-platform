@@ -38,7 +38,7 @@ import {
   earnVaultDepositAvailability,
 } from "./earn-deposit-availability";
 import {
-  type EarnDepositAvailabilityLabels,
+  EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
   earnStrategyLiquidityLabel,
@@ -59,18 +59,6 @@ const TERMS_HOVER_CLASS =
 
 const GUIDE_PATH = "guides/embedded-yield";
 const EXAMPLE_APP_URL = `${SDP_GITHUB_REPO_URL}/tree/main/examples/embedded-yield-bank`;
-
-const AVAILABILITY_HINTS = {
-  available: "DashboardMarkets.treasury.deposit",
-  cluster_unavailable: "DashboardMarkets.embeddedYield.unavailableClusterDescription",
-  strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
-  environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
-  region_unavailable: "DashboardMarkets.embeddedYield.unavailableRegionDescription",
-  access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
-  provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
-  provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
-  production_only: "DashboardMarkets.embeddedYield.unavailableEnvironmentProductionDescription",
-} satisfies EarnDepositAvailabilityLabels;
 
 const CODE_TABS = [
   {
@@ -383,7 +371,12 @@ function StrategyHint({ id, option }: { id: string; option: StrategyOption | und
   return (
     <p className="text-xs leading-4 tracking-meta text-tertiary" id={id}>
       {option
-        ? earnDepositAvailabilityLabel(option.availability, AVAILABILITY_HINTS, option.strategy, t)
+        ? earnDepositAvailabilityLabel(
+            option.availability,
+            EARN_DEPOSIT_AVAILABILITY_HINTS,
+            option.strategy,
+            t
+          )
         : t("DashboardMarkets.embeddedYield.unknownStrategyDescription")}
     </p>
   );

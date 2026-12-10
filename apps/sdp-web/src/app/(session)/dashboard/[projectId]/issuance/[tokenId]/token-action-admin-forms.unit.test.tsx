@@ -124,7 +124,6 @@ async function renderControlList(
         scopeRefreshFallback={<div>Loading workspace</div>}
         dashboardAccess={resolveDashboardAccess("admin")}
         flags={{
-          assetProfiles: true,
           compliance: false,
           custody: true,
           dvp: false,

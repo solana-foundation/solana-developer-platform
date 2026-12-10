@@ -3,6 +3,7 @@ import type {
   EarnVaultTransactionPlan,
 } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { VedaVaultDirectClient } from "@sdp/veda/client";
 import { blockhash } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -548,6 +549,14 @@ describe("expired strategy escrow recovery", () => {
         shareMint: position.shareMint,
       })
     );
+    // The simulated plan binds the stored transaction once, in full.
+    const stored = mocks.createWalletTransaction.mock.calls[0]?.[0];
+    const memos = mocks.simulate.mock.calls[0]?.[0].plan.instructions.filter(
+      (instruction) => instruction.programAddress === MEMO_PROGRAM_ADDRESS
+    );
+    expect(memos?.map((memo) => Buffer.from(memo.data, "base64").toString("utf8"))).toEqual([
+      `sdp:earn:strategy-withdrawal-cancel:${stored?.id}`,
+    ]);
   });
 
   it("reuses only the current planning proof and reads fresh evidence on a later preparation", async () => {

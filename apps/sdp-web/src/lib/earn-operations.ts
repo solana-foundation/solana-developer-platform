@@ -10,6 +10,7 @@ import {
 import type { EarnOperationsQuery } from "./earn-client";
 import { earnDashboardClient } from "./earn-dashboard-client";
 import { type EarnObservationProgress, EarnOperationObserver } from "./earn-operation-observer";
+import { useProjectChanges } from "./project-changes";
 
 /** Settlement, rejection and confirmed cancellation stop active operation polling. */
 export function isEarnOperationTerminal(operation: Operation): boolean {
@@ -239,6 +240,13 @@ export function useEarnOperations() {
   const { cache } = config;
   const observer = operationObserver(config);
   useEffect(() => observer.retain(), [observer]);
+  // A worker moved an operation: read it now, and re-read the feed after a missed-hint resync.
+  useProjectChanges(
+    "operation",
+    null,
+    (id) => (id === null ? void config.mutate(earnQueryKeys.operations()) : observer.hint(id)),
+    { allRows: true }
+  );
   const { data: progress } = useSWR<EarnObservationProgress>(
     earnQueryKeys.operationProgress(),
     null
@@ -455,6 +463,9 @@ export function useEarnOperation(
     if (operationId) observer.focus(operationId);
     return release;
   }, [observer, foreground, operationId]);
+  useProjectChanges("operation", foreground ? operationId : null, () => {
+    if (operationId) observer.hint(operationId);
+  });
   const { data: progress } = useSWR<EarnObservationProgress>(
     earnQueryKeys.operationProgress(),
     null

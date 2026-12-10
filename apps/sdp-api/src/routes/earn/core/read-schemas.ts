@@ -204,3 +204,9 @@ export const earnPositionQuerySchema = z
     ),
   })
   .strict();
+
+/** The dashboard's deposit-eligibility preflight: custody wallets only, resolved within the caller's project. */
+export const earnDepositEligibilityQuerySchema = z.strictObject({
+  strategyId: z.string().min(1).max(128),
+  walletId: z.string().min(1).max(128),
+});

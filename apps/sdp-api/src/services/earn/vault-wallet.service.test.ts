@@ -997,6 +997,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       code: "BAD_REQUEST",
       message:
         "This vault deposit cannot fit in one Solana transaction, even with a compact request binding.",
+      details: { reason: "transaction_too_large" },
     });
     expect(buildVaultDeposit).toHaveBeenCalledTimes(2);
     expect(fetchJupiterSwapLeg).not.toHaveBeenCalled();

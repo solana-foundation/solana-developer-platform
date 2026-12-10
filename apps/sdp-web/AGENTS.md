@@ -53,8 +53,9 @@ the web server resolves (`http://sdp-api:8787` in Docker).
 Dollar totals come from `payments/payments-overview.utils.ts`:
 `resolveTotalBalance` sums held rows only and is null when nothing held has a
 price, `formatTotalBalance` shows that null as a dash, and
-`UnpricedHoldingsHint` sits beside a total that leaves holdings out. Off
-mainnet the API prices no mint, so SOL arrives unpriced on devnet. Value a
+`UnpricedHoldingsHint` sits beside a total that leaves holdings out. On
+devnet the API prices only well-known tokens, at their mainnet price (SOL is
+priced; a mint anyone created stays unpriced). Value a
 token by its market price or, for a well-known USD stablecoin, by its mint;
 never by its symbol, since anyone can mint a "USDC".
 
@@ -85,7 +86,7 @@ Dashboard pages live under `app/(session)/dashboard/[projectId]/`, and the Proje
 - Browser calls to `/api/*` go through `dashboardRequest` / `dashboardFetch` (`@/lib/dashboard-fetch`).
 - Links use `useProjectHref()` (client) or `requestProjectHref()` (server); route comparisons use `useDashboardPathname()`. `src/lib/dashboard-project-links.unit.test.ts` fails a literal `/dashboard/…` link or redirect target; bare `/dashboard` (choose a Project) is the one unscoped target.
 - A missing page or an unmatched address inside a Project renders `[projectId]/not-found.tsx` in the shell; the `[...unmatched]` catch-all exists so unmatched URLs reach it instead of the root 404.
-- The shell keys its page frame (header and content) by pathname, so a route change replaces the frame rather than moving it. Whatever a page adds to the header after it mounts must not change the header's height: a title mark is held by the route's `titleMark`, controls a page portals into the tab row (`DashboardHeaderTabsTrailing`) get a placeholder in the route's skeleton, and a count a page sets beside a tab (`useHeaderTabCount`) is drawn on the label's line, so it adds no height.
+- The shell keys its page frame (header and content) by pathname, so a route change replaces the frame rather than moving it. Whatever a page adds to the header after it mounts must not change the header's height: a title mark is held by the route's `titleMark`, controls a page portals into the tab row (`DashboardHeaderTabsTrailing`) get a placeholder in the route's skeleton, header actions a page sets through `DashboardPageTitle` are held by the route's `actionPlaceholder` for members with its capability (a phone gives actions a row of their own), and a count a page sets beside a tab (`useHeaderTabCount`) is drawn on the label's line, so it adds no height.
 - A page whose views are `?tab=` tabs resolves its own from `useDashboardTab()` (`src/lib/dashboard-url-state.ts`) and treats a `?tab=` it does not own as its default tab; `selectActiveDashboardTab` does this for a list of tab entries. A pathname change keeps the URL's `?tab=`, so Back returns to the tab you left. The server renders the tab the request names (`DashboardUrlStateProvider` in the Project layout seeds the URL store with the request's search), so every tab renders on the server: keep `window`, storage and media queries out of render. A link to a sibling tab is a `DashboardTabLink`, which switches in place like the header strip, with no server round trip.
 - The shell sizes itself in `dvh` (`h-dvh`, `min-h-dvh`), never `h-screen`: a phone browser's `vh` is its height with the toolbars hidden, so a locked page (a flow's footer) sat under the toolbar.
 - Tests mock with `vi.mock("next/navigation", () => import("@/test/next-navigation"))` and `vi.mock("next/headers", () => import("@/test/next-headers"))`, plus `vi.mock("next/cache", () => import("@/test/next-cache"))` where a server action revalidates; fixtures live in `src/test/`.
