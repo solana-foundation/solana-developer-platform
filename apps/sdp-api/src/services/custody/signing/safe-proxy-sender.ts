@@ -45,6 +45,8 @@ interface SafeProxyRoute {
 /** Bounds the read of a refusal's body: Safe Proxy's own is a few bytes of JSON. */
 const REFUSAL_MAX_RESPONSE_BYTES = 64 * 1024;
 
+const localPortSchema = z.coerce.number().int().min(1).max(65_535);
+
 /** Safe Proxy's own refusals: nothing reached the provider. */
 const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413]);
 
@@ -57,13 +59,13 @@ const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413
  */
 function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
   if (env.K_SERVICE === undefined) {
-    const port = env.SDP_SAFE_PROXY_PORT?.trim();
-    if (!port || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65_535) {
+    const port = localPortSchema.safeParse(env.SDP_SAFE_PROXY_PORT);
+    if (!port.success) {
       throw new Error("SDP_SAFE_PROXY_PORT is required off Cloud Run (a TCP port)");
     }
     const caller: SafeProxyCaller = isCronDisabled(env) ? "api" : "cron";
     return {
-      origin: `http://127.0.0.1:${port}`,
+      origin: `http://127.0.0.1:${port.data}`,
       callerHeaders: async () => ({ [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller }),
     };
   }
