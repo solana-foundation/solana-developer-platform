@@ -22,7 +22,7 @@ import {
 } from "@solana/kit";
 import { z } from "zod";
 import { createCustodyClient } from "#/client";
-import { ProviderCallError } from "#/outcome";
+import { AsyncCreateNotSentError, ProviderCallError, UnattributedCallError } from "#/outcome";
 import { inClusterScope } from "#/test/cluster-scope";
 import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 
@@ -154,7 +154,13 @@ export async function assertFireblocksTransaction(
       ) {
         await assert.rejects(
           () => asyncTransaction.create(request),
-          (error) => error instanceof ProviderCallError && error.kind === "rejected"
+          (error) =>
+            (error instanceof ProviderCallError && error.kind === "rejected") ||
+            // The client classifies every pre-POST refusal as one that provably
+            // sent nothing, wrapping the adapter's rejected verdict.
+            (error instanceof AsyncCreateNotSentError &&
+              error.cause instanceof UnattributedCallError &&
+              error.cause.kind === "rejected")
         );
         assert.equal(
           requests.length,

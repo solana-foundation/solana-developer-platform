@@ -47,8 +47,8 @@ const rowSchema = z
     error: z.string().nullable(),
     version: z.number(),
     approval_deadline: z.coerce.date(),
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: z.coerce.date(),
+    updated_at: z.coerce.date(),
   })
   .and(custodyAsyncVerificationSchema);
 export type CustodyAsyncTransactionRow = z.infer<typeof rowSchema>;
@@ -158,7 +158,7 @@ export class CustodyAsyncTransactionsRepository {
     return (
       (await this.db.execute(
         `UPDATE custody_async_transactions SET status = 'submitting', version = version + 1,
-       updated_at = sdp_iso_now() WHERE organization_id = ? AND project_id = ?
+       updated_at = now() WHERE organization_id = ? AND project_id = ?
        AND environment = ? AND external_id = ? AND version = ? AND status = 'prepared'`,
         [...this.values(), row.external_id, row.version]
       )) === 1
@@ -176,8 +176,8 @@ export class CustodyAsyncTransactionsRepository {
     if (!targets.includes(observation.phase)) return;
     await this.db.execute(
       `UPDATE custody_async_transactions SET status = ?, provider_transaction_id = ?,
-       provider_status = ?, signature = ?, error = ?, last_polled_at = sdp_iso_now(),
-       version = version + 1, updated_at = sdp_iso_now()
+       provider_status = ?, signature = ?, error = ?, last_polled_at = now(),
+       version = version + 1, updated_at = now()
        WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
        AND version = ? AND status = ?`,
       [
@@ -201,7 +201,7 @@ export class CustodyAsyncTransactionsRepository {
   ): Promise<CustodyAsyncTransactionRow> {
     await this.db.execute(
       `UPDATE custody_async_transactions SET verification_status = 'verified', verified_transaction = ?, executed_block_height = ?,
-       version = version + 1, updated_at = sdp_iso_now()
+       version = version + 1, updated_at = now()
        WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
        AND status = 'completed' AND verification_status = 'unverified'`,
       [transaction, height, ...this.values(), row.external_id]
@@ -212,7 +212,7 @@ export class CustodyAsyncTransactionsRepository {
   async verificationFailed(row: CustodyAsyncTransactionRow): Promise<CustodyAsyncTransactionRow> {
     await this.db.execute(
       `UPDATE custody_async_transactions SET verification_status = 'failed',
-      error = 'The finalized transaction failed on chain', version = version + 1, updated_at = sdp_iso_now()
+      error = 'The finalized transaction failed on chain', version = version + 1, updated_at = now()
       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
       AND status = 'completed' AND verification_status = 'unverified'`,
       [...this.values(), row.external_id]
@@ -226,7 +226,7 @@ export class CustodyAsyncTransactionsRepository {
   ): Promise<CustodyAsyncTransactionRow> {
     await this.db.execute(
       `UPDATE custody_async_transactions SET verification_status = 'failed',
-      error = ?, version = version + 1, updated_at = sdp_iso_now()
+      error = ?, version = version + 1, updated_at = now()
       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
       AND status = 'completed' AND verification_status = 'unverified'`,
       [error, ...this.values(), row.external_id]
@@ -243,7 +243,7 @@ export class CustodyAsyncTransactionsRepository {
   async refused(row: CustodyAsyncTransactionRow, error: string): Promise<void> {
     await this.db.execute(
       `UPDATE custody_async_transactions SET status = 'failed', error = ?, version = version + 1,
-       updated_at = sdp_iso_now() WHERE organization_id = ? AND project_id = ? AND environment = ?
+       updated_at = now() WHERE organization_id = ? AND project_id = ? AND environment = ?
        AND external_id = ? AND version = ? AND status = ANY(?::text[])`,
       [error, ...this.values(), row.external_id, row.version, CUSTODY_ASYNC_UNSENT_STATUSES]
     );
