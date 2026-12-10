@@ -245,6 +245,15 @@ describe("Rate limiting", () => {
       expect(res.status).not.toBe(429);
     });
 
+    it("admits a key while other keys on its address have spent their own quotas", async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+      await seedRateLimit(env, TEST_CLIENT_IP, API_KEY_MAX_REQUESTS * 10);
+
+      const res = await keyedRequest();
+
+      expect(res.status).toBe(200);
+    });
+
     it("still caps keyed requests at the per-IP backstop", async () => {
       await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
       await seedRateLimit(env, TEST_CLIENT_IP, KEYED_IP_BACKSTOP_MAX_REQUESTS);

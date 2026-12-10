@@ -34,8 +34,11 @@ export const DASHBOARD_ACTOR_MAX_REQUESTS = 300;
  * per IP. The key is unverified at this point, so a high IP ceiling still
  * bounds invalid-key spray (a fresh hash per request) against the DB read in
  * auth. Anywhere else a presented key is never checked, so it buys nothing.
+ * Valid keys behind one address share this ceiling, so it is set apart from
+ * the per-key limit and far above it: many keys on one NAT address each keep
+ * their own full quota.
  */
-export const KEYED_IP_BACKSTOP_MAX_REQUESTS = API_KEY_MAX_REQUESTS * 5;
+export const KEYED_IP_BACKSTOP_MAX_REQUESTS = 50_000;
 
 /**
  * The mounts whose routers authenticate the caller, matched as segment
