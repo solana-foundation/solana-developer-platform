@@ -1043,11 +1043,16 @@ describe("Fireblocks CSR security", () => {
     ).toEqual({ count: 5 });
   });
 
-  it("archives a CSR whose key Safe Proxy already holds, and answers it and a same-key retry with 409 without generating again", async () => {
+  it("archives a CSR whose key Safe Proxy already holds once its stored versions are destroyed, and answers it and a same-key retry with 409", async () => {
     await clearKVStores(env);
-    safeProxy.spies.generate.mockRejectedValueOnce(
-      new CredentialSecretStoreError("Safe Proxy already holds this credential", "SECRET_EXISTS")
-    );
+    const generate = required(safeProxy.spies.generate.getMockImplementation());
+    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
+      await generate(callEnv, secretRef);
+      throw new CredentialSecretStoreError(
+        "Safe Proxy already holds this credential",
+        "SECRET_EXISTS"
+      );
+    });
     const key = crypto.randomUUID();
 
     const refused = await projectRequest("/fireblocks/csr", {}, PROJECT_ID, key);
@@ -1057,12 +1062,41 @@ describe("Fireblocks CSR security", () => {
       expect(response.status).toBe(409);
       expect((await response.json()).error.message).toBe(INCOMPLETE_CSR);
     }
-    expect(safeProxy.spies.generate).toHaveBeenCalledTimes(2);
-    expect(await csrOfSecret(lastGeneratedSecret())).toEqual({
+    const secretRef = lastGeneratedSecret();
+    expect(safeProxy.destroyed).toEqual([`${secretRef}/versions/1`]);
+    expect(await csrOfSecret(secretRef)).toEqual({
       status: "archived",
       csr_pem: null,
       key_version_ref: null,
     });
+  });
+
+  it("leaves a CSR whose key Safe Proxy already holds open when destroying its versions fails, so expiry cleanup destroys them", async () => {
+    await clearKVStores(env);
+    const generate = required(safeProxy.spies.generate.getMockImplementation());
+    safeProxy.spies.generate.mockImplementationOnce(async (callEnv, secretRef) => {
+      await generate(callEnv, secretRef);
+      throw new CredentialSecretStoreError(
+        "Safe Proxy already holds this credential",
+        "SECRET_EXISTS"
+      );
+    });
+    safeProxy.spies.destroy.mockRejectedValueOnce(
+      new CredentialSecretStoreError("Safe Proxy did not answer", "UPSTREAM_ERROR")
+    );
+
+    expect(
+      (await projectRequest("/fireblocks/csr", {}, PROJECT_ID, crypto.randomUUID())).status
+    ).toBe(503);
+    const secretRef = lastGeneratedSecret();
+    expect((await csrOfSecret(secretRef)).status).toBe("generating");
+    await getDb(env).execute(
+      "UPDATE fireblocks_csr_requests SET expires_at = '2020-01-01T00:00:00.000Z' WHERE provider_credential_id = ?",
+      [credentialOf(secretRef)]
+    );
+    await eraseExpiredFireblocksCsrs(testEnv, { deadlineMs: performance.now() + 60_000 });
+    expect(safeProxy.destroyed).toEqual([`${secretRef}/versions/1`]);
+    expect((await csrOfSecret(secretRef)).status).toBe("archived");
   });
 
   it("answers an expired generating CSR with 409 without generating, and erasing it destroys its key and archives it", async () => {

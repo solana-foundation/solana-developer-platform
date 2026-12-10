@@ -169,6 +169,9 @@ async function generateCsr(
     attempt.provider_credential_id
   );
   if (generated.kind === "key_discarded") {
+    // The row stays open, so expiry cleanup still owns the stored key, until its destruction is
+    // confirmed.
+    await destroyDiscardedKey(c.env, attempt.provider_credential_id);
     await csrs.abandon(scope, attempt.id);
     throw conflict(INCOMPLETE_CSR_MESSAGE);
   }
@@ -249,6 +252,17 @@ async function generateCsrKey(
       "fireblocks_csr_generation_failed"
     );
     throw internalError();
+  }
+}
+
+async function destroyDiscardedKey(env: Env, providerCredentialId: string): Promise<void> {
+  try {
+    await destroyEveryVersion(env, providerCredentialId);
+  } catch (error) {
+    if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
+      throw providerUnavailable("Credential storage is temporarily unavailable");
+    }
+    throw error;
   }
 }
 
@@ -386,7 +400,7 @@ export async function eraseExpiredFireblocksCsrs(
 async function destroyEveryVersion(
   env: Env,
   providerCredentialId: string,
-  signal: AbortSignal
+  signal?: AbortSignal
 ): Promise<void> {
   const secretRef = prepareCsrSecretRef(env, providerCredentialId);
   for (const version of await listCredentialVersions(env, secretRef, signal)) {
