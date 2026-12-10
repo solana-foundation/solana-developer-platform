@@ -6,6 +6,7 @@ import { getDb } from "@/db/client";
 import { createPostgresCustodyProposalsRepository } from "@/db/repositories/custody-proposals.repository.postgres";
 import { app } from "@/index";
 import { createTenantScope } from "@/lib/tenant-scope";
+import { scheduleApiKeyLastUsedUpdate } from "@/middleware/auth";
 import { getLogger } from "@/runtime/logger";
 import { ApiKeyService } from "@/services/api-key.service";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
@@ -666,6 +667,42 @@ describe("API key lifecycle", () => {
       expect(response.status).toBe(500);
       expect((await readKey(TARGET_KEY_ID))?.allowed_ips).toBeNull();
     });
+  });
+
+  it("reports a used key's creation and last use as ISO 8601 UTC", async () => {
+    const created = await app.request(
+      "/v1/api-keys",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Timestamped key",
+          grants: ["counterparties.read"],
+          walletScope: "all",
+        }),
+      },
+      env
+    );
+    expect(created.status).toBe(201);
+    const { apiKey } = z
+      .object({ data: z.object({ apiKey: z.object({ id: z.string(), key: z.string() }) }) })
+      .parse(await created.json()).data;
+    const used = await app.request(
+      "/v1/counterparties",
+      { headers: { Authorization: `Bearer ${apiKey.key}` } },
+      env
+    );
+    expect(used.status).toBe(200);
+    // The request records its use in the background; this joins that write.
+    await scheduleApiKeyLastUsedUpdate(getDb(env), apiKey.id);
+
+    const detail = await app.request(`/v1/api-keys/${apiKey.id}`, { headers }, env);
+
+    expect(detail.status).toBe(200);
+    const timestamps = z.object({
+      data: z.object({ createdAt: z.iso.datetime(), lastUsedAt: z.iso.datetime() }),
+    });
+    expect(timestamps.safeParse(await detail.json()).error).toBeUndefined();
   });
 
   it.each([
