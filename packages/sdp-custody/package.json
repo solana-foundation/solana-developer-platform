@@ -204,7 +204,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@types/node": "26.6.5",
+    "@types/node": "26.6.11",
     "vitest": "4.1.12"
   },
   "dependencies": {
@@ -223,7 +223,7 @@
     "@solana/kit": "catalog:",
     "@solana/signers": "catalog:",
     "@solana/transactions": "catalog:",
-    "jose": "6.2.13",
+    "jose": "6.2.19",
     "zod": "4.6.7"
   }
 }
