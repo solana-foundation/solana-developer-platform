@@ -13,7 +13,8 @@ type ForbiddenName =
   | "body_not_allowed"
   | "provider_not_in_release_channel"
   | "caller_not_allowed"
-  | "credential_ref_invalid";
+  | "credential_ref_invalid"
+  | "api_key_header_not_allowed";
 
 export const badRequest = (name: "invalid_request" | "credential_payload_invalid") =>
   answer(400, { error: `sdp_safe_proxy_${name}` });
@@ -21,6 +22,8 @@ export const unauthorized = () => answer(401, { error: "sdp_safe_proxy_unauthori
 export const forbidden = (name: ForbiddenName) => answer(403, { error: `sdp_safe_proxy_${name}` });
 export const credentialNotFound = () =>
   answer(403, { error: "sdp_safe_proxy_credential_not_found" });
+export const storedCredentialNotFound = () =>
+  answer(404, { error: "sdp_safe_proxy_credential_not_found" });
 export const credentialUnusable = () =>
   answer(403, { error: "sdp_safe_proxy_credential_unusable" });
 export const notFound = () => answer(404, { error: "sdp_safe_proxy_not_found" });

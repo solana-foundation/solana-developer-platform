@@ -12,6 +12,9 @@ export type FirstVersion =
   | { kind: "unreadable"; ref: string }
   | { kind: "readable"; ref: string; payload: string };
 
+export const CREDENTIAL_VERSION_LISTINGS = ["all", "live"] as const;
+export type CredentialVersionListing = (typeof CREDENTIAL_VERSION_LISTINGS)[number];
+
 /** A version is born enabled; these are the states a caller may move it to. */
 export type CredentialVersionTarget = Exclude<CredentialSecretVersionState, "enabled">;
 
@@ -34,7 +37,11 @@ export interface CredentialStore {
   ): Promise<string>;
   addVersion(credentialId: string, payload: string, signal: AbortSignal): Promise<string>;
   /** Oldest first: ascending by version number. */
-  listVersions(credentialId: string, signal: AbortSignal): Promise<CredentialVersion[]>;
+  listVersions(
+    credentialId: string,
+    listing: CredentialVersionListing,
+    signal: AbortSignal
+  ): Promise<CredentialVersion[]>;
   /** The payload of an enabled exact version; a disabled or destroyed one is `not_found`. */
   read(ref: string, signal: AbortSignal): Promise<string>;
   readFirst(credentialId: string, signal: AbortSignal): Promise<FirstVersion>;

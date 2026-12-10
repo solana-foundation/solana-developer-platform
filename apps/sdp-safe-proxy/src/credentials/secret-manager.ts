@@ -1,6 +1,7 @@
 import {
   type CredentialSecretVersionState,
   credentialSecretVersionChange,
+  isCredentialSecretVersionLive,
 } from "@sdp/types/custody";
 import { z } from "zod";
 import {
@@ -15,6 +16,7 @@ import {
   type CredentialStore,
   type CredentialStoreError,
   type CredentialVersion,
+  type CredentialVersionListing,
   type CredentialVersionTarget,
   type FirstVersion,
   storeRefusal,
@@ -35,6 +37,11 @@ const GCP_STATE = {
   DISABLED: "disabled",
   DESTROYED: "destroyed",
 } as const satisfies Record<string, CredentialSecretVersionState>;
+
+const LIVE_VERSION_FILTER = `state:(${Object.entries(GCP_STATE)
+  .filter(([, state]) => isCredentialSecretVersionLive(state))
+  .map(([name]) => name)
+  .join(" OR ")})`;
 
 const STATE_ACTION = {
   disabled: "disable",
@@ -102,6 +109,19 @@ async function json<Schema extends z.ZodType>(
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw storeUnavailable(`${source} ${response.status} malformed`);
   return parsed.data;
+}
+
+function versionFilter(listing: CredentialVersionListing): string | null {
+  switch (listing) {
+    case "all":
+      return null;
+    case "live":
+      return LIVE_VERSION_FILTER;
+    default: {
+      const unreachable: never = listing;
+      return unreachable;
+    }
+  }
 }
 
 function hopSignal(signal: AbortSignal): AbortSignal {
@@ -242,12 +262,15 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
 
   async function listVersions(
     credentialId: string,
+    listing: CredentialVersionListing,
     signal: AbortSignal
   ): Promise<CredentialVersion[]> {
     const versions: CredentialVersion[] = [];
     let pageToken: string | undefined;
     do {
       const query = new URLSearchParams({ pageSize: String(VERSION_PAGE_SIZE) });
+      const filter = versionFilter(listing);
+      if (filter !== null) query.set("filter", filter);
       if (pageToken !== undefined) query.set("pageToken", pageToken);
       const response = await call(
         "GET",

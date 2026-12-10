@@ -37,7 +37,6 @@ import { shutdown } from "@/runtime/shutdown-node";
 import { assertSigningProviderAllowed } from "@/services/adapters/signing";
 import { assertSafeProxyConfigured } from "@/services/custody/signing/safe-proxy-sender";
 import { warnIfCustodySigningBudgetCapped } from "@/services/custody/signing/signing-timeout";
-import { assertCustodyEncryptionScheme } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
 
 const DEFAULT_PORT = 8787;
@@ -140,7 +139,6 @@ export function assertRequiredEnv(env: Env): void {
   resolveGatewayIdentityConfig(env);
   assertClerkConfigured(env);
   parseDatabaseEnv(env);
-  assertCustodyEncryptionScheme(env);
   assertSigningProviderAllowed(env);
   assertSdpReleaseChannelConfigured(env);
   assertProjectEnvironmentsConfig(env);

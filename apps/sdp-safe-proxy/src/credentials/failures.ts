@@ -4,7 +4,7 @@ import {
   credentialNotFound,
   credentialStoreUnavailable,
   forbidden,
-  notFound,
+  storedCredentialNotFound,
 } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
 import { CredentialStoreError, type CredentialStoreFailure } from "./store";
@@ -20,7 +20,7 @@ function answerFor(failure: CredentialStoreFailure, use: CredentialStoreUse): HT
     case "invalid_ref":
       return forbidden("credential_ref_invalid");
     case "not_found":
-      return use === "forward" ? credentialNotFound() : notFound();
+      return use === "forward" ? credentialNotFound() : storedCredentialNotFound();
     case "exists":
       return conflict("credential_exists");
     case "version_destroyed":

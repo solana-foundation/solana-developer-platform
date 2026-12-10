@@ -12,11 +12,13 @@ import {
   type TestStoredProviderCredential,
   testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
+import { stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
 import { fromProvider, safeProxyRequest } from "@/test/helpers/safe-proxy";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -252,8 +254,7 @@ async function connectionState() {
 
 describe("BYOK Privy outside the release channel", () => {
   const original = {
-    backend: env.CREDENTIAL_SECRET_STORE_BACKEND,
-    encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
+    gcpProjectId: env.GCP_SECRET_MANAGER_PROJECT_ID,
     fingerprintPepper: env.CREDENTIAL_FINGERPRINT_PEPPER,
   };
   const providerFetch = vi.fn<typeof fetch>();
@@ -262,8 +263,7 @@ describe("BYOK Privy outside the release channel", () => {
     custodyReleaseChannel.outOfChannelMode = "byok";
     await seedTestDatabase(env);
     await clearKVStores(env);
-    env.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+    env.GCP_SECRET_MANAGER_PROJECT_ID = "sdp-byok-channel";
     env.CREDENTIAL_FINGERPRINT_PEPPER = "byok-release-channel-fingerprint-pepper";
     clerkToken = await seedCustodyAdmin(env, {
       organizationId: ORGANIZATION_ID,
@@ -278,8 +278,7 @@ describe("BYOK Privy outside the release channel", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    env.CREDENTIAL_SECRET_STORE_BACKEND = original.backend;
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
+    env.GCP_SECRET_MANAGER_PROJECT_ID = original.gcpProjectId;
     env.CREDENTIAL_FINGERPRINT_PEPPER = original.fingerprintPepper;
     await clearKVStores(env);
   });
@@ -298,7 +297,8 @@ describe("BYOK Privy outside the release channel", () => {
 
   it("replays an identical earlier submission and refuses a new key", async () => {
     custodyReleaseChannel.outOfChannelMode = null;
-    providerFetch.mockResolvedValueOnce(Response.json({ data: [] }));
+    const safeProxy = stubSafeProxyCredentials();
+    const checks = stubCustodyProvider(() => ({ status: 200, body: { data: [] } }));
     const first = await submit("byok-out-replay");
     expect(first.status).toBe(201);
     const firstData = z.object({ data: z.unknown() }).parse(await first.json()).data;
@@ -317,7 +317,8 @@ describe("BYOK Privy outside the release channel", () => {
       error: CHANNEL_REFUSAL,
       meta: { requestId: expect.any(String) },
     });
-    expect(providerFetch).toHaveBeenCalledOnce();
+    expect(checks).toHaveLength(1);
+    expect(safeProxy.writes).toHaveLength(1);
     expect(await domainCounts()).toEqual({ credentials: 1, connections: 1, wallets: 0 });
   });
 

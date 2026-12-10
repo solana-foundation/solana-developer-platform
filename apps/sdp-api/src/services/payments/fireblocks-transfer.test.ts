@@ -42,7 +42,6 @@ import {
   fireblocksByokEnv,
   fireblocksPath,
 } from "@/test/helpers/fireblocks-byok";
-import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
 import { required } from "@/test/helpers/required";
 import { fromProvider } from "@/test/helpers/safe-proxy";
@@ -60,7 +59,6 @@ const dashboard = fireblocksByokDashboard(testEnv);
 const { session, fields, request, projectRequest } = dashboard;
 
 beforeEach(async () => {
-  reuseOneFireblocksCsrKey();
   testEnv.SDP_RELEASE_CHANNEL = "experimental";
   await dashboard.start();
 });

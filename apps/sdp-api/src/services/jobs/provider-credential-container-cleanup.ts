@@ -1,6 +1,10 @@
 import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
-import type { CredentialSecretStore } from "@/services/credential-secret-store";
+import { CredentialSecretStoreError } from "@/services/credential-secret-store";
+import {
+  destroyCredentialVersion,
+  listCredentialVersions,
+} from "@/services/custody/safe-proxy-credentials";
 import {
   type CredentialSecretContainerRow,
   ProviderCredentialSecretCleanupStore,
@@ -26,7 +30,6 @@ function relativeVersionRef(ref: string): string {
 /** One retained owner schedules a container; cancelled attempts never close its inventory. */
 export async function scanGcpCredentialContainers(
   env: Env,
-  createSecrets: () => CredentialSecretStore,
   options: { now?: Date; limit?: number; deadlineMs?: number } = {}
 ): Promise<GcpContainerScanResult> {
   const deadlineMs = options.deadlineMs ?? performance.now() + 100_000;
@@ -35,11 +38,6 @@ export async function scanGcpCredentialContainers(
   const store = new ProviderCredentialSecretCleanupStore(getDb(env));
   const result: GcpContainerScanResult = { scanned: [], failed: [], cleaned: 0, skipped: 0 };
   const failed = new Set<string>();
-  let secrets: CredentialSecretStore | undefined;
-  function resolveSecrets(): CredentialSecretStore {
-    secrets ??= createSecrets();
-    return secrets;
-  }
   function assertContainerOwnership(
     owner: CredentialSecretContainerRow,
     rows: RetainedProviderCredentialSecretRow[]
@@ -80,28 +78,29 @@ export async function scanGcpCredentialContainers(
     versionRef: string,
     credentialId?: string
   ): Promise<void> {
+    let outcome: "confirmed_destroyed" | "already_absent" = "confirmed_destroyed";
     try {
-      await resolveSecrets().destroyVersion({
-        secretVersionRef: versionRef,
-        signal,
-        requireDestroyed: true,
-      });
+      await destroyCredentialVersion(env, versionRef, signal);
     } catch (error) {
-      if (expired()) {
-        getLogger().warn(
-          {
-            organizationId: owner.organization_id,
-            containerOwnerCredentialId: owner.id,
-            providerCredentialId: credentialId,
-            secretRef: owner.secret_ref,
-            secretVersionRef: versionRef,
-            outcome: "destruction_unconfirmed",
-            reason: "cleanup_deadline_reached",
-          },
-          "provider_credential_secret_destruction_unconfirmed"
-        );
+      if (error instanceof CredentialSecretStoreError && error.code === "MISSING_SECRET") {
+        outcome = "already_absent";
+      } else {
+        if (expired()) {
+          getLogger().warn(
+            {
+              organizationId: owner.organization_id,
+              containerOwnerCredentialId: owner.id,
+              providerCredentialId: credentialId,
+              secretRef: owner.secret_ref,
+              secretVersionRef: versionRef,
+              outcome: "destruction_unconfirmed",
+              reason: "cleanup_deadline_reached",
+            },
+            "provider_credential_secret_destruction_unconfirmed"
+          );
+        }
+        throw error;
       }
-      throw error;
     }
     getLogger().info(
       {
@@ -110,7 +109,7 @@ export async function scanGcpCredentialContainers(
         providerCredentialId: credentialId,
         secretRef: owner.secret_ref,
         secretVersionRef: versionRef,
-        outcome: "confirmed_destroyed",
+        outcome,
         kind: credentialId ? "retained_version" : "unreferenced_version",
       },
       "provider_credential_secret_destroyed"
@@ -178,7 +177,7 @@ export async function scanGcpCredentialContainers(
       return;
     }
     // Only SDP writes this namespace; a later writer creates a new version outside
-    // this page, and cancelled writers cannot adopt a version from it.
+    // this inventory, and cancelled writers cannot adopt a version from it.
     await destroyVersion(owner, versionRef);
     result.cleaned += 1;
   }
@@ -188,45 +187,27 @@ export async function scanGcpCredentialContainers(
     checkDeadline();
     assertContainerOwnership(owner, await store.listContainerCredentials(owner.secret_ref));
     checkDeadline();
-    const secretStore = resolveSecrets();
-    const listVersions = secretStore.listVersions?.bind(secretStore);
-    if (!listVersions) throw new Error("Managed version inventory is unavailable");
     const handled = new Set<string>();
     await cleanupPending(owner, handled);
 
-    const pageTokens = new Set<string>();
-    let pageToken: string | undefined;
-    do {
+    checkDeadline();
+    const versions = await listCredentialVersions(env, owner.secret_ref, signal);
+    checkDeadline();
+    // Decisions use a fresh primary-DB snapshot AFTER the inventory.
+    const credentials = await store.listContainerCredentials(owner.secret_ref);
+    checkDeadline();
+    assertContainerOwnership(owner, credentials);
+    for (const version of versions) {
       checkDeadline();
-      const page = await listVersions({
-        secretRef: owner.secret_ref,
-        pageToken,
-        signal,
-        liveOnly: true,
-      });
-      checkDeadline();
-      // Each page's decisions use a fresh primary-DB snapshot AFTER that page.
-      const credentials = await store.listContainerCredentials(owner.secret_ref);
-      checkDeadline();
-      assertContainerOwnership(owner, credentials);
-      for (const version of page.versions) {
-        checkDeadline();
-        if (version.state === "DESTROYED" || handled.has(version.secretVersionRef)) continue;
-        handled.add(version.secretVersionRef);
-        try {
-          await cleanupListedVersion(owner, version.secretVersionRef, credentials);
-        } catch (error) {
-          if (expired()) throw error;
-          failure(owner, error, version.secretVersionRef);
-        }
+      if (version.state === "destroyed" || handled.has(version.ref)) continue;
+      handled.add(version.ref);
+      try {
+        await cleanupListedVersion(owner, version.ref, credentials);
+      } catch (error) {
+        if (expired()) throw error;
+        failure(owner, error, version.ref);
       }
-      if (page.nextPageToken && pageTokens.has(page.nextPageToken))
-        throw new Error("Repeated GCP inventory page token");
-      pageToken = page.nextPageToken;
-      if (pageToken) pageTokens.add(pageToken);
-      // Live-only listing means destroyed history cannot monopolize every later
-      // bounded pass. Pagination changes may omit a version this pass, never close it.
-    } while (pageToken);
+    }
   }
 
   if (expired()) return { ...result, deadlineReached: true, deferred: 0 };

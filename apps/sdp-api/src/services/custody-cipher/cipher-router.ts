@@ -1,6 +1,5 @@
 import { GcpMetadataTokenProvider } from "@/lib/gcp/access-token";
 import { KmsClient } from "@/lib/gcp/kms-client";
-import { getDeploymentMode } from "@/lib/runtime-env";
 import { createEncryptionService } from "@/services/encryption.service";
 import type { Env } from "@/types/env";
 import { KmsEnvelopeCipher } from "./envelope-cipher";
@@ -104,32 +103,5 @@ export function createCipherRouter(
     envelope,
     activeScheme: keyName ? "v2" : "legacy",
     ...(opts.legacyKeyEnvName ? { legacyKeyEnvName: opts.legacyKeyEnvName } : {}),
-  });
-}
-
-export function assertCustodyEncryptionScheme(env: Env): void {
-  if (env.CUSTODY_KMS_KEY_NAME?.trim()) {
-    return;
-  }
-  const mode = getDeploymentMode(env);
-  switch (mode) {
-    case "local":
-      return;
-    case "managed":
-      throw new CustodyCipherError(
-        "CUSTODY_KMS_KEY_NAME is required unless SDP_DEPLOYMENT_MODE is local; " +
-          "refusing to write custody secrets with the legacy environment key"
-      );
-    default: {
-      const unhandled: never = mode;
-      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
-    }
-  }
-}
-
-export function createCustodyCipher(env: Env): CustodyCipher {
-  return createCipherRouter(env, {
-    legacyKey: env.CUSTODY_ENCRYPTION_KEY,
-    kmsKeyName: env.CUSTODY_KMS_KEY_NAME,
   });
 }

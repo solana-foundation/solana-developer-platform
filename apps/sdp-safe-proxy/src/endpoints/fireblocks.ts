@@ -151,6 +151,8 @@ const endpoints: readonly AllowedEndpoint[] = [
   readActivePolicy,
 ];
 
+export const FIREBLOCKS_GENERATED_KEY_ENDPOINTS: readonly AllowedEndpoint[] = [listVaults];
+
 export const FIREBLOCKS = {
   hosts: { devnet: "sandbox-api.fireblocks.io", "mainnet-beta": "api.fireblocks.io" },
   endpoints,

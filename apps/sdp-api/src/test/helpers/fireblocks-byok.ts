@@ -5,12 +5,12 @@ import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { internalCustody } from "@/routes/internal-custody";
-import { stubCredentialSecretStore } from "@/test/helpers/credential-secret-store";
 import { type CustodyAdminScope, seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { env } from "@/test/helpers/env";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { required } from "@/test/helpers/required";
 import { safeProxyBase, safeProxyRequest } from "@/test/helpers/safe-proxy";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
@@ -23,15 +23,13 @@ export const FIREBLOCKS_BYOK_ADMIN: CustodyAdminScope = {
   tier: "enterprise",
 };
 
-/** A local deployment on experimental whose credential writes go to Secret Manager. */
+/** A local deployment on experimental whose credential secrets Safe Proxy keeps in project `sdp-test`. */
 export function fireblocksByokEnv(): Env {
   return {
     ...env,
     SDP_DEPLOYMENT_MODE: "local",
     SDP_RELEASE_CHANNEL: "experimental",
-    CREDENTIAL_SECRET_STORE_BACKEND: "gcp_secret_manager",
     GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test",
-    CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
   };
 }
 
@@ -134,11 +132,11 @@ export function fireblocksByokDashboard(testEnv: Env) {
   }
 
   /**
-   * A fresh database with the admin's organization allowed Fireblocks, credential writes held in
-   * memory, and one Fireblocks CSR registered for the sandbox project.
+   * A fresh database with the admin's organization allowed Fireblocks, Safe Proxy's credential API
+   * held in memory, and one Fireblocks CSR registered for the sandbox project.
    */
   async function start() {
-    const secretManager = stubCredentialSecretStore(testEnv);
+    const safeProxy = stubSafeProxyCredentials();
     await seedTestDatabase(env);
     await clearKVStores(env);
     session.token = await seedCustodyAdmin(testEnv, FIREBLOCKS_BYOK_ADMIN);
@@ -162,7 +160,7 @@ export function fireblocksByokDashboard(testEnv: Env) {
     });
     fields.signingKeyId = (await newRegistration(sandboxProjectId)).signingKeyId;
     body.fields.signingKeyId = fields.signingKeyId;
-    return secretManager;
+    return safeProxy;
   }
 
   return {

@@ -5,7 +5,7 @@ import * as custodySender from "@/services/custody/signing/custody-sender";
 
 /** One request the API sent a custody provider, with the provider and credential it named. */
 export interface SentCustodyRequest {
-  access: custodySender.CustodyAccess;
+  access: Parameters<typeof custodySender.createCustodySender>[1];
   request: ProviderRequest;
 }
 
