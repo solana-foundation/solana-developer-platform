@@ -1,25 +1,25 @@
 -- sdp:migration-compat: breaking
 -- sdp:migration-locks: blocking
 -- After this migration every live Privy and Fireblocks credential holds a
--- credential fingerprint, and every Fireblocks Connection holds its vault.
+-- credential fingerprint, and every Fireblocks Connection that is not
+-- deactivated holds its vault. The migration never fails on existing rows.
 --
 -- 1. A Fireblocks Connection still without a vault is filled from its current
---    credential's recorded primary vault. Then the vault is set exactly for
---    Fireblocks Connections; a Fireblocks Connection left without one fails the
---    migration.
+--    credential's recorded primary vault.
 -- 2. A Privy or Fireblocks credential stored before 0262 has no fingerprint, and
 --    none can be computed here. Each one still creating, pending or active is
---    deactivated, with its Connections, through the same transitions the API
---    makes: an active or failed Connection with no active wallet, or a pending
---    or checking one that reserved no account and owns no wallet. A Connection
---    those transitions cannot deactivate fails the migration, before anything
---    changes. Wallet rows are left as they are.
+--    deactivated, with every Connection over it that is pending, checking,
+--    active or failed, whatever wallets or provider account it holds. A
+--    Fireblocks Connection still without a vault after step 1 is deactivated
+--    the same way. A Connection whose check was running records its outcome as
+--    unknown. Wallet rows are left as they are.
 -- 3. A retired one that could still be rolled back to no longer can: its rollback
 --    window ends now.
--- 4. Credentials that hold a fingerprint, and their Connections, are untouched.
---    From here a Privy or Fireblocks credential that is creating, pending or
---    active must hold its fingerprint, and no other provider's credential holds
---    one.
+-- 4. Credentials that hold a fingerprint, and their Connections, are otherwise
+--    untouched. From here a Privy or Fireblocks credential that is creating,
+--    pending or active must hold its fingerprint, and no other provider's
+--    credential holds one. A Fireblocks Connection that is not deactivated must
+--    hold its vault, and no other provider's Connection holds one.
 --
 -- Breaking: rewrites credential and Connection status, so it ships after the
 -- image that writes credential fingerprints serves. Blocking: these tables hold
@@ -30,37 +30,6 @@
 SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE custody_connections, custody_wallets IN SHARE ROW EXCLUSIVE MODE;
-
-DO $$
-BEGIN
-    IF EXISTS (
-        SELECT 1
-          FROM custody_connections connection
-          JOIN provider_credentials credential
-            ON credential.id = connection.provider_credential_id
-         WHERE credential.provider IN ('privy', 'fireblocks')
-           AND credential.status IN ('creating', 'pending', 'active')
-           AND credential.credential_fingerprint IS NULL
-           AND (
-               (connection.status IN ('active', 'failed') AND EXISTS (
-                   SELECT 1 FROM custody_wallets wallet
-                    WHERE wallet.custody_connection_id = connection.id
-                      AND wallet.status = 'active'
-               ))
-               OR (connection.status IN ('pending', 'checking') AND (
-                   connection.provider_account_fingerprint IS NOT NULL
-                   OR connection.activated_at IS NOT NULL
-                   OR EXISTS (
-                       SELECT 1 FROM custody_wallets owned
-                        WHERE owned.custody_connection_id = connection.id
-                   )
-               ))
-           )
-    ) THEN
-        RAISE EXCEPTION 'A Connection whose credential has no fingerprint cannot be deactivated';
-    END IF;
-END
-$$;
 
 UPDATE custody_connections connection
    SET fireblocks_vault_account_id = credential.display_metadata ->> 'primaryVaultId'
@@ -85,10 +54,14 @@ UPDATE custody_connections connection
        updated_at = sdp_iso_now()
   FROM provider_credentials credential
  WHERE credential.id = connection.provider_credential_id
-   AND credential.provider IN ('privy', 'fireblocks')
-   AND credential.status IN ('creating', 'pending', 'active')
-   AND credential.credential_fingerprint IS NULL
-   AND connection.status IN ('pending', 'checking', 'active', 'failed');
+   AND connection.status IN ('pending', 'checking', 'active', 'failed')
+   AND (
+       (credential.provider IN ('privy', 'fireblocks')
+        AND credential.status IN ('creating', 'pending', 'active')
+        AND credential.credential_fingerprint IS NULL)
+       OR (connection.provider = 'fireblocks'
+           AND connection.fireblocks_vault_account_id IS NULL)
+   );
 
 UPDATE provider_credentials
    SET status = 'deactivated',
@@ -125,7 +98,12 @@ UPDATE provider_credentials
 
 ALTER TABLE custody_connections
     ADD CONSTRAINT custody_connections_fireblocks_vault_check
-        CHECK ((provider = 'fireblocks') = (fireblocks_vault_account_id IS NOT NULL));
+        CHECK (
+            CASE WHEN provider = 'fireblocks'
+                 THEN status = 'deactivated' OR fireblocks_vault_account_id IS NOT NULL
+                 ELSE fireblocks_vault_account_id IS NULL
+            END
+        );
 
 ALTER TABLE provider_credentials
     ADD CONSTRAINT provider_credentials_credential_fingerprint_check

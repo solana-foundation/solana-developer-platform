@@ -14,7 +14,6 @@ import {
   expectSqlstate,
   MIGRATIONS_DIR,
   openDatabaseBefore,
-  RAISE_EXCEPTION,
   seedOrgProject,
   seedStoredProviderCredential,
 } from "@/test/helpers/migration-db";
@@ -85,8 +84,9 @@ async function seedConnection(
        provider_credential_scope_key, fireblocks_vault_account_id, status,
        provider_account_fingerprint, last_check_status, last_check_at, activated_at
      ) VALUES ($1, $2, $3, $4, 'project', $5, $3, $6, $7, $8,
-               CASE $7 WHEN 'checking' THEN 'running' WHEN 'active' THEN 'success' END,
-               CASE WHEN $7 IN ('checking', 'active') THEN sdp_iso_now() END,
+               CASE $7 WHEN 'checking' THEN 'running' WHEN 'active' THEN 'success'
+                       WHEN 'failed' THEN 'failed' END,
+               CASE WHEN $7 IN ('checking', 'active', 'failed') THEN sdp_iso_now() END,
                CASE WHEN $7 = 'active' THEN sdp_iso_now() END)`,
     [
       id,
@@ -353,37 +353,82 @@ describe("0263 deactivate unfingerprinted credentials", () => {
   });
 });
 
-describe("0263 on a Connection it cannot deactivate", () => {
+describe("0263 on a Connection the API would refuse to deactivate", () => {
   it.each([
-    ["an active Connection with an active wallet", "active", null],
-    ["a pending Connection that reserved a provider account", "pending", "sha256:account"],
-  ] as const)("fails the migration for %s", async (_case, status, accountFingerprint) => {
-    await seedStored("pcred_privy_active", "privy", SANDBOX);
-    await seedConnection(
-      "conn_privy",
-      "pcred_privy_active",
-      "privy",
-      SANDBOX,
-      status,
-      accountFingerprint
+    ["an active Connection with an active wallet", "active", null, "active"],
+    ["a failed Connection with an active wallet", "failed", null, "active"],
+    ["a pending Connection that reserved a provider account", "pending", "sha256:account", null],
+    ["a checking Connection that owns a wallet", "checking", null, "inactive"],
+  ] as const)(
+    "deactivates %s and leaves its wallet row as it is",
+    async (_case, status, accountFingerprint, walletStatus) => {
+      await seedStored("pcred_privy_active", "privy", SANDBOX);
+      await seedConnection(
+        "conn_privy",
+        "pcred_privy_active",
+        "privy",
+        SANDBOX,
+        status,
+        accountFingerprint
+      );
+      if (walletStatus) await seedWallet("cw_owned", "conn_privy", walletStatus);
+
+      await client.query(migrationSql);
+
+      const connection = await client.query({
+        text: "SELECT status, provider_account_fingerprint FROM custody_connections WHERE id = $1",
+        values: ["conn_privy"],
+        rowMode: "array",
+      });
+      expect(connection.rows).toEqual([["deactivated", accountFingerprint]]);
+      const wallets = await client.query({
+        text: "SELECT id, custody_connection_id, status FROM custody_wallets",
+        rowMode: "array",
+      });
+      expect(wallets.rows).toEqual(walletStatus ? [["cw_owned", "conn_privy", walletStatus]] : []);
+    }
+  );
+
+  it("deactivates a Fireblocks Connection whose credential recorded no vault, and then requires a vault on one that is not deactivated", async () => {
+    await seedStored("pcred_fireblocks_fingerprinted", "fireblocks", SANDBOX);
+    await client.query(
+      "UPDATE provider_credentials SET credential_fingerprint = 'sha256:api-user' WHERE id = $1",
+      ["pcred_fireblocks_fingerprinted"]
     );
-    if (status === "active") await seedWallet("cw_active", "conn_privy", "active");
-
-    await expectSqlstate(client, () => client.query(migrationSql), RAISE_EXCEPTION);
-  });
-
-  it("fails the migration for a Fireblocks Connection whose credential recorded no vault", async () => {
-    await seedStored("pcred_fireblocks_active", "fireblocks", SANDBOX);
     await seedConnection(
       "conn_fireblocks",
-      "pcred_fireblocks_active",
+      "pcred_fireblocks_fingerprinted",
+      "fireblocks",
+      SANDBOX,
+      "active",
+      null
+    );
+    await clearVault("conn_fireblocks");
+
+    await client.query(migrationSql);
+
+    const { rows } = await client.query({
+      text: `SELECT c.status, c.fireblocks_vault_account_id, credential.status
+               FROM custody_connections c
+               JOIN provider_credentials credential ON credential.id = c.provider_credential_id
+              WHERE c.id = $1`,
+      values: ["conn_fireblocks"],
+      rowMode: "array",
+    });
+    expect(rows).toEqual([["deactivated", null, "active"]]);
+    await seedConnection(
+      "conn_fireblocks_next",
+      "pcred_fireblocks_fingerprinted",
       "fireblocks",
       SANDBOX,
       "pending",
       null
     );
-    await clearVault("conn_fireblocks");
-
-    await expectSqlstate(client, () => client.query(migrationSql), CHECK_VIOLATION, VAULT_CHECK);
+    await expectSqlstate(
+      client,
+      () => clearVault("conn_fireblocks_next"),
+      CHECK_VIOLATION,
+      VAULT_CHECK
+    );
   });
 });
