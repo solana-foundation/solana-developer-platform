@@ -1,5 +1,6 @@
 import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it, vi } from "vitest";
+import { custodyClusterConfig } from "#/cluster-config";
 import { type ProviderCallFailure, UnattributedCallError } from "#/outcome";
 import type { CreateWalletRequest } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
@@ -173,5 +174,26 @@ describe("Fireblocks provider boundaries", () => {
         "Invalid Fireblocks vault page"
       );
     }
+  });
+
+  it("reads a full vault page whose answer is past the 256 KiB default cap", async () => {
+    const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
+    const otherAssets = Array.from({ length: 120 }, (_, n) => ({
+      id: `TOKEN_${n}`.padEnd(48, "_"),
+    }));
+    const accounts = Array.from({ length: 50 }, (_, n) => ({
+      id: String(n + 1),
+      name: `Vault ${n + 1}`,
+      assets: [{ id: nativeAsset }, ...otherAssets],
+    }));
+    const page = JSON.stringify({ accounts, paging: {} });
+    expect(page.length).toBeGreaterThan(262_144);
+    stubProviderFetch().mockResolvedValueOnce(new Response(page));
+    const sender = wireSender("fireblocks");
+
+    await expect(listFireblocksVaults(sender)).resolves.toEqual({
+      vaults: accounts.map(({ id, name }) => ({ id, name, hasSolanaWallet: true })),
+      nextCursor: null,
+    });
   });
 });

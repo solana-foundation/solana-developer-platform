@@ -3,6 +3,7 @@ import { custodyClusterConfig } from "#/cluster-config";
 import type { CustodyVault, Sender } from "#/provider";
 import { SigningError } from "#/signing";
 import {
+  FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
   fireblocksApiError,
   fireblocksVault,
   fireblocksVaultSchema,
@@ -32,7 +33,11 @@ export async function listFireblocksVaults(
   if (options.after) query.set("after", options.after);
   if (options.namePrefix) query.set("namePrefix", options.namePrefix);
   const response = await sender(
-    { method: "GET", path: `/v1/vault/accounts_paged?${query}` },
+    {
+      method: "GET",
+      path: `/v1/vault/accounts_paged?${query}`,
+      maxResponseBytes: FIREBLOCKS_LIST_MAX_RESPONSE_BYTES,
+    },
     AbortSignal.timeout(VAULT_READ_TIMEOUT_MS)
   );
   if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
