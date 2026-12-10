@@ -48,6 +48,7 @@ import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
+import { routeAsyncEarnOperation } from "./async-custody-operations";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveEarnExecutionClient } from "./execution-registry";
 import {
@@ -661,8 +662,17 @@ export async function advanceEarnOperation(
 ): Promise<Operation> {
   if (scope.environment !== currentClusterScope().environment)
     throw internalError("Operation cluster scope changed");
-  const workerBudget = createOperationWorkerBudget();
   if (isTerminalOperation(claim.operation)) return claim.operation;
+  return advanceActiveEarnOperation(env, scope, claim, observations);
+}
+
+async function advanceActiveEarnOperation(
+  env: Env,
+  scope: OperationScope,
+  claim: OperationClaim,
+  observations: OperationObservationRpc
+): Promise<Operation> {
+  const workerBudget = createOperationWorkerBudget();
   if (claim.operation.resourceRef?.kind === "earn.redemption_release")
     return advanceCurrentRedemptionRelease(env, scope, claim, observations);
   const service = createOperationsService(env);
@@ -711,6 +721,25 @@ export async function advanceEarnOperation(
       resourceRef: null,
       error: refusal ?? recordedDepositRefusal(claim.operation) ?? PERMISSION_WITHDRAWN,
     });
+  const asyncRoute = await routeAsyncEarnOperation({
+    env,
+    scope,
+    claim,
+    built,
+    currentRelease,
+    custodyWalletId: transactionScope.custodyWalletId,
+    signedTransaction,
+    observeOnly,
+    admit: async () => {
+      if (stopping) return { allowed: false, error: claim.operation.error };
+      if (await admitNewEffect({ beforeBroadcast: true })) return { allowed: true };
+      return { allowed: false, error: refusal ?? claim.operation.error ?? PERMISSION_WITHDRAWN };
+    },
+    submitObserved: (transaction, externalId) => submit(transaction, false, externalId),
+    update,
+  });
+  if (asyncRoute.kind === "handled") return asyncRoute.operation;
+  observeOnly = asyncRoute.observeOnly;
   if (!observeOnly && signedTransaction === null && transactionScope.custodyWalletId !== null)
     await admitNewEffect();
   if (observeOnly && !stopping && signedTransaction === null && attempt.dispatchStartedAt === null)

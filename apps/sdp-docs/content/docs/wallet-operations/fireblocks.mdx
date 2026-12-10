@@ -110,54 +110,58 @@ Fireblocks as well.
 
 ## Cancel a pending proposal
 
-As an organization admin, open **Wallets → your Fireblocks wallet → Overview →
-Fireblocks approvals**. Choose **Signing requests** for program calls and messages,
-or **Transfers** for native payments. Select **Cancel proposal** and confirm.
+For an async operation, use its `nextAction.providerTransactionId` to find the
+matching transaction in Fireblocks and request cancellation there. Approval and
+broadcast can race cancellation. Wait for a final result before creating a replacement.
 
-SDP checks the stored proposal and asks Fireblocks to cancel it. **Cancellation
-requested** is not a final outcome: approval or execution can race the request.
-Wait for the final Fireblocks status before creating a replacement. A transfer
-that already broadcast may still complete. If SDP records a cancellation before
-accepting a signing-request signature, it discards that signature.
-
-Cancellation remains available when execution through the connection is disabled,
-provided its retained credential still works. Only signing proposals created after
-this feature was installed appear in the list; earlier proposals require cleanup
-in Fireblocks. Native transfers use their existing records.
-
-SDP refreshes pending proposal status in the background even when the wallet page
-is closed. This does not resume a signing request that already timed out or extend
-its signing window. After a signing request's deadline, SDP requests cancellation
-and discards any late signature. Acknowledgement still does not prove cancellation.
-Native transfer approvals have no age-based expiry.
+The wallet's **Fireblocks approvals** panel continues to show native transfer
+proposals and historical sign-only signing requests. **Cancel proposal** requests
+cancellation; acknowledgement is not a final result. Historical signing deadlines
+apply only to those old sign-only requests. They never resume as async executions,
+and SDP does not submit a late signature from them.
 
 ## Manage your connection
 
 <details>
-<summary>Program calls and ownership checks</summary>
+<summary>Async program calls and ownership checks</summary>
 
-Transaction signing uses
-[sign-only program calls](https://developers.fireblocks.com/reference/interact-with-solana-programs).
-Enable program calls for the workspace and use a hot wallet. Configure a
-**Program Call** policy permitting the SDP API user, vault, programs and
-destinations, with your required approvers and designated signer. Transfer
-policies alone do not authorize program calls.
+Fireblocks uses [provider-submitted program calls](https://developers.fireblocks.com/transactions/solana-program-calls).
+Enable a hot workspace and a **Program Call** policy permitting the SDP API user,
+vault, programs and destinations, with your required approvers and designated signer.
+Transfer policies alone do not authorize program calls.
 
-SDP sends the complete transaction for approval, verifies the returned signature,
-then handles fee sponsorship and broadcast where applicable. Fireblocks does
-not broadcast these proposals. SDP sends no RAW requests, and Fireblocks wallets
-cannot sign off-chain messages in SDP.
+SDP sends an unsigned transaction with `signOnly: false` and `useDurableNonce: true`.
+Fireblocks manages approvals, the transaction lifetime, fees and broadcast. Fund the
+vault's SOL balance for network fees and rent. SDP polls the original execution;
+it does not use Kora or submit transactions signed by Fireblocks.
 
-Open the wallet's **Settings → Ownership → Prove ownership** and approve promptly
-in Fireblocks. SDP simulates the signed transaction without broadcasting.
-The check requires a configured, funded SDP fee payer.
-Approval must complete within the operation's signing window. The shared custody
-window defaults to **75 seconds**, with a **90-second cap**; some workflows use
-shorter deadlines. This does not create a durable pending-approval job.
+Open the wallet's **Overview** to check native SOL. A balance below 0.01 SOL
+shows a warning. Actual fees and rent depend on the transaction and can change
+before broadcast.
 
-On signing timeout, SDP attempts cancellation. A cancellation request is not proof
-of cancellation; inspect the proposal in Fireblocks before retrying. Late approvals
-can race cancellation. SDP does not broadcast signatures received after its timeout.
+Managed and BYOK program calls use the same approval flow. Check the operation's
+approval deadline. Once it passes, stop approving and keep polling the original
+operation. SDP asks Fireblocks to cancel while the request is still cancellable.
+Signing or broadcast can win that race.
+
+Fireblocks manages the durable nonce. SDP does not track a separate nonce-account
+address, advance or invalidate the nonce, or independently prove that cancellation
+made previously signed bytes unusable. SDP relies on Fireblocks' cancellation
+status and verifies finalized executions that Fireblocks reports.
+[Fireblocks cancellation API](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
+
+A workspace whose designated signer uses an API Co-signer can optionally configure
+a Callback Handler to approve or reject a request before signing. SDP neither
+integrates nor requires this handler. The callback runs at signing time. It cannot
+enforce an atomic SDP admission check at broadcast.
+[Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
+
+Use the operations API for supported async execution. Other endpoints that require an immediate
+custody signature are unavailable for Fireblocks during this rollout. Sync-only endpoints return
+`400 BAD_REQUEST` with `details.reason: async_custody_required`. The **Prove ownership**
+signing diagnostic is unavailable; it does not create a live memo transaction instead.
+Transactions needing another signer are refused before provider submission because
+adding a nonce would invalidate that signature. Off-chain messages and transactions on a separate gateway chain are unsupported.
 
 </details>
 

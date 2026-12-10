@@ -38,6 +38,10 @@ import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import {
+  asyncCustodySignatures,
+  isAsyncCustodySignature,
+} from "@/services/custody/signing/async-transaction-receipt";
+import {
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
 } from "@/services/earn/execution-registry";
@@ -45,6 +49,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
+import { mustObserveCustodySignature } from "./async-custody-observation";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
@@ -277,8 +282,19 @@ export async function reconcileEarnVaultMovementBatch(
   // alone spent a discarded chain call every minute AND let its failure fail a
   // tick that had done its entire job. Gate the READ, so the failure
   // accounting below is correct by construction.
+  const providerSignatures = await asyncCustodySignatures(
+    env,
+    rows.flatMap((row, index) =>
+      statuses[index] == null && row.status !== "confirmed" && row.signature !== null
+        ? [{ organizationId: row.organization_id, signature: row.signature }]
+        : []
+    )
+  );
   const needsBlockHeight = rows.some(
-    (row, index) => (statuses[index] ?? null) === null && row.status !== "confirmed"
+    (row, index) =>
+      (statuses[index] ?? null) === null &&
+      row.status !== "confirmed" &&
+      !providerSignatures.has(signatures[index])
   );
   let finalized: ChainHeight | null = null;
   if (needsBlockHeight) {
@@ -300,7 +316,15 @@ export async function reconcileEarnVaultMovementBatch(
   const expiry =
     finalized === null
       ? { statuses, unproven: new Set<number>() }
-      : await proveExpiredMovements(rpc, environment, rows, signatures, statuses, finalized);
+      : await proveExpiredMovements(
+          rpc,
+          environment,
+          rows,
+          signatures,
+          statuses,
+          finalized,
+          providerSignatures
+        );
   if (expiry.unproven.size > 0) stats.statusReadFailures = 1;
   const currentBlockHeight = finalized?.blockHeight ?? null;
 
@@ -310,7 +334,10 @@ export async function reconcileEarnVaultMovementBatch(
       {
         snapshot,
         status: expiry.statuses[index] ?? null,
-        currentBlockHeight: expiry.unproven.has(index) ? null : currentBlockHeight,
+        currentBlockHeight:
+          expiry.unproven.has(index) || providerSignatures.has(signatures[index])
+            ? null
+            : currentBlockHeight,
       },
     ])
   );
@@ -406,7 +433,8 @@ function proveExpiredMovements(
   rows: readonly EarnMovementRow[],
   signatures: readonly Signature[],
   statuses: ReadonlyArray<SignatureStatusInfo | null>,
-  finalized: ChainHeight
+  finalized: ChainHeight,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{ statuses: Array<SignatureStatusInfo | null>; unproven: Set<number> }> {
   return proveExpiredAbsence(
     rpc,
@@ -419,6 +447,7 @@ function proveExpiredMovements(
       return signature !== undefined &&
         (statuses[index] ?? null) === null &&
         row.status !== "confirmed" &&
+        !providerSignatures.has(signature) &&
         lastValidBlockHeight !== null
         ? { signature, lastValidBlockHeight: BigInt(lastValidBlockHeight) }
         : null;
@@ -541,14 +570,25 @@ async function reconcileMovement(
     );
   }
 
+  if (chain.currentBlockHeight === null) return "unchanged";
+  // Provider execution was already finalized before this ledger row was recorded.
+  // A temporary history miss cannot turn that evidence into blockhash expiry.
+  if (
+    movement.signature !== null &&
+    (await isAsyncCustodySignature(env, movement.organization_id, movement.signature))
+  )
+    return "unchanged";
+
   if (
     chain.currentBlockHeight !== null &&
     chain.currentBlockHeight > BigInt(lastValidBlockHeight)
   ) {
     return reconcileExpiredMovement(env, ledger, movement, chain);
   }
-  if (chain.currentBlockHeight === null) return "unchanged";
-
+  if (
+    await mustObserveCustodySignature(env, movement.organization_id, movement.signature as string)
+  )
+    return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(signedTransaction, "base64")),

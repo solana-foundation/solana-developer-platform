@@ -7,6 +7,7 @@ import {
 import { internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
+import { mustObserveCustodySignature } from "./async-custody-observation";
 import type { VaultDeadline } from "./vault-deadline";
 import { broadcastVaultTransaction } from "./vault-execution.service";
 
@@ -71,6 +72,8 @@ export async function broadcastRecordedVaultMovement(
     movement: EarnMovementRow;
   }
 ): Promise<EarnMovementRow> {
+  if (await mustObserveCustodySignature(env, input.organizationId, input.signature))
+    return input.movement;
   try {
     await broadcastVaultTransaction({
       deadline: input.deadline,

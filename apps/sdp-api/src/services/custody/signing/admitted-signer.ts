@@ -258,7 +258,12 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
 
 /** A read that found no verdict yet: the request is still waiting, or the read carries none. */
 function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
-  if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
+  if (
+    record.operation !== "proposal.read" &&
+    record.operation !== "transfer.read" &&
+    record.operation !== "async_transaction.read"
+  )
+    return false;
   return record.verdict === null || !isTerminalCustodyProposalPhase(record.verdict.phase);
 }
 
@@ -275,4 +280,12 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
     // A proposal or transfer is read many times while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
+}
+
+/** Provider-owned execution is separate from both signing and sponsorship. */
+export async function asyncTransactionsFor(setup: CustodyClientSetup) {
+  const calls = (await custodyClient(setup)).asyncTransaction;
+  if (!calls)
+    throw new SigningError("Custody provider cannot submit program calls", "INVALID_REQUEST");
+  return calls;
 }

@@ -8,7 +8,7 @@ import {
 } from "@sdp/custody/outcome";
 import type { SignRequest } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
-import type { CustodyProvider } from "@sdp/types/custody";
+import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
 import { getAbortablePromise, type SignatureBytes } from "@solana/kit";
 import { custodyPolicyRefused, signingBlocked } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
@@ -86,6 +86,8 @@ export async function signWithWallet(
   request: SignRequest,
   options: SignWithWalletOptions
 ): Promise<SignatureBytes> {
+  if (!CUSTODY_PROVIDER_CAPABILITIES[options.provider].supportsSynchronousSigning)
+    throw new SigningError("Custody provider requires async execution", "INVALID_REQUEST");
   if (client.sign) {
     return signatureOf(await client.sign(request, options.signal), options.provider);
   }

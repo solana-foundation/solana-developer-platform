@@ -14,6 +14,21 @@ A custody provider holds a wallet's key and signs for it. Its code spans three p
 
 Read `docs/decisions/0007-money-admission.md` first. Signatures and provider-built transfers are admitted only inside the custody waist.
 
+## Sync and async execution
+
+Read [async custody execution](../../../docs/architecture/custody-async-execution.md)
+when changing execution modes. `CustodyRuntimeTargets` owns both; do not branch on
+a provider name in a module worker or construct adapters outside the waist.
+
+`supportsSynchronousSigning` permits signed bytes to return for SDP submission.
+`supportsAsyncTransactions` exposes provider-owned async execution through
+`asyncTransactionHandle`. An async provider implements `asyncTransaction.create`,
+`read`, `cancel` and `verifyExecution`. The shared executor owns reservation, one
+claimed create, immutable identity and recovery; the module worker owns scheduling
+and economic admission. Supply an absolute approval deadline from the accepted action and its reviewed terms. The executor preserves it across retries and requests best-effort cancellation on expiry while continuing observation. Fireblocks uses this path in both custody modes. Its
+legacy `proposal` handler is read/cancel only and refuses new sign-only requests.
+Sync-only endpoints and sponsorship reject it.
+
 ## 1. What the custody client is
 
 A provider is a `CustodyProviderDefinition` in `packages/sdp-custody/src/provider.ts`: stateless handlers that build requests and read answers. A handler never sees auth or a host. It calls `send`, and the `Sender` the app supplies adds both.
@@ -52,7 +67,7 @@ A capability exists when its handler is present. A provider that cannot do somet
 | `proposal` | sign-only Custody Proposal | SDP builds the transaction. The provider holds it until its approvers decide. SDP reads it until it is `signed``, `failed` or `cancelled`. |
 | `transfer` | provider-built transfer | The provider builds, signs and broadcasts the transfer itself. SDP reads it until it is `completed``, `failed` or `cancelled`. |
 
-`proposesInsteadOfSigning(provider)` is true when the definition has no `sign` and has `proposal` or `transfer`. In the API, `isProposingTarget` (`custody-runtime-target.ts`) applies it only to Connection (BYOK) wallets. A Managed wallet always gets a signer. If its provider has only `proposal`, `signWithWallet` creates the proposal and waits for it inside the request.
+`proposesInsteadOfSigning(provider)` is true when the definition has no `sign` and has `proposal` or `transfer`. In the API, `isProposingTarget` (`custody-runtime-target.ts`) applies it only to Connection (BYOK) wallets. A Managed wallet uses its declared execution mode. Async-only wallets never get a sync signer. If its provider has only `proposal`, `signWithWallet` creates the proposal and waits for it inside the request.
 
 Providers without a definition (`coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila`) are `KeychainCustodyProvider`s. They sign through keychain adapters (`provider-adapter-factory.ts`) and create wallets through `createKeychainWallet` in `providers/keychain-wallets.ts`. `hasCustodyDefinition` picks the path.
 
@@ -144,7 +159,7 @@ Do steps 1–10, with these changes:
 4. **Reads check identity.** `read` returns null when the provider holds nothing under the ref. They throw `conflict` when the answer is for another wallet, asset or operation (see `isRequestOf`). `cancel` returns whether the provider took the request, which is not proof the request is cancelled.
 5. **Status sets in `@sdp/types`.** Add `packages/sdp-types/src/<id>.ts` with the provider's cancellable, failed and cancelled words and their predicates, plus a `./<id>` export in `packages/sdp-types/package.json`. Write one translator per kind in `providers/<id>/status.ts` that follows section 2.
 6. **Transfers.** `asset({ mint })` returns the provider's asset for a mint on the current cluster, or null when it has none or several. `destination` reads whether the provider already accepts an address. Neither moves anything.
-7. **BYOK is required.** Only Connection wallets propose (`isProposingTarget`). A Managed wallet of the same provider signs through `signWithWallet`, which needs `proposal`. A provider with only `transfer` cannot sign a Managed wallet.
+7. **BYOK is required.** Legacy sign-only proposals apply to Connections (`isProposingTarget`). Provider-owned async transactions support both Managed and Connection wallets through `asyncTransactionHandle`. A provider with only `transfer` cannot sign a Managed wallet.
 8. **Proposing path in the API.** It still names Fireblocks in the places below.
 
 **Places in apps/sdp-api that still name a provider on the proposing path**

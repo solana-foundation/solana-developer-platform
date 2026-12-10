@@ -98,6 +98,21 @@ export type Transfer =
   | (TransferVerdict<"failed"> & { reason: CustodySigningFailureReason })
   | TransferVerdict<"cancelled">;
 
+/** A local approval deadline prevented the client from dispatching any mutation. */
+export class CustodyApprovalExpiredError extends Error {
+  constructor() {
+    super("The custody approval deadline passed before submission");
+  }
+}
+
+/** A program call the provider signs and broadcasts, never returning signed bytes to SDP. */
+export type AsyncTransaction =
+  | TransferVerdict<"pending">
+  | TransferVerdict<"executing">
+  | (TransferVerdict<"completed"> & { signature: Signature })
+  | (TransferVerdict<"failed"> & { reason: CustodySigningFailureReason })
+  | TransferVerdict<"cancelled">;
+
 /**
  * What a failed provider call settled. `refused`: nothing reached the provider, or the provider
  * declined; nothing was started. `unknown`: the provider may have acted on the request anyway, so the caller looks

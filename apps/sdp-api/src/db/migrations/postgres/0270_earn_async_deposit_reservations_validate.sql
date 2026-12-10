@@ -1,0 +1,2 @@
+ALTER TABLE earn_async_deposit_reservations VALIDATE CONSTRAINT earn_async_deposit_reservations_execution_fk;
+ALTER TABLE earn_async_deposit_reservations VALIDATE CONSTRAINT earn_async_deposit_reservations_project_fk;

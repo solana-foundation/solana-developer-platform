@@ -9,7 +9,13 @@ import {
 } from "@sdp/types/fireblocks";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
-import { type Failed, type ProposalAnswer, type Transfer, UnattributedCallError } from "#/outcome";
+import {
+  type AsyncTransaction,
+  type Failed,
+  type ProposalAnswer,
+  type Transfer,
+  UnattributedCallError,
+} from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
 /**
@@ -45,6 +51,24 @@ export function fireblocksProposal(transaction: FireblocksTransaction): Proposal
     phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",
     providerId,
     providerStatus,
+  };
+}
+
+/** A provider-owned program call: SIGNED and broadcast statuses are still in flight. */
+export function fireblocksProgramCall(transaction: FireblocksTransaction): AsyncTransaction {
+  const { id: providerId, status: providerStatus, txHash } = transaction;
+  const verdict = { providerId, providerStatus, providerSubStatus: transaction.subStatus ?? null };
+  if (providerStatus === "COMPLETED") {
+    if (txHash === undefined || !isSignature(txHash))
+      throw new UnattributedCallError({ kind: "unreadable_answer" }, null);
+    return { ...verdict, phase: "completed", signature: txHash };
+  }
+  if (isFireblocksTransactionCancelled(providerStatus)) return { ...verdict, phase: "cancelled" };
+  if (isFireblocksTransactionFailed(providerStatus))
+    return { ...verdict, phase: "failed", reason: failureReason(transaction) };
+  return {
+    ...verdict,
+    phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",
   };
 }
 

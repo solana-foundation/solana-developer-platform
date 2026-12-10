@@ -2251,8 +2251,8 @@ Every operation says what to do next in `nextAction`:
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | A recovery is on record, and it pays nothing, so you choose. Call `/refresh` with an `id` from `terms.options` as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
-| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
-| `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
+| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP starts the custody provider's supported execution mode. |
+| `sign_in_provider` | SDP custody wallets only. Follow `instructions` or `handoffUrl` to sign before `expiresAt` when supplied, then keep polling. Don't call `/submit` again. |
 | `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
 | `null` | Nothing left to do. The operation is final. |
 
@@ -2260,8 +2260,9 @@ Treat any other `type` as unsupported. Don't submit, refresh or prepare again
 because of it, and stop polling the operation automatically until someone
 reviews it.
 
-These calls live under `/v1/operations/{operationId}`. SDP sends a transaction
-only after you call `/submit`, and there's no separate approval step. `actionId`
+These calls live under `/v1/operations/{operationId}`. Execution starts
+only after you call `/submit`. An async custodian can then require approval in its
+own workspace. `actionId`
 and `version` identify the exact transaction you were shown. Each refresh
 issues a new pair, and submitting an old pair returns `409`. Submit and refresh
 with the API key that prepared the operation: another key gets `409`.
@@ -2269,6 +2270,33 @@ with the API key that prepared the operation: another key gets `409`.
 Signing or broadcasting outside SDP doesn't update the operation. Send the same
 signed transaction to `/submit` even if you already broadcast it yourself, so
 SDP can track it.
+
+## Async custody execution
+
+An async-only custody provider keeps the approval request and submits the transaction
+itself. Submit the reviewed operation once without `signedTransaction`, follow
+`sign_in_provider`, and keep polling. The provider pays network fees and account
+rent from the custody wallet, so fund its SOL balance before preparing the operation.
+SDP does not use its fee sponsor or broadcast the provider's transaction.
+
+The prepared transaction's recent blockhash is not an approval deadline for this
+mode. An uncertain create is recovered under its original provider identity;
+repeating `/submit`, refreshing, or changing the transaction cannot replace it.
+SDP verifies the finalized execution before recording the settlement result.
+Pending deposits reserve exposure before provider acceptance.
+
+The approval window starts when SDP accepts the submit. It lasts 24 hours, or
+five minutes for a deposit with a funding swap. An earlier `terms.expiresAt`
+takes precedence. Read the UTC deadline in `nextAction.expiresAt` while
+`nextAction.type` is `sign_in_provider`.
+
+After the deadline, stop approving the request. An open operation can report
+`CUSTODY_APPROVAL_EXPIRED` and `wait`. SDP asks the provider to cancel when
+possible and keeps tracking the same request, including an uncertain create.
+Cancellation is best effort. A transaction that lands can still settle.
+
+Sync-only endpoints, including the signer diagnostic, refuse async-only wallets
+with `400 BAD_REQUEST` and `details.reason: async_custody_required`.
 
 ## Provider settlement
 
@@ -3508,7 +3536,7 @@ Source: https://platform.solana.com/docs/reference/api/wallets/check-wallet-sign
 
 `POST /v1/wallets/signer-check`
 
-Authorize transaction signing in the custody provider's policy and complete any approval within the bounded signing window (75 seconds by default, capped at 90). Timeout triggers best-effort cancellation of a provider-side signing proposal, not confirmation that the proposal was cancelled. Nothing is broadcast and no sponsorship is spent. The wallet is the only readonly signer and the request cannot supply memo text.
+Authorize transaction signing in the custody provider's policy and complete any approval within the bounded signing window (75 seconds by default, capped at 90). Timeout triggers best-effort cancellation of a provider-side signing proposal, not confirmation that the proposal was cancelled. Nothing is broadcast and no sponsorship is spent. The wallet is the only readonly signer and the request cannot supply memo text. Async-only custody wallets cannot use this signing diagnostic: they return 400 BAD_REQUEST with details.reason async_custody_required before any provider or sponsorship request.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.execute` action.
 
@@ -36268,6 +36296,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
 
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
+
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
           - **`handoffUrl`** · `string | null` · required · format `uri`
@@ -36966,6 +36998,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`provider`** · `string` · required · min length 1 · max length 256
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
+
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
 
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
@@ -37709,6 +37745,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
 
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
+
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
           - **`handoffUrl`** · `string | null` · required · format `uri`
@@ -38193,7 +38233,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming. A solver-queue withdrawal can stay settling after its payment window expires. Read result.withdrawalRequest for the stored request state, earliest payment time and end of the solver's payment window. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming. A solver-queue withdrawal can stay settling after its payment window expires. Read result.withdrawalRequest for the stored request state, earliest payment time and end of the solver's payment window. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. For a submitted async custody request, cancelled means the provider reported terminal cancellation. SDP relies on that status for cancellation and leaves nonce management to the provider. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -38334,6 +38374,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`provider`** · `string` · required · min length 1 · max length 256
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
+
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
 
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
@@ -38740,13 +38784,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Submit an operation
 Source: https://platform.solana.com/docs/reference/api/earn/submit-operation
 
-> Submits the reviewed transaction for broadcast and returns 202.
+> Accepts the reviewed operation for execution and returns 202.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/submit`
 
-Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. Before broadcasting a deposit, the worker also rechecks provider-supported eligibility for the recorded wallet and fund, including after delayed custody signing. An eligibility refusal reports DEPOSIT_REFUSED while exposed signed bytes remain under observation; provider outages remain retryable. Withdrawals and settlement observation do not acquire a deposit eligibility gate. On a production project, submitting a deposit rechecks the organization's declared jurisdiction and returns 403 FORBIDDEN with details.reason region_unavailable and details.jurisdictionReason when it no longer admits the strategy, as preparation does. If the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. The worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.
+Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker requests the appropriate custody execution and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. Before broadcasting a deposit, the worker also rechecks provider-supported eligibility for the recorded wallet and fund, including after delayed custody signing. An eligibility refusal reports DEPOSIT_REFUSED while exposed signed bytes remain under observation; provider outages remain retryable. Withdrawals and settlement observation do not acquire a deposit eligibility gate. On a production project, submitting a deposit rechecks the organization's declared jurisdiction and returns 403 FORBIDDEN with details.reason region_unavailable and details.jurisdictionReason when it no longer admits the strategy, as preparation does. For SDP-submitted transactions, if the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. Synchronous custodians return a signature for SDP submission. For an async-only custodian, the provider owns approvals, transaction lifetime, fee payment and broadcast. The worker records one immutable provider execution and polls it; sign_in_provider means approve at the custodian and keep polling without another submit. For provider-owned program calls, sign_in_provider.expiresAt is the approval deadline. The window starts at accepted submit and lasts 24 hours, or five minutes for a swap-funded deposit. An earlier terms.expiresAt takes precedence. At the deadline stop approving. SDP stops new requests, requests best-effort cancellation where possible and keeps observing the original identity. CUSTODY_APPROVAL_EXPIRED can accompany wait while the outcome is unresolved. Elapsed time alone never proves nonexecution. An accepted provider execution can finish after SDP permission changes; cancel or reject it at the custodian to contain an incident. Cancellation can race execution. An uncertain provider create never authorizes a replacement. SDP reserves pending deposit exposure before provider acceptance and verifies finalized execution against the reviewed instructions before recording settlement. Sync-only endpoints reject async-only wallets with 400 BAD_REQUEST and details.reason async_custody_required. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -38905,6 +38949,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`provider`** · `string` · required · min length 1 · max length 256
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
+
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
 
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
@@ -39489,6 +39537,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`provider`** · `string` · required · min length 1 · max length 256
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
+
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
 
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
@@ -40087,6 +40139,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`provider`** · `string` · required · min length 1 · max length 256
 
           - **`providerTransactionId`** · `string` · required · min length 1 · max length 256
+
+          - **`expiresAt`** · `string` · format `date-time`
+
+            Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible.
 
           - **`instructions`** · `string` · required · min length 1 · max length 2000
 
@@ -43689,53 +43745,57 @@ Fireblocks as well.
 
 ## Cancel a pending proposal
 
-As an organization admin, open **Wallets → your Fireblocks wallet → Overview →
-Fireblocks approvals**. Choose **Signing requests** for program calls and messages,
-or **Transfers** for native payments. Select **Cancel proposal** and confirm.
+For an async operation, use its `nextAction.providerTransactionId` to find the
+matching transaction in Fireblocks and request cancellation there. Approval and
+broadcast can race cancellation. Wait for a final result before creating a replacement.
 
-SDP checks the stored proposal and asks Fireblocks to cancel it. **Cancellation
-requested** is not a final outcome: approval or execution can race the request.
-Wait for the final Fireblocks status before creating a replacement. A transfer
-that already broadcast may still complete. If SDP records a cancellation before
-accepting a signing-request signature, it discards that signature.
-
-Cancellation remains available when execution through the connection is disabled,
-provided its retained credential still works. Only signing proposals created after
-this feature was installed appear in the list; earlier proposals require cleanup
-in Fireblocks. Native transfers use their existing records.
-
-SDP refreshes pending proposal status in the background even when the wallet page
-is closed. This does not resume a signing request that already timed out or extend
-its signing window. After a signing request's deadline, SDP requests cancellation
-and discards any late signature. Acknowledgement still does not prove cancellation.
-Native transfer approvals have no age-based expiry.
+The wallet's **Fireblocks approvals** panel continues to show native transfer
+proposals and historical sign-only signing requests. **Cancel proposal** requests
+cancellation; acknowledgement is not a final result. Historical signing deadlines
+apply only to those old sign-only requests. They never resume as async executions,
+and SDP does not submit a late signature from them.
 
 ## Manage your connection
 
-Program calls and ownership checks
+Async program calls and ownership checks
 
-Transaction signing uses
-[sign-only program calls](https://developers.fireblocks.com/reference/interact-with-solana-programs).
-Enable program calls for the workspace and use a hot wallet. Configure a
-**Program Call** policy permitting the SDP API user, vault, programs and
-destinations, with your required approvers and designated signer. Transfer
-policies alone do not authorize program calls.
+Fireblocks uses [provider-submitted program calls](https://developers.fireblocks.com/transactions/solana-program-calls).
+Enable a hot workspace and a **Program Call** policy permitting the SDP API user,
+vault, programs and destinations, with your required approvers and designated signer.
+Transfer policies alone do not authorize program calls.
 
-SDP sends the complete transaction for approval, verifies the returned signature,
-then handles fee sponsorship and broadcast where applicable. Fireblocks does
-not broadcast these proposals. SDP sends no RAW requests, and Fireblocks wallets
-cannot sign off-chain messages in SDP.
+SDP sends an unsigned transaction with `signOnly: false` and `useDurableNonce: true`.
+Fireblocks manages approvals, the transaction lifetime, fees and broadcast. Fund the
+vault's SOL balance for network fees and rent. SDP polls the original execution;
+it does not use Kora or submit transactions signed by Fireblocks.
 
-Open the wallet's **Settings → Ownership → Prove ownership** and approve promptly
-in Fireblocks. SDP simulates the signed transaction without broadcasting.
-The check requires a configured, funded SDP fee payer.
-Approval must complete within the operation's signing window. The shared custody
-window defaults to **75 seconds**, with a **90-second cap**; some workflows use
-shorter deadlines. This does not create a durable pending-approval job.
+Open the wallet's **Overview** to check native SOL. A balance below 0.01 SOL
+shows a warning. Actual fees and rent depend on the transaction and can change
+before broadcast.
 
-On signing timeout, SDP attempts cancellation. A cancellation request is not proof
-of cancellation; inspect the proposal in Fireblocks before retrying. Late approvals
-can race cancellation. SDP does not broadcast signatures received after its timeout.
+Managed and BYOK program calls use the same approval flow. Check the operation's
+approval deadline. Once it passes, stop approving and keep polling the original
+operation. SDP asks Fireblocks to cancel while the request is still cancellable.
+Signing or broadcast can win that race.
+
+Fireblocks manages the durable nonce. SDP does not track a separate nonce-account
+address, advance or invalidate the nonce, or independently prove that cancellation
+made previously signed bytes unusable. SDP relies on Fireblocks' cancellation
+status and verifies finalized executions that Fireblocks reports.
+[Fireblocks cancellation API](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
+
+A workspace whose designated signer uses an API Co-signer can optionally configure
+a Callback Handler to approve or reject a request before signing. SDP neither
+integrates nor requires this handler. The callback runs at signing time. It cannot
+enforce an atomic SDP admission check at broadcast.
+[Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
+
+Use the operations API for supported async execution. Other endpoints that require an immediate
+custody signature are unavailable for Fireblocks during this rollout. Sync-only endpoints return
+`400 BAD_REQUEST` with `details.reason: async_custody_required`. The **Prove ownership**
+signing diagnostic is unavailable; it does not create a live memo transaction instead.
+Transactions needing another signer are refused before provider submission because
+adding a nonce would invalidate that signature. Off-chain messages and transactions on a separate gateway chain are unsupported.
 
 Rotate credentials
 
