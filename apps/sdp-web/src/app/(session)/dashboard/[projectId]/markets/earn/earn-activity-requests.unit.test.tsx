@@ -15,7 +15,7 @@ import { stubResizeObserver } from "@/test/resize-observer";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import { EarnMovements } from "./earn-movements";
-import { EarnOperationReviewModal } from "./earn-transaction-modal";
+import { EarnOperationReviewModal } from "./earn-operation-review";
 import type { EarnActivityLink } from "./use-earn-activity-link";
 
 // Activity over its real feed, filtered reads and review dialog: only the transport is fake, so
@@ -276,7 +276,7 @@ function Activity() {
           name="Treasury USDC"
           onClose={() => setReviewing(null)}
           operation={reviewing}
-          reviewVisible
+          canAct
           shareMint={undefined}
         />
       ) : null}

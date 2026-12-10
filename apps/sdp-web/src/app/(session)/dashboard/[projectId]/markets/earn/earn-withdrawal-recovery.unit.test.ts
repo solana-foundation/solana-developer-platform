@@ -64,7 +64,7 @@ describe("isWithdrawalPosition", () => {
 
 describe("firstRecoverableWithdrawal", () => {
   it("finds the first withdrawal a provider request holds for a listed position", () => {
-    const recovery = { positions: [{ id: "recorded" }], onOpen: () => undefined };
+    const recovery = { positions: [{ id: "recorded" }] };
     const operations = [
       operation({ id: "direct", resourceRef: { kind: "earn.movement", id: "movement" } }),
       operation({ id: "escrow", resourceRef: { kind: "earn.withdrawal_request", id: "request" } }),
@@ -72,7 +72,7 @@ describe("firstRecoverableWithdrawal", () => {
     expect(firstRecoverableWithdrawal(operations, recovery)?.id).toBe("escrow");
     expect(firstRecoverableWithdrawal(operations, undefined)).toBeUndefined();
     expect(firstRecoverableWithdrawal(undefined, recovery)).toBeUndefined();
-    const unlisted = { positions: [{ id: "other" }], onOpen: () => undefined };
+    const unlisted = { positions: [{ id: "other" }] };
     expect(firstRecoverableWithdrawal(operations, unlisted)).toBeUndefined();
   });
 });

@@ -35,22 +35,22 @@ creation because its table started empty.
    audit verification still passes on existing rows. In the new dashboard,
    check local time display and retry a test transfer and payout to confirm
    each reuses its original request.
-2. Before approving production, reconcile transfers and payouts with unknown
-   outcomes against existing records. Ask staff to close old dashboard tabs
-   and pause new dashboard payments until cutover is verified. The new
-   dashboard starts with fresh retry keys and payout references, so the
-   previous dashboard's unresolved attempts must be cleared first.
+2. Before approving production, reconcile transfers, payouts, and Earn requests
+   with unknown outcomes against existing records. Ask staff to close old
+   dashboard tabs and pause new dashboard money movement until cutover is
+   verified. The dashboard starts with fresh retry keys and payout references,
+   so resolve the old dashboard's outstanding attempts first.
 3. Use **Apply pending migrations to prod** after the stage smoke passes.
    Verify API and cron run the approved SHA and the production canary passes
    before the dashboard promotes that SHA. Confirm the dashboard promotion,
-   then reopen it before resuming payments. The
+   then reopen it before resuming dashboard money movement. The
    [release workflow](../ops/release-operations.md#deployment-model) owns
    promotion and the dashboard gate.
-4. If a gate fails, keep payments paused and follow the
+4. If a gate fails, keep dashboard money movement paused and follow the
    [rollback runbook](../ops/release-operations.md#production-rollback).
    Migration `0267` supports the previous API and cron. If the new dashboard
-   already served traffic, reconcile any uncertain transfers or payouts
-   before resuming payments on either dashboard version.
+   already served traffic, reconcile any uncertain attempts before resuming
+   money movement on either version.
 
 ## Stage 2. Migrate and retire the read-time conversion
 
