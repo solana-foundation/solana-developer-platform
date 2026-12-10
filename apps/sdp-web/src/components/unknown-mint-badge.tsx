@@ -16,21 +16,31 @@ import { useSolanaCluster } from "@/lib/use-solana-cluster";
  * @param props.mint - The amount's mint address.
  * @param props.issued - Whether the mint is a token this project issued; each surface reads it
  * from its own issued-token data.
+ * @param props.receiptToken - Whether the surface already knows the mint as an Earn receipt
+ * token SDP tracks (a wallet's own Earn holding), beyond discovery's shelf.
  */
 export function UnknownMintBadge({
   mint,
   issued,
+  receiptToken = false,
   className,
 }: {
   mint: string | null | undefined;
   issued: boolean;
+  receiptToken?: boolean;
   className?: string;
 }) {
   const t = useTranslations();
   const cluster = useSolanaCluster();
   const receiptTokens = useEarnReceiptTokens();
   const address = mint?.trim();
-  if (issued || !address || !isUnknownMint(address, cluster) || receiptTokens.has(address)) {
+  if (
+    issued ||
+    receiptToken ||
+    !address ||
+    !isUnknownMint(address, cluster) ||
+    receiptTokens.has(address)
+  ) {
     return null;
   }
   return (

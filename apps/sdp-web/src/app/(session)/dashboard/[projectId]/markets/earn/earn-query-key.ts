@@ -5,6 +5,11 @@ const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
 
 export const earnQueryKeys = {
+  depositEligibility: (projectId: string | undefined, strategyId: string, walletId: string) =>
+    ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId] as const,
+  /** The country an organization gave SDP, which a deposit's consent line names. */
+  depositConsentCountry: (organizationId: string) =>
+    ["dashboard-earn-deposit-consent-country", organizationId] as const,
   operationProgress: () => "dashboard-earn-operation-progress",
   operationsPaging: () => "dashboard-earn-operations-paging",
   operations: () => "dashboard-earn-movements",
@@ -34,6 +39,9 @@ export const earnQueryKeys = {
   fundingWallets: () => "dashboard-earn-funding-wallets",
   /** SDP's Earn receipt tokens, per project: each project reads its own cluster's catalogue. */
   receiptTokens: (projectId: string) => ["dashboard-earn-receipt-tokens", projectId] as const,
+  /** One custody wallet's Earn holdings, for its receipt-token balance rows. */
+  walletHoldings: (projectId: string, custodyWalletId: string) =>
+    ["dashboard-earn-wallet-holdings", projectId, custodyWalletId] as const,
 };
 
 /**

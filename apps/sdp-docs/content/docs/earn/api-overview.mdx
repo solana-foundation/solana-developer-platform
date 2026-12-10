@@ -160,7 +160,7 @@ and every call after that returns its new state:
 | `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), the [Solana network fee and its payer](/docs/earn/integration-details#fees-and-rates), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
+| `result` | Once SDP tracks a transaction: `positionId` and `signature`. A solver-queue withdrawal includes `withdrawalRequest` with its [stored state and dates](/docs/earn/withdrawals#track-a-queued-request). `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
@@ -169,7 +169,7 @@ and every call after that returns its new state:
 | `queued` | Submitted. SDP is about to broadcast it. |
 | `awaiting_signature` | Waiting on a signature step. Keep polling. |
 | `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
-| `settling` | Confirmed. SDP is verifying the outcome or waiting for the provider to pay out. |
+| `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
 | `completed` | Done, and SDP verified the outcome. |
 | `failed` | Final, without a verified result. `error` says why. |
 | `cancelled` | Ended without a payout: stopped before anything moved, or its queued request was cancelled unfilled. |

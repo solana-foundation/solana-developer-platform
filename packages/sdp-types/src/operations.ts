@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
-import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
+import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
@@ -355,6 +355,30 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
     ),
 ]);
 
+/** Stored evidence for a solver-queue withdrawal request. */
+const operationWithdrawalRequestSchema = z.strictObject({
+  status: z
+    .enum(EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES)
+    .describe(
+      "The last recorded request state. pending is waiting, fulfillable is in the solver's payment window, and expired_cancelable can be checked for escrow recovery. closed_or_unknown means the outcome remains unresolved."
+    ),
+  paymentCanStartAt: z
+    .string()
+    .datetime()
+    .nullable()
+    .describe("The earliest time the solver can pay, in UTC. Null until SDP observes the request."),
+  sharesRecoverableAfter: z
+    .string()
+    .datetime()
+    .nullable()
+    .describe(
+      "The end of the solver's payment window, in UTC. An unpaid request can return shares after this time if it still holds escrow. Null until SDP observes the request."
+    ),
+});
+
+/** A solver's request state and dates, projected independently of operation progress. */
+export type OperationWithdrawalRequest = z.infer<typeof operationWithdrawalRequestSchema>;
+
 /** Public operation state; credentials, initiating principals and signed bytes stay internal. */
 export const operationSchema = z.strictObject({
   id: identifier,
@@ -382,6 +406,9 @@ export const operationSchema = z.strictObject({
       signature: z.string().nullable(),
       source: operationSourceSchema,
       settledAmount: operationAmountSchema.nullable(),
+      withdrawalRequest: operationWithdrawalRequestSchema
+        .optional()
+        .describe("Present for solver-queue requests. resourceRef.id identifies the request."),
       settlementOutcome: z
         .enum(["delivered", "cancelled", "recovered"])
         .nullable()

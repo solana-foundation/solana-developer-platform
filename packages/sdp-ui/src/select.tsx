@@ -185,4 +185,9 @@ function SelectItem({ value, children, className, disabled }: UiSelectItemProps)
   );
 }
 
-export { Select, SelectItem, triggerSizeClassName };
+/** A rule between groups of options, such as a list's items and the actions after them. */
+function SelectSeparator({ className }: { className?: string }) {
+  return <BaseSelect.Separator className={cn("mx-1 my-1 h-px bg-border-default", className)} />;
+}
+
+export { Select, SelectItem, SelectSeparator, triggerSizeClassName };

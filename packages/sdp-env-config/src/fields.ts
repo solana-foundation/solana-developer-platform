@@ -616,18 +616,6 @@ export const FIELDS: EnvField[] = [
     help: "Enable only behind an ingress that replaces caller-supplied X-Forwarded-For headers, or pick the Google Cloud option when ingress is restricted to an external Application Load Balancer, which appends the verified client address instead. Direct deployments must leave this disabled.",
   },
   {
-    key: "SDP_FLAG_ASSET_PROFILES",
-    section: "advanced",
-    kind: "select",
-    label: "Asset Profiles production opt-in",
-    defaultValue: "false",
-    options: [
-      { value: "false", label: "Disabled" },
-      { value: "true", label: "Enabled" },
-    ],
-    help: "Development is always enabled. This setting controls production only.",
-  },
-  {
     key: "PRIVATE_CHANNELS_ENABLED",
     section: "advanced",
     kind: "select",

@@ -4,23 +4,20 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { resolveDepositSwapRequest } from "./shared";
 
-/**
- * The swap-funding normalization both deposit surfaces share: cluster-pinned
- * mint membership, the same-mint no-op, and the orphaned-tolerance refusal.
- */
-
 const DEVNET_USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const DEVNET_USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+const MAINNET_USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const MAINNET_USDG = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
 const MAINNET_USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-const DEPOSIT_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
-/** The check as a request for `environment` runs it: inside that environment's cluster scope. */
+/** Resolve funding under the same cluster scope as the deposit route. */
 function swapRequestIn(
   environment: SdpEnvironment,
   body: Parameters<typeof resolveDepositSwapRequest>[0]
 ) {
+  const depositMint = environment === "sandbox" ? DEVNET_USDC : MAINNET_USDC;
   return runInClusterScope({ projectId: null, environment }, () =>
-    resolveDepositSwapRequest(body, DEPOSIT_MINT)
+    resolveDepositSwapRequest(body, depositMint)
   );
 }
 
@@ -29,44 +26,40 @@ describe("resolveDepositSwapRequest", () => {
     expect(swapRequestIn("sandbox", {})).toBeNull();
   });
 
-  it("refuses a swap tolerance without a swap, rather than silently ignoring it", () => {
+  it("requires a source mint when a swap tolerance is supplied", () => {
     expect(() => swapRequestIn("sandbox", { swapSlippageBps: 50 })).toThrowError(
       /requires sourceTokenMint/
     );
   });
 
-  it("treats a source equal to the vault's own deposit mint as a no-op", () => {
+  it("treats the strategy's deposit mint as a direct deposit in Sandbox", () => {
     expect(
-      swapRequestIn("sandbox", { sourceTokenMint: DEPOSIT_MINT, swapSlippageBps: 75 })
+      swapRequestIn("sandbox", { sourceTokenMint: DEVNET_USDC, swapSlippageBps: 75 })
     ).toBeNull();
   });
 
-  it("accepts a supported mint on the scope's cluster and defaults the tolerance", () => {
-    expect(swapRequestIn("sandbox", { sourceTokenMint: DEVNET_USDG })).toEqual({
-      sourceTokenMint: DEVNET_USDG,
+  it("accepts supported mainnet mints with the default or requested tolerance", () => {
+    expect(swapRequestIn("production", { sourceTokenMint: MAINNET_USDG })).toEqual({
+      sourceTokenMint: MAINNET_USDG,
       slippageBps: 2,
     });
     expect(
-      swapRequestIn("sandbox", { sourceTokenMint: DEVNET_USDC, swapSlippageBps: 100 })
-    ).toEqual({ sourceTokenMint: DEVNET_USDC, slippageBps: 100 });
+      swapRequestIn("production", { sourceTokenMint: MAINNET_USDT, swapSlippageBps: 100 })
+    ).toEqual({ sourceTokenMint: MAINNET_USDT, slippageBps: 100 });
   });
 
-  it("refuses a mint from the WRONG cluster: USDT exists on mainnet only", () => {
-    // Sandbox is devnet, where USDT has no deployment — the mainnet address
-    // must not pass just because the symbol is supported somewhere.
-    expect(() => swapRequestIn("sandbox", { sourceTokenMint: MAINNET_USDT })).toThrowError(
-      /not a supported swap funding token on devnet/
+  it("refuses swaps in Sandbox even when the source has a devnet mint", () => {
+    expect(() => swapRequestIn("sandbox", { sourceTokenMint: DEVNET_USDG })).toThrowError(
+      /Funding swaps are only available on Mainnet/
     );
-    // The same address is legal in production, whose cluster carries it.
-    expect(swapRequestIn("production", { sourceTokenMint: MAINNET_USDT })).toEqual({
-      sourceTokenMint: MAINNET_USDT,
-      slippageBps: 2,
-    });
   });
 
-  it("refuses an arbitrary mint outside the pinned set", () => {
-    expect(() =>
-      swapRequestIn("sandbox", { sourceTokenMint: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" })
-    ).toThrowError(/not a supported swap funding token/);
-  });
+  it.each([DEVNET_USDG, WELL_KNOWN_TOKENS.OUSD.mints["mainnet-beta"].address])(
+    "refuses mainnet swap funding from %s outside the pinned set",
+    (sourceTokenMint) => {
+      expect(() => swapRequestIn("production", { sourceTokenMint })).toThrowError(
+        /not a supported swap funding token/
+      );
+    }
+  );
 });

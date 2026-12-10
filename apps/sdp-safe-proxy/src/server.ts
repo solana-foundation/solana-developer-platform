@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
 import { createGoogleIdentityKeys } from "@sdp/metadata-server/receiver";
@@ -9,6 +10,10 @@ import { googleCaller, localCaller } from "./middleware";
 import { inReleaseChannel, positiveInteger, readEnv } from "./utils";
 
 const IDENTITY_TOKEN_LIFETIME_SECONDS = 3600;
+
+// Direct VPC egress can take time to come up. With JOSE's 5-second fetch
+// timeout, the attempts and waits fit within the Cloud Run startup probe window.
+const GOOGLE_KEY_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000] as const;
 
 const env = readEnv({
   SDP_RELEASE_CHANNEL: z.enum(SDP_RELEASE_CHANNEL_NAMES),
@@ -34,6 +39,20 @@ function privyCredentials() {
   return { appId: privy.PRIVY_APP_ID, appSecret: privy.PRIVY_APP_SECRET };
 }
 
+async function loadGoogleIdentityKeys() {
+  const keys = createGoogleIdentityKeys();
+  for (const delayMs of GOOGLE_KEY_RETRY_DELAYS_MS) {
+    try {
+      await keys.reload();
+      return keys;
+    } catch {
+      await sleep(delayMs);
+    }
+  }
+  await keys.reload();
+  return keys;
+}
+
 async function cloudRun() {
   const cloud = readEnv({
     PORT: positiveInteger,
@@ -49,8 +68,7 @@ async function cloudRun() {
   if (cloud.SAFE_PROXY_API_CALLER === cloud.SAFE_PROXY_CRON_CALLER) {
     throw new Error("invalid settings: SAFE_PROXY_CRON_CALLER");
   }
-  const keys = createGoogleIdentityKeys();
-  await keys.reload();
+  const keys = await loadGoogleIdentityKeys();
   return {
     caller: googleCaller({
       audience: cloud.SAFE_PROXY_AUDIENCE,

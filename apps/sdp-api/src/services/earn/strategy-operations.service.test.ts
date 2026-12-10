@@ -37,6 +37,7 @@ import {
   conflict,
   custodyPolicyRefused,
   forbidden,
+  providerUnavailable,
   serviceUnavailable,
   vaultExposureCapExceeded,
 } from "@/lib/errors";
@@ -819,11 +820,11 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("retries an issuer outage with the original durable signed bytes", async () => {
+  it("retries a provider outage before broadcast with the original durable signed bytes", async () => {
     useExistingProposal();
     target.provider = "wisdomtree";
     mocks.readProposal.mockResolvedValue(proposal("signed", signed));
-    mocks.eligibility.mockRejectedValueOnce(serviceUnavailable("Issuer is unavailable"));
+    mocks.eligibility.mockRejectedValueOnce(providerUnavailable("Issuer is unavailable"));
 
     await expect(advance()).rejects.toThrow("Issuer is unavailable");
     expect(mocks.recordSigned).toHaveBeenCalledOnce();
@@ -988,6 +989,124 @@ describe("custody proposal recovery", () => {
     });
     expect(mocks.propose).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a deposit refusal through an unexpired custody cancellation", async () => {
+    useExistingProposal();
+    mocks.readProposal.mockResolvedValueOnce(proposal("pending", null));
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    const pending = await advance();
+    expect(pending).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "wait",
+        reason: "Waiting for the original signing request to be cancelled",
+      },
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+    );
+    expect(mocks.cancelProposal).toHaveBeenCalledTimes(1);
+    // The cancellation ends the signing request on a later pass; the refusal
+    // recorded while approval was pending stays the reason it failed.
+    claim.operation = pending;
+    claim.attempt.observationOnly = true;
+    mocks.readProposal.mockResolvedValueOnce(proposal("cancelled", null));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.depositAdmission).toHaveBeenCalledTimes(1);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports the recorded refusal when a recovered custody pass ends unsent signatures", async () => {
+    useExistingProposal();
+    claim.attempt.dispatchStartedAt = null;
+    claim.attempt.observationOnly = true;
+    claim.operation.error = {
+      code: "DEPOSIT_REFUSED",
+      message: "Vault deposits are paused for this strategy",
+    };
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+    });
+    expect(mocks.depositAdmission).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a recorded deposit refusal when a signed sponsored proposal ends observation-only", async () => {
+    useExistingProposal();
+    target.fee_mode = "sponsored";
+    claim.attempt.observationOnly = true;
+    claim.operation.error = {
+      code: "DEPOSIT_REFUSED",
+      message: "Vault deposits are paused for this strategy",
+    };
+    mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+    // The proposal finished signing during custody recovery; ending the
+    // sponsored attempt without a sponsor signature must not clear the
+    // refusal an earlier pass recorded while approval was pending.
+    expect(await advance()).toMatchObject({
+      status: "cancelled",
+      resourceRef: { kind: "custody.proposal", id: "proposal" },
+      error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
+    });
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass while the provider is executing the signing request", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(proposal("executing", null));
+    // The claimed operation still carries no error; the refusal this pass
+    // recorded must reach the customer instead of a stale (or null) one.
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.cancelProposal).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass when the provider already ended the signing request", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(proposal("failed", null));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      resourceRef: { kind: "custody.proposal", id: "proposal" },
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("reports a refusal recorded this pass while reconciling a proposal the provider has lost", async () => {
+    useExistingProposal();
+    mocks.depositAdmission.mockRejectedValue(
+      forbidden("This strategy is available for discovery only")
+    );
+    mocks.readProposal.mockResolvedValueOnce(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED", message: "This strategy is available for discovery only" },
+    });
+    expect(mocks.propose).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -1169,6 +1288,9 @@ describe("operation settlement projection", () => {
       project_id: scope.projectId,
       status,
       mechanism,
+      creation_timestamp: null,
+      maturity_timestamp: mechanism === "solver_queue" ? "1763424000" : null,
+      deadline_timestamp: mechanism === "solver_queue" ? "1763683200" : null,
       position_id: "position",
       custody_wallet_id: "wallet",
       owner_address: owner,
@@ -1203,13 +1325,25 @@ describe("operation settlement projection", () => {
     claim.operation.status = "submitted";
     const creating = await scoped(() => projectEarnOperation(env, scope, claim.operation));
     const observedAt = "2026-11-18T00:00:10.000Z";
-    request = { ...request, status: "pending", updated_at: observedAt };
+    request = {
+      ...request,
+      status: "pending",
+      creation_timestamp: "1763337600",
+      updated_at: observedAt,
+    };
     const pending = await scoped(() => projectEarnOperation(env, scope, creating));
     expect(creating.status).toBe("submitted");
     expect(creating.updatedAt).toBe(claim.operation.updatedAt);
     expect(pending.status).toBe("settling");
     expect(pending.updatedAt).toBe(observedAt);
-    expect(pending.result).toEqual(creating.result);
+    expect(pending.result).toEqual({
+      ...creating.result,
+      withdrawalRequest: {
+        status: "pending",
+        paymentCanStartAt: "2025-11-18T00:00:00.000Z",
+        sharesRecoverableAfter: "2025-11-21T00:00:00.000Z",
+      },
+    });
     expect(pending.nextAction).toEqual({ type: "wait", reason: "Waiting for provider settlement" });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1253,7 +1387,9 @@ describe("operation settlement projection", () => {
 
   it("does not call a cancelled par redemption an underlying payout or recreated shares", async () => {
     queue("cancelled", "operator_redemption");
-    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+    const projected = await scoped(() => projectEarnOperation(env, scope, claim.operation));
+    expect(projected.result?.withdrawalRequest).toBeUndefined();
+    expect(projected).toMatchObject({
       status: "cancelled",
       nextAction: null,
       result: {

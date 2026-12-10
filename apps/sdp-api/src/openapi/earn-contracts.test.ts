@@ -70,7 +70,7 @@ describe("Earn API contract coverage", () => {
       }
     }
     expect([...groups].sort()).toEqual(Object.values(EARN_GROUPS).sort());
-    expect(operationCount).toBe(16);
+    expect(operationCount).toBe(17);
 
     const corePaths = Object.entries(internal.paths)
       .filter(

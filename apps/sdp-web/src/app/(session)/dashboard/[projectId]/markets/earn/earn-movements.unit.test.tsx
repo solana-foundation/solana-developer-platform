@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -8,14 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import * as earnOperations from "@/lib/earn-operations";
 import { testEarnOperationsFeed } from "@/test/earn-operations";
-import { stubResizeObserver } from "@/test/resize-observer";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import type { EarnFundingWallet } from "./earn-funding-wallets";
 import type { EarnMovementActiveFilter, EarnMovementHistoryFilter } from "./earn-movement-list";
 import { EarnMovements, type EarnMovementsProps } from "./earn-movements";
-import type { StrategyForDetails } from "./strategy-details-sections";
 import { useEarnActivityLink } from "./use-earn-activity-link";
 import * as movementReads from "./use-earn-movement-reads";
+
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 /** The shared feed, as `useEarnOperations` answers it. */
 const feed = testEarnOperationsFeed({
@@ -46,9 +46,6 @@ const reads: {
   activeFilters: [],
 };
 
-// Strategy details slide their sections open through HeightReveal, which measures itself.
-stubResizeObserver();
-
 const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
 const SHARES = "Share1111111111111111111111111111111111111";
 const OWNER = "Owner11111111111111111111111111111111111111";
@@ -56,11 +53,7 @@ const OWNER = "Owner11111111111111111111111111111111111111";
 /** Minutes past noon on one day, so rows sort by the minute they started. */
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 18, 12, minute)).toISOString();
 
-function strategy(
-  id: string,
-  name: string,
-  overrides: Partial<StrategyForDetails> = {}
-): StrategyForDetails {
+function strategy(id: string, name: string, overrides: Partial<EarnStrategy> = {}): EarnStrategy {
   return {
     ...earnStrategyParticipation("kamino"),
     id,
@@ -83,16 +76,7 @@ function strategy(
   };
 }
 
-// A vault reporting holdings, so its ended rows open its details; the reserve reports none.
-const treasury = strategy("treasury", "Treasury USDC", {
-  shareMint: SHARES,
-  composition: {
-    asOf: at(0),
-    fetchedAt: at(0),
-    allocations: [{ reserve: "pool", marketName: "Main pool", actualPct: "100" }],
-    unallocated: { pct: "0" },
-  },
-});
+const treasury = strategy("treasury", "Treasury USDC", { shareMint: SHARES });
 const reserve = strategy("reserve", "Reserve USDC");
 
 const treasuryPosition: EarnVaultPosition = {
@@ -413,13 +397,13 @@ describe("Activity rows", () => {
     expect(onReview).toHaveBeenCalledExactlyOnceWith(pending);
   });
 
-  it("opens an ended movement's strategy details, and leaves one without details plain", async () => {
+  it("links an ended movement to its strategy's record, and leaves one no shelf lists plain", () => {
     feed.operations = [
       deposit("treasury-deposit", "completed", { createdAt: at(2) }),
-      deposit("reserve-deposit", "completed", {
+      deposit("retired-deposit", "completed", {
         intent: {
           kind: "earn.deposit",
-          strategyId: "reserve",
+          strategyId: "retired",
           source: { walletId: "cwlt_treasury" },
           amount: { mint: USDC, value: "25" },
         },
@@ -428,13 +412,12 @@ describe("Activity rows", () => {
     ];
     const { onReview } = renderActivity();
 
-    expect(within(row("reserve-deposit")).queryByRole("button")).toBeNull();
-    await userEvent.setup().click(
-      within(row("treasury-deposit")).getByRole("button", {
-        name: "Show details for Treasury USDC",
-      })
-    );
-    expect(screen.getByRole("dialog")).toBeDefined();
+    const link = within(row("treasury-deposit")).getByRole("link", { name: "Open Treasury USDC" });
+    expect(link.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/markets/earn/treasury");
+    expect(link.dataset.earnActivityRow).toBe("treasury-deposit");
+    const retired = within(row("retired-deposit"));
+    expect(retired.queryByRole("link")).toBeNull();
+    expect(retired.queryByRole("button")).toBeNull();
     expect(onReview).not.toHaveBeenCalled();
   });
 

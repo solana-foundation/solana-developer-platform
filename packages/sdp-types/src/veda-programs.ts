@@ -130,6 +130,10 @@ export function vedaVaultMetadata(cluster: SolanaCluster, vault: string) {
     : undefined;
 }
 
+/** The vault-state account for Veda's devnet Test Vault. */
+// biome-ignore lint/security/noSecrets: on-chain account address, not a secret.
+export const VEDA_DEVNET_TEST_VAULT_ADDRESS = "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU";
+
 /**
  * Per-cluster deployment, or `null` when SDP has no confirmed one.
  *
@@ -154,8 +158,7 @@ export const VEDA_DEPLOYMENTS: Readonly<Record<SolanaCluster, VedaDeployment | n
     queueProgramAddress: "fh8uapqMe4GWhep9rt9qZ56Pxi9SYszkuDKXckYMQTT",
     // biome-ignore lint/security/noSecrets: on-chain program address, not a secret.
     hookProgramAddress: "BmTjMtZGcvx5XB7LwRaGq3x9hdHG1SziYikjP9BAgoE2",
-    // biome-ignore lint/security/noSecrets: on-chain account address, not a secret.
-    vaultStateAddresses: ["3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU"],
+    vaultStateAddresses: [VEDA_DEVNET_TEST_VAULT_ADDRESS],
   },
 };
 

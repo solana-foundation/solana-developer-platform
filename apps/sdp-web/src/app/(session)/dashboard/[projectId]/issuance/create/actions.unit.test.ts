@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as modules from "@/flags/modules";
 import { setPageRequest } from "@/test/request-project";
 import { saveIssuanceDraft } from "./actions";
 
@@ -6,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   wallets: vi.fn(),
   revalidate: vi.fn(),
-  enabled: vi.fn(),
 }));
 vi.mock("@/lib/sdp-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sdp-api")>()),
@@ -17,7 +17,6 @@ vi.mock("@/app/(session)/dashboard/[projectId]/payments/payments-page.data", () 
   fetchPaymentsWallets: mocks.wallets,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
-vi.mock("@/flags", () => ({ assetProfiles: mocks.enabled }));
 vi.mock("@/i18n/server", () => ({ getTranslations: async () => (key: string) => key }));
 const input = {
   assetClass: "stablecoin",
@@ -44,7 +43,7 @@ const input = {
 beforeEach(() => {
   vi.resetAllMocks();
   setPageRequest("/dashboard/prj_test_sandbox/issuance/create");
-  mocks.enabled.mockResolvedValue(true);
+  vi.spyOn(modules, "issuance").mockResolvedValue(true);
   mocks.wallets.mockResolvedValue({
     ok: true,
     data: [{ id: "wallet-a", walletId: "provider-wallet-a" }],
@@ -54,8 +53,8 @@ beforeEach(() => {
   );
 });
 describe("save issuance draft", () => {
-  it("does not save when asset profiles are disabled", async () => {
-    mocks.enabled.mockResolvedValue(false);
+  it("does not save when issuance is unavailable to the organization", async () => {
+    vi.spyOn(modules, "issuance").mockResolvedValue(false);
     expect(await saveIssuanceDraft(input)).toMatchObject({ state: "error" });
     expect(mocks.request).not.toHaveBeenCalled();
     expect(mocks.wallets).not.toHaveBeenCalled();

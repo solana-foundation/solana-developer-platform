@@ -1,15 +1,12 @@
 import type { RampProviderId } from "@sdp/types/provider-access";
 import {
-  isModuleOpenToOrganization,
   isRampProviderInReleaseChannel,
-  type SdpModule,
-  type SdpPreviewableModule,
   type SdpRampProviderMaturity,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import type { Adapter, Identify } from "flags";
 import { flag } from "flags/next";
-import { capAdapterToReleaseChannel, previewAllowlistIfNeeded } from "./release-channel";
+import { capAdapterToReleaseChannel } from "./release-channel";
 
 export type DashboardFlagEntities = {
   user?: {
@@ -41,44 +38,20 @@ export interface DashboardFlagDependencies {
   vercel: () => Adapter<boolean, DashboardFlagEntities>;
   /** Resolves the entities targeting rules match against. */
   identify: Identify<DashboardFlagEntities>;
-  /**
-   * The signed-in organization's private preview allowlist, as the API reports it (ADR 0005).
-   * Read only for a module that is a private preview on this deployment; empty when unknown.
-   */
-  previewModules: () => Promise<readonly SdpPreviewableModule[]>;
 }
 
 /**
  * Declares every dashboard flag. Modules have none: the release channel and the organization's
- * private preview allowlist alone decide them (`./modules.ts`). Asset Profiles, a choice inside
- * Issuance, is capped by that module; ramp provider flags by each provider's own stage; the rest
- * are uncapped. `index.ts` calls this once with the real dependencies; tests inject their own.
+ * private preview allowlist alone decide them (`./modules.ts`). Ramp provider flags are capped by
+ * each provider's own stage; the rest are uncapped. `index.ts` calls this once with the real
+ * dependencies; tests inject their own.
  */
 export function defineDashboardFlags({
   releaseChannel,
   rampProviderMaturity,
   vercel,
   identify,
-  previewModules,
 }: DashboardFlagDependencies) {
-  /**
-   * The module's release channel cap: in channel for everyone; a private preview only for an
-   * organization whose allowlist names it, asked of the API just for that case.
-   */
-  async function isModuleOpen(module: Exclude<SdpModule, "ramps">): Promise<boolean> {
-    const channel = releaseChannel();
-    return isModuleOpenToOrganization(
-      channel,
-      module,
-      await previewAllowlistIfNeeded(channel, [module], previewModules),
-      rampProviderMaturity
-    );
-  }
-
-  function moduleAdapter(module: Exclude<SdpModule, "ramps">) {
-    return capAdapterToReleaseChannel(() => isModuleOpen(module), vercel());
-  }
-
   function rampProviderAdapter(provider: RampProviderId) {
     return capAdapterToReleaseChannel(
       () => isRampProviderInReleaseChannel(releaseChannel(), provider, rampProviderMaturity),
@@ -148,19 +121,6 @@ export function defineDashboardFlags({
     ],
   });
 
-  const assetProfiles = flag<boolean, DashboardFlagEntities>({
-    key: "asset-profiles",
-    adapter: moduleAdapter("issuance"),
-    identify,
-    defaultValue: flagDefault("SDP_FLAG_ASSET_PROFILES", true),
-    description:
-      "Show the Asset Profiles issuance wizard and per-token asset management workspace. Requires the Issuance module flag.",
-    options: [
-      { value: false, label: "Legacy issuance" },
-      { value: true, label: "Asset Profiles" },
-    ],
-  });
-
   const rampProviderMoonpay = rampProviderFlag("moonpay", "MoonPay");
   const rampProviderStripe = rampProviderFlag("stripe", "Stripe");
 
@@ -168,7 +128,6 @@ export function defineDashboardFlags({
     homepageOpenSignup,
     sandboxOnBeta,
     betaLabel,
-    assetProfiles,
     rampProviderMoonpay,
     rampProviderStripe,
   };

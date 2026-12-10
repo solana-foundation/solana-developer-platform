@@ -160,7 +160,7 @@ beforeEach(() => {
   };
 });
 
-/** One SOL held where nothing prices it, as on devnet, where the API prices no mint. */
+/** One SOL held with no price, as when the API has no price feed for it. */
 const UNPRICED_SOL: CustodyWalletTokenBalance = {
   token: "SOL",
   mint: SOL_MINT,

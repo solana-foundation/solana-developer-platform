@@ -13,7 +13,7 @@ import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, forbidden } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
-import { isStrategyRowOnShelf } from "@/routes/earn/strategy-catalogue";
+import { earnShelfAdmission } from "@/routes/earn/strategy-catalogue";
 import { assertEarnJurisdictionAdmits } from "@/services/earn/jurisdiction-gate";
 import {
   assertProjectProviderAdmitted,
@@ -22,15 +22,25 @@ import {
 import type { Env } from "@/types/env";
 
 /**
- * New deposits open only into strategies on the Earn shelf
+ * New deposits open only into strategies meeting the mainnet TVL floor
+ * and listed on the Earn shelf
  * (`@sdp/types/earn-shelf`). Both admission entry points below run this first,
  * so preparation, submission and the operation worker refuse the same way, and
  * a strategy taken off the shelf after preparation refuses at submit too.
+ *
+ * The public `reason` stays `catalogue_only`; `catalogueReason` says which
+ * rule refused — `off_shelf`, `missing_tvl` or `low_tvl` — the way the
+ * jurisdiction gate reports `jurisdictionReason` next to `region_unavailable`.
+ * A maintainer deciding whether to edit `EARN_SHELF` reads this detail before
+ * touching the list: a vault below the TVL floor stays catalogue-only even
+ * once listed.
  */
 function assertStrategyOnShelf(strategy: EarnStrategyRow): void {
-  if (!isStrategyRowOnShelf(strategy)) {
+  const admission = earnShelfAdmission(strategy);
+  if (admission !== "listed") {
     throw badRequest("This strategy is available for discovery only", {
       reason: "catalogue_only",
+      catalogueReason: admission,
       strategyId: strategy.id,
     });
   }

@@ -253,6 +253,10 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
     earnedUsd,
     /** Earned to date waits on a movement that just settled (`holdingsEarnedPending`). */
     earnedPending,
+    /** Strategies SDP moved money in since the summary was read, for a figure of one's own. */
+    movingStrategyKeys,
+    /** Strategies a custody movement waits on its provider in (`settling`), at times for days. */
+    settlingStrategyKeys: inFlight.provider,
     portfolioApy,
     readStage,
     refreshSettledHoldings,
