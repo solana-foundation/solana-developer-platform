@@ -901,6 +901,72 @@ describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () =
     });
   });
 
+  it("never lets an older authorize undo the newer one its subscription waits on", async () => {
+    const submitAuthorize = async (id: string, minute: number) => {
+      const claimedAt = `2026-11-17T00:${String(minute).padStart(2, "0")}:00.000Z`;
+      await repo.claimPreparedTransactionSubmission({
+        ...keyOf(id),
+        claimedAt,
+        staleBefore: "2026-11-17T00:00:00.000Z",
+      });
+      required(
+        await repo.recordPreparedTransactionSubmission({
+          ...keyOf(id),
+          subscriptionMove: submitted,
+          claimedAt,
+          signedTransaction: "AQ==",
+          signature: `sig_${id}`,
+          requestId: null,
+          submittedAt: claimedAt,
+        })
+      );
+    };
+    const timeOut = (buildId: string) =>
+      repo.updateSubscription({
+        ...subscriptionKey(),
+        status: "pending_authorization",
+        expectedStatus: "authorizing",
+        forAuthorizeBuildId: buildId,
+        updatedAt: "2026-11-17T01:00:00.000Z",
+      });
+
+    // A is submitted and times out, so the subscriber signs B, a newer build.
+    await seedAuthorizeBuild("pspt_authorize_a");
+    await submitAuthorize("pspt_authorize_a", 1);
+    expect(await timeOut("pspt_authorize_a")).toMatchObject({ status: "pending_authorization" });
+    required(
+      await repo.createPreparedTransaction({
+        ...keyOf("pspt_authorize_b"),
+        operation: "authorize",
+        subscriberAddress: TEST_SOLANA_ADDRESSES.wallet1,
+        feePayer: TEST_SOLANA_ADDRESSES.wallet2,
+        unsignedTransaction: "AA==",
+        lastValidBlockHeight: "200",
+        createdBy: null,
+        initiatedByKeyId: null,
+        createdAt: "2026-11-17T00:30:00.000Z",
+      })
+    );
+    await submitAuthorize("pspt_authorize_b", 31);
+
+    // A's next timeout and its later failure both leave B's authorizing alone.
+    expect(await timeOut("pspt_authorize_a")).toBeNull();
+    expect(
+      await repo.finishPreparedTransaction({
+        ...keyOf("pspt_authorize_a"),
+        subscriptionMove: undone,
+        status: "failed",
+        error: "The transaction failed on chain",
+        finishedAt: "2026-11-17T00:32:00.000Z",
+      })
+    ).toMatchObject({ status: "failed" });
+    expect(await repo.getSubscriptionById(subscriptionKey())).toMatchObject({
+      status: "authorizing",
+    });
+    // B answers for itself.
+    expect(await timeOut("pspt_authorize_b")).toMatchObject({ status: "pending_authorization" });
+  });
+
   it("records nothing when the authorize's subscription moved on, and finishes it either way", async () => {
     await seedAuthorizeBuild("pspt_authorize_moved");
     const claimedAt = "2026-11-17T00:01:00.000Z";

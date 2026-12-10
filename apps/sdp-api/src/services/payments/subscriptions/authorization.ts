@@ -717,6 +717,8 @@ export type AuthorizationTimeoutReason =
 export async function returnTimedOutAuthorization(input: {
   repo: PaymentSubscriptionsRepository;
   subscription: Pick<PaymentSubscriptionRow, "id" | "organization_id" | "project_id">;
+  /** The authorize build that timed out; a newer authorize leaves the subscription alone. */
+  buildId: string | null;
   reason: AuthorizationTimeoutReason;
   now: Date;
 }): Promise<PaymentSubscriptionRow | null> {
@@ -727,6 +729,7 @@ export async function returnTimedOutAuthorization(input: {
     projectId: subscription.project_id,
     status: AUTHORIZE_UNDONE.to,
     expectedStatus: AUTHORIZE_UNDONE.from,
+    ...(input.buildId === null ? {} : { forAuthorizeBuildId: input.buildId }),
     lastReconciledAt: now.toISOString(),
     updatedAt: now.toISOString(),
   });
@@ -769,6 +772,7 @@ export async function timeOutUnsettledAuthorization(input: {
   const returned = await returnTimedOutAuthorization({
     repo,
     subscription,
+    buildId: build?.id ?? null,
     reason: build?.status === "confirmed" ? "delegation_unsettled" : "no_live_send",
     now,
   });

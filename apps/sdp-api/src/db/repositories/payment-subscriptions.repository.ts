@@ -245,6 +245,12 @@ export interface UpdatePaymentSubscriptionInput {
   canceledAt?: string | null;
   /** When SDP last read the delegation from chain (direct subscriptions). */
   lastReconciledAt?: string | null;
+  /**
+   * The authorize build this write answers for. When set, the write matches nothing once a newer
+   * authorize build for the subscription is submitting, submitted or confirmed: an older attempt
+   * never undoes the one the subscription is waiting on.
+   */
+  forAuthorizeBuildId?: string;
   updatedAt: string;
 }
 
