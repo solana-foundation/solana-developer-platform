@@ -15,7 +15,6 @@ export default function IntegrationsLoading() {
     releaseChannel: deploymentReleaseChannel(),
     custody: isModuleInDeploymentReleaseChannel("custody"),
     ramps: isModuleInDeploymentReleaseChannel("ramps"),
-    compliance: isModuleInDeploymentReleaseChannel("compliance"),
   });
   return (
     <div className="contents" data-loading-layout="integrations">

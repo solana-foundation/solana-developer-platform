@@ -236,18 +236,6 @@ export interface Env extends ManagedRpcEnv {
   // mainnet-upgraded Circle account's API key; unset hides nothing but refuses those drips.
   CIRCLE_FAUCET_API_KEY?: string;
 
-  // Compliance providers
-  RANGE_API_KEY?: string;
-  RANGE_API_BASE_URL?: string;
-  ELLIPTIC_API_TOKEN?: string;
-  ELLIPTIC_API_KEY?: string;
-  ELLIPTIC_API_SECRET?: string;
-  ELLIPTIC_API_BASE_URL?: string;
-  TRM_API_KEY?: string;
-  TRM_API_BASE_URL?: string;
-  CHAINALYSIS_API_KEY?: string;
-  CHAINALYSIS_API_BASE_URL?: string;
-
   // Google address completion (Places API New + Maps Static API)
   GOOGLE_ADDRESS_COMPLETION_API_KEY?: string;
 

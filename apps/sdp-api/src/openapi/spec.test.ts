@@ -583,7 +583,6 @@ describe("OpenAPI spec", () => {
       "Integrations",
       "Issuance",
       "Payments",
-      "Compliance",
       "Counterparties",
       "Asset Profiles",
       "Earn",

@@ -106,13 +106,6 @@
         "py": "import os, requests\n\nr = requests.delete(\"https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\"})"
       }
     },
-    "screen-compliance-address": {
-      "snippets": {
-        "curl": "IDEMPOTENCY_KEY=$(uuidgen)\ncurl -X POST 'https://sdp-api.solana.com/v1/compliance/address-screenings' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\" \\\n  -H \"Idempotency-Key: $IDEMPOTENCY_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"address\": \"8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ\",\n    \"network\": \"solana\",\n    \"intent\": \"transfer_destination\"\n  }'",
-        "ts": "// Reuse this key when you retry this request.\nconst idempotencyKey = crypto.randomUUID();\nconst res = await fetch(\"https://sdp-api.solana.com/v1/compliance/address-screenings\", {\n  method: \"POST\",\n  headers: {\n    Authorization: `Bearer ${process.env.SDP_API_KEY}`,\n    \"Idempotency-Key\": idempotencyKey,\n    \"Content-Type\": \"application/json\"\n  },\n  body: JSON.stringify({\n    \"address\": \"8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ\",\n    \"network\": \"solana\",\n    \"intent\": \"transfer_destination\"\n  })\n});",
-        "py": "import os, requests, uuid\n\n# Reuse this key when you retry this request.\nidempotency_key = str(uuid.uuid4())\nr = requests.post(\"https://sdp-api.solana.com/v1/compliance/address-screenings\",\n  headers={\"Authorization\": f\"Bearer {os.environ['SDP_API_KEY']}\", \"Idempotency-Key\": idempotency_key},\n  json={\n    \"address\": \"8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ\",\n    \"network\": \"solana\",\n    \"intent\": \"transfer_destination\"\n  })"
-      }
-    },
     "unpause-token": {
       "snippets": {
         "curl": "IDEMPOTENCY_KEY=$(uuidgen)\ncurl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unpause' \\\n  -H \"Authorization: Bearer $SDP_API_KEY\" \\\n  -H \"Idempotency-Key: $IDEMPOTENCY_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"signingCustodyWalletId\": \"cwlt_example\"\n  }'",

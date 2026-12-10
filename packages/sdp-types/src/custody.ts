@@ -141,7 +141,7 @@ export const CUSTODY_SETUP_REFUSAL_REASONS = [
 export type CustodySetupRefusalReason = (typeof CUSTODY_SETUP_REFUSAL_REASONS)[number];
 
 /**
- * Why the staged-provider rule refused a ramps, compliance or Earn provider
+ * Why the staged-provider rule refused a ramps or Earn provider
  * for a project, carried as `details.reason` on its 403: a policy outcome, not
  * a fault.
  */

@@ -87,7 +87,7 @@ export function authorize<T>(check: Authorizer<T>): MiddlewareHandler<{ Bindings
 
 /**
  * For a route that names no resource beyond the caller's own scope (creating a
- * counterparty, screening an address). The reason is pinned by the route
+ * counterparty). The reason is pinned by the route
  * inventory, so relying on it is a reviewed decision.
  */
 export function authorizeNone(reason: string): MiddlewareHandler<{ Bindings: Env }> {

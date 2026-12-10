@@ -8,8 +8,7 @@ export type ListedIntegration = Exclude<Integration, { family: "earn" }>;
 /**
  * The state the integrations pages show for a provider, or null when they do
  * not list it: a custody provider hidden from the catalog or with no mode the
- * project can set it up in, or a compliance or ramp provider the project
- * cannot use.
+ * project can set it up in, or a ramp provider the project cannot use.
  */
 export function integrationDisplayState(
   integration: ListedIntegration
@@ -34,7 +33,6 @@ export function integrationDisplayState(
         }
       }
     }
-    case "compliance":
     case "ramps":
       return integration.available ? { status: "provided" } : null;
     case "rpc":

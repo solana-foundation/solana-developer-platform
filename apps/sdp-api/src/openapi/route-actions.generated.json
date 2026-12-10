@@ -153,7 +153,6 @@
   "POST /internal/dashboard/wallets/:_/faucet": "wallets.execute",
   "POST /v1/api-keys": "api_keys.manage",
   "POST /v1/api-keys/:_/rotate": "api_keys.manage",
-  "POST /v1/compliance/address-screenings": "compliance.execute",
   "POST /v1/counterparties": "counterparties.manage",
   "POST /v1/counterparties/:_/accounts": "counterparties.execute",
   "POST /v1/counterparties/:_/ramp-requirements/check": "counterparties.execute",

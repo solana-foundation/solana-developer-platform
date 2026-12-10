@@ -9,12 +9,7 @@ import { ProviderBrandMark } from "@/components/provider-brand-mark";
 import type { DashboardFlags } from "@/flags/dashboard";
 import type { MessageKey } from "@/i18n/messages";
 import type { useTranslations } from "@/i18n/provider";
-import {
-  COMPLIANCE_BRAND_MARKS,
-  CUSTODY_BRAND_MARKS,
-  RAMP_BRAND_MARKS,
-  RPC_BRAND_MARKS,
-} from "@/lib/provider-brand-marks";
+import { CUSTODY_BRAND_MARKS, RAMP_BRAND_MARKS, RPC_BRAND_MARKS } from "@/lib/provider-brand-marks";
 import { integrationDisplayState, type ListedIntegration } from "./integration-display-state";
 
 type Translate = ReturnType<typeof useTranslations>;
@@ -38,7 +33,6 @@ const INTEGRATION_SECTION_FAMILIES = [
   "custody",
   "rpc",
   "ramps",
-  "compliance",
 ] as const satisfies readonly IntegrationSectionFamily[];
 
 export interface IntegrationSection {
@@ -57,10 +51,6 @@ export const INTEGRATION_FAMILY_COPY_KEYS = {
   ramps: {
     title: "Shared.integrations.rampsTitle",
     description: "Shared.integrations.rampsDescription",
-  },
-  compliance: {
-    title: "Shared.integrations.complianceTitle",
-    description: "Shared.integrations.complianceDescription",
   },
 } as const satisfies Record<
   IntegrationSectionFamily,
@@ -90,20 +80,6 @@ const RAMP_DESCRIPTION_KEYS = {
   moonpay: "Shared.integrations.rampMoonpayDescription",
   stripe: "Shared.integrations.rampStripeDescription",
 } as const satisfies Record<Extract<Integration, { family: "ramps" }>["provider"], MessageKey>;
-
-const COMPLIANCE_PROVIDER_LABELS = {
-  range: "Range",
-  elliptic: "Elliptic",
-  trm: "TRM Labs",
-  chainalysis: "Chainalysis",
-} as const satisfies Record<Extract<Integration, { family: "compliance" }>["provider"], string>;
-
-const COMPLIANCE_DESCRIPTION_KEYS = {
-  range: "Shared.integrations.complianceRangeDescription",
-  elliptic: "Shared.integrations.complianceEllipticDescription",
-  trm: "Shared.integrations.complianceTrmDescription",
-  chainalysis: "Shared.integrations.complianceChainalysisDescription",
-} as const satisfies Record<Extract<Integration, { family: "compliance" }>["provider"], MessageKey>;
 
 function integrationRow(
   integration: ListedIntegration,
@@ -148,17 +124,6 @@ function integrationRow(
         state,
         href: null,
       };
-    case "compliance":
-      return {
-        key: `compliance:${integration.provider}`,
-        provider: integration.provider,
-        label: COMPLIANCE_PROVIDER_LABELS[integration.provider],
-        description: t(COMPLIANCE_DESCRIPTION_KEYS[integration.provider]),
-        icon: <ProviderBrandMark size="list" mark={COMPLIANCE_BRAND_MARKS[integration.provider]} />,
-        category: null,
-        state,
-        href: null,
-      };
     default: {
       const exhaustive: never = integration;
       throw new Error(`Unknown integration family: ${String(exhaustive)}`);
@@ -179,7 +144,6 @@ function listedIntegration(integration: Integration): ListedIntegration | null {
     case "custody":
     case "rpc":
     case "ramps":
-    case "compliance":
       return integration;
     case "earn":
       return null;
@@ -219,12 +183,11 @@ export function integrationSections(
 
 /** The families this deployment runs, in the catalog's order; RPC runs everywhere. */
 export function integrationTabFamilies(
-  flags: Pick<DashboardFlags, "custody" | "ramps" | "compliance">
+  flags: Pick<DashboardFlags, "custody" | "ramps">
 ): IntegrationSectionFamily[] {
   return [
     ...(flags.custody ? (["custody"] as const) : []),
     "rpc",
     ...(flags.ramps ? (["ramps"] as const) : []),
-    ...(flags.compliance ? (["compliance"] as const) : []),
   ];
 }

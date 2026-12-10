@@ -4,7 +4,6 @@ import { fetchCounterparties } from "@/app/(session)/dashboard/[projectId]/payme
 import { fetchIssuedTokenSymbolsWhenIssuanceEnabled } from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
 import { privateChannels } from "@/flags/modules";
 import { getEnabledRampProviders, isRampsEnabled } from "@/flags/ramps";
-import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import {
   fetchProviderAvailability,
   filterEnabledRampProviderAccess,
@@ -36,22 +35,20 @@ export async function loadPaymentsActionPageData(
     createSdpApiClient(),
     isRampsEnabled(),
   ]);
-  // Provider access serves only Ramps (the fiat rails) and Compliance (address screening), so
-  // where neither runs here, its two reads are skipped.
-  const providerAccessPromise =
-    rampsOffered || isModuleInDeploymentReleaseChannel("compliance")
-      ? orgClient
-          .fetch<OnboardingStatusResponse>("/v1/onboarding/status")
-          .catch(() => UNLINKED_ONBOARDING_STATUS)
-          .then((onboardingStatus) =>
-            onboardingStatus.organization
-              ? fetchProviderAvailability(
-                  orgClient.request,
-                  onboardingStatus.organization.id
-                ).catch(() => null)
-              : null
-          )
-      : Promise.resolve(null);
+  // Provider access serves only Ramps (the fiat rails), so where Ramps does not run here, its
+  // two reads are skipped.
+  const providerAccessPromise = rampsOffered
+    ? orgClient
+        .fetch<OnboardingStatusResponse>("/v1/onboarding/status")
+        .catch(() => UNLINKED_ONBOARDING_STATUS)
+        .then((onboardingStatus) =>
+          onboardingStatus.organization
+            ? fetchProviderAvailability(orgClient.request, onboardingStatus.organization.id).catch(
+                () => null
+              )
+            : null
+        )
+    : Promise.resolve(null);
   const [
     issuedTokenSymbolsResult,
     counterpartiesResult,
@@ -70,7 +67,6 @@ export async function loadPaymentsActionPageData(
     issuedTokenSymbolsByMint: Object.fromEntries(
       (issuedTokenSymbolsResult.data ?? []).map((token) => [token.mintAddress, token.symbol])
     ),
-    enabledComplianceProviders: providerAccess?.enabledComplianceProviders ?? [],
     enabledRampProviders,
     rampProviderAccess: providerAccess
       ? filterEnabledRampProviderAccess(providerAccess.rampProviderAccess, enabledRampProviders)

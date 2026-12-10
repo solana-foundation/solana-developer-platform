@@ -7,8 +7,7 @@ The core Solana Developer Platform API, built as a Node.js service with Postgres
 The SDP API provides a unified interface for blockchain operations on Solana, including:
 - **Wallets & Custody** — create and manage wallets with the built-in local signer or a custodial integration (Privy, Coinbase CDP, Turnkey, Fireblocks, Para, DFNS, IBM Digital Asset Haven, Utila).
 - **Token Issuance** — mint, freeze, and manage SPL tokens
-- **Payments** — send SOL and SPL token transfers with compliance screening
-- **Compliance** — AML/KYC screening via TRM, Chainalysis, Elliptic, or Range
+- **Payments** — send SOL and SPL token transfers
 - **On/Off Ramps:** integrate fiat on/off-ramps via MoonPay or Stripe
 - **Earn:** discover yield strategies and build self-custodial deposit or withdrawal transactions
 - **Organizations & Projects** — multi-tenant project management with API key authentication
@@ -18,16 +17,15 @@ The SDP API provides a unified interface for blockchain operations on Solana, in
 The API exposes these public REST endpoints. Most require an API key or Clerk session
 token; every Earn route does.
 
-| Family         | Path                      | Use Case                                                              |
-| -------------- | ------------------------- | --------------------------------------------------------------------- |
-| **Health**     | `GET /health`             | Health check (no auth)                                                |
-| **Wallets**    | `POST/GET /v1/wallets/*`  | Create, list, manage wallets                                          |
-| **Issuance**   | `POST/GET /v1/issuance/*` | Mint and manage tokens                                                |
-| **Payments**   | `POST/GET /v1/payments/*` | Transfer funds                                                        |
-| **Compliance** | `POST /v1/compliance/*`   | Screen addresses/transactions                                         |
-| **Projects**   | `POST/GET /v1/projects/*` | Manage API projects                                                   |
-| **API Keys**   | `POST/GET /v1/api-keys/*` | Create and manage API keys                                            |
-| **Earn**       | `GET/POST /v1/earn/*`     | Discover strategies, build transactions, and manage tracked positions |
+| Family       | Path                      | Use Case                                                              |
+| ------------ | ------------------------- | --------------------------------------------------------------------- |
+| **Health**   | `GET /health`             | Health check (no auth)                                                |
+| **Wallets**  | `POST/GET /v1/wallets/*`  | Create, list, manage wallets                                          |
+| **Issuance** | `POST/GET /v1/issuance/*` | Mint and manage tokens                                                |
+| **Payments** | `POST/GET /v1/payments/*` | Transfer funds                                                        |
+| **Projects** | `POST/GET /v1/projects/*` | Manage API projects                                                   |
+| **API Keys** | `POST/GET /v1/api-keys/*` | Create and manage API keys                                            |
+| **Earn**     | `GET/POST /v1/earn/*`     | Discover strategies, build transactions, and manage tracked positions |
 
 ## Internal Routes (Maintainers Only)
 
@@ -250,23 +248,15 @@ organization. To turn one off for a single organization, set its override to
 Set it in the Clerk dashboard (Organizations → your org → Metadata → Private;
 the `organization.updated` webhook syncs it).
 Choosing that provider then returns `403 Local is turned off for this organization.`
-Compliance providers stay off until an override sets them to `true`.
 
 For the Clerk side of a local run (account creation, session token customization, webhook
 relay via an ngrok tunnel), follow [`docs/clerk-setup.md`](docs/clerk-setup.md).
 SDP creates organizations and their memberships (ADR 0012); the Clerk webhook only
 syncs the name, slug and entitlements of organizations SDP already knows.
 
-### Optional: Compliance & Ramp Integrations
+### Optional: Ramp Integrations
 
 ```bash
-# AML/KYC screening (pick one provider)
-TRM_API_KEY=your_key
-# OR
-CHAINALYSIS_API_KEY=your_key
-# OR
-ELLIPTIC_API_TOKEN=your_token
-
 # Fiat ramps: <PROVIDER>_<MODE>_<ROLE>; .env.local.example lists the PRODUCTION names
 MOONPAY_SANDBOX_API_KEY=pk_test_...
 MOONPAY_SANDBOX_SECRET_KEY=sk_test_...

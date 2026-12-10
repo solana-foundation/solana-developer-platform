@@ -1,5 +1,5 @@
 import type { CustodyProvider } from "@sdp/types/custody";
-import type { ComplianceProviderId, RampProviderId } from "@sdp/types/provider-access";
+import type { RampProviderId } from "@sdp/types/provider-access";
 import type { Context } from "hono";
 import { z } from "zod";
 import {
@@ -17,12 +17,11 @@ import {
 } from "@/services/provider-credential-submission.service";
 import type { Env } from "@/types/env";
 
-const PROVIDER_SETUP_FAMILIES = ["custody", "compliance", "ramps"] as const;
+const PROVIDER_SETUP_FAMILIES = ["custody", "ramps"] as const;
 export type ProviderSetupFamily = (typeof PROVIDER_SETUP_FAMILIES)[number];
 
 type ProviderIdByFamily = {
   custody: CustodyProvider;
-  compliance: ComplianceProviderId;
   ramps: RampProviderId;
 };
 
@@ -140,16 +139,6 @@ interface ProviderConfigurationCheckResult {
   checkedAt: string;
 }
 
-function complianceConfigurationCheck(provider: ComplianceProviderId) {
-  return (input: ProviderConfigurationCheckInput): ProviderConfigurationCheckResult => ({
-    kind: "configuration",
-    status: isProviderConfigured(input.env, "compliance", provider, input.testMode)
-      ? "configured"
-      : "not_configured",
-    checkedAt: new Date().toISOString(),
-  });
-}
-
 function rampConfigurationCheck(provider: RampProviderId) {
   return (input: ProviderConfigurationCheckInput): ProviderConfigurationCheckResult => ({
     kind: "configuration",
@@ -158,15 +147,6 @@ function rampConfigurationCheck(provider: RampProviderId) {
       : "not_configured",
     checkedAt: new Date().toISOString(),
   });
-}
-
-function complianceSetup<const Provider extends ComplianceProviderId>(provider: Provider) {
-  return {
-    family: "compliance",
-    provider,
-    setupMode: "contact",
-    checkConnection: complianceConfigurationCheck(provider),
-  } as const;
 }
 
 function rampSetup<const Provider extends RampProviderId>(provider: Provider) {
@@ -218,12 +198,6 @@ export const PROVIDER_SETUP_REGISTRY = {
     dfns: { family: "custody", provider: "dfns", setupMode: "contact" },
     ibm_haven: { family: "custody", provider: "ibm_haven", setupMode: "contact" },
     utila: { family: "custody", provider: "utila", setupMode: "contact" },
-  },
-  compliance: {
-    range: complianceSetup("range"),
-    elliptic: complianceSetup("elliptic"),
-    trm: complianceSetup("trm"),
-    chainalysis: complianceSetup("chainalysis"),
   },
   ramps: {
     moonpay: rampSetup("moonpay"),

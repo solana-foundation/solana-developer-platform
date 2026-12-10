@@ -1,6 +1,5 @@
 import { CUSTODY_PROVIDERS, type CustodyMode, type CustodyProvider } from "@sdp/types/custody";
 import {
-  COMPLIANCE_PROVIDERS,
   EARN_PROVIDERS,
   RAMP_PROVIDERS,
   resolveOrganizationProviderEntitlements,
@@ -76,12 +75,6 @@ const providerEnvKeys = [
   "UTILA_SERVICE_ACCOUNT_EMAIL",
   "UTILA_SERVICE_ACCOUNT_PRIVATE_KEY",
   "UTILA_VAULT_ID",
-  "RANGE_API_KEY",
-  "ELLIPTIC_API_TOKEN",
-  "ELLIPTIC_API_KEY",
-  "ELLIPTIC_API_SECRET",
-  "TRM_API_KEY",
-  "CHAINALYSIS_API_KEY",
   "MOONPAY_SANDBOX_API_KEY",
   "MOONPAY_SANDBOX_SECRET_KEY",
   "MOONPAY_SANDBOX_WEBHOOK_SECRET",
@@ -115,7 +108,6 @@ function setBaseProviderEnv(): void {
   writeProviderEnv({
     PRIVY_APP_ID: "privy_test_app",
     PRIVY_APP_SECRET: "privy_test_secret",
-    RANGE_API_KEY: "range_test_key",
     MOONPAY_SANDBOX_API_KEY: "pk_test_moonpay",
     MOONPAY_SANDBOX_SECRET_KEY: "sk_test_moonpay",
     MOONPAY_SANDBOX_WEBHOOK_SECRET: "wk_test_moonpay",
@@ -217,7 +209,7 @@ describe("provider-availability.service", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
   });
 
-  it("entitles every custody provider and no compliance provider without overrides", () => {
+  it("entitles every custody provider without overrides", () => {
     const resolved = resolveOrganizationProviderEntitlements(undefined);
 
     // Exhaustive on purpose: a new custody provider must show up here as a failing
@@ -233,29 +225,22 @@ describe("provider-availability.service", () => {
       ibm_haven: true,
       utila: true,
     });
-    expect(resolved.compliance).toEqual({
-      range: false,
-      elliptic: false,
-      trm: false,
-      chainalysis: false,
-    });
   });
 
   it("applies an organization's overrides over each family's default", () => {
     const resolved = resolveOrganizationProviderEntitlements({
       custody: { dfns: false },
-      compliance: { range: true },
       ramps: { moonpay: false },
     });
 
     expect(resolved.custody.dfns).toBe(false);
     expect(resolved.custody.privy).toBe(true);
-    expect(resolved.compliance.range).toBe(true);
-    expect(resolved.compliance.elliptic).toBe(false);
     expect(resolved.ramps).toEqual({ moonpay: false, stripe: true });
   });
 
   it("marks providers available only when the organization is entitled and the environment is configured", async () => {
+    await disableCustodyEntitlement("coinbase_cdp");
+
     const availability = await getProviderAvailability(
       env,
       getDb(env),
@@ -269,14 +254,13 @@ describe("provider-availability.service", () => {
       configured: true,
       enabled: true,
     });
-    expect(availability.providers.custody.coinbase_cdp.enabled).toBe(true);
-    expect(availability.providers.custody.turnkey.enabled).toBe(true);
-    expect(availability.providers.custody.para.enabled).toBe(true);
-    expect(availability.providers.compliance.range).toEqual({
+    expect(availability.providers.custody.coinbase_cdp).toEqual({
       entitled: false,
       configured: true,
       enabled: false,
     });
+    expect(availability.providers.custody.turnkey.enabled).toBe(true);
+    expect(availability.providers.custody.para.enabled).toBe(true);
     expect(availability.providers.ramps.moonpay).toEqual({
       entitled: true,
       configured: true,
@@ -354,12 +338,6 @@ describe("provider-availability.service", () => {
     for (const provider of enabledManagedOnlyCustody) {
       expect(onStable.providers.custody[provider]).toEqual({
         ...onExperimental.providers.custody[provider],
-        enabled: false,
-      });
-    }
-    for (const provider of COMPLIANCE_PROVIDERS) {
-      expect(onStable.providers.compliance[provider]).toEqual({
-        ...onExperimental.providers.compliance[provider],
         enabled: false,
       });
     }
@@ -456,7 +434,6 @@ describe("provider-availability.service", () => {
       configured: false,
       enabled: false,
     });
-    expect(availability.providers.compliance.range.entitled).toBe(false);
   });
 
   it("defaults to enterprise and clears provider overrides when Clerk metadata is absent", async () => {

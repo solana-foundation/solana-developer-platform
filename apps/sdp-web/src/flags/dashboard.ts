@@ -8,8 +8,6 @@ import {
 import { isRampsEnabled } from "./ramps";
 
 export type DashboardFlags = {
-  /** Compliance integrations show whenever the deployment's release channel runs the Compliance module. */
-  compliance: boolean;
   custody: boolean;
   dvp: boolean;
   earn: boolean;
@@ -57,7 +55,6 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
   ]);
 
   return {
-    compliance: isModuleInDeploymentReleaseChannel("compliance"),
     // Custody and Payments are `stable` and have no flag of their own: the release channel alone decides (HOO-1956).
     custody: isModuleInDeploymentReleaseChannel("custody"),
     dvp: dvpEnabled,

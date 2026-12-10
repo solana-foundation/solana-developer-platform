@@ -45,9 +45,9 @@ two 0007s), so cite the file name and the bold bullet, for example
 - **Source:** `adr/0005-release-channels.md`; code-standards "Release-channel
   gating"; AGENTS.md "Public vs internal surfaces".
 - **Verify:** scanner A1 prints the maturity, the mount line, the gate function,
-  the env keys its kill switch reads and the dashboard flag. Issuance, custody
-  and compliance mount behind `requireModule`; Earn, DvP, Private Channels and
-  Rings use their own `require<Module>Feature`.
+  the env keys its kill switch reads and the dashboard flag. Issuance and
+  custody mount behind `requireModule`; Earn, DvP, Private Channels and Rings
+  use their own `require<Module>Feature`.
 - **Done:** `v1.use("/<module>/*", requireModule("<module>"))` before the route,
   the kill switch after it; `api/routes/route-modules.test.ts` (each channel
   refuses the routes of a module it leaves out) stays green; a dashboard test

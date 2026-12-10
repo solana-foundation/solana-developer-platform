@@ -16,7 +16,6 @@
   "/openapi.json": "exact",
   "/pay": "prefix",
   "/v1/api-keys": "prefix",
-  "/v1/compliance": "prefix",
   "/v1/counterparties": "prefix",
   "/v1/dvp": "prefix",
   "/v1/earn": "prefix",
