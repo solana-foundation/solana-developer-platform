@@ -4,8 +4,12 @@ import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { GcpSecretManagerCredentialSecretStore } from "@/services/credential-secret-store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
+import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env as baseEnv } from "@/test/helpers/env";
-import { seedFireblocksTransfer } from "@/test/helpers/fireblocks-transfers";
+import {
+  seedFireblocksTransfer,
+  TEST_FIREBLOCKS_INTENT,
+} from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { cleanupRetiredProviderCredentialSecrets } from "./cleanup-provider-credential-secrets";
@@ -43,9 +47,9 @@ async function insertCredential(params: {
   await db().execute(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source, storage_backend,
-       secret_ref, secret_version_ref, encrypted_secret_payload, status,
+       secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
        secret_retention_expires_at, created_by, secret_next_scan_at
-     ) VALUES (?, ?, ?, ?, 'Test', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
+     ) VALUES (?, ?, ?, ?, 'Test', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
     [
       params.id,
       ORG,
@@ -55,6 +59,7 @@ async function insertCredential(params: {
       gcp ? secretRef(params.id) : null,
       gcp ? versionRef(params.id) : null,
       gcp ? null : "v2.ciphertext",
+      testCredentialFingerprint(params.provider, params.id),
       params.status ?? "active",
       params.retentionExpiresAt ?? null,
       USER,
@@ -72,10 +77,19 @@ async function insertCustodyConnection(
   await db().execute(
     `INSERT INTO custody_connections (
        id, organization_id, project_id, provider, scope, provider_credential_id,
-       provider_credential_scope_key, status, last_check_status, last_check_at, activated_at,
-       created_by
-     ) VALUES (?, ?, ?, ?, 'project', ?, ?, 'active', 'success', sdp_iso_now(), sdp_iso_now(), ?)`,
-    [id, ORG, PROJECT, provider, credentialId, PROJECT, USER]
+       provider_credential_scope_key, fireblocks_vault_account_id, status, last_check_status,
+       last_check_at, activated_at, created_by
+     ) VALUES (?, ?, ?, ?, 'project', ?, ?, ?, 'active', 'success', sdp_iso_now(), sdp_iso_now(), ?)`,
+    [
+      id,
+      ORG,
+      PROJECT,
+      provider,
+      credentialId,
+      PROJECT,
+      provider === "fireblocks" ? TEST_FIREBLOCKS_INTENT.vaultAccountId : null,
+      USER,
+    ]
   );
 }
 
@@ -604,10 +618,10 @@ describe("retireDeletedOrganizationSecrets", () => {
     await db().execute(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         encrypted_secret_payload, status, created_by
+         encrypted_secret_payload, credential_fingerprint, status, created_by
        ) VALUES ('cred_other', ?, ?, 'privy', 'Other', 'project', 'stored', 'encrypted_db',
-         'v2.other', 'active', ?)`,
-      [other, `${PROJECT}_other`, USER]
+         'v2.other', ?, 'active', ?)`,
+      [other, `${PROJECT}_other`, testCredentialFingerprint("privy", "cred_other"), USER]
     );
     await seedSecrets();
     await markDeleted();

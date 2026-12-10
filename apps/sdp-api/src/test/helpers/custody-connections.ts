@@ -1,9 +1,10 @@
-import type {
-  ByokCustodyProvider,
-  CustodyConnectionCheckStatus,
-  CustodyConnectionLifecycle,
-  CustodyProvider,
-  ProviderCredentialStatus,
+import {
+  type ByokCustodyProvider,
+  type CustodyConnectionCheckStatus,
+  type CustodyConnectionLifecycle,
+  type CustodyProvider,
+  isByokCustodyProvider,
+  type ProviderCredentialStatus,
 } from "@sdp/types/custody";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import {
@@ -33,6 +34,20 @@ export interface TestStoredProviderCredential {
   lastValidatedAt: string | null;
   deactivatedAt: string | null;
   createdBy: string | null;
+}
+
+/**
+ * The fingerprint a seeded credential row holds: a Privy or Fireblocks credential holds one,
+ * which a live row requires, and any other provider's holds none.
+ * @param provider - The credential's provider.
+ * @param credentialId - The credential's id, which the fingerprint is derived from.
+ * @returns The value for the row's `credential_fingerprint` column.
+ */
+export function testCredentialFingerprint(
+  provider: CustodyProvider | "helius_rings",
+  credentialId: string
+): string | null {
+  return isByokCustodyProvider(provider) ? `sha256:${credentialId}` : null;
 }
 
 export interface TestCustodyConnection {
