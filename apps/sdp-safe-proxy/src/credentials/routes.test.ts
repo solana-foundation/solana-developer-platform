@@ -308,7 +308,7 @@ it("answers generate with the key an overlapping repeat stored while its own key
     format: "der",
   });
   assert.ok(csrParts(csrPem).publicKeyInfo.equals(storedKey), "the CSR names the stored key");
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 1);
 });
 
 it("answers 500 when version 1 is still absent after generate's create succeeds", async (t) => {
