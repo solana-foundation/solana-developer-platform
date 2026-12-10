@@ -73,6 +73,7 @@ export function heldByAnyLinkedClerkUser(
  * @param params.organizationId - The SDP organization.
  * @param params.userId - The SDP person Clerk no longer lists.
  * @param params.heldInClerk - Reads, through the open transaction, whether Clerk lists the person in the organization now.
+ * @param params.keepInvitations - Leaves pending invitations alone (see mirrorClerkMembershipDeletion).
  */
 export async function auditedMembershipDeletionMirror(
   c: AppContext,
@@ -80,6 +81,7 @@ export async function auditedMembershipDeletionMirror(
     organizationId: string;
     userId: string;
     heldInClerk: (tx: DatabaseExecutor) => Promise<boolean>;
+    keepInvitations?: boolean;
   }
 ): Promise<void> {
   await new AuditService(getDb(c.env)).logWithin(c, async (tx) => {
@@ -140,9 +142,14 @@ function membershipDeletionMirrorAuditEntry(
  *
  * @param c - The request context.
  * @param clerkUserId - The Clerk user Clerk deleted.
+ * @param options.keepInvitations - Leaves pending invitations alone: set when the deletion is found late, at the sign-in of the person's new Clerk user, whose invitations are their own.
  * @returns Whether SDP had linked the Clerk user; false means nothing was stored.
  */
-export async function mirrorDeletedClerkUser(c: AppContext, clerkUserId: string): Promise<boolean> {
+export async function mirrorDeletedClerkUser(
+  c: AppContext,
+  clerkUserId: string,
+  options: { keepInvitations?: boolean } = {}
+): Promise<boolean> {
   // Recorded first, under the Clerk user's lock, with the mapping read there:
   // a mapping written while this waited is still found and cleaned up, and
   // none can be written after (HOO-2303).
@@ -154,6 +161,7 @@ export async function mirrorDeletedClerkUser(c: AppContext, clerkUserId: string)
     await auditedMembershipDeletionMirror(c, {
       organizationId,
       userId,
+      keepInvitations: options.keepInvitations,
       heldInClerk: heldByAnyLinkedClerkUser(c, {
         clerkOrganizationId: await findClerkOrganizationId(getDb(c.env), organizationId),
         userId,
@@ -207,7 +215,10 @@ export async function mirrorMissedClerkUserDeletions(
     if (await clerkUserExists(clerk, clerkUserId)) {
       continue;
     }
-    if (await mirrorDeletedClerkUser(c, clerkUserId)) {
+    // An invitation pending now may have been sent to this person after the old
+    // Clerk user was deleted; the new Clerk user holds the same verified email,
+    // so it is theirs to accept.
+    if (await mirrorDeletedClerkUser(c, clerkUserId, { keepInvitations: true })) {
       mirrored.push(clerkUserId);
     }
   }

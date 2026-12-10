@@ -84,10 +84,11 @@ calls admin can always write memberships.
   that failed for good) is caught the first time a new Clerk user with the same
   verified email reaches SDP, at sign-in or on `user.created`: SDP asks Clerk
   for each earlier Clerk user linked to that person and mirrors the deletion of
-  any Clerk no longer has, before linking the new one.
+  any Clerk no longer has, before linking the new one. Pending invitations
+  stay: one may have been sent to that address since, and it is theirs.
 - An `organization.deleted` that never arrives is caught when the creator next
   asks to create an organization: if Clerk answers 404 for the organization in
-  their slot, SDP mirrors the deletion (the same writes the webhook makes) and
+  their slot (active, or provisioning once mapped), SDP mirrors the deletion (the same writes the webhook makes) and
   the slot is free. Any other Clerk failure deletes nothing.
 - Repeating organization creation under the creator's organization name, while
   SDP still admits them, restores their Clerk membership if Clerk lost it. The

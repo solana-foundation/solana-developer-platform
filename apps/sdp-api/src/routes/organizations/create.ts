@@ -121,9 +121,11 @@ async function claimOrganization(
   params: { name: string; creatorUserId: string }
 ): Promise<OrganizationRow> {
   let existing = await insertClaim(db, params);
+  // A provisioning organization can be mapped to a Clerk organization already
+  // (its membership write failed), so Clerk is asked about it too.
   if (
-    existing.status === "active" &&
-    ((await releaseAbandonedSlot(db, existing.id, params)) ||
+    (existing.status === "active" && (await releaseAbandonedSlot(db, existing.id, params))) ||
+    ((existing.status === "active" || existing.status === "provisioning") &&
       (await mirrorMissedClerkOrganizationDeletion(c, existing.id)))
   ) {
     existing = await insertClaim(db, params);

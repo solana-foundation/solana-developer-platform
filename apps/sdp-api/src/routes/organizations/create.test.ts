@@ -238,12 +238,13 @@ describe("POST /v1/organizations", () => {
     });
 
     const requestsBefore = clerk.requests.length;
-    clerk.answer(membershipsPage(1));
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(1));
     const retried = await postOrganization(await signupHeaders(), NAME);
 
     expect(retried.status).toBe(201);
     expect(await retried.json()).toEqual(createdResponse(created.id));
     expect(clerk.requests.slice(requestsBefore)).toEqual([
+      { method: "GET", path: `/organizations/${CLERK_ORG_ID}`, body: null },
       { method: "GET", path: `${MEMBERSHIPS_PATH}?user_id=${CLERK_USER_ID}`, body: null },
     ]);
     expect(await storedState(created.id)).toEqual(activeState(created));
@@ -258,7 +259,12 @@ describe("POST /v1/organizations", () => {
     const headers = await signupHeaders();
     expect((await postOrganization(headers, NAME)).status).toBe(500);
     const created = await createdRow();
-    clerk.answer(membershipsPage(1), membershipsPage(1));
+    clerk.answer(
+      CLERK_ORGANIZATION_READ,
+      CLERK_ORGANIZATION_READ,
+      membershipsPage(1),
+      membershipsPage(1)
+    );
     const blocker = await holdTransaction(getDb(env), async (tx) => {
       await tx.execute("SELECT id FROM organizations WHERE id = ? FOR UPDATE", [created.id]);
     });
@@ -439,6 +445,35 @@ describe("POST /v1/organizations", () => {
     ).toEqual([{ status: "removed" }]);
   });
 
+  it("mirrors the deletion of a provisioning organization Clerk lost after its membership write failed", async () => {
+    clerk.answer(FIRST_SIGN_IN, CLERK_ORGANIZATION, membershipsPage(0), {
+      status: 500,
+      body: { errors: [{ code: "internal_clerk_error" }] },
+    });
+    expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(500);
+    const created = await createdRow();
+    const secondClerkOrgId = "org_clerk_second";
+    clerk.answer(
+      { status: 404, body: { errors: [{ code: "resource_not_found" }] } },
+      { status: 200, body: { id: secondClerkOrgId } },
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
+
+    const second = await postOrganization(await signupHeaders(), "Second Labs");
+
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ data: { clerkOrganizationId: secondClerkOrgId } });
+    expect(
+      await getDb(env).queryMany(
+        "SELECT name, status, created_by_user_id FROM organizations ORDER BY name"
+      )
+    ).toEqual([
+      { name: NAME, status: "deleted", created_by_user_id: created.created_by_user_id },
+      { name: "Second Labs", status: "active", created_by_user_id: created.created_by_user_id },
+    ]);
+  });
+
   it("deletes nothing when Clerk fails to answer whether it still has the organization", async () => {
     const { created } = await createActiveOrganization();
     const before = await storedState(created.id);
@@ -452,6 +487,22 @@ describe("POST /v1/organizations", () => {
 
   it("mirrors an earlier Clerk user Clerk deleted without telling SDP before a new one signs up under the same email", async () => {
     const { created } = await createActiveOrganization();
+    // Sent to the address after the old Clerk user was deleted: the person
+    // signing in again under it must still be able to accept it.
+    const inviteDb = getDb(env);
+    await inviteDb.batch([
+      inviteDb
+        .prepare(
+          `INSERT INTO organizations (id, name, slug, status) VALUES ('org_inviting', 'Inviting', 'inviting', 'active')`
+        )
+        .bind(),
+      inviteDb
+        .prepare(
+          `INSERT INTO invitations (id, organization_id, email, role, invited_by, expires_at, status)
+           VALUES ('inv_since_deletion', 'org_inviting', ?, 'member', ?, '2999-01-01T00:00:00.000Z', 'pending')`
+        )
+        .bind(EMAIL, created.created_by_user_id),
+    ]);
     const newClerkUserId = "user_clerk_signed_up_again";
     const newClerkOrgId = "org_clerk_signed_up_again";
     clerk.answer(
@@ -504,6 +555,9 @@ describe("POST /v1/organizations", () => {
           WHERE o.name = 'Second Labs'`
       )
     ).toEqual({ email: EMAIL });
+    expect(
+      await db.queryOne("SELECT status FROM invitations WHERE id = 'inv_since_deletion'")
+    ).toEqual({ status: "pending" });
   });
 
   it("rate-limits signup on the Clerk subject before writing the user or reaching Clerk", async () => {
