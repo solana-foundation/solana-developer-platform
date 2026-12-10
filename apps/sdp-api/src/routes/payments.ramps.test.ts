@@ -1325,6 +1325,13 @@ describe("Payments routes — ramps", () => {
   });
 
   describe("metered quotas", () => {
+    beforeEach(() => {
+      // Keep the seed and quota check in the same rate-limit window.
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      onTestFinished(() => clock.mockRestore());
+    });
+
     it("429s an estimate once the actor's metered quota is exhausted", async () => {
       await seedRateLimit(
         env,
