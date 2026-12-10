@@ -211,7 +211,7 @@ async function releaseAbandonedSlot(
 ): Promise<boolean> {
   const released = await db
     .prepare(
-      `UPDATE organizations SET created_by_user_id = NULL, updated_at = sdp_datetime_now()
+      `UPDATE organizations SET created_by_user_id = NULL, updated_at = sdp_iso_now()
         WHERE id = ? AND created_by_user_id = ? AND status = 'active'
           AND NOT EXISTS (
                 SELECT 1 FROM organization_members
