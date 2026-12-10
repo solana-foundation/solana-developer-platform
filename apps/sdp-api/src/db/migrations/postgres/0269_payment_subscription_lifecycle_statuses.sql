@@ -4,7 +4,7 @@
 -- `activation_sent`: the claimed plan saved its `createPlan` send, which may land.
 -- `authorizing`: a subscriber submitted their authorize transaction through SDP; it has not
 -- settled. `sent`: a collection attempt was broadcast and has not settled.
--- Each check is dropped and added again NOT VALID, so the add takes no blocking scan; 0267
+-- Each check is dropped and added again NOT VALID, so the add takes no blocking scan; 0270
 -- validates them.
 ALTER TABLE payment_subscription_plans
     DROP CONSTRAINT IF EXISTS payment_subscription_plans_status_check,

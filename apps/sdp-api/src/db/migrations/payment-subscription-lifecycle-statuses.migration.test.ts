@@ -32,7 +32,7 @@ import { env } from "@/test/helpers/env";
 
 /**
  * Each subscription lifecycle's status tuple, transition table and in-flight map in
- * `@sdp/types` against the status CHECK on its table (0266 and 0263): the three agree, terminal
+ * `@sdp/types` against the status CHECK on its table (0269 and 0266): the three agree, terminal
  * statuses allow no moves, an in-flight status always has a way out, and every other status is
  * named as one that rests until an API call or the chain moves it.
  */
@@ -160,9 +160,8 @@ describe.each(LIFECYCLES)("$table lifecycle", (lifecycle) => {
       expect(inFlight).not.toContain(status);
       expect(lifecycle.terminal).not.toContain(status);
     }
-    const open = lifecycle.statuses.filter(
-      (status) => !(lifecycle.terminal as readonly string[]).includes(status)
-    );
+    const terminal: readonly string[] = lifecycle.terminal;
+    const open = lifecycle.statuses.filter((status) => !terminal.includes(status));
     expect([...inFlight, ...resting].sort()).toEqual([...open].sort());
   });
 
