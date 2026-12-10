@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import useSWR, { type ScopedMutator, useSWRConfig } from "swr";
 import { afterEach, describe, expect, it } from "vitest";
 import { required } from "@/test/required";
@@ -16,7 +17,8 @@ const pending = () => new Promise<string>(() => {});
 function EarlierVisit({ onMutate }: { onMutate: (mutate: ScopedMutator) => void }) {
   const list = useSWR(apiKeysQueryKeys.list(), async () => "List before the edit");
   const detail = useSWR(apiKeysQueryKeys.detail("key_1"), async () => "Key before the edit");
-  onMutate(useSWRConfig().mutate);
+  const { mutate } = useSWRConfig();
+  useEffect(() => onMutate(mutate), [onMutate, mutate]);
   return <p>{`${list.data} / ${detail.data}`}</p>;
 }
 
