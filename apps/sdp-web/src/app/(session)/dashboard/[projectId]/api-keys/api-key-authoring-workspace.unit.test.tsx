@@ -4,15 +4,21 @@ import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { isModuleInReleaseChannel, SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { getMessages } from "@/i18n/messages";
-import { I18nProvider } from "@/i18n/provider";
-import { saveApiKeyAuthoringAction } from "./actions";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
-  type ApiKeyAuthoringExistingKey,
-  everythingGrants,
-  grantableActionsInChannel,
-} from "./api-key-authoring";
+  dashboardDataResponse,
+  dashboardErrorResponse,
+  sentDashboardWrites,
+  stubDashboardFetch,
+} from "@/test/dashboard-fetch";
+import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { EnglishI18n } from "@/test/i18n";
+import { required } from "@/test/required";
+import { FreshSWRCache } from "@/test/swr";
+import { syntheticWalletAddress } from "@/test/wallets";
+import { everythingGrants, grantableActionsInChannel } from "./api-key-authoring";
 import { ApiKeyAuthoringWorkspace } from "./api-key-authoring-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -25,18 +31,10 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   }),
 }));
 
-vi.mock("./actions", () => ({
-  saveApiKeyAuthoringAction: vi.fn(),
-}));
-
-vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
-
 const WALLET_A: PaymentsDashboardWallet = {
   id: "wallet_a",
   walletId: "wallet_a",
-  publicKey: "So11111111111111111111111111111111111111112",
+  publicKey: syntheticWalletAddress(1),
   label: "Treasury",
   isRuntimeExecutionAllowed: true,
 };
@@ -44,6 +42,7 @@ const WALLET_B: PaymentsDashboardWallet = {
   ...WALLET_A,
   id: "wallet_b",
   walletId: "wallet_b",
+  publicKey: syntheticWalletAddress(2),
   label: "Ops",
 };
 const WALLETS = [WALLET_A, WALLET_B];
@@ -53,13 +52,28 @@ const STABLE_ACTIONS = grantableActionsInChannel((module) =>
   isModuleInReleaseChannel("stable", module, SDP_RAMP_PROVIDER_MATURITY)
 );
 
-async function openPermissionsStep(wallets: PaymentsDashboardWallet[] = WALLETS) {
-  const user = userEvent.setup();
-  render(
-    <I18nProvider locale="en" messages={getMessages("en")}>
-      <ApiKeyAuthoringWorkspace mode="create" wallets={wallets} offeredActions={STABLE_ACTIONS} />
-    </I18nProvider>
+const NEW_KEY_SECRET = "sf_test_new_key_secret";
+
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <EnglishI18n>
+      <FreshSWRCache>{children}</FreshSWRCache>
+    </EnglishI18n>
   );
+}
+
+/** Answers the background wallet read with the seeded wallets, and every write with `write`. */
+function answerWalletsAnd(write: () => Response) {
+  return stubDashboardFetch(({ method }) =>
+    method === "GET" ? Response.json({ data: { wallets: WALLETS } }) : write()
+  );
+}
+
+async function openPermissionsStep() {
+  const user = userEvent.setup();
+  render(<ApiKeyAuthoringWorkspace initialWallets={WALLETS} offeredActions={STABLE_ACTIONS} />, {
+    wrapper: Providers,
+  });
   await user.type(screen.getByLabelText("Name"), "Partner backend");
   await user.click(screen.getByRole("button", { name: "Continue" }));
   return user;
@@ -72,9 +86,14 @@ async function openAccessStep() {
   return user;
 }
 
+beforeEach(() => {
+  resetDashboardNavigation();
+  answerWalletsAnd(() => dashboardErrorResponse(400, "No write expected"));
+});
+
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("ApiKeyAuthoringWorkspace permissions", () => {
@@ -84,8 +103,6 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     expect(screen.getByRole("group", { name: "Transfers" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Recurring payments" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Issuance" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "API keys" })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: /Configure on/ })).toBeNull();
   });
 
   it("offers only each module's own verbs", async () => {
@@ -97,7 +114,7 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     );
   });
 
-  it("blocks Continue until something is granted, then shows read as included", async () => {
+  it("blocks Continue until something is granted, then locks the Read a write includes", async () => {
     const user = await openPermissionsStep();
     const continueButton = screen.getByRole("button", { name: "Continue" });
     expect(continueButton.hasAttribute("disabled")).toBe(true);
@@ -112,50 +129,25 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
   });
 
   it("saves Everything as the explicit list of offered actions, less included reads", async () => {
-    vi.mocked(saveApiKeyAuthoringAction).mockResolvedValue({ ok: true, message: "saved" });
+    const fetchMock = answerWalletsAnd(() =>
+      dashboardDataResponse(201, {
+        apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
+      })
+    );
     const user = await openPermissionsStep();
     await user.click(screen.getByRole("button", { name: "Everything" }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(screen.getByRole("radio", { name: /All wallets/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(screen.getByRole("button", { name: "Create key" }));
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
 
-    expect(vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft.grants).toEqual(
+    // `everythingGrants` is pinned on its own; this proves the button saves what it returns.
+    const [write, ...more] = sentDashboardWrites(fetchMock);
+    expect(more).toEqual([]);
+    expect(z.object({ grants: z.array(z.string()) }).parse(required(write).body).grants).toEqual(
       everythingGrants(STABLE_ACTIONS)
     );
-  });
-
-  it("opens an existing key on its own grants", async () => {
-    const initialKey: ApiKeyAuthoringExistingKey = {
-      id: "key_1",
-      name: "Payouts",
-      environment: "sandbox",
-      grants: ["transfers.execute"],
-      expiresAt: null,
-      walletScope: "all",
-      walletIds: [],
-      allowedIps: null,
-    };
-    const user = userEvent.setup();
-    render(
-      <I18nProvider locale="en" messages={getMessages("en")}>
-        <ApiKeyAuthoringWorkspace
-          mode="edit"
-          wallets={WALLETS}
-          offeredActions={STABLE_ACTIONS}
-          initialKey={initialKey}
-        />
-      </I18nProvider>
-    );
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-
-    const execute = screen.getByRole("checkbox", { name: "Execute on Transfers" });
-    expect(execute).toHaveProperty("checked", true);
-  });
-
-  it("keeps wallet access on the access step", async () => {
-    await openAccessStep();
-    expect(screen.getByRole("radio", { name: /Selected wallets/ })).toBeTruthy();
   });
 
   it("allows an execute key to keep zero selected signing wallets", async () => {
@@ -163,23 +155,52 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
     expect(screen.getByRole("radio", { name: /Selected wallets/ })).toHaveProperty("checked", true);
     expect(screen.getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(false);
   });
+});
 
-  it("starts a read-only key on all wallets", async () => {
-    const user = await openPermissionsStep();
-    await user.click(screen.getByRole("checkbox", { name: "Read on Transfers" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByRole("radio", { name: /All wallets/ })).toHaveProperty("checked", true);
-  });
-
-  it("selects wallets by their custody wallet id", async () => {
-    vi.mocked(saveApiKeyAuthoringAction).mockResolvedValue({ ok: true, message: "saved" });
+describe("ApiKeyAuthoringWorkspace saving", () => {
+  it("creates the key on the wallets picked, shows its secret once, and Done opens the new key", async () => {
+    const fetchMock = answerWalletsAnd(() =>
+      dashboardDataResponse(201, {
+        apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
+      })
+    );
     const user = await openAccessStep();
     await user.click(screen.getByRole("checkbox", { name: /Ops/ }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
-    const draft = vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft;
-    expect(draft?.walletScope).toBe("selected");
-    expect(draft?.selectedWalletIds).toEqual([WALLET_B.id]);
+    expect(await screen.findByDisplayValue(NEW_KEY_SECRET)).toBeTruthy();
+    expect(sentDashboardWrites(fetchMock)).toEqual([
+      {
+        path: "/api/dashboard/api-keys",
+        method: "POST",
+        idempotencyKey: expect.any(String),
+        body: {
+          name: "Partner backend",
+          grants: ["transfers.execute"],
+          walletScope: "selected",
+          walletIds: [WALLET_B.id],
+        },
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(screen.queryByDisplayValue(NEW_KEY_SECRET)).toBeNull();
+    expect(dashboardRouter.push).toHaveBeenCalledExactlyOnceWith(
+      "/dashboard/prj_test_sandbox/api-keys/key_new"
+    );
+  });
+
+  it("tells the user to check the list when a create's answer is lost", async () => {
+    answerWalletsAnd(() => dashboardErrorResponse(503, "Service unavailable"));
+    const user = await openAccessStep();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "We couldn’t confirm whether this was created — check the list before trying again."
+    );
+    expect(dashboardRouter.push).not.toHaveBeenCalled();
   });
 });

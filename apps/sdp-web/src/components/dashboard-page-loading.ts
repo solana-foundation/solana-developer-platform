@@ -3,7 +3,6 @@
 import type { ComponentType } from "react";
 import DashboardLoading from "@/app/(session)/dashboard/[projectId]/(home)/loading";
 import AllowlistLoading from "@/app/(session)/dashboard/[projectId]/allowlist/loading";
-import ApiKeyEditLoading from "@/app/(session)/dashboard/[projectId]/api-keys/[keyId]/edit/loading";
 import { ApiKeysListSkeleton } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-page-skeletons";
 import ApiKeyNewLoading from "@/app/(session)/dashboard/[projectId]/api-keys/new/loading";
 import { HeliusRingsSkeleton } from "@/app/(session)/dashboard/[projectId]/helius-rings/helius-rings-skeleton";
@@ -141,8 +140,6 @@ function resolveCurrentPageLoadingComponent(
       return ApiKeysListSkeleton;
     case "api-key-new":
       return ApiKeyNewLoading;
-    case "api-key-edit":
-      return ApiKeyEditLoading;
     case "settings":
       return SettingsPageSkeleton;
     case "account":

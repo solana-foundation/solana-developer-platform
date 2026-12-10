@@ -26,7 +26,7 @@ import {
  * and a key may hold. Each verb is its own checkbox rather than one level
  * picker, so a module can hold `manage` and `execute` together (a recurring
  * payment's drafts and its activation are different decisions). Ticking
- * Manage or Execute shows Read as included. "None" is a row with nothing
+ * Manage or Execute shows Read checked and locked. "None" is a row with nothing
  * ticked; "Everything" writes out every offered action. Grants the deployment
  * does not offer (a module outside its release channel) are listed read-only
  * and kept by "Everything" and "Clear all" until removed one by one.
@@ -51,6 +51,7 @@ export function ApiKeyGrantPicker({
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-xl text-xs text-secondary">
+          {t("DashboardCustody.apiKeyGrantsImpliedHelper")}{" "}
           {t("DashboardCustody.apiKeyGrantsEverythingHelper")}
         </p>
         <div className="flex gap-2">
@@ -95,11 +96,7 @@ export function ApiKeyGrantPicker({
                   return (
                     <label
                       key={action}
-                      title={
-                        state === "implied"
-                          ? t("DashboardCustody.apiKeyGrantsImpliedHelper")
-                          : grantVerbDescription(verb, t)
-                      }
+                      title={grantVerbDescription(verb, t)}
                       className={cn(
                         "flex items-center gap-2 text-sm",
                         state === "implied" ? "text-tertiary" : "text-primary"
@@ -116,11 +113,6 @@ export function ApiKeyGrantPicker({
                         })}
                       />
                       {grantVerbLabel(verb, t)}
-                      {state === "implied" ? (
-                        <span className="text-xs text-muted">
-                          ({t("DashboardCustody.apiKeyGrantsImplied")})
-                        </span>
-                      ) : null}
                     </label>
                   );
                 })}

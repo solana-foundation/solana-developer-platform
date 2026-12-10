@@ -10,13 +10,13 @@ import {
   isActionInReleaseChannel,
   normalizeGrants,
 } from "@sdp/types/actions";
-import type { ApiKeyEnvironment, ApiKeyWalletScope } from "@sdp/types/api-keys";
+import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { SdpModule } from "@sdp/types/release-channels";
+import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 
 export const API_KEY_AUTHORING_STEPS = ["details", "permissions", "wallets", "review"] as const;
 
 export type ApiKeyAuthoringStep = (typeof API_KEY_AUTHORING_STEPS)[number];
-export type ApiKeyAuthoringMode = "create" | "edit";
 
 export interface ApiKeyAuthoringDraft {
   name: string;
@@ -28,19 +28,6 @@ export interface ApiKeyAuthoringDraft {
   grants: Action[];
   /** The key's IP allowlist as typed: one address or CIDR range per line. */
   allowedIps: string;
-}
-
-export interface ApiKeyAuthoringExistingKey {
-  id: string;
-  name: string;
-  environment: ApiKeyEnvironment;
-  grants: Action[];
-  expiresAt: string | null;
-  walletScope: ApiKeyWalletScope;
-  /** Custody wallet ids a selected key lists. */
-  walletIds: string[];
-  /** Null: the key may be used from any address. */
-  allowedIps: string[] | null;
 }
 
 export function createApiKeyAuthoringDraft(): ApiKeyAuthoringDraft {
@@ -212,7 +199,9 @@ export type EndpointWalletPayload =
   | { walletScope: "selected"; walletIds: string[] };
 
 /** The API's wallet fields: the scope, and for a selected key its custody wallet ids. */
-export function buildEndpointWalletPayload(draft: ApiKeyAuthoringDraft): EndpointWalletPayload {
+export function buildEndpointWalletPayload(
+  draft: Pick<ApiKeyAuthoringDraft, "walletScope" | "selectedWalletIds">
+): EndpointWalletPayload {
   if (draft.walletScope === "all") {
     return { walletScope: "all" };
   }
@@ -226,7 +215,7 @@ export function isAuthoringStepComplete(
 ): boolean {
   switch (step) {
     case "details":
-      return draft.name.trim().length > 0;
+      return draft.name.trim().length > 0 && invalidAllowedIps(draft.allowedIps).length === 0;
     case "permissions":
       return draft.grants.length > 0;
     case "wallets":
