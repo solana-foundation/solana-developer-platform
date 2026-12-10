@@ -689,7 +689,7 @@ export interface PaymentSubscriptionsRepository {
   }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   /**
    * A direct subscription's attempt under a collect's Idempotency-Key, in any status: a failed or
-   * skipped one answers the key too (migration 0271), so a retry never charges another period.
+   * skipped one answers the key too (migration 0274), so a retry never charges another period.
    */
   findDirectCollectionAttemptByIdempotencyKey(params: {
     organizationId: string;
