@@ -38,7 +38,6 @@ import {
   fireblocksByokEnv,
   fireblocksPath,
 } from "@/test/helpers/fireblocks-byok";
-import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { required } from "@/test/helpers/required";
@@ -160,7 +159,6 @@ function providerResponse(address = ADDRESS) {
 }
 
 beforeEach(async () => {
-  reuseOneFireblocksCsrKey();
   testEnv.SDP_RELEASE_CHANNEL = "experimental";
   safeProxy = await dashboard.start();
 });

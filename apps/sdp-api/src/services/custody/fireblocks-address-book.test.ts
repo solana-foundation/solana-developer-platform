@@ -15,7 +15,6 @@ import {
   fireblocksByokEnv,
   fireblocksPath,
 } from "@/test/helpers/fireblocks-byok";
-import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
 import { fromProvider } from "@/test/helpers/safe-proxy";
@@ -32,7 +31,6 @@ const dashboard = fireblocksByokDashboard(testEnv);
 const { session } = dashboard;
 
 beforeEach(async () => {
-  reuseOneFireblocksCsrKey();
   await dashboard.start();
 });
 afterEach(() => vi.restoreAllMocks());
