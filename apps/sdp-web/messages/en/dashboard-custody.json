@@ -729,7 +729,11 @@
       },
       "projects": {
         "label": "Projects",
-        "description": "Projects and provider availability."
+        "description": "Projects."
+      },
+      "integrations": {
+        "label": "Integrations",
+        "description": "The integrations catalog and its providers."
       },
       "members": {
         "label": "Members",

@@ -347,7 +347,7 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `recurring` | `recurring.read`, `recurring.manage`, `recurring.execute` | Recurring payments and their collection attempts; on experimental, also subscription plans and subscriptions |
 | `wallets` | `wallets.read`, `wallets.manage`, `wallets.execute` | Custody wallets and their balances |
 | `compliance` | `compliance.execute` | Address screening |
-| `projects` | `projects.read` | Projects and provider availability |
+| `integrations` | `integrations.read` | The integrations catalog and its providers |
 | `onramp` | `onramp.read`, `onramp.execute` | On-ramp currencies, estimates and quotes |
 | `offramp` | `offramp.read`, `offramp.execute` | Off-ramp currencies, estimates and quotes |
 | `ramp_transfers` | `ramp_transfers.manage` | Ramp transfer cancellation and sandbox simulation |
@@ -4279,7 +4279,7 @@ Source: https://platform.solana.com/docs/reference/api/integrations/list-integra
 
 Earn lists only the providers SDP offers. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `integrations.read` action.
 
 ## Responses
 
@@ -4443,7 +4443,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `projects.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `integrations.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -4558,9 +4558,9 @@ r = requests.get("https://sdp-api.solana.com/v1/integrations",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: projects.read",
+    "message": "Missing action: integrations.read",
     "details": {
-      "action": "projects.read"
+      "action": "integrations.read"
     }
   },
   "meta": {

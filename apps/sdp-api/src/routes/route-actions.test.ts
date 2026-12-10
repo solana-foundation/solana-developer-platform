@@ -222,7 +222,7 @@ function declaredAction(route: RegisteredRouteAuthorization): Action | null {
  * still refused; the test pins that it never answers 2xx.
  */
 const REFUSED_BEFORE_THE_ACTION =
-  /^(\/v1\/(api-keys|members|organizations|projects)|\/internal\/(playground|dashboard\/custody|dashboard\/helius-rings|dashboard\/wallets))(\/|$)/;
+  /^(\/v1\/(api-keys|members|organizations|projects)|\/internal\/(playground|dashboard\/changes|dashboard\/custody|dashboard\/helius-rings|dashboard\/wallets))(\/|$)/;
 
 /** The mounts above that refuse a key on every route, whatever its action. */
 const KEYLESS_MOUNTS =
