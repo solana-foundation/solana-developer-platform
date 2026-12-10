@@ -2,6 +2,7 @@
 
 import { useClerk } from "@clerk/nextjs";
 import { ORGANIZATION_NAME_MAX_LENGTH } from "@sdp/types/organizations";
+import { assertNever } from "@sdp/types/payments";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { useRouter } from "next/navigation";
@@ -9,6 +10,11 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { createOrganization } from "@/app/(session)/dashboard/create-organization-actions";
 import { useTranslations } from "@/i18n/provider";
+
+/** Naming a new organization, or offering the one the person already created. */
+type FormStep = { kind: "entry" } | { kind: "recovery"; organizationName: string };
+
+const ENTRY: FormStep = { kind: "entry" };
 
 /**
  * The "Name your organization" step for a signed-in person with no
@@ -23,7 +29,7 @@ export function CreateOrganizationForm() {
   const clerk = useClerk();
   const [name, setName] = useState("");
   const [isPending, startTransition] = useTransition();
-  const [alreadyCreated, setAlreadyCreated] = useState<string | null>(null);
+  const [step, setStep] = useState<FormStep>(ENTRY);
   const trimmedName = name.trim();
 
   const submit = (organizationName: string) => {
@@ -37,7 +43,7 @@ export function CreateOrganizationForm() {
       const result = await createOrganization(organizationName);
       if (!result.ok) {
         if (result.alreadyCreated) {
-          setAlreadyCreated(result.alreadyCreated.organizationName);
+          setStep({ kind: "recovery", organizationName: result.alreadyCreated.organizationName });
           return;
         }
         toast.error(t("Shared.SharedComponents.createOrganizationFailed", { error: result.error }));
@@ -46,6 +52,44 @@ export function CreateOrganizationForm() {
       await clerk.setActive({ organization: result.clerkOrganizationId });
       router.refresh();
     });
+  };
+
+  const renderStep = () => {
+    switch (step.kind) {
+      case "entry":
+        return (
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={trimmedName.length === 0}
+            loading={isPending}
+          >
+            {t("Shared.SharedComponents.createOrganizationSubmit")}
+          </Button>
+        );
+      case "recovery":
+        return (
+          <div className="flex flex-col gap-3">
+            <p role="status" className="text-body text-secondary">
+              {t("Shared.SharedComponents.organizationAlreadyCreated", {
+                organization: step.organizationName,
+              })}
+            </p>
+            <Button
+              type="button"
+              className="w-full"
+              loading={isPending}
+              onClick={() => submit(step.organizationName)}
+            >
+              {t("Shared.SharedComponents.openCreatedOrganization", {
+                organization: step.organizationName,
+              })}
+            </Button>
+          </div>
+        );
+      default:
+        return assertNever(step);
+    }
   };
 
   return (
@@ -70,38 +114,11 @@ export function CreateOrganizationForm() {
           disabled={isPending}
           onChange={(event) => {
             setName(event.target.value);
-            setAlreadyCreated(null);
+            setStep(ENTRY);
           }}
         />
       </div>
-      {alreadyCreated === null ? (
-        <Button
-          type="submit"
-          className="w-full"
-          disabled={trimmedName.length === 0}
-          loading={isPending}
-        >
-          {t("Shared.SharedComponents.createOrganizationSubmit")}
-        </Button>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <p role="status" className="text-body text-secondary">
-            {t("Shared.SharedComponents.organizationAlreadyCreated", {
-              organization: alreadyCreated,
-            })}
-          </p>
-          <Button
-            type="button"
-            className="w-full"
-            loading={isPending}
-            onClick={() => submit(alreadyCreated)}
-          >
-            {t("Shared.SharedComponents.openCreatedOrganization", {
-              organization: alreadyCreated,
-            })}
-          </Button>
-        </div>
-      )}
+      {renderStep()}
     </form>
   );
 }
