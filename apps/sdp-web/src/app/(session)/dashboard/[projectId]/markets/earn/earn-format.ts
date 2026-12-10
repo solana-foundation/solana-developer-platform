@@ -302,6 +302,31 @@ export function formatShareAmount(
 }
 
 /**
+ * A withdrawal's amount asked in a token, as its section counts it: the par intermediate as wYLDS,
+ * which the token list doesn't name, any other mint by its symbol.
+ *
+ * @param amount - The intent's token or intermediate amount.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount with its unit.
+ */
+export function formatAskedWithdrawal(
+  amount: {
+    readonly kind: "token" | "intermediate";
+    readonly mint: string;
+    readonly value: string;
+  },
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  const unit =
+    amount.kind === "intermediate"
+      ? t("DashboardEarn.parRedemption.intermediateUnit")
+      : tokenSymbol(amount.mint);
+  return formatTokenQuantity(amount.value, locale, unit);
+}
+
+/**
  * An amount in an operation's terms. A strategy's share token carries no symbol, so an amount in
  * the strategy's own share mint reads as shares; every other mint formats as itself, an unknown
  * one as its shortened address rather than a unit it might not be.

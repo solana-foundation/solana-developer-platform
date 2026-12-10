@@ -527,8 +527,29 @@ function strategyTokenTotal(
 }
 
 /**
+ * Net principal while a targeted read withholds the summary: the strategy's open positions' own
+ * `costBasis`, which that read states fresh, summed (null while any one is). The summary's total is
+ * the same sum, every claim on one holding included, so nothing moves when the next full read
+ * lands. Earned waits for that read: the summary counts a holding two positions claim at its value
+ * once, and the API holds earned back for 30 s after a movement anyway. Only where the last full
+ * read covered every cost basis, since the next one states no total otherwise, and never while
+ * balances still settle.
+ */
+function withheldCostBasis(
+  reads: Pick<StrategyRecordReads, "summary" | "lastCertifiedSummary" | "refreshing">,
+  open: readonly StrategyRecordPositionInput[],
+  tokenMint: string | undefined
+): string | undefined {
+  if (reads.summary !== undefined || reads.refreshing) return undefined;
+  if (reads.lastCertifiedSummary?.costBasisCoverage !== "complete") return undefined;
+  const held = open.filter((position) => position.tokenMint === tokenMint);
+  return signedSum(held.map((position) => position.costBasis));
+}
+
+/**
  * Earned and net principal for the strategy, by the rule the summaries follow: a figure the
- * latest full read states, else refreshing while the API withholds it only for a settlement
+ * latest full read states (net principal also while a targeted read withholds it:
+ * `withheldCostBasis`), else refreshing while the API withholds it only for a settlement
  * (`holdingsEarnedPending`), else unread.
  */
 function ledgerFigures(
@@ -540,12 +561,15 @@ function ledgerFigures(
     | "settlingStrategyKeys"
     | "feedPending"
     | "positionsError"
+    | "refreshing"
   >,
   strategy: Pick<HoldingsStrategy, "provider" | "providerReference">,
+  open: readonly StrategyRecordPositionInput[],
   tokenMint: string | undefined
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
   if (reads.positionsError) return { earned: UNREAD, deposited: UNREAD };
   const total = strategyTokenTotal(reads.summary, strategy, tokenMint);
+  const costBasis = total?.costBasis ?? withheldCostBasis(reads, open, tokenMint);
   const key = earnStrategyReferenceKey(strategy.provider, strategy.providerReference);
   const waiting = holdingsEarnedPending({
     summary: reads.summary,
@@ -560,7 +584,7 @@ function ledgerFigures(
   else if (reads.settlingStrategyKeys.has(key)) fallback = SETTLING;
   return {
     earned: total?.earned != null ? figure(total.earned) : fallback,
-    deposited: total?.costBasis != null ? figure(total.costBasis) : fallback,
+    deposited: costBasis != null ? figure(costBasis) : fallback,
   };
 }
 
@@ -621,7 +645,7 @@ export function strategyRecordHoldings(
       tokenMint,
       value,
       shares,
-      ...ledgerFigures(reads, strategy, tokenMint),
+      ...ledgerFigures(reads, strategy, open, tokenMint),
       wallets: position.unrecorded ? [] : recordWallets(open, byWallet, reads.refreshing),
     },
   };

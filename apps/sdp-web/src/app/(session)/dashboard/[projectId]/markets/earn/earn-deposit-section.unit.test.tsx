@@ -1,0 +1,948 @@
+// @vitest-environment jsdom
+
+import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { OPERATION_NETWORK_FEE_KIND, type Operation } from "@sdp/types/operations";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { SWRConfig } from "swr";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import * as earnOperations from "@/lib/earn-operations";
+import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import {
+  stubFundingWallets,
+  testFundingWallet,
+  testTokenBalance,
+} from "@/test/earn-funding-wallets";
+import { stubResizeObserver } from "@/test/resize-observer";
+import { earnVaultDepositOnlyEnvironment } from "./earn-deposit-availability";
+import { EarnDepositSection } from "./earn-deposit-section";
+import * as depositConsent from "./use-earn-deposit-consent";
+
+const mocks = vi.hoisted(() => ({
+  deposit: vi.fn(),
+  depositEligibility: vi.fn(),
+  submit: vi.fn(),
+  refresh: vi.fn(),
+  foreground: vi.fn<(foreground?: boolean) => void>(),
+  onClose: vi.fn(),
+}));
+const workspace = vi.hoisted(() => ({
+  selectedProjectId: "project",
+  sdpEnvironment: "sandbox",
+  flags: { custody: true },
+  dashboardAccess: { capabilities: { canManageCustody: true } },
+}));
+vi.mock("@/contexts/dashboard-workspace-context", () => ({
+  useOptionalDashboardWorkspace: () => workspace,
+}));
+vi.mock("next/navigation", () => import("@/test/next-navigation"));
+stubResizeObserver();
+
+const USDC = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const PYUSD = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+const DEVNET_USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+
+/** A Mainnet Kamino vault: deposits settle atomically, so other stablecoins swap in. */
+const steakhouse: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
+  ...earnStrategyParticipation("kamino"),
+  id: "strategy-steakhouse",
+  name: "Steakhouse USDC",
+  provider: "kamino",
+  providerReference: "vault",
+  sourceKind: "defi",
+  depositMints: [USDC],
+  apyType: "variable",
+  liquidityTerm: "instant",
+  status: "active",
+  depositSlippage: { quoteRequired: true, defaultToleranceBps: 50 },
+  withdrawalSlippage: null,
+  hostCluster: "mainnet-beta",
+  shareMint: "steakhouse-shares",
+  fundable: true,
+  feeSponsored: true,
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-01T00:00:00Z",
+  capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
+};
+
+/** A Devnet vault whose builder takes no tolerance, paid in its own token only. */
+const devnetVault: typeof steakhouse = {
+  ...steakhouse,
+  id: "strategy-devnet",
+  name: "Devnet USDC",
+  depositMints: [DEVNET_USDC],
+  depositSlippage: null,
+  hostCluster: "devnet",
+  shareMint: "devnet-shares",
+  feeSponsored: false,
+};
+
+/** A fund whose issuer clears each wallet before it may deposit. */
+const wisdomTree: typeof steakhouse = {
+  ...steakhouse,
+  ...earnStrategyParticipation("wisdomtree"),
+  id: "strategy-wisdomtree",
+  name: "WisdomTree Fund",
+  provider: "wisdomtree",
+  depositSlippage: null,
+  feeSponsored: false,
+  capabilities: {
+    deposit: true,
+    withdraw: true,
+    // Provider data, not a dashboard provider table: the section links whatever destination
+    // the strategy row publishes.
+    depositEligibilityOnboarding: {
+      label: "WisdomTree Connect",
+      url: "https://www.wisdomtreeconnect.com",
+    },
+  },
+};
+
+/** Holds USDC, and PYUSD in two rows the section adds up. */
+const treasury = testFundingWallet("wallet", "Treasury", [
+  testTokenBalance(USDC, "1234.5"),
+  testTokenBalance(PYUSD, "200"),
+  testTokenBalance(PYUSD, "50"),
+]);
+/** Holds only the strategy's own token. */
+const reserve = testFundingWallet("reserve", "Reserve", [testTokenBalance(USDC, "40")]);
+
+function deposit(strategy: typeof steakhouse, { canImportFireblocks = false } = {}) {
+  return (
+    <EnglishTestI18n>
+      <EarnDepositSection
+        strategy={strategy}
+        canImportFireblocks={canImportFireblocks}
+        onClose={mocks.onClose}
+      />
+    </EnglishTestI18n>
+  );
+}
+
+function renderDeposit(
+  strategy: typeof steakhouse = steakhouse,
+  options: { canImportFireblocks?: boolean } = {}
+) {
+  return render(deposit(strategy, options));
+}
+
+/** Renders over a cache of its own, so no eligibility verdict carries over from another test. */
+function renderWithFreshCache(strategy: typeof steakhouse) {
+  const cache = new Map();
+  return render(<SWRConfig value={{ provider: () => cache }}>{deposit(strategy)}</SWRConfig>);
+}
+
+/** The deposit Kamino prepares for 10 USDC, paid in the vault's own token. */
+function directDeposit(changes: Partial<Operation> = {}): Operation {
+  return {
+    id: "operation",
+    kind: "earn.deposit",
+    status: "prepared",
+    environment: "production",
+    intent: {
+      kind: "earn.deposit",
+      strategyId: steakhouse.id,
+      source: { walletId: "wallet" },
+      amount: { mint: USDC, value: "10" },
+      slippageBps: 50,
+    },
+    actionId: "action",
+    version: 1,
+    nextAction: { type: "submit" },
+    terms: {
+      expiresAt: null,
+      estimate: { mint: "steakhouse-shares", value: "9.5" },
+      minimum: { mint: "steakhouse-shares", value: "9.4" },
+      fees: [{ kind: OPERATION_NETWORK_FEE_KIND.sponsored, mint: SOL_MINT, value: "0.000005" }],
+      options: [],
+    },
+    buildRef: null,
+    resourceRef: null,
+    result: null,
+    canCancel: false,
+    cancelRequestedAt: null,
+    error: null,
+    createdAt: "2026-12-09T12:00:00.000Z",
+    updatedAt: "2026-12-09T12:00:00.000Z",
+    ...changes,
+  };
+}
+
+/** The deposit Kamino prepares for 10 PYUSD: a Jupiter swap into USDC, then the vault deposit. */
+function swapDeposit(): Operation {
+  return directDeposit({
+    intent: {
+      kind: "earn.deposit",
+      strategyId: steakhouse.id,
+      source: { walletId: "wallet" },
+      amount: { mint: PYUSD, value: "10" },
+      slippageBps: 2,
+    },
+    terms: {
+      expiresAt: null,
+      inputAmount: { mint: PYUSD, value: "10" },
+      swap: {
+        quotedOutput: { mint: USDC, value: "9.99" },
+        depositAmount: { mint: USDC, value: "9.98" },
+      },
+      estimate: { mint: "steakhouse-shares", value: "9.5" },
+      minimum: { mint: "steakhouse-shares", value: "9.4" },
+      fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005" }],
+      options: [],
+    },
+  });
+}
+
+async function choose(user: ReturnType<typeof userEvent.setup>, field: string, option: string) {
+  await user.click(screen.getByRole("combobox", { name: field }));
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+/** The line under the amount, which the field says describes it. */
+function amountHint(): string | null {
+  const id = screen.getByLabelText("Amount").getAttribute("aria-describedby");
+  return id === null ? null : (document.getElementById(id)?.textContent ?? null);
+}
+
+function depositForm(): HTMLFormElement {
+  const form = screen.getByLabelText("Amount").closest("form");
+  if (form === null) throw new Error("Expected the deposit form");
+  return form;
+}
+
+const review = () => screen.getByRole("button", { name: "Review" });
+const tolerance = () => screen.getByRole("button", { name: /^Slippage tolerance/ });
+const eligibility = () => screen.getByRole("status").textContent;
+
+/** The review's observation of the operation, as the shared feed would deliver a newer one. */
+let observe: ((operation: Operation) => void) | undefined;
+function observeOperation(next: Operation) {
+  const take = observe;
+  if (take === undefined) throw new Error("No review observes an operation yet");
+  act(() => take(next));
+}
+
+beforeEach(() => {
+  observe = undefined;
+  // The review shows the operation it was handed; the shared feed's reads are not under test.
+  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation(
+    (_id, initial, onUpdated, foreground) => {
+      observe = onUpdated;
+      mocks.foreground(foreground);
+      return {
+        operation: initial,
+        error: undefined,
+        refresh: async () => undefined,
+        update: async () => undefined,
+      };
+    }
+  );
+  vi.spyOn(earnDashboardClient, "deposit").mockImplementation(mocks.deposit);
+  vi.spyOn(earnDashboardClient, "depositEligibility").mockImplementation(mocks.depositEligibility);
+  vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
+  vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
+  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
+    status: "ready",
+    organization: "Acme",
+    country: "the United States",
+  });
+  stubFundingWallets(treasury, reserve);
+  workspace.sdpEnvironment = "sandbox";
+  workspace.dashboardAccess.capabilities.canManageCustody = true;
+  sessionStorage.clear();
+  resetIdempotencyKeyStoresForTests();
+  resetDashboardNavigation();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  for (const mock of Object.values(mocks)) mock.mockReset();
+});
+
+describe("Earn deposit section", () => {
+  it("names the strategy in its title and what the wallet holds under the amount", () => {
+    renderDeposit();
+    expect(screen.getByRole("region", { name: "Deposit into Steakhouse USDC" })).toBeDefined();
+    expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Treasury");
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
+    expect(amountHint()).toBe("1,234.5 USDC available");
+  });
+
+  it("fills Max with the chosen token's balance, its rows added up", async () => {
+    const user = userEvent.setup();
+    renderDeposit();
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    expect(amount.value).toBe("1234.5");
+    await choose(user, "Pay with", "PYUSD");
+    expect(amountHint()).toBe("More than the 250 PYUSD in this wallet.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    expect(amount.value).toBe("250");
+    expect(amountHint()).toBe("250 PYUSD available");
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("blocks more than the wallet holds and says how much it holds", async () => {
+    const user = userEvent.setup();
+    renderDeposit();
+    const amount = screen.getByLabelText("Amount");
+    await user.type(amount, "1234.51");
+    expect(amountHint()).toBe("More than the 1,234.5 USDC in this wallet.");
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await user.keyboard("{Backspace}");
+    expect(amountHint()).toBe("1,234.5 USDC available");
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("gates nothing on a balance that didn't load", async () => {
+    const user = userEvent.setup();
+    stubFundingWallets(testFundingWallet("wallet", "Treasury", undefined));
+    renderDeposit();
+    expect(amountHint()).toBe(
+      "This wallet's balance didn't load. SDP checks it when it prepares the deposit."
+    );
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    await user.type(screen.getByLabelText("Amount"), "5000");
+    expect(review().hasAttribute("disabled")).toBe(false);
+    await user.click(screen.getByRole("combobox", { name: "Pay with" }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(["USDC", "USDG", "PYUSD", "USDT"]);
+  });
+
+  it("names an amount left empty instead of preparing it", async () => {
+    renderDeposit();
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(amountHint()).toBe("Enter an amount");
+    expect(document.activeElement).toBe(screen.getByLabelText("Amount"));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a tolerance outside the allowed range open, unsendable and naming the range", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    expect(tolerance().textContent).toBe("0.5%");
+    await user.click(tolerance());
+    expect(screen.getByText("Allowed: 0% to 5%")).toBeDefined();
+    await user.click(screen.getByRole("radio", { name: "Custom" }));
+    const custom = screen.getByLabelText<HTMLInputElement>("Slippage tolerance, custom percentage");
+    // Custom starts from the tolerance on screen.
+    expect(custom.value).toBe("0.5");
+    await user.clear(custom);
+    await user.type(custom, "6");
+    expect(screen.getByRole("alert").textContent).toBe("Enter a percentage from 0% to 5%.");
+    expect(tolerance().textContent).toBe("Not set");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    // A tolerance the API would refuse is never left behind a closed row.
+    await user.click(tolerance());
+    expect(tolerance().getAttribute("aria-expanded")).toBe("true");
+    await user.clear(custom);
+    await user.type(custom, "0.75");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(tolerance().textContent).toBe("0.75%");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ slippageBps: 75 }),
+      expect.any(String)
+    );
+  });
+
+  it("retries a lost preparation as one request, whether 0.5% came from the preset or typed", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockRejectedValue(new Error("Response outcome unknown"));
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(await screen.findByText("Response outcome unknown")).toBeDefined();
+    await user.click(tolerance());
+    await user.click(screen.getByRole("radio", { name: "Custom" }));
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Slippage tolerance, custom percentage").value
+    ).toBe("0.5");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledTimes(2);
+    expect(mocks.deposit.mock.calls[1]).toEqual(mocks.deposit.mock.calls[0]);
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
+  });
+
+  it("says SDP pays the network fee only for a sponsored deposit that swaps nothing", async () => {
+    const user = userEvent.setup();
+    const view = renderDeposit();
+    expect(screen.getByText("Paid by SDP")).toBeDefined();
+    await choose(user, "Pay with", "PYUSD");
+    expect(screen.queryByText("Paid by SDP")).toBeNull();
+    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
+    view.unmount();
+    renderDeposit({ ...steakhouse, feeSponsored: false });
+    expect(screen.queryByText("Paid by SDP")).toBeNull();
+    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
+  });
+
+  it("falls back to the strategy's token and tolerance when the next wallet holds no swap source", async () => {
+    const user = userEvent.setup();
+    renderDeposit();
+    await choose(user, "Pay with", "PYUSD");
+    expect(
+      screen.getByText("Jupiter swaps PYUSD to USDC in the deposit transaction.")
+    ).toBeDefined();
+    // A swap opens on Jupiter's default tolerance, not the vault's.
+    expect(tolerance().textContent).toBe("0.02%");
+    await choose(user, "From", "Reserve");
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
+    expect(screen.queryByText(/Jupiter swaps/)).toBeNull();
+    expect(tolerance().textContent).toBe("0.5%");
+    expect(amountHint()).toBe("40 USDC available");
+  });
+
+  it("lists the ways to get another wallet under From and opens their pages", async () => {
+    const user = userEvent.setup();
+    renderDeposit(steakhouse, { canImportFireblocks: true });
+    await user.click(screen.getByRole("combobox", { name: "From" }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "Treasury",
+      "Reserve",
+      "Create a wallet",
+      "Import wallets from Fireblocks",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Import wallets from Fireblocks" }));
+    expect(dashboardRouter.push).toHaveBeenCalledExactlyOnceWith(
+      "/dashboard/prj_test_sandbox/integrations/fireblocks/connections/new"
+    );
+    // Leaving for another page chooses no wallet.
+    expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Treasury");
+    await choose(user, "From", "Create a wallet");
+    expect(dashboardRouter.push).toHaveBeenLastCalledWith(
+      "/dashboard/prj_test_sandbox/wallets/setup"
+    );
+  });
+
+  it("offers Import wallets from Fireblocks only where its page opens, and Create a wallet only to custody managers", async () => {
+    const user = userEvent.setup();
+    workspace.dashboardAccess.capabilities.canManageCustody = false;
+    renderDeposit(steakhouse, { canImportFireblocks: false });
+    await user.click(screen.getByRole("combobox", { name: "From" }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(["Treasury", "Reserve"]);
+  });
+
+  it("says a project with no custody wallet has none, and where a manager makes one", () => {
+    stubFundingWallets();
+    const view = renderDeposit();
+    expect(screen.getByText("No custody wallets yet")).toBeDefined();
+    expect(screen.getByText("Create a wallet to deposit into a strategy.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Create wallet" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/wallets/setup"
+    );
+    expect(review().hasAttribute("disabled")).toBe(true);
+
+    view.unmount();
+    workspace.dashboardAccess.capabilities.canManageCustody = false;
+    renderDeposit();
+    expect(screen.getByText("Create a wallet to deposit into a strategy.")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Create wallet" })).toBeNull();
+  });
+
+  it("prepares a deposit from the first eligible wallet in the strategy's own token", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit({ environment: "sandbox" }));
+    stubFundingWallets(
+      // A wallet SDP may not sign with is never offered.
+      {
+        ...testFundingWallet("cold", "Cold storage", [testTokenBalance(DEVNET_USDC, "500")]),
+        isRuntimeExecutionAllowed: false,
+      },
+      testFundingWallet("wallet", "Treasury", [testTokenBalance(DEVNET_USDC, "1000")])
+    );
+    renderDeposit(devnetVault);
+    expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Treasury");
+    // A builder that needs no floor takes no tolerance, so the section asks for none.
+    expect(screen.queryByRole("button", { name: /^Slippage tolerance/ })).toBeNull();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      {
+        strategyId: devnetVault.id,
+        source: { walletId: "wallet" },
+        amount: { mint: DEVNET_USDC, value: "10" },
+      },
+      expect.any(String)
+    );
+  });
+
+  it("sends the strategy's default tolerance, or the preset chosen instead", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    renderDeposit();
+    expect(tolerance().textContent).toBe("0.5%");
+    expect(tolerance().getAttribute("aria-expanded")).toBe("false");
+    await user.click(tolerance());
+    expect(tolerance().getAttribute("aria-expanded")).toBe("true");
+    await user.click(screen.getByRole("radio", { name: "1%" }));
+    expect(tolerance().textContent).toBe("1%");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ slippageBps: 100 }),
+      expect.any(String)
+    );
+  });
+
+  it("prepares a Mainnet deposit in the chosen stablecoin and reviews the swap before signing", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(swapDeposit());
+    stubFundingWallets(
+      testFundingWallet(
+        "wallet",
+        "Treasury",
+        (["USDC", "USDG", "PYUSD", "USDT"] as const).map((symbol) =>
+          testTokenBalance(WELL_KNOWN_TOKENS[symbol].mints["mainnet-beta"].address, "250")
+        )
+      )
+    );
+    renderDeposit();
+    await user.click(screen.getByRole("combobox", { name: "Pay with" }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(["USDC", "USDG", "PYUSD", "USDT"]);
+    await user.click(screen.getByRole("option", { name: "PYUSD" }));
+    expect(
+      screen.getByText("Jupiter swaps PYUSD to USDC in the deposit transaction.")
+    ).toBeDefined();
+    // A swap opens on Jupiter's default tolerance.
+    expect(tolerance().textContent).toBe("0.02%");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      {
+        strategyId: steakhouse.id,
+        source: { walletId: "wallet" },
+        amount: { mint: PYUSD, value: "10" },
+        slippageBps: 2,
+      },
+      expect.any(String)
+    );
+    // The route names the swap, then what enters the vault.
+    expect(await screen.findByText("Swap 10 PYUSD to 9.99 USDC on Jupiter")).toBeDefined();
+    expect(screen.getByText("Deposit 9.98 USDC into Steakhouse USDC")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    expect(
+      screen.getByText(
+        "The swap and deposit execute in one transaction. Any extra swap output stays in your wallet."
+      )
+    ).toBeDefined();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { hostCluster: "devnet", provider: "kamino" },
+    { hostCluster: "mainnet-beta", provider: "wisdomtree" },
+  ] as const)(
+    "offers direct funding for $provider on $hostCluster",
+    async ({ hostCluster, provider }) => {
+      const user = userEvent.setup();
+      const usdc = WELL_KNOWN_TOKENS.USDC.mints[hostCluster].address;
+      // Unread balances offer every funding mint, so only the cluster and settlement rules
+      // can narrow Pay with to the strategy's own token.
+      stubFundingWallets(testFundingWallet("wallet", "Treasury", undefined));
+      renderDeposit({
+        ...steakhouse,
+        ...earnStrategyParticipation(provider),
+        provider,
+        hostCluster,
+        depositMints: [usdc],
+      });
+      await user.click(screen.getByRole("combobox", { name: "Pay with" }));
+      const options = await screen.findAllByRole("option");
+      expect(options.map((option) => option.textContent)).toEqual(["USDC"]);
+      expect(screen.queryByText(/Jupiter swaps/)).toBeNull();
+    }
+  );
+
+  it("locks the deposit's choices while its preparation is in flight", async () => {
+    const pending = Promise.withResolvers<Operation>();
+    mocks.deposit.mockReturnValue(pending.promise);
+    renderDeposit();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    await act(async () => fireEvent.submit(depositForm()));
+    for (const label of ["From", "Pay with", "Amount"]) {
+      expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
+    }
+    expect(tolerance().hasAttribute("disabled")).toBe(true);
+    // Review spins in place, keeping its words.
+    expect(screen.getByRole("button", { name: /^Review/ }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => pending.resolve(directDeposit()));
+  });
+
+  it("never submits money on Enter", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(swapDeposit());
+    renderDeposit();
+    // Enter in the details step prepares the review, which signs and moves nothing.
+    await user.type(screen.getByLabelText("Amount"), "10{Enter}");
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    await user.keyboard("{Enter}");
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+  });
+
+  it("blocks preparation when its retry key cannot be saved", async () => {
+    const user = userEvent.setup();
+    // Replace the storage boundary itself: Storage's prototype can belong to a
+    // different jsdom realm under the current Node runtime.
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue({
+      length: 0,
+      key: () => null,
+      clear: () => {},
+      getItem: () => null,
+      removeItem: () => {},
+      setItem: () => {
+        throw new Error("Storage denied");
+      },
+    });
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    expect(screen.getByText(/Enable browser storage/)).toBeDefined();
+  });
+
+  it("warns before a mainnet-only strategy's first deposit in production", () => {
+    expect(earnVaultDepositOnlyEnvironment("jupiter_lend")).toBe("production");
+    workspace.sdpEnvironment = "production";
+    const view = renderDeposit({ ...steakhouse, provider: "jupiter_lend", name: "Jupiter USDC" });
+    expect(screen.getByText("No Sandbox rehearsal for this one")).toBeDefined();
+    expect(
+      screen.getByText("Jupiter USDC runs on mainnet only. Start with a small amount.")
+    ).toBeDefined();
+    view.unmount();
+    // Kamino runs on both clusters, so Sandbox could rehearse it.
+    renderDeposit();
+    expect(screen.queryByText("No Sandbox rehearsal for this one")).toBeNull();
+  });
+});
+
+describe("Earn deposit eligibility", () => {
+  it("blocks preparation while checking and when unapproved, and allows an explicit recheck", async () => {
+    const pending = Promise.withResolvers<{ eligible: boolean }>();
+    mocks.depositEligibility.mockReturnValueOnce(pending.promise);
+    renderWithFreshCache(wisdomTree);
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    expect(review().hasAttribute("disabled")).toBe(true);
+    expect(eligibility()).toBe("Checking this wallet's approval with the issuer…");
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ eligible: false }));
+    expect(eligibility()).toBe(
+      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+    );
+    expect(review().hasAttribute("disabled")).toBe(true);
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
+    expect(review().hasAttribute("disabled")).toBe(false);
+    mocks.deposit.mockResolvedValueOnce(directDeposit());
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+  });
+
+  it("links the issuer's own onboarding destination from the strategy's capability data", async () => {
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: false });
+    renderWithFreshCache(wisdomTree);
+    await act(async () => {});
+    expect(eligibility()).toBe(
+      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+    );
+    const link = screen.getByRole("link", { name: "Start onboarding with WisdomTree Connect" });
+    expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");
+  });
+
+  it("drops the first wallet's approval immediately on switching and fails closed on an outage", async () => {
+    const user = userEvent.setup();
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    renderWithFreshCache(wisdomTree);
+    await act(async () => {});
+    expect(review().hasAttribute("disabled")).toBe(false);
+    const pending = Promise.withResolvers<{ eligible: boolean }>();
+    mocks.depositEligibility.mockReturnValueOnce(pending.promise);
+    await choose(user, "From", "Reserve");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    expect(mocks.depositEligibility).toHaveBeenLastCalledWith({
+      strategyId: wisdomTree.id,
+      walletId: "reserve",
+    });
+    await act(async () => pending.reject(new Error("RPC unavailable")));
+    const unavailable =
+      "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.";
+    expect(eligibility()).toBe(unavailable);
+    expect(review().hasAttribute("disabled")).toBe(true);
+    mocks.depositEligibility.mockRejectedValueOnce(new Error("Still unavailable"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
+    expect(eligibility()).toBe(unavailable);
+    expect(review().hasAttribute("disabled")).toBe(true);
+    expect(mocks.deposit).not.toHaveBeenCalled();
+  });
+});
+
+describe("Earn deposit review", () => {
+  async function reviewSwap(user: ReturnType<typeof userEvent.setup>) {
+    mocks.deposit.mockResolvedValue(swapDeposit());
+    const view = renderDeposit();
+    await choose(user, "Pay with", "PYUSD");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await screen.findByRole("button", { name: "Deposit 10 PYUSD" });
+    return view;
+  }
+
+  it("reads a swap as its route, with no swap fee row, and deposits under the consent line", async () => {
+    const user = userEvent.setup();
+    await reviewSwap(user);
+    const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
+    expect(labels).toEqual([
+      "Route",
+      "You get",
+      "Slippage tolerance",
+      "Minimum shares received",
+      "Solana network fee",
+      "Account rent",
+      "Withdrawal",
+    ]);
+    const route = [...document.querySelectorAll("ol > li")].map((step) => step.textContent);
+    expect(route).toEqual([
+      "Swap 10 PYUSD to 9.99 USDC on Jupiter",
+      "Deposit 9.98 USDC into Steakhouse USDC",
+    ]);
+    expect(screen.getByText("9.5 shares")).toBeDefined();
+    expect(screen.getByText("9.4 shares")).toBeDefined();
+    const consent = screen.getByText(
+      "Kamino runs this strategy, not SDP. By depositing, Acme confirms it is based in the United States and may hold this product there."
+    );
+    const submit = screen.getByRole("button", { name: "Deposit 10 PYUSD" });
+    // The line the deposit agrees to sits right above the button that commits it.
+    expect(consent.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
+    await user.click(submit);
+    expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+      "operation",
+      { actionId: "action", version: 1 },
+      expect.any(String)
+    );
+  });
+
+  it("words the consent generally when SDP has no country, and holds the deposit while it reads", async () => {
+    const user = userEvent.setup();
+    const consent = vi.spyOn(depositConsent, "useEarnDepositConsent");
+    consent.mockReturnValue({ status: "ready", organization: undefined, country: undefined });
+    const view = await reviewSwap(user);
+    expect(
+      screen.getByText(
+        "Kamino runs this strategy, not SDP. By depositing, your organization confirms it is based in the country it gave SDP and may hold this product there."
+      )
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" }).hasAttribute("disabled")).toBe(
+      false
+    );
+    consent.mockReturnValue({ status: "loading" });
+    view.rerender(deposit(steakhouse));
+    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" }).hasAttribute("disabled")).toBe(
+      true
+    );
+    expect(screen.getByText(/runs this strategy/).getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("prepares live terms, then submits them only on a press of their own", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledTimes(1);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    // The quoted terms read beside the fields, which stay as entered.
+    expect(await screen.findByText("9.5 shares")).toBeDefined();
+    expect(screen.getByText("9.4 shares")).toBeDefined();
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
+    mocks.submit.mockResolvedValue(
+      directDeposit({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
+    );
+    await user.click(screen.getByRole("button", { name: "Deposit 10 USDC" }));
+    expect(mocks.submit).toHaveBeenCalledWith(
+      "operation",
+      { actionId: "action", version: 1 },
+      expect.any(String)
+    );
+    expect(screen.getByText("Depositing 10 USDC")).toBeDefined();
+  });
+
+  it("lets the quoted terms go when an input changes, so Review prepares again", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(await screen.findByText("9.5 shares")).toBeDefined();
+    await user.type(screen.getByLabelText("Amount"), "0");
+    expect(screen.queryByText("9.5 shares")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Deposit 10/ })).toBeNull();
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledTimes(2);
+    expect(mocks.deposit.mock.calls[1]?.[0]).toMatchObject({ amount: { value: "100" } });
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the visible review once and submits only the replacement action", async () => {
+    // Plain fake timers: the renewal is pinned to the millisecond, so only fireEvent drives it.
+    vi.useFakeTimers();
+    const initial = directDeposit();
+    initial.terms.fees = [
+      { kind: OPERATION_NETWORK_FEE_KIND.sponsored, mint: SOL_MINT, value: "0.000005001" },
+    ];
+    mocks.deposit.mockResolvedValue(initial);
+    const renewal = Promise.withResolvers<Operation>();
+    mocks.refresh.mockReturnValue(renewal.promise);
+    renderDeposit();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(screen.getByText("0.000005001 SOL")).toBeDefined();
+    expect(screen.getByText("Paid by SDP")).toBeDefined();
+    expect(screen.getByText("May apply if this transaction creates accounts")).toBeDefined();
+    // The open review joins the shared observation batch.
+    expect(mocks.foreground).toHaveBeenLastCalledWith(true);
+
+    await act(async () => vi.advanceTimersByTimeAsync(24_999));
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
+      "operation",
+      { actionId: "action", version: 1 },
+      expect.any(String)
+    );
+    expect(screen.getByRole("button", { name: "Deposit 10 USDC" }).hasAttribute("disabled")).toBe(
+      true
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      renewal.resolve(
+        directDeposit({
+          actionId: "renewed",
+          version: 2,
+          terms: {
+            ...initial.terms,
+            fees: [
+              { kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005021" },
+            ],
+          },
+        })
+      )
+    );
+    expect(screen.queryByText("0.000005001 SOL")).toBeNull();
+    expect(screen.getByText("0.000005021 SOL")).toBeDefined();
+    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
+    mocks.submit.mockResolvedValue(
+      directDeposit({ actionId: "renewed", version: 2, status: "queued" })
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deposit 10 USDC" })));
+    expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+      "operation",
+      { actionId: "renewed", version: 2 },
+      expect.any(String)
+    );
+  });
+});
+
+describe("Earn deposit outcome", () => {
+  async function submitDeposit(user: ReturnType<typeof userEvent.setup>, submitted: Operation) {
+    mocks.deposit.mockResolvedValue(directDeposit());
+    mocks.submit.mockResolvedValue(submitted);
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Deposit 10 USDC" }));
+  }
+
+  function outcome(): HTMLElement {
+    const band = document.querySelector<HTMLElement>("[data-earn-section-outcome]");
+    if (band === null) throw new Error("Expected the section's outcome");
+    return band;
+  }
+
+  it("replaces the form with Depositing, then Deposit confirmed with the transaction and Done", async () => {
+    const user = userEvent.setup();
+    await submitDeposit(
+      user,
+      directDeposit({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
+    );
+    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
+    expect(within(outcome()).getByText("Depositing 10 USDC")).toBeDefined();
+    expect(
+      within(outcome()).getByText(
+        "Kamino counts it once it reads it onchain. You can leave this page."
+      )
+    ).toBeDefined();
+    // The band takes the form's place, and focus, since the button pressed has gone.
+    expect(screen.queryByLabelText("Amount")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+    expect(document.activeElement).toBe(outcome());
+    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+    expect(screen.queryByRole("link", { name: "View transaction" })).toBeNull();
+
+    observeOperation(
+      directDeposit({
+        status: "completed",
+        nextAction: null,
+        result: {
+          positionId: "position",
+          signature: "5ignature",
+          source: { walletId: "wallet" },
+          settledAmount: { mint: USDC, value: "10" },
+          settlementOutcome: "delivered",
+        },
+      })
+    );
+    expect(outcome().dataset.earnSectionOutcome).toBe("landed");
+    expect(within(outcome()).getByText("Deposit confirmed")).toBeDefined();
+    expect(
+      within(outcome()).getByText("10 USDC is in Steakhouse USDC, from Treasury.")
+    ).toBeDefined();
+    expect(
+      within(outcome()).getByRole("link", { name: "View transaction" }).getAttribute("href")
+    ).toContain("5ignature");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(mocks.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("says why a submitted deposit failed, and offers only Close", async () => {
+    const user = userEvent.setup();
+    await submitDeposit(
+      user,
+      directDeposit({
+        status: "failed",
+        nextAction: null,
+        error: {
+          code: "SUBMISSION_FAILED",
+          message: "The custody provider rejected the transaction.",
+        },
+      })
+    );
+    expect(outcome().dataset.earnSectionOutcome).toBe("failed");
+    expect(within(outcome()).getByText("Deposit failed")).toBeDefined();
+    expect(
+      within(outcome()).getByText("The custody provider rejected the transaction.")
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(mocks.onClose).toHaveBeenCalledOnce();
+  });
+});

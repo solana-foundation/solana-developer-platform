@@ -1,7 +1,6 @@
 import { apiKeyMayPerform, isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES } from "@sdp/types/api-keys";
 import { z } from "zod";
-import { custodyConnectionPageOpens } from "@/lib/custody-connection-page.server";
 import { createSdpApiClient } from "@/lib/sdp-api";
 import { findPublicSdpApiBaseUrl } from "@/lib/sdp-api-base-url";
 import { loadEarnProviderAccess } from "./earn-provider-access.server";
@@ -44,10 +43,9 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
 
 /** Resolve the shared server inputs once so the Earn tabs can switch in the browser. */
 export default async function EarnPage() {
-  const [providerAccess, hasEarnApiKey, canImportFireblocks] = await Promise.all([
+  const [providerAccess, hasEarnApiKey] = await Promise.all([
     loadEarnProviderAccess(),
     hasActiveEarnApiKey(),
-    custodyConnectionPageOpens("fireblocks"),
   ]);
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
   // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours (e.g.
@@ -59,7 +57,6 @@ export default async function EarnPage() {
   return (
     <EarnWorkspace
       apiBaseUrl={apiBaseUrl}
-      canImportFireblocks={canImportFireblocks}
       hasEarnApiKey={hasEarnApiKey}
       providerAccess={providerAccess}
     />

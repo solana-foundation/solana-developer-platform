@@ -480,6 +480,10 @@ export function useEarnOperation(
     {
       fallbackData: initial,
       revalidateOnMount: initial === undefined,
+      // A section that prepares in place keys this read only once it holds the operation, which
+      // SWR treats as a key change rather than a mount: the observation in hand stands, and the
+      // shared batch keeps it current, so a new key never reads the operation again.
+      revalidateIfStale: false,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       refreshInterval: 0,

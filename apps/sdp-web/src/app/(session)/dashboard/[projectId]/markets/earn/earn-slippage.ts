@@ -1,10 +1,9 @@
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
-import { z } from "zod";
 
 /**
- * A slippage tolerance as an Earn dialog chooses it: one of a few presets, or a custom
- * percentage. Deposits use it now and withdrawals (PRO-2680) take the same control, so nothing
- * here knows which direction it serves. Tolerances travel in basis points; only the field shows
+ * A slippage tolerance as an Earn section chooses it: one of a few presets, or a custom
+ * percentage. Deposits and withdrawals take the same control, so nothing here knows which
+ * direction it serves. Tolerances travel in basis points; only the field shows
  * percentages, and a percentage turns into basis points from its digits, never through a float.
  */
 
@@ -21,12 +20,9 @@ export type EarnSlippageRange = { readonly min: number; readonly max: number };
  * A tolerance as chosen: a preset's basis points, or a custom percentage exactly as typed, so the
  * field never rewrites what the user is entering.
  */
-export const earnSlippageChoiceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("preset"), bps: z.number() }),
-  z.object({ kind: z.literal("custom"), text: z.string() }),
-]);
-
-export type EarnSlippageChoice = z.infer<typeof earnSlippageChoiceSchema>;
+export type EarnSlippageChoice =
+  | { readonly kind: "preset"; readonly bps: number }
+  | { readonly kind: "custom"; readonly text: string };
 
 /**
  * The choice a tolerance opens on: its preset when it is one, else Custom holding the same value.

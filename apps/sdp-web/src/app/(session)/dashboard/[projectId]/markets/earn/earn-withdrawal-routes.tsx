@@ -58,8 +58,17 @@ const ROUTE_COPY = {
 
 type Translate = ReturnType<typeof useTranslations>;
 
-/** A route's name and promise; a route this build doesn't know keeps the API's own label. */
-function routeCopy(option: OperationOption, t: Translate): { title: string; note: string } {
+/**
+ * A route's name and promise; a route this build doesn't know keeps the API's own label.
+ *
+ * @param option - The route as the operation offers it.
+ * @param t - The translator.
+ * @returns The route's title and one-line promise.
+ */
+export function earnWithdrawalRouteCopy(
+  option: OperationOption,
+  t: Translate
+): { title: string; note: string } {
   const route = earnWithdrawalRouteOf(option);
   if (route === null)
     return {
@@ -120,7 +129,7 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
   return (
     <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
       {earnUnbrokenDetailLine([
-        routeCopy(prepared, t).title,
+        earnWithdrawalRouteCopy(prepared, t).title,
         routeTiming(prepared, locale, t),
         ...routeTerms(prepared, locale, t),
       ])}
@@ -221,9 +230,10 @@ function routeOrder(option: OperationOption): number {
 }
 
 /**
- * Routes as quiet selection cards: name and promise on the left, the quoted amount and when it
- * pays on the right. Each card is a toggle button, not a radio: taking a route re-prepares the
- * withdrawal, so only an explicit press commits one, never an arrow key passing over it. Cards
+ * Routes as one group of rows, as the design's "How to withdraw" draws them: the name and its
+ * promise, the quoted amount beside the name, a delayed route's timing and terms under it, and
+ * the dot on the right. Each row is a toggle button, not a radio: taking a route re-prepares the
+ * withdrawal, so only an explicit press commits one, never an arrow key passing over it. Rows
  * keep the route table's order whichever is prepared (the API lists the prepared one first), so
  * taking another only moves the dot.
  */
@@ -247,67 +257,71 @@ function EarnWithdrawalRouteOptions({
   const t = useTranslations();
   const locale = useLocale();
   return (
-    <fieldset className="space-y-2" disabled={busy} aria-busy={busy || undefined}>
-      <legend className={hideLegend ? "sr-only" : "mb-2 text-body font-medium text-primary"}>
-        {legend}
-      </legend>
-      {options
-        .toSorted((left, right) => routeOrder(left) - routeOrder(right))
-        .map((option) => {
-          const checked = option.id === selected;
-          const copy = routeCopy(option, t);
-          return (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={checked}
-              onClick={() => {
-                // Pressing the route already prepared has nothing to re-prepare.
-                if (!checked) onChoose(option.id);
-              }}
-              className={cn(
-                "relative flex w-full cursor-pointer items-start gap-3 rounded-card border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                checked ? "border-primary" : "border-border-strong hover:bg-fill-subtle",
-                busy && "cursor-not-allowed hover:bg-transparent"
-              )}
-            >
-              <span
-                aria-hidden="true"
+    <fieldset className="min-w-0" disabled={busy} aria-busy={busy || undefined}>
+      <legend className={hideLegend ? "sr-only" : "mb-2 text-meta text-secondary"}>{legend}</legend>
+      <div className="flex flex-col divide-y divide-border-default overflow-hidden rounded-lg border border-border-default">
+        {options
+          .toSorted((left, right) => routeOrder(left) - routeOrder(right))
+          .map((option) => {
+            const checked = option.id === selected;
+            const copy = earnWithdrawalRouteCopy(option, t);
+            const timing =
+              option.settlement === "instant"
+                ? []
+                : [routeTiming(option, locale, t), ...routeTerms(option, locale, t)];
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={checked}
+                onClick={() => {
+                  // Pressing the route already prepared has nothing to re-prepare.
+                  if (!checked) onChoose(option.id);
+                }}
                 className={cn(
-                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-                  checked ? "border-primary" : "border-border-strong"
+                  "group/route flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong",
+                  busy ? "cursor-not-allowed" : "cursor-pointer hover:bg-fill-subtle"
                 )}
               >
-                <span
-                  className={cn(
-                    "size-2 rounded-full bg-primary transition-transform duration-(--motion-duration-fast) ease-reveal",
-                    checked ? "scale-100" : "scale-0"
-                  )}
-                />
-              </span>
-              {/* Only the short amount sits on the right, so a phone keeps the words wide. */}
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline justify-between gap-3">
-                  <span className="text-body font-medium text-primary">{copy.title}</span>
-                  {option.amount ? (
-                    <span className="shrink-0 text-body text-primary tabular-nums">
-                      {option.amount.mint === shareMint
-                        ? formatShareAmount(option.amount.value, locale, t)
-                        : formatTokenValue(option.amount.value, option.amount.mint, locale)}
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  {/* Only the short amount sits beside the name, so a phone keeps the words wide. */}
+                  <span className="flex items-baseline justify-between gap-3">
+                    <span className="text-body font-medium text-primary">{copy.title}</span>
+                    {option.amount ? (
+                      <span className="shrink-0 text-body text-primary tabular-nums">
+                        {option.amount.mint === shareMint
+                          ? formatShareAmount(option.amount.value, locale, t)
+                          : formatTokenValue(option.amount.value, option.amount.mint, locale)}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-meta text-pretty text-secondary">{copy.note}</span>
+                  {timing.length > 0 ? (
+                    <span className="text-meta text-secondary tabular-nums">
+                      {earnUnbrokenDetailLine(timing)}
                     </span>
                   ) : null}
                 </span>
-                <span className="mt-0.5 block text-meta text-primary">
-                  {earnUnbrokenDetailLine([
-                    routeTiming(option, locale, t),
-                    ...routeTerms(option, locale, t),
-                  ])}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "relative flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                    checked
+                      ? "border-primary bg-primary"
+                      : "border-border-strong bg-surface group-hover/route:border-secondary"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "size-2 rounded-full bg-on-primary transition-opacity duration-(--motion-duration-fast)",
+                      checked ? "opacity-100" : "opacity-0"
+                    )}
+                  />
                 </span>
-                <span className="mt-0.5 block text-meta text-secondary">{copy.note}</span>
-              </span>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+      </div>
     </fieldset>
   );
 }

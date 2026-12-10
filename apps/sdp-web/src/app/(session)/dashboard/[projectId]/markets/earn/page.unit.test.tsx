@@ -52,12 +52,10 @@ describe("Earn page API key notice", () => {
 });
 
 describe("Earn page wallet import", () => {
-  it("offers Import wallets from Fireblocks only where that connection page opens", async () => {
+  // A deposit opens on its strategy's record, whose page reads the gate (`[strategyId]/page`).
+  it("reads no Fireblocks gate, since no tab opens a deposit", async () => {
     client.fetch.mockResolvedValue({ apiKeys: [] });
-    expect((await EarnPage()).props.canImportFireblocks).toBe(false);
-
-    vi.mocked(connectionPage.custodyConnectionPageOpens).mockResolvedValue(true);
-    expect((await EarnPage()).props.canImportFireblocks).toBe(true);
-    expect(connectionPage.custodyConnectionPageOpens).toHaveBeenLastCalledWith("fireblocks");
+    expect((await EarnPage()).props).not.toHaveProperty("canImportFireblocks");
+    expect(connectionPage.custodyConnectionPageOpens).not.toHaveBeenCalled();
   });
 });

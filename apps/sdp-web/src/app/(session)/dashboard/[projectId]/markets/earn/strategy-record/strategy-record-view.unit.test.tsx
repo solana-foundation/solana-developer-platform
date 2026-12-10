@@ -2,28 +2,36 @@
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as dialogHost from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import * as catalogueShelves from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-catalogue-shelves";
 import * as holdingsSummary from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
+import * as depositConsent from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-deposit-consent";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
   DashboardPageTitleContext,
   type DashboardPageTitleOverride,
 } from "@/components/dashboard-page-title-context";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
+import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import {
+  stubFundingWallets,
+  testFundingWallet,
+  testTokenBalance,
+} from "@/test/earn-funding-wallets";
 import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
+import { stubResizeObserver } from "@/test/resize-observer";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { EarnStrategyRecord } from "./strategy-record-view";
 
 type SummaryFixture = ReturnType<typeof holdingsSummary.useHoldingsSummary>;
 type ShelvesFixture = ReturnType<typeof catalogueShelves.useHoldingsCatalogueShelves>;
+type FeedFixture = ReturnType<typeof earnOperations.useEarnOperations>;
 type Position = NonNullable<SummaryFixture["balances"]["positions"]>[number];
-type DialogProps = Parameters<typeof dialogHost.EarnHoldingsDialogs>[0];
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
@@ -281,14 +289,18 @@ const mocks: {
   shelves: ShelvesFixture;
   operations: Operation[];
   ended: Operation[];
-  dialog: DialogProps | undefined;
+  /** The feed's read state over its rows: `operations: undefined` while it reads. */
+  feed: Partial<FeedFixture>;
+  /** The operations an open section's review observes, by id. */
+  observed: Set<string>;
 } = {
   canWrite: true,
   summary: summary(),
   shelves: shelves(),
   operations: [],
   ended: [],
-  dialog: undefined,
+  feed: {},
+  observed: new Set(),
 };
 
 beforeEach(() => {
@@ -297,23 +309,51 @@ beforeEach(() => {
   mocks.shelves = shelves();
   mocks.operations = [];
   mocks.ended = [];
-  mocks.dialog = undefined;
+  mocks.feed = {};
+  mocks.observed = new Set();
   vi.spyOn(holdingsSummary, "useHoldingsSummary").mockImplementation(() => mocks.summary);
   vi.spyOn(catalogueShelves, "useHoldingsCatalogueShelves").mockImplementation(() => mocks.shelves);
   vi.spyOn(earnOperations, "useEarnOperations").mockImplementation(() =>
-    testEarnOperationsFeed({ operations: mocks.operations, ended: mocks.ended })
+    testEarnOperationsFeed({ operations: mocks.operations, ended: mocks.ended, ...mocks.feed })
   );
-  // The dialogs are the workspace's; here only which one opens, and with what, matters.
-  vi.spyOn(dialogHost, "EarnHoldingsDialogs").mockImplementation((props) => {
-    mocks.dialog = props;
-    return props.dialog ? <div aria-label={props.dialog.kind} role="dialog" /> : null;
+  // The sections open in place over reads of their own, answered here: the wallets a deposit
+  // pays from, its consent line, and the review's observation of what a section prepared. A
+  // preparation never answers, so nothing past it runs.
+  stubResizeObserver();
+  stubFundingWallets(testFundingWallet("wallet-1", "Treasury", [testTokenBalance(USDC, "500")]));
+  vi.spyOn(depositConsent, "useEarnDepositConsent").mockReturnValue({
+    status: "ready",
+    organization: "Acme",
+    country: "the United States",
   });
+  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((operationId, initial) => {
+    if (operationId !== undefined) mocks.observed.add(operationId);
+    return {
+      operation: initial,
+      error: undefined,
+      refresh: async () => undefined,
+      update: async () => undefined,
+    };
+  });
+  vi.spyOn(earnDashboardClient, "withdraw").mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(earnDashboardClient, "refresh").mockImplementation(() => new Promise(() => {}));
+  sessionStorage.clear();
+  resetIdempotencyKeyStoresForTests();
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+beforeAll(async () => {
+  // Transform both sections once, so the first one a test opens waits on no build and
+  // findByRole's timeout covers only the open.
+  await Promise.all([
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-section"),
+    import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section"),
+  ]);
 });
 
 /** The shell's header, reduced to what the record sets in it: its title and actions. */
@@ -330,8 +370,9 @@ function Header({ children }: { children: ReactNode }) {
   );
 }
 
-function renderRecord(strategyId = "strategy-steakhouse") {
-  return render(
+/** A fresh record element, so a rerender reads the mocks again. */
+function recordElement(strategyId = "strategy-steakhouse") {
+  return (
     <EnglishTestI18n>
       <Header>
         <EarnStrategyRecord
@@ -344,8 +385,42 @@ function renderRecord(strategyId = "strategy-steakhouse") {
   );
 }
 
+function renderRecord(strategyId = "strategy-steakhouse") {
+  return render(recordElement(strategyId));
+}
+
 function headerActions() {
   return within(screen.getByTestId("header-actions"));
+}
+
+/** The positions read still waiting, as on a first load. */
+const POSITIONS_READING = {
+  balances: { positions: undefined, positionsLoading: true, positionSummary: undefined },
+} as const;
+
+/** The feed still waiting on its first answer: no rows and no error. */
+const FEED_READING = { operations: undefined, ended: undefined } as const;
+
+/**
+ * The record's one skeleton, the route's own: the panel busy with nothing of the record under
+ * the title, and the header holding its actions' place.
+ */
+function expectRecordSkeleton() {
+  const panel = document.querySelector('[data-strategy-record="found"]');
+  expect(panel?.getAttribute("aria-busy")).toBe("true");
+  expect(document.querySelectorAll("[data-strategy-record-loading]")).toHaveLength(1);
+  expect(document.querySelector("[data-strategy-record-body]")).toBeNull();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Steakhouse USDC");
+  expect(headerActions().queryAllByRole("button")).toHaveLength(0);
+  expect(screen.getByTestId("header-actions").querySelector(".animate-pulse")).not.toBeNull();
+}
+
+/** The record shown: no skeleton left, nothing busy, and its body in place. */
+function expectRecordShown() {
+  const panel = document.querySelector('[data-strategy-record="found"]');
+  expect(panel?.hasAttribute("aria-busy")).toBe(false);
+  expect(document.querySelector("[data-strategy-record-loading]")).toBeNull();
+  expect(document.querySelector("[data-strategy-record-body]")).not.toBeNull();
 }
 
 /** A Details line's value, by its label. */
@@ -356,9 +431,10 @@ function detail(label: string): HTMLElement {
   return value;
 }
 
+/** The state band: the first line of the block it shares with the section it opens. */
 function band(): HTMLElement {
   const body = document.querySelector("[data-strategy-record-body]");
-  const element = body?.firstElementChild?.firstElementChild;
+  const element = body?.firstElementChild?.firstElementChild?.firstElementChild;
   if (!(element instanceof HTMLElement)) throw new Error("Expected the record band");
   return element;
 }
@@ -383,10 +459,33 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText("1,203.92")).toBeTruthy();
     expect(detail("Funded from").textContent).toBe("Treasury");
 
+    // Each verb opens its section in place under the band, its heading taking focus.
     await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
-    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
+    const exit = await screen.findByRole("region", { name: "Withdraw from Steakhouse USDC" });
+    expect(document.activeElement).toBe(within(exit).getByRole("heading"));
+    expect(
+      headerActions().getByRole("button", { name: "Withdraw" }).getAttribute("aria-pressed")
+    ).toBe("true");
+
+    // Another verb takes the section's place.
     await user.click(headerActions().getByRole("button", { name: "Deposit" }));
-    expect(screen.getByRole("dialog", { name: "deposit" })).toBeTruthy();
+    const deposit = await screen.findByRole("region", { name: "Deposit into Steakhouse USDC" });
+    expect(document.activeElement).toBe(within(deposit).getByRole("heading"));
+    expect(screen.queryByRole("region", { name: "Withdraw from Steakhouse USDC" })).toBeNull();
+    expect(
+      headerActions().getByRole("button", { name: "Withdraw" }).getAttribute("aria-pressed")
+    ).toBe("false");
+    expect(
+      headerActions().getByRole("button", { name: "Deposit" }).getAttribute("aria-pressed")
+    ).toBe("true");
+
+    // Pressed again, its verb closes it.
+    await user.click(headerActions().getByRole("button", { name: "Deposit" }));
+    expect(
+      headerActions().getByRole("button", { name: "Deposit" }).getAttribute("aria-pressed")
+    ).toBe("false");
+    expect(deposit.closest("[data-earn-section-frame]")?.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows the rate alone where nothing is held, open to deposits", () => {
@@ -427,12 +526,10 @@ describe("EarnStrategyRecord", () => {
     expect(waiting.textContent).toContain("Waiting for payment");
     expect(waiting.textContent).toContain("Kamino pays it to Treasury. Nothing to do.");
     expect(within(waiting).queryByRole("button")).toBeNull();
-    expect(mocks.dialog?.withdrawalRecovery).toBeUndefined();
   });
 
   it("says from when the provider pays a request, with nothing to press", () => {
-    const escrowed = position({ shares: "0" });
-    mocks.summary = summary({ balances: { positions: [escrowed] } });
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [queuedRequest("fulfillable")];
     renderRecord();
 
@@ -440,12 +537,9 @@ describe("EarnStrategyRecord", () => {
     expect(waiting.textContent).toContain("Waiting for payment");
     expect(waiting.textContent).toContain("Kamino pays it to Treasury from Nov 20, 2026.");
     expect(within(waiting).queryByRole("button")).toBeNull();
-    // The settling movement's review, reached from Activity, keeps the escrowed position's
-    // recovery.
-    expect(mocks.dialog?.withdrawalRecovery?.positions).toEqual([escrowed]);
   });
 
-  it("offers Get shares back where the provider did not pay, opening the recovery's withdrawal", async () => {
+  it("offers Get shares back where the provider did not pay, preparing the recovery in place", async () => {
     const user = userEvent.setup();
     mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [queuedRequest("expired_cancelable")];
@@ -457,12 +551,15 @@ describe("EarnStrategyRecord", () => {
       "Not paid to Treasury by Nov 27, 2026. Get the shares back, then withdraw again."
     );
     await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
-    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
-    expect(mocks.dialog?.dialog).toMatchObject({
-      kind: "withdraw",
-      position: { id: "position-1" },
-      withdrawAll: true,
-    });
+    const section = await screen.findByRole("region", { name: "Get shares back" });
+    expect(document.activeElement).toBe(within(section).getByRole("heading"));
+    // Nothing to fill in, so it prepares All as it opens; SDP answers with the recovery route.
+    await waitFor(() => expect(earnDashboardClient.withdraw).toHaveBeenCalledOnce());
+    expect(earnDashboardClient.withdraw).toHaveBeenCalledWith(
+      expect.objectContaining({ positionId: "position-1", amount: { kind: "all" } }),
+      expect.any(String)
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("answers a route choice already waiting on the position from Get shares back", async () => {
@@ -479,8 +576,12 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     await user.click(within(request("ready")).getByRole("button", { name: "Get shares back" }));
-    expect(screen.getByRole("dialog", { name: "review" })).toBeTruthy();
-    expect(mocks.dialog?.dialog).toEqual({ kind: "review", operation: choice });
+    expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();
+    // The section takes up the choice Needs action names rather than preparing another.
+    expect([...mocks.observed]).toEqual(["route-choice"]);
+    expect(earnDashboardClient.withdraw).not.toHaveBeenCalled();
+    expect(earnDashboardClient.refresh).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("offers Get shares back for a request that set aside part of a position still held", async () => {
@@ -504,19 +605,23 @@ describe("EarnStrategyRecord", () => {
     expect(ready.textContent).toContain("500.00 USDC");
     // Any withdrawal from the position lists the recovery beside its open exits, to be chosen.
     await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
-    expect(mocks.dialog?.dialog).toMatchObject({
-      kind: "withdraw",
-      position: { id: "position-1" },
-      withdrawAll: true,
-    });
+    expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();
+    await waitFor(() => expect(earnDashboardClient.withdraw).toHaveBeenCalledOnce());
+    expect(earnDashboardClient.withdraw).toHaveBeenCalledWith(
+      expect.objectContaining({ positionId: "position-1", amount: { kind: "all" } }),
+      expect.any(String)
+    );
   });
 
-  it("holds Get shares back's place while positions read, so the row keeps its height", () => {
-    mocks.summary = summary({
-      balances: { positions: undefined, positionsLoading: true, positionSummary: undefined },
-    });
+  it("holds Get shares back's place while positions read again, so the row keeps its height", () => {
+    mocks.summary = summary({ balances: { positions: [position({ shares: "0" })] } });
     mocks.operations = [queuedRequest("expired_cancelable")];
-    renderRecord();
+    const view = renderRecord();
+    expect(within(request("ready")).getByRole("button", { name: "Get shares back" })).toBeTruthy();
+
+    // Shown once, the record stays while the positions read again.
+    mocks.summary = summary(POSITIONS_READING);
+    view.rerender(recordElement());
 
     const ready = request("ready");
     expect(ready.textContent).toContain("Get the shares back, then withdraw again.");
@@ -648,18 +753,19 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText("−50.00 USDC")).toBeTruthy();
   });
 
-  it("waits on the feed to name a state, then says a provider's settlement in words", () => {
+  it("holds the band while the feed reads again, then says a provider's settlement in words", () => {
     // The API withholds earned and deposited while a movement is unsettled.
     const withheld = summary({
       balances: { positionSummary: positionSummary({ costBasis: null, earned: null }) },
     });
     mocks.summary = withheld;
-    const feed = vi.spyOn(earnOperations, "useEarnOperations");
-    feed.mockImplementation(() =>
-      testEarnOperationsFeed({ operations: undefined, ended: undefined })
-    );
     const view = renderRecord();
+    expect(band().textContent).toContain("Active");
 
+    // Only the feed tells which movement is under way, so while it reads the band holds its
+    // place and the two withheld figures refresh, claiming no failed read.
+    mocks.feed = FEED_READING;
+    view.rerender(recordElement());
     expect(band().getAttribute("aria-hidden")).toBe("true");
     expect(screen.getAllByRole("status", { name: "Updating balance…" })).toHaveLength(2);
     expect(screen.queryByText("Could not read")).toBeNull();
@@ -668,18 +774,8 @@ describe("EarnStrategyRecord", () => {
       ...withheld,
       settlingStrategyKeys: new Set([earnStrategyReferenceKey("kamino", "vault-steakhouse")]),
     };
-    feed.mockImplementation(() => testEarnOperationsFeed({ operations: [], ended: [] }));
-    view.rerender(
-      <EnglishTestI18n>
-        <Header>
-          <EarnStrategyRecord
-            canImportFireblocks={false}
-            providerAccess={PROVIDER_ACCESS}
-            strategyId="strategy-steakhouse"
-          />
-        </Header>
-      </EnglishTestI18n>
-    );
+    mocks.feed = {};
+    view.rerender(recordElement());
     expect(band().textContent).toContain("Active");
     expect(screen.getAllByText("Waiting for settlement")).toHaveLength(2);
   });
@@ -862,7 +958,9 @@ describe("EarnStrategyRecord", () => {
     expect(screen.queryByText("Couldn't read this strategy")).toBeNull();
     expect(band().textContent).toContain("Active");
     await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
-    expect(screen.getByRole("dialog", { name: "withdraw" })).toBeTruthy();
+    expect(
+      await screen.findByRole("region", { name: "Withdraw from Steakhouse USDC" })
+    ).toBeTruthy();
   });
 
   it("re-reads both shelves from Try again when they failed", async () => {
@@ -900,6 +998,101 @@ describe("EarnStrategyRecord", () => {
     expect(
       document.querySelector('[data-strategy-record="loading"]')?.getAttribute("aria-busy")
     ).toBe("true");
+    expect(document.querySelectorAll("[data-strategy-record-loading]")).toHaveLength(1);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("holds one skeleton until its holdings and the feed have both answered", () => {
+    mocks.summary = summary(POSITIONS_READING);
+    mocks.feed = FEED_READING;
+    const view = renderRecord();
+    expectRecordSkeleton();
+
+    // The positions answer first, but only the feed names the state, so nothing shows yet.
+    mocks.summary = summary();
+    view.rerender(recordElement());
+    expectRecordSkeleton();
+
+    // Then the whole record at once.
+    mocks.feed = {};
+    view.rerender(recordElement());
+    expectRecordShown();
+    expect(band().textContent).toContain("Active");
+    expect(screen.getByText("1,203.92")).toBeTruthy();
+    expect(headerActions().getByRole("button", { name: "Withdraw" })).toBeTruthy();
+    expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
+  });
+
+  it("shows the record once the feed fails to read, stating what it can", () => {
+    mocks.summary = summary({
+      balances: { positionSummary: positionSummary({ costBasis: null, earned: null }) },
+    });
+    mocks.feed = FEED_READING;
+    const view = renderRecord();
+    expectRecordSkeleton();
+
+    mocks.feed = { ...FEED_READING, error: new Error("Operation history unavailable") };
+    view.rerender(recordElement());
+    expectRecordShown();
+    expect(band().textContent).toContain("Active");
+    expect(screen.getAllByText("Could not read")).toHaveLength(2);
+  });
+
+  it("shows the record once the positions read fails, with Try again", () => {
+    mocks.summary = summary(POSITIONS_READING);
+    const view = renderRecord();
+    expectRecordSkeleton();
+
+    mocks.summary = summary({
+      balances: { positions: undefined, positionsError: new Error("down") },
+    });
+    view.rerender(recordElement());
+    expectRecordShown();
+    expect(screen.getByText("6.2%")).toBeTruthy();
+    expect(screen.getByText("Your position could not be read just now.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("never returns to its skeleton once shown, refreshing each block in place", () => {
+    const view = renderRecord();
+    expectRecordShown();
+
+    // Both reads wait again, as after a project's caches drop.
+    mocks.summary = summary(POSITIONS_READING);
+    mocks.feed = FEED_READING;
+    view.rerender(recordElement());
+
+    expectRecordShown();
+    expect(band().getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector("[data-strategy-record-position-loading]")).not.toBeNull();
+    expect(document.querySelector("[data-strategy-record-questions]")).not.toBeNull();
+    expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
+  });
+
+  // SWR marks a re-read with nothing read as loading and keeps the error until one succeeds.
+  it("keeps the failed view while Try again reads the shelves again", async () => {
+    const user = userEvent.setup();
+    const reading = () => new Promise<never>(() => {});
+    const failed = shelves({
+      catalogueStrategies: undefined,
+      catalogueError: new Error("down"),
+      mainnetCatalogueError: new Error("down"),
+      devnetCatalogueError: new Error("down"),
+      refreshCatalogue: vi.fn(reading),
+    });
+    const base = summary();
+    mocks.summary = { ...base, shelf: { ...base.shelf, refresh: vi.fn(reading) } };
+    mocks.shelves = failed;
+    const view = renderRecord();
+    expect(screen.getByText("Couldn't read this strategy")).toBeTruthy();
+
+    // SWR keeps each error while the re-read runs, with nothing read to show.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    mocks.shelves = { ...failed, catalogueLoading: true };
+    view.rerender(recordElement());
+
+    expect(screen.getByText("Couldn't read this strategy")).toBeTruthy();
+    const retry = screen.getByRole("button", { name: /^Try again/ });
+    expect(retry.getAttribute("aria-busy")).toBe("true");
   });
 });

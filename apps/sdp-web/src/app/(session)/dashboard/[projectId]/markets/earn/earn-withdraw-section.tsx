@@ -1,0 +1,652 @@
+"use client";
+
+import type { EarnVaultPosition } from "@sdp/types/earn";
+import {
+  type EarnWithdrawalExitRouteId,
+  earnWithdrawalRouteOf,
+} from "@sdp/types/earn-withdrawal-routes";
+import type { Operation } from "@sdp/types/operations";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { Callout } from "@sdp/ui/callout";
+import { DetailRow } from "@sdp/ui/detail-list";
+import { Select, SelectItem } from "@sdp/ui/select";
+import {
+  type FormEvent,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import { useLocale, useTranslations } from "@/i18n/provider";
+import { EarnActionSection } from "./earn-action-section";
+import { isPositiveDecimal } from "./earn-decimal";
+import {
+  earnProviderLabel,
+  formatBasisPoints,
+  formatShareAmount,
+  formatTokenQuantity,
+  tokenSymbol,
+} from "./earn-format";
+import { EarnOperationPending, reviewDescription } from "./earn-operation-review";
+import { earnWithdrawOutcome } from "./earn-section-outcome";
+import {
+  EARN_SLIPPAGE_PRESETS_BPS,
+  EARN_SLIPPAGE_RANGE_BPS,
+  type EarnSlippageChoice,
+  earnSlippageBps,
+  earnSlippageChoice,
+} from "./earn-slippage";
+import {
+  EarnAmountField,
+  EarnFormField,
+  EarnSlippageControl,
+  EarnSummaryLabel,
+} from "./earn-transaction-fields";
+import {
+  EarnSectionActions,
+  type EarnSectionOperation,
+  EarnSectionResult,
+  EarnSectionStatus,
+  useEarnSectionOperation,
+} from "./earn-transaction-section";
+import {
+  DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+  type EarnWithdrawLimit,
+  type EarnWithdrawMax,
+  type EarnWithdrawSource,
+  earnPositionOutgoing,
+  earnWithdrawalRecoveryRequest,
+  earnWithdrawalRequest,
+  earnWithdrawLimit,
+  earnWithdrawMax,
+  exceedsFree,
+} from "./earn-withdraw-request";
+import {
+  type EarnWithdrawStrategy,
+  EarnWithdrawSummary,
+  withdrawNote,
+  withdrawSubmitLabel,
+} from "./earn-withdraw-summary";
+import { EarnWithdrawalOpenRoutes, EarnWithdrawalRoutePicker } from "./earn-withdrawal-routes";
+import { useAutoPrepare } from "./use-earn-prepared-operation";
+
+type Translate = ReturnType<typeof useTranslations>;
+
+/**
+ * Get shares back: the withdrawal that returns a position's set-aside shares. SDP answers it
+ * with the recovery beside any exit still open (`select_option`); the member already said which
+ * they want, so a lone recovery is prepared for review, and nothing moves until they submit it.
+ */
+interface EarnWithdrawRecovery {
+  /** The route choice already waiting on the position (Needs action names it), adopted as is. */
+  readonly adopt?: Operation;
+}
+
+/**
+ * A withdrawal drawn in place on its strategy's page: the position it takes from, when more than
+ * one wallet holds the strategy, and how much, beside what that comes to. Review prepares the
+ * route SDP picks (instant first, ADR 0013) and its terms in place; the other open routes sit
+ * under Other ways to withdraw, and only the submission, a press of its own, moves anything.
+ * Once submitted, the outcome takes the form's place, worded by the route it took.
+ *
+ * @param props.positions - The positions the From field offers, all in this strategy.
+ * @param props.initialPosition - The position it opens on, kept while a submitted withdrawal takes
+ *   it off the positions read.
+ * @param props.source - Whether it takes the position's shares or redeems its par intermediate.
+ * @param props.recover - Opens on Get shares back: no amount, prepared as it opens.
+ * @param props.strategy - The strategy's name, provider and share mint.
+ * @param props.operations - The shared operations feed, for what is already on its way out.
+ * @param props.walletName - Names a custody wallet.
+ * @param props.headingRef - The section's heading, which takes focus as it opens.
+ * @param props.framed - Rules above and below, inside another block.
+ * @param props.onClose - Closes the section; a preparation left on review moves nothing.
+ * @param props.onUpdated - Takes each operation prepared or observed.
+ */
+export function EarnWithdrawSection({
+  positions,
+  initialPosition,
+  source,
+  recover,
+  strategy,
+  operations,
+  walletName,
+  headingRef,
+  framed,
+  onClose,
+  onUpdated,
+}: {
+  positions: readonly EarnVaultPosition[];
+  initialPosition: EarnVaultPosition;
+  source: EarnWithdrawSource;
+  recover?: EarnWithdrawRecovery;
+  strategy: EarnWithdrawStrategy;
+  operations: readonly Operation[] | undefined;
+  walletName: (walletId: string) => string;
+  headingRef?: Ref<HTMLHeadingElement>;
+  framed?: boolean;
+  onClose: () => void;
+  onUpdated?: (operation: Operation) => void;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const section = useEarnSectionOperation(onUpdated, recover?.adopt);
+  const { position, choosePosition } = useWithdrawPosition(positions, initialPosition);
+  const form = useEarnWithdrawForm({ position, source, recover, section, operations });
+  useRecoveryChoice(section, recover !== undefined);
+  const { operation, step } = section;
+  const recovering = recover !== undefined;
+  const outcome =
+    section.submitted && operation !== undefined
+      ? earnWithdrawOutcome(operation, {
+          strategy: strategy.name,
+          provider: strategy.provider,
+          wallet: walletName(position.custodyWalletId),
+          locale,
+          t,
+        })
+      : undefined;
+  return (
+    <form noValidate onSubmit={form.prepare}>
+      <EarnActionSection
+        actions={
+          <EarnSectionActions
+            onClose={onClose}
+            outcome={outcome}
+            reviewBlocked={form.reviewBlocked}
+            section={section}
+            submitLabel={withdrawSubmitLabel(operation, locale, t)}
+          />
+        }
+        fields={
+          <EarnWithdrawFields
+            choosePosition={choosePosition}
+            form={form}
+            position={position}
+            positions={positions}
+            recovering={recovering}
+            section={section}
+            strategy={strategy}
+            walletName={walletName}
+          />
+        }
+        framed={framed}
+        headingRef={headingRef}
+        kind="withdraw"
+        note={withdrawNote(operation, step, t)}
+        outcome={
+          outcome === undefined ? undefined : (
+            <EarnSectionResult outcome={outcome} section={section} />
+          )
+        }
+        slot={<EarnWithdrawSlot form={form} section={section} />}
+        summary={
+          <EarnWithdrawSummary
+            operation={operation}
+            position={position}
+            // With several positions, the From field names the wallet; Get shares back has none.
+            showPaidTo={recovering || positions.length <= 1}
+            slippage={
+              recovering ? null : (
+                <EarnWithdrawSlippageRow form={form} section={section} strategy={strategy} />
+              )
+            }
+            step={step}
+            strategy={strategy}
+            walletName={walletName}
+          />
+        }
+        terms={step === "review" ? reviewTerms(operation) : undefined}
+        title={withdrawTitle(strategy, source, position, recovering, t)}
+      />
+    </form>
+  );
+}
+
+/**
+ * What the withdrawal takes: From the position of, when more than one wallet holds the strategy,
+ * and the amount; Get shares back takes neither. Once SDP has prepared it, the route choice:
+ * every route while SDP waits for one, else the other open routes, folded.
+ */
+function EarnWithdrawFields({
+  choosePosition,
+  form,
+  position,
+  positions,
+  recovering,
+  section,
+  strategy,
+  walletName,
+}: {
+  choosePosition: (positionId: string) => void;
+  form: EarnWithdrawForm;
+  position: EarnVaultPosition;
+  positions: readonly EarnVaultPosition[];
+  recovering: boolean;
+  section: EarnSectionOperation;
+  strategy: EarnWithdrawStrategy;
+  walletName: (walletId: string) => string;
+}) {
+  const t = useTranslations();
+  const { operation } = section;
+  if (recovering) {
+    if (operation === undefined) {
+      return section.busy ? (
+        <EarnOperationPending live reason={t("DashboardEarn.core.preparing")} />
+      ) : null;
+    }
+    return <EarnWithdrawRoutes section={section} strategy={strategy} />;
+  }
+  return (
+    <>
+      {positions.length > 1 ? (
+        <EarnWithdrawFromField
+          locked={section.inputsLocked}
+          onChoose={(id) => form.switchPosition(() => choosePosition(id))}
+          position={position}
+          positions={positions}
+          walletName={walletName}
+        />
+      ) : null}
+      <EarnWithdrawAmountField form={form} />
+      {operation ? <EarnWithdrawRoutes section={section} strategy={strategy} /> : null}
+    </>
+  );
+}
+
+function EarnWithdrawRoutes({
+  section,
+  strategy,
+}: {
+  section: EarnSectionOperation;
+  strategy: EarnWithdrawStrategy;
+}) {
+  if (section.operation === undefined) return null;
+  return (
+    <EarnWithdrawalRoutePicker
+      busy={section.review.busy}
+      onChoose={(optionId) => void section.review.chooseRoute(optionId)}
+      operation={section.operation}
+      shareMint={strategy.shareMint}
+    />
+  );
+}
+
+/**
+ * Between the columns and the actions: why preparing failed, with a button per exit still open
+ * when SDP refused the route it tried, then the operation's status.
+ */
+function EarnWithdrawSlot({
+  form,
+  section,
+}: {
+  form: EarnWithdrawForm;
+  section: EarnSectionOperation;
+}) {
+  const { failure } = section;
+  return (
+    <>
+      {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
+      {failure?.openRoutes ? (
+        <EarnWithdrawalOpenRoutes
+          busy={section.busy}
+          onChoose={form.takeRoute}
+          routes={failure.openRoutes}
+        />
+      ) : null}
+      <EarnSectionStatus section={section} />
+    </>
+  );
+}
+
+/** The line the submission agrees to: the terms' description, where it says more than the route. */
+function reviewTerms(operation: Operation | undefined): string | undefined {
+  return operation === undefined ? undefined : reviewDescription(operation);
+}
+
+/** Withdraw from the strategy, Redeem its par intermediate, or Get shares back. */
+function withdrawTitle(
+  strategy: EarnWithdrawStrategy,
+  source: EarnWithdrawSource,
+  position: EarnVaultPosition,
+  recovering: boolean,
+  t: Translate
+): string {
+  if (recovering) return t("DashboardMarkets.strategyRecord.getSharesBack");
+  // The par intermediate is Hastra's wYLDS, which the token list doesn't name; the copy does,
+  // as the Redeem button and the holdings row do.
+  if (source === "intermediate" && position.parIntermediate !== undefined) {
+    return t("DashboardEarn.parRedemption.titleIntermediate", { position: strategy.name });
+  }
+  return t("DashboardEarn.core.withdrawFrom", { name: strategy.name });
+}
+
+/**
+ * The position the withdrawal takes from. A submitted withdrawal can take it off the positions
+ * read (a queued exit escrows every share), so the last one read stays while the section reports
+ * on the work.
+ */
+function useWithdrawPosition(
+  positions: readonly EarnVaultPosition[],
+  initialPosition: EarnVaultPosition
+) {
+  const [positionId, setPositionId] = useState(initialPosition.id);
+  const [kept, setKept] = useState(initialPosition);
+  const fresh = positions.find(({ id }) => id === positionId);
+  // The newest read of the chosen position, kept from render to render.
+  if (fresh !== undefined && fresh !== kept) setKept(fresh);
+  return { position: fresh ?? kept, choosePosition: setPositionId };
+}
+
+/**
+ * The withdrawal as entered: the amount (or what Max asked for), the tolerance and, after SDP
+ * refused the route it tried, the exit taken instead; and what they imply, from the live position
+ * read. Any change lets the quoted terms go, so the next Review prepares again.
+ */
+function useEarnWithdrawForm({
+  position,
+  source,
+  recover,
+  section,
+  operations,
+}: {
+  position: EarnVaultPosition;
+  source: EarnWithdrawSource;
+  recover: EarnWithdrawRecovery | undefined;
+  section: EarnSectionOperation;
+  operations: readonly Operation[] | undefined;
+}) {
+  const t = useTranslations();
+  const workspace = useOptionalDashboardWorkspace();
+  const projectId = workspace?.selectedProjectId;
+  const amountId = useId();
+  const [amount, setAmount] = useState("");
+  const [max, setMax] = useState<EarnWithdrawMax>();
+  const [amountError, setAmountError] = useState<string>();
+  const [slippage, setSlippage] = useState<EarnSlippageChoice>(() =>
+    earnSlippageChoice(DEFAULT_WITHDRAWAL_SLIPPAGE_BPS, EARN_SLIPPAGE_PRESETS_BPS)
+  );
+  const [slippageOpen, setSlippageOpen] = useState(false);
+  const [route, setRoute] = useState<EarnWithdrawalExitRouteId>();
+  const limit = earnWithdrawLimit(position, source);
+  const slippageBps = earnSlippageBps(slippage, EARN_SLIPPAGE_RANGE_BPS);
+  // Max can never ask for more than is free; a typed amount can.
+  const overFree = max === undefined && exceedsFree(amount, limit.free);
+
+  function send(nextRoute: EarnWithdrawalExitRouteId | undefined) {
+    const { fingerprint, intent } =
+      recover === undefined
+        ? earnWithdrawalRequest(projectId, position, {
+            source,
+            amount,
+            max,
+            unit: limit.unit,
+            slippageBps: slippageBps ?? DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+            route: nextRoute,
+          })
+        : earnWithdrawalRecoveryRequest(projectId, position, nextRoute);
+    return section.run(fingerprint, intent);
+  }
+
+  // Get shares back has nothing to fill in, so it prepares as it opens, unless it adopted the
+  // route choice already waiting on the position.
+  useAutoPrepare(async () => {
+    if (recover !== undefined && recover.adopt === undefined) await send(undefined);
+  });
+
+  function edit(apply: () => void) {
+    apply();
+    // A route taken after a refusal answered the old inputs; new ones let SDP pick again.
+    setRoute(undefined);
+    section.edited();
+  }
+
+  function prepare(event: FormEvent) {
+    event.preventDefault();
+    // Enter in a field prepares only while nothing is: the quoted terms never re-prepare on it.
+    if (section.step !== "details" || section.busy) return;
+    if (recover === undefined) {
+      if (!isPositiveDecimal(amount)) {
+        setAmountError(t("DashboardEarn.core.positiveAmount"));
+        document.getElementById(amountId)?.focus();
+        return;
+      }
+      if (overFree) {
+        document.getElementById(amountId)?.focus();
+        return;
+      }
+      if (slippageBps === undefined) return;
+    }
+    void send(route);
+  }
+
+  return {
+    amountId,
+    amount,
+    amountError,
+    limit,
+    /** What Max fills in and asks for; undefined while what is free didn't read. */
+    maxOffer: earnWithdrawMax(limit),
+    outgoing: earnPositionOutgoing(operations, position.id, limit.mint),
+    overFree,
+    slippage,
+    slippageOpen,
+    locked: section.inputsLocked,
+    reviewBlocked: recover === undefined && (overFree || slippageBps === undefined),
+    edit,
+    prepare,
+    /** Prepares again on an exit the refusal named as still open. */
+    takeRoute: (next: EarnWithdrawalExitRouteId) => {
+      setRoute(next);
+      void send(next);
+    },
+    changeAmount: (value: string) =>
+      edit(() => {
+        setAmount(value);
+        setMax(undefined);
+        setAmountError(undefined);
+      }),
+    /** Takes another wallet's position; the amount asked of the last one goes with it. */
+    switchPosition: (choose: () => void) =>
+      edit(() => {
+        choose();
+        setAmount("");
+        setMax(undefined);
+        setAmountError(undefined);
+      }),
+    takeMax: (offer: { amount: string; max: EarnWithdrawMax | undefined }) =>
+      edit(() => {
+        setAmount(offer.amount);
+        setMax(offer.max);
+        setAmountError(undefined);
+      }),
+    chooseSlippage: (choice: EarnSlippageChoice) => edit(() => setSlippage(choice)),
+    toggleSlippage: () => setSlippageOpen((open) => !open),
+  };
+}
+
+type EarnWithdrawForm = ReturnType<typeof useEarnWithdrawForm>;
+
+/**
+ * Get shares back, answered with a route choice: the member already said they want the shares,
+ * so a lone recovery among the routes is prepared for review, once per operation. Anything else
+ * (several recoveries, none, or a failed attempt) stays a choice they make.
+ */
+function useRecoveryChoice(section: EarnSectionOperation, recovering: boolean) {
+  const chosen = useRef<string>(undefined);
+  const { operation } = section;
+  const recoveries =
+    operation?.nextAction?.type === "select_option"
+      ? operation.terms.options.filter(
+          (option) => earnWithdrawalRouteOf(option)?.purpose === "recovery"
+        )
+      : [];
+  const only = recoveries.length === 1 ? recoveries[0]?.id : undefined;
+  const operationId = operation?.id;
+  const choose = useEffectEvent((optionId: string) => {
+    void section.review.chooseRoute(optionId);
+  });
+  useEffect(() => {
+    if (!recovering || only === undefined || operationId === undefined) return;
+    if (chosen.current === operationId) return;
+    chosen.current = operationId;
+    choose(only);
+  }, [only, operationId, recovering]);
+}
+
+/** From the position of: one per wallet that holds the strategy; a change clears the amount. */
+function EarnWithdrawFromField({
+  locked,
+  onChoose,
+  position,
+  positions,
+  walletName,
+}: {
+  locked: boolean;
+  onChoose: (positionId: string) => void;
+  position: EarnVaultPosition;
+  positions: readonly EarnVaultPosition[];
+  walletName: (walletId: string) => string;
+}) {
+  const t = useTranslations();
+  const id = useId();
+  return (
+    <EarnFormField id={id} label={t("DashboardEarn.core.fromPosition")}>
+      <Select
+        disabled={locked}
+        id={id}
+        onValueChange={(value) => {
+          if (value !== null && value !== position.id) onChoose(value);
+        }}
+        value={position.id}
+      >
+        {positions.map((candidate) => (
+          <SelectItem key={candidate.id} value={candidate.id}>
+            {walletName(candidate.custodyWalletId)}
+          </SelectItem>
+        ))}
+      </Select>
+    </EarnFormField>
+  );
+}
+
+/**
+ * The unit an amount is counted in: the token's symbol, wYLDS for the par intermediate (named
+ * by the copy, as the title is), or shares when the value didn't read.
+ */
+function limitUnit(limit: EarnWithdrawLimit, t: Translate): string {
+  if (limit.unit === "intermediate") return t("DashboardEarn.parRedemption.intermediateUnit");
+  return limit.mint === undefined ? t("DashboardEarn.core.shareUnit") : tokenSymbol(limit.mint);
+}
+
+/** An amount in the limit's unit, as the hint words it. */
+function formatLimitAmount(value: string, limit: EarnWithdrawLimit, locale: string, t: Translate) {
+  return limit.unit === "shares"
+    ? formatShareAmount(value, locale, t)
+    : formatTokenQuantity(value, locale, limitUnit(limit, t));
+}
+
+/** The line under the amount: why it cannot go through, else what is free and on its way out. */
+function withdrawAmountHint(form: EarnWithdrawForm, locale: string, t: Translate): string {
+  const { amountError, limit, outgoing, overFree } = form;
+  if (amountError !== undefined) return amountError;
+  if (limit.free === undefined) return t("DashboardEarn.core.withdrawFreeUnread");
+  const free = formatLimitAmount(limit.free, limit, locale, t);
+  if (overFree) return t("DashboardEarn.core.withdrawOverFree", { amount: free });
+  if (outgoing !== undefined) {
+    return t("DashboardEarn.core.withdrawFreeOutgoing", {
+      amount: free,
+      outgoing: formatLimitAmount(outgoing, limit, locale, t),
+    });
+  }
+  return t("DashboardEarn.core.withdrawFree", { amount: free });
+}
+
+/**
+ * The amount, in the position's token while its value reads, else in shares. Max takes exactly
+ * what is free (`withdrawableShares`), never the locked shares too. More than is free blocks
+ * Review; a free figure that did not read blocks nothing, since SDP checks what it builds.
+ */
+function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const offer = form.maxOffer;
+  const { mint } = form.limit;
+  return (
+    <EarnAmountField
+      disabled={form.locked}
+      hint={withdrawAmountHint(form, locale, t)}
+      id={form.amountId}
+      invalid={form.amountError !== undefined || form.overFree}
+      label={t("DashboardEarn.core.amount")}
+      maxDecimals={mint === undefined ? undefined : WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.decimals}
+      onChange={form.changeAmount}
+      onMax={offer === undefined ? undefined : () => form.takeMax(offer)}
+      unit={limitUnit(form.limit, t)}
+      value={form.amount}
+    />
+  );
+}
+
+/**
+ * The tolerance: a control while the withdrawal can still change, the tolerance it was sent with
+ * once SDP has it. Only an instant route's quote takes it, so the summary draws it there.
+ */
+function EarnWithdrawSlippageRow({
+  form,
+  section,
+  strategy,
+}: {
+  form: EarnWithdrawForm;
+  section: EarnSectionOperation;
+  strategy: EarnWithdrawStrategy;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const id = useId();
+  const labelId = `${id}-label`;
+  if (section.step === "progress" || section.step === "done") {
+    const sent =
+      section.operation?.intent.kind === "earn.withdraw"
+        ? section.operation.intent.slippageBps
+        : undefined;
+    return sent === undefined ? null : (
+      <DetailRow fit="figure" label={t("DashboardEarn.core.slippageTolerance")}>
+        {formatBasisPoints(sent, locale)}
+      </DetailRow>
+    );
+  }
+  const help = t("DashboardEarn.core.slippageWithdrawHelp", {
+    provider:
+      strategy.provider === undefined
+        ? t("DashboardEarn.core.consentProviderFallback")
+        : earnProviderLabel(strategy.provider),
+  });
+  return (
+    <DetailRow
+      fit="wrap"
+      label={
+        <EarnSummaryLabel
+          hint={help}
+          id={labelId}
+          label={t("DashboardEarn.core.slippageTolerance")}
+        />
+      }
+    >
+      <EarnSlippageControl
+        choice={form.slippage}
+        disabled={form.locked}
+        id={id}
+        label={t("DashboardEarn.core.slippageTolerance")}
+        labelId={labelId}
+        onChange={form.chooseSlippage}
+        onToggle={form.toggleSlippage}
+        open={form.slippageOpen}
+        presets={EARN_SLIPPAGE_PRESETS_BPS}
+        range={EARN_SLIPPAGE_RANGE_BPS}
+      />
+    </DetailRow>
+  );
+}
