@@ -1070,9 +1070,10 @@ describe("EarnHoldingsWorkspace", () => {
     // The section's code loads once per page and stays loaded (module scope), so a copy of the
     // module of its own stands for a page that has opened none yet, whichever test ran first.
     const notLoaded = "../earn-lazy-sections?not-loaded";
-    const { LazyEarnWithdrawSection }: typeof import("../earn-lazy-sections") = await import(
-      /* @vite-ignore */ notLoaded
-    );
+    const {
+      LazyEarnWithdrawSection,
+    }: typeof import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections") =
+      await import(/* @vite-ignore */ notLoaded);
     const position: EarnVaultPosition = {
       id: "earn_vault_position_retired",
       provider: "kamino",
