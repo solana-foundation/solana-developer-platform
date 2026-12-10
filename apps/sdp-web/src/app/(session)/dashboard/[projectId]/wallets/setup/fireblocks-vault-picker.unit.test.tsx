@@ -147,7 +147,11 @@ it("preselects the verification vault on rotation and prevents a different accou
   await user.click(screen.getByRole("button", { name: "Load vaults" }));
   expect(await screen.findByRole("radio", { name: /Operations/ })).toHaveProperty("checked", true);
   expect(screen.getByRole("radio", { name: /Treasury/ })).toHaveProperty("disabled", true);
-  expect(new FormData(screen.getByRole<HTMLFormElement>("form")).get("vaultAccountId")).toBe("7");
+  // The vaults render while the load transition is still pending, one commit before the
+  // preselected vault makes the form ready; wait for that commit before reading the form.
+  await waitFor(() =>
+    expect(new FormData(screen.getByRole<HTMLFormElement>("form")).get("vaultAccountId")).toBe("7")
+  );
   expect(ready).toHaveBeenLastCalledWith(true);
 });
 

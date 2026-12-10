@@ -33,13 +33,15 @@ describe("i18n messages", () => {
     expect(isAppLocale("de")).toBe(false);
   });
 
+  // The first async readers pay for loading four localized catalogs (~1.5 MB of JSON);
+  // under a fully parallel monorepo run that import costs more than the 5 s default.
   it("resolves typed catalog entries", async () => {
     expect(translate(getMessages("en"), "Home.trySdp")).toBe("Try SDP");
     expect(translate(await loadMessages("es"), "Home.contactUs")).toBe("Contáctanos");
     expect(translate(await loadMessages("fr"), "Home.contactUs")).toBe("Nous contacter");
     expect(translate(await loadMessages("pt"), "Home.contactUs")).toBe("Fale conosco");
     expect(translate(await loadMessages("vi"), "Home.contactUs")).toBe("Liên hệ");
-  });
+  }, 30_000);
 
   it("keeps the English catalog synchronous and localized catalogs behind loadMessages", () => {
     expect(getMessages("en")).toBe(englishSourceMessages);
@@ -54,7 +56,7 @@ describe("i18n messages", () => {
       const messages = await loadMessages(locale);
       expect(translate(messages, "DashboardEarn.playground.productName")).toBe("Embedded Yield");
     }
-  });
+  }, 30_000);
 
   it("defines the product name in the raw English source catalog", () => {
     expect(englishSourceMessages.DashboardEarn.playground.productName).toBe("Embedded Yield");

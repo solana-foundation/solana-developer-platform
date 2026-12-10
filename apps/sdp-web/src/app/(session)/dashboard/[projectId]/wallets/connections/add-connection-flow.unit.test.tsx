@@ -142,7 +142,9 @@ it("blocks leaving during a completion retry and releases it after a refusal", a
   const retry = Promise.withResolvers<Response>();
   complete.mockReturnValueOnce(retry.promise);
 
-  await user.click(screen.getByRole("button", { name: "Check again" }));
+  // The panel renders while the failed attempt's transition is still pending, one
+  // commit before the button stops loading; wait for the actionable state.
+  await user.click(await screen.findByRole("button", { name: "Check again" }));
   const close = screen.getByRole("button", { name: "Close" });
   expect(close).toHaveProperty("disabled", true);
   expect(shownTitle).toMatchObject({ navigationLocked: true });

@@ -6,6 +6,7 @@ import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { DASHBOARD_SWR_CONFIG } from "./dashboard-swr-config";
+import { EarnApiError } from "./earn-client";
 import {
   type EarnOperationsFeed,
   observeInEarnFeed,
@@ -369,7 +370,7 @@ it("clears a failed page's warning on a refresh from another reader of the feed"
   await waitFor(() => expect(result.current.list.hasMore).toBe(true));
 
   await act(() => result.current.list.loadMore());
-  expect(result.current.list.error).toBeDefined();
+  expect(result.current.list.error?.message).toBe("Older history unavailable");
   expect(result.current.list.isLoadingMore).toBe(false);
 
   await act(() => result.current.stamp.refresh());
@@ -421,7 +422,7 @@ it("counts each refresh as it starts, and never a poll", async () => {
     return historyReads === 3 ? refreshed.promise : page([historyOperation("recent")]);
   });
   const { result } = renderReaders();
-  await waitFor(() => expect(result.current.list.operations).toBeDefined());
+  await waitFor(() => expect(result.current.list.operations).toHaveLength(1));
   await act(() => result.current.poll());
   expect(historyReads).toBe(2);
   expect(result.current.list.refreshes).toBe(0);
@@ -488,7 +489,8 @@ it("keeps existing history visible when a background read fails", async () => {
   await waitFor(() => expect(result.current.operations).toHaveLength(1));
   failed = true;
   await act(() => result.current.poll());
-  expect(result.current.error).toBeDefined();
+  expect(result.current.error).toBeInstanceOf(EarnApiError);
+  expect(result.current.error?.message).toBe("Unavailable");
   expect(result.current.operations?.[0]?.id).toBe("visible");
 });
 
