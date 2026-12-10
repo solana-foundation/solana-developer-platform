@@ -13,8 +13,11 @@ Embedded Yield guide. Link the guide only when the release channel publishes
 Earn. The key notice checks for an active project key with Earn Execute access.
 The server renders the requested tab. The holdings
 workspace starts its RPC-backed reads on Strategies and Activity.
-The Strategies summary carries the stablecoins available to deposit, and the
-deposit dialog offers Create wallet to custody managers on projects with none.
+The Strategies summary carries the stablecoins available to deposit. The
+deposit dialog's From lists Create a wallet to custody managers, and Import
+wallets from Fireblocks only where that connection page opens: the pages pass
+the page's own gate (`custodyConnectionPageOpens`, `src/lib`) as
+`canImportFireblocks`.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
@@ -175,8 +178,10 @@ them (`termsUrl`). Timing answers live in Questions. Veda's
 it as one (`shareLock`) and it never stands in for when a withdrawal pays:
 Questions states the lock, and every Liquidity label
 (`earnStrategyLiquidityLabel`, on Details, Strategies and the Embed picker)
-reads it as a lock, never T+N. The deposit dialog lists only the strategy's
-`depositMints`, so neither the band nor Questions promises a swap.
+reads it as a lock, never T+N. The deposit dialog's Pay with lists the
+strategy's token, then each stablecoin the chosen wallet holds that Jupiter can
+swap in the same transaction (`walletFundingMints`), so neither the band nor
+Questions promises a swap.
 
 ## Data and action seams
 
@@ -185,9 +190,25 @@ reads it as a lock, never T+N. The deposit dialog lists only the strategy's
   writes and polling. `earn-dashboard-client.ts` binds that client to the
   dashboard's routes, and `earn-operations.ts` polls operations.
 - `earn-transaction-modal.tsx` collects intent, shows current operation terms,
-  then requires explicit submission. For a funding swap, show the quoted output
-  and encoded deposit amount from the current action's `terms.swap`.
-  `useEarnDepositEligibility` checks the selected custody wallet when discovery
+  then requires explicit submission. A funding swap reads as the Route row:
+  the quoted output, then the encoded deposit amount, both from the current
+  action's `terms.swap`; no swap fee row until the quote carries one. The
+  fields come from `earn-transaction-fields.tsx`, which the withdraw dialog
+  shares, so keep them free of deposit logic.
+- A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
+  Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
+  else none sent. A choice holds only while the deposit funds the same way.
+  The retry key covers the basis points sent, so the 0.5% preset and a typed
+  0.5 are one request. A tolerance outside the API's range blocks Review.
+- Max, the available hint and the over-balance block read the wallet list's
+  balances (`earn-deposit-funding.ts`); a balance that did not read blocks
+  nothing, since the API checks what it builds. The list revalidates when the
+  dialog mounts once its 10 s dedupe has passed, so the dialog adds no read.
+- The consent line (`useEarnDepositConsent`) names Clerk's organization and
+  the country its mainnet access request recorded, read once per organization.
+  It holds Deposit while it reads and falls back to general words. Paid by SDP
+  shows only for `feeSponsored` with no swap.
+- `useEarnDepositEligibility` checks the selected custody wallet when discovery
   declares a deposit eligibility gate,
   before Review, with separate checking, unapproved and unavailable states.
   Never carry another wallet's verdict or treat the read as transfer authority;
@@ -409,9 +430,11 @@ separately.
 
 Use `@sdp/design-tokens`, shared UI primitives and the established row, summary
 and table blocks. Keep Inter, status as words and `tabular-nums` for numbers;
-monospace is only for code. Use `EARN_TRANSACTION_MODAL_FRAME` for action
-modals. Input steps are forms; money execution requires its own button and
-never submits on Enter. A `TableCell` reads in the secondary ink unless it
+monospace is only for code. A note under a field or above a dialog's actions is
+`text-meta text-secondary`: Tailwind emits nothing for a size the token scale
+lacks, so `text-caption` left those notes at the inherited 16px. Use
+`EARN_TRANSACTION_MODAL_FRAME` for action modals. Input steps are forms; money
+execution requires its own button and never submits on Enter. A `TableCell` reads in the secondary ink unless it
 names its own (the theme maps its default `text-text-high` there), and the
 design sets names and amounts in full ink, so those cells say `text-primary`.
 

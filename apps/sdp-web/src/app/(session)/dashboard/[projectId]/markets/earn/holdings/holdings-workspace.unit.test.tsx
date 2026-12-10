@@ -696,6 +696,7 @@ const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactN
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
           <EarnHoldingsWorkspace
+            canImportFireblocks={false}
             providerAccess={{
               kamino: { entitled: true, configured: true, enabled: true },
             }}
@@ -2105,6 +2106,7 @@ describe("EarnHoldingsWorkspace", () => {
     render(
       <EnglishTestI18n>
         <EarnHoldingsWorkspace
+          canImportFireblocks={false}
           providerAccess={{
             kamino: { entitled: true, configured: true, enabled: true },
             veda: { entitled: true, configured: true, enabled: true },
@@ -2331,7 +2333,11 @@ describe("EarnHoldingsWorkspace: provider access", () => {
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
       <EnglishTestI18n>
-        <EarnHoldingsWorkspace providerAccess={providerAccess} view="strategies" />
+        <EarnHoldingsWorkspace
+          canImportFireblocks={false}
+          providerAccess={providerAccess}
+          view="strategies"
+        />
       </EnglishTestI18n>
     );
   }

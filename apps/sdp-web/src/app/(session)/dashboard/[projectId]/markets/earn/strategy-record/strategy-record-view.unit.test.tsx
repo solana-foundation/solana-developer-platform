@@ -334,7 +334,11 @@ function renderRecord(strategyId = "strategy-steakhouse") {
   return render(
     <EnglishTestI18n>
       <Header>
-        <EarnStrategyRecord providerAccess={PROVIDER_ACCESS} strategyId={strategyId} />
+        <EarnStrategyRecord
+          canImportFireblocks={false}
+          providerAccess={PROVIDER_ACCESS}
+          strategyId={strategyId}
+        />
       </Header>
     </EnglishTestI18n>
   );
@@ -668,7 +672,11 @@ describe("EarnStrategyRecord", () => {
     view.rerender(
       <EnglishTestI18n>
         <Header>
-          <EarnStrategyRecord providerAccess={PROVIDER_ACCESS} strategyId="strategy-steakhouse" />
+          <EarnStrategyRecord
+            canImportFireblocks={false}
+            providerAccess={PROVIDER_ACCESS}
+            strategyId="strategy-steakhouse"
+          />
         </Header>
       </EnglishTestI18n>
     );

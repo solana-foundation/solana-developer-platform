@@ -157,6 +157,7 @@ export function useEarnWithdrawalRecovery(
  * keep up while it stays open; its Recovery options replaces it with the recovery's withdrawal.
  */
 export function EarnHoldingsDialogs({
+  canImportFireblocks,
   dialog,
   onClose,
   onRecover,
@@ -166,6 +167,8 @@ export function EarnHoldingsDialogs({
   strategies,
   withdrawalRecovery,
 }: {
+  /** Whether the deposit dialog's From offers Import wallets from Fireblocks. */
+  canImportFireblocks: boolean;
   dialog: EarnHoldingsDialog | null;
   onClose: () => void;
   /** Opens the recovery's withdrawal for a position the review offers it for. */
@@ -185,6 +188,7 @@ export function EarnHoldingsDialogs({
         <EarnTransactionModal
           kind="deposit"
           strategy={dialog.strategy}
+          canImportFireblocks={canImportFireblocks}
           onClose={onClose}
           onUpdated={onUpdated}
         />
@@ -209,6 +213,7 @@ export function EarnHoldingsDialogs({
         <EarnOperationReviewModal
           operation={reviewing}
           name={holding?.name}
+          provider={holding?.strategy?.provider ?? holding?.position?.provider}
           shareMint={holding?.position?.shareMint ?? holding?.strategy?.shareMint}
           reviewVisible={canWrite}
           onClose={onClose}
