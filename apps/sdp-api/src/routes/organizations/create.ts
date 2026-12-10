@@ -1,5 +1,8 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { ORGANIZATION_STATUSES } from "@sdp/types/organizations";
+import {
+  ORGANIZATION_ALREADY_CREATED_REASON,
+  ORGANIZATION_STATUSES,
+} from "@sdp/types/organizations";
 import type { Context } from "hono";
 import { z } from "zod";
 import { type DatabaseClient, getDb } from "@/db/client";
@@ -11,6 +14,7 @@ import { requireClerkSignup } from "@/middleware/clerk-auth";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { logEvent } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
+import { mirrorMissedClerkOrganizationDeletion } from "@/services/clerk-organization-deletion.service";
 import {
   ensureUniqueSlug,
   findClerkOrganizationId,
@@ -53,7 +57,9 @@ const organizationStatusSchema = z.object({ status: z.enum(ORGANIZATION_STATUSES
  * membership, both default projects and `active` commit with their audit
  * record. Every step resumes from what the previous attempt stored; the
  * creator's unique slot is the request's idempotency key, so a retry naming
- * another name is refused.
+ * another name is refused. A creator who no longer belongs to the organization
+ * they created holds no slot, and a retry of a finished one restores the
+ * caller's Clerk membership, which a deleted Clerk user takes with it.
  */
 export const createOrganization = async (
   c: ValidatedBodyContext<typeof createOrganizationSchema>
@@ -62,17 +68,21 @@ export const createOrganization = async (
   const { name } = c.req.valid("json");
   const db = getDb(c.env);
 
-  const organization = await claimOrganization(db, { name, creatorUserId: signup.userId });
+  const organization = await claimOrganization(c, db, { name, creatorUserId: signup.userId });
   // An active organization is a retry of a request that finished, answered
-  // only while its creator still belongs to it: nothing is written again, in
-  // Clerk above all, where it could re-add a creator another admin removed.
-  // A removed creator keeps the slot; a person creates one organization.
+  // only while its creator still belongs to it in SDP: then their Clerk
+  // membership is restored if Clerk lost it, and nothing else is written. A
+  // creator SDP removed is never re-added; their slot was freed by the claim.
   if (organization.status === "active") {
     await assertCreatorStillMember(db, { organizationId: organization.id, userId: signup.userId });
   }
   const clerkOrganizationId =
     organization.status === "active"
-      ? await readClerkOrganizationId(db, organization.id)
+      ? await restoreCreatorClerkMembership(c, {
+          organizationId: organization.id,
+          clerkOrganizationId: await readClerkOrganizationId(db, organization.id),
+          clerkUserId: signup.clerkUserId,
+        })
       : await provisionClerkOrganization(c, { organization, clerkUserId: signup.clerkUserId });
   if (organization.status === "provisioning") {
     await activateOrganization(c, {
@@ -94,14 +104,57 @@ export const createOrganization = async (
 /**
  * Inserts the organization as `provisioning`, or returns the one the caller
  * already created. The insert is the claim: the creator's unique index decides
- * concurrent attempts before anything reaches Clerk.
+ * concurrent attempts before anything reaches Clerk. An active organization
+ * whose creator no longer belongs to it releases the slot first, so a person
+ * removed from their organization, or whose Clerk user was deleted, can create
+ * another (HOO-2221 counts the organizations a person created and still holds).
+ * So does one whose Clerk organization Clerk no longer has: its deletion is
+ * mirrored, as the lost `organization.deleted` webhook would have.
  *
+ * @param c - The request context.
  * @param db - The database.
  * @param params.name - The requested name.
  * @param params.creatorUserId - The caller.
  * @returns The caller's organization.
  */
 async function claimOrganization(
+  c: AppContext,
+  db: DatabaseClient,
+  params: { name: string; creatorUserId: string }
+): Promise<OrganizationRow> {
+  let existing = await insertClaim(db, params);
+  if (
+    existing.status === "active" &&
+    ((await releaseAbandonedSlot(db, existing.id, params)) ||
+      (await mirrorMissedClerkOrganizationDeletion(c, existing.id)))
+  ) {
+    existing = await insertClaim(db, params);
+  }
+  // The name is part of the claim: a retry finishes the organization it
+  // started, and another name is a second organization, which a person may
+  // not create. The refusal names it, so the caller can open it instead.
+  if (existing.name !== params.name) {
+    throw conflict("You have already created an organization", {
+      reason: ORGANIZATION_ALREADY_CREATED_REASON,
+      organizationName: existing.name,
+    });
+  }
+  if (existing.status === "suspended") {
+    throw conflict("Your organization is suspended");
+  }
+  return existing;
+}
+
+/**
+ * Inserts the `provisioning` row unless the caller holds a slot, and reads the
+ * organization holding it.
+ *
+ * @param db - The database.
+ * @param params.name - The requested name.
+ * @param params.creatorUserId - The caller.
+ * @returns The organization in the caller's slot.
+ */
+async function insertClaim(
   db: DatabaseClient,
   params: { name: string; creatorUserId: string }
 ): Promise<OrganizationRow> {
@@ -138,16 +191,36 @@ async function claimOrganization(
   if (!existing) {
     throw internalError("Organization claim is missing");
   }
-  // The name is part of the claim: a retry finishes the organization it
-  // started, and another name is a second organization, which a person may
-  // not create.
-  if (existing.name !== params.name) {
-    throw conflict("You have already created an organization");
-  }
-  if (existing.status === "suspended") {
-    throw conflict("Your organization is suspended");
-  }
   return existing;
+}
+
+/**
+ * Releases the caller's slot on an active organization they no longer belong
+ * to. A provisioning organization has no membership yet and a suspended one
+ * stays held: leaving it is no way around its suspension.
+ *
+ * @param db - The database.
+ * @param organizationId - The organization in the caller's slot.
+ * @param params.creatorUserId - The caller.
+ * @returns Whether the slot was released.
+ */
+async function releaseAbandonedSlot(
+  db: DatabaseClient,
+  organizationId: string,
+  params: { creatorUserId: string }
+): Promise<boolean> {
+  const released = await db
+    .prepare(
+      `UPDATE organizations SET created_by_user_id = NULL, updated_at = sdp_datetime_now()
+        WHERE id = ? AND created_by_user_id = ? AND status = 'active'
+          AND NOT EXISTS (
+                SELECT 1 FROM organization_members
+                 WHERE organization_id = organizations.id AND user_id = ? AND status = 'active')
+        RETURNING id`
+    )
+    .bind(organizationId, params.creatorUserId, params.creatorUserId)
+    .first<{ id: string }>();
+  return released !== null;
 }
 
 /**
@@ -189,6 +262,56 @@ async function assertCreatorStillMember(
   if (!member) {
     throw conflict("You have already created an organization");
   }
+}
+
+/**
+ * Restores the caller's `org:member` Clerk membership of their active
+ * organization when Clerk lists none, under the organization's row lock so
+ * concurrent retries add it once. SDP already admits the caller (checked
+ * before this), so Clerk only catches up: deleting a Clerk user takes its
+ * memberships, and a person who signs in again under a new Clerk user would
+ * otherwise never see the organization they hold.
+ *
+ * @param c - The request context.
+ * @param params.organizationId - The SDP organization.
+ * @param params.clerkOrganizationId - Its Clerk organization.
+ * @param params.clerkUserId - The caller's Clerk user.
+ * @returns The Clerk organization id.
+ */
+async function restoreCreatorClerkMembership(
+  c: AppContext,
+  params: { organizationId: string; clerkOrganizationId: string; clerkUserId: string }
+): Promise<string> {
+  await ensureClerkMembership(c, params.organizationId, {
+    organizationId: params.clerkOrganizationId,
+    userId: params.clerkUserId,
+  });
+  return params.clerkOrganizationId;
+}
+
+/**
+ * Adds the Clerk membership unless Clerk lists it, holding the organization's
+ * row lock across the read and the write.
+ *
+ * @param c - The request context.
+ * @param organizationId - The SDP organization whose row is locked.
+ * @param membership - The Clerk organization and user.
+ */
+async function ensureClerkMembership(
+  c: AppContext,
+  organizationId: string,
+  membership: { organizationId: string; userId: string }
+): Promise<void> {
+  const clerk = new ClerkOrganizationsService(c.env);
+  await getDb(c.env).transaction(async (tx) => {
+    await tx
+      .prepare("SELECT id FROM organizations WHERE id = ? FOR UPDATE")
+      .bind(organizationId)
+      .first();
+    if (!(await clerk.hasOrganizationMembership(membership))) {
+      await clerk.createOrganizationMembership(membership);
+    }
+  });
 }
 
 /**
@@ -240,15 +363,9 @@ async function provisionClerkOrganization(
   // A separate transaction under the same lock: a failed membership call must
   // not roll back the mapping of a Clerk organization that now exists, and
   // concurrent attempts must not both add the membership.
-  const membership = { organizationId: clerkOrganizationId, userId: params.clerkUserId };
-  await getDb(c.env).transaction(async (tx) => {
-    await tx
-      .prepare("SELECT id FROM organizations WHERE id = ? FOR UPDATE")
-      .bind(params.organization.id)
-      .first();
-    if (!(await clerk.hasOrganizationMembership(membership))) {
-      await clerk.createOrganizationMembership(membership);
-    }
+  await ensureClerkMembership(c, params.organization.id, {
+    organizationId: clerkOrganizationId,
+    userId: params.clerkUserId,
   });
   return clerkOrganizationId;
 }

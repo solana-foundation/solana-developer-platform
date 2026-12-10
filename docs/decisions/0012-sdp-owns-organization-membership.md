@@ -54,8 +54,10 @@ calls admin can always write memberships.
   invitation. Admission grants both default projects once; nothing re-grants
   them.
 - **SDP enforces what Clerk no longer does**: an organization always keeps an
-  admin, an admin never changes their own role or leaves, and a person creates
-  at most one organization.
+  admin, an admin never changes their own role or leaves, and a person holds
+  at most one organization they created. The slot frees once they no longer
+  belong to it (removed, or their Clerk user deleted); a suspended organization
+  keeps it.
 
 ## Considered Options
 
@@ -78,3 +80,16 @@ calls admin can always write memberships.
   grants anything, and it is operator-only.
 - Deleting a Clerk user is an operator action; SDP accepts it even if it
   leaves an organization without an admin, and an operator restores one.
+- A `user.deleted` that never arrives (an endpoint not subscribed, a delivery
+  that failed for good) is caught the first time a new Clerk user with the same
+  verified email reaches SDP, at sign-in or on `user.created`: SDP asks Clerk
+  for each earlier Clerk user linked to that person and mirrors the deletion of
+  any Clerk no longer has, before linking the new one.
+- An `organization.deleted` that never arrives is caught when the creator next
+  asks to create an organization: if Clerk answers 404 for the organization in
+  their slot, SDP mirrors the deletion (the same writes the webhook makes) and
+  the slot is free. Any other Clerk failure deletes nothing.
+- Repeating organization creation under the creator's organization name, while
+  SDP still admits them, restores their Clerk membership if Clerk lost it. The
+  dashboard offers this when creation is refused because they already created
+  one.

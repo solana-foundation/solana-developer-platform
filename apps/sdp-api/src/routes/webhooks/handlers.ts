@@ -6,33 +6,32 @@ import type {
 } from "@clerk/backend";
 import { verifyWebhook, type WebhookEvent } from "@clerk/backend/webhooks";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { OrganizationRole } from "@sdp/types/roles";
 import type { Context } from "hono";
-import { type DatabaseExecutor, getDb } from "@/db/client";
+import { getDb } from "@/db/client";
 import { createPostgresRampWebhookEventsRepository } from "@/db/repositories/ramp-webhook-event.repository";
 import { AppError, badRequest, notFound } from "@/lib/errors";
 import { productionProjectsAllowed } from "@/lib/production-entitlement";
 import { success } from "@/lib/response";
 import { getLogger } from "@/runtime/logger";
-import { describeError } from "@/runtime/money-path-events";
-import { type AuditLogEntry, AuditService } from "@/services/audit.service";
+import { AuditService } from "@/services/audit.service";
+import { mirrorDeletedClerkOrganization } from "@/services/clerk-organization-deletion.service";
 import {
-  findClerkOrganizationId,
   findClerkOrganizationMapping,
   syncClerkOrganization,
 } from "@/services/clerk-organization-provisioning.service";
 import { ClerkOrganizationsService } from "@/services/clerk-organizations.service";
+import {
+  auditedMembershipDeletionMirror,
+  heldByAnyLinkedClerkUser,
+  mirrorDeletedClerkUser,
+  mirrorMissedClerkUserDeletions,
+} from "@/services/clerk-user-deletion.service";
 import { verifiedPrimaryEmailFromClerkUser } from "@/services/clerk-users.service";
 import { applyStoredRampWebhookEvent } from "@/services/jobs/replay-ramp-webhook-events";
-import { retireOrganizationSecrets } from "@/services/jobs/retire-deleted-organization-secrets";
 import {
   isDeletedClerkUser,
   linkClerkIdentityWithin,
   lockClerkUser,
-  mirrorClerkMembershipDeletion,
-  organizationsReachingPerson,
-  pseudonymizeDeletedPerson,
-  recordDeletedClerkUser,
 } from "@/services/organization-membership.service";
 import type { WebhookProcessor } from "@/services/ramps/webhooks/processor";
 import {
@@ -160,54 +159,7 @@ async function deleteOrganization(c: AppContext, data: DeletedObjectJSON) {
   if (!mapping) {
     return;
   }
-
-  const db = getDb(c.env);
-
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE organizations
-         SET status = 'deleted', deleted_at = COALESCE(deleted_at, sdp_iso_now()),
-             updated_at = sdp_iso_now()
-         WHERE id = ?`
-      )
-      .bind(mapping.organization_id),
-    // A pending invitation is a way back in: accepting one re-activates a
-    // removed membership in this organization. Invitations lock before
-    // memberships, the same order sign-in admission takes them, so a
-    // concurrent admission cannot deadlock the deletion.
-    db
-      .prepare(
-        "UPDATE invitations SET status = 'revoked' WHERE organization_id = ? AND status = 'pending'"
-      )
-      .bind(mapping.organization_id),
-    db
-      .prepare("UPDATE organization_members SET status = 'removed' WHERE organization_id = ?")
-      .bind(mapping.organization_id),
-    db
-      .prepare(
-        `UPDATE api_keys
-         SET status = 'revoked', revoked_at = sdp_iso_now()
-         WHERE organization_id = ? AND status = 'active'`
-      )
-      .bind(mapping.organization_id),
-  ]);
-
-  // The organization's Credentials and other ciphertext move to their terminal
-  // states now; the `retire-deleted-organization-secrets` sweep retries whatever this leaves, so a
-  // failure here never fails the delivery.
-  try {
-    await retireOrganizationSecrets(c.env, mapping.organization_id);
-  } catch (error) {
-    getLogger().warn(
-      {
-        requestId: c.get("requestId"),
-        organizationId: mapping.organization_id,
-        ...describeError(error),
-      },
-      "webhooks: deleted organization secret retirement deferred to the sweep"
-    );
-  }
+  await mirrorDeletedClerkOrganization(c, mapping.organization_id);
 }
 
 /**
@@ -227,120 +179,6 @@ async function findClerkUserMapping(c: AppContext, clerkUserId: string): Promise
     .bind(clerkUserId)
     .first<{ user_id: string }>();
   return identity ? identity.user_id : null;
-}
-
-/**
- * Whether Clerk lists any Clerk user linked to the person in the organization
- * now, read through the transaction holding the membership lock. One SDP person
- * can hold several Clerk users: a deleted account and the one they signed up
- * with again under the same verified email. A deletion naming the old one is
- * stale while the new one holds the membership.
- *
- * @param c - The request context.
- * @param params.clerkOrganizationId - The Clerk organization, or null when SDP maps none.
- * @param params.userId - The SDP person.
- * @param params.deletedClerkUserId - A Clerk user Clerk deleted and so lists nowhere, or null.
- * @returns The check, run with the open transaction.
- */
-function heldByAnyLinkedClerkUser(
-  c: AppContext,
-  params: {
-    clerkOrganizationId: string | null;
-    userId: string;
-    deletedClerkUserId: string | null;
-  }
-): (tx: DatabaseExecutor) => Promise<boolean> {
-  return async (tx) => {
-    const { clerkOrganizationId } = params;
-    if (clerkOrganizationId === null) {
-      return false;
-    }
-    const identities = await tx
-      .prepare(
-        `SELECT provider_user_id
-         FROM auth_user_identities
-         WHERE provider = 'clerk' AND user_id = ?
-         ORDER BY provider_user_id`
-      )
-      .bind(params.userId)
-      .all<{ provider_user_id: string }>();
-    const clerk = new ClerkOrganizationsService(c.env);
-    const held = await Promise.all(
-      identities.results
-        .filter((identity) => identity.provider_user_id !== params.deletedClerkUserId)
-        .map((identity) =>
-          clerk.hasOrganizationMembership({
-            organizationId: clerkOrganizationId,
-            userId: identity.provider_user_id,
-          })
-        )
-    );
-    return held.some((isHeld) => isHeld);
-  };
-}
-
-/**
- * Mirrors a Clerk membership deletion into SDP, in one audited transaction.
- *
- * @param c - The request context.
- * @param params.organizationId - The SDP organization.
- * @param params.userId - The SDP person Clerk no longer lists.
- * @param params.heldInClerk - Reads, through the open transaction, whether Clerk lists the person in the organization now.
- */
-async function auditedMembershipDeletionMirror(
-  c: AppContext,
-  params: {
-    organizationId: string;
-    userId: string;
-    heldInClerk: (tx: DatabaseExecutor) => Promise<boolean>;
-  }
-): Promise<void> {
-  await new AuditService(getDb(c.env)).logWithin(c, async (tx) => {
-    const mirrored = await mirrorClerkMembershipDeletion(tx, params);
-    return { entry: membershipDeletionMirrorAuditEntry(params, mirrored), result: undefined };
-  });
-}
-
-/**
- * The audit record of a mirrored Clerk deletion: the membership it ended, or
- * the invitations it revoked from someone never admitted.
- *
- * @param params.organizationId - The SDP organization.
- * @param params.userId - The SDP person.
- * @param mirrored - What the mirror changed.
- * @returns The record, or null when the mirror changed nothing.
- */
-function membershipDeletionMirrorAuditEntry(
-  params: { organizationId: string; userId: string },
-  mirrored: {
-    removedMemberId: string | null;
-    removedRole: OrganizationRole | null;
-    revokedInvitations: number;
-  }
-): AuditLogEntry | null {
-  const metadata = {
-    userId: params.userId,
-    revokedInvitations: mirrored.revokedInvitations,
-    source: "clerk",
-  };
-  if (mirrored.removedMemberId !== null) {
-    return {
-      action: "delete",
-      resourceType: "member",
-      resourceId: mirrored.removedMemberId,
-      metadata: { ...metadata, previousRole: mirrored.removedRole },
-      organizationId: params.organizationId,
-    };
-  }
-  if (mirrored.revokedInvitations > 0) {
-    return {
-      action: "revoke",
-      resourceType: "invitation",
-      metadata,
-      organizationId: params.organizationId,
-    };
-  }
-  return null;
 }
 
 /**
@@ -383,12 +221,8 @@ async function mirrorMembershipDeletion(c: AppContext, data: OrganizationMembers
 }
 
 /**
- * Mirrors a deleted Clerk user into every organization they still reach,
- * through a membership or a pending invitation. A deleted Clerk user never
- * comes back, so Clerk lists none of their memberships, but the person may have
- * signed up again under a new Clerk user that holds one: that membership stays.
- * Then the person's email and name are pseudonymized, unless another Clerk user
- * is still linked to them (pseudonymizeDeletedPerson).
+ * Mirrors a deleted Clerk user (mirrorDeletedClerkUser); one SDP never linked
+ * is logged and ignored.
  *
  * @param c - The request context.
  * @param data - The deleted Clerk user.
@@ -397,26 +231,9 @@ async function mirrorUserDeletion(c: AppContext, data: DeletedObjectJSON) {
   if (!data.id) {
     throw badRequest("user.deleted event names no user");
   }
-  // Recorded first, under the Clerk user's lock, with the mapping read there:
-  // a mapping written while this waited is still found and cleaned up, and
-  // none can be written after (HOO-2303).
-  const userId = await recordDeletedClerkUser(getDb(c.env), data.id);
-  if (userId === null) {
+  if (!(await mirrorDeletedClerkUser(c, data.id))) {
     logIgnoredClerkEvent(c, "user", data.id);
-    return;
   }
-  for (const organizationId of await organizationsReachingPerson(getDb(c.env), userId)) {
-    await auditedMembershipDeletionMirror(c, {
-      organizationId,
-      userId,
-      heldInClerk: heldByAnyLinkedClerkUser(c, {
-        clerkOrganizationId: await findClerkOrganizationId(getDb(c.env), organizationId),
-        userId,
-        deletedClerkUserId: data.id,
-      }),
-    });
-  }
-  await pseudonymizeDeletedPerson(getDb(c.env), { userId, deletedClerkUserId: data.id });
 }
 
 async function ensureUserMapping(
@@ -492,6 +309,9 @@ async function syncUser(c: AppContext, data: UserJSON) {
     return;
   }
   const fullName = [data.first_name, data.last_name].filter(Boolean).join(" ").trim();
+  // A Clerk user SDP has not linked yet joins whoever holds its email, so an
+  // earlier Clerk user of theirs whose deletion never arrived is mirrored first.
+  await mirrorMissedClerkUserDeletions(c, getDb(c.env), { email, clerkUserId: data.id });
   await ensureUserMapping(c, {
     id: data.id,
     email,
