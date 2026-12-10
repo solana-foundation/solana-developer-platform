@@ -396,6 +396,8 @@
     "organizationNamePlaceholder": "Acme Inc.",
     "createOrganizationSubmit": "Create organization",
     "createOrganizationFailed": "Could not create the organization: {error}",
+    "organizationAlreadyCreated": "You already created {organization}. Each person creates one organization.",
+    "openCreatedOrganization": "Open {organization}",
     "loadOrganizationsFailedTitle": "Could not load your organizations",
     "loadOrganizationsFailedDescription": "Your organizations and invitations did not load. Try again.",
     "pendingInvitationsTitle": "You have been invited",

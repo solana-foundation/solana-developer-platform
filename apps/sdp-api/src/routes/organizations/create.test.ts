@@ -1,4 +1,7 @@
-import type { OrganizationStatus } from "@sdp/types/organizations";
+import {
+  ORGANIZATION_ALREADY_CREATED_REASON,
+  type OrganizationStatus,
+} from "@sdp/types/organizations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -39,6 +42,11 @@ const FIRST_SIGN_IN: ClerkBackendAnswer = {
   },
 };
 const CLERK_ORGANIZATION: ClerkBackendAnswer = { status: 200, body: { id: CLERK_ORG_ID } };
+/** Clerk still has the organization: GET /organizations/:id. */
+const CLERK_ORGANIZATION_READ: ClerkBackendAnswer = {
+  status: 200,
+  body: { id: CLERK_ORG_ID, name: NAME, slug: "acme-labs", private_metadata: {} },
+};
 const MEMBERSHIP_CREATED: ClerkBackendAnswer = { status: 200, body: { id: "orgmem_creator" } };
 
 function membershipsPage(count: number): ClerkBackendAnswer {
@@ -230,12 +238,13 @@ describe("POST /v1/organizations", () => {
     });
 
     const requestsBefore = clerk.requests.length;
-    clerk.answer(membershipsPage(1));
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(1));
     const retried = await postOrganization(await signupHeaders(), NAME);
 
     expect(retried.status).toBe(201);
     expect(await retried.json()).toEqual(createdResponse(created.id));
     expect(clerk.requests.slice(requestsBefore)).toEqual([
+      { method: "GET", path: `/organizations/${CLERK_ORG_ID}`, body: null },
       { method: "GET", path: `${MEMBERSHIPS_PATH}?user_id=${CLERK_USER_ID}`, body: null },
     ]);
     expect(await storedState(created.id)).toEqual(activeState(created));
@@ -250,7 +259,12 @@ describe("POST /v1/organizations", () => {
     const headers = await signupHeaders();
     expect((await postOrganization(headers, NAME)).status).toBe(500);
     const created = await createdRow();
-    clerk.answer(membershipsPage(1), membershipsPage(1));
+    clerk.answer(
+      CLERK_ORGANIZATION_READ,
+      CLERK_ORGANIZATION_READ,
+      membershipsPage(1),
+      membershipsPage(1)
+    );
     const blocker = await holdTransaction(getDb(env), async (tx) => {
       await tx.execute("SELECT id FROM organizations WHERE id = ? FOR UPDATE", [created.id]);
     });
@@ -259,6 +273,7 @@ describe("POST /v1/organizations", () => {
     await untilLockWaiters(getDb(env), { fragment: "FOR UPDATE", count: 2 });
     await blocker.commit();
     const retries = await retrying;
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(1));
     const finished = await postOrganization(headers, NAME);
 
     expect([...retries, finished].map((response) => response.status)).toEqual([201, 201, 201]);
@@ -274,60 +289,275 @@ describe("POST /v1/organizations", () => {
     ]);
   });
 
-  it("returns a finished organization again on the same name, writing nothing in Clerk or SDP", async () => {
+  it("returns a finished organization again on the same name, reading Clerk and writing nothing", async () => {
     const { created } = await createActiveOrganization();
     const before = await storedState(created.id);
     const requestsBefore = clerk.requests.length;
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(1));
 
     const again = await postOrganization(await signupHeaders(), NAME);
 
     expect(again.status).toBe(201);
     expect(await again.json()).toEqual(createdResponse(created.id));
-    expect(clerk.requests.slice(requestsBefore)).toEqual([]);
+    expect(clerk.requests.slice(requestsBefore)).toEqual([
+      { method: "GET", path: `/organizations/${CLERK_ORG_ID}`, body: null },
+      { method: "GET", path: `${MEMBERSHIPS_PATH}?user_id=${CLERK_USER_ID}`, body: null },
+    ]);
+    expect(await storedState(created.id)).toEqual(before);
+  });
+
+  it("restores the creator's Clerk membership of their finished organization when Clerk lost it", async () => {
+    const { created } = await createActiveOrganization();
+    const before = await storedState(created.id);
+    const requestsBefore = clerk.requests.length;
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), MEMBERSHIP_CREATED);
+
+    const again = await postOrganization(await signupHeaders(), NAME);
+
+    expect(again.status).toBe(201);
+    expect(await again.json()).toEqual(createdResponse(created.id));
+    expect(clerk.requests.slice(requestsBefore)).toEqual([
+      { method: "GET", path: `/organizations/${CLERK_ORG_ID}`, body: null },
+      { method: "GET", path: `${MEMBERSHIPS_PATH}?user_id=${CLERK_USER_ID}`, body: null },
+      {
+        method: "POST",
+        path: MEMBERSHIPS_PATH,
+        body: { user_id: CLERK_USER_ID, role: "org:member" },
+      },
+    ]);
+    expect(await storedState(created.id)).toEqual(before);
+  });
+
+  it("refuses another name with a conflict that names the organization, only checking Clerk still has it", async () => {
+    const { created } = await createActiveOrganization();
+    const before = await storedState(created.id);
+    const requestsBefore = clerk.requests.length;
+    clerk.answer(CLERK_ORGANIZATION_READ);
+
+    const refused = await postOrganization(await signupHeaders(), "Second Labs");
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: {
+        code: "CONFLICT",
+        message: "You have already created an organization",
+        details: { reason: ORGANIZATION_ALREADY_CREATED_REASON, organizationName: NAME },
+      },
+      meta: { requestId: expect.any(String) },
+    });
+    expect(clerk.requests.slice(requestsBefore)).toEqual([
+      { method: "GET", path: `/organizations/${CLERK_ORG_ID}`, body: null },
+    ]);
     expect(await storedState(created.id)).toEqual(before);
   });
 
   it.each([
-    { refused: "another name", name: "Second Labs", status: "active" },
-    { refused: "a suspended organization", name: NAME, status: "suspended" },
-  ] satisfies { refused: string; name: string; status: OrganizationStatus }[])(
-    "refuses $refused with a conflict, reaching Clerk not at all",
-    async ({ name, status }) => {
-      const { created } = await createActiveOrganization();
-      await getDb(env).execute("UPDATE organizations SET status = ? WHERE id = ?", [
-        status,
-        created.id,
-      ]);
-      const before = await storedState(created.id);
-      const requestsBefore = clerk.requests.length;
-
-      const refused = await postOrganization(await signupHeaders(), name);
-
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({ error: { code: "CONFLICT" } });
-      expect(clerk.requests.slice(requestsBefore)).toEqual([]);
-      expect(await storedState(created.id)).toEqual(before);
+    { refused: "a suspended organization", removed: false },
+    { refused: "a suspended organization its creator was removed from", removed: true },
+  ])("refuses $refused with a conflict, reaching Clerk not at all", async ({ removed }) => {
+    const { created } = await createActiveOrganization();
+    const db = getDb(env);
+    await db.execute("UPDATE organizations SET status = ? WHERE id = ?", [
+      "suspended" satisfies OrganizationStatus,
+      created.id,
+    ]);
+    if (removed) {
+      await db.execute(
+        "UPDATE organization_members SET status = 'removed' WHERE organization_id = ?",
+        [created.id]
+      );
     }
-  );
+    const before = await storedState(created.id);
+    const requestsBefore = clerk.requests.length;
 
-  it("refuses a creator removed from their organization, reaching Clerk not at all", async () => {
+    const refused = await postOrganization(await signupHeaders(), removed ? "Second Labs" : NAME);
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "CONFLICT" } });
+    expect(clerk.requests.slice(requestsBefore)).toEqual([]);
+    expect(await storedState(created.id)).toEqual(before);
+  });
+
+  it("lets a creator removed from their organization create another, releasing the first one's slot", async () => {
     const { created } = await createActiveOrganization();
     await getDb(env).execute(
       "UPDATE organization_members SET status = 'removed' WHERE organization_id = ?",
       [created.id]
     );
-    const before = await storedState(created.id);
+    const secondClerkOrgId = "org_clerk_second";
+    clerk.answer(
+      { status: 200, body: { id: secondClerkOrgId } },
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
+
+    const second = await postOrganization(await signupHeaders(), "Second Labs");
+
+    expect(second.status).toBe(201);
+    const organizations = await getDb(env).queryMany(
+      "SELECT id, name, status, created_by_user_id FROM organizations ORDER BY name"
+    );
+    expect(organizations).toEqual([
+      { id: created.id, name: NAME, status: "active", created_by_user_id: null },
+      {
+        id: expect.not.stringMatching(created.id),
+        name: "Second Labs",
+        status: "active",
+        created_by_user_id: created.created_by_user_id,
+      },
+    ]);
+    expect(await second.json()).toMatchObject({
+      data: { clerkOrganizationId: secondClerkOrgId },
+    });
+  });
+
+  it("mirrors a Clerk organization deletion SDP never received, freeing the slot for a new organization", async () => {
+    const { created } = await createActiveOrganization();
+    const secondClerkOrgId = "org_clerk_second";
+    clerk.answer(
+      { status: 404, body: { errors: [{ code: "resource_not_found" }] } },
+      { status: 200, body: { id: secondClerkOrgId } },
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
     const requestsBefore = clerk.requests.length;
 
-    const refused = await postOrganization(await signupHeaders(), NAME);
+    const second = await postOrganization(await signupHeaders(), "Second Labs");
 
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({
-      error: { code: "CONFLICT", message: "You have already created an organization" },
-      meta: { requestId: expect.any(String) },
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ data: { clerkOrganizationId: secondClerkOrgId } });
+    expect(clerk.requests[requestsBefore]).toEqual({
+      method: "GET",
+      path: `/organizations/${CLERK_ORG_ID}`,
+      body: null,
     });
-    expect(clerk.requests.slice(requestsBefore)).toEqual([]);
+    const db = getDb(env);
+    expect(
+      await db.queryMany("SELECT name, status, created_by_user_id FROM organizations ORDER BY name")
+    ).toEqual([
+      { name: NAME, status: "deleted", created_by_user_id: created.created_by_user_id },
+      { name: "Second Labs", status: "active", created_by_user_id: created.created_by_user_id },
+    ]);
+    expect(
+      await db.queryMany("SELECT status FROM organization_members WHERE organization_id = ?", [
+        created.id,
+      ])
+    ).toEqual([{ status: "removed" }]);
+  });
+
+  it("mirrors the deletion of a provisioning organization Clerk lost after its membership write failed", async () => {
+    clerk.answer(FIRST_SIGN_IN, CLERK_ORGANIZATION, membershipsPage(0), {
+      status: 500,
+      body: { errors: [{ code: "internal_clerk_error" }] },
+    });
+    expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(500);
+    const created = await createdRow();
+    const secondClerkOrgId = "org_clerk_second";
+    clerk.answer(
+      { status: 404, body: { errors: [{ code: "resource_not_found" }] } },
+      { status: 200, body: { id: secondClerkOrgId } },
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
+
+    const second = await postOrganization(await signupHeaders(), "Second Labs");
+
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ data: { clerkOrganizationId: secondClerkOrgId } });
+    expect(
+      await getDb(env).queryMany(
+        "SELECT name, status, created_by_user_id FROM organizations ORDER BY name"
+      )
+    ).toEqual([
+      { name: NAME, status: "deleted", created_by_user_id: created.created_by_user_id },
+      { name: "Second Labs", status: "active", created_by_user_id: created.created_by_user_id },
+    ]);
+  });
+
+  it("deletes nothing when Clerk fails to answer whether it still has the organization", async () => {
+    const { created } = await createActiveOrganization();
+    const before = await storedState(created.id);
+    clerk.answer({ status: 500, body: { errors: [{ code: "internal_clerk_error" }] } });
+
+    const refused = await postOrganization(await signupHeaders(), "Second Labs");
+
+    expect(refused.status).toBe(500);
     expect(await storedState(created.id)).toEqual(before);
+  });
+
+  it("mirrors an earlier Clerk user Clerk deleted without telling SDP before a new one signs up under the same email", async () => {
+    const { created } = await createActiveOrganization();
+    // Sent to the address after the old Clerk user was deleted: the person
+    // signing in again under it must still be able to accept it.
+    const inviteDb = getDb(env);
+    await inviteDb.batch([
+      inviteDb
+        .prepare(
+          `INSERT INTO organizations (id, name, slug, status) VALUES ('org_inviting', 'Inviting', 'inviting', 'active')`
+        )
+        .bind(),
+      inviteDb
+        .prepare(
+          `INSERT INTO invitations (id, organization_id, email, role, invited_by, expires_at, status)
+           VALUES ('inv_since_deletion', 'org_inviting', ?, 'member', ?, '2999-01-01T00:00:00.000Z', 'pending')`
+        )
+        .bind(EMAIL, created.created_by_user_id),
+    ]);
+    const newClerkUserId = "user_clerk_signed_up_again";
+    const newClerkOrgId = "org_clerk_signed_up_again";
+    clerk.answer(
+      {
+        status: 200,
+        body: {
+          id: newClerkUserId,
+          primary_email_address_id: "idn_again",
+          email_addresses: [
+            { id: "idn_again", email_address: EMAIL, verification: { status: "verified" } },
+          ],
+        },
+      },
+      { status: 404, body: { errors: [{ code: "resource_not_found" }] } },
+      { status: 200, body: { id: newClerkOrgId } },
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
+    const requestsBefore = clerk.requests.length;
+
+    const response = await postOrganization(
+      clerkHeadersWithoutProject(
+        await signTestClerkClaims({ sub: newClerkUserId, email: EMAIL }, 300)
+      ),
+      "Second Labs"
+    );
+
+    expect(response.status).toBe(201);
+    expect(clerk.requests.slice(requestsBefore, requestsBefore + 2)).toEqual([
+      { method: "GET", path: `/users/${newClerkUserId}`, body: null },
+      { method: "GET", path: `/users/${CLERK_USER_ID}`, body: null },
+    ]);
+    const db = getDb(env);
+    expect(
+      await db.queryMany(
+        "SELECT organization_id, user_id, status FROM organization_members WHERE organization_id = ?",
+        [created.id]
+      )
+    ).toEqual([
+      { organization_id: created.id, user_id: created.created_by_user_id, status: "removed" },
+    ]);
+    expect(
+      await db.queryOne("SELECT email, status FROM users WHERE id = ?", [
+        created.created_by_user_id,
+      ])
+    ).toEqual({ email: `deleted+${created.created_by_user_id}@users.invalid`, status: "deleted" });
+    expect(
+      await db.queryOne(
+        `SELECT u.email FROM organizations o JOIN users u ON u.id = o.created_by_user_id
+          WHERE o.name = 'Second Labs'`
+      )
+    ).toEqual({ email: EMAIL });
+    expect(
+      await db.queryOne("SELECT status FROM invitations WHERE id = 'inv_since_deletion'")
+    ).toEqual({ status: "pending" });
   });
 
   it("rate-limits signup on the Clerk subject before writing the user or reaching Clerk", async () => {

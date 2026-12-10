@@ -2,6 +2,7 @@
 
 import { useClerk } from "@clerk/nextjs";
 import { ORGANIZATION_NAME_MAX_LENGTH } from "@sdp/types/organizations";
+import { assertNever } from "@sdp/types/payments";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { useRouter } from "next/navigation";
@@ -10,10 +11,17 @@ import { toast } from "sonner";
 import { createOrganization } from "@/app/(session)/dashboard/create-organization-actions";
 import { useTranslations } from "@/i18n/provider";
 
+/** Naming a new organization, or offering the one the person already created. */
+type FormStep = { kind: "entry" } | { kind: "recovery"; organizationName: string };
+
+const ENTRY: FormStep = { kind: "entry" };
+
 /**
  * The "Name your organization" step for a signed-in person with no
  * organization and no invitation: SDP creates it and makes them its admin,
- * then the session switches to it.
+ * then the session switches to it. A person who already created one is shown
+ * it, and opening it repeats the request under its name, which returns it and
+ * restores a Clerk membership Clerk lost.
  */
 export function CreateOrganizationForm() {
   const t = useTranslations();
@@ -21,9 +29,10 @@ export function CreateOrganizationForm() {
   const clerk = useClerk();
   const [name, setName] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [step, setStep] = useState<FormStep>(ENTRY);
   const trimmedName = name.trim();
 
-  const submit = () => {
+  const submit = (organizationName: string) => {
     startTransition(async () => {
       // SDP refuses a session whose active organization it links. Clearing it
       // is best effort: with personal accounts off, Clerk keeps an
@@ -31,8 +40,12 @@ export function CreateOrganizationForm() {
       if (clerk.organization) {
         await clerk.setActive({ organization: null });
       }
-      const result = await createOrganization(trimmedName);
+      const result = await createOrganization(organizationName);
       if (!result.ok) {
+        if (result.alreadyCreated) {
+          setStep({ kind: "recovery", organizationName: result.alreadyCreated.organizationName });
+          return;
+        }
         toast.error(t("Shared.SharedComponents.createOrganizationFailed", { error: result.error }));
         return;
       }
@@ -41,12 +54,50 @@ export function CreateOrganizationForm() {
     });
   };
 
+  const renderStep = () => {
+    switch (step.kind) {
+      case "entry":
+        return (
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={trimmedName.length === 0}
+            loading={isPending}
+          >
+            {t("Shared.SharedComponents.createOrganizationSubmit")}
+          </Button>
+        );
+      case "recovery":
+        return (
+          <div className="flex flex-col gap-3">
+            <p role="status" className="text-body text-secondary">
+              {t("Shared.SharedComponents.organizationAlreadyCreated", {
+                organization: step.organizationName,
+              })}
+            </p>
+            <Button
+              type="button"
+              className="w-full"
+              loading={isPending}
+              onClick={() => submit(step.organizationName)}
+            >
+              {t("Shared.SharedComponents.openCreatedOrganization", {
+                organization: step.organizationName,
+              })}
+            </Button>
+          </div>
+        );
+      default:
+        return assertNever(step);
+    }
+  };
+
   return (
     <form
       className="flex flex-col gap-6"
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
+        submit(trimmedName);
       }}
     >
       <div className="flex flex-col gap-2">
@@ -61,17 +112,13 @@ export function CreateOrganizationForm() {
           autoComplete="organization"
           placeholder={t("Shared.SharedComponents.organizationNamePlaceholder")}
           disabled={isPending}
-          onChange={(event) => setName(event.target.value)}
+          onChange={(event) => {
+            setName(event.target.value);
+            setStep(ENTRY);
+          }}
         />
       </div>
-      <Button
-        type="submit"
-        className="w-full"
-        disabled={trimmedName.length === 0}
-        loading={isPending}
-      >
-        {t("Shared.SharedComponents.createOrganizationSubmit")}
-      </Button>
+      {renderStep()}
     </form>
   );
 }

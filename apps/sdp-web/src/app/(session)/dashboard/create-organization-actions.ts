@@ -1,14 +1,45 @@
 "use server";
 
+import { ORGANIZATION_ALREADY_CREATED_REASON } from "@sdp/types/organizations";
 import { z } from "zod";
-import { createSignupSdpApiClient } from "@/lib/sdp-api";
+import { createSignupSdpApiClient, SdpApiResponseError } from "@/lib/sdp-api";
 import { readableApiError } from "@/lib/sdp-api-error";
 
 export type CreateOrganizationResult =
   | { ok: true; clerkOrganizationId: string }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** The organization the person already created and still belongs to, when that is the refusal. */
+      alreadyCreated?: { organizationName: string };
+    };
 
 const createdOrganizationSchema = z.object({ clerkOrganizationId: z.string() });
+
+const alreadyCreatedSchema = z.object({
+  error: z.object({
+    details: z.object({
+      reason: z.literal(ORGANIZATION_ALREADY_CREATED_REASON),
+      organizationName: z.string(),
+    }),
+  }),
+});
+
+/**
+ * The organization a 409 says the person already created, if that is what it says.
+ *
+ * @param error - The thrown API error.
+ * @returns Its name, or null.
+ */
+function alreadyCreatedOrganization(error: unknown): { organizationName: string } | null {
+  if (!(error instanceof SdpApiResponseError) || error.status !== 409) return null;
+  try {
+    const parsed = alreadyCreatedSchema.safeParse(JSON.parse(error.responseBody));
+    return parsed.success ? { organizationName: parsed.data.error.details.organizationName } : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Creates the signed-in person's organization in SDP (ADR 0012). The session
@@ -17,7 +48,8 @@ const createdOrganizationSchema = z.object({ clerkOrganizationId: z.string() });
  * organization, so the form may resubmit after a failure.
  *
  * @param name - The organization's name.
- * @returns The Clerk organization to make active, or the API's refusal.
+ * @returns The Clerk organization to make active, or the API's refusal, naming
+ * the organization the person already created when that is why.
  */
 export async function createOrganization(name: string): Promise<CreateOrganizationResult> {
   const parsedName = z.string().trim().min(1).max(100).parse(name);
@@ -31,6 +63,9 @@ export async function createOrganization(name: string): Promise<CreateOrganizati
     );
     return { ok: true, clerkOrganizationId: created.clerkOrganizationId };
   } catch (error) {
-    return { ok: false, error: readableApiError(error) };
+    const alreadyCreated = alreadyCreatedOrganization(error);
+    return alreadyCreated
+      ? { ok: false, error: readableApiError(error), alreadyCreated }
+      : { ok: false, error: readableApiError(error) };
   }
 }

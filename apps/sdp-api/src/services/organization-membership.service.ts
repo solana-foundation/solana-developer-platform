@@ -193,6 +193,7 @@ export async function applyMembershipChange(
  * @param params.organizationId - The organization.
  * @param params.userId - The person Clerk no longer lists.
  * @param params.heldInClerk - Reads, through the open transaction, whether Clerk lists the person in the organization now.
+ * @param params.keepInvitations - Leaves pending invitations alone: the deletion is mirrored late, for a person signing in under a new Clerk user with the same verified email, and an invitation may have been sent to them since.
  * @returns The membership removed, or null when none was, and how many invitations were revoked.
  */
 export async function mirrorClerkMembershipDeletion(
@@ -201,6 +202,7 @@ export async function mirrorClerkMembershipDeletion(
     organizationId: string;
     userId: string;
     heldInClerk: (tx: DatabaseExecutor) => Promise<boolean>;
+    keepInvitations?: boolean;
   }
 ): Promise<{
   removedMemberId: string | null;
@@ -223,7 +225,9 @@ export async function mirrorClerkMembershipDeletion(
   // Invitations lock before memberships, the order admission takes them. The
   // membership is read again once locked even when none existed: a sign-in
   // holding the invitation may have admitted the person in between.
-  const revokedInvitations = await revokePendingInvitations(tx, organizationId, userId);
+  const revokedInvitations = params.keepInvitations
+    ? 0
+    : await revokePendingInvitations(tx, organizationId, userId);
   const lockedRow = await tx
     .prepare(
       "SELECT id, user_id, role, status FROM organization_members WHERE organization_id = ? AND user_id = ? FOR UPDATE"
