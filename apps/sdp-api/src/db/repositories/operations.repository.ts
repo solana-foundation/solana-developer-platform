@@ -1086,6 +1086,33 @@ export function createOperationsRepository(db: DatabaseClient) {
       });
     },
 
+    /**
+     * The async lane's dispatch mark: only an attempt with neither signed bytes nor a proposal
+     * binding — a state only this lane produces — may take it, so a legacy signing pass can
+     * never inherit an async execution's uncertain-outcome boundary. A false result means this
+     * pass observes the row the first marker owns.
+     */
+    async markAsyncDispatchStarted(scope: OperationScope, claim: OperationClaim): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        const row = await requireClaim(tx, scope, claim);
+        if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
+          throw conflict("Operation cancellation was requested");
+        const attempt = await currentAttempt(tx, scope, row.operation);
+        if (attempt === null) throw internalError("Operation attempt is missing");
+        if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
+        if (attempt.dispatchStartedAt !== null) return false;
+        if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
+          throw conflict("A bound or signed attempt has no async execution to start");
+        await wakeRecovery(tx, scope, claim.operation.id);
+        return (
+          (await tx.execute(
+            `UPDATE operation_attempts SET dispatch_started_at = sdp_iso_now() WHERE id = ? AND ${scopeSql} AND dispatch_started_at IS NULL AND proposal_binding IS NULL AND signed_transaction IS NULL`,
+            [attempt.id, ...scopeValues(scope)]
+          )) === 1
+        );
+      });
+    },
+
     async transition(
       scope: OperationScope,
       claim: OperationClaim,

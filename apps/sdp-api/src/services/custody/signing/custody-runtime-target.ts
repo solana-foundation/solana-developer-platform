@@ -44,6 +44,7 @@ import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
 import { byokCredentialRef } from "@/services/custody/byok-credential";
+import { custodyExecutionMode } from "@/services/custody/execution-mode";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { managedSignerFactory } from "@/services/custody/managed-custody";
 import { privyWalletExternalId } from "@/services/custody/managed-wallets";
@@ -688,7 +689,7 @@ export class CustodyRuntimeTargets {
     const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
-    if (!CUSTODY_PROVIDER_CAPABILITIES[target.provider].supportsSynchronousSigning)
+    if (custodyExecutionMode(target.provider, movement) === "async")
       throw badRequest("This custody provider requires async transaction execution", {
         reason: "async_custody_required",
         provider: target.provider,
@@ -707,6 +708,7 @@ export class CustodyRuntimeTargets {
         organizationId: target.organizationId,
         projectId: target.projectId,
         provider: target.provider,
+        movement,
       });
     } else {
       const connection = await this.getConnectionSigner(target, target.wallet, movement);
@@ -798,6 +800,9 @@ export class CustodyRuntimeTargets {
       wallet.custodyWalletId
     );
     if (!CUSTODY_PROVIDER_CAPABILITIES[initial.provider].supportsAsyncTransactions) return null;
+    // A provider that also signs synchronously keeps every movement on the sync lane: the
+    // provider-owned execution lane exists only where no synchronous signature is possible.
+    if (custodyExecutionMode(initial.provider, movement) !== "async") return null;
     if (initial.wallet === null) throw notFound("Custody wallet");
     const resolveAccess = async (
       binding: CustodyAsyncTransactionBinding | null,
@@ -809,6 +814,8 @@ export class CustodyRuntimeTargets {
         wallet.custodyWalletId
       );
       if (!CUSTODY_PROVIDER_CAPABILITIES[target.provider].supportsAsyncTransactions)
+        throw conflict("Custody execution account changed");
+      if (custodyExecutionMode(target.provider, movement) !== "async")
         throw conflict("Custody execution account changed");
       if (creates) this.assertRuntimeExecutionAllowed(target, wallet.custodyWalletId);
       if (target.wallet === null) throw notFound("Custody wallet");
@@ -1365,6 +1372,7 @@ export class CustodyRuntimeTargets {
       access,
       custodyMode: "byok",
       requestDelayMs: row.request_delay_ms ?? 0,
+      movement,
       tracking:
         access.provider === "fireblocks"
           ? trackFireblocksProposals(this.db, target, {

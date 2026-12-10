@@ -65,7 +65,9 @@ export async function verifyEarnTransactionSubmission(
     bytes,
     signature: getSignatureFromTransaction(getTransactionDecoder().decode(bytes)),
     signedTransactionBase64: receipt.transaction,
-    lastValidBlockHeight: receipt.blockHeight,
+    // Recovery compares this to the prepared build's blockhash cutoff, never to the executed
+    // transaction's inclusion height, which the custody ledger already records beside the receipt.
+    lastValidBlockHeight: built.last_valid_block_height,
   };
 }
 
@@ -112,4 +114,32 @@ export function reserveAsyncEarnDeposit(
       ]
     );
   };
+}
+
+/**
+ * Holds a queued withdrawal's PDA lease for an execution the custody provider owns. No SDP
+ * broadcast height protects the nonce — the provider submits on its own schedule — so the lease
+ * runs to the approval deadline with its height released, which the expired-lease reclaim and
+ * the build cleanup both read. Past the deadline both are self-healing again.
+ */
+export function holdQueuedWithdrawalPdaLease(buildId: string, approvalDeadline: Date) {
+  return async (transaction: DatabaseExecutor) => {
+    const db = asTransactionalClient(transaction);
+    const changed = await db.execute(
+      `UPDATE earn_vault_withdrawal_request_pda_leases
+          SET expires_at = ?, last_valid_block_height = NULL
+        WHERE lease_token = ? AND NOT occupied`,
+      [approvalDeadline.toISOString(), buildId]
+    );
+    if (changed !== 1) throw conflict("Queued withdrawal PDA lease is unavailable");
+  };
+}
+
+/** Frees a held PDA lease once its execution ends without landing, so a new build may claim the nonce. */
+export async function releaseQueuedWithdrawalPdaLease(env: Env, buildId: string): Promise<void> {
+  await getDb(env).execute(
+    `DELETE FROM earn_vault_withdrawal_request_pda_leases
+      WHERE lease_token = ? AND NOT occupied`,
+    [buildId]
+  );
 }

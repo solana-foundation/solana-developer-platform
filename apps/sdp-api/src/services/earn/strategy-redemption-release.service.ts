@@ -145,6 +145,7 @@ export async function submitCurrentRedemptionRelease(
       (await custodyWalletExecutionMode(env, {
         ...input.scope,
         custodyWalletId,
+        movement: "earn.queued_withdraw_cancel",
       })) === "sync";
     if (maySubmit && (await readFinalizedHeight()) <= BigInt(build.last_valid_block_height))
       await broadcastVaultTransaction({ bytes: verified.bytes, deadline: createVaultDeadline() });

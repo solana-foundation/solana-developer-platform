@@ -38,16 +38,18 @@ describe("createManagedSigner", () => {
 
   it("refuses a Managed provider out of the release channel, and builds it while only BYOK is out", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
-    await expect(createManagedSigner(LOCAL_ENV, "local")).rejects.toEqual(
+    await expect(createManagedSigner(LOCAL_ENV, "local", "earn.deposit")).rejects.toEqual(
       custodyProviderNotInReleaseChannel("local", "managed")
     );
 
     custodyReleaseChannel.outOfChannelMode = "byok";
-    await expect(createManagedSigner(LOCAL_ENV, "local")).resolves.toBeTypeOf("function");
+    await expect(createManagedSigner(LOCAL_ENV, "local", "earn.deposit")).resolves.toBeTypeOf(
+      "function"
+    );
   });
 
   it("signs a local wallet only at the deployment key's address", async () => {
-    const makeSigner = await createManagedSigner(LOCAL_ENV, "local");
+    const makeSigner = await createManagedSigner(LOCAL_ENV, "local", "earn.deposit");
 
     await expect(makeSigner(signerInput(OTHER_ADDRESS))).rejects.toMatchObject({
       code: "CONFLICT",

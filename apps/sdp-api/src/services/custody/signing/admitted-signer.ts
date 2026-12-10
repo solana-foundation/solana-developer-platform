@@ -10,6 +10,7 @@ import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
+import type { MovementId } from "@sdp/types/movements";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import {
   getAbortablePromise,
@@ -150,6 +151,8 @@ interface WalletSignerSetup extends WalletSignerInput {
   env: Env;
   access: CustodyAccess;
   custodyMode: CustodyMode;
+  /** The movement this wallet signs for, which scopes the provider's execution mode. */
+  movement: MovementId;
   /** Spacing between the requests of one batch, as the provider's request delay asks. */
   requestDelayMs: number;
   /** Where this wallet's Custody Proposals are recorded, or null for a wallet signed for without a record. */
@@ -173,6 +176,7 @@ async function walletSigner({
   env,
   access,
   custodyMode,
+  movement,
   requestDelayMs,
   tracking,
   wallet,
@@ -204,7 +208,7 @@ async function walletSigner({
           signWithWallet(
             client,
             { wallet, transaction },
-            { provider, admit, signal, startedAt, timeoutMs, tracking }
+            { provider, movement, admit, signal, startedAt, timeoutMs, tracking }
           ),
           signal
         ),

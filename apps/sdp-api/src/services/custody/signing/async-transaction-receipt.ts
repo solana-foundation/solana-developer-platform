@@ -3,6 +3,9 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import {
+  type Address,
+  type AddressesByLookupTableAddress,
+  type CompiledTransactionMessage,
   decompileTransactionMessage,
   fetchAddressesForLookupTables,
   getCompiledTransactionMessageDecoder,
@@ -55,21 +58,24 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   const decoder = getCompiledTransactionMessageDecoder();
   const requestedMessage = decoder.decode(original.messageBytes);
   const executedMessage = decoder.decode(executed.messageBytes);
-  const tables = [
-    ...new Set(
-      [requestedMessage, executedMessage].flatMap((message) =>
-        message.version === 0
-          ? (message.addressTableLookups ?? []).map((table) => table.lookupTableAddress)
-          : []
-      )
-    ),
-  ];
-  const addressesByLookupTableAddress =
-    tables.length === 0 ? {} : await fetchAddressesForLookupTables(tables, rpc);
+  // The requested half resolves from the contents persisted at prepare time, which survive a
+  // table closing; a row prepared before that existed reads its tables live instead. The
+  // executed half rebuilds the provider's own loads from the receipt, which name every account
+  // the landed transaction used, so a closed table never blocks verification of either half.
+  const requestedAddresses =
+    row.resolved_lookup_accounts ?? (await lookupTableContents(requestedMessage, rpc));
+  const executedAddresses = executedMessageLookupTables(
+    executedMessage,
+    receipt.meta.loadedAddresses
+  );
   verifyAsyncTransactionExecution(
     row.binding.provider,
-    decompileTransactionMessage(requestedMessage, { addressesByLookupTableAddress }),
-    decompileTransactionMessage(executedMessage, { addressesByLookupTableAddress })
+    decompileTransactionMessage(requestedMessage, {
+      addressesByLookupTableAddress: requestedAddresses,
+    }),
+    decompileTransactionMessage(executedMessage, {
+      addressesByLookupTableAddress: executedAddresses,
+    })
   );
   const block = await rpc
     .getBlock(receipt.slot, {
@@ -127,4 +133,62 @@ export async function isAsyncCustodySignature(
   value: string
 ): Promise<boolean> {
   return (await asyncCustodySignatures(env, [{ organizationId, signature: value }])).has(value);
+}
+
+/**
+ * The lookup-table contents a prepared message's accounts resolve through, for the execution row
+ * to persist beside the build. Null when the message names no lookup table.
+ */
+export async function resolveRequestedLookupTables(
+  unsignedTransaction: string,
+  rpc: ReturnType<typeof createClusterRpc>
+): Promise<Record<string, string[]> | null> {
+  const message = getCompiledTransactionMessageDecoder().decode(
+    getTransactionDecoder().decode(Buffer.from(unsignedTransaction, "base64")).messageBytes
+  );
+  const contents = await lookupTableContents(message, rpc);
+  return Object.keys(contents).length === 0 ? null : contents;
+}
+
+/** Reads a message's named tables live: the fallback for rows prepared before contents were kept. */
+async function lookupTableContents(
+  message: CompiledTransactionMessage,
+  rpc: ReturnType<typeof createClusterRpc>
+): Promise<AddressesByLookupTableAddress> {
+  const lookups = message.version === 0 ? (message.addressTableLookups ?? []) : [];
+  if (lookups.length === 0) return {};
+  const tables = [...new Set(lookups.map((table) => table.lookupTableAddress))];
+  return fetchAddressesForLookupTables(tables, rpc);
+}
+
+/** Each message lookup's indexes name positions in its table; the receipt's flat loads fill them. */
+function executedMessageLookupTables(
+  message: CompiledTransactionMessage,
+  loaded: {
+    readonly writable: readonly Address[];
+    readonly readonly: readonly Address[];
+  } | null
+): AddressesByLookupTableAddress {
+  const tables: AddressesByLookupTableAddress = {};
+  if (message.version !== 0 || message.addressTableLookups === undefined) return tables;
+  if (loaded === null) return tables;
+  let writableOffset = 0;
+  let readonlyOffset = 0;
+  for (const lookup of message.addressTableLookups) {
+    // Positions the message never names stay unfilled: the decompiler reads
+    // only the indexes the lookups carry, and sizes its range check by the
+    // highest one it must reach.
+    const highestIndex = Math.max(0, ...lookup.writableIndexes, ...lookup.readonlyIndexes);
+    const table: Address[] = new Array(highestIndex + 1);
+    lookup.writableIndexes.forEach((index, i) => {
+      table[index] = loaded.writable[writableOffset + i];
+    });
+    writableOffset += lookup.writableIndexes.length;
+    lookup.readonlyIndexes.forEach((index, i) => {
+      table[index] = loaded.readonly[readonlyOffset + i];
+    });
+    readonlyOffset += lookup.readonlyIndexes.length;
+    tables[lookup.lookupTableAddress] = table;
+  }
+  return tables;
 }

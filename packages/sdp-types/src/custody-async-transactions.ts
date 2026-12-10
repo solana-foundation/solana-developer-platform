@@ -32,6 +32,17 @@ export const CUSTODY_ASYNC_UNSENT_STATUSES = [
   "submitting",
 ] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
+/**
+ * An execution the provider may still settle. The provider's own schedule, not an SDP broadcast,
+ * decides when these end, so a deleted organization's Connection stays until none are left.
+ */
+export const CUSTODY_ASYNC_OPEN_STATUSES = [
+  "prepared",
+  "submitting",
+  "pending",
+  "executing",
+] as const satisfies readonly CustodyAsyncTransactionStatus[];
+
 /** Successful verification is immutable and caches the exact finalized evidence. */
 export const custodyAsyncVerificationSchema = z.discriminatedUnion("verification_status", [
   z.object({

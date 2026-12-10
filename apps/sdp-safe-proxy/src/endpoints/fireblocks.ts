@@ -110,11 +110,15 @@ const signProgramCall: AllowedEndpoint = {
   query: [],
   callers: ["api", "cron"],
   requestHeaders: ["idempotency-key"],
+  // Older clients request sign-only. Current clients require Fireblocks to use a durable nonce.
   body: z
     .looseObject({
       operation: z.literal("PROGRAM_CALL"),
       source: VAULT_SOURCE,
-      extraParameters: z.looseObject({ signOnly: z.literal(true) }),
+      extraParameters: z.union([
+        z.looseObject({ signOnly: z.literal(true) }),
+        z.looseObject({ signOnly: z.literal(false), useDurableNonce: z.literal(true) }),
+      ]),
     })
     .transform((body) => ({ vault: body.source.id })),
 };

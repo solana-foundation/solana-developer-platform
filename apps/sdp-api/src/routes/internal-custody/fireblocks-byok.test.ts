@@ -672,20 +672,20 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         projectId: PROJECT_ID,
         custodyWalletId: wallet.id,
       };
-      const handle = await resolver.asyncTransactionHandle<"payments">(ref, "payments.transfer");
+      const handle = await resolver.asyncTransactionHandle<"earn">(ref, "earn.withdraw");
       expect(handle?.address).toBe(ADDRESS);
-      await expect(resolver.signer<"payments">(ref, "payments.transfer")).rejects.toMatchObject({
+      await expect(resolver.signer<"earn">(ref, "earn.withdraw")).rejects.toMatchObject({
         code: "BAD_REQUEST",
         details: { reason: "async_custody_required" },
       });
       await expect(
-        resolver.signer<"payments">(
+        resolver.signer<"earn">(
           {
             organizationId: ORGANIZATION_ID,
             projectId: `${PROJECT_ID}_production`,
             custodyWalletId: wallet.id,
           },
-          "payments.transfer"
+          "earn.withdraw"
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
       expect(fetch).not.toHaveBeenCalled();

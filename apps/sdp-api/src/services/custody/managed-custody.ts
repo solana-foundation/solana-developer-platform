@@ -1,4 +1,5 @@
 import { SigningError } from "@sdp/custody/signing";
+import type { MovementId } from "@sdp/types/movements";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
 import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
@@ -36,8 +37,8 @@ export async function assertManagedUseAdmitted(env: Env, scope: ManagedScope): P
 
 export async function managedSignerFactory(
   env: Env,
-  scope: ManagedScope
+  scope: ManagedScope & { movement: MovementId }
 ): Promise<WalletSignerFactory> {
   await assertManagedUseAdmitted(env, scope);
-  return createManagedSigner(env, scope.provider);
+  return createManagedSigner(env, scope.provider, scope.movement);
 }

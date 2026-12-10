@@ -235,6 +235,11 @@ export class OperationsService {
     return this.repository.markDispatchStarted(scope, claim);
   }
 
+  /** The async lane's dispatch mark: only an unbound, unsigned attempt may take it. */
+  markAsyncDispatchStarted(scope: OperationScope, claim: OperationClaim) {
+    return this.repository.markAsyncDispatchStarted(scope, claim);
+  }
+
   /** Project domain observations without making the operation another settlement ledger. */
   transition(scope: OperationScope, claim: OperationClaim, update: OperationUpdate) {
     operationSchema.shape.status.parse(update.status);
