@@ -5,10 +5,12 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { closeDatabasePools, type DatabaseClient, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import { createPostgresPaymentRequestsRepository } from "@/db/repositories/payment-requests.repository.postgres";
+import { runBackofficeCommand } from "@/services/backoffice-ops";
 import { runPaymentRequestExpiryBackfill } from "@/services/payment-request-expiry-backfill";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { MIGRATIONS_DIR, openDatabaseBefore, seedOrgProject } from "@/test/helpers/migration-db";
+import type { Env } from "@/types/env";
 
 const migrationFile = "0268_payment_request_expiry_instant.sql";
 const indexMigrationFile = "0269_payment_request_expiry_backfill_index.sql";
@@ -16,6 +18,7 @@ const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf
 const BASE = "2026-03-08T10:30:00Z";
 const LOCKED = "request_0268_0001";
 let client: Client;
+let runtimeEnv: Env;
 let runtime: DatabaseClient;
 let tenant: Awaited<ReturnType<typeof seedOrgProject>>;
 
@@ -27,7 +30,8 @@ beforeEach(async () => {
   if (!database || !env.DATABASE_URL) throw new Error("Missing expiry test database");
   const url = new URL(env.DATABASE_URL);
   url.pathname = `/${database.name}`;
-  runtime = getDb({ DATABASE_URL: url.toString() });
+  runtimeEnv = { ...env, DATABASE_URL: url.toString() };
+  runtime = getDb(runtimeEnv);
 }, 60_000);
 
 afterEach(async () => {
@@ -49,7 +53,7 @@ async function seedRequests(prefix: string, count: number, expiry: string | null
 
 function run(operation: "check" | "backfill") {
   return runWithSystemDatabaseIdentity("test:payment-expiry", () =>
-    runPaymentRequestExpiryBackfill(runtime, operation)
+    runBackofficeCommand(runtimeEnv, { operation })
   );
 }
 

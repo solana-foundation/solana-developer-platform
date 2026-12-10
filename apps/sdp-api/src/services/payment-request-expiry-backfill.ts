@@ -6,10 +6,19 @@ const BATCH_SIZE = 500;
 const MAX_BATCHES = 50;
 const WRITE_BUDGET_MS = 60_000;
 
+const countSchema = z.number().int().nonnegative();
 const statusSchema = z.strictObject({
-  pending: z.number().int().nonnegative(),
-  mismatched: z.number().int().nonnegative(),
+  pending: countSchema,
+  mismatched: countSchema,
 });
+
+/** Aggregate expiry maintenance counts safe for the public job log. */
+export const paymentRequestExpiryOutcomeSchema = statusSchema.extend({
+  operation: z.enum(["check", "backfill"]),
+  updated: countSchema,
+});
+
+type PaymentRequestExpiryOutcome = z.infer<typeof paymentRequestExpiryOutcomeSchema>;
 const databaseErrorSchema = z.object({ code: z.string() });
 
 async function readStatus(db: DatabaseClient) {
@@ -54,8 +63,8 @@ function backfillBatch(db: DatabaseClient): Promise<number> {
  */
 export async function runPaymentRequestExpiryBackfill(
   db: DatabaseClient,
-  operation: "check" | "backfill"
-) {
+  operation: PaymentRequestExpiryOutcome["operation"]
+): Promise<PaymentRequestExpiryOutcome> {
   if (currentDatabaseIdentity()?.kind !== "system") {
     throw new Error("Payment Request expiry maintenance requires a system database identity");
   }

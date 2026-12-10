@@ -15,7 +15,10 @@ import {
   mainnetAccessCorrectionSchema,
   readMainnetAccessRow,
 } from "@/services/mainnet-access.service";
-import { runPaymentRequestExpiryBackfill } from "@/services/payment-request-expiry-backfill";
+import {
+  paymentRequestExpiryOutcomeSchema,
+  runPaymentRequestExpiryBackfill,
+} from "@/services/payment-request-expiry-backfill";
 import type { Env } from "@/types/env";
 
 const USAGE =
@@ -35,7 +38,7 @@ const commandSchema = z
     ),
     z.strictObject({
       tool: z.literal("payment-request-expiry"),
-      operation: z.enum(["check", "backfill"]),
+      operation: paymentRequestExpiryOutcomeSchema.shape.operation,
     }),
   ])
   .transform(({ tool: _tool, ...command }) => command);
@@ -102,11 +105,11 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
     requested: z.boolean(),
     operatorEmail: z.enum(["sent", "not_configured"]),
   }),
+  paymentRequestExpiryOutcomeSchema,
 ]);
 
-export type BackofficeOutcome =
-  | z.infer<typeof backofficeOutcomeSchema>
-  | Awaited<ReturnType<typeof runPaymentRequestExpiryBackfill>>;
+/** Validated result that a back-office job may print. */
+export type BackofficeOutcome = z.infer<typeof backofficeOutcomeSchema>;
 
 /** Runs one allowlisted command and returns what may be printed. */
 export async function runBackofficeCommand(
@@ -114,7 +117,9 @@ export async function runBackofficeCommand(
   command: BackofficeCommand
 ): Promise<BackofficeOutcome> {
   if (!("organizationId" in command)) {
-    return runPaymentRequestExpiryBackfill(getDb(env), command.operation);
+    return backofficeOutcomeSchema.parse(
+      await runPaymentRequestExpiryBackfill(getDb(env), command.operation)
+    );
   }
   if (command.operation === "status") {
     const row = await readMainnetAccessRow(getDb(env), command.organizationId);
