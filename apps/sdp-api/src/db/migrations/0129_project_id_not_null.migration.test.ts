@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ProviderCredentialStatus } from "@sdp/types/custody";
+import type { CustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import type { PaymentRequestStatus } from "@sdp/types/payments";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -114,7 +114,7 @@ async function seedEncryptedCredential(credential: {
   projectId: string | null;
   scope: CredentialScope;
   userId: string;
-  provider: string;
+  provider: CustodyProvider | "helius_rings";
 }): Promise<void> {
   await client.query(
     `INSERT INTO provider_credentials (

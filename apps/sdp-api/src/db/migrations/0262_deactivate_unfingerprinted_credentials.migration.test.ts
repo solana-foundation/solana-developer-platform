@@ -8,6 +8,7 @@ import type {
 } from "@sdp/types/custody";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { credentialDisplayMetadata } from "@/services/custody/byok-credential";
 import {
   CHECK_VIOLATION,
   expectSqlstate,
@@ -101,7 +102,10 @@ async function seedConnection(
 }
 
 /** Records `metadata` on a credential, as its setup did. */
-async function setDisplayMetadata(credentialId: string, metadata: Record<string, string>) {
+async function setDisplayMetadata(
+  credentialId: string,
+  metadata: ReturnType<typeof credentialDisplayMetadata>
+) {
   await client.query("UPDATE provider_credentials SET display_metadata = $1 WHERE id = $2", [
     JSON.stringify(metadata),
     credentialId,
