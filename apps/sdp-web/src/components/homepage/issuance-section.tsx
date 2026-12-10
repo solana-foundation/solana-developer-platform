@@ -27,7 +27,7 @@ export async function IssuanceSection() {
             <ComingSoon label={t("Homepage.comingSoon")} className={shared.soonHead} />
           ) : null}
           <FormHeadline as="h2" className={styles.title} parts={[t("Homepage.issuance.title")]} />
-          <p className={styles.body}>{t("Homepage.issuance.body")}</p>
+          <p className={styles.body}>{t("Homepage.issuance.summary")}</p>
           {comingSoon ? null : (
             <MoreLink href={SECTION_LINKS.issuance}>{t("Homepage.issuance.sandboxLink")}</MoreLink>
           )}

@@ -33,7 +33,7 @@ export function AddExternalAccountDialog({
             {t("DashboardPayments.counterparty.addExternalAccount")}
           </h2>
           <p className="text-sm text-secondary">
-            {t("DashboardPayments.counterparty.addExternalAccountDescription")}
+            {t("DashboardPayments.counterparty.addCryptoAddressDescription")}
           </p>
         </div>
         <CryptoAccountForm

@@ -111,7 +111,7 @@
     },
     "issuance": {
       "title": "Full programmatic asset control, from mint to freeze",
-      "body": "Deploy production‑ready SPL tokens in minutes with customized authority. Enforce granular policy controls including pause, freeze and burn directly via the API using API keys, or from the dashboard.",
+      "summary": "Deploy production‑ready SPL tokens in minutes with customized authority. Enforce granular policy controls including pause, freeze and burn directly via the API using API keys, or from the dashboard.",
       "sandboxLink": "Open issuance in the sandbox",
       "sheet": {
         "asset": "USDx",

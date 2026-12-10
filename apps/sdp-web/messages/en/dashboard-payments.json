@@ -540,7 +540,7 @@
         "invalidAddress": "Enter a valid Solana address."
       },
       "addExternalAccount": "Add crypto address",
-      "addExternalAccountDescription": "Attach a crypto wallet for this counterparty.",
+      "addCryptoAddressDescription": "Attach a crypto wallet for this counterparty.",
       "addCounterparty": "Add counterparty",
       "created": "{name} created",
       "createdSuccess": "Counterparty created",
