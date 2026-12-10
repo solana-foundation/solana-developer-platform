@@ -450,7 +450,6 @@ export function DashboardShell({
     }
     return initial;
   });
-  const subnavHydratedRef = useRef(false);
   const previousPathnameRef = useRef(pathname);
   const loadingRoute = resolveDashboardLoadingRoute(pathname) ?? "home";
   const PageLoadingComponent = resolvePageLoadingComponent(loadingRoute);
@@ -600,13 +599,12 @@ export function DashboardShell({
       }
       return next;
     });
-    subnavHydratedRef.current = true;
   }, []);
 
+  // Each write is the reader's own choice, so it lands even before the read above has run: a
+  // click that hydration replays must still survive a reload.
   const persistSubnav = (key: DashboardSubnavKey, open: boolean) => {
-    if (subnavHydratedRef.current) {
-      window.localStorage.setItem(dashboardSubnavStorageKey(key), String(open));
-    }
+    window.localStorage.setItem(dashboardSubnavStorageKey(key), String(open));
   };
 
   // Both handlers compute the next state from the rendered value and write to
@@ -637,9 +635,7 @@ export function DashboardShell({
   useEffect(
     () =>
       subscribeWalletFavoriteAdded(() => {
-        if (subnavHydratedRef.current) {
-          window.localStorage.setItem(dashboardSubnavStorageKey("wallets"), "true");
-        }
+        window.localStorage.setItem(dashboardSubnavStorageKey("wallets"), "true");
         setOpenSubnavs((current) => withSubnavOpen(current, "wallets"));
       }),
     []
