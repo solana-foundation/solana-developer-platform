@@ -230,19 +230,6 @@ async function finishSubmitted(
       }
       // No verdict yet: take a turn at the back of the queue.
       await repo.touchSubmittedPreparedTransaction({ ...key, touchedAt: finishedAt });
-      if (isAuthorizationPastTimeout(row, new Date(finishedAt))) {
-        const returned = await returnTimedOutAuthorization({
-          repo,
-          subscription: {
-            id: row.subscription_id,
-            organization_id: row.organization_id,
-            project_id: row.project_id,
-          },
-          reason: "send_unproven",
-          now: new Date(finishedAt),
-        });
-        if (returned !== null) result.authorizationsTimedOut += 1;
-      }
     } catch (error) {
       result.errors += 1;
       logEvent("warn", {
@@ -263,6 +250,45 @@ async function finishSubmitted(
           });
         });
     }
+    // Reached with no verdict, including after a failed read or rebroadcast: the build keeps its
+    // saved send for later checks, but the subscription stops waiting on it past the timeout.
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
+    await timeOutUnprovenAuthorization(repo, row, new Date(finishedAt), result);
+  }
+}
+
+/**
+ * Returns a subscription still `authorizing` past its timeout to `pending_authorization` while its
+ * build has no verdict, so the subscriber can sign again. A failure is logged; the next run retries.
+ */
+async function timeOutUnprovenAuthorization(
+  repo: PaymentSubscriptionsRepository,
+  row: PaymentSubscriptionPreparedTransactionRow,
+  now: Date,
+  result: ReconcileSubscriptionsResult
+): Promise<void> {
+  if (!isAuthorizationPastTimeout(row, now)) return;
+  try {
+    const returned = await returnTimedOutAuthorization({
+      repo,
+      subscription: {
+        id: row.subscription_id,
+        organization_id: row.organization_id,
+        project_id: row.project_id,
+      },
+      reason: "send_unproven",
+      now,
+    });
+    if (returned !== null) result.authorizationsTimedOut += 1;
+  } catch (error) {
+    result.errors += 1;
+    logEvent("warn", {
+      event: "sdp_api_subscription_authorization_timeout_failed",
+      organization_id: row.organization_id,
+      project_id: row.project_id,
+      prepared_transaction_id: row.id,
+      reason: error instanceof Error ? error.name : "unknown",
+    });
   }
 }
 
