@@ -6,10 +6,10 @@
 -- submitted fields before they are stored.
 --
 -- 1. custody_connections.fireblocks_vault_account_id is added and every Fireblocks
---    Connection is filled from its credential's recorded primary vault. 0262
+--    Connection is filled from its credential's recorded primary vault. 0263
 --    fills any Fireblocks Connection still empty and makes the column set
 --    exactly for Fireblocks Connections.
--- 2. provider_credentials.credential_fingerprint is added. 0262 deactivates the
+-- 2. provider_credentials.credential_fingerprint is added. 0263 deactivates the
 --    existing live credentials that have none and makes it required.
 --
 -- Blocking: custody_connections holds a few rows per project and carries no

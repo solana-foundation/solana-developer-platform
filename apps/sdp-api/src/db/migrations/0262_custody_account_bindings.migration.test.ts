@@ -9,10 +9,10 @@ import {
   seedStoredProviderCredential,
 } from "@/test/helpers/migration-db";
 
-const migrationFile = "0261_custody_account_bindings.sql";
+const migrationFile = "0262_custody_account_bindings.sql";
 const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
-const ORG = "org_0261";
-const PROJECT = "proj_0261";
+const ORG = "org_0262";
+const PROJECT = "proj_0262";
 let client: Client;
 
 /** A credential of `provider` recording `displayMetadata`, with one pending Connection over it. */
@@ -26,7 +26,7 @@ async function seedConnection(
     label: id,
     organizationId: ORG,
     projectId: PROJECT,
-    userId: "user_0261",
+    userId: "user_0262",
     provider,
   });
   await client.query("UPDATE provider_credentials SET display_metadata = $1 WHERE id = $2", [
@@ -52,14 +52,14 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  await seedOrgProject(client, "0261");
+  await seedOrgProject(client, "0262");
 });
 
 afterEach(async () => {
   await client.query("ROLLBACK");
 });
 
-describe("0261 custody account bindings", () => {
+describe("0262 custody account bindings", () => {
   it("fills each Fireblocks Connection's vault from its credential's recorded primary vault", async () => {
     await seedConnection("fireblocks", "fireblocks", { primaryVaultId: "7", apiKeySuffix: "abcd" });
     await seedConnection("privy", "privy", { appIdSuffix: "wxyz" });
