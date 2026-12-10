@@ -1,4 +1,3 @@
-import * as privySender from "@sdp/custody/providers/privy/sender";
 import type { PrivateChannelTransfer } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -7,6 +6,7 @@ import { app } from "@/index";
 import { verifyClerkJwt } from "@/lib/clerk-token";
 import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
 import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
+import * as custodySender from "@/services/custody/signing/custody-sender";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey, testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
@@ -17,7 +17,7 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -43,7 +43,6 @@ const walletSignerFactorySpy = vi
     };
   });
 const providerFetch = vi.fn<typeof fetch>();
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -115,12 +114,7 @@ async function useConnectionSource() {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "PC",
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: ORGANIZATION_ID,
-      credentialId: "pcred-pct",
-      appId: "pc-transfer-connection-app",
-      appSecret: "pc-transfer-connection-secret",
-    }),
+    stored: testSecretManagerCredential("pcred-pct"),
     credentialFingerprint: "sha256:pc-transfer-connection-app",
     displayMetadata: {},
     status: "active",
@@ -136,8 +130,8 @@ async function useConnectionSource() {
     projectId: PROJECT_ID,
     provider: "privy",
     credential: { id: "pcred-pct", projectId: PROJECT_ID },
-    fireblocksVaultAccountId: null,
     status: "pending",
+    fireblocksVaultAccountId: null,
     setupMetadata: {},
     providerAccountFingerprint: null,
     lastCheckStatus: null,
@@ -508,8 +502,6 @@ describe("Private Channels — transfer access and routes", () => {
 
   afterAll(() => {
     walletSignerFactorySpy.mockRestore();
-    env.PRIVY_APP_ID = originalPrivy.appId;
-    env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
 
   beforeEach(async () => {
@@ -517,8 +509,6 @@ describe("Private Channels — transfer access and routes", () => {
     originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
     originalPrivateChannelsEnabled = env.PRIVATE_CHANNELS_ENABLED;
     env.PRIVATE_CHANNELS_ENABLED = "true";
-    env.PRIVY_APP_ID = "pc-transfer-app";
-    env.PRIVY_APP_SECRET = "pc-transfer-secret";
     await seedTestDatabase(env);
     await seedRouteState();
     CLERK_TOKEN = await signSeededClerkMember(env, getDb(env), ACTOR_USER_ID, ORGANIZATION_ID);
@@ -622,7 +612,7 @@ describe("Private Channels — transfer access and routes", () => {
 
   it("admits an explicitly chosen nondefault Connection before transfer setup", async () => {
     await useConnectionSource();
-    const createPrivySender = vi.spyOn(privySender, "createPrivySender");
+    const createCustodySender = vi.spyOn(custodySender, "createCustodySender");
     const response = await postTransfer(
       {
         walletId: ACTOR_WALLET_ID,
@@ -633,9 +623,10 @@ describe("Private Channels — transfer access and routes", () => {
     );
     expect(response.status).toBe(200);
     expect(providerSignerMock).toHaveBeenCalledOnce();
-    expect(createPrivySender).toHaveBeenLastCalledWith(
-      expect.objectContaining({ appId: "pc-transfer-connection-app" })
-    );
+    expect(createCustodySender).toHaveBeenLastCalledWith(expect.anything(), {
+      provider: "privy",
+      credential: { mode: "byok", ref: "projects/sdp-test/secrets/pcred-pct/versions/1" },
+    });
     expect(resolveGatewayAuthMock).toHaveBeenCalledOnce();
   });
 

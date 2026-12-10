@@ -13,7 +13,7 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -56,25 +56,15 @@ const auditContext = new Context<{ Bindings: Env }>(new Request("http://localhos
 });
 auditContext.set("apiKey", { ...CACHED_API_KEY, walletAccess: { scope: "all" } });
 
-const original = {
-  encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
-  privyAppId: env.PRIVY_APP_ID,
-  privyAppSecret: env.PRIVY_APP_SECRET,
-};
-
 describe("provisionApiKeyWallet", () => {
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString("base64");
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
   });
 
   afterEach(async () => {
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
-    env.PRIVY_APP_ID = original.privyAppId;
-    env.PRIVY_APP_SECRET = original.privyAppSecret;
     await clearKVStores(env);
   });
 
@@ -113,8 +103,6 @@ describe("provisionApiKeyWallet", () => {
   });
 
   it("provisions a DvP settlement wallet as a Managed wallet of the named provider", async () => {
-    env.PRIVY_APP_ID = "api-key-provisioning-managed-app";
-    env.PRIVY_APP_SECRET = "api-key-provisioning-managed-secret";
     const sent = stubCustodyProvider(
       privyWalletCreated({
         id: "managed_settlement_wallet",
@@ -135,12 +123,8 @@ describe("provisionApiKeyWallet", () => {
     );
 
     // Deployment credentials, never the project's Connection.
-    expect(sent.map(({ credential }) => credential)).toEqual([
-      {
-        provider: "privy",
-        appId: "api-key-provisioning-managed-app",
-        appSecret: "api-key-provisioning-managed-secret",
-      },
+    expect(sent.map(({ access }) => access)).toEqual([
+      { provider: "privy", credential: { mode: "managed" } },
     ]);
     expect(wallet.walletId).toBe("privy_managed_settlement_wallet");
     expect(
@@ -161,6 +145,8 @@ describe("provisionApiKeyWallet", () => {
   });
 
   it("audits first-use DVP wallet creation with its initiating actor, and does not create on reuse", async () => {
+    // Managed Privy out of the channel, so the settlement wallet comes from the project's Connection.
+    custodyReleaseChannel.outOfChannelMode = "managed";
     const sent = stubCustodyProvider(
       privyWalletCreated({ id: "dvp_settlement", address: TEST_SOLANA_ADDRESSES.wallet3 })
     );
@@ -373,12 +359,6 @@ async function seedFixture(): Promise<void> {
     members: [USER_ID],
     ids: { sandbox: PROJECT_ID, production: FOREIGN_PROJECT_ID },
   });
-  const stored = await writeTestPrivyCredentialSecret(env, {
-    organizationId: ORGANIZATION_ID,
-    credentialId: CREDENTIAL_ID,
-    appId: "api-key-provisioning-app",
-    appSecret: "api-key-provisioning-secret",
-  });
   await db.transaction(async (tx) => {
     await tx.execute(
       `INSERT INTO api_keys
@@ -402,7 +382,7 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored,
+      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -423,7 +403,7 @@ async function seedFixture(): Promise<void> {
       projectId: FOREIGN_PROJECT_ID,
       provider: "privy",
       label: "Privy",
-      stored,
+      stored: testSecretManagerCredential(FOREIGN_CREDENTIAL_ID),
       credentialFingerprint: `sha256:${FOREIGN_CREDENTIAL_ID}`,
       displayMetadata: {},
       status: "pending",

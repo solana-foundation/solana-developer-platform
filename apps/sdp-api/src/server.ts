@@ -35,6 +35,7 @@ import { installOutboundDispatcher } from "@/runtime/outbound-dispatcher";
 import { installRpcTelemetrySink } from "@/runtime/rpc-telemetry";
 import { shutdown } from "@/runtime/shutdown-node";
 import { assertSigningProviderAllowed } from "@/services/adapters/signing";
+import { assertSafeProxyConfigured } from "@/services/custody/signing/safe-proxy-sender";
 import { warnIfCustodySigningBudgetCapped } from "@/services/custody/signing/signing-timeout";
 import { assertCustodyEncryptionScheme } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
@@ -143,6 +144,7 @@ export function assertRequiredEnv(env: Env): void {
   assertSigningProviderAllowed(env);
   assertSdpReleaseChannelConfigured(env);
   assertProjectEnvironmentsConfig(env);
+  assertSafeProxyConfigured(env);
   const mode = getDeploymentMode(env);
   switch (mode) {
     case "managed":

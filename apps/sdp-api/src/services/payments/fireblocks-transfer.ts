@@ -101,6 +101,8 @@ const CREATE_REFUSAL_MESSAGES = {
     "Fireblocks is limiting requests for this workspace. Try the payment again shortly.",
   rejected:
     "Fireblocks rejected this transfer request. Check the destination and the workspace's transfer policy.",
+  refused_by_proxy:
+    "SDP could not send this transfer to Fireblocks. Try the payment again shortly.",
 } as const satisfies Record<ProviderRefusal, string>;
 
 /**

@@ -37,7 +37,7 @@ import {
   fireblocksRegistrationSchema,
 } from "./byok-credential";
 import { generateFireblocksCsr } from "./fireblocks-csr";
-import { providerCheckSender } from "./signing/admitted-signer";
+import { createUnstoredCandidateSender } from "./signing/unstored-candidate-sender";
 
 type AppContext = Context<{ Bindings: Env }>;
 export interface FireblocksCsr {
@@ -228,7 +228,7 @@ export async function discoverFireblocksVaults(
   )
     throw internalError("Fireblocks registration key is unavailable");
   try {
-    const sender = await providerCheckSender({
+    const sender = await createUnstoredCandidateSender({
       provider: "fireblocks",
       apiKey: input.apiKey,
       apiSecretPem: secret.privateKeyPem,

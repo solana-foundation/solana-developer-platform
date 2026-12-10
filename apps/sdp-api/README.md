@@ -104,9 +104,11 @@ token; every Earn route does.
    reconcilers, like the deployed API and cron services. Turbo prefixes their
    logs `@sdp/api:dev` and `@sdp/api:dev:worker`.
 
-   External contributors using only `.env.local` can replace the final command
-   with `pnpm -C apps/sdp-api dev` and `pnpm -C apps/sdp-api dev:worker` so no
-   Doppler session is required.
+   External contributors using only `.env.local` run the same `pnpm dev:api`
+   without the Doppler CLI installed: it then loads `apps/*/.env.local` instead
+   of Doppler, and still starts the local Safe Proxy before the API and worker.
+   `pnpm -C apps/sdp-api dev` on its own starts no Safe Proxy, so the API does
+   not boot.
 
    The API development process waits for Postgres and Redis and applies local
    migrations before starting the server.
@@ -173,7 +175,7 @@ The root `pnpm dev` loads that file for both the API and the dashboard, and it
 beats Doppler. Check with `curl -s localhost:8787/health`, which reports
 `releaseChannel`.
 - Without the line, Doppler `dev` (and the personal and CI configs that inherit
-  from it) supplies `experimental`; `pnpm -C apps/sdp-api dev` alone defaults to
+  from it) supplies `experimental`; `pnpm dev:api` without Doppler defaults to
   `experimental` too.
 - One run without editing the file, when the file does not set it:
   `DOPPLER_PRESERVE_ENV=SDP_RELEASE_CHANNEL SDP_RELEASE_CHANNEL=stable pnpm dev`.
@@ -191,12 +193,9 @@ SIGNING_PROVIDER=coinbase_cdp
 COINBASE_CDP_API_KEY_ID=your_key_id
 COINBASE_CDP_API_KEY_SECRET=your_secret
 COINBASE_CDP_WALLET_SECRET=base64_secret
-
-# Privy
-SIGNING_PROVIDER=privy
-PRIVY_APP_ID=your_app_id
-PRIVY_APP_SECRET=your_app_secret
 ```
+
+Privy and Fireblocks requests leave through Safe Proxy, which holds the platform's credentials for them.
 
 See `.env.local.example` for all available options.
 

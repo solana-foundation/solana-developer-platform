@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import * as privySender from "@sdp/custody/providers/privy/sender";
 import type { PrivateChannelDeposit, PrivateChannelWithdrawal } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -14,6 +13,7 @@ import {
   buildPrivateChannelWithdrawalFingerprint,
 } from "@/lib/idempotency";
 import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
+import * as custodySender from "@/services/custody/signing/custody-sender";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
@@ -23,7 +23,7 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -50,7 +50,6 @@ const walletSignerFactorySpy = vi
       return makeSigner(input);
     };
   });
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -123,12 +122,7 @@ async function useConnectionSource() {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "PC",
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: ORGANIZATION_ID,
-      credentialId: "pcred-pcv",
-      appId: "pc-value-connection-app",
-      appSecret: "pc-value-connection-secret",
-    }),
+    stored: testSecretManagerCredential("pcred-pcv"),
     credentialFingerprint: "sha256:pc-value-connection-app",
     displayMetadata: {},
     status: "active",
@@ -144,8 +138,8 @@ async function useConnectionSource() {
     projectId: PROJECT_ID,
     provider: "privy",
     credential: { id: "pcred-pcv", projectId: PROJECT_ID },
-    fireblocksVaultAccountId: null,
     status: "pending",
+    fireblocksVaultAccountId: null,
     setupMetadata: {},
     providerAccountFingerprint: null,
     lastCheckStatus: null,
@@ -510,16 +504,12 @@ describe("Private Channels — deposit and withdrawal access", () => {
 
   afterAll(() => {
     walletSignerFactorySpy.mockRestore();
-    env.PRIVY_APP_ID = originalPrivy.appId;
-    env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
     originalPrivateChannelsEnabled = env.PRIVATE_CHANNELS_ENABLED;
     originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
     env.PRIVATE_CHANNELS_ENABLED = "true";
-    env.PRIVY_APP_ID = "pc-value-app";
-    env.PRIVY_APP_SECRET = "pc-value-secret";
     providerSignerMock.mockReset();
     await seedTestDatabase(env);
     await seedRouteState();
@@ -757,7 +747,7 @@ describe("Private Channels — deposit and withdrawal access", () => {
 
   it("uses an active nondefault Connection for both movements", async () => {
     await useConnectionSource();
-    const createPrivySender = vi.spyOn(privySender, "createPrivySender");
+    const createCustodySender = vi.spyOn(custodySender, "createCustodySender");
     for (const post of [postDeposit, postWithdrawal]) {
       expect(
         (await post({ walletId: ACTOR_WALLET_ID, amount: "1.5" }, humanHeaders({}))).status
@@ -767,9 +757,10 @@ describe("Private Channels — deposit and withdrawal access", () => {
     expect(providerSignerMock).toHaveBeenCalledWith(
       expect.objectContaining({ wallet: { walletId: ACTOR_WALLET_ID, address: ACTOR_ADDRESS } })
     );
-    expect(createPrivySender).toHaveBeenLastCalledWith(
-      expect.objectContaining({ appId: "pc-value-connection-app" })
-    );
+    expect(createCustodySender).toHaveBeenLastCalledWith(expect.anything(), {
+      provider: "privy",
+      credential: { mode: "byok", ref: "projects/sdp-test/secrets/pcred-pcv/versions/1" },
+    });
   });
 
   it("preserves Config execution while BYOK is out of channel", async () => {

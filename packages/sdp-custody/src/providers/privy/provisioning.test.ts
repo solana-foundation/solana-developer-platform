@@ -1,6 +1,7 @@
 import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, aroundEach, assert, describe, expect, it, vi } from "vitest";
 import { createCustodyClient } from "#/client";
+import { UnattributedCallError } from "#/outcome";
 import type { CreateWalletRequest, ProviderResponse, Sender } from "#/provider";
 import { findPrivyWalletByExternalId } from "#/providers/privy/provisioning";
 import { inClusterScope } from "#/test/cluster-scope";
@@ -193,6 +194,17 @@ describe("privy wallet creation", () => {
 
     await expect(creating).rejects.toMatchObject({ code: "PROVIDER_CREDENTIAL_INVALID" });
     expect(sent).toEqual([CREATE_REQUEST]);
+  });
+
+  it("settles a keyed create Safe Proxy refused with 401 by lookup, not as a refused credential", async () => {
+    const { sent, creating } = createPrivy(
+      KEYED,
+      new UnattributedCallError({ kind: "refused_by_proxy" }, 401),
+      privyError(404)
+    );
+
+    await expect(creating).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    expect(sent).toEqual([CREATE_REQUEST, LOOKUP_REQUEST]);
   });
 
   it("gives up on an unanswered keyed create and lookup at each request's deadline", async () => {

@@ -169,20 +169,20 @@
       "import": "./src/provider.ts",
       "default": "./src/provider.ts"
     },
+    "./http-sender": {
+      "types": "./src/http-sender.ts",
+      "import": "./src/http-sender.ts",
+      "default": "./src/http-sender.ts"
+    },
+    "./provider-wire": {
+      "types": "./src/provider-wire.ts",
+      "import": "./src/provider-wire.ts",
+      "default": "./src/provider-wire.ts"
+    },
     "./providers/local/sender": {
       "types": "./src/providers/local/sender.ts",
       "import": "./src/providers/local/sender.ts",
       "default": "./src/providers/local/sender.ts"
-    },
-    "./providers/privy/sender": {
-      "types": "./src/providers/privy/sender.ts",
-      "import": "./src/providers/privy/sender.ts",
-      "default": "./src/providers/privy/sender.ts"
-    },
-    "./providers/fireblocks/sender": {
-      "types": "./src/providers/fireblocks/sender.ts",
-      "import": "./src/providers/fireblocks/sender.ts",
-      "default": "./src/providers/fireblocks/sender.ts"
     },
     "./providers/fireblocks/api": {
       "types": "./src/providers/fireblocks/api.ts",

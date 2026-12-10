@@ -46,6 +46,8 @@ export interface LifecycleCredentialWithSecretRow extends LifecycleCredentialRow
   secret_ref: string | null;
   secret_version_ref: string | null;
   encrypted_secret_payload: string | null;
+  /** What the credential authenticates as, recorded at submission; null only on a terminal row. */
+  credential_fingerprint: string | null;
 }
 
 export interface CredentialReferenceRow {
@@ -106,6 +108,8 @@ export interface ProjectConnectionState extends CustodyConnectionRow {
 }
 
 export interface InstallationConnectionState extends CustodyConnectionRow {
+  /** The vault the Connection's credential is checked against; set exactly for Fireblocks. */
+  fireblocks_vault_account_id: string | null;
   credential_label: string;
   credential_status: ProviderCredentialStatus;
   credential_version: number;
@@ -116,6 +120,8 @@ export interface InstallationConnectionState extends CustodyConnectionRow {
   credential_secret_version_ref: string | null;
   credential_encrypted_secret_payload: string | null;
   credential_display_metadata: unknown;
+  /** What the credential authenticates as, recorded at submission; null only on a terminal row. */
+  credential_fingerprint: string | null;
   credential_created_at: string;
   has_owned_wallet: boolean;
   has_sibling_unfinished: boolean;
@@ -249,7 +255,8 @@ export class ProviderCredentialStore {
     return this.db.queryOne<LifecycleCredentialWithSecretRow>(
       `SELECT id, organization_id, project_id, provider, label, scope, scope_key,
               source, storage_backend, secret_ref, secret_version_ref,
-              encrypted_secret_payload, display_metadata, status, credential_version,
+              encrypted_secret_payload, credential_fingerprint,
+              display_metadata, status, credential_version,
               rotated_from_provider_credential_id, idempotency_key,
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
@@ -751,6 +758,7 @@ export class ProviderCredentialStore {
               c.request_delay_ms,
               c.status, c.setup_metadata, c.last_check_status, c.last_check_at,
               c.last_check_failure_code, c.activated_at, c.deactivated_at, c.created_at,
+              c.fireblocks_vault_account_id,
               pc.label AS credential_label,
               pc.status AS credential_status,
               pc.credential_version,
@@ -761,6 +769,7 @@ export class ProviderCredentialStore {
               pc.secret_version_ref AS credential_secret_version_ref,
               pc.encrypted_secret_payload AS credential_encrypted_secret_payload,
               pc.display_metadata AS credential_display_metadata,
+              pc.credential_fingerprint,
               pc.created_at AS credential_created_at,
               EXISTS (
                 SELECT 1 FROM custody_wallets owned

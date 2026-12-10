@@ -18,7 +18,7 @@ import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -110,8 +110,6 @@ const SHARE_MINT = "So11111111111111111111111111111111111111112";
 const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const CUSTODY_WALLET_ID = "cwlt_earn_vw";
-
-let originalEncryptionKey: string | undefined;
 
 async function seedAuth(): Promise<void> {
   await getDb(env).batch([
@@ -213,7 +211,6 @@ function postVaultWithdrawal(
 }
 
 beforeEach(async () => {
-  originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
   onShelf.value = true;
   custodyReleaseChannel.outOfChannelMode = null;
   await seedTestDatabase(env);
@@ -258,7 +255,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
   vaultWithdrawClientOverride.current = null;
   coreClientOverride.current = null;
   vi.restoreAllMocks();
@@ -542,19 +538,13 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
         environment: "production",
       });
       await seedAuth();
-      env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 41).toString("base64");
       await seedTestPrivyConnection(getDb(env), {
         organizationId: TEST_ORG.id,
         projectId: TEST_PRODUCTION_PROJECT.id,
         connectionId: "cconn_earn_vw_prod",
         credentialId: "pcred_earn_vw_prod",
         createdBy: TEST_USER.id,
-        stored: await writeTestPrivyCredentialSecret(env, {
-          organizationId: TEST_ORG.id,
-          credentialId: "pcred_earn_vw_prod",
-          appId: "earn-vw-prod-app",
-          appSecret: "earn-vw-prod-secret",
-        }),
+        stored: testSecretManagerCredential("pcred_earn_vw_prod"),
         providerAccountFingerprint: "sha256:earn-vw-prod",
         wallets: [
           {
