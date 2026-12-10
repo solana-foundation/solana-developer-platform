@@ -5,7 +5,7 @@ import { app } from "@/index";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -18,11 +18,7 @@ const PROJECT_IDS = {
   sandbox: "prj_managed_production_use_sandbox",
   production: "prj_managed_production_use_production",
 } as const satisfies Record<SdpEnvironment, string>;
-const API_KEY = {
-  id: "key_managed_production_use_sandbox",
-  raw: "sk_test_managed_production_use",
-  prefix: "sk_test_mpu",
-};
+const API_KEY = testApiKey("key_managed_production_use_sandbox");
 const WALLET_RECORD_ID = "cwlt_managed_production_use_sandbox";
 const WALLET_ID = "privy_managed_production_use_sandbox";
 
@@ -96,20 +92,19 @@ async function seedFixture(): Promise<void> {
     members: [],
     ids: PROJECT_IDS,
   });
-  const keyHash = await seedProjectApiKey(db, env, {
+  await seedProjectApiKey(db, env, {
     key: API_KEY,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_IDS.sandbox,
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, keyHash, {
+  await seedApiKeyRow(env, API_KEY, {
     id: API_KEY.id,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_IDS.sandbox,
     grants: ALL_API_KEY_GRANTS,
     environment: "sandbox",
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,

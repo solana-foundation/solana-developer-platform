@@ -98,7 +98,7 @@ async function computeApiKeyHash(): Promise<string> {
   }
 
   const pepper = (env as { API_KEY_PEPPER: string }).API_KEY_PEPPER;
-  const hash = await hashString(TEST_PROJECT_API_KEY.raw, pepper);
+  const hash = await hashString(TEST_PROJECT_API_KEY.secret, pepper);
   cachedKeyHash = hash;
   return hash;
 }
@@ -215,8 +215,9 @@ async function resetIntegrationApiState(apiKeyHash: string): Promise<void> {
   await db
     .prepare(
       `INSERT OR REPLACE INTO api_keys
-       (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-       VALUES (?, ?, ?, ?, 'Project Test Key', ?, ?, ?, 'active')`
+       (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+        grants, status)
+       VALUES (?, ?, ?, ?, 'Project Test Key', ?, ?, ?, ?, 'active')`
     )
     .bind(
       TEST_PROJECT_API_KEY.id,
@@ -224,6 +225,7 @@ async function resetIntegrationApiState(apiKeyHash: string): Promise<void> {
       TEST_PROJECT.id,
       TEST_USER.id,
       TEST_PROJECT_API_KEY.prefix,
+      TEST_PROJECT_API_KEY.publicId,
       apiKeyHash,
       [...API_KEY_GRANTABLE_ACTIONS]
     )

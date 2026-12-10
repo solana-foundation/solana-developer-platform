@@ -9,7 +9,7 @@ import { getLogger } from "@/runtime/logger";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   fireblocksVaultCreated,
@@ -38,16 +38,8 @@ const PROJECT_IDS = {
   production: "prj_custody_setup_gate_production",
 } as const satisfies Record<SdpEnvironment, string>;
 const API_KEYS = {
-  sandbox: {
-    id: "key_custody_setup_gate_sandbox",
-    raw: "sk_test_custody_setup_gate",
-    prefix: "sk_test_csg",
-  },
-  production: {
-    id: "key_custody_setup_gate_production",
-    raw: "sk_live_custody_setup_gate",
-    prefix: "sk_live_csg",
-  },
+  sandbox: testApiKey("key_custody_setup_gate_sandbox"),
+  production: testApiKey("key_custody_setup_gate_production"),
 } as const satisfies Record<SdpEnvironment, TestApiKeyMaterial>;
 const APP_ID = "privy-app-setup-gate";
 const PRIVY_WALLET_ID = "wallet-custody-setup-gate";
@@ -80,7 +72,6 @@ function cachedApiKey(environment: SdpEnvironment): SeededApiKey {
     projectId: PROJECT_IDS[environment],
     grants: ALL_API_KEY_GRANTS,
     environment,
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
@@ -99,14 +90,14 @@ async function seedFixture(): Promise<void> {
 }
 
 async function seedEnvironmentApiKey(environment: SdpEnvironment): Promise<void> {
-  const keyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedProjectApiKey(getDb(env), env, {
     key: API_KEYS[environment],
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_IDS[environment],
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, keyHash, cachedApiKey(environment));
+  await seedApiKeyRow(env, API_KEYS[environment], cachedApiKey(environment));
 }
 
 function createManagedWallet(

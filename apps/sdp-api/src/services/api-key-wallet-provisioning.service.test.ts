@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { Context } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -7,6 +6,7 @@ import { app } from "@/index";
 import { getOrCreateDvpSettlementWallet } from "@/services/dvp/settlement-wallet";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import {
@@ -40,14 +40,13 @@ const FOREIGN_CONNECTION_ID = "cconn_api_key_provisioning_foreign";
 const USER_ID = "usr_api_key_provisioning";
 const CREDENTIAL_ID = "pcred_api_key_provisioning";
 const FOREIGN_CREDENTIAL_ID = "pcred_api_key_provisioning_foreign";
-const API_KEY = { id: "key_api_key_provisioning", raw: "sk_test_api_key_provisioning" };
+const API_KEY = testApiKey("key_api_key_provisioning");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -344,8 +343,7 @@ function adminHeaders(): Record<string, string> {
 
 async function seedFixture(): Promise<void> {
   const db = getDb(env);
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
   await db.batch([
     db
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -384,10 +382,19 @@ async function seedFixture(): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.execute(
       `INSERT INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
+         (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
           grants, status)
-       VALUES (?, ?, ?, ?, 'Admin', 'sk_test_api', ?, ?, 'active')`,
-      [API_KEY.id, ORGANIZATION_ID, PROJECT_ID, USER_ID, keyHash, ALL_API_KEY_GRANTS]
+       VALUES (?, ?, ?, ?, 'Admin', ?, ?, ?, ?, 'active')`,
+      [
+        API_KEY.id,
+        ORGANIZATION_ID,
+        PROJECT_ID,
+        USER_ID,
+        API_KEY.prefix,
+        API_KEY.publicId,
+        await testApiKeyHash(env, API_KEY),
+        ALL_API_KEY_GRANTS,
+      ]
     );
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,

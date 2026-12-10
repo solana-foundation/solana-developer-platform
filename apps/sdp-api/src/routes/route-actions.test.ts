@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { hashString } from "@sdp/payments/hash";
 import {
   ACTIONS,
   type Action,
@@ -196,11 +195,7 @@ async function seedTestKey(): Promise<void> {
     .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
     .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
     .run();
-  await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
-    ...TEST_SEEDED_API_KEY,
-    grants: ALL_API_KEY_GRANTS,
-    rateLimitTier: "unlimited",
-  });
+  await seedApiKeyRow(env, TEST_API_KEY, { ...TEST_SEEDED_API_KEY, grants: ALL_API_KEY_GRANTS });
 }
 
 async function setTestKeyGrants(grants: readonly string[]): Promise<void> {
@@ -247,6 +242,9 @@ describe("actions no API key may hold", () => {
   it.each(forbiddenRoutes.map((route) => [`${route.method} ${route.path}`, route]))(
     "refuses a key holding every action, forbidden ones included, on %s",
     async (_name, route) => {
+      // One key across every route: a fresh window per route keeps the key's
+      // own request limit out of the answer.
+      await clearKVStores(env);
       const res = await requestRoute(route, "forbidden");
       if (REFUSED_BEFORE_THE_ACTION.test(route.path)) {
         expect([401, 403]).toContain(res.status);

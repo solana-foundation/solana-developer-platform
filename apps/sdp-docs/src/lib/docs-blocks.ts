@@ -166,10 +166,7 @@ const BLOCKS = {
     table(
       ["Caller", `Requests per ${windowLabel(rateLimits.windowSeconds)}`],
       [
-        ...Object.entries(rateLimits.apiKeyTiers).map(([tier, requests]) => [
-          `An API key on the \`${tier}\` tier`,
-          requests.toLocaleString("en-US"),
-        ]),
+        ["An API key", rateLimits.perApiKey.toLocaleString("en-US")],
         ["No API key, per IP address", rateLimits.unauthenticatedPerIp.toLocaleString("en-US")],
       ]
     ),

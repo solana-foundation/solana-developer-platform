@@ -1,9 +1,9 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
@@ -21,11 +21,7 @@ const CONNECTION_WALLET_RECORD_ID = "cwlt_config_connection_compat";
 const CONNECTION_WALLET_ID = "privy_config_connection_wallet";
 const CONFIG_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet1;
 const CONNECTION_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet2;
-const API_KEY = {
-  id: "key_custody_config_connection_compat",
-  raw: "sk_test_custody_config_connection_compat",
-  prefix: "sk_test_ccc",
-};
+const API_KEY = testApiKey("key_custody_config_connection_compat");
 
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
@@ -33,7 +29,6 @@ const CACHED_API_KEY: SeededApiKey = {
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -110,8 +105,7 @@ async function request(path: string): Promise<Response> {
 }
 
 async function seedScope(): Promise<void> {
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
   const db = getDb(env);
 
   await db.batch([
@@ -137,16 +131,17 @@ async function seedScope(): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.execute(
       `INSERT INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
+         (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
           grants, status)
-       VALUES (?, ?, ?, ?, 'Custody Config Connection Compat', ?, ?, ?, 'active')`,
+       VALUES (?, ?, ?, ?, 'Custody Config Connection Compat', ?, ?, ?, ?, 'active')`,
       [
         API_KEY.id,
         ORGANIZATION_ID,
         PROJECT_ID,
         USER_ID,
         API_KEY.prefix,
-        keyHash,
+        API_KEY.publicId,
+        await testApiKeyHash(env, API_KEY),
         ALL_API_KEY_GRANTS,
       ]
     );

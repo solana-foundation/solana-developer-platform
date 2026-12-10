@@ -53,7 +53,7 @@ import { keychainSigner } from "@/services/custody/signing/keychain-signer";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
@@ -119,7 +119,6 @@ const AUDIT_API_KEY: SeededApiKey = {
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -1199,7 +1198,7 @@ describe("CustodyRuntimeTargets", () => {
     assertIsTransactionPartialSigner(signer);
     const transaction = transactionFor(key.address);
     await seedProjectApiKey(getDb(env), env, {
-      key: { id: AUDIT_API_KEY.id, raw: "test-runtime-targets-key", prefix: "test" },
+      key: testApiKey(AUDIT_API_KEY.id),
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       createdBy: USER_ID,

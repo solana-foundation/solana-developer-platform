@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { SDP_TERMS } from "@sdp/types/mainnet-access";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { z } from "zod";
@@ -75,7 +74,7 @@ async function seedOrganization(): Promise<void> {
     members: [TEST_USER.id, MEMBER_USER.id],
     productionEntitled: false,
   });
-  await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+  await seedApiKeyRow(env, TEST_API_KEY, {
     ...TEST_SEEDED_API_KEY,
     grants: ALL_API_KEY_GRANTS,
   });

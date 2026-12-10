@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import type {
   PaymentTransferBatchStatus,
   PaymentTransferStatus,
@@ -102,7 +101,7 @@ async function seedOrganization(): Promise<void> {
     members: [TEST_USER.id, MEMBER.id],
     productionEntitled: true,
   });
-  await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+  await seedApiKeyRow(env, TEST_API_KEY, {
     ...TEST_SEEDED_API_KEY,
     grants: ALL_API_KEY_GRANTS,
   });

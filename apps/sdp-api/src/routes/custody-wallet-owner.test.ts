@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -8,6 +7,7 @@ import { deriveCustodyWalletCreateRequestId } from "@/routes/custody/handlers/wa
 import { privyWalletExternalId } from "@/services/custody/managed-wallets";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey } from "@/test/helpers/api-keys";
 import {
   seedByokCustodyWallet,
   seedManagedCustodyWallet,
@@ -38,18 +38,13 @@ const CONNECTION_ID = "cconn_wallet_owner";
 const CONNECTION_WALLET_RECORD_ID = "cwlt_wallet_owner_connection";
 const CONNECTION_WALLET_ID = "privy_wallet_owner_connection";
 const CREATED_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet3;
-const API_KEY = {
-  id: "key_custody_wallet_owner",
-  raw: "sk_test_custody_wallet_owner",
-  prefix: "sk_test_cwo",
-};
+const API_KEY = testApiKey("key_custody_wallet_owner");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -60,8 +55,6 @@ const originalPrivyAppId = env.PRIVY_APP_ID;
 const originalPrivyAppSecret = env.PRIVY_APP_SECRET;
 
 async function seedFixture(): Promise<void> {
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -78,13 +71,7 @@ async function seedFixture(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
-  await getDb(env).execute(
-    `INSERT INTO api_keys (
-       id, organization_id, project_id, created_by, name, key_prefix,
-       key_hash, grants, status
-     ) VALUES (?, ?, ?, ?, 'Test', ?, ?, ?, 'active')`,
-    [API_KEY.id, ORGANIZATION_ID, PROJECT_ID, USER_ID, API_KEY.prefix, keyHash, ALL_API_KEY_GRANTS]
-  );
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
   await seedManagedCustodyWallet(getDb(env), {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,

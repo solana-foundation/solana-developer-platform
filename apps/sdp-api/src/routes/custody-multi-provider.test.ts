@@ -1,9 +1,9 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletsResponse } from "@/openapi/paths/responses";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -36,11 +36,7 @@ const TEST_USER = {
   email: "custody-multi-provider@example.com",
 };
 
-const TEST_API_KEY = {
-  id: "key_custody_multi_provider",
-  raw: "sk_test_custody_multi_provider",
-  prefix: "sk_test_cus",
-};
+const TEST_API_KEY = testApiKey("key_custody_multi_provider");
 
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
@@ -48,15 +44,13 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
 };
 
 async function seedAuthAndWallets(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
   await getDb(env).batch([
     getDb(env)
@@ -74,8 +68,9 @@ async function seedAuthAndWallets(): Promise<void> {
   });
   await getDb(env).execute(
     `INSERT INTO api_keys
-       (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+        grants, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       TEST_API_KEY.id,
       TEST_ORG.id,
@@ -83,7 +78,8 @@ async function seedAuthAndWallets(): Promise<void> {
       TEST_USER.id,
       "Custody Multi Provider Test Key",
       TEST_API_KEY.prefix,
-      keyHash,
+      TEST_API_KEY.publicId,
+      await testApiKeyHash(env, TEST_API_KEY),
       ALL_API_KEY_GRANTS,
       "active",
     ]

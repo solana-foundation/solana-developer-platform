@@ -6,7 +6,7 @@ import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -21,18 +21,13 @@ import { clearKVStores } from "@/test/mocks/kv";
 const ORGANIZATION_ID = "org_privy_byok_admission";
 const PROJECT_ID = "prj_privy_byok_admission";
 const USER_ID = "usr_privy_byok_admission";
-const API_KEY: TestApiKeyMaterial = {
-  id: "key_privy_byok_admission",
-  raw: "sk_test_privy_byok_admission",
-  prefix: "sk_test_priv",
-};
+const API_KEY = testApiKey("key_privy_byok_admission");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -59,14 +54,14 @@ async function seedActor(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
-  const keyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedProjectApiKey(getDb(env), env, {
     key: API_KEY,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
 }
 
 function createManagedPrivyWallet(): Promise<Response> {

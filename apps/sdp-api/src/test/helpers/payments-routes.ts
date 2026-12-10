@@ -2,7 +2,6 @@ import * as feePaymentAdapters from "@sdp/fee-payment";
 import * as feePaymentChainReads from "@sdp/fee-payment/chain-reads";
 import { KoraAdapter } from "@sdp/fee-payment/kora.adapter";
 import type { SponsorshipProviderConfiguration } from "@sdp/fee-payment/port";
-import { hashString } from "@sdp/payments/hash";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
@@ -23,6 +22,7 @@ import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budge
 import * as tokenAccounts from "@/routes/payments/token-accounts";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { clerkAdminHeaders } from "@/test/helpers/clerk-member";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
@@ -112,11 +112,7 @@ export const TEST_USER = {
   email: "payments-policy-test@example.com",
 };
 
-export const TEST_API_KEY = {
-  id: "key_payments_policy_test",
-  raw: "sk_test_payments_policy",
-  prefix: "sk_test_pay",
-};
+export const TEST_API_KEY = testApiKey("key_payments_policy_test");
 
 export const TEST_KORA_FEE_PAYER = "4YhMUz8xDgHMPAevvfMpnJX9TJmw9DTNDA1sNWPRZG9q";
 
@@ -133,7 +129,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -160,10 +155,6 @@ let originalMoonPaySandboxSecretKey: string | undefined;
 let originalMoonPaySandboxWebhookSecret: string | undefined;
 
 async function seedAuthAndWallet(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
-
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -187,26 +178,7 @@ async function seedAuthAndWallet(): Promise<void> {
     members: [TEST_USER.id],
     ids: { sandbox: TEST_PROJECT.id, production: TEST_PRODUCTION_PROJECT_ID },
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET organization_id = excluded.organization_id, project_id = excluded.project_id, created_by = excluded.created_by, name = excluded.name, key_prefix = excluded.key_prefix, key_hash = excluded.key_hash, grants = excluded.grants, status = excluded.status`
-      )
-      .bind(
-        TEST_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        "Payments Test Key",
-        TEST_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS,
-        "active"
-      ),
-  ]);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
   await seedManagedCustodyWallet(getDb(env), {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
@@ -235,8 +207,7 @@ export function testAdminSessionHeaders(): Promise<Record<string, string>> {
 }
 
 export async function seedCachedKey(override: Partial<SeededApiKey>): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, {
+  await seedApiKeyRow(env, TEST_API_KEY, {
     ...TEST_SEEDED_API_KEY,
     ...override,
   });

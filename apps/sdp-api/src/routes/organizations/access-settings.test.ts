@@ -1,11 +1,12 @@
-import { hashString } from "@sdp/payments/hash";
 import type { OrganizationSettings } from "@sdp/types/organizations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import { apiKeyRefusalKey } from "@/lib/organization-access";
 import { API_KEY_PRE_READ_MAX_REQUESTS, apiKeyFloodGuardIdentifier } from "@/middleware/rate-limit";
 import { ALL_API_KEY_GRANTS, TEST_API_KEY, TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_MEMBER, TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { testApiKeyHash } from "@/test/helpers/api-keys";
 import { stubClerkBackend } from "@/test/helpers/clerk-backend";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { env } from "@/test/helpers/env";
@@ -32,7 +33,7 @@ async function seedOrganization(settings: OrganizationSettings | null): Promise<
       settings === null ? null : JSON.stringify(settings)
     )
     .run();
-  await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+  await seedApiKeyRow(env, TEST_API_KEY, {
     ...TEST_SEEDED_API_KEY,
     projectId: PROJECT_ID,
     grants: ALL_API_KEY_GRANTS,
@@ -105,11 +106,9 @@ function patch(body: unknown, from: string) {
 }
 
 describe("Organization access settings", () => {
-  let validKeyHash: string;
   beforeEach(async () => {
     await seedTestDatabase(env);
-    validKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-    await seedApiKeyRow(env, validKeyHash, { ...TEST_SEEDED_API_KEY, grants: ALL_API_KEY_GRANTS });
+    await seedApiKeyRow(env, TEST_API_KEY, { ...TEST_SEEDED_API_KEY, grants: ALL_API_KEY_GRANTS });
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -430,7 +429,11 @@ describe("Organization access settings", () => {
         await seedRateLimit(
           env,
           apiKeyFloodGuardIdentifier(
-            await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER),
+            apiKeyRefusalKey({
+              kind: "secret",
+              keyHash: await testApiKeyHash(env, TEST_API_KEY),
+              publicId: TEST_API_KEY.publicId,
+            }),
             "198.51.100.42"
           ),
           API_KEY_PRE_READ_MAX_REQUESTS
@@ -443,7 +446,7 @@ describe("Organization access settings", () => {
     it("intersects with the API key's own allowlist rather than replacing it", async () => {
       await seedOrganization({ allowedIpAddresses: ["203.0.113.0/24"] });
       await clearKVStores(env);
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         grants: ALL_API_KEY_GRANTS,
         allowedIps: ["203.0.113.7/32"],

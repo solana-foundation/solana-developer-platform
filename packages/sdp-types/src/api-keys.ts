@@ -44,8 +44,6 @@ export const API_KEY_ENDED_STATUSES = [
 export const API_KEY_SIGNING_WALLET_STATUSES = ["active", "archived"] as const;
 export type ApiKeySigningWalletStatus = (typeof API_KEY_SIGNING_WALLET_STATUSES)[number];
 
-export type RateLimitTier = "standard" | "elevated" | "unlimited";
-
 export const API_KEY_WALLET_SCOPES = ["all", "selected"] as const;
 
 /**
@@ -62,11 +60,10 @@ export interface ApiKey {
   createdBy: string;
   name: string;
   description: string | null;
-  keyPrefix: string; // "sk_live_abc" for display
-  keyHash: string; // SHA-256 of full key
+  keyPrefix: string; // "sf_<key id>", for display
+  keyHash: string; // HMAC-SHA-256 of the secret under API_KEY_PEPPER
   grants: Action[]; // Explicit grants; no role, no wildcard
   environment: ApiKeyEnvironment;
-  rateLimitTier: RateLimitTier;
   allowedIps: string[] | null; // IPv4/IPv6 addresses or CIDR ranges for IP restriction
   lastUsedAt: string | null;
   expiresAt: string | null;

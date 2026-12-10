@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -14,7 +13,7 @@ import {
 import { app } from "@/index";
 import type { WalletWithdrawalBuildInput } from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
@@ -93,15 +92,14 @@ const TEST_ORG = { id: "org_earn_vw", name: "Earn Vault Withdraw Org", slug: "ea
 const TEST_PROJECT = { id: "prj_test_earn_vw", slug: "test-earn-vw-project" };
 const TEST_PRODUCTION_PROJECT = { id: "prj_test_earn_vw_prod", slug: "test-earn-vw-prod" };
 const TEST_USER = { id: "usr_earn_vw", email: "earn-vw@example.com" };
-const TEST_API_KEY = { id: "key_earn_vw", raw: "sk_test_earn_vw", prefix: "sk_test_ear" };
-const PROD_API_KEY = { id: "key_earn_vw_prod", raw: "sk_live_earn_vw", prefix: "sk_live_ear" };
+const TEST_API_KEY = testApiKey("key_earn_vw");
+const PROD_API_KEY = testApiKey("key_earn_vw_prod");
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
   organizationId: TEST_ORG.id,
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -116,9 +114,6 @@ const CUSTODY_WALLET_ID = "cwlt_earn_vw";
 let originalEncryptionKey: string | undefined;
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
-
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -136,36 +131,20 @@ async function seedAuth(): Promise<void> {
     members: [],
     ids: { sandbox: TEST_PROJECT.id, production: TEST_PRODUCTION_PROJECT.id },
   });
-  const productionKeyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+  await seedProjectApiKey(getDb(env), env, {
     key: PROD_API_KEY,
     organizationId: TEST_ORG.id,
     projectId: TEST_PRODUCTION_PROJECT.id,
     createdBy: TEST_USER.id,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, productionKeyHash, {
+  await seedApiKeyRow(env, PROD_API_KEY, {
     ...TEST_SEEDED_API_KEY,
     id: PROD_API_KEY.id,
     projectId: TEST_PRODUCTION_PROJECT.id,
     environment: "production",
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Earn VW Test Key', ?, ?, ?, 'active')`
-      )
-      .bind(
-        TEST_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        TEST_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS
-      ),
-  ]);
   await seedManagedCustodyWallet(getDb(env), {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
@@ -301,7 +280,7 @@ describe("operation wallet scope", () => {
         "SELECT * FROM operations WHERE id = ?",
         [operation.id]
       );
-      await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: [],
@@ -556,8 +535,7 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
       // The deposit route fail-closes production; an exit must work wherever a
       // position exists, or the fail-close itself would trap funds.
       const scopes = recordCallScopes(buildWithdrawal);
-      const prodKeyHash = await hashString(PROD_API_KEY.raw, env.API_KEY_PEPPER);
-      await seedApiKeyRow(env, prodKeyHash, {
+      await seedApiKeyRow(env, PROD_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         id: PROD_API_KEY.id,
         projectId: TEST_PRODUCTION_PROJECT.id,
@@ -636,7 +614,7 @@ describe("POST /v1/earn/withdraw operation identity", () => {
   it("checks current wallet scope before creating a prepared withdrawal", async () => {
     await seedAuth();
     const positionId = await seedPosition();
-    await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+    await seedApiKeyRow(env, TEST_API_KEY, {
       ...TEST_SEEDED_API_KEY,
       walletScope: "selected",
       walletIds: [],
@@ -656,7 +634,7 @@ describe("POST /v1/earn/withdraw operation identity", () => {
     expect((await postVaultWithdrawal(body, { idempotencyKey: "scoped-withdrawal" })).status).toBe(
       202
     );
-    await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+    await seedApiKeyRow(env, TEST_API_KEY, {
       ...TEST_SEEDED_API_KEY,
       walletScope: "selected",
       walletIds: [],

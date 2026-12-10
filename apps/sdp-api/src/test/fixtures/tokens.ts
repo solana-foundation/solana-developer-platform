@@ -4,6 +4,7 @@
 
 import { API_KEY_GRANTABLE_ACTIONS } from "@sdp/types/actions";
 import type { Token, TokenAllowlistEntry, TokenTransaction } from "@sdp/types/tokens";
+import { testApiKey } from "@/test/helpers/api-keys";
 import type { SeededApiKey } from "@/test/mocks/db";
 import { TEST_ORG, TEST_USER } from "./organizations";
 
@@ -31,11 +32,7 @@ export const TEST_PRODUCTION_PROJECT = {
   updatedAt: "2024-01-01T00:00:00.000Z",
 };
 
-export const TEST_PROJECT_API_KEY = {
-  id: "key_proj123456789",
-  raw: "sk_test_project_fixture",
-  prefix: "sk_test_pro",
-};
+export const TEST_PROJECT_API_KEY = testApiKey("key_proj123456789");
 
 export const TEST_PROJECT_CACHED_KEY: SeededApiKey = {
   id: TEST_PROJECT_API_KEY.id,
@@ -44,7 +41,6 @@ export const TEST_PROJECT_CACHED_KEY: SeededApiKey = {
   // Not ALL_API_KEY_GRANTS: api-keys.ts imports this module (no cycle).
   grants: [...API_KEY_GRANTABLE_ACTIONS],
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,

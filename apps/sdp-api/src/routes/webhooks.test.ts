@@ -1,5 +1,4 @@
 import { createHmac } from "node:crypto";
-import { hashString } from "@sdp/payments/hash";
 import type { PaymentTransferStatus } from "@sdp/types/payments";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import type { ExecutionContext } from "hono";
@@ -13,6 +12,7 @@ import {
 } from "@/services/organization-membership.service";
 import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { readAuditActions } from "@/test/helpers/audit-logs";
 import { stubClerkBackend } from "@/test/helpers/clerk-backend";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
@@ -894,9 +894,7 @@ describe("Clerk webhooks", () => {
     const orgId = "org_webhook_cache_invalidation";
     const projectId = "prj_webhook_cache_invalidation";
     const userId = "usr_webhook_cache_invalidation";
-    const rawKey = ["sk", "test", "webhook", "cache", "invalidation"].join("_");
-    const keyId = "key_webhook_cache_invalidation";
-    const keyHash = await hashString(rawKey, env.API_KEY_PEPPER);
+    const key = testApiKey("key_webhook_cache_invalidation");
     const db = getDb(env);
     await db.batch([
       db
@@ -920,27 +918,19 @@ describe("Clerk webhooks", () => {
       members: [],
       ids: { sandbox: projectId, production: `${projectId}_production` },
     });
-    await db.batch([
-      db
-        .prepare(`INSERT INTO api_keys
-             (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-           VALUES (?, ?, ?, ?, 'Webhook cache key', 'sk_test_web', ?, ?, 'active')`)
-        .bind(keyId, orgId, projectId, userId, keyHash, ALL_API_KEY_GRANTS),
-    ]);
-    await seedApiKeyRow(env, keyHash, {
-      id: keyId,
+    await seedApiKeyRow(env, key, {
+      id: key.id,
       organizationId: orgId,
       projectId,
       grants: ALL_API_KEY_GRANTS,
       environment: "sandbox",
-      rateLimitTier: "standard",
       allowedIps: null,
       status: "active",
       expiresAt: null,
       rotationDeadline: null,
     });
     const authedRequest = () =>
-      app.request("/v1/integrations", { headers: { Authorization: `Bearer ${rawKey}` } }, env);
+      app.request("/v1/integrations", { headers: { Authorization: `Bearer ${key.raw}` } }, env);
     expect((await authedRequest()).status).toBe(200);
     const res = await simulateClerkWebhook({
       type: "organization.deleted",

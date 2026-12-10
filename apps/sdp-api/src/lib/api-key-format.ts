@@ -17,11 +17,9 @@ import type { Env } from "@/types/env";
  * the gateway's control plane takes over issuance and imports them without a
  * reissue, so this layout must stay in step with the gateway's key spec: CRC32
  * (IEEE) over `sf_<key id>_<secret>`, base62 `0-9A-Za-z`, and
- * HMAC-SHA256(pepper, secret) stored with its `pepper_version`.
+ * HMAC-SHA256(pepper, secret).
  */
 export const SF_API_KEY_PREFIX = "sf_";
-/** Issued before HOO-2256; still accepted, no longer issued. */
-const LEGACY_API_KEY_PREFIX = "sk_";
 
 // biome-ignore lint/security/noSecrets: the base62 alphabet, not a secret
 const BASE62_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -149,7 +147,7 @@ export function extractApiKey(c: Context<{ Bindings: Env }>): string | null {
  * which must agree on what counts as a key.
  */
 export function looksLikeApiKey(token: string): boolean {
-  return token.startsWith(SF_API_KEY_PREFIX) || token.startsWith(LEGACY_API_KEY_PREFIX);
+  return token.startsWith(SF_API_KEY_PREFIX);
 }
 
 /**
@@ -160,25 +158,4 @@ export function looksLikeApiKey(token: string): boolean {
 export function presentsApiKey(c: Context<{ Bindings: Env }>): boolean {
   const apiKey = extractApiKey(c);
   return (apiKey !== null && looksLikeApiKey(apiKey)) || Boolean(c.get("gatewayIdentity")?.keyId);
-}
-
-/** A presented API key, as far as its format alone can tell. */
-export type PresentedApiKey =
-  | { format: "sf"; keyId: string; secret: string }
-  | { format: "legacy"; key: string };
-
-/**
- * Classifies a presented key by format, or returns null when it is neither a
- * well-formed `sf_` key (checksum included) nor a legacy `sk_test_`/`sk_live_`
- * key.
- */
-export function parsePresentedApiKey(token: string): PresentedApiKey | null {
-  if (token.startsWith(SF_API_KEY_PREFIX)) {
-    const parsed = parseSfApiKey(token);
-    return parsed ? { format: "sf", ...parsed } : null;
-  }
-  if (token.startsWith("sk_test_") || token.startsWith("sk_live_")) {
-    return { format: "legacy", key: token };
-  }
-  return null;
 }

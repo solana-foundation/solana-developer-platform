@@ -10,7 +10,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import {
   type ClusterRpcRequest,
   installClusterRpcResponder,
@@ -261,11 +261,7 @@ describe("Payments routes — list transfers", () => {
     // A ramp or batch row is that module's record: transfers.read alone shows
     // neither, here or in the unified feed (HOO-2099).
     describe("with transfers.read alone", () => {
-      const TRANSFERS_ONLY_KEY = {
-        id: "key_transfers_read_only",
-        raw: "sk_test_transfers_read_only",
-        prefix: "sk_test_tro",
-      };
+      const TRANSFERS_ONLY_KEY = testApiKey("key_transfers_read_only");
       const asTransfersOnly = (path: string) =>
         app.request(
           path,

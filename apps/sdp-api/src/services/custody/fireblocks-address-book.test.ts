@@ -9,7 +9,7 @@ import { verifyClerkJwt } from "@/lib/clerk-token";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { internalCustody } from "@/routes/internal-custody";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -299,15 +299,15 @@ describe("Fireblocks read-only address book", () => {
   });
   it("rejects API keys on the internal dashboard book endpoint", async () => {
     await ready();
-    const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+    const key = testApiKey("key_book_read");
     await seedProjectApiKey(getDb(env), testEnv, {
-      key: { id: "key_book_read", raw, prefix: raw.slice(0, 16) },
+      key,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       createdBy: USER_ID,
       grants: ["wallets.read", "counterparties.read"],
     });
-    token = raw;
+    token = key.raw;
     expect((await bookRequest()).status).toBe(403);
     expect(calls).toEqual([]);
   });

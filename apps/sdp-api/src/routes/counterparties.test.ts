@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import type { OrganizationProviderOverrides } from "@sdp/types/provider-access";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +13,7 @@ import {
   TEST_PRODUCTION_API_KEY,
 } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -29,10 +28,7 @@ describe("Counterparties Routes", () => {
 
   beforeAll(async () => {
     await seedTestDatabase(env as Parameters<typeof seedTestDatabase>[0]);
-    apiKeyHash = await hashString(
-      TEST_API_KEY.raw,
-      (env as { API_KEY_PEPPER: string }).API_KEY_PEPPER
-    );
+    apiKeyHash = await testApiKeyHash(env, TEST_API_KEY);
   });
 
   afterAll(async () => {
@@ -99,8 +95,9 @@ describe("Counterparties Routes", () => {
     await db
       .prepare(
         `INSERT OR REPLACE INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Test Key', ?, ?, ${ALL_API_KEY_GRANTS_SQL}, 'active')`
+         (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+          grants, status)
+         VALUES (?, ?, ?, ?, 'Test Key', ?, ?, ?, ${ALL_API_KEY_GRANTS_SQL}, 'active')`
       )
       .bind(
         TEST_API_KEY.id,
@@ -108,6 +105,7 @@ describe("Counterparties Routes", () => {
         TEST_PROJECT_ID,
         TEST_USER.id,
         TEST_API_KEY.prefix,
+        TEST_API_KEY.publicId,
         apiKeyHash
       )
       .run();

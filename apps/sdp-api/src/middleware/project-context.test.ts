@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,11 +127,7 @@ describe("projectContextMiddleware", () => {
   });
 
   it("pins the API key project and ignores the project header", async () => {
-    await seedApiKeyRow(
-      env,
-      await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER),
-      TEST_SEEDED_API_KEY
-    );
+    await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
     const res = await buildApp().request(
       "/probe",
       {
@@ -242,11 +237,7 @@ describe("projectContextMiddleware", () => {
     );
 
     beforeEach(async () => {
-      await seedApiKeyRow(
-        env,
-        await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER),
-        PRODUCTION_CACHED_API_KEY
-      );
+      await seedApiKeyRow(env, TEST_API_KEY, PRODUCTION_CACHED_API_KEY);
     });
 
     it("refuses a Clerk member selecting a production project without the entitlement", async () => {
