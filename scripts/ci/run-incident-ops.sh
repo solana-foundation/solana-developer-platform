@@ -21,7 +21,44 @@ if [[ -z "${image}" ]]; then
 fi
 applied_sha="$(gcloud run jobs describe "${MIGRATE_JOB}" "${scope[@]}" \
   --format 'value(metadata.labels.sdp_schema_sha)')"
-if [[ "${applied_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+
+if [[ "${ARGS}" == 'payment-request-expiry|check' || "${ARGS}" == 'payment-request-expiry|backfill' ]]; then
+  : "${API_READY_URL:?}" "${RELEASE_SHA:?}"
+  if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Payment expiry operations require the reviewed release SHA.' >&2
+    exit 1
+  fi
+  case "${OPS_JOB}" in
+    sdp-prod-backoffice-ops)
+      hold="$(gcloud run jobs describe "${MIGRATE_JOB}" "${scope[@]}" \
+        --format 'value(metadata.labels.sdp_prod_hold)')"
+      if [[ -n "${hold}" || "${applied_sha}" != "${RELEASE_SHA}" ]]; then
+        echo 'Production must have applied the reviewed release and cleared its deploy hold.' >&2
+        exit 1
+      fi
+      ;;
+    sdp-stage-backoffice-ops) ;;
+    *) echo 'Payment expiry operations require the backoffice-ops job.' >&2; exit 1 ;;
+  esac
+
+  base="${image%@*}"
+  base="${base%:*}"
+  reviewed_image="${base}:${RELEASE_SHA}"
+  pinned_image="$(gcloud artifacts docker images describe "${reviewed_image}" \
+    --project "${PROJECT_ID}" --format 'value(image_summary.fully_qualified_digest)')"
+  if [[ "${pinned_image}" != "${base}@"* || ! "${pinned_image##*@}" =~ ^sha256:[0-9a-f]{64}$ ||
+        ( "${image}" != "${reviewed_image}" && "${image}" != "${pinned_image}" ) ]]; then
+    echo 'The migration job image does not match the reviewed release.' >&2
+    exit 1
+  fi
+
+  if ! curl --fail --silent --show-error --max-time 10 "${API_READY_URL}" |
+    jq -e --arg sha "${RELEASE_SHA}" '.status == "ready" and .commit == $sha' >/dev/null; then
+    echo "The API is not serving the reviewed release ${RELEASE_SHA}." >&2
+    exit 1
+  fi
+  image="${pinned_image}"
+elif [[ "${applied_sha}" =~ ^[0-9a-f]{40}$ ]]; then
   base="${image%@*}"
   base="${base%:*}"
   image="${base}:${applied_sha}"

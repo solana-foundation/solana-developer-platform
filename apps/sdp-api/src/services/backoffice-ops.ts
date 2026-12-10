@@ -15,23 +15,32 @@ import {
   mainnetAccessCorrectionSchema,
   readMainnetAccessRow,
 } from "@/services/mainnet-access.service";
+import { runPaymentRequestExpiryBackfill } from "@/services/payment-request-expiry-backfill";
 import type { Env } from "@/types/env";
 
 const USAGE =
-  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]";
+  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]\n" +
+  "       backoffice-ops payment-request-expiry <check|backfill>";
 
 const commandSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("status"), organizationId: z.string().trim().min(1) }),
   ...mainnetAccessCorrectionSchema.options,
 ]);
 
-export type BackofficeCommand = z.infer<typeof commandSchema>;
+export type BackofficeCommand = z.infer<typeof commandSchema> | { operation: "check" | "backfill" };
 
 /**
  * The command from `argv` (tool, action, flags). Throws with the usage line on anything not
  * allowlisted, so the job never runs an unknown tool or action.
  */
 export function parseBackofficeCommand(argv: readonly string[]): BackofficeCommand {
+  if (argv[0] === "payment-request-expiry") {
+    const operation = argv[1];
+    if (argv.length === 2 && (operation === "check" || operation === "backfill")) {
+      return { operation };
+    }
+    throw new Error(USAGE);
+  }
   const { positionals, values } = parseArgs({
     args: [...argv],
     allowPositionals: true,
@@ -79,13 +88,18 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
   }),
 ]);
 
-export type BackofficeOutcome = z.infer<typeof backofficeOutcomeSchema>;
+export type BackofficeOutcome =
+  | z.infer<typeof backofficeOutcomeSchema>
+  | Awaited<ReturnType<typeof runPaymentRequestExpiryBackfill>>;
 
 /** Runs one allowlisted command and returns what may be printed. */
 export async function runBackofficeCommand(
   env: Env,
   command: BackofficeCommand
 ): Promise<BackofficeOutcome> {
+  if (!("organizationId" in command)) {
+    return runPaymentRequestExpiryBackfill(getDb(env), command.operation);
+  }
   if (command.operation === "status") {
     const row = await readMainnetAccessRow(getDb(env), command.organizationId);
     return backofficeOutcomeSchema.parse({

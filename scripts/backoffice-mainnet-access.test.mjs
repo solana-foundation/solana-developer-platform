@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -10,6 +10,10 @@ const root = resolve(import.meta.dirname, "..");
 const workflow = parse(
   readFileSync(join(root, ".github/workflows/backoffice-mainnet-access.yml"), "utf8")
 );
+const releaseSha = "a".repeat(40);
+const otherSha = "b".repeat(40);
+const imageBase = "us-central1-docker.pkg.dev/sdp-project/sdp-stage/sdp-api-public";
+const pinnedImage = `${imageBase}@sha256:${"c".repeat(64)}`;
 
 function compose(t, changes) {
   const dir = mkdtempSync(join(tmpdir(), "mainnet-access-"));
@@ -26,6 +30,7 @@ function compose(t, changes) {
       OPERATOR: "oncall",
       REASON: "Customer asked to start over",
       TICKET: "HOO-2427",
+      RELEASE_SHA: "",
       GITHUB_OUTPUT: output,
       GITHUB_STEP_SUMMARY: join(dir, "summary"),
       ...changes,
@@ -33,6 +38,31 @@ function compose(t, changes) {
   });
   assert.ifError(result.error);
   return { ...result, output: result.status === 0 ? readFileSync(output, "utf8") : "" };
+}
+
+const paymentExpiryInputs = {
+  ORGANIZATION_ID: "",
+  COUNTRY: "",
+  REASON: "",
+  TICKET: "",
+  RELEASE_SHA: releaseSha,
+};
+
+for (const target of ["prod", "stage"]) {
+  for (const action of ["check", "backfill"]) {
+    test(`${target} payment expiry ${action} composes a fixed command for the reviewed release`, (t) => {
+      const result = compose(t, {
+        ...paymentExpiryInputs,
+        TARGET: target,
+        ACTION: `payment-expiry-${action}`,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.output,
+        `args=payment-request-expiry|${action}\ngated=${target === "prod"}\nrelease_sha=${releaseSha}\n`
+      );
+    });
+  }
 }
 
 for (const target of ["prod", "stage"]) {
@@ -74,8 +104,115 @@ for (const [label, changes] of [
   ["set-country without a country", { ACTION: "set-country" }],
   ["a malformed country", { ACTION: "set-country", COUNTRY: "GBR" }],
   ["a country on reset", { COUNTRY: "GB" }],
+  ["a missing organization on status", { ACTION: "status", ORGANIZATION_ID: "" }],
+  ["a release SHA on mainnet access", { RELEASE_SHA: releaseSha }],
 ]) {
   test(`rejects ${label} before dispatch`, (t) => assert.equal(compose(t, changes).status, 1));
+}
+
+for (const [label, changes] of [
+  ["a missing release SHA", { RELEASE_SHA: "" }],
+  ["a short release SHA", { RELEASE_SHA: "abcd" }],
+  ["a forged release SHA", { RELEASE_SHA: `${releaseSha}\ngated=false` }],
+  ["a mainnet access field", { ORGANIZATION_ID: "org_drill" }],
+]) {
+  test(`payment expiry rejects ${label} before dispatch`, (t) => {
+    const result = compose(t, {
+      ...paymentExpiryInputs,
+      ACTION: "payment-expiry-check",
+      ...changes,
+    });
+    assert.equal(result.status, 1);
+  });
+}
+
+function runPaymentExpiryJob(t, changes = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "payment-expiry-job-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const calls = join(dir, "gcloud-calls");
+  writeFileSync(calls, "");
+  writeFileSync(
+    join(dir, "gcloud"),
+    `#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >> "$CALLS"
+case "$*" in
+  "run jobs describe $MIGRATE_JOB"*sdp_schema_sha*) printf '%s' "$APPLIED_SHA" ;;
+  "run jobs describe $MIGRATE_JOB"*sdp_prod_hold*) printf '%s' "$PROD_HOLD" ;;
+  "run jobs describe $MIGRATE_JOB"*) printf '%s' "$MIGRATE_IMAGE" ;;
+  "artifacts docker images describe "*) printf '%s' "$PINNED_IMAGE" ;;
+  "run jobs describe $OPS_JOB"*) ;;
+  "run jobs update $OPS_JOB"*|"run jobs execute $OPS_JOB"*) ;;
+  *) exit 88 ;;
+esac`,
+    { mode: 0o755 }
+  );
+  writeFileSync(
+    join(dir, "curl"),
+    `#!/usr/bin/env bash
+printf '{"status":"ready","commit":"%s"}' "$SERVING_SHA"`,
+    { mode: 0o755 }
+  );
+  const result = spawnSync("bash", [join(root, "scripts/ci/run-incident-ops.sh")], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      CALLS: calls,
+      PROJECT_ID: "sdp-project",
+      REGION: "us-central1",
+      OPS_JOB: "sdp-stage-backoffice-ops",
+      MIGRATE_JOB: "sdp-stage-api-public-migrate",
+      ARGS: "payment-request-expiry|backfill",
+      API_READY_URL: "https://example.test/health/ready",
+      RELEASE_SHA: releaseSha,
+      APPLIED_SHA: "",
+      PROD_HOLD: "",
+      MIGRATE_IMAGE: `${imageBase}:${releaseSha}`,
+      PINNED_IMAGE: pinnedImage,
+      SERVING_SHA: releaseSha,
+      ...changes,
+    },
+  });
+  assert.ifError(result.error);
+  return { ...result, calls: readFileSync(calls, "utf8") };
+}
+
+test("payment expiry executes the reviewed migrated image by immutable digest", (t) => {
+  const result = runPaymentExpiryJob(t);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.calls.includes(`--image ${pinnedImage}`));
+  assert.match(result.calls, /--args \^\|\^payment-request-expiry\|backfill/);
+});
+
+test("prod payment expiry accepts the applied reviewed release", (t) => {
+  const result = runPaymentExpiryJob(t, {
+    OPS_JOB: "sdp-prod-backoffice-ops",
+    APPLIED_SHA: releaseSha,
+    MIGRATE_IMAGE: pinnedImage,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.calls, /run jobs execute sdp-prod-backoffice-ops/);
+});
+
+for (const [label, changes] of [
+  ["a different serving release", { SERVING_SHA: otherSha }],
+  ["a different migration tag", { MIGRATE_IMAGE: `${imageBase}:${otherSha}` }],
+  ["a different migration digest", { MIGRATE_IMAGE: `${imageBase}@sha256:${"d".repeat(64)}` }],
+  [
+    "a different applied prod release",
+    { OPS_JOB: "sdp-prod-backoffice-ops", APPLIED_SHA: otherSha },
+  ],
+  [
+    "a prod deploy hold",
+    { OPS_JOB: "sdp-prod-backoffice-ops", APPLIED_SHA: releaseSha, PROD_HOLD: releaseSha },
+  ],
+]) {
+  test(`payment expiry rejects ${label} before updating the job`, (t) => {
+    const result = runPaymentExpiryJob(t, changes);
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.calls, /run jobs (update|execute)/);
+  });
 }
 
 test("changes use production approval and the back-office job, never the incident one", () => {
@@ -87,7 +224,7 @@ test("changes use production approval and the back-office job, never the inciden
   assert.deepEqual(prod.needs, ["validate", "approve"]);
   assert.match(
     prod.if,
-    /needs\.approve\.result == 'success' \|\| needs\.approve\.result == 'skipped'/
+    /needs\.approve\.result == 'success' \|\|\s*\(needs\.validate\.outputs\.gated == 'false' && needs\.approve\.result == 'skipped'\)/
   );
   assert.equal(prod.environment, "production");
   assert.deepEqual(stage.needs, ["validate"]);
