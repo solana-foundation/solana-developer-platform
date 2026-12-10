@@ -93,8 +93,9 @@ export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
 export const INVITATION_EXPIRED_REASON = "invitation_expired";
 /**
  * `details.reason` on the 409 that refuses a person who already created an
- * organization they still belong to; `details.organizationName` names it, so
- * the dashboard can offer to open it (repeating the request with that name).
+ * organization they still belong to; `details.organizationName` and
+ * `details.organizationId` name it, so the dashboard can offer to open it
+ * (repeating the request with that `organizationId`).
  */
 export const ORGANIZATION_ALREADY_CREATED_REASON = "organization_already_created";
 /**

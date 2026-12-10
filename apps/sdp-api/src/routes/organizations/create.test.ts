@@ -57,10 +57,14 @@ const createdRowSchema = z.object({ id: z.string(), created_by_user_id: z.string
 
 let clerk: ClerkBackend;
 
-async function postOrganization(headers: Record<string, string>, name: string) {
+async function postOrganization(
+  headers: Record<string, string>,
+  name: string,
+  organizationId?: string
+) {
   return app.request(
     "/v1/organizations",
-    { method: "POST", headers, body: JSON.stringify({ name }) },
+    { method: "POST", headers, body: JSON.stringify({ name, organizationId }) },
     env
   );
 }
@@ -306,8 +310,15 @@ describe("POST /v1/organizations", () => {
     expect(await storedState(created.id)).toEqual(before);
   });
 
-  it("restores the creator's Clerk membership of their finished organization when Clerk lost it", async () => {
+  it("restores the creator's Clerk membership when their Clerk user was linked after admission and Clerk lacks it", async () => {
     const { created } = await createActiveOrganization();
+    // Admitted under an earlier Clerk account, since deleted.
+    await getDb(env)
+      .prepare(
+        "UPDATE organization_members SET created_at = '2000-01-01T00:00:00.000Z' WHERE organization_id = ?"
+      )
+      .bind(created.id)
+      .run();
     const before = await storedState(created.id);
     const requestsBefore = clerk.requests.length;
     clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), MEMBERSHIP_CREATED);
@@ -328,6 +339,58 @@ describe("POST /v1/organizations", () => {
     expect(await storedState(created.id)).toEqual(before);
   });
 
+  it("mirrors an operator's Clerk removal of the Clerk user SDP admitted instead of restoring it", async () => {
+    const { created } = await createActiveOrganization();
+    const requestsBefore = clerk.requests.length;
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), membershipsPage(0));
+
+    const refused = await postOrganization(await signupHeaders(), NAME);
+
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "CONFLICT", message: "Your access to this organization was removed" },
+    });
+    expect(clerk.requests.slice(requestsBefore).map((request) => request.method)).toEqual([
+      "GET",
+      "GET",
+      "GET",
+    ]);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT status FROM organization_members WHERE organization_id = ?",
+        [created.id]
+      )
+    ).toEqual([{ status: "removed" }]);
+  });
+
+  it("reopens the organization by id and never creates one in its place once Clerk deleted it", async () => {
+    const { created } = await createActiveOrganization();
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(1));
+
+    const reopened = await postOrganization(await signupHeaders(), NAME, created.id);
+
+    expect(reopened.status).toBe(201);
+    expect(await reopened.json()).toEqual(createdResponse(created.id));
+
+    clerk.answer({ status: 404, body: { errors: [{ code: "resource_not_found" }] } });
+    const gone = await postOrganization(await signupHeaders(), NAME, created.id);
+
+    expect(gone.status).toBe(404);
+    expect(await getDb(env).queryMany("SELECT id, status FROM organizations ORDER BY id")).toEqual([
+      { id: created.id, status: "deleted" },
+    ]);
+  });
+
+  it("refuses to reopen an organization the caller does not hold, reaching Clerk for nothing", async () => {
+    await createActiveOrganization();
+    const requestsBefore = clerk.requests.length;
+
+    const refused = await postOrganization(await signupHeaders(), NAME, "org_someone_else");
+
+    expect(refused.status).toBe(404);
+    expect(clerk.requests.length).toBe(requestsBefore);
+  });
+
   it("refuses another name with a conflict that names the organization, only checking Clerk still has it", async () => {
     const { created } = await createActiveOrganization();
     const before = await storedState(created.id);
@@ -341,7 +404,11 @@ describe("POST /v1/organizations", () => {
       error: {
         code: "CONFLICT",
         message: "You have already created an organization",
-        details: { reason: ORGANIZATION_ALREADY_CREATED_REASON, organizationName: NAME },
+        details: {
+          reason: ORGANIZATION_ALREADY_CREATED_REASON,
+          organizationName: NAME,
+          organizationId: created.id,
+        },
       },
       meta: { requestId: expect.any(String) },
     });
