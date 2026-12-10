@@ -4,7 +4,12 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { evaluate, report } from "./check-breaking-migration-merge.mjs";
+import {
+  evaluate,
+  guardSucceeded,
+  report,
+  STATUS_CONTEXT,
+} from "./check-breaking-migration-merge.mjs";
 import { SQL_DIR } from "./check-migration-compat.mjs";
 
 const git = (cwd, ...args) =>
@@ -119,4 +124,10 @@ test("a breaking migration whose head lacks main's tip fails as behind without r
 
 test("an unknown state is refused instead of reported", () => {
   assert.throws(() => report({ state: "merged", number: 5 }), /unknown guard state/);
+});
+
+test("a sweep settles only on the guard's success, so an interrupted run's pending is redone", () => {
+  const combined = (state) => ({ statuses: [{ context: STATUS_CONTEXT, state }] });
+  assert.equal(guardSucceeded(combined("pending")), false);
+  assert.equal(guardSucceeded(combined("success")), true);
 });

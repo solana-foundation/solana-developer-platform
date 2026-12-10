@@ -208,9 +208,16 @@ async function evaluatePullRequest(number, serving, { onFetched }) {
   return evaluate(pull, fetched, serving);
 }
 
-async function hasGuardStatus(head) {
-  const combined = await github(`/commits/${head}/status`);
-  return combined.statuses.some((status) => status.context === STATUS_CONTEXT);
+// A pending status is one a run posted and never finished, so only a success
+// counts as settled.
+export function guardSucceeded(combinedStatus) {
+  return combinedStatus.statuses.some(
+    (status) => status.context === STATUS_CONTEXT && status.state === "success"
+  );
+}
+
+async function hasGuardSuccess(head) {
+  return guardSucceeded(await github(`/commits/${head}/status`));
 }
 
 const markPending = (head) =>
@@ -244,15 +251,15 @@ async function main([mode, argument]) {
       return;
     }
     case "open": {
-      // Pull requests without a breaking migration keep the status their own
-      // run posted, and get one only when they have none yet; a failure on one
+      // Pull requests without a breaking migration keep a success their own
+      // run posted, and get one whenever they have none yet; a failure on one
       // pull request does not stop the sweep.
       const serving = servingOnce();
       const failures = [];
       for (const number of await openPullRequestsIntoMain()) {
         try {
           const result = await evaluatePullRequest(number, serving, { onFetched: async () => {} });
-          if (result.state !== "not-applicable" || !(await hasGuardStatus(result.head))) {
+          if (result.state !== "not-applicable" || !(await hasGuardSuccess(result.head))) {
             await publish(result);
           }
         } catch (error) {
