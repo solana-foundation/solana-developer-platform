@@ -65,8 +65,8 @@ A payments v2 product flow that asks a payer to complete a payment through a Sol
 _Avoid_: Payment Transfer, generic email
 
 **Managed Reconciliation Cadence**:
-The deployment-owned frequency for one pass over SDP's managed background reconcilers. It is distinct from each reconciler's self-hosted cadence and from monitoring tolerance windows.
-_Avoid_: Hard-coded job interval, Sentry schedule, self-hosted cron cadence
+The deployment-owned frequency for one pass over SDP's managed background reconcilers. It is distinct from each reconciler's local cadence and from monitoring tolerance windows.
+_Avoid_: Hard-coded job interval, Sentry schedule, local cron cadence
 
 ## Relationships
 
@@ -90,7 +90,7 @@ _Avoid_: Hard-coded job interval, Sentry schedule, self-hosted cron cadence
 - **Grants** belong to one API key and apply to every custody wallet that key can access; they refuse a request or let it run, and never pause it.
 - An **Action** added to SDP later is granted to no existing key.
 - A **Payment Request** may be delivered by email, but the email is not the **Payment Request**.
-- Every managed reconciler in one managed run follows the **Managed Reconciliation Cadence**, while its self-hosted equivalent may run at a different cadence.
+- Every managed reconciler in one managed run follows the **Managed Reconciliation Cadence**, while its local equivalent may run at a different cadence.
 
 ## Example Dialogue
 

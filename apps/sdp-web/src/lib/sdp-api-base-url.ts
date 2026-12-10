@@ -15,8 +15,7 @@ export function findSdpApiBaseUrl(env: SdpApiBaseUrlEnv): string | null {
 
 /**
  * Reads the SDP API base URL a browser can reach, or null when no public var names one.
- * `SDP_API_BASE_URL` is left out: it can name a host only the web server resolves, such as
- * `http://sdp-api:8787` in Docker.
+ * `SDP_API_BASE_URL` is left out: it can name a host only the web server resolves.
  */
 export function findPublicSdpApiBaseUrl(env: SdpApiBaseUrlEnv): string | null {
   return findSdpApiBaseUrl({

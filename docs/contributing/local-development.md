@@ -2,7 +2,7 @@
 
 This page keeps the longer contributor details out of the root README while preserving the setup and repository context that is useful once someone decides to work on SDP.
 
-SDP is an enterprise development platform. Local development is intended for contributing to the platform and evaluating devnet workflows; full self-hosting is still a work in progress.
+SDP is an enterprise development platform. Local development is intended for contributing to the platform and evaluating devnet workflows; SDP is not supported as a self-hosted product.
 
 ## Public API Areas
 
@@ -84,10 +84,6 @@ Some features need external vendor credentials and may not work in a clean local
 | Integration tests         | Provider credentials and devnet infrastructure             |
 
 Keep real credentials in local environment files or the team secret manager. Do not commit secrets or provider-issued tokens.
-
-## Self-Hosting Status
-
-The repository includes local development infrastructure and deployment-oriented helpers, but full self-hosting is not yet a polished public product path. Expect gaps around provider onboarding, production operations, secret management, compliance integrations, and mainnet readiness.
 
 ## Checks
 

@@ -58,8 +58,8 @@ import {
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
+import { localCustodyAllowed } from "@/services/adapters/signing/index";
 import { isManagedRampConfigured } from "@/services/ramps/runtime";
 import type { Env } from "@/types/env";
 
@@ -109,6 +109,10 @@ function hasEnv(env: Env, key: keyof Env): boolean {
 
 function hasAllEnv(env: Env, keys: readonly (keyof Env)[]): boolean {
   return keys.every((key) => hasEnv(env, key));
+}
+
+function isLocalCustodyConfigured(env: Env): boolean {
+  return localCustodyAllowed(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY");
 }
 
 /**
@@ -189,7 +193,7 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
   custody: {
     local: {
       label: "Local",
-      isConfigured: (env) => isSelfHostedDeployment(env) && hasEnv(env, "CUSTODY_PRIVATE_KEY"),
+      isConfigured: isLocalCustodyConfigured,
     },
     fireblocks: {
       label: "Fireblocks",

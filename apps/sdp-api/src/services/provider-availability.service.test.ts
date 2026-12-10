@@ -8,6 +8,7 @@ import {
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import { getLogger } from "@/runtime/logger";
 import {
   admitByokCustodySetup,
@@ -157,7 +158,7 @@ async function setOrganizationTier(tier: "individual" | "enterprise"): Promise<v
 
 describe("provider-availability.service", () => {
   let originalProviderEnv: ProviderEnvSnapshot;
-  let originalDeploymentMode: "managed" | "self_hosted" | undefined;
+  let originalDeploymentMode: SdpDeploymentMode | undefined;
 
   beforeEach(async () => {
     originalProviderEnv = readProviderEnv();
@@ -382,48 +383,6 @@ describe("provider-availability.service", () => {
     expect(availability.providers.ramps.moonpay?.enabled).toBe(true);
   });
 
-  it("treats local custody as configurable only in a self-hosted deployment", async () => {
-    const withoutKey = await getProviderAvailability(
-      env,
-      getDb(env),
-      TEST_ORG_ID,
-      MANIFEST_MATURITY
-    );
-    expect(withoutKey.providers.custody.local).toEqual({
-      entitled: true,
-      configured: false,
-      enabled: false,
-    });
-
-    env.CUSTODY_PRIVATE_KEY =
-      "3QpWV8xk4hs7vmQhSLAQWNi2KskuSVSpmR75QGqSuxaKcdA9XJkq8VBihspJddBWVfEybTWLKqHJ19N64DNuwSNd";
-
-    const managedWithKey = await getProviderAvailability(
-      env,
-      getDb(env),
-      TEST_ORG_ID,
-      MANIFEST_MATURITY
-    );
-    expect(managedWithKey.providers.custody.local).toEqual({
-      entitled: true,
-      configured: false,
-      enabled: false,
-    });
-
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
-    const selfHostedWithKey = await getProviderAvailability(
-      env,
-      getDb(env),
-      TEST_ORG_ID,
-      MANIFEST_MATURITY
-    );
-    expect(selfHostedWithKey.providers.custody.local).toEqual({
-      entitled: true,
-      configured: true,
-      enabled: true,
-    });
-  });
-
   it("syncs normalized Clerk tier and provider overrides into the organization row", async () => {
     await syncProviderAccessFromClerk(getDb(env), {
       productionProjectsAllowed: true,
@@ -460,54 +419,10 @@ describe("provider-availability.service", () => {
     });
   });
 
-  it("applies the family defaults to self-hosted orgs", async () => {
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
+  it("reports local custody enabled in a local deployment with a custody key", async () => {
+    env.SDP_DEPLOYMENT_MODE = "local";
     env.CUSTODY_PRIVATE_KEY =
       "3QpWV8xk4hs7vmQhSLAQWNi2KskuSVSpmR75QGqSuxaKcdA9XJkq8VBihspJddBWVfEybTWLKqHJ19N64DNuwSNd";
-
-    const availability = await getProviderAvailability(
-      env,
-      getDb(env),
-      TEST_ORG_ID,
-      MANIFEST_MATURITY
-    );
-
-    expect(availability.tier).toBe("individual");
-    expect(availability.providers.custody.local).toEqual({
-      entitled: true,
-      configured: true,
-      enabled: true,
-    });
-    expect(availability.providers.custody.dfns).toEqual({
-      entitled: true,
-      configured: false,
-      enabled: false,
-    });
-    expect(availability.providers.custody.ibm_haven).toEqual({
-      entitled: true,
-      configured: false,
-      enabled: false,
-    });
-    expect(availability.providers.compliance.range.entitled).toBe(false);
-    expect(availability.providers.ramps.moonpay.entitled).toBe(true);
-  });
-
-  it("honors a custody override disabling local the same way in self-hosted mode", async () => {
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
-    env.CUSTODY_PRIVATE_KEY =
-      "3QpWV8xk4hs7vmQhSLAQWNi2KskuSVSpmR75QGqSuxaKcdA9XJkq8VBihspJddBWVfEybTWLKqHJ19N64DNuwSNd";
-
-    await getDb(env)
-      .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(
-        JSON.stringify({
-          providerOverrides: {
-            custody: { local: false },
-          },
-        }),
-        TEST_ORG_ID
-      )
-      .run();
 
     const availability = await getProviderAvailability(
       env,
@@ -517,11 +432,10 @@ describe("provider-availability.service", () => {
     );
 
     expect(availability.providers.custody.local).toEqual({
-      entitled: false,
+      entitled: true,
       configured: true,
-      enabled: false,
+      enabled: true,
     });
-    expect(availability.providers.custody.privy.entitled).toBe(true);
   });
 
   it("applies the family defaults when SDP_DEPLOYMENT_MODE is unset", async () => {

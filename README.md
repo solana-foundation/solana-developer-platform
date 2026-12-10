@@ -8,7 +8,7 @@ SDP is pre-mainnet software. The public repository and APIs are intended for ent
 
 This codebase has not been audited. Do not use it to custody production funds, run mainnet financial workflows, or protect regulated production activity without your own review, testing, and security assessment.
 
-Full self-hosting is a work in progress. The repository includes local development and infrastructure helpers, but the primary supported path today is the hosted platform and devnet-oriented development.
+SDP runs only as the hosted platform; self-hosting is not supported. Local development exists for contributing to the platform.
 
 The hosted platform is available at https://platform.solana.com for mainnet, and the hosted sandbox (devnet) at https://platform-devnet.solana.com. The public docs are at https://platform.solana.com/docs.
 

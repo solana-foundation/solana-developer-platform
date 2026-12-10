@@ -112,11 +112,6 @@ const NEXT_PATHS = [
     description: "Authentication, environments, and conventions.",
     href: "/docs/developing-with-sdp",
   },
-  {
-    title: "Self-hosting",
-    description: "Run SDP in your own environment.",
-    href: "/docs/self-hosting",
-  },
 ] as const;
 
 /** A concise start page with one product model and one route to first success. */

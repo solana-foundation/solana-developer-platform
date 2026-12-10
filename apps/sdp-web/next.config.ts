@@ -1,4 +1,3 @@
-import path from "node:path";
 import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
 import { SENTRY_TUNNEL_PATH } from "./src/lib/sentry-tunnel";
@@ -56,9 +55,9 @@ const nextConfig: NextConfig = {
       {
         // Baseline hardening for every route. nosniff and the referrer
         // default are safe universally; HSTS is ignored over plain HTTP, so
-        // self-hosted plain-HTTP deployments are unaffected. No page is
-        // framed, by this app or any other: frame-ancestors is the standard
-        // and X-Frame-Options covers older browsers.
+        // local plain-HTTP runs are unaffected. No page is framed, by this
+        // app or any other: frame-ancestors is the standard and
+        // X-Frame-Options covers older browsers.
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
@@ -77,18 +76,6 @@ const nextConfig: NextConfig = {
     ];
   },
 };
-
-// Standalone output ships a minimal node_modules + server.js for the slim
-// Docker runtime (HOO-513). Gated on NEXT_BUILD_STANDALONE so Vercel,
-// Playwright, and local `next build` runs don't generate an unused
-// .next/standalone tree. The Dockerfile sets the env in the builder stage.
-// outputFileTracingRoot walks file tracing up to the monorepo root so
-// workspace deps (@sdp/types, patches) are bundled — without it standalone
-// misses pnpm-workspace symlinks.
-if (process.env.NEXT_BUILD_STANDALONE === "1") {
-  nextConfig.output = "standalone";
-  nextConfig.outputFileTracingRoot = path.resolve(import.meta.dirname, "../..");
-}
 
 const sentryDisabled =
   process.env.NEXT_PUBLIC_DISABLE_SENTRY === "1" || process.env.PLAYWRIGHT_DISABLE_SENTRY === "1";

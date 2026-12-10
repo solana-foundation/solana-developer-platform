@@ -67,7 +67,7 @@ let token: string;
 let app: Hono<{ Bindings: Env }>;
 const testEnv: Env = {
   ...env,
-  SDP_DEPLOYMENT_MODE: "self_hosted",
+  SDP_DEPLOYMENT_MODE: "local",
   CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
   CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
   FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
