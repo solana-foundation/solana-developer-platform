@@ -18,7 +18,10 @@ import {
 import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
 import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
-import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
+import {
+  CUSTODY_EXECUTION_REFUSAL_PREFIX,
+  CustodyAsyncTransactionsRepository,
+} from "@/db/repositories/custody-async-transactions.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import {
@@ -333,7 +336,7 @@ describe("Fireblocks executes asynchronously", () => {
     expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
   });
 
-  it("keeps an expired create with an unknown outcome open when the provider cannot find it", async () => {
+  it("refuses an expired create with an unknown outcome when the provider cannot find it", async () => {
     const input = await setup(BYOK_WALLET);
     providerFetch
       .mockImplementationOnce(async () =>
@@ -342,9 +345,11 @@ describe("Fireblocks executes asynchronously", () => {
       .mockRejectedValueOnce(new Error("Lost response"));
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow();
     vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+    // The provider create is idempotent by external id, so a POST that left would still be
+    // findable: not-found past the deadline ends the attempt as one that never sent.
     expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
-      status: "submitting",
-      provider_transaction_id: null,
+      status: "failed",
+      error: "not_sent",
     });
     expect(
       providerFetch.mock.calls.filter((args) => new Request(...args).method === "POST")
@@ -515,10 +520,52 @@ describe("finalized async custody evidence", () => {
   });
 
   it("refuses a finalized transaction whose economic instruction changed", async () => {
-    const { row } = await completedExecution("different economic instruction");
+    const { input, row } = await completedExecution("different economic instruction");
     await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
-      kind: "conflict",
+      code: "CUSTODY_EXECUTION_REFUSED",
     });
+    const refused = await input.repository.get(input.externalId);
+    assert.isNotNull(refused);
+    expect(refused.verification_status).toBe("failed");
+    expect(refused.error?.startsWith(CUSTODY_EXECUTION_REFUSAL_PREFIX)).toBe(true);
+    expect(rpc.calls.map((call) => call.method)).not.toContain("getBlock");
+    expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
+    // A later pass answers from the recorded refusal without reading the chain again.
+    const reads = rpc.calls.length;
+    await expect(verifiedAsyncTransactionReceipt(env, refused)).rejects.toMatchObject({
+      code: "CUSTODY_EXECUTION_REFUSED",
+    });
+    expect(rpc.calls).toHaveLength(reads);
+  });
+
+  it("refuses a finalized transaction whose fee exceeds the execution ceiling", async () => {
+    const { input, row, wire } = await completedExecution();
+    rpc.answer("getTransaction", {
+      slot: 50,
+      version: 0,
+      blockTime: 1,
+      transaction: [wire, "base64"],
+      meta: {
+        err: null,
+        fee: 1_000_001,
+        preBalances: [],
+        postBalances: [],
+        innerInstructions: [],
+        logMessages: [],
+        preTokenBalances: [],
+        postTokenBalances: [],
+        rewards: [],
+        loadedAddresses: { readonly: [], writable: [] },
+        computeUnitsConsumed: 123,
+      },
+    });
+    await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+      code: "CUSTODY_EXECUTION_REFUSED",
+    });
+    const refused = await input.repository.get(input.externalId);
+    assert.isNotNull(refused);
+    expect(refused.verification_status).toBe("failed");
+    expect(refused.error).toContain("1000001");
     expect(rpc.calls.map((call) => call.method)).not.toContain("getBlock");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
   });

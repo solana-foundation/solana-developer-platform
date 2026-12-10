@@ -53,6 +53,13 @@ const rowSchema = z
   .and(custodyAsyncVerificationSchema);
 export type CustodyAsyncTransactionRow = z.infer<typeof rowSchema>;
 
+/**
+ * Every refusal recorded on a completed row stores its reason behind this prefix, so a later pass
+ * can tell a provider execution SDP never approved from an on-chain failure.
+ */
+export const CUSTODY_EXECUTION_REFUSAL_PREFIX =
+  "The custody provider executed a transaction SDP did not approve: ";
+
 /** One immutable request identity; an unanswered create is recovered by external id, never repeated. */
 export class CustodyAsyncTransactionsRepository {
   constructor(
@@ -209,6 +216,20 @@ export class CustodyAsyncTransactionsRepository {
       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
       AND status = 'completed' AND verification_status = 'unverified'`,
       [...this.values(), row.external_id]
+    );
+    return this.require(row.external_id);
+  }
+
+  async verificationRefused(
+    row: CustodyAsyncTransactionRow,
+    error: string
+  ): Promise<CustodyAsyncTransactionRow> {
+    await this.db.execute(
+      `UPDATE custody_async_transactions SET verification_status = 'failed',
+      error = ?, version = version + 1, updated_at = sdp_iso_now()
+      WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
+      AND status = 'completed' AND verification_status = 'unverified'`,
+      [error, ...this.values(), row.external_id]
     );
     return this.require(row.external_id);
   }

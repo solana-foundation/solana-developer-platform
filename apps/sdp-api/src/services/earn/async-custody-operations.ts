@@ -266,6 +266,20 @@ async function completedOutcome(
       nextAction: { type: "wait", reason: "Reconciling custody transaction settlement" },
     });
   } catch (error) {
+    if (error instanceof AppError && error.code === "CUSTODY_EXECUTION_REFUSED") {
+      getLogger().fatal({
+        event: "sdp_api_custody_async_operation_refused",
+        provider: handle.provider,
+        execution_id: row.id,
+        operation_id: claim.operation.id,
+      });
+      return update({
+        status: "failed",
+        resourceRef: { kind: "custody.async_transaction", id: row.id },
+        error: { code: error.code, message: error.message },
+        nextAction: null,
+      });
+    }
     if (!(error instanceof AppError && error.code === "TRANSACTION_FAILED")) throw error;
     return update({
       status: "failed",
