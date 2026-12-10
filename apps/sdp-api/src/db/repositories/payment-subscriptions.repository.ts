@@ -457,7 +457,7 @@ export interface PaymentSubscriptionsRepository {
     checkedAt: string;
   }): Promise<void>;
   /**
-   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0266). Each
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0267). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
   /**

@@ -27683,7 +27683,7 @@ Takes no fields: SDP derives every account.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28005,7 +28005,7 @@ Takes no fields: SDP derives every account.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
