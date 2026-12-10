@@ -1,4 +1,5 @@
 import { hashString } from "@sdp/payments/hash";
+import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -23,6 +24,7 @@ import {
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
@@ -535,72 +537,90 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
     }
   });
 
-  it("withdraws in PRODUCTION even while vault deposits are environment-closed there and the declared jurisdiction refuses deposits", async () => {
-    // The deposit route fail-closes production; an exit must work wherever a
-    // position exists, or the fail-close itself would trap funds.
-    const scopes = recordCallScopes(buildWithdrawal);
-    const prodKeyHash = await hashString(PROD_API_KEY.raw, env.API_KEY_PEPPER);
-    await seedApiKeyRow(env, prodKeyHash, {
-      ...TEST_SEEDED_API_KEY,
-      id: PROD_API_KEY.id,
-      projectId: TEST_PRODUCTION_PROJECT.id,
-      environment: "production",
-    });
-    await seedAuth();
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 41).toString("base64");
-    await seedTestPrivyConnection(getDb(env), {
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PRODUCTION_PROJECT.id,
-      connectionId: "cconn_earn_vw_prod",
-      credentialId: "pcred_earn_vw_prod",
-      createdBy: TEST_USER.id,
-      stored: await writeTestPrivyCredentialSecret(env, {
+  it.each([
+    {
+      name: "a sanctioned declaration",
+      countryCode: "IR",
+      provider: "kamino",
+      vaultAddress: VAULT,
+    },
+    {
+      name: "a US declaration on Veda USDC PRIME",
+      countryCode: "US",
+      provider: "veda",
+      vaultAddress: required(VEDA_MAINNET_VAULTS[0]).vaultStateAddress,
+    },
+  ])(
+    "withdraws in PRODUCTION even while vault deposits are environment-closed there and $name refuses deposits",
+    async ({ countryCode, provider, vaultAddress }) => {
+      // The deposit route fail-closes production; an exit must work wherever a
+      // position exists, or the fail-close itself would trap funds.
+      const scopes = recordCallScopes(buildWithdrawal);
+      const prodKeyHash = await hashString(PROD_API_KEY.raw, env.API_KEY_PEPPER);
+      await seedApiKeyRow(env, prodKeyHash, {
+        ...TEST_SEEDED_API_KEY,
+        id: PROD_API_KEY.id,
+        projectId: TEST_PRODUCTION_PROJECT.id,
+        environment: "production",
+      });
+      await seedAuth();
+      env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 41).toString("base64");
+      await seedTestPrivyConnection(getDb(env), {
         organizationId: TEST_ORG.id,
+        projectId: TEST_PRODUCTION_PROJECT.id,
+        connectionId: "cconn_earn_vw_prod",
         credentialId: "pcred_earn_vw_prod",
-        appId: "earn-vw-prod-app",
-        appSecret: "earn-vw-prod-secret",
-      }),
-      providerAccountFingerprint: "sha256:earn-vw-prod",
-      wallets: [
-        {
-          id: "cwlt_earn_vw_prod",
-          walletId: "privy_earn_vw_prod",
-          publicKey: WALLET_ADDRESS,
-          label: null,
-          purpose: null,
-          status: "active",
-        },
-      ],
-      lastCheckStatus: "success",
-      defaultCustodyWalletId: "cwlt_earn_vw_prod",
-    });
-    const positionId = await seedPosition({
-      environment: "production",
-      projectId: TEST_PRODUCTION_PROJECT.id,
-      custodyWalletId: "cwlt_earn_vw_prod",
-    });
+        createdBy: TEST_USER.id,
+        stored: await writeTestPrivyCredentialSecret(env, {
+          organizationId: TEST_ORG.id,
+          credentialId: "pcred_earn_vw_prod",
+          appId: "earn-vw-prod-app",
+          appSecret: "earn-vw-prod-secret",
+        }),
+        providerAccountFingerprint: "sha256:earn-vw-prod",
+        wallets: [
+          {
+            id: "cwlt_earn_vw_prod",
+            walletId: "privy_earn_vw_prod",
+            publicKey: WALLET_ADDRESS,
+            label: null,
+            purpose: null,
+            status: "active",
+          },
+        ],
+        lastCheckStatus: "success",
+        defaultCustodyWalletId: "cwlt_earn_vw_prod",
+      });
+      const positionId = await seedPosition({
+        environment: "production",
+        projectId: TEST_PRODUCTION_PROJECT.id,
+        custodyWalletId: "cwlt_earn_vw_prod",
+        provider,
+        vaultAddress,
+      });
 
-    // A sanctioned declaration refuses every new deposit (the jurisdiction
-    // gate); the exit stays open, or the gate would trap funds.
-    await getDb(env)
-      .prepare(
-        `UPDATE organizations
-         SET jurisdiction_country_code = 'IR', terms_accepted_version = 'test',
+      // The declaration refuses new deposits into this route (the jurisdiction
+      // gate); the exit stays open, or the gate would trap funds.
+      await getDb(env)
+        .prepare(
+          `UPDATE organizations
+         SET jurisdiction_country_code = ?, terms_accepted_version = 'test',
              mainnet_requested_at = sdp_datetime_now(), mainnet_requested_by_user_id = ?
          WHERE id = ?`
-      )
-      .bind(TEST_USER.id, TEST_ORG.id)
-      .run();
+        )
+        .bind(countryCode, TEST_USER.id, TEST_ORG.id)
+        .run();
 
-    const res = await postVaultWithdrawal(
-      { positionId, shares: "10" },
-      { apiKey: PROD_API_KEY.raw }
-    );
+      const res = await postVaultWithdrawal(
+        { positionId, shares: "10" },
+        { apiKey: PROD_API_KEY.raw }
+      );
 
-    expect(res.status).toBe(202);
-    expect(buildWithdrawal).toHaveBeenCalledTimes(1);
-    expect(scopes).toEqual([expect.objectContaining({ environment: "production" })]);
-  });
+      expect(res.status).toBe(202);
+      expect(buildWithdrawal).toHaveBeenCalledTimes(1);
+      expect(scopes).toEqual([expect.objectContaining({ environment: "production" })]);
+    }
+  );
 
   it("refuses an unsupported withdrawal adapter before building", async () => {
     await seedAuth();

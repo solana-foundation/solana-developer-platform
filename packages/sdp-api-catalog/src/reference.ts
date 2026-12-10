@@ -179,8 +179,8 @@ export const apiOperationSchema = z.object({
   requestBody: apiRequestBodySchema.nullable(),
   responses: z.array(apiResponseSchema).min(1),
   /**
-   * The call the reference's samples make: the path with its parameters and any required query
-   * parameters filled from their examples, and the body the dashboard playground starts from.
+   * The call the reference's samples make: the path with its parameters and query examples,
+   * and the body the dashboard playground starts from.
    */
   request: z.object({ path: z.string().startsWith("/"), body: z.json().nullable() }),
 });

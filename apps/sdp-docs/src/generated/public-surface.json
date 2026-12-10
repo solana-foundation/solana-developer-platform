@@ -86,7 +86,7 @@
       "verbs": ["execute"]
     },
     {
-      "module": "projects",
+      "module": "integrations",
       "verbs": ["read"]
     },
     {

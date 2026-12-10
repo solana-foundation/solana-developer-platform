@@ -137,6 +137,12 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       capabilities: z.object({
         deposit: z.boolean(),
         withdraw: z.boolean(),
+        // An API-only rollback omits this field entirely; absence is an
+        // ungated shelf, and supplied values still validate as https.
+        depositEligibilityOnboarding: z
+          .object({ label: z.string(), url: z.url({ protocol: /^https$/ }) })
+          .nullable()
+          .optional(),
         depositUnavailableReason: z
           .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
           .optional(),

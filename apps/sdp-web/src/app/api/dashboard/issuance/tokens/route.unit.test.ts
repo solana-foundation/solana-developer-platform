@@ -2,11 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   apiRequest: vi.fn(),
-  assetProfiles: vi.fn(),
   createSdpApiClient: vi.fn(),
 }));
 
-vi.mock("@/flags", () => ({ assetProfiles: mocks.assetProfiles }));
 vi.mock("@/lib/request-tracing", () => ({
   createTimedTrace: () => ({
     childContext: () => undefined,
@@ -21,7 +19,6 @@ import { GET } from "./route";
 describe("GET /api/dashboard/issuance/tokens", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.assetProfiles.mockResolvedValue(false);
     mocks.apiRequest.mockResolvedValue(
       Response.json({ data: [], meta: { total: 0, page: 1, pageSize: 24, hasMore: false } })
     );

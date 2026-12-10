@@ -6,8 +6,6 @@ import { testEarnOperation } from "@/test/earn-operations";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   heldStrategies,
-  movementAmountSign,
-  movementTokenAmount,
   recentEarnMovements,
   resolveMarketsHeroState,
 } from "./markets-overview.data";
@@ -40,9 +38,10 @@ function strategy(
   overrides: Partial<EarnCoreStrategy> = {}
 ): Pick<
   EarnCoreStrategy,
-  "currentApy" | "name" | "provider" | "providerReference" | "rate" | "shareMint"
+  "currentApy" | "id" | "name" | "provider" | "providerReference" | "rate" | "shareMint"
 > {
   return {
+    id: "strategy-kamino",
     name: "Kamino Vault USDC",
     provider: "kamino",
     providerReference: "vault-kamino",
@@ -142,6 +141,7 @@ describe("heldStrategies", () => {
       [
         strategy(),
         strategy({
+          id: "strategy-steak",
           name: "Steakhouse USDC",
           provider: "veda",
           providerReference: "vault-steak",
@@ -151,10 +151,17 @@ describe("heldStrategies", () => {
       ],
       NOTHING_UNRECORDED
     );
-    expect(held.rows.map(({ name, rate, value }) => ({ name, rate, value }))).toEqual([
-      { name: "Kamino Vault USDC", rate: "0.0641", value: "2515.66" },
+    expect(
+      held.rows.map(({ name, rate, strategyId, value }) => ({ name, rate, strategyId, value }))
+    ).toEqual([
+      {
+        name: "Kamino Vault USDC",
+        rate: "0.0641",
+        strategyId: "strategy-kamino",
+        value: "2515.66",
+      },
       // An observed rate the provider has not published yet shows none, as the shelf row does.
-      { name: "Steakhouse USDC", rate: undefined, value: "1203.92" },
+      { name: "Steakhouse USDC", rate: undefined, strategyId: "strategy-steak", value: "1203.92" },
     ]);
     expect(held.more).toBeUndefined();
   });
@@ -282,76 +289,5 @@ describe("recentEarnMovements", () => {
       "op-12",
     ]);
     expect(recentEarnMovements(undefined)).toBeUndefined();
-  });
-});
-
-describe("movement rows", () => {
-  const result = (
-    overrides: Partial<NonNullable<Operation["result"]>>
-  ): NonNullable<Operation["result"]> => ({
-    positionId: "position-kamino",
-    signature: null,
-    source: { walletId: "wallet-1" },
-    settledAmount: null,
-    settlementOutcome: null,
-    ...overrides,
-  });
-
-  it("shows what was delivered, else the token amount asked", () => {
-    expect(movementTokenAmount(testEarnOperation())).toEqual({ mint: USDC, value: "250" });
-    expect(
-      movementTokenAmount(
-        withdrawal({
-          result: result({
-            settledAmount: { mint: USDC, value: "500.12" },
-            settlementOutcome: "delivered",
-          }),
-        })
-      )
-    ).toEqual({ mint: USDC, value: "500.12" });
-    // Asked in shares or as everything, a withdrawal names no token amount until it delivers.
-    expect(movementTokenAmount(withdrawal())).toBeUndefined();
-    expect(
-      movementTokenAmount(
-        withdrawal({
-          intent: {
-            kind: "earn.withdraw",
-            positionId: "position-kamino",
-            amount: { kind: "shares", value: "12.5" },
-          },
-        })
-      )
-    ).toBeUndefined();
-    // A recovery's settled amount is the shares it returned, never proceeds.
-    expect(
-      movementTokenAmount(
-        withdrawal({
-          result: result({
-            settledAmount: { mint: "share-kamino", value: "119.5" },
-            settlementOutcome: "recovered",
-          }),
-        })
-      )
-    ).toBeUndefined();
-  });
-
-  it("signs a deposit out of the wallet and a withdrawal back into it", () => {
-    expect(movementAmountSign(testEarnOperation())).toBe("−");
-    expect(movementAmountSign(testEarnOperation({ status: "settling" }))).toBe("−");
-    expect(movementAmountSign(withdrawal())).toBe("+");
-  });
-
-  it("leaves a movement that moved nothing unsigned", () => {
-    expect(movementAmountSign(testEarnOperation({ status: "failed" }))).toBe("");
-    expect(movementAmountSign(testEarnOperation({ status: "cancelled" }))).toBe("");
-    // A queued request the provider cancelled returned the shares; nothing was paid out.
-    expect(
-      movementAmountSign(
-        withdrawal({ status: "cancelled", result: result({ settlementOutcome: "cancelled" }) })
-      )
-    ).toBe("");
-    expect(
-      movementAmountSign(withdrawal({ result: result({ settlementOutcome: "recovered" }) }))
-    ).toBe("");
   });
 });

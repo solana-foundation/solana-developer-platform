@@ -3,6 +3,7 @@
   "/admin/onboarding-allowlist": "prefix",
   "/docs": "prefix",
   "/health": "prefix",
+  "/internal/dashboard/changes": "prefix",
   "/internal/dashboard/custody/connections": "prefix",
   "/internal/dashboard/custody/fireblocks": "prefix",
   "/internal/dashboard/custody/provider-credentials": "prefix",

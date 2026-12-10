@@ -1,12 +1,19 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import {
   type Operation,
+  type OperationReference,
   type OperationStatus,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asTransactionalClient, type DatabaseClient, getDb } from "@/db/client";
+import { CHANGES_CHANNEL } from "@/db/change-notifications";
+import {
+  asTransactionalClient,
+  type DatabaseClient,
+  getConnectionString,
+  getDb,
+} from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import {
   listenForOperationNotifications,
@@ -28,6 +35,7 @@ import {
   type CreateOperationInput,
   createOperationsRepository,
   type OperationClaim,
+  type OperationListFilters,
   type OperationScope,
 } from "./operations.repository";
 
@@ -749,6 +757,47 @@ describe("durable operations repository", () => {
       observationOnly: true,
     });
     expect(await repository().releaseRecovery(scope, progressed)).toBe(false);
+  });
+
+  it("hints each committed transition to the project's open pages, never a refused one", async () => {
+    const listener = new pg.Client({ connectionString: getConnectionString(env) });
+    const received: unknown[] = [];
+    listener.on("notification", (notification) => {
+      if (notification.channel === CHANGES_CHANNEL)
+        received.push(JSON.parse(notification.payload ?? "null"));
+    });
+    await listener.connect();
+    await listener.query(`LISTEN ${CHANGES_CHANNEL}`);
+    try {
+      const claim = await createClaim();
+      await repository().requestExecution(scope, claim);
+      await repository().transition(scope, claim, {
+        status: "queued",
+        nextAction: { type: "wait", reason: "Queued" },
+        resourceRef: null,
+        error: null,
+      });
+      // A terminal settlement without a resource reference is refused, inside the transaction.
+      await expect(
+        repository().transition(scope, claim, {
+          status: "completed",
+          nextAction: null,
+          resourceRef: null,
+          error: null,
+        })
+      ).rejects.toThrow();
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      expect(received).toEqual([
+        {
+          environment: scope.environment,
+          projectId: scope.projectId,
+          kind: "operation",
+          id: claim.operation.id,
+        },
+      ]);
+    } finally {
+      await listener.end();
+    }
   });
 
   it.each([0, 3])(
@@ -1946,6 +1995,165 @@ describe("durable operations repository", () => {
     expect(await behind(payout)).toEqual([queued.operationId]);
     expect(await behind(sibling)).toEqual([]);
     expect(await behind("movement_unknown")).toEqual([]);
+  });
+
+  it("lists a strategy's deposits and the withdrawals from its positions, whichever row names the position", async () => {
+    const db = getDb(env);
+    // One wallet holds one position per vault, so each holding has its own wallet.
+    const owner = (wallet: string) => `3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEg${wallet}`;
+    for (const strategy of ["a", "b"])
+      await db.execute(
+        `INSERT INTO earn_strategies (id, provider, provider_reference, name, source_kind,
+           deposit_mints, share_mint, apy_type, liquidity_term, environment, host_cluster)
+         VALUES (?, 'veda', ?, ?, 'defi', ?::jsonb, ?, 'variable', 'instant', 'sandbox', 'devnet')`,
+        [
+          `strategy_${strategy}`,
+          `vault_${strategy}`,
+          `Strategy ${strategy}`,
+          JSON.stringify([`token_${strategy}`]),
+          `share_${strategy}`,
+        ]
+      );
+    /** A wallet's holding; one written before positions recorded a strategy has none. */
+    async function seedPosition(id: string, wallet: string, strategy: string, recorded = true) {
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment,
+           provider, kind, owner_address, vault_address, token_mint, share_mint,
+           label, activated_at, strategy_id)
+         VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', ?, ?, ?, ?, 'Strategy',
+           sdp_iso_now(), ?)`,
+        [
+          id,
+          ORG,
+          scope.projectId,
+          owner(wallet),
+          `vault_${strategy}`,
+          `token_${strategy}`,
+          `share_${strategy}`,
+          recorded ? `strategy_${strategy}` : null,
+        ]
+      );
+    }
+    await seedPosition("position_a", "A", "a");
+    await seedPosition("position_legacy", "L", "a", false);
+    await seedPosition("position_b", "B", "b");
+    // A discovered holding: its build names the strategy, and its exits claim a position.
+    await seedPosition("position_claimed", "D", "a");
+    await db.execute(
+      `INSERT INTO earn_wallet_transactions (id, organization_id, project_id, environment,
+         provider, strategy_id, direction, owner_address, vault_address, token_mint,
+         share_mint, label, denomination, amount_requested, unsigned_transaction,
+         last_valid_block_height)
+       VALUES ('build_discovered', ?, ?, 'sandbox', 'veda', 'strategy_a', 'withdrawal', ?,
+         'vault_a', 'token_a', 'share_a', 'Strategy', 'share', '10', 'AQ==', 100)`,
+      [ORG, scope.projectId, owner("D")]
+    );
+    async function create(
+      requestKey: string,
+      wallet: string,
+      intent: CreateOperationInput["intent"],
+      buildRef: OperationReference = { kind: "earn.transaction", id: `build_${requestKey}` }
+    ) {
+      const { record } = await repository().createOrReplay(
+        input({
+          requestKey,
+          source: { ownerAddress: owner(wallet) },
+          intent,
+          prepared: { ...input().prepared, buildRef },
+        })
+      );
+      return record.operation.id;
+    }
+    const deposit = (requestKey: string, wallet: string, strategyId: string) =>
+      create(requestKey, wallet, {
+        kind: "earn.deposit",
+        strategyId,
+        source: { ownerAddress: owner(wallet) },
+        amount: { mint: "token", value: "1" },
+      });
+    const withdraw = (
+      requestKey: string,
+      wallet: string,
+      positionId: string,
+      buildRef?: OperationReference
+    ) =>
+      create(
+        requestKey,
+        wallet,
+        { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+        buildRef
+      );
+    async function submitted(operationId: string, resourceRef: OperationReference) {
+      const record = await repository().get(scope, operationId);
+      if (record === null) throw new Error("Expected the operation");
+      const claim = await repository().claimAction(scope, operationId, record.operation);
+      await repository().transition(scope, claim, {
+        status: "submitted",
+        error: null,
+        nextAction: { type: "wait", reason: "settlement" },
+        resourceRef,
+      });
+      return claim.attempt.id;
+    }
+    const intoA = await deposit("deposit_a", "A", "strategy_a");
+    const intoB = await deposit("deposit_b", "B", "strategy_b");
+    const fromA = await withdraw("withdraw_a", "A", "position_a");
+    const fromLegacy = await withdraw("withdraw_legacy", "L", "position_legacy");
+    const fromB = await withdraw("withdraw_b", "B", "position_b");
+    const fromBuild = await withdraw("withdraw_built", "D", "earn_discovered_built", {
+      kind: "earn.strategy_transaction",
+      id: "build_discovered",
+    });
+    const fromRequest = await withdraw("withdraw_queued", "D", "earn_discovered_queued");
+    await submitted(fromRequest, { kind: "earn.withdrawal_request", id: "request_a" });
+    await db.execute(
+      `INSERT INTO earn_vault_withdrawal_requests (id, organization_id, project_id,
+         environment, provider, position_id, owner_address, vault_address,
+         token_mint, share_mint, request_address, status, shares, quoted_assets,
+         share_decimals, asset_decimals, discount_bps, maturity_timestamp,
+         deadline_timestamp, client_request_id, idempotency_fingerprint,
+         creation_signature)
+       VALUES ('request_a', ?, ?, 'sandbox', 'veda', 'position_claimed', ?, 'vault_a',
+         'token_a', 'share_a', 'queue_a', 'creating', '10', '9', 6, 6, 25, 1700000060,
+         1700000120, 'key_request_a', 'fingerprint_request_a', 'signature')`,
+      [ORG, scope.projectId, owner("D")]
+    );
+    const fromMovement = await withdraw("withdraw_direct", "D", "earn_discovered_direct");
+    const attemptId = await submitted(fromMovement, { kind: "earn.movement", id: "movement_a" });
+    await db.execute(
+      `INSERT INTO earn_movements (id, organization_id, project_id, environment, provider,
+         execution_model, direction, position_id, status, confirmed_at, settled_at,
+         denomination, amount_requested, amount_settled, owner_address, vault_address,
+         destination_address, provider_reference, signature, idempotency_fingerprint,
+         request_id)
+       VALUES ('movement_a', ?, ?, 'sandbox', 'veda', 'vault_direct', 'withdrawal',
+         'position_claimed', 'finalized', sdp_iso_now(), sdp_iso_now(), 'share', '10',
+         '10', ?, 'vault_a', ?, 'queue_a', 'payout_signature_a', 'payout_fingerprint_a', ?)`,
+      [ORG, scope.projectId, owner("D"), owner("D"), attemptId]
+    );
+    const listed = async (filters: OperationListFilters) => {
+      const pages = await Promise.all(
+        ["A", "B", "D", "L"].map((wallet) =>
+          repository().list(scope, {
+            ...filters,
+            ownerAddress: owner(wallet),
+            before: null,
+            limit: 20,
+          })
+        )
+      );
+      return pages
+        .flat()
+        .map((row) => row.operation.id)
+        .sort();
+    };
+    expect(await listed({ strategyId: "strategy_a" })).toEqual(
+      [intoA, fromA, fromLegacy, fromBuild, fromRequest, fromMovement].sort()
+    );
+    expect(await listed({ strategyId: "strategy_b" })).toEqual([intoB, fromB].sort());
+    expect(await listed({ strategyId: "strategy_a", kind: "earn.deposit" })).toEqual([intoA]);
+    expect(await listed({ strategyId: "strategy_a", positionId: "position_a" })).toEqual([fromA]);
+    expect(await listed({ strategyId: "strategy_unknown" })).toEqual([]);
   });
 
   it("cancelled owner-signed registration claims recovery without permitting a broadcast", async () => {

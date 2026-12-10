@@ -8737,6 +8737,49 @@
       }
     ]
   },
+  "earnEmbed": {
+    "prepare-earn-deposit": {
+      "method": "POST",
+      "request": {
+        "path": "/v1/earn/deposit",
+        "body": {
+          "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+          "source": {
+            "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+          },
+          "amount": {
+            "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+            "value": "100"
+          }
+        }
+      },
+      "auth": "apiKey",
+      "takesIdempotencyKey": true
+    },
+    "list-earn-core-positions": {
+      "method": "GET",
+      "request": {
+        "path": "/v1/earn/positions?ownerAddress=9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+        "body": null
+      },
+      "auth": "apiKey",
+      "takesIdempotencyKey": false
+    },
+    "prepare-earn-withdrawal": {
+      "method": "POST",
+      "request": {
+        "path": "/v1/earn/withdraw",
+        "body": {
+          "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+          "amount": {
+            "kind": "all"
+          }
+        }
+      },
+      "auth": "apiKey",
+      "takesIdempotencyKey": true
+    }
+  },
   "valueGates": {
     "transfers.read": {
       "module": "payments"

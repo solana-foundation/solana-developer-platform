@@ -136,6 +136,7 @@ function WalletRowActions({
         walletId={item.wallet.walletId}
         walletLabel={item.wallet.label}
         supportsSignerCheck={walletSupportsSignerCheck(item)}
+        isRuntimeExecutionAllowed={item.wallet.isRuntimeExecutionAllowed}
         triggerMode="kebab"
         openHref={item.href}
       />

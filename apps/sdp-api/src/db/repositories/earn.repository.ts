@@ -24,6 +24,14 @@ export interface EarnStrategyRow {
   provider: string;
   provider_reference: string;
   name: string;
+  /**
+   * The saved website title when a display override is active, the raw
+   * catalogue name otherwise. `name` is always the stored column: writes that
+   * copy a strategy name onto another row — deposit and claim metadata — take
+   * the raw value, so an archived override restores it instead of freezing
+   * the display title.
+   */
+  display_name: string;
   source_kind: EarnStrategySourceKind;
   underlying_source: string | null;
   deposit_mints: string[];
@@ -161,7 +169,8 @@ export interface ListEarnStrategiesInput {
    * for the listed cluster (`earnShelfEntries`), never a caller's filter. Only
    * those rows are returned, and an EMPTY list returns nothing, so a provider
    * without entries can never fall through as "unrestricted". Filtering in the
-   * query keeps pagination and totals to the rows the caller can see.
+   * query keeps pagination and totals to the rows the caller can see. Also
+   * applies the mainnet deposit TVL floor; devnet test vaults are exempt.
    */
   shelfEntries?: readonly { readonly provider: string; readonly providerReference: string }[];
   /**

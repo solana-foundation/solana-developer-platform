@@ -59,8 +59,8 @@ export function isWithdrawalPosition(
 
 /**
  * The position a withdrawal waiting on its provider request reopens, where the parent offers
- * recovery for it: the rule behind a Movements row's Recovery options and the Strategies tab's
- * link to that row.
+ * recovery for it: the rule behind a review's Recovery options and the Strategies tab's link to
+ * that movement's Activity row.
  *
  * @param operation - An operation from the shared feed.
  * @param recovery - The parent's recovery offer; without one nothing is recoverable.
@@ -75,11 +75,11 @@ export function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPos
 }
 
 /**
- * The first withdrawal in the feed that offers recovery, for a tab that links to its Movements
+ * The first withdrawal in the feed that offers recovery, for a tab that links to its Activity
  * row without listing the feed.
  *
  * @param operations - The shared feed's operations, undefined before it has read.
- * @param recovery - The parent's recovery offer, as Movements gets it.
+ * @param recovery - The parent's recovery offer, as the review gets it.
  * @returns The withdrawal, or undefined while none waits or the feed has not loaded.
  */
 export function firstRecoverableWithdrawal<Position extends Pick<EarnVaultPosition, "id">>(

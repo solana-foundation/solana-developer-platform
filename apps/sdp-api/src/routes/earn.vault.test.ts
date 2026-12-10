@@ -3,6 +3,7 @@ import { supportsVaultDepositQuote } from "@sdp/earn/capabilities";
 import { providerNotConfigured } from "@sdp/earn/errors";
 import { hashString } from "@sdp/payments/hash";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
+import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -409,7 +410,12 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
   it("refuses a strategy hosted on another cluster", async () => {
     await seedAuth();
     await seedConnectionWallet();
-    const strategy = await seedStrategy({ hostCluster: "mainnet-beta" });
+    const strategy = await seedStrategy({
+      hostCluster: "mainnet-beta",
+      // Above the mainnet deposit TVL floor, so this test exercises the
+      // cluster rule rather than the TVL refusal.
+      riskMetadata: { tvlUsd: 50_000_000 },
+    });
     const res = await post("deposit", deposit(strategy.id));
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("mainnet-beta");
@@ -436,6 +442,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     const strategy = await seedStrategy({
       hostCluster: "mainnet-beta",
       environment: "production",
+      // Above the mainnet deposit TVL floor, so admission reaches the
+      // provider-availability check this test is about.
+      riskMetadata: { tvlUsd: 50_000_000 },
     });
     vi.spyOn(providerAvailability, "assertProviderAvailable").mockRejectedValueOnce(
       providerNotConfigured("Provider configuration is unavailable")
@@ -502,6 +511,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
         providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
         hostCluster: "mainnet-beta",
         environment: "production",
+        // Above the mainnet deposit TVL floor, so preparation reaches the
+        // provider builder this test is about.
+        riskMetadata: { tvlUsd: 50_000_000 },
       });
       const scopes = recordCallScopes(build);
       const res = await post(
@@ -572,6 +584,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       providerReference: KAMINO_PROD_VAULT,
       hostCluster: "mainnet-beta",
       environment: "production",
+      // Above the mainnet deposit TVL floor, so admission reaches the
+      // jurisdiction gate this test is about.
+      riskMetadata: { tvlUsd: 50_000_000 },
     });
     const res = await post(
       "deposit",
@@ -588,6 +603,53 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     }
   });
 
+  it.each(
+    VEDA_MAINNET_VAULTS.flatMap((vault) => [
+      { name: vault.name, vault: vault.vaultStateAddress, countryCode: "US", status: 403 },
+      { name: vault.name, vault: vault.vaultStateAddress, countryCode: "AE", status: 202 },
+    ])
+  )(
+    "Veda $name: a deposit from $countryCode answers $status",
+    async ({ vault, countryCode, status }) => {
+      await seedAuth();
+      await declareJurisdiction(countryCode);
+      await seedProductionConnectionWallet({
+        connectionId: "cconn_production",
+        credentialId: "pcred_production",
+        custodyWalletId: "cwlt_production",
+        providerWalletId: "provider_production",
+      });
+      const strategy = await seedStrategy({
+        provider: "veda",
+        providerReference: vault,
+        hostCluster: "mainnet-beta",
+        environment: "production",
+        // Above the mainnet deposit TVL floor, so admission reaches the
+        // jurisdiction gate this test is about.
+        riskMetadata: { tvlUsd: 50_000_000 },
+      });
+      const res = await post(
+        "deposit",
+        deposit(strategy.id, "cwlt_production"),
+        crypto.randomUUID(),
+        PROD_API_KEY.raw
+      );
+      expect(res.status, await res.clone().text()).toBe(status);
+      if (status === 403) {
+        expect(await res.json()).toMatchObject({
+          error: {
+            code: "FORBIDDEN",
+            details: {
+              reason: "region_unavailable",
+              jurisdictionReason: "jurisdiction_prohibited",
+            },
+          },
+        });
+        expect(build).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it("rechecks the declaration at submit: a withdrawn override refuses a prepared deposit", async () => {
     await seedAuth();
     await declareJurisdiction("US", ["kamino"]);
@@ -602,6 +664,9 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       providerReference: KAMINO_PROD_VAULT,
       hostCluster: "mainnet-beta",
       environment: "production",
+      // Above the mainnet deposit TVL floor, so admission reaches the
+      // jurisdiction gate this test is about.
+      riskMetadata: { tvlUsd: 50_000_000 },
     });
     const prepared = await post(
       "deposit",

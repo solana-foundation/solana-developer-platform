@@ -9,4 +9,4 @@ export const integrations = new Hono<{ Bindings: Env }>();
 
 integrations.use("*", unifiedAuthMiddleware());
 integrations.use("*", projectContextMiddleware());
-integrations.get("/", requireAction("projects.read"), getIntegrationsHandler);
+integrations.get("/", requireAction("integrations.read"), getIntegrationsHandler);

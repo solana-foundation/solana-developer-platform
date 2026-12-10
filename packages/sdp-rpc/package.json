@@ -39,6 +39,11 @@
       "import": "./src/socket-retry.ts",
       "default": "./src/socket-retry.ts"
     },
+    "./subscriptions": {
+      "types": "./src/subscriptions.ts",
+      "import": "./src/subscriptions.ts",
+      "default": "./src/subscriptions.ts"
+    },
     "./telemetry": {
       "types": "./src/telemetry.ts",
       "import": "./src/telemetry.ts",

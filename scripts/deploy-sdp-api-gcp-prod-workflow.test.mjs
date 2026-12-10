@@ -221,7 +221,7 @@ test("service and cron use the resolved digest", () => {
     workflow,
     /gcloud run services update "\$\{CRON_SERVICE\}" \\\n+\s+--region "\$\{REGION\}" --project "\$\{PROJECT_ID\}" --image "\$\{IMAGE\}"/
   );
-  assert.match(workflow, /timeout-minutes: 150/);
+  assert.match(workflow, /timeout-minutes: 180/);
   assert.match(
     workflow,
     /- name: Promote service and cron with rollback\n\s+id: promote\n\s+timeout-minutes: 10/

@@ -34,7 +34,7 @@ describe("Earn route loading", () => {
     expect(TAB_SKELETONS.map(([tab]) => tab)).toEqual(EARN_TABS.map((tab) => tab.id));
   });
 
-  // A link to Movements must not load into the Strategies footprint.
+  // A link to Activity must not load into the Strategies footprint.
   it.each(TAB_SKELETONS)("draws the %s tab's skeleton when ?tab= opens it", (tab, selector) => {
     window.history.replaceState(null, "", `${EARN_URL}?tab=${tab}`);
     const { container } = render(<EarnLoading />);

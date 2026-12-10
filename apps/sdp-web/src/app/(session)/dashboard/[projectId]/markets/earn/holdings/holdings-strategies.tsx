@@ -35,10 +35,13 @@ import {
   earnStrategyRateValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
+  EARN_ROW_CONTROL,
+  EarnStrategyRecordRow,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy-record-row";
+import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-table-layout";
-import { StrategyDetailsRow } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-disclosure";
 import { EarnStrategiesListSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import {
   PAYMENTS_TABLE_CELL,
@@ -145,14 +148,11 @@ function StrategyAction({
   onDeposit,
   providerAccess,
   strategy,
-  hint = true,
 }: {
   environment: SdpEnvironment;
   onDeposit: (strategy: HoldingsStrategy) => void;
   providerAccess: EarnProviderAccess | null;
   strategy: HoldingsStrategy;
-  /** The table explains "Mainnet only" with an info hint; the details footer's words suffice. */
-  hint?: boolean;
 }) {
   const t = useTranslations();
   // A read-only member (`viewer`) sees the shelf but no way in, which the API refuses them.
@@ -178,7 +178,7 @@ function StrategyAction({
       <span className="min-w-0 whitespace-normal text-right" data-holdings-deposit-unavailable>
         {reason}
       </span>
-      {sandboxMainnet && hint ? (
+      {sandboxMainnet ? (
         <InfoHint
           className="shrink-0"
           text={t("DashboardMarkets.treasury.mainnetDepositUnavailable")}
@@ -202,7 +202,7 @@ function StrategyRate({ strategy }: { strategy: HoldingsStrategy }) {
   return (
     <span className="inline-flex items-center justify-end gap-1.5">
       {formatProviderApy(earnStrategyRateValue(strategy), locale)}
-      <InfoHint text={`${provenance} ${observation}`} />
+      <InfoHint className={EARN_ROW_CONTROL} text={`${provenance} ${observation}`} />
     </span>
   );
 }
@@ -213,7 +213,10 @@ interface StrategyRowActions {
   providerAccess: EarnProviderAccess | null;
 }
 
-/** One strategy: what the project holds in it, its rate, size and liquidity, and the way in. */
+/**
+ * One strategy: what the project holds in it, its rate, size and liquidity, and the way in. The
+ * row opens the strategy's record.
+ */
 function HoldingsStrategyRowView({
   environment,
   onDeposit,
@@ -222,7 +225,6 @@ function HoldingsStrategyRowView({
 }: StrategyRowActions & { row: HoldingsStrategyRow }) {
   const t = useTranslations();
   const locale = useLocale();
-  const canWrite = useCanWrite();
   const { position, strategy } = row;
   const asset = earnStrategyAsset(strategy);
   const stated = position !== undefined && !position.unrecorded && position.count > 0;
@@ -238,7 +240,7 @@ function HoldingsStrategyRowView({
   }
   const numeric = "text-primary tabular-nums";
   return (
-    <StrategyDetailsRow
+    <EarnStrategyRecordRow
       asset={asset}
       name={strategy.name}
       detail={earnDetailLine([
@@ -246,25 +248,7 @@ function HoldingsStrategyRowView({
         ...(strategy.hostCluster === "devnet" ? [SOLANA_CLUSTER_LABELS.devnet] : []),
       ])}
       identityClassName={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.strategy)}
-      strategy={strategy}
-      // A read-only member's modal footer renders nothing: the same canWrite gate the actions
-      // cell applies.
-      action={
-        canWrite
-          ? (close) => (
-              <StrategyAction
-                environment={environment}
-                providerAccess={providerAccess}
-                strategy={strategy}
-                onDeposit={(value) => {
-                  close();
-                  onDeposit(value);
-                }}
-                hint={false}
-              />
-            )
-          : undefined
-      }
+      strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
         {held}
@@ -286,14 +270,16 @@ function HoldingsStrategyRowView({
         {earnStrategyLiquidityLabel(strategy, t) ?? "—"}
       </TableCell>
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.actions)}>
-        <StrategyAction
-          environment={environment}
-          onDeposit={onDeposit}
-          providerAccess={providerAccess}
-          strategy={strategy}
-        />
+        <span className={EARN_ROW_CONTROL}>
+          <StrategyAction
+            environment={environment}
+            onDeposit={onDeposit}
+            providerAccess={providerAccess}
+            strategy={strategy}
+          />
+        </span>
       </TableCell>
-    </StrategyDetailsRow>
+    </EarnStrategyRecordRow>
   );
 }
 

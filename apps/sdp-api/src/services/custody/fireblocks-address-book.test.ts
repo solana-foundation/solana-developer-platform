@@ -13,6 +13,7 @@ import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
+import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -100,6 +101,7 @@ async function newRegistration(projectId = PROJECT_ID) {
 }
 
 beforeEach(async () => {
+  reuseOneFireblocksCsrKey();
   testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
   fields.apiKey = `test-user-${crypto.randomUUID()}`;
   body.fields.apiKey = fields.apiKey;

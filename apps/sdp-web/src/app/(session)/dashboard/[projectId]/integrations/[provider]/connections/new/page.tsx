@@ -1,12 +1,7 @@
-import { auth } from "@clerk/nextjs/server";
-import { isByokCustodyProvider } from "@sdp/types/custody";
 import { notFound, redirect } from "next/navigation";
 import { AddConnectionFlow } from "@/app/(session)/dashboard/[projectId]/wallets/connections/add-connection-flow";
-import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
-import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { offersCustodyMode } from "@/lib/provider-availability";
-import { fetchProjectProviderAvailability } from "@/lib/provider-availability.server";
-import { createSdpApiClient, requestMemberRole, requestProjectHref } from "@/lib/sdp-api";
+import { custodyConnectionPageGate } from "@/lib/custody-connection-page.server";
+import { requestProjectHref } from "@/lib/sdp-api";
 
 export default async function NewCustodyConnectionPage({
   params,
@@ -14,30 +9,15 @@ export default async function NewCustodyConnectionPage({
   params: Promise<{ provider: string }>;
 }) {
   const { provider } = await params;
-  // The provider page's connections gate: only a BYOK provider (each has a
-  // self-service credential install), in a project that may set it up in `byok`
-  // mode, has connections to add.
-  if (!isByokCustodyProvider(provider)) {
-    notFound();
-  }
-  if (!isModuleInDeploymentReleaseChannel("custody")) {
-    notFound();
-  }
-
-  const { orgId } = await auth();
-  if (!orgId) {
-    redirect("/dashboard");
-  }
-
-  const dashboardAccess = resolveDashboardAccess(await requestMemberRole());
-  if (!dashboardAccess.capabilities.canManageCustody) {
-    redirect(await requestProjectHref(`/dashboard/integrations/${provider}`));
-  }
-
-  const client = await createSdpApiClient();
-  if (!offersCustodyMode(await fetchProjectProviderAvailability(client), provider, "byok")) {
+  // The provider page's connections gate, shared with every link to this page.
+  const gate = await custodyConnectionPageGate(provider);
+  if (!gate.open) {
+    if (gate.reason === "signed_out") redirect("/dashboard");
+    if (gate.reason === "not_permitted") {
+      redirect(await requestProjectHref(`/dashboard/integrations/${provider}`));
+    }
     notFound();
   }
 
-  return <AddConnectionFlow provider={provider} />;
+  return <AddConnectionFlow provider={gate.provider} />;
 }

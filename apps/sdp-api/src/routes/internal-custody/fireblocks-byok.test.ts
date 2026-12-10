@@ -36,6 +36,7 @@ import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { env } from "@/test/helpers/env";
+import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { required } from "@/test/helpers/required";
@@ -141,6 +142,7 @@ async function newRegistration(projectId = PROJECT_ID) {
 }
 
 beforeEach(async () => {
+  reuseOneFireblocksCsrKey();
   testEnv.SDP_RELEASE_CHANNEL = "experimental";
   testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
   await seedTestDatabase(env);

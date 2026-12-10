@@ -21,6 +21,25 @@ export async function getWalletBalances(c: AppContext) {
   const parsed = walletBalancesQuerySchema.safeParse(c.req.query());
   if (!parsed.success) throw badRequestQuery({ errors: z.flattenError(parsed.error).fieldErrors });
   const { minimumSlot } = parsed.data;
+  const walletBalances = await readWalletBalanceSnapshot(c, wallet, minimumSlot);
+  return success(c, {
+    ...(minimumSlot === undefined ? {} : { balanceReadContext: { minimumSlot } }),
+    walletBalances,
+  });
+}
+
+/**
+ * One wallet's SOL and associated-token balances, live from the chain (3 RPC reads), with the
+ * same labels and display values as the balances route. The balance stream sends this on each
+ * change, read at the change's slot.
+ *
+ * @throws AppError `SERVICE_UNAVAILABLE` when either read fails.
+ */
+export async function readWalletBalanceSnapshot(
+  c: AppContext,
+  wallet: { walletId: string; publicKey: string },
+  minimumSlot?: number
+) {
   const rpc = createClusterRpc();
   const minContextSlot = minimumSlot === undefined ? undefined : BigInt(minimumSlot);
   const tokenLabelsByMint = await resolveIssuedTokenLabelsByMint(c);
@@ -87,12 +106,5 @@ export async function getWalletBalances(c: AppContext) {
     },
     ...splBalances,
   ]);
-  return success(c, {
-    ...(minimumSlot === undefined ? {} : { balanceReadContext: { minimumSlot } }),
-    walletBalances: {
-      walletId: wallet.walletId,
-      address: wallet.publicKey,
-      balances,
-    },
-  });
+  return { walletId: wallet.walletId, address: wallet.publicKey, balances };
 }

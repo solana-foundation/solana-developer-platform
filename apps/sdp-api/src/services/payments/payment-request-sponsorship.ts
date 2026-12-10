@@ -1,6 +1,7 @@
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { hashString } from "@sdp/payments/hash";
 import { createClusterRpc } from "@sdp/rpc/factory";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import {
@@ -36,9 +37,11 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import { createSystemPaymentRequestsRepository } from "@/db/repositories/repository-factory";
+import { notifyWalletChannel, WALLET_WATCH_CHANNEL } from "@/db/wallet-watch-notifications";
 import { badRequest, rateLimited } from "@/lib/errors";
 import { enforceRateLimit } from "@/middleware/rate-limit";
 import { buildSplTransferInstructions } from "@/routes/payments/token-accounts";
+import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import { isPaymentRequestExpired } from "@/services/payments/payment-requests";
 import { assertNoSolRentShortfall } from "@/services/payments/sol-rent-minimum";
@@ -127,6 +130,22 @@ function assertSavedPayerIsNotSponsor(payer: Address, unsignedBase64: string): v
  *   served or signed.
  */
 export async function issuePaymentRequestTransaction(
+  c: Context<{ Bindings: Env }>,
+  params: {
+    request: PayablePaymentRequest;
+    payer: Address;
+    recipient: Address;
+    reference: Address;
+  }
+): Promise<SponsoredPaymentTransaction> {
+  const issued = await issueSponsoredTransaction(c, params);
+  // Every signed answer, a replay of saved bytes included, renews the watch: a payer retrying
+  // after a watcher restart still settles on the wake, not the slow poll.
+  if (issued.kind === "signed") leaseDestinationWatch(c.env, params.request);
+  return issued;
+}
+
+async function issueSponsoredTransaction(
   c: Context<{ Bindings: Env }>,
   params: {
     request: PayablePaymentRequest;
@@ -345,6 +364,35 @@ export async function issuePaymentRequestTransaction(
   }
 
   return signAndStore(unsignedBase64);
+}
+
+/**
+ * Ask the cron chain watcher to watch the request's destination wallet while its sponsored
+ * transaction can land, so the payment wakes the hot lane about a second after it confirms
+ * instead of on the lane's next 30 s slot. One lease outlives the blockhash window; a lost one
+ * costs only that latency. The wake reads the chain like any slot and authorizes nothing.
+ */
+function leaseDestinationWatch(env: Env, request: PaymentRequestRow): void {
+  // The watcher keys wallets by SDP's custody wallet id, as the balance stream does; a request
+  // without one (an older row) keeps settling on the hot lane's slot.
+  const custodyWalletId = request.custody_wallet_id;
+  if (custodyWalletId === null) return;
+  // Everything, the scope lookup included, runs inside the promise: the transaction is already
+  // signed and stored, so a lease that cannot be sent must never fail the response.
+  Promise.resolve()
+    .then(() =>
+      notifyWalletChannel(env, WALLET_WATCH_CHANNEL, {
+        environment: currentClusterScope().environment,
+        walletId: custodyWalletId,
+        address: request.destination_address,
+      })
+    )
+    .catch((error) =>
+      getLogger().warn(
+        { error, paymentRequestId: request.id },
+        "pay: destination watch lease failed"
+      )
+    );
 }
 
 /**

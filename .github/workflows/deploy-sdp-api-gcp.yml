@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
 
       - name: Install Doppler CLI
         uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4.0.1
@@ -50,6 +52,19 @@ jobs:
           docker build -f apps/sdp-api/Dockerfile --build-arg GIT_SHA="${GITHUB_SHA}" -t "${IMAGE}" .
           docker push "${IMAGE}"
           echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Install crane
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+
+      - name: Wait until Safe Proxy serves the commit this deploy needs
+        timeout-minutes: 28
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+          SAFE_PROXY_PROJECT_ID: solana-developer-platform-dev
+          SAFE_PROXY_REGION: us-central1
+          SAFE_PROXY_SERVICE: sdp-dev-safe-proxy
+          SAFE_PROXY_REPO: sdp-dev-safe-proxy
+        run: node scripts/ci/wait-for-safe-proxy.mjs
 
       - name: Run database migrations
         run: |

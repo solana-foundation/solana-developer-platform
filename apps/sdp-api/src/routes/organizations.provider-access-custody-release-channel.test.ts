@@ -5,8 +5,8 @@ import { app } from "@/index";
 import { env } from "@/test/helpers/env";
 import {
   installPaymentsRouteTestHooks,
-  TEST_API_KEY,
   TEST_ORG,
+  testAdminSessionHeaders,
 } from "@/test/helpers/payments-routes";
 
 const excludedCustodyPairs = vi.hoisted(() => new Set<`${CustodyProvider}:${CustodyMode}`>());
@@ -33,8 +33,7 @@ const providerAccessSchema = z.object({
   }),
 });
 
-const configuredCustodyEnv = {
-  ...env,
+const CUSTODY_CREDENTIALS = {
   PRIVY_APP_ID: "privy_provider_access_app",
   PRIVY_APP_SECRET: "privy_provider_access_secret",
   TURNKEY_API_PUBLIC_KEY: "turnkey_provider_access_public_key",
@@ -43,10 +42,11 @@ const configuredCustodyEnv = {
 };
 
 async function custodyAccess() {
+  const headers = await testAdminSessionHeaders();
   const response = await app.request(
     `/v1/organizations/${TEST_ORG.id}/provider-availability`,
-    { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
-    configuredCustodyEnv
+    { headers },
+    { ...env, ...CUSTODY_CREDENTIALS }
   );
   expect(response.status).toBe(200);
   return providerAccessSchema.parse(await response.json()).data.providers.custody;

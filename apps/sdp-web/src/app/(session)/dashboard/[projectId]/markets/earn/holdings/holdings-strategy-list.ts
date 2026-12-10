@@ -1,9 +1,5 @@
-import {
-  type EarnStrategy as BaseEarnStrategy,
-  EARN_STRATEGY_SOURCE_KINDS,
-  type EarnStrategySourceKind,
-} from "@sdp/types/earn";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { EARN_STRATEGY_SOURCE_KINDS, type EarnStrategySourceKind } from "@sdp/types/earn";
+import type { EarnCoreStrategy, EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   knownWireDecimal,
@@ -26,8 +22,7 @@ import { type HoldingsStrategyPosition, strategyPositionValue } from "./holdings
  */
 
 /** A strategy as the Strategies tab lists it: a discovery row with its capabilities and rate. */
-export type HoldingsStrategy = BaseEarnStrategy &
-  Pick<EarnCoreStrategy, "capabilities"> &
+export type HoldingsStrategy = EarnStrategyWithCapabilities &
   Partial<Pick<EarnCoreStrategy, "rate" | "composition">>;
 
 /**
@@ -95,7 +90,7 @@ export interface HoldingsStrategyFilterOptions {
  * large or small for plain notation reads as unknown rather than as a malformed decimal.
  */
 export function strategyTvlUsd(
-  strategy: Pick<BaseEarnStrategy, "riskMetadata">
+  strategy: Pick<EarnStrategyWithCapabilities, "riskMetadata">
 ): string | undefined {
   const tvl = strategy.riskMetadata?.tvlUsd;
   return typeof tvl === "number" ? knownWireDecimal(String(tvl)) : undefined;

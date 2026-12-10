@@ -1,9 +1,11 @@
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
 import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
+import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { describe, expect, it } from "vitest";
 import {
   decideEarnJurisdiction,
   EARN_PROVIDER_JURISDICTION_RULES,
+  EARN_STRATEGY_JURISDICTION_RULES,
   type EarnProviderJurisdictionPolicy,
   PROVIDER_RUNS_ELIGIBILITY,
   SANCTIONED_JURISDICTIONS,
@@ -100,6 +102,39 @@ describe("decideEarnJurisdiction", () => {
     }
   });
 
+  it("both Veda PRIME vaults refuse the US and its territories; other Veda routes do not", () => {
+    expect(VEDA_MAINNET_VAULTS).toHaveLength(2);
+    for (const vault of VEDA_MAINNET_VAULTS) {
+      const route = { provider: "veda", providerReference: vault.vaultStateAddress } as const;
+      for (const countryCode of ["US", "PR", "GU", "VI", "AS", "MP", "UM"]) {
+        expect(decideEarnJurisdiction({ ...route, countryCode, overrides: [] })).toEqual({
+          available: false,
+          reason: "jurisdiction_prohibited",
+        });
+      }
+      expect(decideEarnJurisdiction({ ...route, countryCode: "AE", overrides: [] })).toEqual({
+        available: true,
+        override: false,
+      });
+      // An operator override still admits the route.
+      expect(
+        decideEarnJurisdiction({
+          ...route,
+          countryCode: "US",
+          overrides: [`veda:${vault.vaultStateAddress}`],
+        })
+      ).toEqual({ available: true, override: true });
+    }
+    expect(
+      decideEarnJurisdiction({
+        provider: "veda",
+        providerReference: "other",
+        countryCode: "US",
+        overrides: [],
+      })
+    ).toEqual({ available: true, override: false });
+  });
+
   it("a route override admits that route only; a set lists several", () => {
     const overrides: EarnJurisdictionOverride[] = ["jupiter_lend:usdt", "ondo:usdy"];
     expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "US", overrides })).toMatchObject({
@@ -169,9 +204,10 @@ describe("EARN_PROVIDER_JURISDICTION_RULES", () => {
   });
 
   it("lists only ISO 3166-1 alpha-2 codes, each once per list", () => {
-    const rules: readonly EarnProviderJurisdictionPolicy[] = Object.values(
-      EARN_PROVIDER_JURISDICTION_RULES
-    );
+    const rules: readonly EarnProviderJurisdictionPolicy[] = [
+      ...Object.values(EARN_PROVIDER_JURISDICTION_RULES),
+      ...Object.values(EARN_STRATEGY_JURISDICTION_RULES).filter((rule) => rule !== undefined),
+    ];
     for (const rule of rules) {
       if (rule === null || rule === PROVIDER_RUNS_ELIGIBILITY) continue;
       for (const list of [rule.prohibited, rule.qualifiedOnly]) {

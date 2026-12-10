@@ -25,10 +25,24 @@ export const HOLDINGS_STRATEGY_COLUMNS = {
   actions: "w-[30%] text-right @2xl:w-[20%]",
 } as const;
 
+/**
+ * Activity's table: Movement, Amount, Status (its word and why), Wallet and Created, in the
+ * design's order. Status is the widest: its reason reads on the row, never in a tooltip. A phone
+ * keeps Movement and Amount, and the status word reads under the amount.
+ */
+export const HOLDINGS_MOVEMENT_COLUMNS = {
+  movement: "w-[58%] @2xl:w-[26%]",
+  amount: "w-[42%] text-right @2xl:w-[15%]",
+  status: `${WIDE_ONLY} @2xl:w-[29%]`,
+  wallet: `${WIDE_ONLY} @2xl:w-[14%]`,
+  created: `${WIDE_ONLY} text-right @2xl:w-[16%]`,
+} as const;
+
 /** Any holdings table's columns, as the route skeleton draws them. */
 export type HoldingsTableColumns =
   | typeof HOLDINGS_POSITION_COLUMNS
-  | typeof HOLDINGS_STRATEGY_COLUMNS;
+  | typeof HOLDINGS_STRATEGY_COLUMNS
+  | typeof HOLDINGS_MOVEMENT_COLUMNS;
 
 /**
  * The strategies list's toolbar: Filter and sort, then search. Below `lg` the search takes its
@@ -54,3 +68,15 @@ export const HOLDINGS_STRATEGIES_BODY =
  * sections under them never move.
  */
 export const HOLDINGS_POSITIONS_BODY = "flex min-h-40 min-w-0 flex-col";
+
+/** Activity's toolbar: Filter, then search on the same row, every control 30px tall. */
+export const HOLDINGS_MOVEMENTS_TOOLBAR = "[--input-height-lg:1.875rem]";
+
+/** Activity's search field: what is left of the row on a phone, 14rem from `sm`. */
+export const HOLDINGS_MOVEMENTS_SEARCH = "min-w-0 flex-1 sm:w-56 sm:flex-none";
+
+/**
+ * The Activity body keeps four rows' height in every state: the 30px toolbar, 16px, then a 30px
+ * head over four 65px rows. Nothing yet, nothing matching or a failed read sits in the middle.
+ */
+export const HOLDINGS_MOVEMENTS_BODY = "flex min-h-[21rem] min-w-0 flex-col gap-4";

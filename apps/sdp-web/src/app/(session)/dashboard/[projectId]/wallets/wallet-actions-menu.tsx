@@ -11,7 +11,9 @@ import {
 } from "@sdp/ui/dropdown-menu";
 import { ArrowUpRight, ChevronDown, Ellipsis, EllipsisVertical, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { DevnetSolMenuItem } from "@/app/(session)/dashboard/[projectId]/wallets/devnet-sol-menu-item";
+import { type ComponentProps, useId, useState } from "react";
+import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallets/get-test-funds-dialog";
+import { TestFundsMenuItem } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-menu-item";
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
@@ -21,6 +23,8 @@ interface WalletActionsMenuProps {
   walletId: string;
   walletLabel: string | null;
   supportsSignerCheck?: boolean;
+  /** A restricted wallet cannot sign; like the wallet page, its menu offers no test funds. */
+  isRuntimeExecutionAllowed: boolean;
   triggerLabel?: string;
   /** `kebab` is the wallet card's quiet vertical-dots trigger. */
   triggerMode?: "button" | "icon" | "kebab";
@@ -35,11 +39,72 @@ function formatWalletLabel(walletLabel: string | null, walletAddress: string): s
   return `${walletAddress.slice(0, 6)}...${walletAddress.slice(-6)}`;
 }
 
+/** The prove-ownership item's label: running, unsupported by the provider, or admin only. */
+function proveOwnershipLabelKey({
+  isBusy,
+  supportsSignerCheck,
+  canUseSignerCheck,
+}: {
+  isBusy: boolean;
+  supportsSignerCheck: boolean;
+  canUseSignerCheck: boolean;
+}) {
+  if (isBusy) return "DashboardCustody.proving";
+  if (!supportsSignerCheck) return "DashboardCustody.proveOwnershipUnsupported";
+  if (canUseSignerCheck) return "DashboardCustody.proveOwnership";
+  return "DashboardCustody.proveOwnershipAdminOnly";
+}
+
+/**
+ * The menu's trigger. Radix's `asChild` hands it the trigger's props and ref, which it passes on
+ * to the button.
+ */
+function WalletActionsTrigger({
+  mode,
+  label,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof Button>, "children" | "type"> & {
+  mode: "button" | "icon" | "kebab";
+  label: string;
+}) {
+  if (mode === "button") {
+    return (
+      <Button
+        {...props}
+        type="button"
+        variant="secondary"
+        size="sm"
+        className={cn("whitespace-nowrap", className)}
+        iconRight={<ChevronDown className="size-4" />}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <Button
+      {...props}
+      type="button"
+      variant={mode === "kebab" ? "ghost" : "outline"}
+      size="icon-sm"
+      className={className}
+    >
+      {mode === "kebab" ? (
+        <EllipsisVertical className="size-4.5" />
+      ) : (
+        <Ellipsis className="h-4 w-4" />
+      )}
+    </Button>
+  );
+}
+
 export function WalletActionsMenu({
   walletAddress,
   walletId,
   walletLabel,
   supportsSignerCheck = true,
+  isRuntimeExecutionAllowed,
   triggerLabel,
   triggerMode = "icon",
   triggerClassName,
@@ -47,85 +112,81 @@ export function WalletActionsMenu({
 }: WalletActionsMenuProps) {
   const t = useTranslations();
   const { dashboardAccess } = useDashboardWorkspace();
-  const {
-    isBusy,
-    canRunSignerCheck,
-    runSignerCheck,
-    offersDevnetSol,
-    canRequestDevnetSol,
-    requestDevnetSol,
-  } = useWalletActions({
-    walletId,
-    supportsSignerCheck,
-  });
+  const { isBusy, canRunSignerCheck, runSignerCheck, offersTestFunds, canRequestTestFunds } =
+    useWalletActions({
+      walletId,
+      supportsSignerCheck,
+      isRuntimeExecutionAllowed,
+    });
+  const [isTestFundsOpen, setTestFundsOpen] = useState(false);
+  // The overview renders each wallet's menu twice (cards, and the desktop list), so the dialog
+  // hands focus back to this menu's trigger, not the first one carrying the wallet's id.
+  const triggerId = useId();
   const resolvedWalletLabel = formatWalletLabel(walletLabel, walletAddress);
   const resolvedTriggerLabel = triggerLabel ?? t("DashboardCustody.actions");
 
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        {triggerMode === "button" ? (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className={cn("whitespace-nowrap", triggerClassName)}
-            iconRight={<ChevronDown className="size-4" />}
+    <>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <WalletActionsTrigger
+            mode={triggerMode}
+            label={resolvedTriggerLabel}
             aria-label={t("DashboardCustody.walletActionsFor", { wallet: resolvedWalletLabel })}
-            disabled={isBusy}
-          >
-            {resolvedTriggerLabel}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant={triggerMode === "kebab" ? "ghost" : "outline"}
-            size="icon-sm"
             className={triggerClassName}
-            aria-label={t("DashboardCustody.walletActionsFor", { wallet: resolvedWalletLabel })}
             disabled={isBusy}
-          >
-            {triggerMode === "kebab" ? (
-              <EllipsisVertical className="size-4.5" />
-            ) : (
-              <Ellipsis className="h-4 w-4" />
+            data-test-funds-trigger={triggerId}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="w-52"
+          // Opening the dialog closes the menu; focus stays with the dialog, not the trigger.
+          onCloseAutoFocus={(event) => {
+            if (isTestFundsOpen) event.preventDefault();
+          }}
+        >
+          {openHref ? (
+            <>
+              <DropdownMenuItem asChild>
+                <Link href={openHref}>
+                  <ArrowUpRight className="h-4 w-4" />
+                  {t("DashboardCustody.openWallet")}
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          ) : null}
+          <DropdownMenuItem onSelect={runSignerCheck} disabled={isBusy || !canRunSignerCheck}>
+            <ShieldCheck className="h-4 w-4" />
+            {t(
+              proveOwnershipLabelKey({
+                isBusy,
+                supportsSignerCheck,
+                canUseSignerCheck: dashboardAccess.capabilities.canUseWalletSignerCheck,
+              })
             )}
-          </Button>
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        {openHref ? (
-          <>
-            <DropdownMenuItem asChild>
-              <Link href={openHref}>
-                <ArrowUpRight className="h-4 w-4" />
-                {t("DashboardCustody.openWallet")}
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        ) : null}
-        <DropdownMenuItem onSelect={runSignerCheck} disabled={isBusy || !canRunSignerCheck}>
-          <ShieldCheck className="h-4 w-4" />
-          {isBusy
-            ? t("DashboardCustody.proving")
-            : !supportsSignerCheck
-              ? t("DashboardCustody.proveOwnershipUnsupported")
-              : dashboardAccess.capabilities.canUseWalletSignerCheck
-                ? t("DashboardCustody.proveOwnership")
-                : t("DashboardCustody.proveOwnershipAdminOnly")}
-        </DropdownMenuItem>
-        {offersDevnetSol ? (
-          <>
-            <DropdownMenuSeparator />
-            <DevnetSolMenuItem
-              isBusy={isBusy}
-              canRequest={canRequestDevnetSol}
-              onSelect={requestDevnetSol}
-            />
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </DropdownMenuItem>
+          {offersTestFunds ? (
+            <>
+              <DropdownMenuSeparator />
+              <TestFundsMenuItem
+                canRequest={canRequestTestFunds}
+                onSelect={() => setTestFundsOpen(true)}
+              />
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {offersTestFunds && canRequestTestFunds ? (
+        <GetTestFundsDialog
+          isOpen={isTestFundsOpen}
+          onClose={() => setTestFundsOpen(false)}
+          walletId={walletId}
+          walletAddress={walletAddress}
+          triggerId={triggerId}
+        />
+      ) : null}
+    </>
   );
 }

@@ -141,6 +141,7 @@ function OwnershipBlock({ wallet }: { wallet: WalletPageView }) {
   const { isBusy, canRunSignerCheck, runSignerCheck, lastProof } = useWalletActions({
     walletId: wallet.walletId,
     supportsSignerCheck: wallet.supportsSignerCheck,
+    isRuntimeExecutionAllowed: wallet.isRuntimeExecutionAllowed,
   });
   const blocked = !wallet.isRuntimeExecutionAllowed
     ? t("DashboardCustody.walletProveRestricted")
