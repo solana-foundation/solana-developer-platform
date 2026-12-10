@@ -11,7 +11,7 @@ import {
   seedOrgProject,
 } from "@/test/helpers/migration-db";
 
-const migrationFile = "0264_fireblocks_csr_keys_check.sql";
+const migrationFile = "0265_fireblocks_csr_keys_check.sql";
 const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
 const KEY_CHECK = "fireblocks_csr_requests_key_check";
 const [GENERATING, ACTIVE, ARCHIVED] = FIREBLOCKS_CSR_STATUSES;
@@ -45,7 +45,7 @@ function insertCsr(
     `INSERT INTO fireblocks_csr_requests
        (id, status, organization_id, project_id, idempotency_key, csr_pem, encrypted_private_key,
         provider_credential_id, key_version_ref, created_by, expires_at)
-     VALUES ($1, $2, 'org_0264', 'proj_0264', $1, $3, $4, $5, $6, 'user_0264',
+     VALUES ($1, $2, 'org_0265', 'proj_0265', $1, $3, $4, $5, $6, 'user_0265',
              '2999-01-01T00:00:00.000Z')`,
     [id, row.status, row.pem, row.key, row.credential, row.version]
   );
@@ -70,14 +70,14 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  await seedOrgProject(client, "0264");
+  await seedOrgProject(client, "0265");
 });
 
 afterEach(async () => {
   await client.query("ROLLBACK");
 });
 
-describe("0264 Fireblocks CSR keys check", () => {
+describe("0265 Fireblocks CSR keys check", () => {
   it("archives every CSR still holding a key and erases the key, whatever its status", async () => {
     await insertCsr("fbcsr_active", { ...ACTIVE_ROW, key: "v2.a" });
     await insertCsr("fbcsr_archived", {
