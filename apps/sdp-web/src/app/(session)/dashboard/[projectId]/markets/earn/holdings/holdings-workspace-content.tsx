@@ -1,6 +1,5 @@
 "use client";
 
-import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { type EarnVaultPosition, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
@@ -37,10 +36,16 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import {
   BalanceRefreshing,
-  EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import { earnMintAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import {
+  earnMintAsset,
+  earnStrategyReferenceKey,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import {
+  EARN_ROW_CONTROL,
+  EarnStrategyRecordRow,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy-record-row";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -132,7 +137,6 @@ function HoldingsSummary({
   allocation,
   earned,
   earnedPending,
-  environment,
   estimatedApy,
   isLoading,
   refreshing,
@@ -140,7 +144,6 @@ function HoldingsSummary({
   allocation: HoldingsAllocation;
   earned: string | undefined;
   earnedPending: boolean;
-  environment: SdpEnvironment;
   estimatedApy: string | undefined;
   isLoading: boolean;
   refreshing: boolean;
@@ -151,14 +154,12 @@ function HoldingsSummary({
 
   const hints = holdingsSummaryHints(allocation);
   const net = netReturnReading(earned);
-  // Swaps fund a deposit on mainnet only, so Sandbox counts just the mints a devnet strategy
-  // takes, and needs that shelf read to count them.
-  let depositCashHint: MessageKey = hints.cash;
-  if (environment === "sandbox" && allocation.availableCash !== undefined) {
+  let depositCashHint: MessageKey = "DashboardMarkets.treasury.summaryDepositCashCaption";
+  if (allocation.depositableCash === undefined) {
     depositCashHint =
-      allocation.depositableCash === undefined
-        ? "DashboardMarkets.treasury.summaryDepositCashPending"
-        : "DashboardMarkets.treasury.summarySandboxCashCaption";
+      allocation.availableCash === undefined
+        ? hints.cash
+        : "DashboardMarkets.treasury.summaryDepositCashPending";
   }
   return (
     <EarnSummary
@@ -384,6 +385,8 @@ function HoldingsPositionActions({
 
 interface HoldingsPositionRows {
   balanceOf: (position: EarnVaultPosition) => HoldingsPositionBalance;
+  /** The shelf strategy whose record a position's row opens; left out, rows stay plain. */
+  recordStrategyIdOf?: (position: EarnVaultPosition) => string | undefined;
   /** Each position's newest movement under way (`earnInFlightMovementByPosition`). */
   inFlight: ReadonlyMap<string, EarnMovement>;
   onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
@@ -400,6 +403,7 @@ function HoldingsPositionsTable({
   inFlight,
   onWithdraw,
   positions,
+  recordStrategyIdOf,
   table,
   walletById,
 }: HoldingsPositionRows & {
@@ -454,14 +458,14 @@ function HoldingsPositionsTable({
             const movement = inFlight.get(position.id);
             const status = positionStatusText(movement, t);
             return (
-              <TableRow key={position.id}>
-                <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}>
-                  <EarnRowIdentity
-                    asset={asset}
-                    detail={earnDetailLine([earnProviderLabel(position.provider), asset.symbol])}
-                    name={positionDisplayName(position)}
-                  />
-                </TableCell>
+              <EarnStrategyRecordRow
+                asset={asset}
+                detail={earnDetailLine([earnProviderLabel(position.provider), asset.symbol])}
+                identityClassName={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.position)}
+                key={position.id}
+                name={positionDisplayName(position)}
+                strategyId={recordStrategyIdOf?.(position)}
+              >
                 <HoldingsPositionBalanceCell
                   formattedBalance={formatTokenValue(balance.value, position.tokenMint, locale)}
                   lastVerifiedAt={balance.lastVerifiedAt}
@@ -488,13 +492,15 @@ function HoldingsPositionsTable({
                   ) : null}
                 </TableCell>
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
-                  <HoldingsPositionActions
-                    onWithdraw={onWithdraw}
-                    position={position}
-                    withdrawing={movement?.kind === "earn.withdraw"}
-                  />
+                  <div className={EARN_ROW_CONTROL}>
+                    <HoldingsPositionActions
+                      onWithdraw={onWithdraw}
+                      position={position}
+                      withdrawing={movement?.kind === "earn.withdraw"}
+                    />
+                  </div>
                 </TableCell>
-              </TableRow>
+              </EarnStrategyRecordRow>
             );
           })}
         </TableBody>
@@ -556,7 +562,7 @@ function HoldingsPositions({
 
   return (
     <RecordBlock
-      // The escrowed position is off this list; its Movements row holds the way back.
+      // The escrowed position is off this list; its Activity row's review holds the way back.
       aside={
         recoverableWithdrawalId === undefined ? undefined : (
           <Button asChild size="sm" variant="outline">
@@ -702,13 +708,26 @@ export function EarnHoldingsWorkspaceContent({
     [listed, operations, strategies]
   );
   const positionRows = { balanceOf, inFlight, onWithdraw: onWithdrawPosition, walletById };
+  // An active position's row opens its strategy's record; one the shelf no longer lists has none.
+  const recordStrategyIdOf = useMemo(() => {
+    const byReference = new Map(
+      (strategies ?? []).map(
+        (strategy) =>
+          [
+            earnStrategyReferenceKey(strategy.provider, strategy.providerReference),
+            strategy.id,
+          ] as const
+      )
+    );
+    return (position: EarnVaultPosition) =>
+      byReference.get(earnStrategyReferenceKey(position.provider, position.providerReference));
+  }, [strategies]);
   return (
     <RecordStack>
       <HoldingsSummary
         allocation={allocation}
         earned={earned}
         earnedPending={earnedPending}
-        environment={environment}
         estimatedApy={portfolioApy}
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
@@ -716,6 +735,7 @@ export function EarnHoldingsWorkspaceContent({
       {needsYou}
       <HoldingsPositions
         {...positionRows}
+        recordStrategyIdOf={recordStrategyIdOf}
         failed={positionsFailed}
         isLoading={positionsLoading}
         positions={listed.active}

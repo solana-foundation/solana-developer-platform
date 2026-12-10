@@ -8,11 +8,15 @@ import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
-import { earnMovementHref, earnTabHref } from "@/lib/earn-routes";
+import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { formatIntentAmount } from "./earn-format";
-import { earnMovementHolding, earnMovementKindKey } from "./earn-movement-status";
+import {
+  earnMovementHolding,
+  earnMovementKindKey,
+  earnMovementStrategy,
+} from "./earn-movement-status";
 import { type EarnNeedsYouItem, earnNeedsYouItems } from "./earn-needs-you";
 
 /** Waits read in minutes, so the clock ticks once a minute. */
@@ -61,15 +65,32 @@ export function useEarnNeedsYouItems(
 }
 
 /**
+ * Where a waiting item opens: a failed deposit its strategy's record, where Deposit sends it
+ * again, and a route to choose its review, the one place that offers the choice. A deposit into
+ * a strategy no shelf lists has no record, so it opens its Activity row.
+ */
+function itemHref(
+  { operation, reason }: EarnNeedsYouItem,
+  strategies: readonly Pick<EarnStrategy, "id" | "provider" | "providerReference">[] | undefined,
+  positions: readonly Pick<EarnVaultPosition, "id" | "provider" | "providerReference">[] | undefined
+): string {
+  const strategy =
+    reason === "deposit_failed"
+      ? earnMovementStrategy(operation, strategies, positions)
+      : undefined;
+  return strategy ? earnStrategyHref(strategy.id) : earnMovementHref(operation.id);
+}
+
+/**
  * Earn's Needs action block: each waiting item named by its strategy or position, why it waits, its
- * amount and how long, opening its Movements row, where its failure or review lives. Waits are
- * counted from a clock kept out of render, so the block draws once mounted.
+ * amount and how long, opening where it is answered (`itemHref`). Waits are counted from a clock
+ * kept out of render, so the block draws once mounted.
  *
  * @param props - The block's props.
  * @param props.items - What waits, oldest first (`useEarnNeedsYouItems`).
  * @param props.positions - The holdings, to name a withdrawal by its position.
  * @param props.strategies - The shelf, to name a deposit, or a withdrawal whose position is gone,
- *   by its strategy (`earnMovementHolding`).
+ *   by its strategy (`earnMovementHolding`), and to open a failed deposit's record.
  * @returns The block, or nothing while nothing waits.
  */
 export function EarnNeedsYouBlock({
@@ -78,8 +99,12 @@ export function EarnNeedsYouBlock({
   strategies,
 }: {
   items: readonly EarnNeedsYouItem[];
-  positions: readonly Pick<EarnVaultPosition, "id" | "label" | "providerReference">[] | undefined;
-  strategies: readonly Pick<EarnStrategy, "id" | "name">[] | undefined;
+  positions:
+    | readonly Pick<EarnVaultPosition, "id" | "label" | "provider" | "providerReference">[]
+    | undefined;
+  strategies:
+    | readonly Pick<EarnStrategy, "id" | "name" | "provider" | "providerReference">[]
+    | undefined;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -97,7 +122,7 @@ export function EarnNeedsYouBlock({
       amount: formatIntentAmount(operation.intent, locale, t),
       waited: waitedLabel(item.since, now, t),
       since: item.since,
-      href: href(earnMovementHref(operation.id)),
+      href: href(itemHref(item, strategies, positions)),
     };
   });
   return (

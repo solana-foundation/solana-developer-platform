@@ -1,7 +1,11 @@
+import type { EarnStrategy } from "@sdp/types/earn";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
+import type { TranslationValues } from "@/i18n/translate";
 import {
   earnProviderLabel,
+  earnStrategyLiquidityLabel,
   formatAllocationWeight,
   formatCompactUsd,
   formatDurationSeconds,
@@ -174,5 +178,61 @@ describe("netReturnReading", () => {
     expect(netReturnReading("12.5")).toEqual({ loss: false, amount: "12.5" });
     expect(netReturnReading("0")).toEqual({ loss: false, amount: "0" });
     expect(netReturnReading(undefined)).toEqual({ loss: false, amount: undefined });
+  });
+});
+
+describe("earnStrategyLiquidityLabel", () => {
+  /** The label's key, then the day count it was given. */
+  const label = (key: string, values?: TranslationValues) =>
+    [key.split(".").at(-1), values?.days].filter((part) => part !== undefined).join(" ");
+  const veda = { ...earnStrategyParticipation("veda"), provider: "veda" };
+
+  function liquidityStrategy(overrides: Partial<EarnStrategy> = {}): EarnStrategy {
+    return {
+      ...earnStrategyParticipation("kamino"),
+      id: "earn_strategy_liquidity",
+      provider: "kamino",
+      providerReference: "LiquidityVault11111111111111111111111111111",
+      name: "Liquidity",
+      sourceKind: "defi",
+      depositMints: [USDC_MINT],
+      apyType: "variable",
+      liquidityTerm: "delayed",
+      status: "active",
+      depositSlippage: null,
+      withdrawalSlippage: null,
+      hostCluster: "mainnet-beta",
+      fundable: true,
+      feeSponsored: false,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      ...overrides,
+    };
+  }
+
+  it("states a provider's redemption delay as T+N", () => {
+    expect(earnStrategyLiquidityLabel(liquidityStrategy({ redemptionDelayDays: 7 }), label)).toBe(
+      "delayedDays 7"
+    );
+    expect(earnStrategyLiquidityLabel(liquidityStrategy({ redemptionDelayDays: 1 }), label)).toBe(
+      "delayedDay"
+    );
+  });
+
+  it("reads a share lock as a lock, never as when a withdrawal pays", () => {
+    expect(
+      earnStrategyLiquidityLabel(liquidityStrategy({ ...veda, redemptionDelayDays: 7 }), label)
+    ).toBe("shareLockDays 7");
+    expect(
+      earnStrategyLiquidityLabel(liquidityStrategy({ ...veda, redemptionDelayDays: 1 }), label)
+    ).toBe("shareLockDay");
+    // Without a usable count there is no lock to state, only the term.
+    expect(earnStrategyLiquidityLabel(liquidityStrategy(veda), label)).toBe("delayed");
+    expect(
+      earnStrategyLiquidityLabel(liquidityStrategy({ ...veda, redemptionDelayDays: 1.5 }), label)
+    ).toBe("delayed");
+    expect(
+      earnStrategyLiquidityLabel(liquidityStrategy({ ...veda, liquidityTerm: "instant" }), label)
+    ).toBe("instant");
   });
 });

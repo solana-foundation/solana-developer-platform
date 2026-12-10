@@ -142,7 +142,7 @@ describe("docs follow the release channel", () => {
   it("publishes a BYOK-only guide only where the channel runs that provider's BYOK setup", () => {
     const source =
       "---\ntitle: Connect Fireblocks\nbyokCustodyProvider: fireblocks\n---\nCSR steps.\n";
-    // Beta: Managed Fireblocks is published, its BYOK setup is not.
+    // Model a deployment that publishes Managed Fireblocks before BYOK setup.
     const managedOnly: PublicSurface = {
       ...STABLE,
       releaseChannel: "beta",
@@ -237,22 +237,16 @@ describe("docs follow the release channel", () => {
     );
     assert.match(experimental, /\| \*\*Turnkey\*\* \|/);
 
-    // Beta lists Managed Fireblocks without linking its hidden BYOK-only guide.
+    // Beta publishes both Fireblocks custody modes and links the BYOK guide.
     const beta = expandDocsBlocks("<CustodyProviderTable />\n", "wallets.mdx", {
-      surface: { ...EXPERIMENTAL, releaseChannel: "beta", byokCustodyProviders: ["privy"] },
+      surface: { ...EXPERIMENTAL, releaseChannel: "beta" },
     });
-    assert.match(beta, /\| \*\*Fireblocks\*\* \|/);
-    assert.doesNotMatch(beta, /wallet-operations\/fireblocks/);
+    assert.match(beta, /\| \*\*\[Fireblocks\]\(\/docs\/wallet-operations\/fireblocks\)\*\* \|/);
   });
 
   it("keeps custody setup links consistent in Markdown, compiled pages and search", () => {
     const source = "<CustodyProviderGuides />\n";
-    // Beta runs Managed Fireblocks only, so its BYOK-only guide is not linked.
-    const beta: PublicSurface = {
-      ...EXPERIMENTAL,
-      releaseChannel: "beta",
-      byokCustodyProviders: ["privy"],
-    };
+    const beta: PublicSurface = { ...EXPERIMENTAL, releaseChannel: "beta" };
     for (const surface of [STABLE, beta, EXPERIMENTAL]) {
       const published =
         surface.custodyProviders.includes("fireblocks") &&

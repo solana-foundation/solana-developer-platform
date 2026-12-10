@@ -84,11 +84,7 @@ async function identityToken(
 }
 
 function request(headers: Record<string, string>, bindings: Env = gatewayEnv()) {
-  return app.request(
-    `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-    { headers },
-    bindings
-  );
+  return app.request("/v1/integrations", { headers }, bindings);
 }
 
 describe("gateway identity (X-SF-Identity)", () => {

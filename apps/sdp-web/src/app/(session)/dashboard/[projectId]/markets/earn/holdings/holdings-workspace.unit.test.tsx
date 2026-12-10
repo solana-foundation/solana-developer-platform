@@ -8,12 +8,14 @@ import {
   earnDepositStyle,
   earnStrategyParticipation,
 } from "@sdp/types/provider-access";
+import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import { EarnTransactionModalLoading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
@@ -28,11 +30,7 @@ import {
   useEarnOperation,
   useEarnOperations,
 } from "@/lib/earn-operations";
-import {
-  type EarnHoldingsView,
-  EarnHoldingsWorkspace,
-  EarnTransactionModalLoading,
-} from "./holdings-workspace";
+import { type EarnHoldingsView, EarnHoldingsWorkspace } from "./holdings-workspace";
 
 /** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
 function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
@@ -41,7 +39,7 @@ function withDiscoveryCapabilities<Result extends { strategies: readonly object[
   return {
     ...result,
     strategies: result.strategies?.map((row) => ({
-      capabilities: { deposit: true, withdraw: true },
+      capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
       ...row,
     })),
   };
@@ -91,6 +89,18 @@ const mocks = vi.hoisted(() => ({
         intermediate?: boolean;
         defaultWithdrawAll?: boolean;
         onClose: () => void;
+        onUpdated?: (operation: Operation) => void;
+      }
+    | undefined,
+  // The review dialog a pending Activity row opens.
+  review: undefined as
+    | {
+        operation: Operation;
+        name: string | undefined;
+        shareMint: string | undefined;
+        reviewVisible: boolean;
+        onClose: () => void;
+        onRecover?: () => void;
         onUpdated?: (operation: Operation) => void;
       }
     | undefined,
@@ -274,6 +284,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
           };
         }
         const strategiesUnavailable = mocks.strategiesUnavailable || mocks.strategiesLoading;
+        const hostCluster = CLUSTER_BY_SDP_ENVIRONMENT[mocks.environment];
         return {
           error:
             mocks.strategiesUnavailable || mocks.strategiesStaleError
@@ -298,7 +309,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 12_345_678.9 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -321,7 +332,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 25_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -342,7 +353,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 5_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -362,13 +373,13 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 8_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
                 },
                 // A delayed-liquidity fund with no observed APY yet: liquidity must
-                // name its redemption delay and the APY cell must stay a
+                // name Veda's share lock as a lock and the APY cell must stay a
                 // placeholder, never a fabricated rate.
                 {
                   ...earnStrategyParticipation("veda"),
@@ -383,7 +394,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   liquidityTerm: "delayed",
                   redemptionDelayDays: 7,
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -494,6 +505,10 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-transaction-mod
           : `Withdraw from ${props.position?.label}`}
       </div>
     );
+  },
+  EarnOperationReviewModal: (props: NonNullable<typeof mocks.review>) => {
+    mocks.review = props;
+    return <div role="dialog">{`Review ${props.operation.id}`}</div>;
   },
 }));
 
@@ -681,6 +696,7 @@ const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactN
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
           <EarnHoldingsWorkspace
+            canImportFireblocks={false}
             providerAccess={{
               kamino: { entitled: true, configured: true, enabled: true },
             }}
@@ -725,6 +741,14 @@ function LiveOperationsFeed({
 
 function renderWorkspace(view?: EarnHoldingsView) {
   return render(workspaceElement(view));
+}
+
+/** Opens Activity from a "View in Earn" link to `movementId`, over a feed of `operations`. */
+function renderLinkedActivity(movementId: string, operations: Operation[]) {
+  window.history.replaceState(null, "", `/?tab=movements&transaction=${movementId}`);
+  feed.active = operations.filter((operation) => !isEarnOperationTerminal(operation));
+  feed.recent = operations;
+  return renderWorkspace("movements");
 }
 
 /** The summary's hero figure: what is in strategies the shelf lists. */
@@ -843,6 +867,7 @@ beforeEach(() => {
   mocks.environment = "sandbox";
   mocks.strategiesClusterRequests = [];
   mocks.coreAction = undefined;
+  mocks.review = undefined;
   mocks.walletBalances = [
     { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
     // The vault receipt token the custody wallet actually holds on chain, for
@@ -884,6 +909,7 @@ afterEach(() => {
   vi.useRealTimers();
   cleanup();
   tabRow.remove();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("EarnHoldingsWorkspace", () => {
@@ -1107,13 +1133,13 @@ describe("EarnHoldingsWorkspace", () => {
     await user.click(within(vaultStrategyRow).getByRole("button", { name: "Deposit" }));
     expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
 
-    // The open dialog survives a switch to Movements.
+    // The open dialog survives a switch to Activity.
     view.rerender(workspaceElement("movements"));
     expect(screen.queryByRole("heading", { name: "Active positions" })).toBeNull();
     expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
   });
 
-  it("shows a read-only member every holding and no money action", () => {
+  it("shows a read-only member every holding and no money action", async () => {
     // The API refuses a viewer's writes, so no money action is offered.
     mocks.canWrite = false;
     const view = renderWorkspace();
@@ -1123,9 +1149,12 @@ describe("EarnHoldingsWorkspace", () => {
     expect(summaryFigure()).toBe("$125.25");
     expect(screen.queryByRole("button", { name: "Deposit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
+    // A review opened from Activity neither renews its terms nor offers a recovery.
     view.rerender(workspaceElement("movements"));
-    expect(coreFeed).toBeDefined();
-    expect(coreFeed?.withdrawalRecovery).toBeUndefined();
+    act(() => coreFeed?.onReview(escrowedExit()));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
+    expect(mocks.review?.reviewVisible).toBe(false);
+    expect(mocks.review?.onRecover).toBeUndefined();
   });
 
   it("reads each position's status from the feed, the reason in words", async () => {
@@ -1189,9 +1218,11 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Exited provider vault");
     expect(mocks.coreAction?.intermediate).toBe(true);
 
-    // The row still offers its own exit, so the activity feed offers no recovery for it.
+    // The row still offers its own exit, so a review of an exit from it offers no recovery.
     view.rerender(workspaceElement("movements"));
-    expect(coreFeed?.withdrawalRecovery?.positions).toEqual([]);
+    act(() => coreFeed?.onReview(escrowedExit()));
+    await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
+    expect(mocks.review?.onRecover).toBeUndefined();
   });
 
   it("renders strategy columns with the provider under each strategy and liquidity in words", () => {
@@ -1219,8 +1250,10 @@ describe("EarnHoldingsWorkspace", () => {
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    // Liquidity names the redemption delay, never a capped instant amount.
-    expect(within(delayedRow).getByText("T+7 days")).toBeTruthy();
+    // Liquidity names Veda's share lock as a lock: never T+N, which would say when a
+    // withdrawal pays, and never a capped instant amount.
+    expect(within(delayedRow).getByText("7-day share lock")).toBeTruthy();
+    expect(within(delayedRow).queryByText(/T\+/)).toBeNull();
     // No position and no observed APY render the placeholder, never a fabricated figure.
     const cells = within(delayedRow).getAllByRole("cell");
     expect(cells[1]?.textContent).toBe("\u2014");
@@ -1228,81 +1261,11 @@ describe("EarnHoldingsWorkspace", () => {
     expect(delayedRow.textContent).not.toMatch(/\d%/);
   });
 
-  it("opens a Kamino details modal to disclose its allocations", async () => {
-    const user = userEvent.setup();
-    // The snapshot rides the discovery row itself: fetched two minutes ago, so
-    // the disclosure reads as current.
+  it("links a vault with holdings to its record, without an unexplained deployment figure", () => {
     mocks.composition = {
       asOf: "2026-09-14T17:53:52.895Z",
       fetchedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-      allocations: [
-        { reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "23.94" },
-        {
-          reserve: "reserve-2",
-          marketName: "A deliberately long lending market name that must wrap",
-          actualPct: "76.00",
-        },
-        // A configured reserve holding nothing says nothing about where the
-        // capital is; it never becomes a row.
-        { reserve: "reserve-3", marketName: "Empty Market", actualPct: "0" },
-      ],
-      unallocated: { pct: "0.06" },
-    };
-    renderWorkspace();
-
-    const mainnetRow = screen
-      .getAllByText("Kamino JLP Vault")
-      .map((element) => element.closest("tr"))
-      .find((row) => row?.textContent?.includes("8.1%"));
-    if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    // The row offers an info icon without an unexplained deployment figure.
-    expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-
-    const disclosure = within(mainnetRow).getByRole("button", {
-      name: "Show details for Kamino JLP Vault",
-    });
-    await user.click(disclosure);
-    // The shared details layout: how the vault earns, then one weight per
-    // pool, heaviest first, the idle share last, and nothing else (no token,
-    // supplied or APY figures).
-    const composition = await screen.findByRole("tabpanel", { name: "Composition" });
-    expect(within(composition).getByText(/Borrowers pay interest and pledge assets/)).toBeTruthy();
-    expect(
-      within(composition)
-        .getAllByRole("term")
-        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
-    ).toEqual([
-      ["A deliberately long lending market name that must wrap", "76.0%"],
-      ["SOL/BTC Market", "23.9%"],
-      ["Held in vault", "0.1%"],
-    ]);
-    expect(within(composition).queryByText("Empty Market")).toBeNull();
-    // A long market name wraps whole inside its row, so nothing can run past
-    // the modal's edge.
-    const longName = within(composition).getByText(
-      "A deliberately long lending market name that must wrap"
-    );
-    expect(longName.className).toContain("break-words");
-    // The provider timestamp is the quiet footer every vault shares, rendered
-    // in the viewer's locale and zone (so the exact time is not pinned here).
-    expect(within(composition).getByText(/^Data read .+2026/)).toBeTruthy();
-  });
-
-  it("omits the idle row when nothing is unallocated", async () => {
-    const user = userEvent.setup();
-    mocks.composition = {
-      asOf: "2026-09-14T17:53:52.895Z",
-      fetchedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-      allocations: [
-        { reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "60" },
-        // Kamino names an unnamed market by its address; the row shortens it
-        // the way SDP shows any address and keeps the full string in `title`.
-        {
-          reserve: "reserve-2",
-          marketName: "Dwg1aeZFYtsyMEkoyJn2ak8oPqaXMWd1uui6FBkM1872",
-          actualPct: "40",
-        },
-      ],
+      allocations: [{ reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "100" }],
       unallocated: { pct: "0" },
     };
     renderWorkspace();
@@ -1312,77 +1275,51 @@ describe("EarnHoldingsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    const disclosure = within(mainnetRow).getByRole("button", {
-      name: "Show details for Kamino JLP Vault",
-    });
-    await user.click(disclosure);
-    const composition = await screen.findByRole("tabpanel", { name: "Composition" });
-    expect(
-      within(composition)
-        .getAllByRole("term")
-        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
-    ).toEqual([
-      ["SOL/BTC Market", "60.0%"],
-      ["Dwg1ae…1872", "40.0%"],
-    ]);
-    expect(within(composition).queryByText("Held in vault")).toBeNull();
-    expect(within(composition).getByText("Dwg1ae…1872").getAttribute("title")).toBe(
-      "Dwg1aeZFYtsyMEkoyJn2ak8oPqaXMWd1uui6FBkM1872"
-    );
-  });
-
-  it("offers no details before the vault's first composition refresh, without inventing figures", async () => {
-    const user = userEvent.setup();
-    renderWorkspace();
-
-    const mainnetRow = screen
-      .getAllByText("Kamino JLP Vault")
-      .map((element) => element.closest("tr"))
-      .find((row) => row?.textContent?.includes("8.1%"));
-    if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    // The same detail line as a non-Kamino row: discovery has no snapshot for
-    // the vault yet, so the row never shows a partial figure.
-    expect(within(mainnetRow).getByText("Kamino")).toBeTruthy();
+    // The composition lives on the record; the row states no deployment figure of its own.
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-    // Nothing beyond the row to show yet, so no info icon and no dialog.
-    expect(
-      within(mainnetRow).queryByRole("button", { name: "Show details for Kamino JLP Vault" })
-    ).toBeNull();
-    await user.click(within(mainnetRow).getByText("Kamino JLP Vault"));
+    expect(within(mainnetRow).queryByRole("button", { name: /Show details/ })).toBeNull();
+    const link = within(mainnetRow).getByRole("link", { name: /Kamino JLP Vault/ });
+    expect(link.getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_mainnet_mirror"
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps devnet Kamino rows free of details discovery never had", () => {
+  it("links every row to its record, whatever it reports beyond the row", () => {
     renderWorkspace();
 
     // The devnet shelf's instant row shares the mainnet mirror's name: pick
-    // the devnet row by its own observed APY.
+    // the devnet row by its own observed APY. Discovery has no snapshot for
+    // it, so its detail line is the provider and network alone.
     const instantRow = screen
       .getAllByText("Steakhouse USDC")
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("6.2%"));
     if (!instantRow) throw new Error("Expected the instant strategy row");
-    // Discovery describes Kamino's mainnet vaults only, so the devnet vault
-    // has no snapshot: its detail line is the provider and network alone.
     const strategyCell = within(instantRow).getAllByRole("cell")[0];
     if (!strategyCell) throw new Error("Expected the strategy cell");
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
     expect(
-      within(strategyCell).queryByRole("button", { name: "Show details for Steakhouse USDC" })
-    ).toBeNull();
-  });
+      within(strategyCell)
+        .getByRole("link", { name: /Steakhouse USDC/ })
+        .getAttribute("href")
+    ).toBe("/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live");
 
-  it("keeps a vault that reports nothing beyond its row a plain row", async () => {
-    const user = userEvent.setup();
-    renderWorkspace();
-
+    // A vault that reports nothing beyond its row still has a record to open.
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    expect(delayedRow.getAttribute("aria-label")).toBeNull();
-    expect(within(delayedRow).queryByRole("button", { name: /Show details/ })).toBeNull();
-    await user.click(delayedRow);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      within(delayedRow)
+        .getByRole("link", { name: /Veda Treasury Fund/ })
+        .getAttribute("href")
+    ).toBe("/dashboard/prj_test_sandbox/markets/earn/earn_strategy_delayed_fund");
+    // The row's actions stay their own controls, never inside the link.
+    for (const row of [instantRow, delayedRow]) {
+      for (const button of within(row).queryAllByRole("button")) {
+        expect(button.closest("a")).toBeNull();
+      }
+    }
   });
 
   it("keeps positions newest first until sorted by balance", async () => {
@@ -1533,18 +1470,14 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("No active position")).toBeNull();
   });
 
-  it("counts an SDP-issued stablecoin the static catalogue cannot know", () => {
-    // The API prices what it treats as USD-stable at exactly 1, issued tokens
-    // included. Dropping those understated the float, and a wallet holding
-    // only them read $0.00 with a confident 100% deployed. On mainnet a swap
-    // funds a deposit from it, so it is a stablecoin to deposit.
+  it("counts a Mainnet swap source in stablecoins to deposit", () => {
     mocks.environment = "production";
     mocks.walletBalances = [
       {
-        token: "kUSDC",
-        mint: SHARE_MINT,
-        amount: "119500000",
-        uiAmount: "119.5",
+        token: "PYUSD",
+        mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address,
+        amount: "40000000",
+        uiAmount: "40",
         decimals: 6,
       },
       {
@@ -1558,9 +1491,9 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getAllByText("$1,000.00").length).toBeGreaterThan(0);
-    expect(screen.queryByText("$0.00")).toBeNull();
-    expect(screen.queryByText("100.0%")).toBeNull();
+    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+      "$40.00"
+    );
   });
 
   it("counts on Sandbox only the stablecoins a Devnet strategy takes", () => {
@@ -1583,7 +1516,7 @@ describe("EarnHoldingsWorkspace", () => {
     );
     expect(
       screen.getByLabelText(
-        "USD stablecoins in custody wallets that a Devnet strategy takes. Other stablecoins swap in only on Mainnet."
+        "USD stablecoins that can fund a strategy directly or through a Mainnet swap."
       )
     ).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
@@ -1786,7 +1719,7 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     // Stale rows cannot say which mints a Devnet strategy takes either.
-    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1854,7 +1787,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesUnavailable = true;
     renderWorkspace();
 
-    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1917,9 +1850,10 @@ describe("EarnHoldingsWorkspace", () => {
       .getByRole("heading", { name: "Needs action 1 waiting" })
       .closest("section");
     if (!block) throw new Error("Expected the Needs action block");
+    // Deposit is on the strategy's record, so the failure opens it.
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=failed-deposit"
+      "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live"
     );
     expect(row.textContent).toContain(
       "Steakhouse USDCThe wallet was short of SOL for the fee.$400.00"
@@ -2059,28 +1993,84 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
 
-  it("reopens an escrowed exit from its activity once the holdings table drops the position", async () => {
+  it("opens a pending movement's review as its one dialog, named by its holding", async () => {
+    renderWorkspace("movements");
+    await publishFeed([liveExit()]);
+    act(() => coreFeed?.onReview(liveExit()));
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review live-exit"));
+    expect(mocks.review?.name).toBe("Steakhouse USDC");
+    expect(mocks.review?.shareMint).toBe(SHARE_MINT);
+    // The live position keeps its own exit, so its review offers no recovery.
+    expect(mocks.review?.onRecover).toBeUndefined();
+
+    // The review follows the feed's newest read of its movement.
+    await publishFeed([
+      liveExit({ status: "completed", nextAction: null, updatedAt: "2026-11-18T00:05:00Z" }),
+    ]);
+    expect(mocks.review?.operation.status).toBe("completed");
+    act(() => mocks.review?.onClose());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a link's work under way in its review once", async () => {
+    renderLinkedActivity("live-exit", [liveExit()]);
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review live-exit"));
+    expect(coreFeed?.link.movementId).toBe("live-exit");
+    expect(coreFeed?.link.operation?.id).toBe("live-exit");
+
+    // Closing it spends the link: a newer read of the movement opens nothing.
+    act(() => mocks.review?.onClose());
+    await publishFeed([liveExit({ updatedAt: "2026-11-18T00:05:00Z" })]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a linked preparation's review, which Activity never lists, and spends the link", async () => {
+    renderLinkedActivity("route-choice", [
+      liveExit({ id: "route-choice", status: "prepared", nextAction: { type: "select_option" } }),
+    ]);
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review route-choice"));
+    expect(window.location.search).toBe("?tab=movements");
+  });
+
+  it("opens no review for a link to a movement that has ended", async () => {
+    renderLinkedActivity("live-exit", [liveExit({ status: "completed", nextAction: null })]);
+    await waitFor(() => expect(coreFeed?.link.operation?.status).toBe("completed"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("reopens an escrowed exit from its review once the holdings table drops the position", async () => {
     const view = renderWorkspace();
     // The exited fixture holds no shares, so its row and exit are gone from the table.
     expect(screen.queryByText("Exited provider vault")).toBeNull();
+    await observe(escrowedExit());
     view.rerender(workspaceElement("movements"));
-    const recovery = coreFeed?.withdrawalRecovery;
-    const escrowed = recovery?.positions[0];
-    if (!recovery || !escrowed) throw new Error("Expected a recoverable position");
-    expect(recovery.positions.map(({ id }) => id)).toEqual(["earn_vault_position_exited"]);
-
-    await act(async () => recovery.onOpen(escrowed));
+    act(() => coreFeed?.onReview(escrowedExit()));
     // The dialog module loads on demand, behind its loading frame.
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("Review escrowed-exit")
+    );
+    expect(mocks.review?.name).toBe("Exited provider vault");
+    expect(mocks.review?.reviewVisible).toBe(true);
+    const recover = mocks.review?.onRecover;
+    if (!recover) throw new Error("Expected Recovery options");
+
+    // Recovery options replaces the review with the exit, All selected.
+    act(() => recover());
     await waitFor(() =>
       expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Exited provider vault")
     );
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(mocks.coreAction?.defaultWithdrawAll).toBe(true);
     expect(mocks.coreAction?.intermediate).toBe(false);
 
-    // Closing the dialog leaves the activity entry in place.
+    // Closing the dialog leaves the review's recovery in place.
     act(() => mocks.coreAction?.onClose());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(coreFeed?.withdrawalRecovery?.positions).toEqual([escrowed]);
+    mocks.review = undefined;
+    act(() => coreFeed?.onReview(escrowedExit()));
+    await waitFor(() => expect(mocks.review?.onRecover).toBeDefined());
+    act(() => mocks.review?.onClose());
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     // A holding row's exit afterwards starts from an amount, not the recovery's All.
     view.rerender(workspaceElement("strategies"));
@@ -2116,6 +2106,7 @@ describe("EarnHoldingsWorkspace", () => {
     render(
       <EnglishTestI18n>
         <EarnHoldingsWorkspace
+          canImportFireblocks={false}
           providerAccess={{
             kamino: { entitled: true, configured: true, enabled: true },
             veda: { entitled: true, configured: true, enabled: true },
@@ -2342,7 +2333,11 @@ describe("EarnHoldingsWorkspace: provider access", () => {
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
       <EnglishTestI18n>
-        <EarnHoldingsWorkspace providerAccess={providerAccess} view="strategies" />
+        <EarnHoldingsWorkspace
+          canImportFireblocks={false}
+          providerAccess={providerAccess}
+          view="strategies"
+        />
       </EnglishTestI18n>
     );
   }

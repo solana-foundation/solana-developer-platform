@@ -10,6 +10,7 @@ import {
   toPlaygroundEndpoint,
 } from "@sdp/api-catalog/catalog";
 import type { ApiMethod } from "@sdp/api-catalog/reference";
+import type { OperationSnippetSource } from "@sdp/api-catalog/snippets";
 import { SDP_RELEASE_CHANNEL_NAMES } from "@sdp/types/release-channels";
 import { buildApiReference } from "@/openapi/reference";
 import { valueGates } from "@/openapi/release-channel-values";
@@ -83,7 +84,22 @@ function generateCatalog(): string {
     issuance: [],
   };
 
-  for (const { family, operation } of listApiCatalogOperations(reference)) {
+  const operations = listApiCatalogOperations(reference);
+  const earnEmbed = Object.fromEntries(
+    ["prepare-earn-deposit", "list-earn-core-positions", "prepare-earn-withdrawal"].map(
+      (endpointId) => {
+        const match = operations.find(({ operation }) => operation.endpointId === endpointId);
+        if (!match) throw new Error(`Earn Embed operation is missing: ${endpointId}`);
+        const { method, request, auth, takesIdempotencyKey } = match.operation;
+        return [
+          endpointId,
+          { method, request, auth, takesIdempotencyKey } satisfies OperationSnippetSource,
+        ];
+      }
+    )
+  );
+
+  for (const { family, operation } of operations) {
     const section = PLAYGROUND_FAMILY_SECTIONS.get(family);
     if (section === undefined) continue;
     modules[section].push({
@@ -134,6 +150,7 @@ function generateCatalog(): string {
       // The dashboard's allowlist stays on its four existing sections. The
       // shared reference contains every public operation, including Health and Projects.
       modules,
+      earnEmbed,
       valueGates: valueGates(),
       channelOverrides,
     },

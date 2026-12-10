@@ -202,9 +202,8 @@ export async function fetchIssuanceTokenFacets(
  * Attaches asset profiles to a page of tokens, hydrating exactly the ids on that
  * page rather than paging the project's whole profile list.
  *
- * Best-effort by design: soft-fails to the tokens unchanged (the asset-profiles
- * feature flag being off answers 403), so the list never blocks on it and simply
- * falls back to core fields.
+ * Best-effort by design: soft-fails to the tokens unchanged, so the list never
+ * blocks on it and simply falls back to core fields.
  */
 export async function attachIssuanceAssetProfiles(
   request: SdpApiClient["request"],

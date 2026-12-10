@@ -306,7 +306,8 @@ function toApiParameter(
   if (parameter.schema === undefined) throw new Error(`${label} has no schema`);
   const schema = toApiSchema(parameter.schema, document, label);
   const sample = jsonValueSchema.parse(
-    sampleFromSchema(dereferenceSchema(parameter.schema, document), document, parameter.name)
+    parameter.example ??
+      sampleFromSchema(dereferenceSchema(parameter.schema, document), document, parameter.name)
   );
   if (parameter.example !== undefined) schema.example = jsonValueSchema.parse(parameter.example);
   return {
@@ -359,15 +360,16 @@ function toApiRequestBody(
 }
 
 /**
- * The call the samples make: path parameters filled from their samples and required query
- * parameters appended, with the body the dashboard playground starts from.
+ * The call the samples make: path parameters, required query parameters and optional query
+ * parameters with an explicit OpenAPI parameter example, plus the sample request body.
  */
 function sampleRequest(
   path: string,
   parameters: ApiParameter[],
   jsonBody: ReturnType<typeof jsonRequestBodyOf>,
   document: OpenAPIObject,
-  where: string
+  where: string,
+  exampleQueryParams: ReadonlySet<string>
 ): ApiOperation["request"] {
   const filled = path.replace(/\{([^}]+)\}/g, (_match, name: string) => {
     const parameter = parameters.find((entry) => entry.in === "path" && entry.name === name);
@@ -376,7 +378,10 @@ function sampleRequest(
   });
   const query = new URLSearchParams(
     parameters
-      .filter((parameter) => parameter.in === "query" && parameter.required === true)
+      .filter(
+        (parameter) =>
+          parameter.in === "query" && (parameter.required || exampleQueryParams.has(parameter.name))
+      )
       .map((parameter) => [parameter.name, sampleText(parameter)])
   ).toString();
   return {
@@ -611,7 +616,18 @@ function toApiOperation(
     parameters: apiParameters,
     requestBody: jsonBody === null ? null : toApiRequestBody(jsonBody, document, where),
     responses: toApiResponses(operation, action, takesIdempotencyKey, document, where),
-    request: sampleRequest(path, apiParameters, jsonBody, document, where),
+    request: sampleRequest(
+      path,
+      apiParameters,
+      jsonBody,
+      document,
+      where,
+      new Set(
+        parameters
+          .filter((parameter) => parameter.in === "query" && parameter.example !== undefined)
+          .map((parameter) => parameter.name)
+      )
+    ),
   };
 }
 

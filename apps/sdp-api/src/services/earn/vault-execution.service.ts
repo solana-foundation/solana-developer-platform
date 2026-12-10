@@ -70,11 +70,15 @@ export function appendVaultRequestMemo(
   // A CCTP event signer makes every mint unique. Appending a memo would erase
   // its authorization. The ledger's signature constraint also refuses reused builds.
   if (plan.providerTransaction !== undefined) return plan;
-  // A second, caller-provided fee-payer signer costs 96 packet bytes. Some
-  // provider plans fit with the owner paying but cross Solana's 1232-byte
-  // limit with that extra signer. Preserve the idempotency binding in a short
-  // cryptographic form when a caller explicitly asks for the compact retry:
-  // 132 bits remains far beyond the collision budget for transaction intents.
+  // For a queued request's id the full binding costs 151 packet bytes (memo
+  // program key included) and the compact one 66. A second fee-payer signer
+  // (a caller's partner wallet, or SDP's sponsor with its rent prefund) can
+  // push a plan that fits with the owner paying past Solana's 1232-byte
+  // limit: a sponsored first Veda queue request is 1248 bytes with the full
+  // binding and 1163 with the compact one. Preserve the idempotency binding in
+  // a short cryptographic form when a caller explicitly asks for the compact
+  // retry: 132 bits remains far beyond the collision budget for transaction
+  // intents.
   const payload = options.compact
     ? `sdp:e:${
         {
@@ -255,6 +259,36 @@ function assertVaultTransactionFits(
   throw new VaultTransactionTooLargeError(bytes.length, extraSigner);
 }
 
+/**
+ * A stand-in lifetime for sizing a plan before its blockhash is read. Every
+ * blockhash encodes as 32 bytes and `lastValidBlockHeight` never reaches the
+ * wire, so a message compiled with it is exactly as long as the real one.
+ */
+const SIZING_LIFETIME = {
+  blockhash: parseBlockhash("11111111111111111111111111111111"),
+  lastValidBlockHeight: 0n,
+};
+
+/**
+ * The one v0 message every vault plan compiles to, so the sized, simulated
+ * and handed-out messages cannot drift apart.
+ */
+function vaultTransactionMessage(
+  plan: EarnVaultTransactionPlan,
+  feePayer: Address,
+  lifetime: { blockhash: Blockhash; lastValidBlockHeight: bigint },
+  lookupTables: AddressesByLookupTableAddress
+) {
+  const instructions = planInstructions(plan).map(toKitInstruction);
+  return pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(feePayer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(lifetime, m),
+    (m) => appendTransactionMessageInstructions(instructions, m),
+    (m) => applyLookupTables(m, lookupTables)
+  );
+}
+
 export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecutionScope {
   plan: EarnVaultTransactionPlan;
   /**
@@ -323,15 +357,14 @@ export function compileUnsignedVaultTransaction(
   // so the invariant cannot depend on every caller pre-normalizing.
   const feePayer = input.feePayer === input.owner ? undefined : input.feePayer;
   const { lookupTables, blockhash, lastValidBlockHeight } = input.prepared;
-  const instructions = planInstructions(input.plan).map(toKitInstruction);
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer ?? input.owner, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m),
-    (m) => applyLookupTables(m, lookupTables)
+  const transaction = compileTransaction(
+    vaultTransactionMessage(
+      input.plan,
+      feePayer ?? input.owner,
+      { blockhash, lastValidBlockHeight },
+      lookupTables
+    )
   );
-  const transaction = compileTransaction(message);
   // Ordered and exact, never a bare set: kit places the fee payer at static
   // slot zero, and this assertion is what refuses a provider plan that
   // smuggles an extra signer — with or without a caller-provided fee payer.
@@ -465,9 +498,8 @@ export async function simulateVaultPlan(
       },
     };
   }
-  let instructions: EarnVaultTransactionPlan["instructions"];
   try {
-    instructions = planInstructions(input.plan);
+    planInstructions(input.plan);
   } catch (cause) {
     return {
       ok: false,
@@ -477,16 +509,6 @@ export async function simulateVaultPlan(
     };
   }
 
-  const rpc = createClusterRpc();
-  // Lookup-table transport failures are infrastructure failures, not a
-  // program simulation verdict. Let them reject so callers preserve their
-  // idempotency key and return a retryable 5xx instead of a caller-fault 400.
-  const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
-    resolveLookupTables(input),
-    input.deadline.run("Fetching the vault simulation blockhash", () =>
-      getRecentBlockhash(rpc, "confirmed")
-    ),
-  ]);
   // The owner stays a writable signer through the plan's own instruction
   // accounts either way, so the sponsored shape simulates as it will be sent:
   // funded sponsor as fee payer, owner unfunded, both signature slots still
@@ -501,12 +523,45 @@ export async function simulateVaultPlan(
       : input.fee.kind === "caller-provided"
         ? input.fee.feePayer
         : input.owner;
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions.map(toKitInstruction), m),
-    (m) => applyLookupTables(m, lookupTables)
+  const extraSigner =
+    input.fee.kind === "sponsored"
+      ? "sponsored"
+      : input.fee.kind === "caller-provided"
+        ? "caller-provided"
+        : false;
+  // Solana's RPC rejects an oversized base64 transaction before it can
+  // simulate anything. Classify that locally with the same typed verdict the
+  // signing/unsigned-compile paths use, so callers can retry a compact route
+  // or binding instead of leaking the RPC's -32602 as an internal error. A
+  // plan without lookup tables already has its final size, so it is measured
+  // before any read: a compact retry then costs the same round trips as a
+  // plan that fit the first time.
+  if (input.plan.lookupTables.length === 0) {
+    assertVaultTransactionFits(
+      new Uint8Array(
+        getTransactionEncoder().encode(
+          compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {}))
+        )
+      ),
+      extraSigner
+    );
+  }
+
+  const rpc = createClusterRpc();
+  // Lookup-table transport failures are infrastructure failures, not a
+  // program simulation verdict. Let them reject so callers preserve their
+  // idempotency key and return a retryable 5xx instead of a caller-fault 400.
+  const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
+    resolveLookupTables(input),
+    input.deadline.run("Fetching the vault simulation blockhash", () =>
+      getRecentBlockhash(rpc, "confirmed")
+    ),
+  ]);
+  const message = vaultTransactionMessage(
+    input.plan,
+    feePayer,
+    { blockhash, lastValidBlockHeight },
+    lookupTables
   );
 
   // `sigVerify: false` + `replaceRecentBlockhash` so an unsigned message can be
@@ -514,20 +569,8 @@ export async function simulateVaultPlan(
   const compiled = await input.deadline.run("Compiling the vault simulation", () =>
     partiallySignTransactionMessageWithSigners(message)
   );
-  // Solana's RPC rejects an oversized base64 transaction before it can
-  // simulate anything. Classify that locally with the same typed verdict the
-  // signing/unsigned-compile paths use, so swap-funded callers can retry a
-  // compact route before refusing an oversized atomic composition instead of
-  // leaking the RPC's -32602 as an internal error.
-  const compiledBytes = new Uint8Array(getTransactionEncoder().encode(compiled));
-  assertVaultTransactionFits(
-    compiledBytes,
-    input.fee.kind === "sponsored"
-      ? "sponsored"
-      : input.fee.kind === "caller-provided"
-        ? "caller-provided"
-        : false
-  );
+  // A plan with lookup tables is sized here, once its tables have compressed it.
+  assertVaultTransactionFits(new Uint8Array(getTransactionEncoder().encode(compiled)), extraSigner);
   const wire = getBase64EncodedWireTransaction(compiled);
   const result = await input.deadline.run("Simulating the vault transaction", () =>
     rpc

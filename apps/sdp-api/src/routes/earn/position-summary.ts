@@ -2,7 +2,6 @@ import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import type { EarnWalletPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePositionSummary, EarnCoreTokenTotal } from "@sdp/types/earn-core";
-import type { EarnPositionRow } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
 import {
   combineSettledPrincipals,
@@ -17,12 +16,10 @@ import {
 } from "./handlers/vault-position-hydration";
 
 /** Scan every page, refusing repeated or non-advancing bounds. */
-export async function collectAllEarnPositionRows(
-  readPage: (
-    before: VaultPositionCursor | null
-  ) => Promise<{ rows: EarnPositionRow[]; hasMore: boolean }>
-): Promise<EarnPositionRow[]> {
-  const rows: EarnPositionRow[] = [];
+export async function collectAllEarnPositionRows<Row extends { id: string; created_at: string }>(
+  readPage: (before: VaultPositionCursor | null) => Promise<{ rows: Row[]; hasMore: boolean }>
+): Promise<Row[]> {
+  const rows: Row[] = [];
   const seenBounds = new Set<string>();
   let before: VaultPositionCursor | null = null;
 

@@ -30,7 +30,7 @@ import { clearKVStores, readRateLimitCount, seedRateLimit } from "@/test/mocks/k
 
 async function keyedRequest(): Promise<Response> {
   return await app.request(
-    `/v1/organizations/${TEST_ORG.id}`,
+    "/v1/integrations",
     {
       headers: {
         Authorization: `Bearer ${TEST_API_KEY.raw}`,

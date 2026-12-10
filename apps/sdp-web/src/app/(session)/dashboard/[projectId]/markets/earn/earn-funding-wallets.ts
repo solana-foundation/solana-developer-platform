@@ -83,8 +83,9 @@ export type EarnFundingWallet = z.infer<typeof earnFundingWalletSchema>;
 
 /**
  * Balances come from live RPC reads, so they are opt-in per request and served
- * from short-TTL caches on both sides. They are shown as context only — never
- * as a gate on what the user may deposit.
+ * from short-TTL caches on both sides. The deposit dialog's Max and its
+ * over-balance block read them; a wallet whose balances did not read blocks
+ * nothing, since the API checks the transaction it builds.
  */
 const WALLETS_PATH = "/api/dashboard/wallets?view=summary&includeBalances=true";
 

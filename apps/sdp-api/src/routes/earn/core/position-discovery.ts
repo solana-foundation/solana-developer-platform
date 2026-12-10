@@ -2,7 +2,10 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnPositionSource } from "@sdp/types/earn-core";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
-import type { EarnPositionRow } from "@/db/repositories/earn-movements.repository";
+import type {
+  EarnPositionRow,
+  EarnReadablePositionRow,
+} from "@/db/repositories/earn-movements.repository";
 import { encodeDiscoveredEarnPositionLocator } from "./discovered-position";
 
 /**
@@ -20,7 +23,7 @@ interface DiscoveredPositionScope {
 export function discoveredEarnPositionRow(
   strategy: EarnStrategyRow,
   input: DiscoveredPositionScope
-): EarnPositionRow | null {
+): EarnReadablePositionRow | null {
   const tokenMint = strategy.deposit_mints[0];
   if (!tokenMint || !strategy.share_mint) return null;
   return {
@@ -39,6 +42,7 @@ export function discoveredEarnPositionRow(
     share_mint: strategy.share_mint,
     token_mint: tokenMint,
     label: strategy.name,
+    display_label: strategy.display_name,
     created_by: null,
     created_at: strategy.created_at,
     updated_at: strategy.updated_at,
@@ -53,7 +57,7 @@ export function buildDiscoveredEarnPositionRows(
   strategies: readonly EarnStrategyRow[],
   input: DiscoveredPositionScope,
   knownRows: readonly EarnPositionRow[]
-): EarnPositionRow[] {
+): EarnReadablePositionRow[] {
   const known = new Set(
     knownRows.map((row) =>
       JSON.stringify([row.provider, row.vault_address, row.token_mint, row.share_mint])

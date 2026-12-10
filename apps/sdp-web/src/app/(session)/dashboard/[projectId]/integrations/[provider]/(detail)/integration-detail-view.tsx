@@ -62,8 +62,8 @@ function custodyUseCasesInDeploymentReleaseChannel(
 
 /**
  * The provider's docs page, or the docs home when this build has none. The
- * Fireblocks guide covers only BYOK setup, so a channel running only Managed
- * Fireblocks (beta) does not publish it.
+ * Fireblocks guide covers BYOK setup, so a channel that does not run
+ * Fireblocks BYOK (stable) does not publish it.
  */
 function custodyProviderDocsPath(provider: CustodyIntegration["provider"]): string | undefined {
   return provider === "fireblocks" &&

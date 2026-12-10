@@ -278,8 +278,11 @@ Gates follow module declarations, never sentences:
 - A guide request that matches the public operation's example uses
   `<ApiExample operation="create-wallet" />` (or `language="ts"` / `"py"`).
   `generate:api` writes `src/generated/api-examples.json` from the channel's
-  public reference and shared snippet model. Keep a hand-written call only when
-  it teaches a different body, query, retry key or multi-step flow.
+  public reference and shared snippet model. An optional query parameter enters
+  the sample when the OpenAPI parameter itself has an example. The Earn
+  positions sample uses `ownerAddress` to read one customer's positions.
+  Keep a hand-written call only when it teaches a different body, query, retry
+  key or multi-step flow.
 - Frontmatter (titles, descriptions) of shared pages must stay module-neutral.
 - `check:links` checks the channel in the manifest; CI runs it on `experimental`, `beta` and `stable`.
 - `check:links` resolves this repository's `tree/main` and `blob/main` GitHub links against the checkout instead of fetching them, so a page can link a file its own PR adds, and a wrong path fails offline.
@@ -304,9 +307,10 @@ keep Swagger UI for their own release channel.
 - `@sdp/api-catalog/catalog` lists every operation in that reference,
   including Health and Projects. `playground:generate` projects the existing
   dashboard playground sections from it into
-  `packages/sdp-api-catalog/src/generated/playground-catalog.json`. That smaller
-  artifact is the dashboard proxy's allowlist, so the move adds no callable
-  routes. It includes `channelOverrides` for forms whose fields or examples
+  `packages/sdp-api-catalog/src/generated/playground-catalog.json`. The
+  `modules` projection is the dashboard proxy's allowlist. The `earnEmbed`
+  projection shares three request examples with the Embedded Yield guide.
+  `channelOverrides` covers forms whose fields or examples
   differ from experimental, derived from each channel's public document.
   Generated forms use that projection; curated transfer status options follow
   the offered ramp providers. Do not prune a status globally: payment requests

@@ -1,5 +1,33 @@
 # WisdomTree Earn customer onboarding
 
+Deposits require both live Connect approval for the mapped customer and fund,
+and the sender's live Token-2022 credential for that fund. The executing client
+derives the issuer-owned `ComplianceConfigPDA` from `compliance_config` and the
+fund mint, validates its discriminator and fund identity, then reads its primary
+SBT mint and the sender's derived credential ATA together. Only the exact owner,
+mint, one-token balance and initialized (unfrozen) state pass. Missing, burned,
+closed, frozen or malformed credentials never authorize a deposit. The
+[published audit, L-14](https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/#page=30)
+identifies frozen SBT accounts as ineligible; non-transferability alone is not
+proof of approval.
+
+`GET /v1/earn/deposit-eligibility?strategyId=…&walletId=…` is an internal,
+authenticated `earn.read` route. It resolves the custody wallet within the
+caller's project and wallet bindings, shares money-in eligibility, sends
+`Cache-Control: no-store`, and meters reads at 30 per actor / 120 per organization
+per minute. Negative verdicts stay generic; outages fail closed. The dashboard
+disables Review while checking, unapproved or unavailable, and rechecks when the
+wallet changes or the user selects Check again. Its verdict is advisory:
+preparation and the worker immediately before broadcast independently check
+again, including after delayed custody approval. Exits and settlement stay
+independent. WisdomTree remains off the Earn shelf; this change does not launch it.
+
+RPC budget: eligibility previously made zero chain requests. It now makes two
+sequential requests (config, then batched SBT mint + credential ATA), reading
+each account once without caching a live verdict. Connect HTTP counts and the
+builder's own account batch are unchanged. This applies to preparation and each
+pre-broadcast admission; approval and settlement polling add no eligibility reads.
+
 Earn uses WisdomTree Connect **Moderator credentials**, separately for sandbox
 and production. An SDP customer is an existing project-scoped **counterparty**.
 Business KYB records map that counterparty to the returned Connect child

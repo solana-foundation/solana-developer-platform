@@ -21,15 +21,13 @@ function inChannel(releaseChannel: SdpReleaseChannel, module: SdpModule): boolea
  */
 export function dashboardFlagsAt(releaseChannel: SdpReleaseChannel): DashboardFlags {
   const payments = inChannel(releaseChannel, "payments");
-  const issuance = inChannel(releaseChannel, "issuance");
   return {
-    assetProfiles: issuance,
     compliance: inChannel(releaseChannel, "compliance"),
     custody: inChannel(releaseChannel, "custody"),
     dvp: inChannel(releaseChannel, "dvp"),
     earn: inChannel(releaseChannel, "earn"),
     heliusRings: inChannel(releaseChannel, "helius_rings"),
-    issuance,
+    issuance: inChannel(releaseChannel, "issuance"),
     markets: inChannel(releaseChannel, "markets"),
     payments,
     privateChannels: inChannel(releaseChannel, "private_channels"),

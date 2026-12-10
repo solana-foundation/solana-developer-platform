@@ -115,17 +115,6 @@ test("a value containing a newline cannot inject extra .env lines", () => {
   assert.doesNotMatch(env, /^INJECTED=/m);
 });
 
-test("Asset Profiles remains an explicit production opt-in", () => {
-  const disabled = generateEnv(defaultValues());
-  assert.match(disabled, /^SDP_FLAG_ASSET_PROFILES=false$/m);
-
-  const enabled = generateEnv({
-    ...defaultValues(),
-    SDP_FLAG_ASSET_PROFILES: "true",
-  });
-  assert.match(enabled, /^SDP_FLAG_ASSET_PROFILES=true$/m);
-});
-
 test("generated .env covers every base key in infra/self-hosted/.env.example", () => {
   const env = generateEnv(defaultValues());
   const emitted = new Set(

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { fetchPaymentsWallets } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { assetProfiles } from "@/flags";
+import { issuance } from "@/flags/modules";
 import { getTranslations } from "@/i18n/server";
 import { parseErrorMessage } from "@/lib/api-error";
 import { createSdpApiClient, requestProjectHref } from "@/lib/sdp-api";
@@ -17,7 +17,7 @@ export async function saveIssuanceDraft(
   input: unknown
 ): Promise<{ state: "success" | "error"; message: string; tokenId: string | null }> {
   const t = await getTranslations();
-  if (!(await assetProfiles())) {
+  if (!(await issuance())) {
     return { state: "error", message: t("DashboardIssuance.draftForm.unavailable"), tokenId: null };
   }
   const parsed = draftSchema.safeParse(input);

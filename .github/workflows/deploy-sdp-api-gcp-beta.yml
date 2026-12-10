@@ -29,7 +29,7 @@ jobs:
     name: Deploy beta
     if: github.repository == 'solana-foundation/solana-developer-platform' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 135
+    timeout-minutes: 165
     continue-on-error: true
     permissions:
       contents: read
@@ -219,12 +219,25 @@ jobs:
           echo "image=${resolved_image}" >> "${GITHUB_OUTPUT}"
           echo "Deploying ${tagged_image} as ${resolved_image}" >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Wait until Safe Proxy serves the commit this deploy needs
+        id: safe_proxy
+        if: steps.image.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 28
+        env:
+          DEPLOY_SHA: ${{ inputs.image_sha }}
+          SAFE_PROXY_PROJECT_ID: solana-developer-platform-beta
+          SAFE_PROXY_REGION: us-central1
+          SAFE_PROXY_SERVICE: sdp-beta-safe-proxy
+          SAFE_PROXY_REPO: sdp-beta-safe-proxy
+        run: node scripts/ci/wait-for-safe-proxy.mjs
+
       # A breaking migration drops what the serving image may still read, and it runs before
       # the new revision takes traffic. Beta can skip merges (a failed or queued run), so apply
       # one only while beta serves the commit before its last edit, as prod does.
       - name: Refuse a breaking migration until beta serves its parent
         id: breaking
-        if: steps.image.outcome == 'success'
+        if: steps.safe_proxy.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 3
         run: |
@@ -400,7 +413,8 @@ jobs:
           steps.find.outcome == 'failure' || steps.docker.outcome == 'failure' ||
           steps.cosign.outcome == 'failure' || steps.crane.outcome == 'failure' ||
           steps.ghcr.outcome == 'failure' || steps.promote.outcome == 'failure' ||
-          steps.image.outcome == 'failure' || steps.breaking.outcome == 'failure' ||
+          steps.image.outcome == 'failure' || steps.safe_proxy.outcome == 'failure' ||
+          steps.breaking.outcome == 'failure' ||
           steps.migrate.outcome == 'failure' ||
           steps.service.outcome == 'failure' || steps.ready.outcome == 'failure' ||
           steps.channel.outcome == 'failure' || steps.cron.outcome == 'failure' ||

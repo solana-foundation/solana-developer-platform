@@ -28,8 +28,14 @@ const EARN_URL = "/dashboard/prj_test_sandbox/markets/earn";
 
 function renderAt(search: string) {
   window.history.replaceState(null, "", `${EARN_URL}${search}`);
-  return render(<EarnWorkspace apiBaseUrl={null} providerAccess={null} strategyId="strat_1" />)
-    .container;
+  return render(
+    <EarnWorkspace
+      apiBaseUrl={null}
+      canImportFireblocks={false}
+      hasEarnApiKey={null}
+      providerAccess={null}
+    />
+  ).container;
 }
 
 function panel(container: HTMLElement): Record<string, string | undefined> {
@@ -67,15 +73,15 @@ describe("EarnWorkspace", () => {
     expect(panel(renderAt(search))).toEqual({ panel: "holdings", view });
   });
 
-  it("renders Customers with Integrate leading to the Integration tab", () => {
+  it("renders Customers with its link to Embed", () => {
     expect(panel(renderAt("?tab=customers"))).toEqual({
       panel: "customers",
       href: "/dashboard/markets/earn?tab=integration",
     });
   });
 
-  it("renders Integration on the strategy ?strategy= named", () => {
-    expect(panel(renderAt("?tab=integration"))).toEqual({
+  it("passes the strategy from the Embed deep link", () => {
+    expect(panel(renderAt("?tab=integration&strategy=strat_1"))).toEqual({
       panel: "integration",
       strategy: "strat_1",
     });
@@ -83,7 +89,7 @@ describe("EarnWorkspace", () => {
 
   // One holdings workspace serves both tabs, so an open deposit or withdrawal dialog and the
   // reads behind it survive a tab switch.
-  it("keeps the holdings workspace mounted across Strategies and Movements", () => {
+  it("keeps the holdings workspace mounted across Strategies and Activity", () => {
     const container = renderAt("");
 
     act(() => replaceDashboardSearchParams({ tab: "movements" }));
@@ -98,13 +104,18 @@ describe("EarnWorkspace", () => {
   // panel, and never starts its holdings reads (and their RPC), on a page opened elsewhere.
   it.each([
     ["?tab=customers", { panel: "customers", href: "/dashboard/markets/earn?tab=integration" }],
-    ["?tab=integration", { panel: "integration", strategy: "strat_1" }],
+    ["?tab=integration&strategy=strat_1", { panel: "integration", strategy: "strat_1" }],
   ])("hydrates %s without mounting the holdings workspace", async (search, expected) => {
     window.history.replaceState(null, "", `${EARN_URL}${search}`);
     setDashboardUrl(`${EARN_URL}${search}`, {});
     const element = (
       <DashboardUrlStateProvider>
-        <EarnWorkspace apiBaseUrl={null} providerAccess={null} strategyId="strat_1" />
+        <EarnWorkspace
+          apiBaseUrl={null}
+          canImportFireblocks={false}
+          hasEarnApiKey={null}
+          providerAccess={null}
+        />
       </DashboardUrlStateProvider>
     );
     const container = document.createElement("div");

@@ -42,6 +42,7 @@ export type DashboardLoadingRoute =
   | "payments-overview"
   | "markets-overview"
   | "earn"
+  | "earn-strategy"
   | "dvp-trades"
   | "dvp-trade-create"
   | "dvp-trade-detail"
@@ -92,6 +93,10 @@ function resolveMarketsLoadingRoute(pathname: string): DashboardLoadingRoute | n
   }
   // One route for every Earn tab: the tab is `?tab=`, which the skeleton reads itself.
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) return "earn";
+  // A strategy's record page (`earnStrategyHref`), one segment under Earn.
+  if (new RegExp(`^${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/[^/]+$`).test(pathname)) {
+    return "earn-strategy";
+  }
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.dvp) return "dvp-trades";
   // Before the detail arm: /dvp/create would otherwise match its id pattern.
   if (pathname === `${DASHBOARD_MARKETS_SUBNAV_HREFS.dvp}/create`) return "dvp-trade-create";
