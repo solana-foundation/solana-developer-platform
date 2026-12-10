@@ -530,8 +530,7 @@ export function SubscriptionDetailWorkspace({
   const lastFailure = lastAttempt?.status === "failed" ? (lastAttempt.error ?? "") : null;
   const band = statusBand({ subscription, lastFailure, locale, timeZone, t });
   // The API answers a recurring payment's subscription 404 here, so this page is always direct.
-  const actions =
-    canWrite && plan !== null ? subscriptionMerchantActions(subscription, plan, renderedAt) : [];
+  const actions = canWrite ? subscriptionMerchantActions(subscription, plan, renderedAt) : [];
 
   return (
     <DashboardWorkspaceOverviewPanel>

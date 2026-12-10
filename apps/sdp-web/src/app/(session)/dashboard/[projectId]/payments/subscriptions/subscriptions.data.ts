@@ -224,11 +224,13 @@ export function subscriptionPlanActions(plan: Pick<PaymentSubscriptionPlan, "sta
  */
 export function subscriptionMerchantActions(
   subscription: Pick<PaymentSubscription, "status" | "nextCollectionDueAt">,
-  plan: Pick<PaymentSubscriptionPlan, "status">,
+  plan: Pick<PaymentSubscriptionPlan, "status"> | null,
   now: number
 ): SubscriptionMerchantAction[] {
   const actions: SubscriptionMerchantAction[] = [];
-  const planActive = plan.status === "active";
+  // Collect and unpause need an active plan; cancel needs only the subscription, so a plan that
+  // could not be read never takes it away.
+  const planActive = plan?.status === "active";
   const due =
     subscription.nextCollectionDueAt !== null &&
     Date.parse(subscription.nextCollectionDueAt) <= now;

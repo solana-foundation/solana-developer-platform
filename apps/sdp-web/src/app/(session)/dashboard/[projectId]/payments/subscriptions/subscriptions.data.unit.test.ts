@@ -117,6 +117,21 @@ describe("subscriptionMerchantActions", () => {
     }
   });
 
+  it("still offers cancel when the plan could not be read", () => {
+    for (const subscriptionStatus of ["active", "canceling", "paused"] as const) {
+      expect(
+        subscriptionMerchantActions(
+          subscription({ status: subscriptionStatus, nextCollectionDueAt: PAST }),
+          null,
+          NOW
+        )
+      ).toEqual(["cancel"]);
+    }
+    expect(subscriptionMerchantActions(subscription({ status: "canceled" }), null, NOW)).toEqual(
+      []
+    );
+  });
+
   it("offers collect only once a period is due", () => {
     expect(subscriptionMerchantActions(subscription(), ACTIVE_PLAN, NOW)).toEqual(["cancel"]);
     expect(
