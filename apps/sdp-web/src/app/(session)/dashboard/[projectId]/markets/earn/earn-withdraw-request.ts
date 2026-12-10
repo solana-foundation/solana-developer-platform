@@ -135,6 +135,32 @@ export function earnWithdrawLimit(
 }
 
 /**
+ * A limit in the unit an amount was entered in. While the section holds a request made from that
+ * amount, a read that counts the position in another unit (its value stopped or started reading)
+ * leaves the field counting as entered, so it shows what Submit sends. What is free in that unit
+ * is then unknown, so Max is not offered and nothing is blocked on it.
+ *
+ * @param limit - The live read's limit (`earnWithdrawLimit`).
+ * @param unit - The unit the amount was entered in.
+ * @param tokenMint - The position's token, which a token amount counts in.
+ * @returns The live limit when the units agree, else the entered unit with nothing known free.
+ */
+export function earnWithdrawLimitIn(
+  limit: EarnWithdrawLimit,
+  unit: EarnWithdrawUnit,
+  tokenMint: string
+): EarnWithdrawLimit {
+  if (unit === limit.unit) return limit;
+  return {
+    unit,
+    mint: unit === "token" ? tokenMint : undefined,
+    free: undefined,
+    freeIsAll: false,
+    freeShares: undefined,
+  };
+}
+
+/**
  * Whether an amount asks for more than is free. An amount or a free figure that doesn't read
  * blocks nothing, since SDP checks what it builds.
  *

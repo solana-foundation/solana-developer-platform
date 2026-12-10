@@ -106,6 +106,13 @@ export function useEarnSectionOperation(
     pending,
     /** The fields are read-only while a request is in flight, and once the work is submitted. */
     inputsLocked: pending || submitted,
+    /**
+     * The fields keep what was entered: SDP holds terms prepared from them, or a request is on
+     * its way. They then show what Submit sends, so a read that changes what they count in (a
+     * token gone from the wallet, a position gone or no longer valued) waits until an edit lets
+     * the terms go.
+     */
+    inputsHeld: operation !== undefined || pending,
     /** An input changed: the quoted terms no longer describe it, so the next Review prepares. */
     edited: () => {
       if (step === "review") preparation.drop();

@@ -175,14 +175,14 @@ function directDeposit(changes: Partial<Operation> = {}): Operation {
 }
 
 /** The deposit Kamino prepares for 10 PYUSD: a Jupiter swap into USDC, then the vault deposit. */
-function swapDeposit(): Operation {
+function swapDeposit(slippageBps = 2): Operation {
   return directDeposit({
     intent: {
       kind: "earn.deposit",
       strategyId: steakhouse.id,
       source: { walletId: "wallet" },
       amount: { mint: PYUSD, value: "10" },
-      slippageBps: 2,
+      slippageBps,
     },
     terms: {
       expiresAt: null,
@@ -809,12 +809,75 @@ describe("Earn deposit review", () => {
     const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
     stubFundingWallets(spent, reserve);
     view.rerender(deposit(steakhouse));
-    // The typed amount goes with the token; the quoted swap stays for the retry.
-    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("");
-    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
+    // The form still shows the quoted swap the retry sends.
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("PYUSD");
     const retry = screen.getByRole("button", { name: "Deposit 10 PYUSD" });
     expect(retry.hasAttribute("disabled")).toBe(false);
     mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
+    await user.click(retry);
+    expect(mocks.submit).toHaveBeenCalledTimes(2);
+    expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
+  });
+
+  it("shows a quoted swap's token, amount and tolerance after a read takes the token, until an edit", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(swapDeposit(500));
+    const view = renderDeposit();
+    await choose(user, "Pay with", "PYUSD");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(tolerance());
+    await user.click(screen.getByRole("radio", { name: "Custom" }));
+    const custom = screen.getByLabelText<HTMLInputElement>("Slippage tolerance, custom percentage");
+    await user.clear(custom);
+    await user.type(custom, "5");
+    await user.click(review());
+    expect(mocks.deposit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amount: { mint: PYUSD, value: "10" }, slippageBps: 500 }),
+      expect.any(String)
+    );
+    await screen.findByRole("button", { name: "Deposit 10 PYUSD" });
+    // The wallet's next read holds no PYUSD, and nobody edited anything.
+    const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
+    stubFundingWallets(spent, reserve);
+    view.rerender(deposit(steakhouse));
+    // The form still reads as the swap Deposit sends.
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("PYUSD");
+    expect(amount.value).toBe("10");
+    expect(tolerance().textContent).toBe("5%");
+    expect(
+      screen.getByText("Jupiter swaps PYUSD to USDC in the deposit transaction.")
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" }).hasAttribute("disabled")).toBe(
+      false
+    );
+    // Typing is an edit: the quote goes, and the digits typed in PYUSD go with the token.
+    await user.type(amount, "5");
+    expect(review()).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Deposit 10 PYUSD" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
+    expect(amount.value).toBe("");
+    expect(tolerance().textContent).toBe("0.5%");
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a retry's wallet under From when the read after its lost answer drops the wallet", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    mocks.submit.mockRejectedValueOnce(new Error("Response outcome unknown"));
+    const view = renderDeposit();
+    await choose(user, "From", "Reserve");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Deposit 10 USDC" }));
+    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    // The next read lists Treasury alone; From must not settle on it by itself.
+    stubFundingWallets(treasury);
+    view.rerender(deposit(steakhouse));
+    expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Reserve");
+    const retry = screen.getByRole("button", { name: "Deposit 10 USDC" });
+    mocks.submit.mockResolvedValue(directDeposit({ status: "queued", nextAction: null }));
     await user.click(retry);
     expect(mocks.submit).toHaveBeenCalledTimes(2);
     expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);

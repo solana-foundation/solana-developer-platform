@@ -24,9 +24,9 @@ import {
   earnVaultDepositOnlyEnvironment,
 } from "./earn-deposit-availability";
 import {
+  depositPayment,
   exceedsSpendable,
   fundingMintDecimals,
-  walletFundingMints,
   walletSpendable,
 } from "./earn-deposit-funding";
 import {
@@ -44,7 +44,11 @@ import {
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
-import { useEarnFundingWallets, walletDisplayName } from "./earn-funding-wallets";
+import {
+  type EarnFundingWallet,
+  useEarnFundingWallets,
+  walletDisplayName,
+} from "./earn-funding-wallets";
 import {
   EarnOperationCosts,
   EarnSwapRouteRow,
@@ -220,15 +224,42 @@ const depositFormSchema = z
 
 type DepositFormValues = z.input<typeof depositFormSchema>;
 
-/** The token the deposit pays with: the one chosen while the wallet can pay in it, else its own. */
-function depositPayMint(chosen: string | null, payableMints: readonly string[]) {
-  return chosen !== null && payableMints.includes(chosen) ? chosen : payableMints[0];
+/**
+ * The wallets From lists and the one chosen: the first eligible one until a member picks. While
+ * the section holds a request, its wallet stays listed as last read, as a withdrawal's position
+ * does, so a read that drops it never settles From on another wallet, which would let the terms
+ * go with nobody choosing.
+ *
+ * @param wallets - The project's custody wallets, undefined until they read.
+ * @param walletId - The wallet picked, null until one is.
+ * @param held - Whether the section holds a request (`inputsHeld`).
+ */
+function useDepositWallet(
+  wallets: readonly EarnFundingWallet[] | undefined,
+  walletId: string | null,
+  held: boolean
+) {
+  const eligible = wallets?.filter((wallet) => wallet.isRuntimeExecutionAllowed) ?? [];
+  const selectedWallet = walletId ?? eligible[0]?.id;
+  const fresh = eligible.find(({ id }) => id === selectedWallet);
+  const [kept, setKept] = useState(fresh);
+  // The newest read of the chosen wallet, kept from render to render.
+  if (fresh !== undefined && fresh !== kept) setKept(fresh);
+  const selectedWalletRow = fresh ?? (held && kept?.id === selectedWallet ? kept : undefined);
+  return {
+    eligibleWallets:
+      selectedWalletRow === undefined || selectedWalletRow === fresh
+        ? eligible
+        : [...eligible, selectedWalletRow],
+    selectedWallet,
+    selectedWalletRow,
+  };
 }
 
 /**
  * The deposit as entered (`depositFormSchema`) and what each field implies (the swap, the
  * balance, whether Review can prepare it). Any change lets the quoted terms go, so the next
- * Review prepares again.
+ * Review prepares again; until one does, the fields show the request SDP holds.
  */
 function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: EarnSectionOperation) {
   const t = useTranslations();
@@ -242,9 +273,11 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   );
   const { values } = form;
   const [slippageOpen, setSlippageOpen] = useState(false);
-  const eligibleWallets = wallets?.filter((wallet) => wallet.isRuntimeExecutionAllowed) ?? [];
-  const selectedWallet = values.walletId ?? eligibleWallets[0]?.id;
-  const selectedWalletRow = eligibleWallets.find(({ id }) => id === selectedWallet);
+  const { eligibleWallets, selectedWallet, selectedWalletRow } = useDepositWallet(
+    wallets,
+    values.walletId,
+    section.inputsHeld
+  );
   // The issuer's verdict matters only before Review: preparation and broadcast check it again.
   const eligibility = useEarnDepositEligibility(
     section.operation === undefined ? strategy : undefined,
@@ -252,14 +285,19 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   );
   const fundingMints = earnDepositFundingMints(strategy);
   const depositMint = fundingMints[0];
-  const payableMints = walletFundingMints(fundingMints, selectedWalletRow);
-  const tokenMint = depositPayMint(values.mint, payableMints);
+  const { payableMints, tokenMint } = depositPayment(
+    fundingMints,
+    selectedWalletRow,
+    values,
+    section.inputsHeld
+  );
   // The amount counts in the token it was entered in. A read that changes what the deposit pays
   // with (a chosen stablecoin the wallet no longer holds) would send its digits as another token,
-  // so the amount goes before Review can send it. Quoted terms stay: they say what Submit sends,
-  // and a submission whose answer was lost has spent the token yet retries under them. Locked
-  // fields wait for their request.
-  if (!section.inputsLocked && values.amountMint !== null && values.amountMint !== tokenMint) {
+  // so the amount goes before Review can send it. While the section holds a request, the token
+  // stays (`depositPayment`), its swap and tolerance with it, so this waits for an edit to let the
+  // terms go: they say what Submit sends, and a submission whose answer was lost has spent the
+  // token yet retries under them.
+  if (values.amountMint !== null && values.amountMint !== tokenMint) {
     form.setFields({ amount: "", amountMint: null });
   }
   const swapOutputMint =

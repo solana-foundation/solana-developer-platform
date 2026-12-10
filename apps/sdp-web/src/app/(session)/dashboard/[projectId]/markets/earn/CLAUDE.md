@@ -219,10 +219,15 @@ Questions promises a swap.
   the record's header verbs, Get shares back and the holdings exit toggles with
   them. While locked, `edit` and `switchPosition` ignore changes: Base UI's
   Select calls `onValueChange`, even disabled, once a read drops its chosen
-  item, and that edit would drop the operation whose answer is on its way. The
-  read-driven resets below wait for the request too and clear fields only:
-  quoted terms name what Submit sends, and a submit whose answer was lost
-  retries under them. Once submitted, the outcome
+  item, and that edit would drop the operation whose answer is on its way.
+  While a section holds a request (`inputsHeld`: terms under review, or a
+  request in flight), its fields show what Submit sends, since a submit whose
+  answer was lost retries under those terms: Pay with keeps the token the
+  amount was entered in (`depositPayment`), its swap and tolerance with it, a
+  withdrawal's amount keeps its unit (`earnWithdrawLimitIn`), and From keeps
+  listing its wallet or position as last read, so no select settles on its own.
+  The read-driven resets below wait until an edit lets the terms go. Once
+  submitted, the outcome
   (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
   takes the form's place, never a toast. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current

@@ -615,9 +615,10 @@ describe("Earn withdraw retries", () => {
     await user.click(review());
     await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
     expect(screen.getByText("Response outcome unknown")).toBeDefined();
-    // The next read stops valuing the position: the typed amount goes, the quoted terms stay.
+    // The next read stops valuing the position: the form still shows the quoted terms.
     rerender(withdraw({ initialPosition: position({ tokenValue: undefined }) }));
-    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
+    expect(screen.queryByText("shares")).toBeNull();
     const retry = screen.getByRole("button", { name: "Withdraw 10 USDC" });
     expect(retry.hasAttribute("disabled")).toBe(false);
     mocks.submit.mockResolvedValue(
@@ -626,6 +627,31 @@ describe("Earn withdraw retries", () => {
     await user.click(retry);
     expect(mocks.submit).toHaveBeenCalledTimes(2);
     // The same request under the same key, so SDP answers with the one it already took.
+    expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
+  });
+
+  it("keeps a retry's position under From when the read after its lost answer drops it", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    mocks.submit.mockRejectedValueOnce(new Error("Response outcome unknown"));
+    // A third wallet keeps From on screen once Reserve's position leaves the read.
+    const ops = position({ id: "position-ops", custodyWalletId: "ops", label: "Ops holding" });
+    const { rerender } = renderWithdraw({ positions: [position(), reservePosition(), ops] });
+    await choose(user, "From the position of", "Reserve");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    // From must not settle on Treasury by itself: nobody chose it.
+    rerender(withdraw({ positions: [position(), ops] }));
+    expect(screen.getByRole("combobox", { name: "From the position of" }).textContent).toBe(
+      "Reserve"
+    );
+    mocks.submit.mockResolvedValue(
+      withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
+    );
+    await user.click(screen.getByRole("button", { name: "Withdraw 10 USDC" }));
+    expect(mocks.submit).toHaveBeenCalledTimes(2);
     expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
   });
 });
@@ -637,6 +663,36 @@ describe("Earn withdraw review", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
   }
+
+  it("shows a quoted amount in its unit after a read stops valuing the position, until an edit", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    const { rerender } = renderWithdraw();
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(amount, "10");
+    await user.click(review());
+    await screen.findByRole("button", { name: "Withdraw 10 USDC" });
+    // The next read counts the position in shares, and nobody edited anything.
+    const unpriced = position({ tokenValue: undefined });
+    rerender(withdraw({ initialPosition: unpriced, positions: [unpriced] }));
+    // The field still reads as the 10 USDC Withdraw sends; what's free in USDC is unknown now.
+    expect(amount.value).toBe("10");
+    expect(screen.queryByText("shares")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    expect(amountHint()).toBe(
+      "What's free to withdraw didn't load. SDP checks it when it prepares the withdrawal."
+    );
+    expect(screen.getByRole("button", { name: "Withdraw 10 USDC" }).hasAttribute("disabled")).toBe(
+      false
+    );
+    // Typing is an edit: the quote goes, and the digits typed in USDC go with the unit.
+    await user.type(amount, "5");
+    expect(review()).toBeDefined();
+    expect(amount.value).toBe("");
+    expect(screen.getByText("shares")).toBeDefined();
+    expect(amountHint()).toBe("10 shares free to withdraw");
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
 
   it("reviews a Redeem in wYLDS and USDC, never a shortened mint", async () => {
     const user = userEvent.setup();

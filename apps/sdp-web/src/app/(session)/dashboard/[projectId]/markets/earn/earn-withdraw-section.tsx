@@ -67,6 +67,7 @@ import {
   earnWithdrawalRecoveryRequest,
   earnWithdrawalRequest,
   earnWithdrawLimit,
+  earnWithdrawLimitIn,
   earnWithdrawMax,
   earnWithdrawMaxSchema,
   earnWithdrawUnitSchema,
@@ -141,7 +142,11 @@ export function EarnWithdrawSection({
   const t = useTranslations();
   const locale = useLocale();
   const section = useEarnSectionOperation(onUpdated, recover?.adopt, onPendingChange);
-  const { position, choosePosition } = useWithdrawPosition(positions, initialPosition);
+  const { position, listed, choosePosition } = useWithdrawPosition(
+    positions,
+    initialPosition,
+    section.inputsHeld
+  );
   const form = useEarnWithdrawForm({ position, source, recover, section, operations });
   useRecoveryChoice(section, recover !== undefined);
   const { operation, step } = section;
@@ -173,7 +178,7 @@ export function EarnWithdrawSection({
             choosePosition={choosePosition}
             form={form}
             position={position}
-            positions={positions}
+            positions={listed}
             recovering={recovering}
             section={section}
             strategy={strategy}
@@ -195,7 +200,7 @@ export function EarnWithdrawSection({
             operation={operation}
             position={position}
             // With several positions, the From field names the wallet; Get shares back has none.
-            showPaidTo={recovering || positions.length <= 1}
+            showPaidTo={recovering || listed.length <= 1}
             slippage={
               recovering ? null : (
                 <EarnWithdrawSlippageRow form={form} section={section} strategy={strategy} />
@@ -332,20 +337,29 @@ function withdrawTitle(
 }
 
 /**
- * The position the withdrawal takes from. A submitted withdrawal can take it off the positions
- * read (a queued exit escrows every share), so the last one read stays while the section reports
- * on the work.
+ * The position the withdrawal takes from, and the positions From lists. A submitted withdrawal
+ * can take it off the positions read (a queued exit escrows every share), so the last one read
+ * stays while the section reports on the work. While the section holds a request it also stays
+ * listed, so a read that drops it never settles From on another position, which would let the
+ * terms go with nobody choosing.
+ *
+ * @param held - Whether the section holds a request (`inputsHeld`).
  */
 function useWithdrawPosition(
   positions: readonly EarnVaultPosition[],
-  initialPosition: EarnVaultPosition
+  initialPosition: EarnVaultPosition,
+  held: boolean
 ) {
   const [positionId, setPositionId] = useState(initialPosition.id);
   const [kept, setKept] = useState(initialPosition);
   const fresh = positions.find(({ id }) => id === positionId);
   // The newest read of the chosen position, kept from render to render.
   if (fresh !== undefined && fresh !== kept) setKept(fresh);
-  return { position: fresh ?? kept, choosePosition: setPositionId };
+  return {
+    position: fresh ?? kept,
+    listed: fresh === undefined && held ? [...positions, kept] : positions,
+    choosePosition: setPositionId,
+  };
 }
 
 const POSITIVE_AMOUNT = "DashboardEarn.core.positiveAmount" satisfies MessageKey;
@@ -373,7 +387,8 @@ type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
 
 /**
  * The withdrawal as entered (`withdrawFormSchema`) and what it implies, from the live position
- * read. Any change lets the quoted terms go, so the next Review prepares again.
+ * read. Any change lets the quoted terms go, so the next Review prepares again; until one does,
+ * the fields show the request SDP holds.
  */
 function useEarnWithdrawForm({
   position,
@@ -392,12 +407,12 @@ function useEarnWithdrawForm({
   const workspace = useOptionalDashboardWorkspace();
   const projectId = workspace?.selectedProjectId;
   const amountId = useId();
-  const limit = earnWithdrawLimit(position, source);
+  const live = earnWithdrawLimit(position, source);
   const form = useZodForm(
     withdrawFormSchema,
     {
       amount: "",
-      unit: limit.unit,
+      unit: live.unit,
       max: undefined,
       slippage: earnSlippageChoice(DEFAULT_WITHDRAWAL_SLIPPAGE_BPS, EARN_SLIPPAGE_PRESETS_BPS),
       route: undefined,
@@ -406,12 +421,16 @@ function useEarnWithdrawForm({
   );
   const [slippageOpen, setSlippageOpen] = useState(false);
   const { values } = form;
+  const limit = section.inputsHeld
+    ? earnWithdrawLimitIn(live, values.unit, position.tokenMint)
+    : live;
   // The amount counts in the unit the position read in when it was entered. A read that counts
   // in another (the value stopped or started reading) would send its digits as the other unit,
-  // so the amount and Max go before Review can send them. Quoted terms stay: they say what
-  // Submit sends, and a submission whose answer was lost retries under them. Locked fields wait
-  // for their request, and a recovery asks for every share whatever the unit.
-  if (!section.inputsLocked && recover === undefined && values.unit !== limit.unit) {
+  // so the amount and Max go before Review can send them. While the section holds a request,
+  // the amount keeps its unit (`earnWithdrawLimitIn`), so this waits for an edit to let the terms
+  // go: they say what Submit sends, and a submission whose answer was lost retries under them. A
+  // recovery asks for every share whatever the unit.
+  if (recover === undefined && values.unit !== limit.unit) {
     form.setFields({ amount: "", unit: limit.unit, max: undefined, route: undefined });
   }
   const slippageBps = earnSlippageBps(values.slippage, EARN_SLIPPAGE_RANGE_BPS);
