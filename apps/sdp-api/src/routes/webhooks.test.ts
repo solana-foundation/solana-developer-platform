@@ -940,11 +940,7 @@ describe("Clerk webhooks", () => {
       rotationDeadline: null,
     });
     const authedRequest = () =>
-      app.request(
-        `/v1/organizations/${orgId}`,
-        { headers: { Authorization: `Bearer ${rawKey}` } },
-        env
-      );
+      app.request("/v1/integrations", { headers: { Authorization: `Bearer ${rawKey}` } }, env);
     expect((await authedRequest()).status).toBe(200);
     const res = await simulateClerkWebhook({
       type: "organization.deleted",

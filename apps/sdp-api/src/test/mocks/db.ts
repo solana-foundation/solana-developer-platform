@@ -29,6 +29,8 @@ import type { Env } from "@/types/env";
 // from migration 0062, not tenant state — truncating them would make every
 // subsequent movement insert fail its status foreign key. Nothing here is
 // referenced BY them, so CASCADE cannot reach them either.
+// earn_strategy_title_overrides is also migration-seeded reference data and
+// deliberately survives tenant resets.
 const POSTGRES_TEST_TABLES = [
   "custody_proposals",
   "ramp_webhook_events",

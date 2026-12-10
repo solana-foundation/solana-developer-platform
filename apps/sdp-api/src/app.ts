@@ -59,6 +59,7 @@ import { EARN_ONBOARDING_MAX_BODY_BYTES } from "@/routes/earn-onboarding/schemas
 import { health } from "@/routes/health";
 import { heliusRings } from "@/routes/helius-rings";
 import { integrations } from "@/routes/integrations";
+import { internalChanges } from "@/routes/internal-changes";
 import { internalCustody } from "@/routes/internal-custody";
 import { internalFireblocks } from "@/routes/internal-fireblocks";
 import { internalHeliusRings } from "@/routes/internal-helius-rings";
@@ -371,8 +372,7 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   v1.route("/members", members);
   v1.route("/projects", projects);
   // Asset profiles live under the issuance namespace, as a sibling of
-  // /issuance/tokens. The router is self-contained (own auth + feature-flag + project
-  // middleware).
+  // /issuance/tokens. The router is self-contained (own auth + project middleware).
   v1.use("/issuance/*", requireModule("issuance"));
   v1.route("/issuance/asset-profiles", assetProfiles);
   v1.route("/issuance", issuance);
@@ -420,6 +420,7 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   app.use("/internal/dashboard/helius-rings/*", requireModule("helius_rings"));
   app.route("/internal/dashboard/helius-rings", internalHeliusRings);
   app.route("/internal/dashboard/network", internalNetwork);
+  app.route("/internal/dashboard/changes", internalChanges);
 
   // Admin routes (internal)
   app.route("/admin/onboarding-allowlist", allowlist);

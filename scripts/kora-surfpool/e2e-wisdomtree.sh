@@ -63,7 +63,7 @@ cleanup() {
   if [ "${status}" -ne 0 ] && [ -f "${SURFPOOL_LOG}" ]; then
     echo "Embedded Surfpool log:" >&2
     # Surfpool was handed the remote RPC URL, and for most providers the API
-    # key rides in that URL's query string; the 1.5.0 binary logs "connecting
+    # key rides in that URL's query string; Surfpool can log "connecting
     # to" / datasource-error lines verbatim. Redact before printing anything.
     if [ -n "${WISDOMTREE_SURFPOOL_MAINNET_RPC_URL}" ]; then
       tail -200 "${SURFPOOL_LOG}" |

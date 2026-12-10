@@ -37,14 +37,21 @@ import { secretRetirementsCron } from "@/cron/secret-retirements";
 import { slackDailyGrowthCron } from "@/cron/slack-daily-growth";
 import { sponsorshipBudgetsCron } from "@/cron/sponsorship-budgets";
 import { subscriptionAuthoritiesCron } from "@/cron/subscription-authorities";
+import { startWalletWakes } from "@/cron/wallet-wakes";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { assertProjectEnvironmentsConfig, environmentAllowed } from "@/lib/production-entitlement";
 import type { BackgroundRunner } from "@/runtime/background";
-import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
-import { runWithLogContext } from "@/runtime/logger";
+import {
+  runInEnvironmentClusterScope,
+  runInEnvironmentClusterScopeSync,
+} from "@/runtime/cluster-scope-runs";
+import { getLogger, runWithLogContext } from "@/runtime/logger";
 import { startEarnTransactionObserver } from "@/services/jobs/earn-transaction-observer";
 import { observeEarnTransactions } from "@/services/jobs/observe-earn-transactions";
 import { startOperationWorker } from "@/services/jobs/operation-worker";
+import { reconcileHotPaymentRequests } from "@/services/jobs/reconcile-payment-requests";
+import { trackWalletTransfers } from "@/services/jobs/track-pending-transfers";
+import { startWalletChainWatcher } from "@/services/wallet-watch/chain-watcher";
 import type { Env } from "@/types/env";
 import type { CronDefinition, CronRunContext } from "./define-cron";
 import { type CronRegistration, logCronRun } from "./run-event";
@@ -221,6 +228,16 @@ async function runSlot(
  * @param deps - Process environment and background runner.
  * @returns A handle that stops every registration, or `null` when cron is disabled here.
  */
+/**
+ * When the hot lane checks a changed wallet. A payment settles only on a finalized read: on
+ * mainnet and devnet that follows the confirmed change by a slot or two, so the first checks run
+ * at once and after the throttle; a cluster that still finalizes 32 slots behind (surfpool, a
+ * test validator) settles at the later ones. The scheduled 30 s slot still runs.
+ */
+const HOT_LANE_WAKE_DELAYS_MS = [0, 2_000, 13_000, 18_000] as const;
+/** A changed wallet's transfers: `confirmed` at once, `finalized` on the same schedule as the hot lane. */
+const TRANSFER_WAKE_DELAYS_MS = [0, 2_000, 14_000] as const;
+
 export function startCron(deps: CronDeps): CronHandle | null {
   if (isCronDisabled(deps.env)) {
     return null;
@@ -254,6 +271,52 @@ export function startCron(deps: CronDeps): CronHandle | null {
         )
       ),
   });
+
+  // Wallet changes the chain watcher sees wake the work that settles against that wallet, for
+  // that wallet only: its payment requests' hot lane and its transfers' chain reads. Hints only:
+  // each reads the chain itself, and the full schedules still run.
+  const walletJob =
+    (cron: string, work: (walletId: string) => Promise<void>) =>
+    (environment: SdpEnvironment, walletId: string) =>
+      runWithLogContext({ cron: `${cron}:wallet` }, () =>
+        runWithSystemDatabaseIdentity(`cron:${cron}`, () =>
+          runInEnvironmentClusterScope(environment, () => work(walletId))
+        )
+      );
+  const walletWakes = startWalletWakes({
+    environments: operationEnvironments,
+    jobs: [
+      {
+        name: paymentRequestsHotCron.name,
+        delaysMs: HOT_LANE_WAKE_DELAYS_MS,
+        work: walletJob(paymentRequestsHotCron.name, (walletId) =>
+          reconcileHotPaymentRequests(deps.env, walletId)
+        ),
+      },
+      {
+        name: pendingTransfersCron.name,
+        delaysMs: TRANSFER_WAKE_DELAYS_MS,
+        work: walletJob(pendingTransfersCron.name, (walletId) =>
+          trackWalletTransfers(deps.env, walletId)
+        ),
+      },
+    ],
+    track: (run) => deps.bg.run(run),
+    failed: (error, environment, cron) =>
+      getLogger().warn({ error, environment, cron }, "wallet wake failed"),
+  });
+
+  // Balance-stream hints for wallets a page or a payer is watching (PRO-2729); idle until the
+  // first lease.
+  const walletChainWatcher = startWalletChainWatcher(
+    deps.env,
+    operationEnvironments,
+    (environment, work) =>
+      runWithLogContext({ cron: "wallet-chain-watcher" }, () =>
+        runInEnvironmentClusterScopeSync(environment, work)
+      ),
+    walletWakes.walletChanged
+  );
 
   for (const definition of CRON_DEFINITIONS) {
     const enabled = definition.enabled(deps.env);
@@ -316,7 +379,12 @@ export function startCron(deps: CronDeps): CronHandle | null {
       for (const task of tasks) {
         task.stop();
       }
-      await Promise.all([operationWorker.stop(), transactionObserver.stop()]);
+      walletWakes.stop();
+      await Promise.all([
+        operationWorker.stop(),
+        transactionObserver.stop(),
+        walletChainWatcher.stop(),
+      ]);
     },
   };
 }

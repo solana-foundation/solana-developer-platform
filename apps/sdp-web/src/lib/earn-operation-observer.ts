@@ -45,6 +45,13 @@ export class EarnOperationObserver {
   private consumers = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
+  /** A Retry-After the API sent applies to the caller, not one row: no batch reads before it. */
+  private retryAt = 0;
+  /**
+   * Hints that arrived while a batch was in flight: its response may predate the change (and end
+   * the watch on an older status), so each is read once more after it lands.
+   */
+  private readonly hintedDuringRead = new Set<string>();
 
   constructor(private readonly ports: ObserverPorts) {}
 
@@ -94,6 +101,25 @@ export class EarnOperationObserver {
     this.schedule();
   }
 
+  /**
+   * A pushed hint that the operation changed: read it in the next batch, watched or not, so the
+   * change shows within the observer's one-batch-a-second budget instead of on the feed's poll.
+   * Reading a hinted ID that is not this project's, or no longer exists, costs one missed read.
+   * A hint never shortens a failure's backoff or the API's Retry-After.
+   */
+  hint(id: string): void {
+    this.unavailable.delete(id);
+    this.retired.delete(id);
+    if (this.running) this.hintedDuringRead.add(id);
+    const watch = this.watches.get(id);
+    if (watch) {
+      if (watch.failures === 0) watch.nextAt = Math.min(watch.nextAt, Date.now());
+      this.schedule();
+      return;
+    }
+    this.recover([id]);
+  }
+
   /** Resolve disappeared active rows in bounded batches, including old completed withdrawals. */
   recover(ids: readonly string[]): void {
     for (const id of ids) {
@@ -111,12 +137,25 @@ export class EarnOperationObserver {
       if (this.watches.get(id) !== watch) continue;
       watch.failures += 1;
       const retryAfter = cause instanceof EarnApiError ? cause.retryAfterSeconds : undefined;
+      if (retryAfter !== undefined)
+        this.retryAt = Math.max(this.retryAt, Date.now() + retryAfter * 1_000);
       watch.nextAt =
         Date.now() +
         Math.max(
           Math.min(2 ** watch.failures * 1_000, MAX_RETRY_MS),
           retryAfter === undefined ? 0 : retryAfter * 1_000
         );
+    }
+  }
+
+  /** Queue another read for each row hinted while the batch was in flight. */
+  private replayHintsDuringRead(): void {
+    const hinted = [...this.hintedDuringRead];
+    this.hintedDuringRead.clear();
+    for (const id of hinted) {
+      const watch = this.watches.get(id);
+      if (watch === undefined) this.recover([id]);
+      else if (watch.failures === 0) watch.nextAt = Math.min(watch.nextAt, Date.now());
     }
   }
 
@@ -141,6 +180,10 @@ export class EarnOperationObserver {
       return;
     }
     const now = Date.now();
+    if (now < this.retryAt) {
+      this.schedule();
+      return;
+    }
     for (const [id, watch] of this.watches) {
       if (now - watch.startedAt >= WATCH_WINDOW_MS) {
         this.watches.delete(id);
@@ -195,6 +238,7 @@ export class EarnOperationObserver {
         });
     } finally {
       this.running = false;
+      this.replayHintsDuringRead();
       this.schedule();
     }
   }

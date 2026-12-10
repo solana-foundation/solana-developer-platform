@@ -272,7 +272,12 @@ export function WalletActivityTab({
           </Button>
         </div>
       ) : (
-        <WalletActivityTable rows={filters.visible} symbols={symbols} issued={issued} />
+        <WalletActivityTable
+          custodyWalletId={custodyWalletId}
+          rows={filters.visible}
+          symbols={symbols}
+          issued={issued}
+        />
       )}
       {filtered.length > pageSize ? (
         <ArrowPagination page={currentPage} pageCount={pageCount} onPageChange={filters.setPage} />

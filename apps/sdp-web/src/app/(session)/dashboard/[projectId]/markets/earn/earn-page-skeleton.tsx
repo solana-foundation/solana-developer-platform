@@ -9,7 +9,7 @@ import {
 import { useActiveEarnTab } from "./use-active-earn-tab";
 
 /**
- * Earn while it loads, drawn for the tab `?tab=` opens so a link to Movements does not load
+ * Earn while it loads, drawn for the tab `?tab=` opens so a link to Activity does not load
  * into the Strategies footprint, on the server too (`DashboardUrlStateProvider`). It picks the
  * tab the page does, so a stale `?tab=cash` loads Strategies, where the page lands.
  *

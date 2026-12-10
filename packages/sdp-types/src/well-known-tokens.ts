@@ -84,6 +84,10 @@ export const SOL_MINT = "So11111111111111111111111111111111111111112";
  */
 export const SOL_DECIMALS = 9;
 
+/** Receipt mint for the Veda devnet USDC test vault. */
+// biome-ignore lint/security/noSecrets: Public Veda vault share mint.
+export const VEDA_DEVNET_USDC_SHARE_MINT = "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV";
+
 /**
  * Curated catalogue of tokens offered as suggestions in pickers.
  *

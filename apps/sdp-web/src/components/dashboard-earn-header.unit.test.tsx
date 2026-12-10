@@ -42,6 +42,20 @@ describe("Markets dashboard headers", () => {
     expect(config.routeTabs).toBeUndefined();
   });
 
+  it("titles a strategy's record left under a way back to Earn, holding its mark's place", () => {
+    const config = getDashboardPageConfig("/dashboard/markets/earn/earn_strategy_1", t, []);
+
+    expect(config).toMatchObject({
+      title: "DashboardMarkets.strategyRecord.title",
+      titlePosition: "left",
+      backAction: { href: "/dashboard/markets/earn", label: "Shared.dashboardShell.earn" },
+      contentWidthClass: "max-w-page",
+    });
+    expect(config.titleMark).toBeDefined();
+    expect(config.headerTabs).toBeUndefined();
+    expect(config.maturityBadge).toBeUndefined();
+  });
+
   it("centers the shared Markets title over the Trades page column", () => {
     const config = getDashboardPageConfig("/dashboard/markets/dvp", t, []);
 

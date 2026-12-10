@@ -43,7 +43,7 @@ function strategy(overrides: Partial<HoldingsStrategy> = {}): HoldingsStrategy {
     feeSponsored: false,
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-01T00:00:00Z",
-    capabilities: { deposit: true, withdraw: true },
+    capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
     ...overrides,
   };
 }

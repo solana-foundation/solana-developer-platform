@@ -104,7 +104,7 @@ function looksLikeJwt(token: string): boolean {
 
 function writeLastUsed(db: DatabaseClient, keyId: string): Promise<void> {
   return db
-    .prepare(`UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?`)
+    .prepare(`UPDATE api_keys SET last_used_at = sdp_iso_now() WHERE id = ?`)
     .bind(keyId)
     .run()
     .then(() => {});

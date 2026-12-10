@@ -16,7 +16,7 @@ const INTEGRATIONS_EXAMPLE_PROVIDERS = [
     modes: [],
     unavailableModes: [
       { mode: "managed", reason: "custody_mode_not_allowed" },
-      { mode: "byok", reason: "custody_provider_not_in_release_channel" },
+      { mode: "byok", reason: "provider_not_entitled" },
     ],
     setup: { status: "not_connected" },
   },

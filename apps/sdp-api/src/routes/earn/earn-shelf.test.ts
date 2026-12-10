@@ -1,4 +1,10 @@
-import { type EarnShelf, earnShelfEntries, earnShelfPredicates } from "@sdp/types/earn-shelf";
+import {
+  type EarnShelf,
+  earnShelfEntries,
+  earnShelfPredicates,
+  hasEarnDepositTvl,
+  isComparableEarnTvlUsd,
+} from "@sdp/types/earn-shelf";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
@@ -125,5 +131,61 @@ describe("earnShelfPredicates", () => {
     expect(predicates.earnShelfEntries("devnet")).toEqual([
       { provider: "kamino", providerReference: "devnet-vault" },
     ]);
+  });
+});
+
+describe("mainnet deposit TVL policy", () => {
+  it.each([10_000_000, 10_000_000.01, 50_000_000])("admits reported USD TVL %s", (tvlUsd) => {
+    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(true);
+  });
+
+  it("admits a stored 9999999.9999999999 figure by rounding to the floor as a number", () => {
+    // The one eligibility decision reads stored figures as JavaScript numbers:
+    // parsing this decimal yields the double 10000000, exactly the floor. The
+    // listing filter must round the same way (see the postgres repository) so a
+    // row admission admits is never missing from a page.
+    expect(
+      hasEarnDepositTvl({
+        hostCluster: "mainnet-beta",
+        riskMetadata: { tvlUsd: Number("9999999.9999999999") },
+      })
+    ).toBe(true);
+  });
+
+  it.each([
+    undefined,
+    null,
+    0,
+    -1,
+    9_999_999.99,
+    "10000000",
+    true,
+    [],
+    {},
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    1e30,
+  ])("refuses unknown, malformed or insufficient mainnet USD TVL %j", (tvlUsd) => {
+    expect(hasEarnDepositTvl({ hostCluster: "mainnet-beta", riskMetadata: { tvlUsd } })).toBe(
+      false
+    );
+  });
+
+  it("exempts devnet test vaults, including when TVL is absent or small", () => {
+    for (const riskMetadata of [{}, { tvlUsd: 1 }]) {
+      expect(hasEarnDepositTvl({ hostCluster: "devnet", riskMetadata })).toBe(true);
+    }
+  });
+
+  it("compares only figures the stored schema could hold, so 1e30 is no figure at all", () => {
+    // Classification reads a figure beyond JavaScript's safe range as a
+    // metadata error rather than a huge balance (`missing_tvl`, never
+    // `low_tvl`), matching the schema's upper bound.
+    expect(isComparableEarnTvlUsd(1e30)).toBe(false);
+    expect(isComparableEarnTvlUsd(Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(isComparableEarnTvlUsd(9_999_999.99)).toBe(true);
+    expect(isComparableEarnTvlUsd(Number.NaN)).toBe(false);
+    expect(isComparableEarnTvlUsd(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(isComparableEarnTvlUsd("10000000")).toBe(false);
   });
 });

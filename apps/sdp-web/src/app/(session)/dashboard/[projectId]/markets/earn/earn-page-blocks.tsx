@@ -41,7 +41,7 @@ export function BalanceRefreshing({ className }: { className: string }) {
 /**
  * An Earn page's summary, as Payments sets a balance: a 13px label (an (i) after it when the
  * figure is withheld), the 40px hero figure 6px under it, then a rule and the 24px stat line.
- * Strategies and Customers both open with it, and `EarnSummarySkeleton` draws its footprint.
+ * Strategies opens with it, and `EarnSummarySkeleton` draws its footprint.
  */
 export function EarnSummary({
   figure,

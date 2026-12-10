@@ -1,5 +1,10 @@
 import type { EarnCoreTokenTotal } from "@sdp/types/earn-core";
-import { SOL_MINT, type WellKnownTokenSymbol, wellKnownMint } from "@sdp/types/well-known-tokens";
+import {
+  SOL_MINT,
+  WELL_KNOWN_TOKENS,
+  type WellKnownTokenSymbol,
+  wellKnownMint,
+} from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import {
@@ -26,10 +31,21 @@ function requiredMint(symbol: WellKnownTokenSymbol): string {
 
 const USDC_MINT = requiredMint("USDC");
 const USDG_MINT = requiredMint("USDG");
+const OUSD_MINT = requiredMint("OUSD");
 const UNKNOWN_MINT = "Unknown11111111111111111111111111111111111";
 const ISSUED_MINT = "Issued11111111111111111111111111111111111111";
 const SHARE_MINT = "Share1111111111111111111111111111111111111";
 const UNRECORDED_SHARE_MINT = "ShareUnrecorded11111111111111111111111111111";
+
+const mainnetUsdcVault = {
+  depositMints: [USDC_MINT],
+  provider: "kamino",
+  providerReference: "vault-a",
+  hostCluster: "mainnet-beta" as const,
+  status: "active" as const,
+  fundable: true,
+  capabilities: { deposit: true, withdraw: true },
+};
 
 describe("holdingsEarnedUsd", () => {
   function token(tokenMint: string, earned: string | null): EarnCoreTokenTotal {
@@ -270,8 +286,7 @@ function vocabulary(...known: string[]): VaultShareMintVocabulary {
   return { known: new Set(known), complete: true };
 }
 
-/** A shelf that cannot say yet and takes any stablecoin: mainnet before discovery reads. */
-const UNKNOWN_SHELF: HoldingsShelfScope = { strategyKeys: undefined, depositMints: "any" };
+const UNKNOWN_SHELF: HoldingsShelfScope = { strategyKeys: undefined, depositMints: undefined };
 
 function summarize({
   positions,
@@ -730,9 +745,9 @@ describe("the project's shelf", () => {
     shareMint: OFF_SHELF_SHARE_MINT,
     tokenValue: "50",
   });
-  const shelf = (depositMints: HoldingsShelfScope["depositMints"] = "any") => ({
+  const shelf = () => ({
     strategyKeys: new Set([ON_SHELF]),
-    depositMints,
+    depositMints: new Set([USDC_MINT]),
   });
 
   it("leaves a holding it no longer lists out of In strategies", () => {
@@ -775,23 +790,25 @@ describe("the project's shelf", () => {
     expect(summary.deployedValue).toBe("150");
   });
 
-  it("counts every USD stablecoin to deposit where a swap can fund one", () => {
+  it("counts only stablecoins the Mainnet picker can use for a deposit", () => {
     const summary = summarize({
       wallets: [
         wallet([
           { mint: USDC_MINT, uiAmount: "10" },
           { mint: USDG_MINT, uiAmount: "5" },
+          { mint: OUSD_MINT, uiAmount: "4" },
+          { mint: ISSUED_MINT, uiAmount: "20", usdPrice: 1 },
         ]),
       ],
       positions: [],
-      shelf: shelf("any"),
+      shelf: holdingsShelfScope("mainnet-beta", [mainnetUsdcVault], false),
     });
 
     expect(summary.depositableCash).toBe("15");
-    expect(summary.depositableCash).toBe(summary.availableCash);
+    expect(summary.availableCash).toBe("39");
   });
 
-  it("counts only the mints a strategy takes where none can", () => {
+  it("counts direct funding for a purchase that settles later", () => {
     const summary = summarize({
       wallets: [
         wallet([
@@ -800,7 +817,11 @@ describe("the project's shelf", () => {
         ]),
       ],
       positions: [],
-      shelf: shelf(new Set([USDC_MINT])),
+      shelf: holdingsShelfScope(
+        "mainnet-beta",
+        [{ ...mainnetUsdcVault, provider: "wisdomtree" }],
+        false
+      ),
     });
 
     expect(summary.availableCash).toBe("15");
@@ -820,41 +841,58 @@ describe("the project's shelf", () => {
 });
 
 describe("holdingsShelfScope", () => {
-  const strategies = [
-    { depositMints: [USDC_MINT], provider: "kamino", providerReference: "vault-a" },
-    { depositMints: [USDC_MINT, USDG_MINT], provider: "veda", providerReference: "vault-b" },
-  ];
-
-  it("takes any stablecoin on mainnet and lists the shelf's strategies", () => {
-    expect(holdingsShelfScope("mainnet-beta", strategies, false)).toEqual({
+  it("takes allowlisted swap sources and a strategy's own deposit mint on Mainnet", () => {
+    const ousdVault = {
+      ...mainnetUsdcVault,
+      depositMints: [OUSD_MINT],
+      provider: "veda",
+      providerReference: "vault-b",
+    };
+    expect(holdingsShelfScope("mainnet-beta", [mainnetUsdcVault, ousdVault], false)).toEqual({
       strategyKeys: new Set([
         earnStrategyReferenceKey("kamino", "vault-a"),
         earnStrategyReferenceKey("veda", "vault-b"),
       ]),
-      depositMints: "any",
+      depositMints: new Set([
+        USDC_MINT,
+        USDG_MINT,
+        requiredMint("PYUSD"),
+        requiredMint("USDT"),
+        OUSD_MINT,
+      ]),
     });
   });
 
-  it("takes only the shelf's deposit mints off mainnet", () => {
-    expect(holdingsShelfScope("devnet", strategies, false).depositMints).toEqual(
-      new Set([USDC_MINT, USDG_MINT])
-    );
+  it("takes only the Sandbox strategy's deposit mint even with mainnet rows present", () => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+    const devnetVault = {
+      ...mainnetUsdcVault,
+      depositMints: [usdc],
+      hostCluster: "devnet" as const,
+    };
+    expect(
+      holdingsShelfScope("devnet", [devnetVault, mainnetUsdcVault], false).depositMints
+    ).toEqual(new Set([usdc]));
   });
 
-  it("says nothing from an unread, failed, or empty shelf", () => {
-    expect(holdingsShelfScope("devnet", undefined, false)).toEqual({
+  it("withholds the funding mints from an unread or failed shelf", () => {
+    expect(holdingsShelfScope("mainnet-beta", undefined, false)).toEqual({
       strategyKeys: undefined,
       depositMints: undefined,
     });
     // A failed read's rows are stale, so they scope nothing.
-    expect(holdingsShelfScope("devnet", strategies, true)).toEqual({
+    expect(holdingsShelfScope("mainnet-beta", [mainnetUsdcVault], true)).toEqual({
       strategyKeys: undefined,
       depositMints: undefined,
     });
-    expect(holdingsShelfScope("mainnet-beta", [], false)).toEqual({
-      strategyKeys: undefined,
-      depositMints: "any",
-    });
+  });
+
+  it("offers no funding mints when the shelf has no strategy open for deposits", () => {
+    expect(holdingsShelfScope("mainnet-beta", [], false).depositMints).toEqual(new Set());
+    const withdrawOnly = { ...mainnetUsdcVault, capabilities: { deposit: false, withdraw: true } };
+    expect(holdingsShelfScope("mainnet-beta", [withdrawOnly], false).depositMints).toEqual(
+      new Set()
+    );
   });
 });
 

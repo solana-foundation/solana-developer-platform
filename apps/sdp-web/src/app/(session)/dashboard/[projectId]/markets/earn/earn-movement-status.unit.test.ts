@@ -6,17 +6,31 @@ import {
 } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
 import {
   type EarnMovement,
   earnCustodyStrategiesInFlight,
   earnInFlightMovementByPosition,
   earnMovementHolding,
   earnMovementStatus,
+  earnMovementStrategy,
   earnTopUpPosition,
   isEarnMovement,
   isEarnMovementInFlight,
+  movementAmountSign,
+  movementTokenAmount,
 } from "./earn-movement-status";
 import { earnStrategyReferenceKey } from "./earn-strategy";
+
+const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+
+const withdrawal = (overrides: Partial<Operation> = {}) =>
+  testEarnOperation({
+    id: "withdrawal-1",
+    kind: "earn.withdraw",
+    intent: { kind: "earn.withdraw", positionId: "position-kamino", amount: { kind: "all" } },
+    ...overrides,
+  });
 
 type Outcome = NonNullable<Operation["result"]>["settlementOutcome"];
 
@@ -25,11 +39,13 @@ type MovementStatus = EarnMovement["status"];
 function movement(
   kind: Operation["kind"],
   status: MovementStatus,
-  settlementOutcome: Outcome = null
-): EarnMovement<Pick<Operation, "kind" | "status" | "result">> {
+  settlementOutcome: Outcome = null,
+  error: Operation["error"] = null
+): EarnMovement<Pick<Operation, "kind" | "status" | "result" | "error">> {
   return {
     kind,
     status,
+    error,
     result:
       settlementOutcome === null
         ? null
@@ -62,6 +78,21 @@ describe("earnMovementStatus", () => {
     ["earn.withdraw", "cancelled", null, { word: "cancelled", tone: "neutral" }],
   ])("reads a %s that is %s (%s) as its word", (kind, status, outcome, expected) => {
     expect(earnMovementStatus(movement(kind, status, outcome))).toEqual(expected);
+  });
+
+  it("reads a transaction that expired before it ran as Expired, in either direction", () => {
+    const expired = { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" };
+    for (const kind of ["earn.deposit", "earn.withdraw"] as const) {
+      expect(earnMovementStatus(movement(kind, "failed", null, expired))).toEqual({
+        word: "expired",
+        tone: "neutral",
+      });
+    }
+    // Any other failure keeps its direction's word.
+    const refused = { code: "SIGNING_REJECTED", message: "The sponsor refused it" };
+    expect(earnMovementStatus(movement("earn.deposit", "failed", null, refused)).word).toBe(
+      "depositFailed"
+    );
   });
 });
 
@@ -119,6 +150,53 @@ describe("earnMovementHolding", () => {
     const gone = withdrawal("position-gone", "strategy-kamino");
     expect(earnMovementHolding(gone, strategies, positions).name).toBe("Kamino Vault USDC");
     expect(earnMovementHolding(gone, undefined, undefined).name).toBeUndefined();
+  });
+});
+
+describe("earnMovementStrategy", () => {
+  const strategies = [
+    { id: "strategy-kamino", provider: "kamino", providerReference: "vault-kamino" },
+    { id: "strategy-veda", provider: "veda", providerReference: "vault-kamino" },
+  ];
+  const positions = [
+    { id: "position-kamino", provider: "kamino", providerReference: "vault-kamino" },
+  ];
+  const exit = (positionId: string, strategyId?: string): Pick<Operation, "intent" | "result"> => ({
+    intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+    result:
+      strategyId === undefined
+        ? null
+        : {
+            positionId,
+            strategyId,
+            signature: null,
+            source: { walletId: "wallet" },
+            settledAmount: null,
+            settlementOutcome: null,
+          },
+  });
+
+  it("takes a deposit's strategy, and the one SDP recorded for a withdrawal", () => {
+    const deposit = testEarnOperation();
+    expect(earnMovementStrategy(deposit, strategies, positions)).toBe(strategies[0]);
+    expect(earnMovementStrategy(exit("position-gone", "strategy-veda"), strategies, [])).toBe(
+      strategies[1]
+    );
+  });
+
+  it("finds an unrecorded withdrawal's strategy through its position's provider and reference", () => {
+    // Both strategies share the vault reference; only the provider tells them apart.
+    expect(earnMovementStrategy(exit("position-kamino"), strategies, positions)).toBe(
+      strategies[0]
+    );
+    expect(earnMovementStrategy(exit("position-gone"), strategies, positions)).toBeUndefined();
+    expect(earnMovementStrategy(exit("position-kamino"), undefined, positions)).toBeUndefined();
+  });
+
+  it("names no strategy a recorded id misses, rather than guessing from the position", () => {
+    expect(
+      earnMovementStrategy(exit("position-kamino", "strategy-retired"), strategies, positions)
+    ).toBeUndefined();
   });
 });
 
@@ -259,6 +337,77 @@ describe("earnTopUpPosition", () => {
     expect(
       earnTopUpPosition(positions, undefined)(intent("strategy-kamino", { walletId: "wallet-1" }))
     ).toBeUndefined();
+  });
+});
+
+describe("movement rows", () => {
+  const result = (
+    overrides: Partial<NonNullable<Operation["result"]>>
+  ): NonNullable<Operation["result"]> => ({
+    positionId: "position-kamino",
+    signature: null,
+    source: { walletId: "wallet-1" },
+    settledAmount: null,
+    settlementOutcome: null,
+    ...overrides,
+  });
+
+  it("shows what was delivered, else the token amount asked", () => {
+    expect(movementTokenAmount(testEarnOperation())).toEqual({ mint: USDC, value: "250" });
+    expect(
+      movementTokenAmount(
+        withdrawal({
+          result: result({
+            settledAmount: { mint: USDC, value: "500.12" },
+            settlementOutcome: "delivered",
+          }),
+        })
+      )
+    ).toEqual({ mint: USDC, value: "500.12" });
+    // Asked in shares or as everything, a withdrawal names no token amount until it delivers.
+    expect(movementTokenAmount(withdrawal())).toBeUndefined();
+    expect(
+      movementTokenAmount(
+        withdrawal({
+          intent: {
+            kind: "earn.withdraw",
+            positionId: "position-kamino",
+            amount: { kind: "shares", value: "12.5" },
+          },
+        })
+      )
+    ).toBeUndefined();
+    // A recovery's settled amount is the shares it returned, never proceeds.
+    expect(
+      movementTokenAmount(
+        withdrawal({
+          result: result({
+            settledAmount: { mint: "share-kamino", value: "119.5" },
+            settlementOutcome: "recovered",
+          }),
+        })
+      )
+    ).toBeUndefined();
+  });
+
+  it("signs a deposit out of the wallet and a withdrawal back into it", () => {
+    expect(movementAmountSign(testEarnOperation())).toBe("−");
+    expect(movementAmountSign(testEarnOperation({ status: "settling" }))).toBe("−");
+    expect(movementAmountSign(withdrawal())).toBe("+");
+  });
+
+  it("leaves a movement that moved nothing unsigned", () => {
+    expect(movementAmountSign(testEarnOperation({ status: "failed" }))).toBe("");
+    expect(movementAmountSign(testEarnOperation({ status: "cancelled" }))).toBe("");
+    // A queued request the provider cancelled returned the shares; nothing was paid out.
+    expect(
+      movementAmountSign(
+        withdrawal({ status: "cancelled", result: result({ settlementOutcome: "cancelled" }) })
+      )
+    ).toBe("");
+    expect(
+      movementAmountSign(withdrawal({ result: result({ settlementOutcome: "recovered" }) }))
+    ).toBe("");
   });
 });
 

@@ -255,7 +255,7 @@ export const createApiKeyRequestSchema = apiKeyCreateSchemaBase
     }),
     grants: withOpenApi(apiKeyGrantsSchema, {
       description:
-        "The actions the key holds, `module.verb`. Required; an empty list grants nothing. Unknown actions, and actions no API key may hold (`api_keys.*`, `members.*`, `organizations.manage`, `projects.manage`, any `*.configure`), are refused with 400, as are actions of a module this deployment's release channel does not run. You can grant only actions you hold yourself.",
+        "The actions the key holds, `module.verb`. Required; an empty list grants nothing. Unknown actions, and actions no API key may hold (`api_keys.*`, `members.*`, `organizations.*`, `projects.*`, any `*.configure`), are refused with 400, as are actions of a module this deployment's release channel does not run. You can grant only actions you hold yourself.",
       example: ["transfers.execute", "counterparties.read", "wallets.read"],
     }),
     walletScope: withOpenApi(apiKeyCreateSchemaBase.shape.walletScope, {

@@ -402,7 +402,6 @@ export function DashboardShell({
   flags: DashboardFlags;
 }) {
   const {
-    assetProfiles: assetProfilesEnabled,
     compliance: complianceEnabled,
     custody: custodyEnabled,
     dvp: dvpEnabled,
@@ -553,8 +552,14 @@ export function DashboardShell({
       </span>
     </Badge>
   );
-  // A page's own actions (a wallet's star) sit before the route's action, in the same slot.
-  const pageActions = activeTitleOverride?.actions;
+  // A page's own actions (a wallet's star) sit before the route's action, in the same slot; the
+  // route holds their place until the page names itself.
+  const actionPlaceholder =
+    pageConfig.actionPlaceholder &&
+    dashboardAccess.capabilities[pageConfig.actionPlaceholder.capability]
+      ? pageConfig.actionPlaceholder.node
+      : undefined;
+  const pageActions = activeTitleOverride ? activeTitleOverride.actions : actionPlaceholder;
   const slotItems = [pageActions, routeAction, readOnlyBadge].filter(Boolean);
   const headerAction =
     slotItems.length > 1 ? (
@@ -886,10 +891,7 @@ export function DashboardShell({
                       aria-live="polite"
                     >
                       <span className="sr-only">{t("Shared.dashboardShell.loadingDashboard")}</span>
-                      <PageLoadingComponent
-                        assetProfilesEnabled={assetProfilesEnabled}
-                        flags={flags}
-                      />
+                      <PageLoadingComponent flags={flags} />
                     </div>
                   ) : (
                     children

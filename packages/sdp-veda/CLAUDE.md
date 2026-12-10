@@ -378,7 +378,10 @@ deposit 3, exit quote 3 (first per window), exit build 2.
 `devnet-queued-withdrawal.json`: options 8 cold and 2 warm, preview 3 then 2,
 request build 2, sponsored first request 4, finalized request read 9 cold and 2
 warm. A change that adds a request fails it; change the pinned counts only with
-the before/after stated.
+the before/after stated. The sponsored first request also pins its compiled
+size, 1097 bytes before SDP's memo: the 1232-byte packet has room for the
+compact binding (66), not the full one (151); see
+`apps/sdp-api/src/routes/earn/CLAUDE.md`.
 
 `sdk.smoke.test.ts` is an env-gated live-RPC diagnostic, skipped when unset. It takes its deployment from the environment
 (rather than `VEDA_DEPLOYMENTS`) so it can exercise a candidate deployment

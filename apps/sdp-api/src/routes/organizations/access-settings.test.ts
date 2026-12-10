@@ -77,7 +77,7 @@ async function seedMemberWithProject(): Promise<void> {
 }
 
 function get(headers: Record<string, string>) {
-  return app.request(`/v1/organizations/${ORGANIZATION_ID}`, { headers }, env);
+  return app.request("/v1/integrations", { headers }, env);
 }
 
 /** Settings are written by a signed-in organization admin, never a key (HOO-2099). */

@@ -2,16 +2,18 @@ import {
   earnStrategyParticipationSchema,
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
 } from "@sdp/types/earn-participation";
+import { earnShelfEntries } from "@sdp/types/earn-shelf";
 import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
-import { mapToEarnStrategy } from "./strategy-catalogue";
+import { earnShelfAdmission, mapToEarnStrategy } from "./strategy-catalogue";
 
 const hastraRow: EarnStrategyRow = {
   id: "earn_strategy_hastra_prime",
   provider: "hastra",
   provider_reference: "3b8X44fLF9ooXaUm3hhSgjpmVs6rZZ3pPoGnGahc3Uu7",
   name: "Hastra PRIME",
+  display_name: "Hastra PRIME",
   source_kind: "rwa",
   underlying_source: "figure-democratized-prime-home-equity",
   deposit_mints: ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"],
@@ -46,6 +48,60 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
         JUPITER_SWAP_API_KEY: "jup_test_key",
       }).withdrawalSlippage
     ).toEqual({ quoteRequired: true, defaultToleranceBps: 50 });
+  });
+});
+
+describe("earnShelfAdmission", () => {
+  // A real shelf entry, so the TVL classification is reached without mocking
+  // the shelf: the row is listed and only its TVL figure decides.
+  const entry = earnShelfEntries("mainnet-beta").find(({ provider }) => provider === "kamino");
+  if (entry === undefined) throw new Error("Expected a mainnet Kamino shelf entry");
+  const row = (riskMetadata: EarnStrategyRow["risk_metadata"]): EarnStrategyRow => ({
+    ...hastraRow,
+    provider: entry.provider,
+    provider_reference: entry.providerReference,
+    risk_metadata: riskMetadata,
+  });
+
+  it("admits a figure at or above the floor", () => {
+    expect(earnShelfAdmission(row({ tvlUsd: 10_000_000 }))).toBe("listed");
+    expect(earnShelfAdmission(row({ tvlUsd: 10_000_000.01 }))).toBe("listed");
+  });
+
+  it("classifies a comparable figure below the floor as low_tvl", () => {
+    expect(earnShelfAdmission(row({ tvlUsd: 9_999_999.99 }))).toBe("low_tvl");
+    expect(earnShelfAdmission(row({ tvlUsd: 0 }))).toBe("low_tvl");
+  });
+
+  it.each([
+    undefined,
+    null,
+    "10000000",
+    true,
+    [],
+    {},
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    // Above JavaScript's safe range the figure is a metadata error, not a
+    // huge balance: it says nothing about vault size, so it is no figure to
+    // compare — never `low_tvl`.
+    1e30,
+  ])("classifies a figure admission cannot compare as missing_tvl: %j", (tvlUsd) => {
+    expect(earnShelfAdmission(row({ tvlUsd }))).toBe("missing_tvl");
+  });
+
+  it("exempts a devnet shelf row from the floor", () => {
+    const devnetEntry = earnShelfEntries("devnet").find(({ provider }) => provider === "kamino");
+    if (devnetEntry === undefined) throw new Error("Expected a devnet Kamino shelf entry");
+    expect(
+      earnShelfAdmission({
+        ...hastraRow,
+        host_cluster: "devnet",
+        provider: devnetEntry.provider,
+        provider_reference: devnetEntry.providerReference,
+        risk_metadata: {},
+      })
+    ).toBe("listed");
   });
 });
 

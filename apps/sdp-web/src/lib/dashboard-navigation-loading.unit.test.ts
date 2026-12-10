@@ -28,6 +28,7 @@ describe("dashboard loading route", () => {
     ["/dashboard/payments/recurring/payment-1", "recurring-payment-detail"],
     ["/dashboard/markets", "markets-overview"],
     ["/dashboard/markets/earn", "earn"],
+    ["/dashboard/markets/earn/earn_strategy_1", "earn-strategy"],
     ["/dashboard/tokens", "token-holdings"],
     ["/dashboard/api-keys", "api-keys-list"],
     ["/dashboard/api-keys/new", "api-key-new"],
@@ -52,6 +53,7 @@ describe("dashboard loading route", () => {
     "/dashboard/unknown",
     "/dashboard/walletsmith",
     "/dashboard/accounts",
+    "/dashboard/markets/earn/earn_strategy_1/extra",
     "/dashboard/account/security",
     "/sign-in",
   ])("does not invent a fallback for unsupported route %s", (pathname) => {
@@ -93,6 +95,12 @@ describe("dashboard navigation active state", () => {
       expect(isDashboardNavItemActive(pathname, "/dashboard/markets")).toBe(true);
     }
   );
+
+  it("keeps Earn active on a strategy's record page", () => {
+    expect(
+      isDashboardNavItemActive("/dashboard/markets/earn/earn_strategy_1", "/dashboard/markets/earn")
+    ).toBe(true);
+  });
 
   it("keeps each Markets child active only on its own route", () => {
     expect(isDashboardNavItemActive("/dashboard/markets/earn", "/dashboard/markets/earn")).toBe(

@@ -73,6 +73,7 @@ export const ACTION_MODULES = {
   // Core administration
   api_keys: { owner: "core", verbs: ["read", "manage"] },
   projects: { owner: "core", verbs: ["read", "manage"] },
+  integrations: { owner: "core", verbs: ["read"] },
   members: { owner: "core", verbs: ["read", "manage"] },
   organizations: { owner: "core", verbs: ["read", "manage"] },
   // Dashboard feedback to the SDP team (an email through Iterable): a person, never a key.
@@ -179,15 +180,15 @@ function isApiKeyForbiddenAction(action: Action): boolean {
     module === "api_keys" ||
     module === "members" ||
     module === "feedback" ||
-    action === "organizations.manage" ||
-    action === "projects.manage" ||
+    module === "organizations" ||
+    module === "projects" ||
     actionVerbOf(action) === "configure"
   );
 }
 
 /**
  * Actions an API key may never hold: key, member, organization and project
- * administration, dashboard feedback, and every provider or credential setup. Key create and
+ * administration, organization and project reads, dashboard feedback, and every provider or credential setup. Key create and
  * update refuse them, and authorization refuses them for a key even when a
  * stored row names one.
  */
@@ -202,7 +203,7 @@ export const API_KEY_GRANTABLE_ACTIONS: readonly Action[] = ACTIONS.filter(
  * Action modules of the families kept out of every public surface
  * (organization administration; see AGENTS.md, "Public vs internal
  * surfaces"): the public OpenAPI document, its grant enum, the docs and the
- * AI resources never name their actions. Keys may still hold them.
+ * AI resources never name their actions. Keys never hold them either.
  */
 export const HIDDEN_ACTION_MODULES = [
   "organizations",

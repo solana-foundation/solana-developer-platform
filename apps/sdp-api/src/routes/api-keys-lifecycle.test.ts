@@ -6,6 +6,7 @@ import { getDb } from "@/db/client";
 import { createPostgresCustodyProposalsRepository } from "@/db/repositories/custody-proposals.repository.postgres";
 import { app } from "@/index";
 import { createTenantScope } from "@/lib/tenant-scope";
+import { scheduleApiKeyLastUsedUpdate } from "@/middleware/auth";
 import { getLogger } from "@/runtime/logger";
 import { ApiKeyService } from "@/services/api-key.service";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
@@ -668,6 +669,42 @@ describe("API key lifecycle", () => {
     });
   });
 
+  it("reports a used key's creation and last use as ISO 8601 UTC", async () => {
+    const created = await app.request(
+      "/v1/api-keys",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Timestamped key",
+          grants: ["counterparties.read"],
+          walletScope: "all",
+        }),
+      },
+      env
+    );
+    expect(created.status).toBe(201);
+    const { apiKey } = z
+      .object({ data: z.object({ apiKey: z.object({ id: z.string(), key: z.string() }) }) })
+      .parse(await created.json()).data;
+    const used = await app.request(
+      "/v1/counterparties",
+      { headers: { Authorization: `Bearer ${apiKey.key}` } },
+      env
+    );
+    expect(used.status).toBe(200);
+    // The request records its use in the background; this joins that write.
+    await scheduleApiKeyLastUsedUpdate(getDb(env), apiKey.id);
+
+    const detail = await app.request(`/v1/api-keys/${apiKey.id}`, { headers }, env);
+
+    expect(detail.status).toBe(200);
+    const timestamps = z.object({
+      data: z.object({ createdAt: z.iso.datetime(), lastUsedAt: z.iso.datetime() }),
+    });
+    expect(timestamps.safeParse(await detail.json()).error).toBeUndefined();
+  });
+
   it.each([
     ["role", "api_developer"],
     ["permissions", ["payments:read"]],
@@ -689,6 +726,30 @@ describe("API key lifecycle", () => {
         .parse(await response.json());
       expect(body.error.message).toContain(`${field} is no longer accepted: send grants`);
       expect((await readKey(TARGET_KEY_ID))?.grants).toEqual(["transfers.execute"]);
+    }
+  );
+
+  it.each(["projects.read", "organizations.read"])(
+    "refuses to create a key holding %s, and stores none",
+    async (grant) => {
+      const response = await app.request(
+        "/v1/api-keys",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ name: "Forbidden reader", grants: [grant], walletScope: "all" }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(400);
+      const body = z
+        .object({ error: z.object({ message: z.string() }) })
+        .parse(await response.json());
+      expect(body.error.message).toContain(`API keys cannot hold: ${grant}`);
+      expect(
+        await getDb(env).queryMany("SELECT id FROM api_keys WHERE name = 'Forbidden reader'")
+      ).toEqual([]);
     }
   );
 });

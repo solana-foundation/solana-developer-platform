@@ -20,7 +20,7 @@ export type EarnTabId = (typeof EARN_TABS)[number]["id"];
  */
 export const EARN_MOVEMENT_PARAM = "transaction";
 
-/** The query parameter that preselects a strategy on the Integration tab. */
+/** The query parameter that preselects a strategy on the Embed tab. */
 export const EARN_STRATEGY_PARAM = "strategy";
 
 /**
@@ -43,6 +43,22 @@ export function earnTabHref(tab: EarnTabId, params?: Readonly<Record<string, str
   return search === ""
     ? DASHBOARD_MARKETS_SUBNAV_HREFS.earn
     : `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}?${search}`;
+}
+
+/**
+ * The href of one strategy's record page, project-less like every dashboard href.
+ *
+ * @param strategyId - The strategy's id, as discovery returns it.
+ * @returns The record page's href.
+ *
+ * @example
+ * ```ts
+ * earnStrategyHref("earn_strategy_1");
+ * // "/dashboard/markets/earn/earn_strategy_1"
+ * ```
+ */
+export function earnStrategyHref(strategyId: string): string {
+  return `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/${encodeURIComponent(strategyId)}`;
 }
 
 /**

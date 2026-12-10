@@ -18,7 +18,10 @@ export type EarnTableColumns = HoldingsTableColumns | typeof CUSTOMER_WALLET_COL
 /** Hidden until the work area is 672px wide (`@2xl`). */
 export const EARN_WIDE_ONLY_COLUMN = "hidden @2xl:table-cell";
 
-/** A table set on the page: the design's 12px bleed, so cell text lines up with the title. */
+/**
+ * A table set on the page with a 12px bleed, so cell text lines up with the title. The current
+ * design sets its tables flush instead, as Customers does (`CUSTOMER_TABLE_FRAME`).
+ */
 export const EARN_TABLE_FRAME = "min-w-0 -mx-3";
 
 /** The borderless design-system table, laid out by its columns' fixed widths. */

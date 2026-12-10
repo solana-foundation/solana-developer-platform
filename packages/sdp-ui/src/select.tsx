@@ -24,6 +24,8 @@ interface UiSelectProps {
   /** The trigger's id, so a `<label htmlFor>` can name it. */
   id?: string;
   ariaLabel?: string;
+  /** Optional trigger text when the menu option includes extra detail. */
+  valueLabel?: ReactNode;
   /** Id of the element that describes the trigger, such as a hint below it. */
   ariaDescribedBy?: string;
   /** Form field name; renders a hidden input so the value submits with a native form. */
@@ -41,6 +43,8 @@ interface UiSelectProps {
   textSize?: "field" | "body";
   disabled?: boolean;
   className?: string;
+  /** Extra styles for the portaled option list. */
+  popupClassName?: string;
   /** Persistent leading icon on the trigger only (not repeated on each option). */
   iconLeft?: ReactNode;
   /** Muted trailing content rendered inside the trigger (before the chevron). */
@@ -78,6 +82,7 @@ function collectItemLabels(children: ReactNode): Record<string, ReactNode> {
 function Select({
   id,
   ariaLabel,
+  valueLabel,
   ariaDescribedBy,
   name,
   defaultValue,
@@ -88,6 +93,7 @@ function Select({
   textSize = "field",
   disabled,
   className,
+  popupClassName,
   iconLeft,
   trailing,
   children,
@@ -132,7 +138,9 @@ function Select({
             textSize === "body" ? "text-body" : "text-field"
           )}
           placeholder={<span className="text-[var(--input-placeholder-color)]">{placeholder}</span>}
-        />
+        >
+          {valueLabel}
+        </BaseSelect.Value>
         {trailing && (
           <span className="pointer-events-none relative shrink-0 text-xs text-tertiary">
             {trailing}
@@ -144,7 +152,12 @@ function Select({
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner className="z-50" sideOffset={4} alignItemWithTrigger={false}>
-          <BaseSelect.Popup className="max-h-[var(--available-height)] min-w-[var(--anchor-width)] overflow-y-auto rounded-xl border border-border-default bg-surface-raised p-1 shadow-lg outline-none">
+          <BaseSelect.Popup
+            className={cn(
+              "max-h-[var(--available-height)] min-w-[var(--anchor-width)] overflow-y-auto rounded-xl border border-border-default bg-surface-raised p-1 shadow-lg outline-none",
+              popupClassName
+            )}
+          >
             {children}
           </BaseSelect.Popup>
         </BaseSelect.Positioner>
@@ -172,4 +185,9 @@ function SelectItem({ value, children, className, disabled }: UiSelectItemProps)
   );
 }
 
-export { Select, SelectItem, triggerSizeClassName };
+/** A rule between groups of options, such as a list's items and the actions after them. */
+function SelectSeparator({ className }: { className?: string }) {
+  return <BaseSelect.Separator className={cn("mx-1 my-1 h-px bg-border-default", className)} />;
+}
+
+export { Select, SelectItem, SelectSeparator, triggerSizeClassName };

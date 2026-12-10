@@ -24,7 +24,7 @@ const FALLBACK_KEY = custodyQueryKeys.walletCardBalanceFallback({ walletId: WALL
 const USDC = WELL_KNOWN_TOKENS.USDC;
 const SHARED_READ_PATH = "/api/dashboard/wallets?includeBalances=true&view=summary";
 
-/** A devnet USDC holding: the API prices nothing off mainnet, so the card values it by its mint. */
+/** A USDC holding the API left unpriced: the card values it by its mint. */
 function usdcBalance(uiAmount: number) {
   return {
     token: USDC.symbol,

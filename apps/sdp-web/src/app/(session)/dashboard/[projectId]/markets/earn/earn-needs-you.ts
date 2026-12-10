@@ -51,9 +51,7 @@ function isNewer(candidate: Operation, current: Operation | undefined): boolean 
  * A preparation closed unsigned is not listed: nothing moved, and the dialog leaves it
  * `prepared`. The feed holds active work, the newest page of history and any older page a
  * reader loaded, so a failure older than what it holds drops out until Movements loads its
- * page. A queued request past its payment date is not listed either: every
- * open request reads `settling`, so no read tells it apart from one inside its window
- * (PRO-2695).
+ * page. PRO-2711 adds one row per expired request from `result.withdrawalRequest`.
  *
  * @param operations - The shared feed's operations.
  * @returns The waiting items, oldest first.

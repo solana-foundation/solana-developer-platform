@@ -58,7 +58,7 @@ function strategy(): EarnCoreStrategy {
       observedAt: null,
       source: { provider: "kamino", providerReference: "vault" },
     },
-    capabilities: { deposit: true, withdraw: true },
+    capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
   };
 }
 
@@ -84,6 +84,57 @@ describe("Earn core client", () => {
     );
     await expect(client.discovery()).rejects.toThrow();
   });
+
+  it("accepts a pre-gate API response whose capabilities omit the eligibility field", async () => {
+    // An API-only rollback predates the deposit-eligibility capability: absence
+    // reads as ungated, and the rest of the row still validates.
+    const row = {
+      ...strategy(),
+      capabilities: { deposit: true, withdraw: true },
+    };
+    const client = createEarnClient(async () =>
+      Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
+    );
+    const result = await client.discovery();
+    expect(result.strategies[0].capabilities.depositEligibilityOnboarding).toBeUndefined();
+  });
+
+  it("carries the issuer's onboarding destination through the boundary", async () => {
+    const onboarding = {
+      label: "WisdomTree Connect",
+      url: "https://www.wisdomtreeconnect.com",
+    };
+    const row = {
+      ...strategy(),
+      capabilities: {
+        deposit: true,
+        withdraw: true,
+        depositEligibilityOnboarding: onboarding,
+      },
+    };
+    const client = createEarnClient(async () =>
+      Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
+    );
+    const result = await client.discovery();
+    expect(result.strategies[0].capabilities.depositEligibilityOnboarding).toEqual(onboarding);
+  });
+
+  it.each(["http://issuer.example/onboarding", "javascript:alert(1)"])(
+    "rejects unsafe onboarding URL %s",
+    async (url) => {
+      const row = {
+        ...strategy(),
+        capabilities: {
+          ...strategy().capabilities,
+          depositEligibilityOnboarding: { label: "Issuer", url },
+        },
+      };
+      const client = createEarnClient(async () =>
+        Response.json({ data: { strategies: [row], total: 1, page: 1, pageSize: 100 } })
+      );
+      await expect(client.discovery()).rejects.toThrow();
+    }
+  );
 
   it("rejects unsafe terms links at the dashboard response boundary", async () => {
     const row = { ...strategy(), termsUrl: "javascript:alert(1)" };
