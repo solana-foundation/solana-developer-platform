@@ -18,11 +18,11 @@ import {
   seedStoredProviderCredential,
 } from "@/test/helpers/migration-db";
 
-const migrationFile = "0263_deactivate_unfingerprinted_credentials.sql";
+const migrationFile = "0264_deactivate_unfingerprinted_credentials.sql";
 const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
-const ORG = "org_0263";
-const SANDBOX = "proj_0263";
-const PRODUCTION = "proj_0263_production";
+const ORG = "org_0264";
+const SANDBOX = "proj_0264";
+const PRODUCTION = "proj_0264_production";
 const FINGERPRINT_CHECK = "provider_credentials_credential_fingerprint_check";
 const VAULT_CHECK = "custody_connections_fireblocks_vault_check";
 /** A rollback window still open when the migration runs. */
@@ -41,7 +41,7 @@ async function seedSecretManagerCredential(
        id, organization_id, project_id, provider, label, scope, source, storage_backend,
        secret_ref, secret_version_ref, status, created_by
      ) VALUES ($1, $2, $3, $4, $1, 'project', 'stored', 'gcp_secret_manager',
-               $5, $6, $7, 'user_0263')`,
+               $5, $6, $7, 'user_0264')`,
     [
       id,
       ORG,
@@ -64,7 +64,7 @@ async function seedStored(
     label: id,
     organizationId: ORG,
     projectId,
-    userId: "user_0263",
+    userId: "user_0264",
     provider,
   });
 }
@@ -150,14 +150,14 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  await seedOrgProject(client, "0263");
+  await seedOrgProject(client, "0264");
 });
 
 afterEach(async () => {
   await client.query("ROLLBACK");
 });
 
-describe("0263 deactivate unfingerprinted credentials", () => {
+describe("0264 deactivate unfingerprinted credentials", () => {
   beforeEach(async () => {
     await seedStored("pcred_privy_active", "privy", SANDBOX);
     await seedConnection(
@@ -353,7 +353,7 @@ describe("0263 deactivate unfingerprinted credentials", () => {
   });
 });
 
-describe("0263 on a Connection the API would refuse to deactivate", () => {
+describe("0264 on a Connection the API would refuse to deactivate", () => {
   it.each([
     ["an active Connection with an active wallet", "active", null, "active"],
     ["a failed Connection with an active wallet", "failed", null, "active"],
