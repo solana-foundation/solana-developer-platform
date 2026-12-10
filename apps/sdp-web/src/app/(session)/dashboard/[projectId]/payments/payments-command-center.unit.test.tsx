@@ -15,28 +15,20 @@ describe("payments command center", () => {
     expect(activityTransferTypes(true)).toEqual(["transfer", "onramp", "offramp"]);
   });
 
-  it("names fiat and screening on the Pay and Deposit lines only where their modules run", () => {
-    // Stable runs neither Ramps nor Compliance, and its tiles offered both.
+  it("names fiat on the Pay and Deposit lines only where Ramps runs", () => {
+    // Stable does not run Ramps, and its tiles offered it.
     const lines = getMessages("en").DashboardPayments.newDesign.commandCenter;
-    expect(payLineKey({ ramps: false, compliance: false })).toBe(
+    expect(payLineKey(false)).toBe(
       "DashboardPayments.newDesign.commandCenter.payDescriptionOnchain"
     );
-    expect(payLineKey({ ramps: true, compliance: false })).toBe(
-      "DashboardPayments.newDesign.commandCenter.payDescriptionFiat"
-    );
-    expect(payLineKey({ ramps: false, compliance: true })).toBe(
-      "DashboardPayments.newDesign.commandCenter.payDescriptionChecked"
-    );
-    expect(payLineKey({ ramps: true, compliance: true })).toBe(
-      "DashboardPayments.newDesign.commandCenter.payDescription"
-    );
+    expect(payLineKey(true)).toBe("DashboardPayments.newDesign.commandCenter.payDescriptionFiat");
     expect(depositLineKey(false)).toBe(
       "DashboardPayments.newDesign.commandCenter.depositDescriptionOnchain"
     );
     expect(depositLineKey(true)).toBe(
       "DashboardPayments.newDesign.commandCenter.depositDescription"
     );
-    expect(lines.payDescriptionOnchain).not.toMatch(/fiat|check/i);
+    expect(lines.payDescriptionOnchain).not.toMatch(/fiat/i);
     expect(lines.depositDescriptionOnchain).not.toMatch(/fiat|ramp/i);
   });
 

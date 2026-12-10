@@ -55,10 +55,11 @@ async function seedContainer(suffix: string, due = NOW): Promise<string> {
   await getDb(env).execute(
     `INSERT INTO provider_credentials
        (id, organization_id, project_id, provider, label, scope, source, storage_backend,
-        secret_ref, secret_version_ref, status, created_by, secret_next_scan_at)
+        secret_ref, secret_version_ref, credential_fingerprint, status, created_by,
+        secret_next_scan_at)
      VALUES (?, ?, ?, 'privy', 'Schedule prototype', 'project', 'stored',
-             'gcp_secret_manager', ?, ?, 'pending', ?, ?::timestamptz)`,
-    [id, ORG, PROJECT, parent, `${parent}/versions/1`, USER, due.toISOString()]
+             'gcp_secret_manager', ?, ?, ?, 'pending', ?, ?::timestamptz)`,
+    [id, ORG, PROJECT, parent, `${parent}/versions/1`, `sha256:${id}`, USER, due.toISOString()]
   );
   return parent;
 }
@@ -255,9 +256,11 @@ describe("single-column container scan scheduling", () => {
     await getDb(env).execute(
       `INSERT INTO provider_credentials
          (id, organization_id, project_id, provider, label, scope, source, storage_backend,
-          secret_ref, secret_version_ref, status, created_by, credential_version, rotated_from_provider_credential_id)
+          secret_ref, secret_version_ref, credential_fingerprint, status, created_by,
+          credential_version, rotated_from_provider_credential_id)
        VALUES ('pcred_scan_schedule_current', ?, ?, 'privy', 'Current', 'project', 'stored',
-               'gcp_secret_manager', ?, ?, 'active', ?, 2, 'pcred_scan_schedule_retired_owner')`,
+               'gcp_secret_manager', ?, ?, 'sha256:pcred_scan_schedule_retired_owner', 'active',
+               ?, 2, 'pcred_scan_schedule_retired_owner')`,
       [ORG, PROJECT, parent, `${parent}/versions/2`, USER]
     );
     await getDb(env).execute("UPDATE organizations SET status = 'deleted' WHERE id = ?", [ORG]);

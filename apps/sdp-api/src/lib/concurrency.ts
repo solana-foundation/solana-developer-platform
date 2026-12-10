@@ -1,9 +1,9 @@
 /**
  * Bounded-concurrency mapping over an item list.
  *
- * Fan-outs to paid upstreams (RPC providers, ramp providers, compliance
- * vendors) must never scale their in-flight request count with attacker- or
- * data-controlled list sizes; this is the shared bound they run through.
+ * Fan-outs to paid upstreams (RPC providers, ramp providers) must never
+ * scale their in-flight request count with attacker- or data-controlled list
+ * sizes; this is the shared bound they run through.
  */
 
 /**

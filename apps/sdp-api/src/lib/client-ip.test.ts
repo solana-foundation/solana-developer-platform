@@ -45,7 +45,7 @@ describe("resolveClientIp", () => {
     expect(resolveClientIp(headers, {})).toBeNull();
   });
 
-  it("uses first-hop proxy behavior only after a self-hosted operator opts in", () => {
+  it("uses first-hop proxy behavior only after an operator opts in", () => {
     const headers = new Headers({
       "x-forwarded-for": "203.0.113.10, 192.0.2.20",
     });

@@ -8,7 +8,6 @@ import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 const GATED_SURFACE_MODULES = {
   issuance: "issuance",
   markets: "markets",
-  compliance: "compliance",
   ramps: "ramps",
   subscriptions: "subscriptions",
 } as const satisfies Record<string, SdpModule>;

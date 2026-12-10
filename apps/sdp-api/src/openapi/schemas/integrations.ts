@@ -20,7 +20,6 @@ const INTEGRATIONS_EXAMPLE_PROVIDERS = [
     ],
     setup: { status: "not_connected" },
   },
-  { family: "compliance", provider: "range", available: true },
   { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_entitled" },
   { family: "earn", provider: "kamino", available: true },
   { family: "rpc", provider: "helius", available: true },

@@ -30,7 +30,6 @@ import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import { CUSTODY_PROVIDERS, STAGED_PROVIDER_REFUSAL_REASONS } from "@sdp/types/custody";
 import type { PaymentRampEstimate } from "@sdp/types/payments";
 import {
-  COMPLIANCE_PROVIDERS,
   EARN_PROVIDERS,
   type OrganizationProviderAvailabilityResponse,
   type ProviderAvailabilityEntry,
@@ -63,7 +62,6 @@ const FANOUT_AVAILABILITY: OrganizationProviderAvailabilityResponse = {
   tier: "individual",
   providers: {
     custody: unavailableEntries(CUSTODY_PROVIDERS),
-    compliance: unavailableEntries(COMPLIANCE_PROVIDERS),
     ramps: unavailableEntries(RAMP_PROVIDERS),
     earn: unavailableEntries(EARN_PROVIDERS),
   },

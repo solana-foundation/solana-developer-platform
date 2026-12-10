@@ -1,142 +1,128 @@
 // @vitest-environment jsdom
 
-import type { CounterpartyAccount } from "@sdp/types/counterparties";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ComplianceSnapshot } from "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.types";
-import { getMessages } from "@/i18n/messages";
-import { I18nProvider } from "@/i18n/provider";
+import { cryptoWalletAccount } from "@/test/counterparty-accounts";
+import {
+  dashboardErrorResponse,
+  sentDashboardRequests,
+  stubDashboardFetch,
+} from "@/test/dashboard-fetch";
+import { EnglishI18n } from "@/test/i18n";
+import { required } from "@/test/required";
 import { NewSolanaAddressForm } from "./new-solana-address-form";
-import * as addressScreening from "./use-address-screening";
-
-const screening = vi.hoisted(() => ({
-  next: null as ComplianceSnapshot | null,
-  enabled: true,
-  calls: 0,
-}));
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock(
-  "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data",
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import("@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data")
-    >()),
-    runComplianceCheck: vi.fn(async () => {
-      screening.calls += 1;
-      return screening.next;
-    }),
-  })
-);
-// Whether this deployment screens addresses (its Compliance channel), per test.
-vi.spyOn(addressScreening, "useAddressScreeningEnabled").mockImplementation(
-  () => screening.enabled
-);
 
 const ADDRESS = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 
-function snapshot(riskScore: number): ComplianceSnapshot {
-  return {
-    address: ADDRESS,
-    checkedAt: "2026-09-25T00:00:00.000Z",
-    providers: [
-      { provider: "range", status: "ok", riskScore, evaluatedAt: "2026-09-25T00:00:00.000Z" },
-    ],
-  };
+const account = cryptoWalletAccount({
+  id: "cpa_new",
+  counterpartyId: "cpty_jane",
+  label: "Ops wallet",
+  details: { network: "solana", address: ADDRESS },
+});
+
+function saved(): Response {
+  return Response.json({ data: { account } }, { status: 201 });
 }
 
-const account = { id: "cpa_new", accountKind: "crypto_wallet" } as CounterpartyAccount;
-
-function renderForm() {
+function renderForm(answer: () => Response | Promise<Response>) {
   const onAdded = vi.fn();
   const onCancel = vi.fn();
-  const writes: unknown[] = [];
-  vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-    writes.push(JSON.parse(String(init?.body)));
-    return Response.json({ data: { account } });
-  });
+  const fetchMock = stubDashboardFetch(answer);
   render(
-    <I18nProvider locale="en" messages={getMessages("en")}>
-      <NewSolanaAddressForm
-        counterpartyId="cpty_jane"
-        idPrefix="test-add"
-        onAdded={onAdded}
-        onCancel={onCancel}
-      />
-    </I18nProvider>
+    <NewSolanaAddressForm
+      counterpartyId="cpty_jane"
+      idPrefix="test-add"
+      onAdded={onAdded}
+      onCancel={onCancel}
+    />,
+    { wrapper: EnglishI18n }
   );
-  return { onAdded, onCancel, writes, user: userEvent.setup() };
+  return { onAdded, fetchMock, user: userEvent.setup() };
 }
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  screening.next = null;
-  screening.enabled = true;
-  screening.calls = 0;
 });
 
 describe("NewSolanaAddressForm", () => {
-  it("says so when the text is not a Solana address, without screening it", async () => {
-    const { user, writes } = renderForm();
+  it("says so when the text is not a Solana address, without saving it", async () => {
+    const { user, fetchMock } = renderForm(saved);
     await user.type(screen.getByLabelText("Address"), "not-an-address");
-    await user.click(screen.getByRole("button", { name: "Screen and add" }));
+    await user.click(screen.getByRole("button", { name: "Add address" }));
 
     expect(screen.getByText("Enter a valid Solana address.")).toBeTruthy();
-    expect(writes).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("saves a cleanly screened address straight away", async () => {
-    screening.next = snapshot(1);
-    const { user, writes, onAdded } = renderForm();
+  it("saves the address with its label and hands the saved account on", async () => {
+    const { user, fetchMock, onAdded } = renderForm(saved);
     await user.type(screen.getByLabelText("Label"), "Ops wallet");
-    await user.type(screen.getByLabelText("Address"), ADDRESS);
-    await user.click(screen.getByRole("button", { name: "Screen and add" }));
-
-    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(account));
-    expect(writes).toEqual([
-      {
-        accountKind: "crypto_wallet",
-        label: "Ops wallet",
-        details: { network: "solana", address: ADDRESS },
-      },
-    ]);
-  });
-
-  it("stops on a flag and leaves the choice: add anyway or do not", async () => {
-    screening.next = snapshot(9);
-    const { user, writes, onAdded, onCancel } = renderForm();
-    await user.type(screen.getByLabelText("Address"), ADDRESS);
-    await user.click(screen.getByRole("button", { name: "Screen and add" }));
-
-    expect(
-      await screen.findByText(
-        "One or more checks flagged this wallet or couldn't be completed. Add it anyway?"
-      )
-    ).toBeTruthy();
-    expect(writes).toHaveLength(0);
-
-    await user.click(screen.getByRole("button", { name: "Do not add" }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole("button", { name: "Add anyway" }));
-    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(account));
-    expect(writes).toHaveLength(1);
-  });
-
-  it("adds the address without screening where the deployment does not run Compliance", async () => {
-    // Stable refuses the screening route; asking anyway raised a false "flagged" warning.
-    screening.enabled = false;
-    const { user, writes, onAdded } = renderForm();
     await user.type(screen.getByLabelText("Address"), ADDRESS);
     await user.click(screen.getByRole("button", { name: "Add address" }));
 
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith(account));
-    expect(screening.calls).toBe(0);
-    expect(writes).toEqual([
+    expect(sentDashboardRequests(fetchMock)).toEqual([
+      expect.objectContaining({
+        path: "/api/dashboard/counterparty/cpty_jane/accounts",
+        method: "POST",
+        body: {
+          accountKind: "crypto_wallet",
+          label: "Ops wallet",
+          details: { network: "solana", address: ADDRESS },
+        },
+      }),
+    ]);
+  });
+
+  it("sends no label when it is left blank", async () => {
+    const { user, fetchMock, onAdded } = renderForm(saved);
+    await user.type(screen.getByLabelText("Address"), ADDRESS);
+    await user.click(screen.getByRole("button", { name: "Add address" }));
+
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(account));
+    expect(sentDashboardRequests(fetchMock).map((request) => request.body)).toEqual([
       { accountKind: "crypto_wallet", details: { network: "solana", address: ADDRESS } },
     ]);
+  });
+
+  it("holds Cancel and the fields while the address saves", async () => {
+    const pending: ((response: Response) => void)[] = [];
+    const { user, onAdded } = renderForm(
+      () => new Promise<Response>((resolve) => pending.push(resolve))
+    );
+    await user.type(screen.getByLabelText("Address"), ADDRESS);
+    await user.click(screen.getByRole("button", { name: "Add address" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true)
+    );
+    expect(screen.getByLabelText("Label")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Address")).toHaveProperty("disabled", true);
+    expect(onAdded).not.toHaveBeenCalled();
+
+    expect(pending).toHaveLength(1);
+    required(pending[0])(saved());
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith(account));
+  });
+
+  it("shows a refused save and lets the address be added again", async () => {
+    const { user, fetchMock, onAdded } = renderForm(() =>
+      dashboardErrorResponse(422, "This address is already saved.")
+    );
+    await user.type(screen.getByLabelText("Address"), ADDRESS);
+    await user.click(screen.getByRole("button", { name: "Add address" }));
+
+    expect(await screen.findByText("This address is already saved.")).toBeTruthy();
+    expect(onAdded).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Address")).toHaveProperty("disabled", false);
+
+    await user.click(screen.getByRole("button", { name: "Add address" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 });

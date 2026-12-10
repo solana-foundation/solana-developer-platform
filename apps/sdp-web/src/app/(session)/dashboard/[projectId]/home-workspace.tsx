@@ -737,7 +737,7 @@ export function HomeWorkspace({
             href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.pay,
             icon: ReceiptIcon,
             label: "Shared.homeWorkspace.quickActionPayments",
-            description: payLineKey({ ramps: flags.ramps, compliance: flags.compliance }),
+            description: payLineKey(flags.ramps),
           } as const,
         ]
       : []),

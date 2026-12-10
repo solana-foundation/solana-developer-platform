@@ -357,6 +357,7 @@ describe("Connection-owned wallet control plane", () => {
           provider: "privy",
           label: "Rotated Privy",
           stored: replacementSecret,
+          credentialFingerprint: `sha256:${CREDENTIAL_ID}`,
           displayMetadata: {},
           status: "active",
           credentialVersion: 2,

@@ -2,7 +2,6 @@
 
 exports[`API route ownership > lists every route with its owner 1`] = `
 [
-  "compliance POST /v1/compliance/address-screenings",
   "core DELETE /admin/onboarding-allowlist/:id",
   "core DELETE /v1/api-keys/:keyId",
   "core DELETE /v1/members/:memberId",

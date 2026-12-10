@@ -65,7 +65,7 @@ let auditContext: Context<{ Bindings: Env }>;
 let app: Hono<{ Bindings: Env }>;
 const testEnv: Env = {
   ...env,
-  SDP_DEPLOYMENT_MODE: "self_hosted",
+  SDP_DEPLOYMENT_MODE: "local",
   CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
   CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
   FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
@@ -261,7 +261,6 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(payload).toMatchObject({
       apiKey: fields.apiKey,
       vaultAccountId: "0",
-      assetId: "SOL_TEST",
       apiSecretPem: expect.stringContaining("BEGIN PRIVATE KEY"),
     });
     expect(payload).not.toHaveProperty("signingKeyId");
@@ -599,6 +598,28 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       [ORGANIZATION_ID]
     );
     expect(credentials).toHaveLength(1);
+  });
+
+  it("refuses a rotation naming another vault than its Connections hold before any candidate write", async () => {
+    const fetch = providerResponse();
+    const connected = await connect();
+    const registration = await newRegistration();
+    fetch.mockClear();
+
+    const response = await request(
+      `/provider-credentials/${connected.providerCredential.id}/rotate`,
+      { provider: "fireblocks", fields: { ...registration, vaultAccountId: "1" } }
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual({ reason: "provider_account_mismatch" });
+    expect(
+      await getDb(env).queryMany(
+        "SELECT id FROM provider_credentials WHERE rotated_from_provider_credential_id = ?",
+        [connected.providerCredential.id]
+      )
+    ).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("rotates only within the pinned vault and can roll back to the prior credential", async () => {
@@ -1721,7 +1742,9 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).error).toEqual({
       code: "CONFLICT",
-      message: "Fireblocks proposal identity changed",
+      message:
+        "Fireblocks reports a conflicting request. Check the request's status before trying again.",
+      details: { provider: "fireblocks", operation: "proposal.read", reason: "other_request" },
     });
     expect(fixture.fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });

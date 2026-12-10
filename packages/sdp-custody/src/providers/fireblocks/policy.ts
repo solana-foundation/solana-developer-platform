@@ -1,7 +1,7 @@
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import { z } from "zod";
-import type { CustodyProvisioningRuntime } from "#/shared/runtime";
-import { FireblocksApiError, fireblocksRequest } from "./http";
+import type { ProviderResponse, Sender } from "#/provider";
+import { isFireblocksSuccess } from "./api";
 
 export type PolicyResult = Pick<ProviderPolicyCheck, "status" | "reason">;
 const sourceSchema = z.union([
@@ -360,35 +360,29 @@ export function fireblocksUngatedRuleJudged(
   return walkTransferRules(policy, vaultId, assets).ungated;
 }
 
+const POLICY_READ_TIMEOUT_MS = 10_000;
+/** A workspace's whole active policy comes back in one answer. */
+const POLICY_MAX_RESPONSE_BYTES = 1024 * 1024;
+
 /** One read per credential in a check batch, shared across its vaults. Never writes policy. */
 export async function readFireblocksPolicy(
-  runtime: CustodyProvisioningRuntime,
-  config: {
-    apiKey: string;
-    apiSecretPem: string;
-  }
+  sender: Sender
 ): Promise<{ value: FireblocksPolicyEnvelope } | { error: PolicyResult }> {
+  let response: ProviderResponse;
   try {
-    const parsed = parseFireblocksPolicy(
-      await fireblocksRequest<unknown>(runtime, {
-        apiKey: config.apiKey,
-        apiSecretPem: config.apiSecretPem,
-        method: "GET",
-        uri: "/v1/tap/active_policy",
-      })
+    response = await sender(
+      { method: "GET", path: "/v1/tap/active_policy", maxResponseBytes: POLICY_MAX_RESPONSE_BYTES },
+      AbortSignal.timeout(POLICY_READ_TIMEOUT_MS)
     );
-    return parsed
-      ? { value: parsed }
-      : { error: { status: "unknown", reason: "unsupported_response" } };
-  } catch (error) {
-    return {
-      error: {
-        status: "unknown",
-        reason:
-          error instanceof FireblocksApiError && [401, 403].includes(error.status)
-            ? "access_denied"
-            : "provider_unavailable",
-      },
-    };
+  } catch {
+    return { error: { status: "unknown", reason: "provider_unavailable" } };
   }
+  if ([401, 403].includes(response.status))
+    return { error: { status: "unknown", reason: "access_denied" } };
+  if (!isFireblocksSuccess(response))
+    return { error: { status: "unknown", reason: "provider_unavailable" } };
+  const parsed = parseFireblocksPolicy(response.body);
+  return parsed
+    ? { value: parsed }
+    : { error: { status: "unknown", reason: "unsupported_response" } };
 }

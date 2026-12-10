@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "@/types/env";
-import { applyEphemeralOverrides, getDeploymentMode, isSelfHostedDeployment } from "./runtime-env";
+import { applyEphemeralOverrides, getDeploymentMode } from "./runtime-env";
 
+// SAFETY: an unparsed process env can hold any string; getDeploymentMode is what validates it.
 const envWith = (mode: string | undefined): Pick<Env, "SDP_DEPLOYMENT_MODE"> =>
   ({ SDP_DEPLOYMENT_MODE: mode }) as Pick<Env, "SDP_DEPLOYMENT_MODE">;
 
@@ -12,35 +13,18 @@ describe("getDeploymentMode", () => {
 
   it("accepts the documented values", () => {
     expect(getDeploymentMode(envWith("managed"))).toBe("managed");
-    expect(getDeploymentMode(envWith("self_hosted"))).toBe("self_hosted");
+    expect(getDeploymentMode(envWith("local"))).toBe("local");
   });
 
-  it("throws on a typo'd value (selfhosted, no underscore)", () => {
-    expect(() => getDeploymentMode(envWith("selfhosted"))).toThrow(
-      /Invalid SDP_DEPLOYMENT_MODE.*selfhosted/
+  it("refuses self_hosted, naming every accepted mode", () => {
+    expect(() => getDeploymentMode(envWith("self_hosted"))).toThrow(
+      'Invalid SDP_DEPLOYMENT_MODE: "self_hosted". Expected one of "managed", "local".'
     );
   });
 
   it("throws on any other unknown value", () => {
     expect(() => getDeploymentMode(envWith("hosted"))).toThrow(/Invalid SDP_DEPLOYMENT_MODE/);
     expect(() => getDeploymentMode(envWith(""))).toThrow(/Invalid SDP_DEPLOYMENT_MODE/);
-  });
-});
-
-describe("isSelfHostedDeployment", () => {
-  it("returns false for managed (default)", () => {
-    expect(isSelfHostedDeployment(envWith(undefined))).toBe(false);
-    expect(isSelfHostedDeployment(envWith("managed"))).toBe(false);
-  });
-
-  it("returns true for self_hosted", () => {
-    expect(isSelfHostedDeployment(envWith("self_hosted"))).toBe(true);
-  });
-
-  it("propagates the validation error for invalid values", () => {
-    expect(() => isSelfHostedDeployment(envWith("selfhosted"))).toThrow(
-      /Invalid SDP_DEPLOYMENT_MODE/
-    );
   });
 });
 

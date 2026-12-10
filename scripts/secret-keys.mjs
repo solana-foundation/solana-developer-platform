@@ -1,8 +1,4 @@
-/**
- * Master list of every env key the SDP API reads. The local development and
- * self-hosted Docker projections derive from it, so a key absent from this
- * list reaches neither surface.
- */
+/** Master list of every env key the SDP API reads. */
 export const API_LOCAL_ENV_KEYS = [
   "DATABASE_URL",
   "DATABASE_LISTENER_URL",
@@ -98,16 +94,6 @@ export const API_LOCAL_ENV_KEYS = [
   "MOONPAY_PRODUCTION_SECRET_KEY",
   "MOONPAY_PRODUCTION_WEBHOOK_SECRET",
   "CIRCLE_FAUCET_API_KEY",
-  "RANGE_API_KEY",
-  "RANGE_API_BASE_URL",
-  "ELLIPTIC_API_TOKEN",
-  "ELLIPTIC_API_KEY",
-  "ELLIPTIC_API_SECRET",
-  "ELLIPTIC_API_BASE_URL",
-  "TRM_API_KEY",
-  "TRM_API_BASE_URL",
-  "CHAINALYSIS_API_KEY",
-  "CHAINALYSIS_API_BASE_URL",
   "STRIPE_SANDBOX_PUBLISHABLE_KEY",
   "STRIPE_SANDBOX_SECRET_KEY",
   "STRIPE_SANDBOX_WEBHOOK_SECRET",
@@ -132,23 +118,3 @@ export const API_LOCAL_ENV_KEYS = [
   "GOOGLE_ADDRESS_COMPLETION_API_KEY",
   "DATA_API_KEY",
 ];
-
-/**
- * Keys supplied directly by Docker Compose or reserved for local tests, so
- * they must not be copied into the generated self-hosted Docker env file.
- */
-const DOCKER_EXCLUDED_API_ENV_KEYS = new Set([
-  "DATABASE_URL",
-  "REDIS_URL",
-  "SOLANA_MOCK",
-  "RUN_INTEGRATION_TESTS",
-]);
-
-/**
- * Keys the self-hosted docker env file ships (project-secrets.mjs `docker`).
- * Connection URLs are composed by the stack itself, while test-only switches
- * remain local.
- */
-export const DOCKER_ENV_KEYS = API_LOCAL_ENV_KEYS.filter(
-  (key) => !DOCKER_EXCLUDED_API_ENV_KEYS.has(key)
-);

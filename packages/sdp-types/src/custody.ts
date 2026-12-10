@@ -141,7 +141,7 @@ export const CUSTODY_SETUP_REFUSAL_REASONS = [
 export type CustodySetupRefusalReason = (typeof CUSTODY_SETUP_REFUSAL_REASONS)[number];
 
 /**
- * Why the staged-provider rule refused a ramps, compliance or Earn provider
+ * Why the staged-provider rule refused a ramps or Earn provider
  * for a project, carried as `details.reason` on its 403: a policy outcome, not
  * a fault.
  */
@@ -760,6 +760,38 @@ export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = PROVIDER_CREDENTIAL_STATUSES
   (status) =>
     !isProviderCredentialCreationInProgress(status) && !isProviderCredentialRevoked(status)
 );
+
+/** State of one stored version of a provider credential's secret, the same in every credential store. */
+export const CREDENTIAL_SECRET_VERSION_STATES = ["enabled", "disabled", "destroyed"] as const;
+export type CredentialSecretVersionState = (typeof CREDENTIAL_SECRET_VERSION_STATES)[number];
+
+/**
+ * Each state names the states it may be reached from. A version is born enabled; disabling is
+ * one-way (no account holds the permission to re-enable), and `destroyed` is terminal.
+ */
+export const CREDENTIAL_SECRET_VERSION_TRANSITIONS = {
+  enabled: [],
+  disabled: ["enabled"],
+  destroyed: ["enabled", "disabled"],
+} as const satisfies Record<CredentialSecretVersionState, readonly CredentialSecretVersionState[]>;
+
+/** Only an enabled version can be read. */
+export function isCredentialSecretVersionReadable(state: CredentialSecretVersionState): boolean {
+  return state === "enabled";
+}
+
+export type CredentialSecretVersionChange = "apply" | "unchanged" | "refused";
+
+/** What a store does when asked to move a version from `from` to `to`. Repeating a change is `unchanged`. */
+export function credentialSecretVersionChange(
+  from: CredentialSecretVersionState,
+  to: CredentialSecretVersionState
+): CredentialSecretVersionChange {
+  if (from === to) return "unchanged";
+  const sources: readonly CredentialSecretVersionState[] =
+    CREDENTIAL_SECRET_VERSION_TRANSITIONS[to];
+  return sources.includes(from) ? "apply" : "refused";
+}
 
 export interface CustodyProviderSetupStatus {
   provider: CustodyProvider;

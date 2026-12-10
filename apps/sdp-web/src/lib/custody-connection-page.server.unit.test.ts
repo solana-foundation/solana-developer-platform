@@ -33,7 +33,6 @@ function availability(modes: ("byok" | "managed")[]) {
     project: PRODUCTION_PROJECT,
     custody: [{ provider: "fireblocks", modes }],
     connected: [],
-    compliance: [],
     ramps: [],
     earn: [],
     rpc: [],

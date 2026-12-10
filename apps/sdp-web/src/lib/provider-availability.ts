@@ -1,7 +1,6 @@
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
 import type { CustodyIntegration, Integrations } from "@sdp/types/integrations";
 import type {
-  ComplianceProviderId,
   OrganizationProviderAvailabilityResponse,
   ProviderAvailabilityEntry,
   RampProviderId,
@@ -9,7 +8,6 @@ import type {
 import type { SdpApiClient } from "@/lib/sdp-api";
 
 export interface DashboardProviderAvailability extends OrganizationProviderAvailabilityResponse {
-  enabledComplianceProviders: ComplianceProviderId[];
   rampProviderAccess: RampProviderAccess;
 }
 
@@ -82,9 +80,6 @@ export async function fetchProviderAvailability(
 
   return {
     ...data,
-    enabledComplianceProviders: Object.entries(data.providers.compliance)
-      .filter(([, entry]) => entry.enabled)
-      .map(([provider]) => provider as ComplianceProviderId),
     rampProviderAccess: data.providers.ramps,
   };
 }

@@ -24,7 +24,6 @@ const MODULE_METADATA = [
       "@sdp/custody",
       "@sdp/dvp",
       "@sdp/earn",
-      "@sdp/env-config",
       "@sdp/fee-payment",
       "@sdp/helius-rings",
       "@sdp/helius-rings-sdk",
@@ -57,12 +56,7 @@ const MODULE_METADATA = [
     name: "sdp-docs",
     directory: "apps/sdp-docs",
     purpose: "Public documentation site and generated API reference.",
-    allowedDependencies: [
-      "@sdp/api-catalog",
-      "@sdp/design-tokens",
-      "@sdp/env-config",
-      "@sdp/types",
-    ],
+    allowedDependencies: ["@sdp/api-catalog", "@sdp/design-tokens", "@sdp/types"],
   },
   {
     name: "sdp-web",
@@ -145,12 +139,6 @@ const MODULE_METADATA = [
       "@sdp/solana",
       "@sdp/types",
     ],
-  },
-  {
-    name: "@sdp/env-config",
-    directory: "packages/sdp-env-config",
-    purpose: "Runtime environment configuration and validation.",
-    allowedDependencies: [],
   },
   {
     name: "@sdp/fee-payment",

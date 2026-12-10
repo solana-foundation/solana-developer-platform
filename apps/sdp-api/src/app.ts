@@ -48,7 +48,6 @@ import { requireModule } from "@/middleware/require-module";
 import { allowlist } from "@/routes/allowlist";
 import { apiKeys } from "@/routes/api-keys";
 import { assetProfiles } from "@/routes/asset-profiles";
-import { compliance } from "@/routes/compliance";
 import { counterparties } from "@/routes/counterparties";
 import { wallets } from "@/routes/custody";
 import { internalWallets } from "@/routes/custody/internal";
@@ -395,8 +394,6 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   v1.route("/private-channels", privateChannels);
   v1.use("/helius-rings/*", requireModule("helius_rings"));
   v1.route("/helius-rings", heliusRings);
-  v1.use("/compliance/*", requireModule("compliance"));
-  v1.route("/compliance", compliance);
 
   const registeredPluginNames = new Set<string>();
   for (const plugin of deps.plugins ?? []) {
@@ -471,8 +468,8 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
 
     if (err instanceof ProviderCallError) {
       const providerError = providerCallErrorResponse(err);
-      // The failure kind and the provider's HTTP status, which the response does not name.
-      logVendorError("custody", err.code, providerError.statusCode);
+      // The failure kind, a conflict's reason and the provider's HTTP status, in one code.
+      logVendorError(err.provider, err.code, providerError.statusCode);
       return appErrorResponse(c, providerError);
     }
 

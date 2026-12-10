@@ -86,17 +86,19 @@ The API accepts only a generated signing-key reference, API user ID, and selecte
 is authenticated, entitlement-gated, rate-limited, audited, and idempotent. Registrations are
 bound to their organization and project, expire after seven days, and can be resumed after a
 reload. The private key is encrypted using the custody cipher (KMS in managed deployments;
-local AES for self-hosted deployments). It moves into the existing credential secret lifecycle
+local AES for local deployments). It moves into the existing credential secret lifecycle
 on submission; the staging copy is erased after durable storage. The secret-retirement worker
 erases expired staging copies in bounded batches. Responses expose only public CSR data and,
 for stored credentials, the API user ID suffix. Rotations generate a new key and CSR.
 
-The project environment selects the asset: `SOL_TEST` for sandbox and `SOL` for production.
-The encrypted credential pins that choice. The Fireblocks API endpoint also follows the
+The project environment decides the Fireblocks native asset: `SOL_TEST` for sandbox and `SOL`
+for production. The credential does not store it; every read, signature and policy check takes it
+from the project's network. A credential stored before this change still carries the asset and is
+used only while it matches the project's network. The Fireblocks API endpoint also follows the
 project environment and is fixed in code: sandbox projects use the Developer Sandbox host
 (`https://sandbox-api.fireblocks.io`) and production projects use `https://api.fireblocks.io`.
-Neither deployment settings nor credential submissions can override the endpoint, and
-credential submissions cannot override the asset. The API user must belong to a workspace
+Neither deployment settings nor credential submissions can override the endpoint or the asset.
+The API user must belong to a workspace
 that endpoint serves: a Developer Sandbox workspace for sandbox projects, a Mainnet workspace
 for production projects.
 

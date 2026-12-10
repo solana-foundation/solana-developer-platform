@@ -99,7 +99,6 @@ beforeEach(async () => {
         apiKey: "retained-tenant-key",
         apiSecretPem: privateKey,
         vaultAccountId: binding.vaultAccountId,
-        assetId: binding.assetId,
       },
     });
   await db.transaction(async (tx) => {
@@ -110,6 +109,7 @@ beforeEach(async () => {
       provider: "fireblocks",
       label: "Fireblocks",
       stored,
+      credentialFingerprint: "sha256:proposal_recovery_api_user",
       displayMetadata: {},
       status: "active",
       credentialVersion: 1,
@@ -124,6 +124,7 @@ beforeEach(async () => {
       projectId,
       provider: "fireblocks",
       credential: { id: credentialId, projectId },
+      fireblocksVaultAccountId: binding.vaultAccountId,
       status: "pending",
       setupMetadata: {},
       providerAccountFingerprint: binding.accountFingerprint,
