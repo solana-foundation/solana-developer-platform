@@ -290,8 +290,9 @@ async function readClerkOrganizationId(
  * deleted Clerk account: the caller's Clerk user was linked after SDP admitted
  * them, so it never held the membership, and a person who signs in again
  * under a new Clerk user would otherwise never see the organization they hold.
- * Each Clerk user is restored once (`clerk_membership_restored_to`): if it
- * lacks the membership again, an operator removed it.
+ * Each Clerk user is restored once (`clerk_membership_restored_to`, committed
+ * before Clerk is asked): if it lacks the membership again, an operator
+ * removed it.
  * A Clerk user SDP admitted that Clerk no longer lists was removed in Clerk by
  * an operator, so that removal is mirrored instead (ADR 0012) and the request
  * refused; restoring it would undo the operator.
@@ -337,28 +338,27 @@ async function restoreCreatorClerkMembership(
           throw conflict("You have already created an organization");
         }
       },
-      mayAdd: async (tx) =>
+      claimAddition: async (tx) =>
         (await tx
           .prepare(
-            `SELECT 1 AS linked_since
-               FROM auth_user_identities aui
-               JOIN organization_members m
-                 ON m.organization_id = ? AND m.user_id = aui.user_id AND m.status = 'active'
-              WHERE aui.provider = 'clerk' AND aui.provider_user_id = ? AND aui.user_id = ?
-                AND sdp_parse_timestamp(aui.created_at) > sdp_parse_timestamp(m.created_at)
-                AND m.clerk_membership_restored_to IS DISTINCT FROM aui.provider_user_id`
+            `UPDATE organization_members m SET clerk_membership_restored_to = ?
+              WHERE m.organization_id = ? AND m.user_id = ? AND m.status = 'active'
+                AND m.clerk_membership_restored_to IS DISTINCT FROM ?
+                AND EXISTS (
+                      SELECT 1 FROM auth_user_identities aui
+                       WHERE aui.provider = 'clerk' AND aui.provider_user_id = ?
+                         AND aui.user_id = m.user_id
+                         AND sdp_parse_timestamp(aui.created_at) > sdp_parse_timestamp(m.created_at))
+              RETURNING m.id`
           )
-          .bind(params.organizationId, params.clerkUserId, params.creatorUserId)
-          .first<{ linked_since: number }>()) !== null,
-      onAdded: async (tx) => {
-        await tx
-          .prepare(
-            `UPDATE organization_members SET clerk_membership_restored_to = ?
-              WHERE organization_id = ? AND user_id = ?`
+          .bind(
+            params.clerkUserId,
+            params.organizationId,
+            params.creatorUserId,
+            params.clerkUserId,
+            params.clerkUserId
           )
-          .bind(params.clerkUserId, params.organizationId, params.creatorUserId)
-          .run();
-      },
+          .first<{ id: string }>()) !== null,
     }
   );
   if (!held) {
@@ -378,14 +378,19 @@ async function restoreCreatorClerkMembership(
 
 /**
  * Adds the Clerk membership unless Clerk lists it, holding the organization's
- * row lock across the read and the write.
+ * row lock across each read and write.
+ *
+ * A guarded addition is claimed first, in a transaction committed before Clerk
+ * is asked to add it: a lost Clerk answer or a failed transaction afterwards
+ * still leaves the claim recorded, so the addition is never repeated. A claim
+ * whose addition then fails outright leaves the membership out of Clerk, and
+ * the next attempt mirrors it as removed; that fails closed.
  *
  * @param c - The request context.
  * @param organizationId - The SDP organization whose row is locked.
  * @param membership - The Clerk organization and user.
- * @param guard.assertAdmitted - Refuses the request; runs under the lock before Clerk is asked.
- * @param guard.mayAdd - Whether a membership Clerk lacks may be added; runs under the lock.
- * @param guard.onAdded - Records the addition, in the same transaction.
+ * @param guard.assertAdmitted - Refuses the request; runs under the lock before Clerk is asked, in each transaction.
+ * @param guard.claimAddition - Records that a membership Clerk lacks will be added, or returns false when it may not be.
  * @returns Whether Clerk holds the membership once this returns.
  */
 async function ensureClerkMembership(
@@ -394,25 +399,35 @@ async function ensureClerkMembership(
   membership: { organizationId: string; userId: string },
   guard: {
     assertAdmitted?: (tx: DatabaseExecutor) => Promise<void>;
-    mayAdd?: (tx: DatabaseExecutor) => Promise<boolean>;
-    onAdded?: (tx: DatabaseExecutor) => Promise<void>;
+    claimAddition?: (tx: DatabaseExecutor) => Promise<boolean>;
   } = {}
 ): Promise<boolean> {
   const clerk = new ClerkOrganizationsService(c.env);
-  return getDb(c.env).transaction(async (tx) => {
-    await tx
-      .prepare("SELECT id FROM organizations WHERE id = ? FOR UPDATE")
-      .bind(organizationId)
-      .first();
-    await guard.assertAdmitted?.(tx);
-    if (await clerk.hasOrganizationMembership(membership)) {
-      return true;
+  const underLock = <T>(step: (tx: DatabaseExecutor) => Promise<T>): Promise<T> =>
+    getDb(c.env).transaction(async (tx) => {
+      await tx
+        .prepare("SELECT id FROM organizations WHERE id = ? FOR UPDATE")
+        .bind(organizationId)
+        .first();
+      await guard.assertAdmitted?.(tx);
+      return step(tx);
+    });
+  const { claimAddition } = guard;
+  if (claimAddition) {
+    const claim = await underLock(async (tx) => {
+      if (await clerk.hasOrganizationMembership(membership)) {
+        return "held";
+      }
+      return (await claimAddition(tx)) ? "claimed" : "refused";
+    });
+    if (claim !== "claimed") {
+      return claim === "held";
     }
-    if (guard.mayAdd && !(await guard.mayAdd(tx))) {
-      return false;
+  }
+  return underLock(async () => {
+    if (!(await clerk.hasOrganizationMembership(membership))) {
+      await clerk.createOrganizationMembership(membership);
     }
-    await clerk.createOrganizationMembership(membership);
-    await guard.onAdded?.(tx);
     return true;
   });
 }

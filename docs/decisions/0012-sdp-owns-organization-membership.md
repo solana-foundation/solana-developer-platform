@@ -93,7 +93,8 @@ calls admin can always write memberships.
 - Repeating organization creation for the creator's organization, while SDP
   still admits them, restores their Clerk membership only when their Clerk
   user was linked after they were admitted: the membership went with a deleted
-  Clerk account, and once per Clerk user. If the Clerk user SDP admitted (or
+  Clerk account, and once per Clerk user (recorded before Clerk is asked, so a
+  failed Clerk call never lets it repeat). If the Clerk user SDP admitted (or
   already restored) lacks it, an operator removed it in Clerk; that removal is
   mirrored and the request refused. The dashboard
   offers this when creation is refused because they already created one, and

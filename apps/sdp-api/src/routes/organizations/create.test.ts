@@ -321,7 +321,12 @@ describe("POST /v1/organizations", () => {
       .run();
     const before = await storedState(created.id);
     const requestsBefore = clerk.requests.length;
-    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), MEMBERSHIP_CREATED);
+    clerk.answer(
+      CLERK_ORGANIZATION_READ,
+      membershipsPage(0),
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
 
     const again = await postOrganization(await signupHeaders(), NAME);
 
@@ -329,6 +334,7 @@ describe("POST /v1/organizations", () => {
     expect(await again.json()).toEqual(createdResponse(created.id));
     expect(clerk.requests.slice(requestsBefore)).toEqual([
       { method: "GET", path: `/organizations/${CLERK_ORG_ID}`, body: null },
+      { method: "GET", path: `${MEMBERSHIPS_PATH}?user_id=${CLERK_USER_ID}`, body: null },
       { method: "GET", path: `${MEMBERSHIPS_PATH}?user_id=${CLERK_USER_ID}`, body: null },
       {
         method: "POST",
@@ -347,7 +353,12 @@ describe("POST /v1/organizations", () => {
       )
       .bind(created.id)
       .run();
-    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), MEMBERSHIP_CREATED);
+    clerk.answer(
+      CLERK_ORGANIZATION_READ,
+      membershipsPage(0),
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
     expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(201);
 
     clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), membershipsPage(0));
@@ -360,6 +371,38 @@ describe("POST /v1/organizations", () => {
         [created.id]
       )
     ).toEqual([{ status: "removed", clerk_membership_restored_to: CLERK_USER_ID }]);
+  });
+
+  it("records a restoration before Clerk is asked, so a failed Clerk call never lets it repeat", async () => {
+    const { created } = await createActiveOrganization();
+    await getDb(env)
+      .prepare(
+        "UPDATE organization_members SET created_at = '2000-01-01T00:00:00.000Z' WHERE organization_id = ?"
+      )
+      .bind(created.id)
+      .run();
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), membershipsPage(0), {
+      status: 500,
+      body: { errors: [{ code: "internal_error" }] },
+    });
+    expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(500);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT status, clerk_membership_restored_to FROM organization_members WHERE organization_id = ?",
+        [created.id]
+      )
+    ).toEqual([{ status: "active", clerk_membership_restored_to: CLERK_USER_ID }]);
+
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), membershipsPage(0));
+    const refused = await postOrganization(await signupHeaders(), NAME);
+
+    expect(refused.status).toBe(409);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT status FROM organization_members WHERE organization_id = ?",
+        [created.id]
+      )
+    ).toEqual([{ status: "removed" }]);
   });
 
   it("mirrors an operator's Clerk removal of the Clerk user SDP admitted instead of restoring it", async () => {
