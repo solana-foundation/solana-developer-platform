@@ -1,8 +1,10 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
+  isClerkMembershipRestorationStatus,
   ORGANIZATION_ALREADY_CREATED_REASON,
   ORGANIZATION_STATUSES,
 } from "@sdp/types/organizations";
+import { assertNever } from "@sdp/types/payments";
 import type { Context } from "hono";
 import { z } from "zod";
 import { type DatabaseClient, type DatabaseExecutor, getDb } from "@/db/client";
@@ -284,6 +286,48 @@ async function readClerkOrganizationId(
   return clerkOrganizationId;
 }
 
+interface RestorationRow {
+  restored_to: string | null;
+  restoration_status: string | null;
+  claim_is_recent: boolean | null;
+  linked_after_admission: boolean;
+}
+
+/**
+ * What a request whose Clerk user lacks the membership does next, from where
+ * the member's restoration stands: claim a restoration for this Clerk user,
+ * finish one it claimed recently and Clerk has not confirmed, or refuse (the
+ * gap is an operator's removal).
+ *
+ * @param member - The active member's restoration, or null when SDP no longer admits them.
+ * @param clerkUserId - The caller's Clerk user.
+ */
+function restorationStep(
+  member: RestorationRow | null,
+  clerkUserId: string
+): "claim" | "finish" | "refuse" {
+  if (member === null) {
+    return "refuse";
+  }
+  if (member.restored_to !== clerkUserId) {
+    // Restoring this Clerk user for the first time: only one linked after
+    // admission lost the membership with a deleted Clerk account.
+    return member.linked_after_admission ? "claim" : "refuse";
+  }
+  const status = member.restoration_status;
+  if (status === null || !isClerkMembershipRestorationStatus(status)) {
+    throw internalError("Unknown Clerk membership restoration status");
+  }
+  switch (status) {
+    case "claimed":
+      return member.claim_is_recent === true ? "finish" : "refuse";
+    case "confirmed":
+      return "refuse";
+    default:
+      return assertNever(status);
+  }
+}
+
 /**
  * How long a restoration claimed but not yet confirmed counts as unfinished: a
  * request in the same window finishes it; after, the gap reads as a removal.
@@ -296,8 +340,8 @@ const UNFINISHED_RESTORATION_WINDOW = "5 minutes";
  * deleted Clerk account: the caller's Clerk user was linked after SDP admitted
  * them, so it never held the membership, and a person who signs in again
  * under a new Clerk user would otherwise never see the organization they hold.
- * Each Clerk user is restored once (`clerk_membership_restored_to`, committed
- * before Clerk is asked): once confirmed, if it lacks the membership again, an
+ * Each Clerk user is restored once (`clerk_membership_restored_to`, claimed
+ * before Clerk is asked and confirmed once it holds it): once confirmed, if it lacks the membership again, an
  * operator removed it.
  * A Clerk user SDP admitted that Clerk no longer lists was removed in Clerk by
  * an operator, so that removal is mirrored instead (ADR 0012) and the request
@@ -345,48 +389,53 @@ async function restoreCreatorClerkMembership(
         }
       },
       claimAddition: async (tx) => {
-        const claimed = await tx
-          .prepare(
-            `UPDATE organization_members m
-                SET clerk_membership_restored_to = ?, clerk_membership_restore_started_at = now()
-              WHERE m.organization_id = ? AND m.user_id = ? AND m.status = 'active'
-                AND m.clerk_membership_restored_to IS DISTINCT FROM ?
-                AND EXISTS (
-                      SELECT 1 FROM auth_user_identities aui
-                       WHERE aui.provider = 'clerk' AND aui.provider_user_id = ?
-                         AND aui.user_id = m.user_id
-                         AND sdp_parse_timestamp(aui.created_at) > sdp_parse_timestamp(m.created_at))
-              RETURNING m.id`
-          )
-          .bind(
-            params.clerkUserId,
-            params.organizationId,
-            params.creatorUserId,
-            params.clerkUserId,
-            params.clerkUserId
-          )
-          .first<{ id: string }>();
-        if (claimed !== null) {
-          return true;
+        const step = restorationStep(
+          await tx
+            .prepare(
+              `SELECT m.clerk_membership_restored_to AS restored_to,
+                      m.clerk_membership_restoration_status AS restoration_status,
+                      m.clerk_membership_restoration_claimed_at
+                        > now() - interval '${UNFINISHED_RESTORATION_WINDOW}' AS claim_is_recent,
+                      EXISTS (
+                        SELECT 1 FROM auth_user_identities aui
+                         WHERE aui.provider = 'clerk' AND aui.provider_user_id = ?
+                           AND aui.user_id = m.user_id
+                           AND sdp_parse_timestamp(aui.created_at) > sdp_parse_timestamp(m.created_at)
+                      ) AS linked_after_admission
+                 FROM organization_members m
+                WHERE m.organization_id = ? AND m.user_id = ? AND m.status = 'active'`
+            )
+            .bind(params.clerkUserId, params.organizationId, params.creatorUserId)
+            .first<RestorationRow>(),
+          params.clerkUserId
+        );
+        switch (step) {
+          case "claim":
+            await tx
+              .prepare(
+                `UPDATE organization_members
+                    SET clerk_membership_restored_to = ?,
+                        clerk_membership_restoration_status = 'claimed',
+                        clerk_membership_restoration_claimed_at = now()
+                  WHERE organization_id = ? AND user_id = ? AND status = 'active'`
+              )
+              .bind(params.clerkUserId, params.organizationId, params.creatorUserId)
+              .run();
+            return true;
+          case "finish":
+            return true;
+          case "refuse":
+            return false;
+          default:
+            return assertNever(step);
         }
-        // A restoration of this Clerk user another request started and has
-        // not confirmed is unfinished, not an operator's removal: finish it.
-        const unfinished = await tx
-          .prepare(
-            `SELECT id FROM organization_members
-              WHERE organization_id = ? AND user_id = ? AND status = 'active'
-                AND clerk_membership_restored_to = ?
-                AND clerk_membership_restore_started_at > now() - interval '${UNFINISHED_RESTORATION_WINDOW}'`
-          )
-          .bind(params.organizationId, params.creatorUserId, params.clerkUserId)
-          .first<{ id: string }>();
-        return unfinished !== null;
       },
       confirmAddition: async (tx) => {
         await tx
           .prepare(
-            `UPDATE organization_members SET clerk_membership_restore_started_at = NULL
-              WHERE organization_id = ? AND user_id = ? AND clerk_membership_restored_to = ?`
+            `UPDATE organization_members SET clerk_membership_restoration_status = 'confirmed'
+              WHERE organization_id = ? AND user_id = ? AND clerk_membership_restored_to = ?
+                AND clerk_membership_restoration_status = 'claimed'`
           )
           .bind(params.organizationId, params.creatorUserId, params.clerkUserId)
           .run();

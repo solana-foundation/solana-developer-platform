@@ -380,7 +380,9 @@ describe("POST /v1/organizations", () => {
       .prepare(
         `UPDATE organization_members
             SET created_at = '2000-01-01T00:00:00.000Z',
-                clerk_membership_restored_to = ?, clerk_membership_restore_started_at = now()
+                clerk_membership_restored_to = ?,
+                clerk_membership_restoration_status = 'claimed',
+                clerk_membership_restoration_claimed_at = now()
           WHERE organization_id = ?`
       )
       .bind(CLERK_USER_ID, created.id)
@@ -402,7 +404,7 @@ describe("POST /v1/organizations", () => {
     });
     expect(
       await getDb(env).queryMany(
-        `SELECT status, clerk_membership_restored_to, clerk_membership_restore_started_at
+        `SELECT status, clerk_membership_restored_to, clerk_membership_restoration_status
            FROM organization_members WHERE organization_id = ?`,
         [created.id]
       )
@@ -410,7 +412,7 @@ describe("POST /v1/organizations", () => {
       {
         status: "active",
         clerk_membership_restored_to: CLERK_USER_ID,
-        clerk_membership_restore_started_at: null,
+        clerk_membership_restoration_status: "confirmed",
       },
     ]);
   });
@@ -430,19 +432,22 @@ describe("POST /v1/organizations", () => {
     expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(500);
     expect(
       await getDb(env).queryMany(
-        `SELECT status, clerk_membership_restored_to,
-                clerk_membership_restore_started_at IS NOT NULL AS unfinished
+        `SELECT status, clerk_membership_restored_to, clerk_membership_restoration_status
            FROM organization_members WHERE organization_id = ?`,
         [created.id]
       )
     ).toEqual([
-      { status: "active", clerk_membership_restored_to: CLERK_USER_ID, unfinished: true },
+      {
+        status: "active",
+        clerk_membership_restored_to: CLERK_USER_ID,
+        clerk_membership_restoration_status: "claimed",
+      },
     ]);
 
     await getDb(env)
       .prepare(
         `UPDATE organization_members
-            SET clerk_membership_restore_started_at = now() - interval '10 minutes'
+            SET clerk_membership_restoration_claimed_at = now() - interval '10 minutes'
           WHERE organization_id = ?`
       )
       .bind(created.id)

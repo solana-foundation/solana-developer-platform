@@ -1,7 +1,10 @@
--- The Clerk user a creator's Clerk membership was restored to (ADR 0012). A
--- restoration happens once per Clerk user: once confirmed, if that Clerk user
--- lacks the membership again, an operator removed it, and the removal is
--- mirrored, not undone. `clerk_membership_restore_started_at` is set while a
--- restoration is claimed but not yet confirmed in Clerk.
+-- Restoring a creator's lost Clerk membership (ADR 0012), once per Clerk user:
+-- `clerk_membership_restored_to` names the Clerk user, and
+-- `clerk_membership_restoration_status` (CLERK_MEMBERSHIP_RESTORATION_STATUSES
+-- in @sdp/types) says where that restoration stands. A confirmed Clerk user that
+-- lacks the membership again was removed by an operator, and the removal is
+-- mirrored, not undone. `clerk_membership_restoration_claimed_at` records when
+-- the claim was made.
 ALTER TABLE organization_members ADD COLUMN clerk_membership_restored_to TEXT;
-ALTER TABLE organization_members ADD COLUMN clerk_membership_restore_started_at TIMESTAMPTZ;
+ALTER TABLE organization_members ADD COLUMN clerk_membership_restoration_status TEXT;
+ALTER TABLE organization_members ADD COLUMN clerk_membership_restoration_claimed_at TIMESTAMPTZ;
