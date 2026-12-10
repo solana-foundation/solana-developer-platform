@@ -689,6 +689,8 @@ function StrategyRecordBody({
   const canDeposit = availability === "available";
   const positionsRead = positions !== undefined || Boolean(positionsError);
   const { section, open, close, toggle } = useRecordSection(exits);
+  // While the open section has a request in flight, nothing opens another or closes it.
+  const [sectionPending, setSectionPending] = useState(false);
   const linkPending = useRecordActionLink({ canDeposit, canWrite, exits, open, positionsRead });
   const sharesBack = useSharesBack({
     canWrite,
@@ -733,6 +735,7 @@ function StrategyRecordBody({
         exits={exits}
         onToggle={toggle}
         open={openVerb}
+        pending={sectionPending}
         sectionOpen={sectionOpen}
         withdrawing={withdrawing}
       />
@@ -746,6 +749,7 @@ function StrategyRecordBody({
     openVerb,
     ready,
     sectionOpen,
+    sectionPending,
     strategy,
     t,
     toggle,
@@ -774,6 +778,7 @@ function StrategyRecordBody({
                 canImportFireblocks={canImportFireblocks}
                 exits={exits}
                 onClose={close}
+                onPendingChange={setSectionPending}
                 onUpdated={onUpdated}
                 operations={operations}
                 section={section}
@@ -790,6 +795,7 @@ function StrategyRecordBody({
           />
           {requests.length > 0 ? (
             <StrategyRecordRequests
+              pending={sectionPending}
               requests={requests}
               sharesBack={sharesBack}
               strategy={strategy}
@@ -865,6 +871,7 @@ function RecordActionSection({
   canImportFireblocks,
   exits,
   onClose,
+  onPendingChange,
   onUpdated,
   operations,
   section,
@@ -874,6 +881,8 @@ function RecordActionSection({
   canImportFireblocks: boolean;
   exits: readonly StrategyRecordExit[];
   onClose: () => void;
+  /** Told while the section has a request in flight. */
+  onPendingChange: (pending: boolean) => void;
   onUpdated: (operation: Operation) => void;
   operations: EarnOperationsFeed["operations"];
   section: RecordSection;
@@ -886,6 +895,7 @@ function RecordActionSection({
         canImportFireblocks={canImportFireblocks}
         headingRef={focusEarnSectionHeading}
         onClose={onClose}
+        onPendingChange={onPendingChange}
         onUpdated={onUpdated}
         strategy={strategy}
       />
@@ -894,6 +904,7 @@ function RecordActionSection({
   const shared = {
     headingRef: focusEarnSectionHeading,
     onClose,
+    onPendingChange,
     onUpdated,
     operations,
     strategy: { name: strategy.name, provider: strategy.provider, shareMint: strategy.shareMint },
@@ -926,7 +937,8 @@ function RecordActionSection({
  * The record's header actions: Withdraw (Withdraw more while a withdrawal is under way) where
  * the project holds the strategy, Redeem where it holds a par intermediate, and Deposit while the
  * strategy takes deposits, else why it takes none. Each opens its section under the band and
- * closes it pressed again; Deposit steps back to an outline while any section is open.
+ * closes it pressed again; Deposit steps back to an outline while any section is open. All wait
+ * while the open section has a request in flight.
  */
 function StrategyRecordActions({
   canDeposit,
@@ -934,6 +946,7 @@ function StrategyRecordActions({
   exits,
   onToggle,
   open,
+  pending,
   sectionOpen,
   withdrawing,
 }: {
@@ -944,6 +957,8 @@ function StrategyRecordActions({
   onToggle: (verb: RecordToggle) => void;
   /** The verb whose section is open. */
   open: RecordToggle | undefined;
+  /** The open section has a request in flight. */
+  pending: boolean;
   /** Whether any section is open, Get shares back included. */
   sectionOpen: boolean;
   withdrawing: boolean;
@@ -951,16 +966,17 @@ function StrategyRecordActions({
   const t = useTranslations();
   const redeems = exits.some(({ parSource }) => parSource === "intermediate");
   const withdraws = exits.some(({ parSource }) => parSource === "shares");
+  const toggle = { onToggle, open, pending };
   // The header sets its action slot with no gap of its own.
   return (
     <div className="flex items-center gap-2">
       {redeems ? (
-        <RecordToggleButton onToggle={onToggle} open={open} verb="redeem">
+        <RecordToggleButton {...toggle} verb="redeem">
           {t("DashboardMarkets.treasury.redeemIntermediate")}
         </RecordToggleButton>
       ) : null}
       {withdraws ? (
-        <RecordToggleButton onToggle={onToggle} open={open} verb="withdraw">
+        <RecordToggleButton {...toggle} verb="withdraw">
           {t(
             withdrawing
               ? "DashboardMarkets.treasury.withdrawMore"
@@ -969,7 +985,7 @@ function StrategyRecordActions({
         </RecordToggleButton>
       ) : null}
       {canDeposit ? (
-        <RecordToggleButton onToggle={onToggle} open={open} primary={!sectionOpen} verb="deposit">
+        <RecordToggleButton {...toggle} primary={!sectionOpen} verb="deposit">
           {t("DashboardMarkets.treasury.deposit")}
         </RecordToggleButton>
       ) : closedReason ? (
@@ -991,12 +1007,15 @@ function RecordToggleButton({
   children,
   onToggle,
   open,
+  pending,
   primary = false,
   verb,
 }: {
   children: ReactNode;
   onToggle: (verb: RecordToggle) => void;
   open: RecordToggle | undefined;
+  /** The open section has a request in flight. */
+  pending: boolean;
   /** The page's one filled action, while no section is open. */
   primary?: boolean;
   verb: RecordToggle;
@@ -1008,6 +1027,7 @@ function RecordToggleButton({
       aria-pressed={open === verb}
       className={cn(HEADER_ACTION_SIZE_CLASS, "aria-pressed:bg-fill-subtle")}
       data-earn-action-toggle={verb}
+      disabled={pending}
       onClick={() => onToggle(verb)}
       onFocus={preload}
       onPointerEnter={preload}
@@ -1570,11 +1590,14 @@ function requestLine(
  * where its shares went. A row opens nothing: Activity lists the same movements.
  */
 function StrategyRecordRequests({
+  pending,
   requests,
   sharesBack,
   strategy,
   walletName,
 }: {
+  /** The open section has a request in flight, so Get shares back waits. */
+  pending: boolean;
   requests: readonly StrategyRecordRequest[];
   /** What Get shares back does for a request, undefined where it offers none. */
   sharesBack: (request: StrategyRecordRequest) => SharesBack | undefined;
@@ -1616,6 +1639,7 @@ function StrategyRecordRequests({
                   {getBack.kind === "offered" ? (
                     <Button
                       data-earn-shares-back={getBack.positionId}
+                      disabled={pending}
                       onClick={getBack.onPress}
                       size="sm"
                       type="button"

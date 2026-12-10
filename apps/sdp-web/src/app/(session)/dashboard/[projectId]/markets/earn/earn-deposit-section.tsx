@@ -10,11 +10,13 @@ import { Select, SelectItem, SelectSeparator } from "@sdp/ui/select";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type Ref, useId, useState } from "react";
+import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
 import { isPositiveDecimal } from "./earn-decimal";
 import {
@@ -31,6 +33,7 @@ import {
   depositSlippageOf,
   type EarnDepositSlippageChoice,
   earnDepositRequest,
+  earnDepositSlippageChoiceSchema,
 } from "./earn-deposit-request";
 import {
   earnProviderLabel,
@@ -80,6 +83,8 @@ const IMPORT_FIREBLOCKS_ACTION = "action:import-fireblocks";
  * @param props.headingRef - The section's heading, which takes focus as it opens.
  * @param props.onClose - Closes the section; a preparation left on review moves nothing.
  * @param props.onUpdated - Takes each operation prepared or observed.
+ * @param props.onPendingChange - Told while a request is in flight, so the page holds the
+ *   controls that open or close sections.
  */
 export function EarnDepositSection({
   strategy,
@@ -87,16 +92,18 @@ export function EarnDepositSection({
   headingRef,
   onClose,
   onUpdated,
+  onPendingChange,
 }: {
   strategy: EarnStrategyWithCapabilities;
   canImportFireblocks: boolean;
   headingRef?: Ref<HTMLHeadingElement>;
   onClose: () => void;
   onUpdated?: (operation: Operation) => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const section = useEarnSectionOperation(onUpdated);
+  const section = useEarnSectionOperation(onUpdated, undefined, onPendingChange);
   const form = useEarnDepositForm(strategy, section);
   const consent = useEarnDepositConsentLine(strategy.provider);
   const { operation, step } = section;
@@ -187,24 +194,49 @@ function depositNote(section: EarnSectionOperation, t: ReturnType<typeof useTran
   return undefined;
 }
 
+const POSITIVE_AMOUNT = "DashboardEarn.core.positiveAmount" satisfies MessageKey;
+
 /**
- * The deposit as entered: the wallet, the token it pays with, the amount and the tolerance, and
- * what each implies (the swap, the balance, whether Review can prepare it). Any change lets the
- * quoted terms go, so the next Review prepares again.
+ * The deposit's details step as entered. The amount must be a positive decimal; the tolerance
+ * is its control's, checked as it changes.
+ */
+const depositFormSchema = z
+  .object({
+    /** The funding wallet; null until chosen, meaning the first eligible one. */
+    walletId: z.string().nullable(),
+    /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
+    mint: z.string().nullable(),
+    amount: z.string(),
+    /** The tolerance as chosen; null takes the default for how the deposit funds. */
+    slippage: earnDepositSlippageChoiceSchema.nullable(),
+  })
+  .superRefine((values, ctx) => {
+    if (!isPositiveDecimal(values.amount)) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
+    }
+  });
+
+type DepositFormValues = z.input<typeof depositFormSchema>;
+
+/**
+ * The deposit as entered (`depositFormSchema`) and what each field implies (the swap, the
+ * balance, whether Review can prepare it). Any change lets the quoted terms go, so the next
+ * Review prepares again.
  */
 function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: EarnSectionOperation) {
   const t = useTranslations();
   const workspace = useOptionalDashboardWorkspace();
   const { wallets } = useEarnFundingWallets();
   const amountId = useId();
-  const [walletId, setWalletId] = useState<string | null>(null);
-  const [mint, setMint] = useState<string | null>(null);
-  const [amount, setAmount] = useState("");
-  const [amountError, setAmountError] = useState<string>();
-  const [slippage, setSlippage] = useState<EarnDepositSlippageChoice | null>(null);
+  const form = useZodForm(
+    depositFormSchema,
+    { walletId: null, mint: null, amount: "", slippage: null },
+    (message) => (message === POSITIVE_AMOUNT ? t(POSITIVE_AMOUNT) : message)
+  );
+  const { values } = form;
   const [slippageOpen, setSlippageOpen] = useState(false);
   const eligibleWallets = wallets?.filter((wallet) => wallet.isRuntimeExecutionAllowed) ?? [];
-  const selectedWallet = walletId ?? eligibleWallets[0]?.id;
+  const selectedWallet = values.walletId ?? eligibleWallets[0]?.id;
   const selectedWalletRow = eligibleWallets.find(({ id }) => id === selectedWallet);
   // The issuer's verdict matters only before Review: preparation and broadcast check it again.
   const eligibility = useEarnDepositEligibility(
@@ -214,38 +246,39 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const fundingMints = earnDepositFundingMints(strategy);
   const depositMint = fundingMints[0];
   const payableMints = walletFundingMints(fundingMints, selectedWalletRow);
-  const tokenMint = mint !== null && payableMints.includes(mint) ? mint : payableMints[0];
+  const tokenMint =
+    values.mint !== null && payableMints.includes(values.mint) ? values.mint : payableMints[0];
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
   const swap = swapOutputMint !== undefined;
-  const tolerance = depositSlippageOf(strategy, slippage, swap);
+  const tolerance = depositSlippageOf(strategy, values.slippage, swap);
   // What the chosen wallet holds of the chosen token, from the read the hint shows.
   const spendable =
     tokenMint === undefined ? undefined : walletSpendable(selectedWalletRow, tokenMint);
-  const overBalance = exceedsSpendable(amount, spendable);
+  const overBalance = exceedsSpendable(values.amount, spendable);
 
-  function edit(apply: () => void) {
-    apply();
+  function edit(patch: Partial<DepositFormValues>) {
+    form.setFields(patch);
     section.edited();
   }
 
   function prepare(event: FormEvent) {
     event.preventDefault();
     // Enter in a field prepares only while nothing is: the quoted terms never re-prepare on it.
-    if (section.step !== "details" || section.busy) return;
-    if (!isPositiveDecimal(amount)) {
-      setAmountError(t("DashboardEarn.core.positiveAmount"));
+    if (section.step !== "details" || section.pending) return;
+    const parsed = form.validate();
+    if (!parsed.ok) {
       document.getElementById(amountId)?.focus();
       return;
     }
     if (!eligibility.reviewAllowed || overBalance || tolerance.invalid) return;
     if (selectedWallet === undefined || tokenMint === undefined) return;
     // The wallet a deposit was prepared from stays chosen while the list re-reads.
-    if (walletId === null) setWalletId(selectedWallet);
+    if (values.walletId === null) form.setField("walletId", selectedWallet);
     const { intent, fingerprint } = earnDepositRequest(workspace?.selectedProjectId, {
       strategyId: strategy.id,
       walletId: selectedWallet,
-      amount: { mint: tokenMint, value: amount },
+      amount: { mint: tokenMint, value: parsed.data.amount },
       slippageBps: tolerance.bps,
     });
     void section.run(fingerprint, intent);
@@ -253,8 +286,8 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
 
   return {
     amountId,
-    amount,
-    amountError,
+    amount: values.amount,
+    amountError: form.errors.amount,
     eligibleWallets,
     eligibility,
     // Read, and the project has none: nothing to choose, so the section says where to make one.
@@ -275,18 +308,14 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       !eligibility.reviewAllowed ||
       overBalance ||
       tolerance.invalid,
-    chooseWallet: (id: string) => edit(() => setWalletId(id)),
+    chooseWallet: (id: string) => edit({ walletId: id }),
     chooseMint: (next: string | null) => {
       if (next === null || !payableMints.includes(next)) return;
-      edit(() => setMint(next));
+      edit({ mint: next });
     },
-    changeAmount: (value: string) =>
-      edit(() => {
-        setAmount(value);
-        setAmountError(undefined);
-      }),
+    changeAmount: (value: string) => edit({ amount: value }),
     chooseSlippage: (choice: EarnDepositSlippageChoice["choice"]) =>
-      edit(() => setSlippage({ choice, swap })),
+      edit({ slippage: { choice, swap } }),
     toggleSlippage: () => setSlippageOpen((open) => !open),
     prepare,
   };

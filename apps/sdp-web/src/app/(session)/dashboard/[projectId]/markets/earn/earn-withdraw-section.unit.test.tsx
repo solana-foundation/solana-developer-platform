@@ -462,10 +462,27 @@ describe("Earn withdraw section", () => {
     );
   });
 
-  it("locks every input while its preparation is in flight", async () => {
+  it("drops an amount typed in USDC once the position counts in shares, before Review sends it", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    const { rerender } = renderWithdraw();
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(amount, "10");
+    // A read without the token value counts the position in shares: 10 USDC is not 10 shares.
+    const unpriced = position({ tokenValue: undefined });
+    rerender(withdraw({ initialPosition: unpriced, positions: [unpriced] }));
+    expect(amount.value).toBe("");
+    expect(amountHint()).toBe("10 shares free to withdraw");
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(amountHint()).toBe("Enter an amount");
+    expect(mocks.withdraw).not.toHaveBeenCalled();
+  });
+
+  it("locks every input and Cancel while its preparation is in flight, and tells the page", async () => {
     const pending = Promise.withResolvers<Operation>();
+    const onPendingChange = vi.fn();
     mocks.withdraw.mockReturnValue(pending.promise);
-    renderWithdraw({ positions: [position(), reservePosition()] });
+    renderWithdraw({ positions: [position(), reservePosition()], onPendingChange });
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     await act(async () => fireEvent.submit(withdrawForm()));
     for (const label of ["From the position of", "Amount"]) {
@@ -473,9 +490,13 @@ describe("Earn withdraw section", () => {
     }
     expect(screen.getByRole("button", { name: "Max" }).hasAttribute("disabled")).toBe(true);
     expect(tolerance().hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(true);
     // Review spins in place, keeping its words.
     expect(screen.getByRole("button", { name: /^Review/ }).getAttribute("aria-busy")).toBe("true");
+    expect(onPendingChange).toHaveBeenLastCalledWith(true);
     await act(async () => pending.resolve(withdrawal()));
+    expect(onPendingChange).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false);
   });
 });
 
@@ -855,6 +876,28 @@ describe("Earn get shares back", () => {
     expect(
       screen.getByText("Veda closes the request onchain. You can leave this page.")
     ).toBeDefined();
+  });
+
+  it("keeps the terms it prepared when a later read stops valuing the position", async () => {
+    const choice = recoveryChoice();
+    mocks.withdraw.mockResolvedValue(choice);
+    mocks.refresh.mockResolvedValue(
+      withdrawal({
+        ...choice,
+        actionId: "recovery",
+        version: 2,
+        nextAction: { type: "submit" },
+        terms: { ...choice.terms, fees: WALLET_FEES, selectedOptionId: recovery.id },
+      })
+    );
+    const { rerender } = renderWithdraw({ recover: {}, initialPosition: escrowed() });
+    expect(await screen.findByRole("button", { name: "Get shares back" })).toBeDefined();
+    // A recovery asks for every share, so a read that counts in shares leaves its terms be.
+    const unvalued = position({ shares: "0", withdrawableShares: "0", tokenValue: undefined });
+    rerender(withdraw({ recover: {}, initialPosition: unvalued }));
+    expect(screen.getByRole("button", { name: "Get shares back" })).toBeDefined();
+    expect(row("You get back")).toBe("10 shares");
+    expect(mocks.withdraw).toHaveBeenCalledOnce();
   });
 
   it("leaves the choice to the member when SDP offers more than one recovery", async () => {

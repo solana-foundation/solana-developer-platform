@@ -359,6 +359,7 @@ function holdingsWalletName(
  */
 function HoldingsExitControl({
   children,
+  exitPending,
   label,
   onToggle,
   open,
@@ -367,6 +368,8 @@ function HoldingsExitControl({
   source,
 }: {
   children: ReactNode;
+  /** The exit open in place has a request in flight, so this verb waits. */
+  exitPending: boolean;
   /** The verb's full name, where the visible words shorten on a phone. */
   label?: string;
   onToggle: () => void;
@@ -394,6 +397,7 @@ function HoldingsExitControl({
       aria-pressed={open}
       className="aria-pressed:bg-fill-subtle"
       data-earn-position-exit={exitToggleId({ position, source })}
+      disabled={exitPending}
       onClick={onToggle}
       // Pointing at it loads the section's code, ahead of the press that opens it.
       onFocus={preloadEarnWithdrawSection}
@@ -408,12 +412,15 @@ function HoldingsExitControl({
 }
 
 function HoldingsPositionActions({
+  exitPending,
   onToggleExit,
   openSource,
   position,
   recordStrategyId,
   withdrawing,
 }: {
+  /** The exit open in place has a request in flight. */
+  exitPending: boolean;
   onToggleExit: (position: EarnVaultPosition, source: EarnVaultParRedemptionSource) => void;
   /** The row's exit open in place, if any. */
   openSource: EarnVaultParRedemptionSource | undefined;
@@ -445,6 +452,7 @@ function HoldingsPositionActions({
         // A phone's action slot fits the verb alone, so the token drops from the label there;
         // the control's name keeps it at every width.
         <HoldingsExitControl
+          exitPending={exitPending}
           label={t("DashboardMarkets.treasury.redeemIntermediate")}
           onToggle={() => onToggleExit(position, "intermediate")}
           open={openSource === "intermediate"}
@@ -462,6 +470,7 @@ function HoldingsPositionActions({
       ) : null}
       {holdsShares ? (
         <HoldingsExitControl
+          exitPending={exitPending}
           onToggle={() => onToggleExit(position, "shares")}
           open={openSource === "shares"}
           position={position}
@@ -486,12 +495,15 @@ function HoldingsPositionActions({
 function HoldingsExitSection({
   exit,
   onClose,
+  onPendingChange,
   onUpdated,
   operations,
   walletName,
 }: {
   exit: HoldingsOpenExit;
   onClose: () => void;
+  /** Told while the section has a request in flight. */
+  onPendingChange: (pending: boolean) => void;
   onUpdated: (operation: Operation) => void;
   operations: readonly Operation[] | undefined;
   walletName: (walletId: string) => string;
@@ -503,6 +515,7 @@ function HoldingsExitSection({
       headingRef={focusEarnSectionHeading}
       initialPosition={position}
       onClose={onClose}
+      onPendingChange={onPendingChange}
       onUpdated={onUpdated}
       operations={operations}
       positions={[position]}
@@ -525,6 +538,8 @@ interface HoldingsPositionRows {
   inFlight: ReadonlyMap<string, EarnMovement>;
   /** The exit open in place on a row with no record page, if any. */
   openExit: HoldingsOpenExit | null;
+  /** That exit has a request in flight, so no row opens or closes one. */
+  exitPending: boolean;
   onToggleExit: (exit: HoldingsOpenExit) => void;
   walletById: ReadonlyMap<string, EarnFundingWallet>;
 }
@@ -536,6 +551,7 @@ interface HoldingsPositionRows {
  */
 function HoldingsPositionsTable({
   balanceOf,
+  exitPending,
   inFlight,
   onToggleExit,
   openExit,
@@ -630,6 +646,7 @@ function HoldingsPositionsTable({
                 <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_POSITION_COLUMNS.actions)}>
                   <div className={EARN_ROW_CONTROL}>
                     <HoldingsPositionActions
+                      exitPending={exitPending}
                       onToggleExit={(exitPosition, source) =>
                         onToggleExit({ table, position: exitPosition, source })
                       }
@@ -889,12 +906,14 @@ export function EarnHoldingsWorkspaceContent({
     [listed, operations, strategies]
   );
   const exits = useHoldingsOpenExit();
+  const [exitPending, setExitPending] = useState(false);
   const walletName = useCallback(
     (walletId: string) => holdingsWalletName(walletById, walletId),
     [walletById]
   );
   const positionRows = {
     balanceOf,
+    exitPending,
     inFlight,
     onToggleExit: exits.toggle,
     openExit: exits.open,
@@ -910,6 +929,7 @@ export function EarnHoldingsWorkspaceContent({
             exit={exits.open}
             key={`${exitToggleId(exits.open)}`}
             onClose={exits.close}
+            onPendingChange={setExitPending}
             onUpdated={onOperationUpdated}
             operations={operations}
             walletName={walletName}

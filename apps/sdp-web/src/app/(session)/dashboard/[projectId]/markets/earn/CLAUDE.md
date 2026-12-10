@@ -214,7 +214,10 @@ Questions promises a swap.
   Each collects intent, prepares it in place (`useEarnSectionOperation`), shows
   the current operation terms, then requires a press of its own to submit; the
   request and its retry fingerprint come from `earn-deposit-request.ts` and
-  `earn-withdraw-request.ts`. Once submitted, the outcome
+  `earn-withdraw-request.ts`. While any of its requests runs (a preparation, a
+  press, a renewal), its fields and Cancel wait, and `onPendingChange` holds
+  the record's header verbs, Get shares back and the holdings exit toggles with
+  them. Once submitted, the outcome
   (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
   takes the form's place, never a toast. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current
@@ -222,7 +225,9 @@ Questions promises a swap.
   fields come from `earn-transaction-fields.tsx`, which both sections share, so
   keep them free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
-  strategy, and changing it clears the amount. Amount, Max and the hint read
+  strategy, and changing it clears the amount, as does a read that changes
+  what the position counts in (a token value gone unread leaves shares), so
+  typed digits never change meaning. Amount, Max and the hint read
   the live position (`earnWithdrawLimit`): Max takes the free shares, All once
   every share is free, and the hint says what is free and what is already on
   its way out. Redeem counts wYLDS, named by the copy since the token list

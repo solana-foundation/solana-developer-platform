@@ -1,11 +1,13 @@
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, type EarnStrategy } from "@sdp/types/earn";
 import type { OperationIntent } from "@sdp/types/operations";
+import { z } from "zod";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
   EARN_SLIPPAGE_RANGE_BPS,
   type EarnSlippageChoice,
   earnSlippageBps,
   earnSlippageChoice,
+  earnSlippageChoiceSchema,
 } from "./earn-slippage";
 
 /**
@@ -14,10 +16,12 @@ import {
  */
 
 /** A tolerance as chosen, with whether it was chosen for a swap. */
-export interface EarnDepositSlippageChoice {
-  readonly choice: EarnSlippageChoice;
-  readonly swap: boolean;
-}
+export const earnDepositSlippageChoiceSchema = z.object({
+  choice: earnSlippageChoiceSchema,
+  swap: z.boolean(),
+});
+
+export type EarnDepositSlippageChoice = z.infer<typeof earnDepositSlippageChoiceSchema>;
 
 /**
  * The tolerance a deposit opens on: Jupiter's default for a swap, else the strategy's own

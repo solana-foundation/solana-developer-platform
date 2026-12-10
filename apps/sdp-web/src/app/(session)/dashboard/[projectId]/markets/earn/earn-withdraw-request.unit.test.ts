@@ -133,13 +133,13 @@ describe("earnWithdrawMax", () => {
   });
 
   it("asks for the whole position while every share is free", () => {
-    expect(earnWithdrawMax(limit({}))).toStrictEqual({ amount: "10.00", max: "all" });
+    expect(earnWithdrawMax(limit({}))).toStrictEqual({ amount: "10.00", max: { kind: "all" } });
   });
 
   it("asks for exactly the free shares while some are locked", () => {
     expect(
       earnWithdrawMax(limit({ free: "3.33", freeIsAll: false, freeShares: "1" }))
-    ).toStrictEqual({ amount: "3.33", max: { shares: "1" } });
+    ).toStrictEqual({ amount: "3.33", max: { kind: "shares", shares: "1" } });
   });
 
   it("offers no Max for a token amount whose free shares didn't read", () => {
@@ -162,7 +162,7 @@ describe("earnWithdrawMax", () => {
       amount: "1",
       max: undefined,
     });
-    expect(earnWithdrawMax(shares)).toStrictEqual({ amount: "1", max: "all" });
+    expect(earnWithdrawMax(shares)).toStrictEqual({ amount: "1", max: { kind: "all" } });
   });
 
   it("offers no Max while what is free is unread, zero or not a decimal", () => {
@@ -327,7 +327,7 @@ describe("earnWithdrawalRequest", () => {
     const { intent, fingerprint } = earnWithdrawalRequest(
       "project-1",
       POSITION,
-      input({ amount: "10.00", max: "all" })
+      input({ amount: "10.00", max: { kind: "all" } })
     );
     expect(intent.amount).toStrictEqual({ kind: "all" });
     expect(fingerprint).toBe(
@@ -339,7 +339,7 @@ describe("earnWithdrawalRequest", () => {
     const { intent, fingerprint } = earnWithdrawalRequest(
       "project-1",
       POSITION,
-      input({ amount: "3.33", max: { shares: "1" } })
+      input({ amount: "3.33", max: { kind: "shares", shares: "1" } })
     );
     expect(intent.amount).toStrictEqual({ kind: "shares", value: "1" });
     expect(fingerprint).toBe(
@@ -411,7 +411,7 @@ describe("earnWithdrawalRequest", () => {
     const max = earnWithdrawalRequest(
       "project-1",
       POSITION,
-      input({ amount: "3.33", max: { shares: "1" } })
+      input({ amount: "3.33", max: { kind: "shares", shares: "1" } })
     );
     const typed = earnWithdrawalRequest(
       "project-1",
@@ -432,7 +432,7 @@ describe("earnWithdrawalRequest", () => {
       earnWithdrawalRequest("project-1", { ...POSITION, tokenMint: "other-mint" }, input({})),
       earnWithdrawalRequest("project-1", POSITION, input({ amount: "6" })),
       earnWithdrawalRequest("project-1", POSITION, input({ unit: "shares" })),
-      earnWithdrawalRequest("project-1", POSITION, input({ max: "all" })),
+      earnWithdrawalRequest("project-1", POSITION, input({ max: { kind: "all" } })),
       earnWithdrawalRequest("project-1", POSITION, input({ slippageBps: 100 })),
       earnWithdrawalRequest("project-1", POSITION, input({ route: "solver_queue" })),
     ].map((request) => request.fingerprint);
@@ -455,7 +455,7 @@ describe("earnWithdrawalRecoveryRequest", () => {
     const all = earnWithdrawalRequest("project-1", POSITION, {
       source: "shares",
       amount: "10.00",
-      max: "all",
+      max: { kind: "all" },
       unit: "token",
       slippageBps: DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
       route: undefined,

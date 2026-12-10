@@ -2,6 +2,7 @@
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import {
+  EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
   type EarnWithdrawalExitRouteId,
   earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
@@ -19,8 +20,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
 import { isPositiveDecimal } from "./earn-decimal";
 import {
@@ -39,6 +43,7 @@ import {
   type EarnSlippageChoice,
   earnSlippageBps,
   earnSlippageChoice,
+  earnSlippageChoiceSchema,
 } from "./earn-slippage";
 import {
   EarnAmountField,
@@ -63,6 +68,8 @@ import {
   earnWithdrawalRequest,
   earnWithdrawLimit,
   earnWithdrawMax,
+  earnWithdrawMaxSchema,
+  earnWithdrawUnitSchema,
   exceedsFree,
 } from "./earn-withdraw-request";
 import { type EarnWithdrawStrategy, EarnWithdrawSummary } from "./earn-withdraw-summary";
@@ -101,6 +108,8 @@ interface EarnWithdrawRecovery {
  * @param props.framed - Rules above and below, inside another block.
  * @param props.onClose - Closes the section; a preparation left on review moves nothing.
  * @param props.onUpdated - Takes each operation prepared or observed.
+ * @param props.onPendingChange - Told while a request is in flight, so the page holds the
+ *   controls that open or close sections.
  */
 export function EarnWithdrawSection({
   positions,
@@ -114,6 +123,7 @@ export function EarnWithdrawSection({
   framed,
   onClose,
   onUpdated,
+  onPendingChange,
 }: {
   positions: readonly EarnVaultPosition[];
   initialPosition: EarnVaultPosition;
@@ -126,10 +136,11 @@ export function EarnWithdrawSection({
   framed?: boolean;
   onClose: () => void;
   onUpdated?: (operation: Operation) => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const section = useEarnSectionOperation(onUpdated, recover?.adopt);
+  const section = useEarnSectionOperation(onUpdated, recover?.adopt, onPendingChange);
   const { position, choosePosition } = useWithdrawPosition(positions, initialPosition);
   const form = useEarnWithdrawForm({ position, source, recover, section, operations });
   useRecoveryChoice(section, recover !== undefined);
@@ -263,7 +274,7 @@ function EarnWithdrawRoutes({
   if (section.operation === undefined) return null;
   return (
     <EarnWithdrawalRoutePicker
-      busy={section.review.busy}
+      busy={section.pending}
       onChoose={(optionId) => void section.review.chooseRoute(optionId)}
       operation={section.operation}
       shareMint={strategy.shareMint}
@@ -288,7 +299,7 @@ function EarnWithdrawSlot({
       {failure ? <Callout variant="danger">{failure.message}</Callout> : null}
       {failure?.openRoutes ? (
         <EarnWithdrawalOpenRoutes
-          busy={section.busy}
+          busy={section.pending}
           onChoose={form.takeRoute}
           routes={failure.openRoutes}
         />
@@ -337,9 +348,31 @@ function useWithdrawPosition(
   return { position: fresh ?? kept, choosePosition: setPositionId };
 }
 
+const POSITIVE_AMOUNT = "DashboardEarn.core.positiveAmount" satisfies MessageKey;
+
 /**
- * The withdrawal as entered: the amount (or what Max asked for), the tolerance and, after SDP
- * refused the route it tried, the exit taken instead; and what they imply, from the live position
+ * The withdrawal's details step as entered: the amount, the unit the position counted in when
+ * it was entered, what Max asked for, the tolerance and, after SDP refused the route it tried,
+ * the exit taken instead. A typed amount must be a positive decimal; Max fills in one.
+ */
+const withdrawFormSchema = z
+  .object({
+    amount: z.string(),
+    unit: earnWithdrawUnitSchema,
+    max: earnWithdrawMaxSchema.optional(),
+    slippage: earnSlippageChoiceSchema,
+    route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
+  })
+  .superRefine((values, ctx) => {
+    if (!isPositiveDecimal(values.amount)) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
+    }
+  });
+
+type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
+
+/**
+ * The withdrawal as entered (`withdrawFormSchema`) and what it implies, from the live position
  * read. Any change lets the quoted terms go, so the next Review prepares again.
  */
 function useEarnWithdrawForm({
@@ -359,27 +392,40 @@ function useEarnWithdrawForm({
   const workspace = useOptionalDashboardWorkspace();
   const projectId = workspace?.selectedProjectId;
   const amountId = useId();
-  const [amount, setAmount] = useState("");
-  const [max, setMax] = useState<EarnWithdrawMax>();
-  const [amountError, setAmountError] = useState<string>();
-  const [slippage, setSlippage] = useState<EarnSlippageChoice>(() =>
-    earnSlippageChoice(DEFAULT_WITHDRAWAL_SLIPPAGE_BPS, EARN_SLIPPAGE_PRESETS_BPS)
+  const limit = earnWithdrawLimit(position, source);
+  const form = useZodForm(
+    withdrawFormSchema,
+    {
+      amount: "",
+      unit: limit.unit,
+      max: undefined,
+      slippage: earnSlippageChoice(DEFAULT_WITHDRAWAL_SLIPPAGE_BPS, EARN_SLIPPAGE_PRESETS_BPS),
+      route: undefined,
+    },
+    (message) => (message === POSITIVE_AMOUNT ? t(POSITIVE_AMOUNT) : message)
   );
   const [slippageOpen, setSlippageOpen] = useState(false);
-  const [route, setRoute] = useState<EarnWithdrawalExitRouteId>();
-  const limit = earnWithdrawLimit(position, source);
-  const slippageBps = earnSlippageBps(slippage, EARN_SLIPPAGE_RANGE_BPS);
+  const { values } = form;
+  // The amount counts in the unit the position read in when it was entered. A read that counts
+  // in another (the value stopped or started reading) would send its digits as the other unit,
+  // so the amount, Max and any terms quoted for them go before Review can send them. A recovery
+  // asks for every share whatever the unit, so its terms stand.
+  if (recover === undefined && values.unit !== limit.unit) {
+    form.setFields({ amount: "", unit: limit.unit, max: undefined, route: undefined });
+    section.edited();
+  }
+  const slippageBps = earnSlippageBps(values.slippage, EARN_SLIPPAGE_RANGE_BPS);
   // Max can never ask for more than is free; a typed amount can.
-  const overFree = max === undefined && exceedsFree(amount, limit.free);
+  const overFree = values.max === undefined && exceedsFree(values.amount, limit.free);
 
   function send(nextRoute: EarnWithdrawalExitRouteId | undefined) {
     const { fingerprint, intent } =
       recover === undefined
         ? earnWithdrawalRequest(projectId, position, {
             source,
-            amount,
-            max,
-            unit: limit.unit,
+            amount: values.amount,
+            max: values.max,
+            unit: values.unit,
             slippageBps: slippageBps ?? DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
             route: nextRoute,
           })
@@ -393,73 +439,54 @@ function useEarnWithdrawForm({
     if (recover !== undefined && recover.adopt === undefined) await send(undefined);
   });
 
-  function edit(apply: () => void) {
-    apply();
+  function edit(patch: Partial<WithdrawFormValues>) {
     // A route taken after a refusal answered the old inputs; new ones let SDP pick again.
-    setRoute(undefined);
+    form.setFields({ ...patch, route: undefined });
     section.edited();
   }
 
   function prepare(event: FormEvent) {
     event.preventDefault();
     // Enter in a field prepares only while nothing is: the quoted terms never re-prepare on it.
-    if (section.step !== "details" || section.busy) return;
+    if (section.step !== "details" || section.pending) return;
     if (recover === undefined) {
-      if (!isPositiveDecimal(amount)) {
-        setAmountError(t("DashboardEarn.core.positiveAmount"));
-        document.getElementById(amountId)?.focus();
-        return;
-      }
-      if (overFree) {
+      if (!form.validate().ok || overFree) {
         document.getElementById(amountId)?.focus();
         return;
       }
       if (slippageBps === undefined) return;
     }
-    void send(route);
+    void send(values.route);
   }
 
   return {
     amountId,
-    amount,
-    amountError,
+    amount: values.amount,
+    amountError: form.errors.amount,
     limit,
     /** What Max fills in and asks for; undefined while what is free didn't read. */
     maxOffer: earnWithdrawMax(limit),
     outgoing: earnPositionOutgoing(operations, position.id, limit.mint),
     overFree,
-    slippage,
+    slippage: values.slippage,
     slippageOpen,
     locked: section.inputsLocked,
     reviewBlocked: recover === undefined && (overFree || slippageBps === undefined),
-    edit,
     prepare,
     /** Prepares again on an exit the refusal named as still open. */
     takeRoute: (next: EarnWithdrawalExitRouteId) => {
-      setRoute(next);
+      form.setField("route", next);
       void send(next);
     },
-    changeAmount: (value: string) =>
-      edit(() => {
-        setAmount(value);
-        setMax(undefined);
-        setAmountError(undefined);
-      }),
+    changeAmount: (value: string) => edit({ amount: value, max: undefined }),
     /** Takes another wallet's position; the amount asked of the last one goes with it. */
-    switchPosition: (choose: () => void) =>
-      edit(() => {
-        choose();
-        setAmount("");
-        setMax(undefined);
-        setAmountError(undefined);
-      }),
+    switchPosition: (choose: () => void) => {
+      choose();
+      edit({ amount: "", max: undefined });
+    },
     takeMax: (offer: { amount: string; max: EarnWithdrawMax | undefined }) =>
-      edit(() => {
-        setAmount(offer.amount);
-        setMax(offer.max);
-        setAmountError(undefined);
-      }),
-    chooseSlippage: (choice: EarnSlippageChoice) => edit(() => setSlippage(choice)),
+      edit({ amount: offer.amount, max: offer.max }),
+    chooseSlippage: (choice: EarnSlippageChoice) => edit({ slippage: choice }),
     toggleSlippage: () => setSlippageOpen((open) => !open),
   };
 }

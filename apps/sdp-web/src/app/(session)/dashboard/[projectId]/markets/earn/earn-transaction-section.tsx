@@ -5,7 +5,7 @@ import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { ExternalLinkIcon } from "lucide-react";
-import { type ReactNode, useCallback } from "react";
+import { type ReactNode, useCallback, useEffect } from "react";
 import { StateBand, type StateBandTone } from "@/components/refresh-record";
 import { useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
@@ -72,11 +72,14 @@ const OUTCOME_BAND_TONES = {
  *   holdings a settlement changes.
  * @param initial - An operation already prepared that the section adopts, such as a route choice
  *   Needs action names.
+ * @param onPendingChange - Told while a request is in flight, so the page holds the controls that
+ *   open or close sections too.
  * @returns The preparation, the review that acts on it and the step they put the section on.
  */
 export function useEarnSectionOperation(
   onUpdated: ((operation: Operation) => void) | undefined,
-  initial?: Operation
+  initial?: Operation,
+  onPendingChange?: (pending: boolean) => void
 ) {
   const preparation = usePreparedOperation(onUpdated, initial);
   const review = useEarnOperationReview(preparation.prepared, {
@@ -87,6 +90,8 @@ export function useEarnSectionOperation(
   const operation = preparation.prepared === undefined ? undefined : review.operation;
   const step = earnSectionStep(operation);
   const submitted = step === "progress" || step === "done";
+  const pending = preparation.busy || review.busy;
+  useReportPending(pending, onPendingChange);
   return {
     ...preparation,
     review,
@@ -95,15 +100,34 @@ export function useEarnSectionOperation(
     /** Submitted: the section reports the work in its outcome, in the form's place. */
     submitted,
     /**
-     * The fields are read-only while SDP prepares or answers a press, and once the work is
-     * submitted. A background renewal leaves them be, so a field being typed in keeps its focus.
+     * A request is in flight: SDP prepares, answers a press or renews the terms under review.
+     * Every control that changes the section waits for it.
      */
-    inputsLocked: preparation.busy || review.pressing || submitted,
+    pending,
+    /** The fields are read-only while a request is in flight, and once the work is submitted. */
+    inputsLocked: pending || submitted,
     /** An input changed: the quoted terms no longer describe it, so the next Review prepares. */
     edited: () => {
       if (step === "review") preparation.drop();
     },
   };
+}
+
+/**
+ * Tells the page while a section's request is in flight. The requests run in the section's own
+ * hooks, so this is where the page learns of them; a section that leaves mid-request reports
+ * the end of it.
+ */
+function useReportPending(
+  pending: boolean,
+  onPendingChange: ((pending: boolean) => void) | undefined
+) {
+  useEffect(() => {
+    if (!pending || onPendingChange === undefined) return;
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent -- the requests run in this section's hooks, so the page can only hear of them
+    onPendingChange(true);
+    return () => onPendingChange(false);
+  }, [onPendingChange, pending]);
 }
 
 export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
@@ -112,7 +136,8 @@ export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
  * The section's action row for its step. Details: Review, which prepares, and Cancel. Review: the
  * submission under its own label, Refresh terms where the terms need renewing, and Cancel. Once
  * submitted: Done when the work landed, else Close, while it carries on or after it ended. Cancel
- * and Close only close the section; a preparation left on review moves nothing.
+ * and Close only close the section, and wait while a request is in flight; a preparation left on
+ * review moves nothing.
  *
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  * @param props.submitLabel - What the submission says it does, such as "Withdraw 100 USDC".
@@ -137,7 +162,7 @@ export function EarnSectionActions({
   onClose: () => void;
 }) {
   const t = useTranslations();
-  const { busy, operation, review, step } = section;
+  const { busy, operation, pending, review, step } = section;
   if (step === "details" || operation === undefined) {
     return (
       <>
@@ -146,6 +171,7 @@ export function EarnSectionActions({
           {t("DashboardEarn.core.review")}
         </Button>
         <EarnSectionClose
+          disabled={pending}
           label={t("DashboardEarn.core.cancel")}
           onClose={onClose}
           variant="ghost"
@@ -156,6 +182,7 @@ export function EarnSectionActions({
   if (section.submitted) {
     return (
       <EarnSectionClose
+        disabled={pending}
         label={t(
           outcome?.tone === "landed" ? "DashboardEarn.core.done" : "DashboardEarn.core.close"
         )}
@@ -192,22 +219,29 @@ export function EarnSectionActions({
           {t("DashboardEarn.core.refreshTerms")}
         </Button>
       ) : null}
-      <EarnSectionClose label={t("DashboardEarn.core.cancel")} onClose={onClose} variant="ghost" />
+      <EarnSectionClose
+        disabled={pending}
+        label={t("DashboardEarn.core.cancel")}
+        onClose={onClose}
+        variant="ghost"
+      />
     </>
   );
 }
 
 function EarnSectionClose({
+  disabled,
   label,
   onClose,
   variant,
 }: {
+  disabled: boolean;
   label: string;
   onClose: () => void;
   variant: "outline" | "ghost";
 }) {
   return (
-    <Button onClick={onClose} size="sm" type="button" variant={variant}>
+    <Button disabled={disabled} onClick={onClose} size="sm" type="button" variant={variant}>
       {label}
     </Button>
   );

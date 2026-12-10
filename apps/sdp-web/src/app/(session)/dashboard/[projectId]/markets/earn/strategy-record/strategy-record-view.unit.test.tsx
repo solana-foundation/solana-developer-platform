@@ -2,7 +2,7 @@
 import type { EarnCorePositionSummary, EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -486,6 +486,27 @@ describe("EarnStrategyRecord", () => {
     ).toBe("false");
     expect(deposit.closest("[data-earn-section-frame]")?.hasAttribute("inert")).toBe(true);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("holds the header's verbs while the open section's request is in flight", async () => {
+    const user = userEvent.setup();
+    const preparation = Promise.withResolvers<Operation>();
+    vi.spyOn(earnDashboardClient, "withdraw").mockReturnValue(preparation.promise);
+    renderRecord();
+    const verbsDisabled = () =>
+      headerActions()
+        .getAllByRole("button")
+        .map((verb) => verb.hasAttribute("disabled"));
+
+    await user.click(headerActions().getByRole("button", { name: "Withdraw" }));
+    const exit = await screen.findByRole("region", { name: "Withdraw from Steakhouse USDC" });
+    await user.type(within(exit).getByLabelText("Amount"), "10");
+    await user.click(within(exit).getByRole("button", { name: "Review" }));
+    // Neither verb can close or swap the section under its preparation.
+    await waitFor(() => expect(verbsDisabled()).toEqual([true, true]));
+
+    await act(async () => preparation.reject(new Error("The vault can't be read")));
+    expect(verbsDisabled()).toEqual([false, false]);
   });
 
   it("shows the rate alone where nothing is held, open to deposits", () => {

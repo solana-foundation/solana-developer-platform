@@ -1,7 +1,8 @@
-import { decimalScale, formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
+import { prorateDecimalAmount } from "@sdp/payments/decimal";
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationIntent } from "@sdp/types/operations";
+import { z } from "zod";
 import { compareUnsignedDecimals, isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
 import { isEarnMovementInFlight, movementTokenAmount } from "./earn-movement-status";
 import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
@@ -19,14 +20,19 @@ export const DEFAULT_WITHDRAWAL_SLIPPAGE_BPS = 50;
 export type EarnWithdrawSource = "shares" | "intermediate";
 
 /**
- * What a withdrawal's amount is counted in, and how much of it is free to take now.
+ * What a withdrawal's amount is counted in.
  *
  * - `token`: the position's token, while its value reads.
  * - `shares`: its shares, when the value didn't read, so no token amount converts.
  * - `intermediate`: the par intermediate a Redeem takes.
  */
+export const earnWithdrawUnitSchema = z.enum(["token", "shares", "intermediate"]);
+
+export type EarnWithdrawUnit = z.infer<typeof earnWithdrawUnitSchema>;
+
+/** What a withdrawal's amount is counted in (`EarnWithdrawUnit`), and how much is free now. */
 export interface EarnWithdrawLimit {
-  readonly unit: "token" | "shares" | "intermediate";
+  readonly unit: EarnWithdrawUnit;
   /** The mint the amount is in; undefined for shares. */
   readonly mint: string | undefined;
   /** Free to withdraw now, in the unit; undefined when the read didn't say. */
@@ -45,7 +51,14 @@ export interface EarnWithdrawLimit {
  * free, else exactly the free shares. A token amount would come back to shares at SDP's own price
  * and land under or over what is free, never on it.
  */
-export type EarnWithdrawMax = "all" | { readonly shares: string };
+export const earnWithdrawMaxSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("all") }),
+  z.object({ kind: z.literal("shares"), shares: z.string() }),
+]);
+
+export type EarnWithdrawMax = z.infer<typeof earnWithdrawMaxSchema>;
+
+const MAX_ALL = { kind: "all" } as const satisfies EarnWithdrawMax;
 
 /**
  * Max for a limit: the amount the field shows, and what is sent for it.
@@ -60,31 +73,11 @@ export function earnWithdrawMax(
   // A Redeem's amount is the intermediate itself, and a shares amount is the free shares, so the
   // amount shown is what is sent; only the whole position asks for more than that.
   if (limit.unit !== "token")
-    return { amount: limit.free, max: limit.freeIsAll ? "all" : undefined };
-  if (limit.freeIsAll) return { amount: limit.free, max: "all" };
+    return { amount: limit.free, max: limit.freeIsAll ? MAX_ALL : undefined };
+  if (limit.freeIsAll) return { amount: limit.free, max: MAX_ALL };
   return limit.freeShares === undefined
     ? undefined
-    : { amount: limit.free, max: { shares: limit.freeShares } };
-}
-
-/**
- * The token value of the free shares, floored at the value's own scale: what is withdrawable now
- * (`withdrawableShares`) as a share of every share held. Undefined when a figure didn't read or
- * isn't a decimal.
- */
-function freeTokenValue(tokenValue: string, shares: string, withdrawable: string) {
-  try {
-    const scale = decimalScale(tokenValue);
-    const shareScale = Math.max(decimalScale(shares), decimalScale(withdrawable));
-    const held = parseDecimalAmount(shares, shareScale);
-    if (held === 0n) return formatDecimalAmount(0n, scale);
-    // Non-negative bigints divide toward zero, so the result is floored: never more than free.
-    const value =
-      (parseDecimalAmount(tokenValue, scale) * parseDecimalAmount(withdrawable, shareScale)) / held;
-    return formatDecimalAmount(value, scale);
-  } catch {
-    return undefined;
-  }
+    : { amount: limit.free, max: { kind: "shares", shares: limit.freeShares } };
 }
 
 /**
@@ -129,7 +122,8 @@ export function earnWithdrawLimit(
   let free: string | undefined;
   if (allFree) free = tokenValue;
   else if (shares !== undefined && withdrawableShares !== undefined) {
-    free = freeTokenValue(tokenValue, shares, withdrawableShares);
+    // The free shares' part of the value, rounded down at its scale: never more than is free.
+    free = prorateDecimalAmount(tokenValue, withdrawableShares, shares);
   }
   return {
     unit: "token",
@@ -187,7 +181,7 @@ export interface EarnWithdrawRequestInput {
   readonly amount: string;
   /** What Max asked for (`earnWithdrawMax`); any edit to the amount clears it. */
   readonly max: EarnWithdrawMax | undefined;
-  readonly unit: EarnWithdrawLimit["unit"];
+  readonly unit: EarnWithdrawUnit;
   readonly slippageBps: number;
   /** The exit taken after the one SDP tried was refused; SDP picks the route otherwise. */
   readonly route: EarnWithdrawalExitRouteId | undefined;
@@ -204,8 +198,8 @@ function withdrawalAmount(
     if (intermediate === undefined) throw new Error("This position holds nothing to redeem.");
     return { kind: "intermediate", mint: intermediate.mint, value: input.amount };
   }
-  if (input.max === "all") return { kind: "all" };
-  if (input.max !== undefined) return { kind: "shares", value: input.max.shares };
+  if (input.max?.kind === "all") return { kind: "all" };
+  if (input.max?.kind === "shares") return { kind: "shares", value: input.max.shares };
   return input.unit === "shares"
     ? { kind: "shares", value: input.amount }
     : { kind: "token", mint: position.tokenMint, value: input.amount };
@@ -234,9 +228,9 @@ export function earnWithdrawalRequest(
   };
   if (input.route !== undefined) intent.route = input.route;
   const intermediate = input.source === "intermediate";
-  const { max } = input;
+  const all = input.max?.kind === "all";
   // Max's free shares claim the key a typed shares amount of the same value would: one request.
-  const shares = max !== undefined && max !== "all" ? max.shares : undefined;
+  const shares = input.max?.kind === "shares" ? input.max.shares : undefined;
   const fingerprint = JSON.stringify([
     projectId,
     "prepare",
@@ -245,8 +239,8 @@ export function earnWithdrawalRequest(
     position.custodyWalletId,
     intermediate ? position.parIntermediate?.mint : position.tokenMint,
     intermediate,
-    max === "all" ? null : (shares ?? input.amount),
-    max === "all",
+    all ? null : (shares ?? input.amount),
+    all,
     shares !== undefined || input.unit === "shares" ? "shares" : "token",
     // The tolerance sent, never how it was entered: the 0.5% preset and a custom "0.5" are one
     // request and claim one key.
@@ -274,7 +268,7 @@ export function earnWithdrawalRecoveryRequest(
   return earnWithdrawalRequest(projectId, position, {
     source: "shares",
     amount: "",
-    max: "all",
+    max: MAX_ALL,
     unit: "token",
     slippageBps: DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
     route,
