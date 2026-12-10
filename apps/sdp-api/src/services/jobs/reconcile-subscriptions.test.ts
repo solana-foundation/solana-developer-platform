@@ -204,6 +204,24 @@ describe("reconcileSubscriptions", () => {
     expect(result).toMatchObject({ authorizationsTimedOut: 1, errors: 0 });
   });
 
+  it("times out an authorizing subscription even while its authorize's read keeps failing", async () => {
+    const longAgo = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+    // No outcome: the signature read throws.
+    state.submitted = [submitted("authorize_unreadable", "150", "authorize", longAgo)];
+    const result = await reconcileSubscriptions(env);
+    // The build keeps its saved send for later checks; the subscription stops waiting on it.
+    expect(state.finished).toEqual([]);
+    expect(state.touched).toEqual(["authorize_unreadable"]);
+    expect(state.subscriptionWrites).toEqual([
+      expect.objectContaining({
+        subscriptionId: "psub_authorize_unreadable",
+        status: "pending_authorization",
+        expectedStatus: "authorizing",
+      }),
+    ]);
+    expect(result).toMatchObject({ authorizationsTimedOut: 1, errors: 1 });
+  });
+
   it("settles plans an activation left activating, counting the ones it moved", async () => {
     state.stalePlans = [
       { id: "psp_released", outcome: "released" },
