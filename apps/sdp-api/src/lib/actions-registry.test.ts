@@ -45,7 +45,6 @@ const PUBLISHED_ACTIONS = [
   "wallets.manage",
   "wallets.execute",
   "wallets.configure",
-  "compliance.execute",
   "api_keys.read",
   "api_keys.manage",
   "projects.read",

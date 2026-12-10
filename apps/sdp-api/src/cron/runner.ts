@@ -2,7 +2,7 @@
  * The Worker's scheduler (ADR 0011): registers every Cron Definition on node-cron.
  *
  * Cloud Run services skip registration by default, so web replicas never run cron; the
- * always-on worker service sets `DISABLE_CRON=false`. Self-hosted runtimes keep the
+ * always-on worker service sets `DISABLE_CRON=false`. Runtimes off Cloud Run keep the
  * historical enabled-by-default behavior.
  */
 

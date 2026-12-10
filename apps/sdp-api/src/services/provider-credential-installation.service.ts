@@ -1,4 +1,6 @@
+import type { Sender } from "@sdp/custody/provider";
 import { normalizePrivyWalletId } from "@sdp/custody/provider-wallet-ids";
+import { getFireblocksVault } from "@sdp/custody/providers/fireblocks/vaults";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import {
   findPrivyWalletByExternalId,
@@ -35,12 +37,11 @@ import {
   checkByokCredential,
   parseByokCredential,
 } from "@/services/custody/byok-credential";
+import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import {
-  getPrivyProviderAccountFingerprint,
-  type PrivyCredentialAuthentication,
-} from "@/services/custody/privy-credential";
-import { getFireblocksVault } from "@/services/custody/provisioning";
-import { createWalletWithCredential } from "@/services/custody/signing/admitted-signer";
+  createWalletWithCredential,
+  providerCheckSender,
+} from "@/services/custody/signing/admitted-signer";
 import {
   admitByokCustodySetup,
   type CustodySetupAdmission,
@@ -734,10 +735,11 @@ async function verifySelectedFireblocksVaults(
   if (selectedIds) {
     if (!selectedIds.includes(credential.vaultAccountId))
       return { kind: "failed", code: "invalid_credentials" };
-    // Only selected vaults are read; each address is verified once by solana-keychain.
+    const sender = await providerCheckSender(credential);
+    // Only selected vaults are read; each address is verified once.
     for (const id of selectedIds) {
       try {
-        const vault = await getFireblocksVault(credential, id);
+        const vault = await getFireblocksVault(sender, id);
         if (!vault.hasSolanaWallet) return { kind: "failed", code: "invalid_credentials" };
         const verified =
           id === credential.vaultAccountId
@@ -835,11 +837,12 @@ async function executeCompletionMode(
   if (target.provider_account_fingerprint && target.provider_account_fingerprint !== fingerprint) {
     return { kind: "failed", code: "wallet_conflict" };
   }
+  const sender = await providerCheckSender(credential);
   if (mode === "reconcile_only") {
-    return lookupProviderWallet(externalId, credential);
+    return lookupProviderWallet(externalId, sender);
   }
 
-  const validation = await checkPrivyCredential(credential);
+  const validation = await checkPrivyCredential(sender);
   if (validation !== "success") {
     return validation === "failed"
       ? { kind: "failed", code: "invalid_credentials" }
@@ -892,12 +895,9 @@ async function executeCompletionMode(
   }
 }
 
-async function lookupProviderWallet(
-  externalId: string,
-  credential: PrivyCredentialAuthentication
-): Promise<ProviderOutcome> {
+async function lookupProviderWallet(externalId: string, sender: Sender): Promise<ProviderOutcome> {
   try {
-    const wallet = await findPrivyWalletByExternalId(credential, externalId);
+    const wallet = await findPrivyWalletByExternalId(sender, externalId);
     return wallet
       ? {
           kind: "success",

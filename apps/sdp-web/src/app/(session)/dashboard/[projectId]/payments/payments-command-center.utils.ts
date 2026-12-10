@@ -26,25 +26,17 @@ export function activityTransferTypes(
   return rampsInReleaseChannel ? ["transfer", ...RAMP_TRANSFER_TYPES] : ["transfer"];
 }
 
-/** The modules a Pay or Deposit line can name, as this deployment's release channel runs them. */
-export interface PaymentLineModules {
-  ramps: boolean;
-  compliance: boolean;
-}
-
 /**
  * The line under Pay, on the Payments overview and on Home. It names fiat only where the
- * channel runs Ramps and the screening only where it runs Compliance, so no page offers a
- * module the API refuses.
+ * channel runs Ramps, so no page offers a module the API refuses.
  *
- * @param modules - Whether the deployment's release channel runs Ramps and Compliance.
+ * @param ramps - Whether the deployment's release channel runs Ramps.
  * @returns The message key for the line.
  */
-export function payLineKey({ ramps, compliance }: PaymentLineModules): MessageKey {
-  if (ramps && compliance) return "DashboardPayments.newDesign.commandCenter.payDescription";
-  if (ramps) return "DashboardPayments.newDesign.commandCenter.payDescriptionFiat";
-  if (compliance) return "DashboardPayments.newDesign.commandCenter.payDescriptionChecked";
-  return "DashboardPayments.newDesign.commandCenter.payDescriptionOnchain";
+export function payLineKey(ramps: boolean): MessageKey {
+  return ramps
+    ? "DashboardPayments.newDesign.commandCenter.payDescriptionFiat"
+    : "DashboardPayments.newDesign.commandCenter.payDescriptionOnchain";
 }
 
 /**

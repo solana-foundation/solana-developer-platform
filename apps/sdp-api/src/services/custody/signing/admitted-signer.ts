@@ -5,7 +5,7 @@ import {
   type ProviderCallRecord,
 } from "@sdp/custody/client";
 import { ProviderCallError } from "@sdp/custody/outcome";
-import type { CreatedWallet, CreateWalletRequest, WalletRef } from "@sdp/custody/provider";
+import type { CreatedWallet, CreateWalletRequest, Sender, WalletRef } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode } from "@sdp/types/custody";
@@ -75,6 +75,16 @@ export async function createWalletWithCredential(
     );
   }
   return client.createWallet(request);
+}
+
+/**
+ * The sender for the credential checks, policy reads and vault reads that run outside SDP's
+ * custody client, on the cluster in scope. Each caller bounds its own requests.
+ */
+export function providerCheckSender(
+  credential: Exclude<CustodySenderCredential, { provider: "local" }>
+): Promise<Sender> {
+  return createCustodySender(credential);
 }
 
 export interface CustodyClientSetup {

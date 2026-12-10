@@ -66,10 +66,6 @@
           "integration_id": 15368
         },
         {
-          "context": "Docker Build Docs",
-          "integration_id": 15368
-        },
-        {
           "context": "Docs Integrity",
           "integration_id": 15368
         },
@@ -83,14 +79,6 @@
         },
         {
           "context": "Translation Agent",
-          "integration_id": 15368
-        },
-        {
-          "context": "Docker Build Web",
-          "integration_id": 15368
-        },
-        {
-          "context": "Docker Compose Smoke",
           "integration_id": 15368
         },
         {

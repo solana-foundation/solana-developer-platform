@@ -38,7 +38,6 @@ import { routeOwnerOf } from "@/routes/route-modules";
 import { registerAdminPaths } from "./paths/admin";
 import { registerApiKeyPaths } from "./paths/api-keys";
 import { registerAssetProfilePaths } from "./paths/asset-profiles";
-import { registerCompliancePaths } from "./paths/compliance";
 import { registerCounterpartyPaths } from "./paths/counterparties";
 import { registerCustodyAdministrationPaths, registerCustodyPaths } from "./paths/custody";
 import { registerDvpPaths } from "./paths/dvp";
@@ -93,7 +92,6 @@ const OPENAPI_TAG = {
     name: "Private Channels",
     description: "Connected Solana Private Channels instance and gateway health.",
   },
-  COMPLIANCE: { name: "Compliance", description: "Risk and compliance screening endpoints." },
   COUNTERPARTIES: {
     name: "Counterparties",
     description:
@@ -176,7 +174,6 @@ const PUBLIC_OPENAPI_TAGS = [
   OPENAPI_TAG.INTEGRATIONS,
   OPENAPI_TAG.ISSUANCE,
   OPENAPI_TAG.PAYMENTS,
-  OPENAPI_TAG.COMPLIANCE,
   OPENAPI_TAG.COUNTERPARTIES,
   OPENAPI_TAG.ASSET_PROFILES,
   OPENAPI_TAG.PUBLIC_EARN,
@@ -193,7 +190,6 @@ const OPENAPI_TAGS = [
   OPENAPI_TAG.ISSUANCE,
   OPENAPI_TAG.PAYMENTS,
   OPENAPI_TAG.PRIVATE_CHANNELS,
-  OPENAPI_TAG.COMPLIANCE,
   OPENAPI_TAG.COUNTERPARTIES,
   OPENAPI_TAG.ASSET_PROFILES,
   OPENAPI_TAG.EARN,
@@ -239,7 +235,6 @@ function registerPublicPaths(registry: OpenAPIRegistry) {
   registerIssuancePaths(registry);
   registerPaymentsPaths(registry);
   registerTransactionsPaths(registry);
-  registerCompliancePaths(registry);
   registerCounterpartyPaths(registry);
   registerAssetProfilePaths(registry);
 }
@@ -261,7 +256,6 @@ function registerAllPaths(registry: OpenAPIRegistry) {
   registerPaymentsPaths(registry);
   registerTransactionsPaths(registry);
   registerPrivateChannelsPaths(registry);
-  registerCompliancePaths(registry);
   registerCounterpartyPaths(registry);
   registerAssetProfilePaths(registry);
   registerAdminPaths(registry);

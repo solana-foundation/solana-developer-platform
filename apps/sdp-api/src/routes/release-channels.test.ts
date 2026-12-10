@@ -29,7 +29,6 @@ const MODULE_PROBES = {
     ["POST", "/v1/counterparties/cp_1/ramp-requirements/check"],
     ["GET", "/v1/counterparties/cp_1/provider-accounts"],
   ],
-  compliance: [["POST", "/v1/compliance/address-screenings"]],
   issuance: [
     ["GET", "/v1/issuance/templates"],
     ["GET", "/v1/issuance/asset-profiles"],

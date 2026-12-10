@@ -1,9 +1,8 @@
 # Utila Co-Signer on Cloud Run
 
 This folder is operator scaffolding for hosting a Utila external co-signer on
-Google Cloud Run. It does not define an SDP-owned co-signer image, does not add
-Utila as a selectable SDP signing provider, and does not change the default
-self-hosted compose stack.
+Google Cloud Run. It does not define an SDP-owned co-signer image and does not
+add Utila as a selectable SDP signing provider.
 
 Use a Utila- or operator-supplied co-signer runtime. Replace every placeholder in
 `service.template.yaml` with the image, command, environment variables, and
@@ -11,8 +10,8 @@ Secret Manager references required by that runtime.
 
 ## What this enables
 
-This scaffold lets you host the co-signer service before Utila is part of the
-default self-hosted SDP stack:
+This scaffold lets you host the co-signer service before Utila is an SDP
+signing provider:
 
 - Cloud Run hosts the operator-supplied co-signer image.
 - Secret Manager stores provider config, private key material, and a runtime
@@ -21,8 +20,7 @@ default self-hosted SDP stack:
 - The deploy script prints a Cloud Run URL that your own SDP Utila integration
   can call once the integration wiring exists.
 
-The co-signer remains an external service. SDP self-hosted compose stays focused
-on the API, web, docs, database, cache, and migrations.
+The co-signer remains an external service.
 
 ## Cloud layout
 
@@ -34,13 +32,10 @@ Create one Cloud Run service per environment:
 - Separate Utila vaults, policies, keys, or API credentials for each
   environment.
 
-Keep the co-signer outside `infra/self-hosted/compose.yml`. The compose stack
-runs SDP; the co-signer is a provider-specific operational service.
-
 ## Secrets
 
 Store all co-signer configuration and key material in Secret Manager. Do not
-commit secrets to this repo and do not add them to the self-hosted `.env` file
+commit secrets to this repo and do not add them to an SDP API environment
 unless a later signer integration documents an SDP API variable.
 
 Typical secret categories:
@@ -176,6 +171,5 @@ lets SDP talk to Utila. Until that lands, this folder is hosting guidance only.
 
 For a custom Utila integration, point the integration at the deployed Cloud Run
 URL and use a token or IAM strategy that matches the co-signer runtime. Keep the
-runtime URL, auth token, and provider-specific variables out of
-`infra/self-hosted/.env.example` until the Utila signer integration owns those
-fields.
+runtime URL, auth token, and provider-specific variables out of the SDP API
+environment until the Utila signer integration owns those fields.

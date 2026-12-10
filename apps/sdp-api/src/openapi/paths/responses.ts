@@ -18,7 +18,6 @@ import {
   paginatedResponseSchema,
   successResponseSchema,
 } from "@/openapi/schemas/base";
-import { addressScreeningResponseSchema } from "@/openapi/schemas/compliance";
 import {
   counterpartyAccountResponseSchema,
   counterpartyRequirementsResponseSchema,
@@ -260,7 +259,6 @@ export const custodyWalletAggregateResponse = successResponseSchema(
 );
 export const custodyWalletByIdResponse = successResponseSchema(custodyWalletByIdResponseSchema);
 export const custodySignerCheckResponse = successResponseSchema(signerCheckResponseSchema);
-export const addressScreeningResponse = successResponseSchema(addressScreeningResponseSchema);
 
 export const allowlistEntriesResponse = successResponseSchema(allowlistEntriesResponseSchema);
 export const allowlistEntryResponse = successResponseSchema(

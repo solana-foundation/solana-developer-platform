@@ -30,9 +30,9 @@ export const MANAGED_RPC_ENV_KEYS = {
 /**
  * The host each managed provider serves each cluster from, checked when the pool reads its URL
  * so a URL pasted into another cluster's slot fails at boot rather than at the genesis probe.
- * `*.` matches exactly one label (an account subdomain). `default` is `null`: it takes any host,
- * for self-hosted operators, except one that `MANAGED_RPC_HOSTS` or `PUBLIC_CLUSTER_HOSTS` gives
- * to another cluster; the genesis guard still proves it.
+ * `*.` matches exactly one label (an account subdomain). `default` is `null`: it takes any host
+ * except one that `MANAGED_RPC_HOSTS` or `PUBLIC_CLUSTER_HOSTS` gives to another cluster; the
+ * genesis guard still proves it.
  */
 export const MANAGED_RPC_HOSTS = {
   devnet: {

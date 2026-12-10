@@ -9,7 +9,7 @@ This package contains integration tests that:
 - Test deterministic API functionality against local Surfpool
 - Keep small live-provider smoke coverage for Kora and hosted custody providers
 - Verify token operations (mint, freeze, transfer)
-- Validate payment flows with compliance screening
+- Validate payment flows
 - Test wallet creation and management
 
 **Not for external use** — these are maintainer-only tests.

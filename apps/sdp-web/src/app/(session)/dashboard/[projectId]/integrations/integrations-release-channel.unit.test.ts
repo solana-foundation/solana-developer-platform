@@ -20,7 +20,6 @@ const INTEGRATIONS = projectProviderAvailability({
   project: SANDBOX_PROJECT,
   custody: [{ provider: "privy", modes: ["managed"] }],
   connected: [],
-  compliance: ["range"],
   ramps: ["moonpay", "stripe"],
   earn: [],
   rpc: ["helius"],

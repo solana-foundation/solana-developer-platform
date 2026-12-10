@@ -308,10 +308,12 @@ describe("proposalRecovery", () => {
       intent,
       async () => {}
     );
-    await expect(recovery.cancel(request.externalId, access)).rejects.toMatchObject({
-      code: "CONFLICT",
-      message: "Fireblocks transaction does not match the payment intent",
-    });
+    await expect(recovery.cancel(request.externalId, access)).rejects.toEqual(
+      expect.objectContaining({
+        code: "CONFLICT",
+        details: { provider: "fireblocks", operation: "transfer.read", reason: "other_request" },
+      })
+    );
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
   });
 

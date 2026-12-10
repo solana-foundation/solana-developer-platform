@@ -62,12 +62,6 @@ export const DOCS_MODULES: readonly ModuleEntry[] = [
     capability: "DeFi and RWA strategies, customer-signed transactions, and positions",
   },
   {
-    module: "compliance",
-    name: "Compliance",
-    summary: "Screen wallets and transactions against your regulatory program",
-    capability: "Compliance screening",
-  },
-  {
     module: "issuance",
     name: "Asset profiles",
     summary: "Issued-asset identity and metadata, and the public token metadata URI",
@@ -88,12 +82,6 @@ export const DOCS_TUTORIALS: readonly {
     description: "Move from wallet setup to settlement and reconciliation.",
     module: "payments",
   },
-  {
-    title: "Issue a regulated stablecoin",
-    href: "/docs/tutorials/issue-a-regulated-stablecoin",
-    description: "Follow the token issuance workflow and its controls.",
-    module: "issuance",
-  },
 ];
 
 /** A custody provider's description and optional customer setup guide. */
@@ -106,8 +94,7 @@ export type CustodyProviderEntry = {
 
 /**
  * The custody providers `<CustodyProviderTable />` lists, in display order.
- * Local signing is left out: it runs only in a self-hosted deployment, which
- * the self-hosting pages cover. Names repeat `CUSTODY_PROVIDER_CATALOG_BY_ID`
+ * Local signing is left out: it runs only in a local deployment. Names repeat `CUSTODY_PROVIDER_CATALOG_BY_ID`
  * labels because this file stays free of runtime workspace imports.
  */
 export const DOCS_CUSTODY_PROVIDERS = {
@@ -191,7 +178,6 @@ export const DOCS_ACTION_MODULES = {
   recurring: "Recurring payments and their collection attempts",
   subscriptions: "Subscription plans, subscriptions and their collection attempts",
   wallets: "Custody wallets and their balances",
-  compliance: "Address screening",
   api_keys: "API keys",
   projects: "Projects",
   integrations: "The integrations catalog and its providers",

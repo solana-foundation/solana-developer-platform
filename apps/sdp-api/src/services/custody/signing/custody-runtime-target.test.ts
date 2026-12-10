@@ -922,6 +922,7 @@ describe("CustodyRuntimeTargets", () => {
           provider: "privy",
           label: "Privy rotated",
           stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
+          credentialFingerprint: `sha256:${connection.credentialId}`,
           displayMetadata: {},
           status: "active",
           credentialVersion: 2,
@@ -1174,7 +1175,7 @@ describe("CustodyRuntimeTargets", () => {
   it("signs a payments transfer from a Managed local wallet with the deployment key", async () => {
     const key = await generateTestLocalCustodyKey();
     const original = { mode: env.SDP_DEPLOYMENT_MODE, key: env.CUSTODY_PRIVATE_KEY };
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
+    env.SDP_DEPLOYMENT_MODE = "local";
     env.CUSTODY_PRIVATE_KEY = key.privateKeyBase58;
     onTestFinished(() => {
       env.SDP_DEPLOYMENT_MODE = original.mode;
@@ -1445,6 +1446,7 @@ async function seedConnectionInLifecycle(
           provider: "privy",
           label: "Privy",
           stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
+          credentialFingerprint: `sha256:${credentialId}`,
           displayMetadata: {},
           status: installation.credentialStatus,
           credentialVersion: 1,
@@ -1459,6 +1461,7 @@ async function seedConnectionInLifecycle(
           projectId: PROJECT_ID,
           provider: "privy",
           credential: { id: credentialId, projectId: PROJECT_ID },
+          fireblocksVaultAccountId: null,
           status: lifecycle,
           setupMetadata: {},
           providerAccountFingerprint: null,

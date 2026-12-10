@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { Integrations } from "@sdp/types/integrations";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -16,20 +17,21 @@ import { IntegrationsCatalog } from "./integrations-catalog";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-// Every other custody provider is listed with no mode, every compliance provider
-// and Stripe as unavailable, so the catalog leaves them out.
-const INTEGRATIONS = projectProviderAvailability({
+// Every other custody provider is listed with no mode and Stripe as unavailable, so the
+// catalog leaves them out.
+const CATALOG_INPUT = {
   project: SANDBOX_PROJECT,
   custody: [
     { provider: "privy", modes: ["byok"] },
     { provider: "fireblocks", modes: ["byok"] },
   ],
   connected: ["privy"],
-  compliance: [],
   ramps: ["moonpay"],
   earn: ["kamino"],
   rpc: ["helius", "triton"],
-});
+} satisfies Parameters<typeof projectProviderAvailability>[0];
+const INTEGRATIONS = projectProviderAvailability(CATALOG_INPUT);
+const INTEGRATIONS_WITHOUT_RAMPS = projectProviderAvailability({ ...CATALOG_INPUT, ramps: [] });
 
 function renderCatalog(): void {
   render(<IntegrationsCatalog integrations={INTEGRATIONS} />, { wrapper: EnglishI18n });
@@ -97,10 +99,10 @@ describe("IntegrationsCatalog tabs and search", () => {
   let slot: HTMLDivElement;
   const hideTabs = vi.fn<(tabIds: readonly string[] | null) => void>();
 
-  function openCatalog(search: string): void {
+  function openCatalog(search: string, integrations: Integrations): void {
     window.history.replaceState(null, "", `${catalogUrl}${search}`);
     setDashboardUrl(`${catalogUrl}${search}`, {});
-    render(<IntegrationsCatalog integrations={INTEGRATIONS} />, {
+    render(<IntegrationsCatalog integrations={integrations} />, {
       wrapper: ({ children }: { children: ReactNode }) => (
         <EnglishI18n>
           <DashboardHeaderTabsHideContext.Provider value={hideTabs}>
@@ -126,28 +128,28 @@ describe("IntegrationsCatalog tabs and search", () => {
   });
 
   it("shows only the section a family tab names", () => {
-    openCatalog("?tab=ramps");
+    openCatalog("?tab=ramps", INTEGRATIONS);
 
     expect(sectionTitles()).toEqual(["Ramps"]);
   });
 
   it("hides the tab of every family with nothing for the project while it is mounted", () => {
-    openCatalog("");
-    expect(hideTabs).toHaveBeenLastCalledWith(["compliance"]);
+    openCatalog("", INTEGRATIONS_WITHOUT_RAMPS);
+    expect(hideTabs).toHaveBeenLastCalledWith(["ramps"]);
 
     cleanup();
     expect(hideTabs).toHaveBeenLastCalledWith(null);
   });
 
   it("lands on All when a family tab names a family with nothing for the project", () => {
-    openCatalog("?tab=compliance");
+    openCatalog("?tab=ramps", INTEGRATIONS_WITHOUT_RAMPS);
 
-    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps"]);
+    expect(sectionTitles()).toEqual(["Custody", "RPC"]);
   });
 
   it("filters rows by provider name or id, hiding sections without a match", async () => {
     const user = userEvent.setup();
-    openCatalog("");
+    openCatalog("", INTEGRATIONS);
     const search = screen.getByRole("searchbox", { name: "Search integrations" });
 
     await user.type(search, "fire");
@@ -163,7 +165,7 @@ describe("IntegrationsCatalog tabs and search", () => {
 
   it("offers to clear a search nothing matches, restoring every section", async () => {
     const user = userEvent.setup();
-    openCatalog("");
+    openCatalog("", INTEGRATIONS);
 
     await user.type(screen.getByRole("searchbox"), "no-such-provider");
     expect(sectionTitles()).toEqual([]);

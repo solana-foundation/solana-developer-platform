@@ -62,6 +62,7 @@ async function reserve(
     source: "stored",
     status: "creating",
     stored: { storageBackend: "gcp_secret_manager", secretRef: PARENT },
+    credentialFingerprint: `sha256:${id}`,
     displayMetadata: {},
     version,
     rotatedFromId: predecessor,

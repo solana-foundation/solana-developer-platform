@@ -16,7 +16,6 @@
 - Payments, transfers, and recurring payments
 - Fiat on-ramps and off-ramps
 - DeFi and RWA strategies, customer-signed transactions, and positions
-- Compliance screening
 - Asset profiles and public token metadata
 
 ## Public endpoint families
@@ -25,7 +24,6 @@
 - Integrations: https://sdp-api.solana.com/v1/integrations
 - Issuance: https://sdp-api.solana.com/v1/issuance
 - Payments: https://sdp-api.solana.com/v1/payments
-- Compliance: https://sdp-api.solana.com/v1/compliance
 - Counterparties: https://sdp-api.solana.com/v1/counterparties
 - Asset Profiles: https://sdp-api.solana.com/v1/issuance
 - Earn: https://sdp-api.solana.com/v1/earn
@@ -54,7 +52,6 @@
 - [Integrations](https://platform.solana.com/docs/reference/api/integrations): The providers you can use and how each is set up.
 - [Issuance](https://platform.solana.com/docs/reference/api/issuance): Token issuance, allowlists, and lifecycle operations.
 - [Payments](https://platform.solana.com/docs/reference/api/payments): Wallet balances, transfers, and payment flows.
-- [Compliance](https://platform.solana.com/docs/reference/api/compliance): Risk and compliance screening endpoints.
 - [Counterparties](https://platform.solana.com/docs/reference/api/counterparties): A counterparty is a person or business you pay or get paid by. You save their details and payment accounts once, then reuse them in payments.
 - [Asset Profiles](https://platform.solana.com/docs/reference/api/asset-profiles): Issued-asset identity and metadata profiles, plus the public token metadata URI.
 - [Earn](https://platform.solana.com/docs/reference/api/earn): Discover strategies, read positions, and prepare deposits and withdrawals, then submit and track each one as an operation. Availability follows the deployment's release channel.

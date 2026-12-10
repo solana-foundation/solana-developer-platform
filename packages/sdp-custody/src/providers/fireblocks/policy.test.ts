@@ -1,12 +1,11 @@
-import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { inClusterScope } from "#/test/cluster-scope";
-import { testRuntime } from "#/test/runtime";
+import type { Sender } from "#/provider";
 import {
   fireblocksRuleScope,
   fireblocksUngatedRuleJudged,
   inspectFireblocksPolicy,
   inspectFireblocksSigningPolicy,
+  type PolicyResult,
   readFireblocksPolicy,
   worstPolicyResult,
 } from "./policy";
@@ -14,18 +13,9 @@ import {
 /** A hand-built rule matching the envelope's own rule type. */
 type RuleFixture = { type: string } & Record<string, unknown>;
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 /** Reads the active policy from a Fireblocks that answers `body`. */
 const readPolicyAnswering = (body: unknown) =>
-  inClusterScope("devnet", () =>
-    readFireblocksPolicy(
-      testRuntime(async () => Response.json(body)),
-      {
-        apiKey: "api-key",
-        apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-      }
-    )
-  );
+  readFireblocksPolicy(async () => ({ status: 200, body }));
 
 const inspect = (rules: RuleFixture[]) =>
   inspectFireblocksPolicy({ policy: { rules } }, "42", ["SOL", "usdc-asset"]);
@@ -198,6 +188,23 @@ describe("Fireblocks policy presence", () => {
     expect(inspectFireblocksPolicy(read.value, "42", ["SOL"])).toEqual({
       status: "unknown",
       reason: "unsupported_response",
+    });
+  });
+  it.each<[string, Sender, PolicyResult["reason"]]>([
+    [
+      "Fireblocks refusing the API user with 401",
+      async () => ({ status: 401, body: {} }),
+      "access_denied",
+    ],
+    [
+      "Fireblocks refusing the API user with 403",
+      async () => ({ status: 403, body: {} }),
+      "access_denied",
+    ],
+    ["a Fireblocks failure", async () => ({ status: 503, body: {} }), "provider_unavailable"],
+  ])("reports a read answered by %s as %s", async (_case, sender, reason) => {
+    await expect(readFireblocksPolicy(sender)).resolves.toEqual({
+      error: { status: "unknown", reason },
     });
   });
   it("does not guess the meaning of an unknown vault subtype", () => {

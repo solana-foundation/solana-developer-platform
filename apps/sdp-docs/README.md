@@ -11,8 +11,7 @@ SDP Docs is the comprehensive external-facing documentation for the SDP platform
 - **Guides & Tutorials** — Step-by-step walkthroughs for common tasks
 - **Wallets & Custody** — Managing blockchain accounts with custodial providers
 - **Token Issuance** — Creating and managing SPL tokens
-- **Payments** — Sending funds with compliance screening
-- **Compliance** — Using AML/KYC integrations
+- **Payments** — Sending funds
 - **On/Off Ramps** — Fiat integration guides
 - **Earn** — Discovering strategies, reading positions, and depositing or
   withdrawing through tracked operations

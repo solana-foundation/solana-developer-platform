@@ -68,8 +68,6 @@ export const ACTION_MODULES = {
   subscriptions: { owner: "subscriptions", verbs: ["read", "execute"] },
   // Custody (V1)
   wallets: { owner: "custody", verbs: ["read", "manage", "execute", "configure"] },
-  // Compliance (V1)
-  compliance: { owner: "compliance", verbs: ["execute"] },
   // Core administration
   api_keys: { owner: "core", verbs: ["read", "manage"] },
   projects: { owner: "core", verbs: ["read", "manage"] },

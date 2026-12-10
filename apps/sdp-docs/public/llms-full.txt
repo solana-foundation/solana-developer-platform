@@ -41,7 +41,6 @@ This deployment publishes these modules:
 | **Payments** | Move funds onchain: transfers, batches, recurring payments, and payment requests |
 | **Ramps** | Move between fiat and onchain funds through interchangeable ramp providers |
 | **Earn** | Discover DeFi and RWA strategies for customer-wallet deposits and withdrawals |
-| **Compliance** | Screen wallets and transactions against your regulatory program |
 | **Asset profiles** | Issued-asset identity and metadata, and the public token metadata URI |
 
 [Get started](/docs) on devnet, or [browse the API reference](/docs/reference/api).
@@ -163,7 +162,6 @@ Source: https://platform.solana.com/docs/tutorials
 Choose a workflow to build from start to finish.
 
 - [Send a payment](/docs/tutorials/end-to-end-payment-flow): Move from wallet setup to settlement and reconciliation.
-- [Issue a regulated stablecoin](/docs/tutorials/issue-a-regulated-stablecoin): Follow the token issuance workflow and its controls.
 
 ---
 
@@ -347,7 +345,6 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `recurring` | `recurring.read`, `recurring.manage`, `recurring.execute` | Recurring payments and their collection attempts |
 | `subscriptions` | `subscriptions.read`, `subscriptions.execute` | Subscription plans, subscriptions and their collection attempts |
 | `wallets` | `wallets.read`, `wallets.manage`, `wallets.execute` | Custody wallets and their balances |
-| `compliance` | `compliance.execute` | Address screening |
 | `integrations` | `integrations.read` | The integrations catalog and its providers |
 | `onramp` | `onramp.read`, `onramp.execute` | On-ramp currencies, estimates and quotes |
 | `offramp` | `offramp.read`, `offramp.execute` | Off-ramp currencies, estimates and quotes |
@@ -664,6 +661,7 @@ A failed request returns an error status and this body. The health checks are th
 
 - `code` is stable: branch on it, not on `message`, which is for people and can change.
 - `details`, when present, says more, such as which field failed validation.
+- A custody provider error names the provider in `message`. Its `details` carries `provider` and `operation`, the provider call that failed. A `409 CONFLICT` from a custody provider also carries `reason`: `other_request` (the answer is about a different request, wallet or asset), `broadcast` (the provider broadcast a request it was asked only to sign), `signature_count` (a signature without exactly one signed message) or `provider_reported` (the provider itself reported a conflict).
 - `meta.requestId` identifies the request. Quote it when you report a problem.
 
 ## Statuses
@@ -862,8 +860,6 @@ Create, deploy and operate Token-2022 assets with SDP. Start with the asset mode
 - [Allowlists](/docs/tokens/allowlists)
 - [Freeze and compliance](/docs/tokens/freeze-and-compliance)
 - [Manage token settings](/docs/tokens/manage-token-settings)
-
-For a complete example, see [Issue a regulated stablecoin](/docs/tutorials/issue-a-regulated-stablecoin).
 
 ---
 
@@ -2543,49 +2539,6 @@ can still delay or block a payout.
 
 ---
 
-## Resources
-
-### Self-hosting
-Source: https://platform.solana.com/docs/self-hosting
-
-> Run the Solana Developer Platform on your own infrastructure with Docker Compose.
-
-Self-hosting runs the full Solana Developer Platform (API, dashboard, docs, database, and cache) on infrastructure you control, from prebuilt container images. You bring your own authentication (Clerk), Solana RPC, and signing provider.
-
-## What you run
-
-The release's `compose.yml` starts six services:
-
-| Service | Image | Purpose |
-|---|---|---|
-| `sdp-api` | `sdp-api` | The API, on port `8787` by default. |
-| `sdp-web` | `sdp-web` | The dashboard, on port `3000` by default. |
-| `sdp-docs` | `sdp-docs` | These docs, on port `3001` by default. |
-| `sdp-migrate` | `sdp-api` | Applies pending database migrations, then exits. |
-| `postgres` | `postgres:16-alpine` | The bundled database. You can use an external one instead. |
-| `redis` | `redis:7-alpine` | The bundled cache. You can use an external one instead. |
-
-## Start here
-
-- [Quickstart](/docs/self-hosting/quickstart): install the stack and bring it up.
-- [First devnet deployment](/docs/self-hosting/first-devnet-deployment): sign in to the dashboard, create a local wallet, and call the API with a wallet-scoped key.
-- [Configurator](/docs/self-hosting/configurator): generate a complete `.env` in your browser or terminal.
-- [Environment reference](/docs/self-hosting/env-reference): what the variables do and which ones are required.
-
-## Operate
-
-- [Upgrade and backup](/docs/self-hosting/upgrade-and-backup): move to a new release and protect your data.
-- [Troubleshooting](/docs/self-hosting/troubleshooting): common startup and configuration failures.
-- [External co-signers](/docs/self-hosting/external-co-signers): host provider-specific signing services beside the stack.
-
-## Requirements
-
-- A 64-bit Linux or macOS host (x86-64 or Arm64) with Docker Engine and Docker Compose v2.
-- Outbound network access to pull images and reach your Solana RPC and Clerk.
-- A [Clerk](https://clerk.com) application and a Solana RPC endpoint. The [environment reference](/docs/self-hosting/env-reference) lists the rest.
-
----
-
 ## API Reference
 
 ### API Reference
@@ -2612,10 +2565,6 @@ Source: https://platform.solana.com/docs/reference/api
 - [Payments](/docs/reference/api/payments.md)
 
   Wallet balances, transfers, and payment flows.
-
-- [Compliance](/docs/reference/api/compliance.md)
-
-  Risk and compliance screening endpoints.
 
 - [Counterparties](/docs/reference/api/counterparties.md)
 
@@ -3009,7 +2958,7 @@ Any of:
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3270,7 +3219,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3457,7 +3406,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3645,7 +3594,7 @@ walletId is the Provider wallet ID to check, required. Ambiguous Provider IDs ar
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3910,7 +3859,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4149,7 +4098,7 @@ Update wallet request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4337,28 +4286,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
             - **`status`** · `string` · required · always `not_connected`
 
-      - **family: "compliance"**
-
-        One of:
-
-        - **available: true**
-
-          - **`family`** · `string` · required · always `compliance`
-
-          - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis`
-
-          - **`available`** · `boolean` · required · always `true`
-
-        - **available: false**
-
-          - **`family`** · `string` · required · always `compliance`
-
-          - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis`
-
-          - **`available`** · `boolean` · required · always `false`
-
-          - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
-
       - **family: "ramps"**
 
         One of:
@@ -4439,7 +4366,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4533,11 +4460,6 @@ r = requests.get("https://sdp-api.solana.com/v1/integrations",
         "setup": {
           "status": "not_connected"
         }
-      },
-      {
-        "family": "compliance",
-        "provider": "range",
-        "available": true
       },
       {
         "family": "ramps",
@@ -4767,7 +4689,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4959,7 +4881,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -5501,7 +5423,7 @@ Create token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -6001,7 +5923,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -6204,7 +6126,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -6570,7 +6492,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7018,7 +6940,7 @@ Update token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7237,7 +7159,7 @@ Public: this route takes no API key.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7545,7 +7467,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7869,7 +7791,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8129,7 +8051,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8329,7 +8251,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8715,7 +8637,7 @@ Direct token deployment request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -9015,7 +8937,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -9410,7 +9332,7 @@ Confirm a caller-signed deployment request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -9682,7 +9604,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -10000,7 +9922,7 @@ Mint request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -10331,7 +10253,7 @@ Mint request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -10694,7 +10616,7 @@ Burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -11020,7 +10942,7 @@ Burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -11390,7 +11312,7 @@ Seize (force transfer) request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -11730,7 +11652,7 @@ Seize (force transfer) request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12100,7 +12022,7 @@ Force burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12433,7 +12355,7 @@ Force burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12744,7 +12666,7 @@ Pause token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13025,7 +12947,7 @@ Pause token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13266,7 +13188,7 @@ Freeze account request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13501,7 +13423,7 @@ Unfreeze account request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13729,7 +13651,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14023,7 +13945,7 @@ Update authority request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14340,7 +14262,7 @@ Update authority request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14603,7 +14525,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14802,7 +14724,7 @@ Add token allowlist entry request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14975,7 +14897,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15102,7 +15024,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15223,7 +15145,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15355,7 +15277,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15652,7 +15574,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -16019,7 +15941,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -16425,26 +16347,6 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
           What the chain shows the quoted wallet received, in display units.
 
-      - **`risk`** · `object`
-
-        Optional risk evaluation for the transfer.
-
-        - **`provider`** · `string` · required · example `trm`
-
-          Risk scoring provider.
-
-        - **`score`** · `string` · required · example `0.12`
-
-          Provider-specific risk score.
-
-        - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-          Risk level classification.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when risk was evaluated.
-
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         Creation timestamp.
@@ -16481,7 +16383,7 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -16644,12 +16546,6 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfers/execute",
         "checkedAt": "2025-01-02T00:00:00.000Z",
         "reportedAmount": "20",
         "observedAmount": "0.5"
-      },
-      "risk": {
-        "provider": "trm",
-        "score": "0.12",
-        "level": "low",
-        "evaluatedAt": "2025-01-01T00:00:00.000Z"
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -17004,26 +16900,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
         What the chain shows the quoted wallet received, in display units.
 
-    - **`risk`** · `object`
-
-      Optional risk evaluation for the transfer.
-
-      - **`provider`** · `string` · required · example `trm`
-
-        Risk scoring provider.
-
-      - **`score`** · `string` · required · example `0.12`
-
-        Provider-specific risk score.
-
-      - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-        Risk level classification.
-
-      - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        Timestamp when risk was evaluated.
-
     - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
       Creation timestamp.
@@ -17072,7 +16948,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -17197,12 +17073,6 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfers",
         "checkedAt": "2025-01-02T00:00:00.000Z",
         "reportedAmount": "20",
         "observedAmount": "0.5"
-      },
-      "risk": {
-        "provider": "trm",
-        "score": "0.12",
-        "level": "low",
-        "evaluatedAt": "2025-01-01T00:00:00.000Z"
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -17500,26 +17370,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
           What the chain shows the quoted wallet received, in display units.
 
-      - **`risk`** · `object`
-
-        Optional risk evaluation for the transfer.
-
-        - **`provider`** · `string` · required · example `trm`
-
-          Risk scoring provider.
-
-        - **`score`** · `string` · required · example `0.12`
-
-          Provider-specific risk score.
-
-        - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-          Risk level classification.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when risk was evaluated.
-
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         Creation timestamp.
@@ -17556,7 +17406,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -17669,12 +17519,6 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfers/xfr_example",
         "checkedAt": "2025-01-02T00:00:00.000Z",
         "reportedAmount": "20",
         "observedAmount": "0.5"
-      },
-      "risk": {
-        "provider": "trm",
-        "score": "0.12",
-        "level": "low",
-        "evaluatedAt": "2025-01-01T00:00:00.000Z"
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -17863,7 +17707,7 @@ Estimate transaction chunking and fees for a transfer batch.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -18421,26 +18265,6 @@ Create an outbound transfer batch.
 
           What the chain shows the quoted wallet received, in display units.
 
-      - **`risk`** · `object`
-
-        Optional risk evaluation for the transfer.
-
-        - **`provider`** · `string` · required · example `trm`
-
-          Risk scoring provider.
-
-        - **`score`** · `string` · required · example `0.12`
-
-          Provider-specific risk score.
-
-        - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-          Risk level classification.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when risk was evaluated.
-
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         Creation timestamp.
@@ -18477,7 +18301,7 @@ Create an outbound transfer batch.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -18694,12 +18518,6 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/execu
           "checkedAt": "2025-01-02T00:00:00.000Z",
           "reportedAmount": "20",
           "observedAmount": "0.5"
-        },
-        "risk": {
-          "provider": "trm",
-          "score": "0.12",
-          "level": "low",
-          "evaluatedAt": "2025-01-01T00:00:00.000Z"
         },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -19121,26 +18939,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
           What the chain shows the quoted wallet received, in display units.
 
-      - **`risk`** · `object`
-
-        Optional risk evaluation for the transfer.
-
-        - **`provider`** · `string` · required · example `trm`
-
-          Risk scoring provider.
-
-        - **`score`** · `string` · required · example `0.12`
-
-          Provider-specific risk score.
-
-        - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-          Risk level classification.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when risk was evaluated.
-
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         Creation timestamp.
@@ -19177,7 +18975,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -19351,12 +19149,6 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatc
           "reportedAmount": "20",
           "observedAmount": "0.5"
         },
-        "risk": {
-          "provider": "trm",
-          "score": "0.12",
-          "level": "low",
-          "evaluatedAt": "2025-01-01T00:00:00.000Z"
-        },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-02T00:00:00.000Z"
       }
@@ -19525,7 +19317,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -20004,26 +19796,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
           What the chain shows the quoted wallet received, in display units.
 
-      - **`risk`** · `object`
-
-        Optional risk evaluation for the transfer.
-
-        - **`provider`** · `string` · required · example `trm`
-
-          Risk scoring provider.
-
-        - **`score`** · `string` · required · example `0.12`
-
-          Provider-specific risk score.
-
-        - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-          Risk level classification.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when risk was evaluated.
-
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         Creation timestamp.
@@ -20060,7 +19832,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -20206,12 +19978,6 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch
           "checkedAt": "2025-01-02T00:00:00.000Z",
           "reportedAmount": "20",
           "observedAmount": "0.5"
-        },
-        "risk": {
-          "provider": "trm",
-          "score": "0.12",
-          "level": "low",
-          "evaluatedAt": "2025-01-01T00:00:00.000Z"
         },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -20479,7 +20245,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -20833,7 +20599,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -21197,7 +20963,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -21570,7 +21336,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -21903,7 +21669,7 @@ Optional precondition for activating a recurring payment.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -22256,7 +22022,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -22914,26 +22680,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           What the chain shows the quoted wallet received, in display units.
 
-      - **`risk`** · `object`
-
-        Optional risk evaluation for the transfer.
-
-        - **`provider`** · `string` · required · example `trm`
-
-          Risk scoring provider.
-
-        - **`score`** · `string` · required · example `0.12`
-
-          Provider-specific risk score.
-
-        - **`level`** · `string` · required · one of `low`, `medium`, `high`, `unknown` · example `low`
-
-          Risk level classification.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when risk was evaluated.
-
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         Creation timestamp.
@@ -22970,7 +22716,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -23163,12 +22909,6 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
         "checkedAt": "2025-01-02T00:00:00.000Z",
         "reportedAmount": "20",
         "observedAmount": "0.5"
-      },
-      "risk": {
-        "provider": "trm",
-        "score": "0.12",
-        "level": "low",
-        "evaluatedAt": "2025-01-01T00:00:00.000Z"
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -23403,7 +23143,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -23735,7 +23475,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24012,7 +23752,7 @@ Create payment request payload.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24315,7 +24055,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24565,7 +24305,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24732,7 +24472,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24962,7 +24702,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -25296,7 +25036,7 @@ Creates a `draft` subscription plan. It changes nothing on chain until you activ
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -25621,7 +25361,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -25891,7 +25631,7 @@ Takes no fields.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26172,7 +25912,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26471,7 +26211,7 @@ A `draft` plan may change its destination, puller and metadata. Any plan that is
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26762,7 +26502,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27036,7 +26776,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27319,7 +27059,7 @@ Takes no fields: SDP derives every account.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27645,7 +27385,7 @@ A prepared transaction the subscriber signed.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27973,7 +27713,7 @@ Takes no fields: SDP derives every account.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28295,7 +28035,7 @@ Takes no fields: SDP derives every account.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28575,7 +28315,7 @@ Takes no fields.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29242,7 +28982,7 @@ Takes no fields.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29490,7 +29230,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29774,7 +29514,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30039,7 +29779,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `onramp
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30312,7 +30052,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `offram
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30556,7 +30296,7 @@ Create an on-ramp quote. The response's `quote.deliveryMode` says whether to ope
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30727,7 +30467,7 @@ Names the sandbox on-ramp transfer. Only the transfer ID is accepted.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30802,263 +30542,6 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/ramps/sandbox/simulate
   "error": {
     "code": "BAD_REQUEST",
     "message": "Invalid request"
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
-
-## Compliance
-
-### Compliance
-Source: https://platform.solana.com/docs/reference/api/compliance
-
-> Risk and compliance screening endpoints.
-
-| Method | Endpoint | Summary |
-| --- | --- | --- |
-| `POST` | `/v1/compliance/address-screenings` | [Screen an address across configured compliance providers](/docs/reference/api/compliance/screen-compliance-address.md) |
-
----
-
-### Screen an address across configured compliance providers
-Source: https://platform.solana.com/docs/reference/api/compliance/screen-compliance-address
-
-> Runs address screening against configured compliance providers and returns provider-level risk scores.
-
-`POST /v1/compliance/address-screenings`
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `compliance.execute` action.
-
-## Headers
-
-- **`Idempotency-Key`** · `string`
-
-  Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
-
-## Request body
-
-`application/json` · required
-
-Address compliance screening request payload.
-
-- **`address`** · `string` · required · min length 1 · example `8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ`
-
-  Address to screen.
-
-- **`network`** · `string` · min length 1 · max length 64 · default `solana` · example `solana`
-
-  Network identifier expected by the compliance provider.
-
-- **`intent`** · `string` · one of `transfer_destination`, `wallet_address_addition`, `unknown` · default `unknown` · example `transfer_destination`
-
-  Business intent for address screening.
-
-## Responses
-
-- **`200`** Address screening results
-
-  - **`data`** · `object` · required
-
-    Address screening response payload.
-
-    - **`screening`** · `object` · required
-
-      Aggregated address screening response.
-
-      - **`address`** · `string` · required · example `8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ`
-
-        Address that was screened.
-
-      - **`network`** · `string` · required · example `solana`
-
-        Network that was screened.
-
-      - **`intent`** · `string` · required · one of `transfer_destination`, `wallet_address_addition`, `unknown` · example `transfer_destination`
-
-        Business intent for address screening.
-
-      - **`checkedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        Timestamp when all provider checks completed.
-
-      - **`providers`** · `object[]` · required
-
-        - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis` · example `range`
-
-          Compliance provider identifier.
-
-        - **`status`** · `string` · required · one of `ok`, `pending`, `unavailable`, `error` · example `ok`
-
-          Provider response status.
-
-        - **`riskScore`** · `number | null` · required · example `7`
-
-          Risk score returned by the provider.
-
-        - **`riskLevel`** · `string` · example `High risk`
-
-          Provider-specific risk level label.
-
-        - **`providerStatus`** · `string` · example `COMPLETE`
-
-          The provider's own status word, verbatim, retained for audit; the normalized status field is the decision.
-
-        - **`message`** · `string`
-
-          Optional provider message, such as warnings or error details.
-
-        - **`evaluatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-          Timestamp when the provider result was produced.
-
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`400`** Bad Request
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`401`** Unauthorized
-
-  Same fields as `400`.
-
-- **`403`** Forbidden. Requires the `compliance.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `400`.
-
-- **`409`** Conflict
-
-  Same fields as `400`.
-
-- **`422`** Unprocessable Entity
-
-  Same fields as `400`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `400`.
-
-## Example request
-
-```bash tab="cURL"
-IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://sdp-api.solana.com/v1/compliance/address-screenings' \
-  -H "Authorization: Bearer $SDP_API_KEY" \
-  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "address": "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ",
-    "network": "solana",
-    "intent": "transfer_destination"
-  }'
-```
-
-```ts tab="TypeScript"
-// Reuse this key when you retry this request.
-const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://sdp-api.solana.com/v1/compliance/address-screenings", {
-  method: "POST",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
-    "Idempotency-Key": idempotencyKey,
-    "Content-Type": "application/json"
-  },
-  body: JSON.stringify({
-    "address": "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ",
-    "network": "solana",
-    "intent": "transfer_destination"
-  })
-});
-```
-
-```python tab="Python"
-import os, requests, uuid
-
-# Reuse this key when you retry this request.
-idempotency_key = str(uuid.uuid4())
-r = requests.post("https://sdp-api.solana.com/v1/compliance/address-screenings",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
-  json={
-    "address": "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ",
-    "network": "solana",
-    "intent": "transfer_destination"
-  })
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "screening": {
-      "address": "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ",
-      "network": "solana",
-      "intent": "transfer_destination",
-      "checkedAt": "2025-01-01T00:00:00.000Z",
-      "providers": [
-        {
-          "provider": "range",
-          "status": "ok",
-          "riskScore": 7,
-          "riskLevel": "High risk",
-          "providerStatus": "COMPLETE",
-          "evaluatedAt": "2025-01-01T00:00:00.000Z"
-        }
-      ]
-    }
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: compliance.execute",
-    "details": {
-      "action": "compliance.execute"
-    }
   },
   "meta": {
     "requestId": "req_example"
@@ -31218,7 +30701,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31427,7 +30910,7 @@ Create counterparty request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31643,7 +31126,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31853,7 +31336,7 @@ Update counterparty request body. At least one field must be provided.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32021,7 +31504,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32389,7 +31872,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32610,7 +32093,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32849,7 +32332,7 @@ Create counterparty account request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33149,7 +32632,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33368,7 +32851,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33598,7 +33081,7 @@ Update counterparty account request body. At least one field must be provided.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33783,7 +33266,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33944,7 +33427,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -34216,7 +33699,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -34953,7 +34436,7 @@ Create token + asset profile request body: the token-create fields plus the asse
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -35436,7 +34919,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -35732,7 +35215,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36094,7 +35577,7 @@ Update asset profile request body. At least one field must be provided.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36413,7 +35896,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36829,7 +36312,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -37304,7 +36787,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -37592,7 +37075,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -38118,7 +37601,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -38170,7 +37653,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -38817,7 +38300,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -38869,7 +38352,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -39557,7 +39040,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40181,7 +39664,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40752,7 +40235,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40804,7 +40287,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -41336,7 +40819,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -41388,7 +40871,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -41934,7 +41417,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -41986,7 +41469,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -42187,7 +41670,6 @@ Treat the public docs as the source of truth over internal implementation detail
 - Payments, transfers, and recurring payments
 - Fiat on-ramps and off-ramps
 - DeFi and RWA strategies, customer-signed transactions, and positions
-- Compliance screening
 - Asset profiles and public token metadata
 
 ---
@@ -42299,8 +41781,6 @@ A connection signs only with its current credentials. If you rotate or remove th
 #### 1. Set up the provider
 
 SDP's account of a provider (Managed custody) has no setup step: SDP provides it to a Sandbox project when the deployment offers that provider and your organization is entitled to it; Production projects use connections only. Create its wallets with `POST /v1/wallets` and `provider` set to that provider, using an API key that holds `wallets.manage`. A Managed wallet's response carries no `custodyConnectionId`; a wallet in one of your connections carries the connection's id there.
-
-A self-hosted deployment's local signer works the same way, with one wallet per project: the project's first `POST /v1/wallets` with `provider` set to `local` creates a wallet at the address of the deployment's `CUSTODY_PRIVATE_KEY`, which signs for it. A second one in the same project returns `409`. Outside a self-hosted deployment, `local` is refused.
 
 Production projects take only your own provider account. A request for SDP's account of a provider (Managed custody) in a Production project returns `403` with `details.reason` set to `custody_mode_not_allowed`. Connect your own account to the project in the dashboard instead. Then create wallets in that connection with `connectionId`, using an API key that holds `wallets.manage`:
 
@@ -42419,585 +41899,6 @@ const body = {
 ---
 
 ## Tutorials
-
-### Issue a Regulated Stablecoin
-Source: https://platform.solana.com/docs/tutorials/issue-a-regulated-stablecoin
-
-> Build a regulated digital dollar on Solana with custody and compliance controls.
-
-This tutorial issues a regulated stablecoin on Solana: a product a Federal Reserve examiner could read and a bank's compliance committee could sign against. That takes more than deploying a token. You need institutional custody, integrated compliance and operational reversibility from day one. The [GENIUS Act](https://www.gibsondunn.com/the-genius-act-a-new-era-of-stablecoin-regulation/) treats those capabilities as preconditions, not features.
-
-## 1. What this work demands
-
-**Custody is not your laptop.** A federally chartered custodian, such as Anchorage Digital Bank, holds the signing keys for the mint, freeze and permanent-delegate authorities. The engineer at the issuer doesn't.
-
-**Compliance is integrated from day one.** You screen every transfer destination before the transfer is built, and every freeze ties back to a court order, sanctions notice or compliance ticket. Screening runs on the same API as mint and burn.
-
-**Operational reversibility is the product.** Freeze, seize and force burn are the capabilities the GENIUS Act requires before launch, and your compliance officer will check for them. Section 5 covers each.
-
-**The reader is institutional.** This tutorial assumes you're a developer at a financial institution or fintech, building under a compliance officer's oversight. She'll see your decisions in product review.
-
-## 2. Prerequisites
-
-You need an SDP organization, a custody wallet, and two API keys: one for routine operations and one for compliance operations.
-
-### 1. Account and organization
-
-Sign up at [platform.solana.com](https://platform.solana.com) with email, Google or GitHub, and create your organization when the dashboard asks. It comes with a sandbox project (devnet) and a production project (mainnet). Work in the sandbox until Section 8.
-
-### 2. Custody wallet
-
-In production, a US institutional issuer holds its keys with a federally chartered custodian such as [Anchorage Digital Bank](https://www.anchorage.com/platform/stablecoin-issuance), one of SDP's custody providers. In the sandbox, [create a wallet](/docs/guides/setup-wallets) with SDP's Privy account instead. The API is the same; only the wallet record's `provider` differs.
-
-SDP's fee sponsor pays the network fees for the issuance calls in this tutorial, and for transfers from a Privy wallet, so the sandbox wallet needs no SOL.
-
-### 3. API keys: the two-key pattern
-
-In the sandbox project, open **API keys** and create two keys ([Manage API keys](/docs/developing-with-sdp/manage-api-keys)):
-
-- **Developer key**: Read, Manage and Execute on Issuance, Execute on Transfers, and Read on Wallets. It creates, deploys, mints, burns and transfers.
-- **Admin key**: the Developer key's grants plus Enforce on Issuance and Execute on Compliance. It screens, freezes, seizes and force-burns.
-
-The dashboard starts a key that holds an Execute grant on **Selected wallets**: select your custody wallet there, or choose **All wallets**. Only an organization admin can grant Enforce, because you can grant only actions you hold. An API key can't create keys.
-
-**warn**
-
-The full key is shown only once. Store it in your secrets manager right away; SDP doesn't show it again.
-
-### 4. Wire up your client and verify
-
-The API base URL is https://sdp-api.solana.com. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
-
-```javascript title="sdp-client.js"
-const BASE = "https://sdp-api.solana.com";
-
-class SdpClient {
-  constructor(apiKey, baseUrl = BASE) {
-    this.apiKey = apiKey;
-    this.baseUrl = baseUrl;
-  }
-
-  async request(method, path, body, { idempotencyKey } = {}) {
-    const headers = {
-      Authorization: `Bearer ${this.apiKey}`,
-      "Content-Type": "application/json",
-    };
-    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const payload = await res.json();
-    if (!res.ok) {
-      const error = new Error(payload.error.message);
-      error.code = payload.error.code;
-      error.status = res.status;
-      throw error;
-    }
-    return payload;
-  }
-
-  get(path) { return this.request("GET", path); }
-  post(path, body, opts) { return this.request("POST", path, body, opts); }
-}
-
-const sdp = new SdpClient(process.env.SDP_API_KEY);
-const sdpAdmin = new SdpClient(process.env.SDP_ADMIN_API_KEY);
-const idempotencyKey = (op) => `${op}-${crypto.randomUUID()}`;
-```
-
-Use `sdp` for routine operations and `sdpAdmin` for compliance operations. Every call that signs and sends takes an `Idempotency-Key`: a retry with the same key replays the original response instead of running twice. Create one key per logical operation, before the first attempt, and reuse it for every retry of that call.
-
-Confirm the setup by finding a custody wallet that can sign:
-
-```javascript title="list-wallets.js"
-const { data } = await sdp.get("/v1/wallets");
-const custodyWallet = data.wallets.find(
-  (wallet) => wallet.status === "active" && wallet.isRuntimeExecutionAllowed
-);
-if (!custodyWallet) throw new Error("No active custody wallet can execute");
-
-const signingCustodyWalletId = custodyWallet.id;
-const custodyAddress = custodyWallet.publicKey;
-```
-
-`signingCustodyWalletId` is the SDP wallet record `id` (`cwlt_…`) that issuance requests take. It's not the provider's `walletId` or the Solana `publicKey`. `custodyAddress` is the public key, used only where an onchain address is needed. If no wallet is returned, finish your custody setup first.
-
-## 3. Design the token
-
-Before any API call, decide three things: the template, the compliance posture the token deploys with, and who holds its authorities. Your compliance officer reviews this design; the API calls in Section 4 follow from it.
-
-### 1. Pick the template
-
-SDP offers three **Tokenization Templates**, each a fixed set of [Token-2022](https://solana.com/docs/tokens/extensions) extensions for one institutional product shape:
-
-- **`stablecoin`**: 6 decimals; `permanentDelegate` and `pausable` required; a blocklist by default. The right template for a regulated dollar.
-- **`tokenized-security`**: 8 decimals; the same extensions plus an optional `scaledUiAmount`; an allowlist by default, with new accounts frozen. The right template for a regulated security.
-- **`custom`**: 9 decimals and no required extensions. Use it only when neither template fits.
-
-This tutorial uses `stablecoin`. Its required extensions give a US permitted payment stablecoin issuer the capabilities Section 5 uses. [Tokenization Templates](/docs/reference/issuance-token-types) has the details.
-
-### 2. Set the compliance posture
-
-Four fields on token creation set the posture you deploy with:
-
-- **`isFreezable`**: `true` (the default). With `false`, the token deploys with no freeze authority, and freezing becomes impossible.
-- **`isMintable`**: `true` (the default), so you can mint as new fiat reserves arrive at the custody bank.
-- **`requiresAllowlist`**: leave it off for a payment stablecoin. The institutional pattern is screen before transfer, not gate by allowlist, and the token keeps its blocklist.
-- **`maxSupply`**: an optional cap in UI units (a decimal string), useful for a pilot with a hard ceiling. Omit it for no cap.
-
-### 3. Plan the authorities
-
-A regulated stablecoin has four onchain authorities. At deploy, SDP gives all four to your custody wallet unless you assign others with `authorityCustodyWalletIds`:
-
-- **`mint`**: creates new supply.
-- **`freeze`**: freezes and unfreezes token accounts.
-- **`permanentDelegate`**: moves or burns any holder's tokens without their signature, the capability the GENIUS Act requires for lawful orders.
-- **`metadata`**: updates onchain metadata.
-
-The **pause authority** belongs to the `pausable` extension and defaults to the mint authority. Move or revoke any authority later with `POST /v1/issuance/tokens/{tokenId}/authority/update/execute`.
-
-### 4. Capture the design as a config
-
-Section 4 takes one input, the design above as an object. For the Treasury Pilot USD example used throughout:
-
-```javascript title="token-config.js"
-const tokenConfig = {
-  template: "stablecoin",
-  name: "Treasury Pilot USD",
-  symbol: "TPUSD",
-  decimals: 6,
-  signingCustodyWalletId,
-  description: "GENIUS-compliant treasury pilot stablecoin.",
-  maxSupply: "100000000",
-  isFreezable: true,
-  isMintable: true,
-};
-```
-
-## 4. Create and deploy
-
-Two calls with the Developer key take the design onchain: one creates the record, one deploys it.
-
-### 1. Create the token record
-
-The first call writes the token to SDP's database. Nothing happens on Solana yet.
-
-```javascript title="create-token.js"
-const created = await sdp.post("/v1/issuance/tokens", tokenConfig);
-const tokenId = created.data.token.id;
-```
-
-The `201` response returns the token with `status: "pending"` and `mintAddress: null`. Keep its `tok_…` id for the deploy call.
-
-### 2. Deploy onchain
-
-The deploy call creates the Token-2022 mint, signed by your custody wallet, and records the onchain addresses on the token:
-
-```javascript title="deploy-token.js"
-const deployKey = idempotencyKey("deploy");
-const deployed = await sdp.post(
-  `/v1/issuance/tokens/${tokenId}/deploy/execute`,
-  { signingCustodyWalletId },
-  { idempotencyKey: deployKey }
-);
-const mintAddress = deployed.data.token.mintAddress;
-```
-
-A successful response carries the token with `status: "active"` and its `mintAddress`:
-
-```json title="response.json"
-{
-  "data": {
-    "token": {
-      "id": "tok_e152fd38-...",
-      "status": "active",
-      "signingCustodyWalletId": "cwlt_123",
-      "mintAddress": "6V5bTuMsmXyhdY2Hj6VWQZsuacugACBmPqNtQgGtar8L",
-      "mintAuthority": "ASy986dzvVqHHV2Ftfe9ZKshKZhEEQwuAoPoKMc64A9X",
-      "freezeAuthority": "ASy986dzvVqHHV2Ftfe9ZKshKZhEEQwuAoPoKMc64A9X",
-      "metadataAuthority": "ASy986dzvVqHHV2Ftfe9ZKshKZhEEQwuAoPoKMc64A9X",
-      "extensions": {
-        "defaultAccountState": "initialized",
-        "permanentDelegate": "ASy986dzvVqHHV2Ftfe9ZKshKZhEEQwuAoPoKMc64A9X"
-      },
-      "deployedAt": "2026-05-18T14:50:43.329Z"
-    }
-  }
-}
-```
-
-`mintAuthority`, `freezeAuthority` and `metadataAuthority` are the public key of the custody wallet you deployed with. The permanent delegate appears in `extensions.permanentDelegate`, not as a top-level authority. From now on `signingCustodyWalletId` only records who deployed: each authority-gated call is checked against its live onchain authority, and a standard burn signs with its source wallet.
-
-**warn**
-
-If a deploy fails before the mint lands, the token returns to `pending`. Retry with a new `Idempotency-Key`: the same key never deploys twice. If the mint lands but setting its metadata URI fails, SDP records the mint and returns `400 TRANSACTION_FAILED` with `details.mintAddress`. Don't redeploy.
-
-### 3. Confirm the deploy
-
-Check that the onchain state matches the record:
-
-```javascript title="confirm-deploy.js"
-const { data } = await sdp.get(`/v1/issuance/tokens/${tokenId}`);
-console.log(`Status: ${data.token.status}`);
-console.log(`Mint:   ${data.token.mintAddress}`);
-```
-
-A working deploy prints:
-
-```text title="Output"
-Status: active
-Mint:   6V5bTuMsmXyhdY2Hj6VWQZsuacugACBmPqNtQgGtar8L
-```
-
-The same token appears on the dashboard's **Issuance** page:
-
-![The SDP dashboard's Issuance list with Treasury Pilot USD (TPUSD) live onchain.](/issue-a-regulated-stablecoin/02-deployed-token-dashboard.png)
-
-## 5. Configure compliance controls
-
-Every other section is engineering. This one is the regulatory backbone.
-
-Section 4(a)(5) of the GENIUS Act treats a permitted payment stablecoin issuer as a financial institution for purposes of the Bank Secrecy Act. The Act also requires "[the technological capability to comply with all lawful orders to seize, freeze, burn or prevent the transfer of outstanding stablecoins](https://www.skadden.com/insights/publications/2025/07/us-establishes-first-federal-regulatory-framework)."
-
-The endpoints below map onto that phrase in order: screening first, freeze to block one account, seize to recover tokens, force burn as the final remedy. They use the Admin key and the `signingCustodyWalletId` from Section 2. SDP checks that the wallet holds the live freeze or permanent-delegate authority before signing.
-
-Freeze, seize and force burn act on a holder's tokens, so they apply once tokens circulate (Section 6). Section 7 puts the freeze to a live test.
-
-### Screen before you move
-
-Screen every transfer destination and every allowlist entry before your application acts on it:
-
-```javascript title="screen-address.js"
-async function screenDestination(address) {
-  const { data } = await sdpAdmin.post("/v1/compliance/address-screenings", {
-    address,
-    network: "solana",
-    intent: "transfer_destination",
-  });
-
-  for (const provider of data.screening.providers) {
-    if (provider.status !== "ok" || provider.riskScore > THRESHOLD) {
-      throw new TransferBlocked(provider);
-    }
-  }
-}
-```
-
-For an allowlist candidate, send `intent: "wallet_address_addition"` instead. One call checks every configured provider (Range, Elliptic, TRM and Chainalysis) and returns one result each. Write your policy against `providers[]`, not one provider, and fail closed: treat any status but `ok` (`pending`, `unavailable` or `error`) as a block, so one provider's outage can't wave a transfer through. `riskScore` can be `null`; decide how your policy treats that.
-
-### Freeze when one account needs to stop
-
-Freezing stops one holder's account without touching any other. Token-2022 enforces it onchain; SDP signs with the freeze authority.
-
-```javascript title="freeze-account.js"
-const holderFreezeKey = idempotencyKey("freeze");
-await sdpAdmin.post(
-  `/v1/issuance/tokens/${tokenId}/freeze-account`,
-  {
-    signingCustodyWalletId,
-    accountAddress: holderAddress,
-    reason: "Court order #2026-IL-0142",
-  },
-  { idempotencyKey: holderFreezeKey }
-);
-```
-
-Pass the holder's wallet address. SDP finds the holder's [associated token account](https://solana.com/docs/tokens/basics/create-token-account) for TPUSD and freezes it, so transfers into or out of it fail onchain, not at SDP's gateway. Section 7 shows the error a frozen account returns.
-
-### Seize for compliance recovery
-
-Seize moves tokens out of a holder's account without their signature, through the **permanent delegate**: the Token-2022 extension that lets a named authority transfer or burn any holder's tokens. Use it for a court-ordered transfer or a sanctions matter where you must recover specific tokens to a controlled wallet.
-
-```javascript title="seize-tokens.js"
-const seizeKey = idempotencyKey("seize");
-await sdpAdmin.post(
-  `/v1/issuance/tokens/${tokenId}/seize/execute`,
-  {
-    signingCustodyWalletId,
-    seize: {
-      source: holderAddress,
-      destination: custodyAddress,
-      amount: "50000.00",
-      memo: "OFAC matter 2026-04-018",
-    },
-  },
-  { idempotencyKey: seizeKey }
-);
-```
-
-The memo stays on the transaction record. It's how your compliance officer matches the action, months later, to the court order or sanctions notice that authorized it.
-
-### Force-burn as the final remedy
-
-Force burn destroys tokens in a holder's account, with the same authority as seize. Reach for it only when the tokens can't be recovered to a controlled wallet, for example from a self-custodied address whose key you can't obtain.
-
-```javascript title="force-burn.js"
-const forceBurnKey = idempotencyKey("force-burn");
-await sdpAdmin.post(
-  `/v1/issuance/tokens/${tokenId}/force-burn/execute`,
-  {
-    signingCustodyWalletId,
-    forceBurn: {
-      source: holderAddress,
-      amount: "12000.00",
-      memo: "regulator-ordered burn 2026-04-021",
-    },
-  },
-  { idempotencyKey: forceBurnKey }
-);
-```
-
-### Separation of duties
-
-Freeze, seize and force burn need `issuance.enforce`, and screening needs `compliance.execute`, so only the Admin key from Section 2 can run them. Routine issuance can't escalate into a compliance action without a deliberate credential change. Every call also lands in SDP's audit log, which is the record a regulator will eventually ask for.
-
-## 6. Mint the first tokens
-
-Minting puts new supply into circulation. For a regulated stablecoin, every mint matches a reserve event: dollars arriving at the custody bank, attested by the reserve custodian and recorded against an issuance ticket. What you put in the memo is what your compliance officer reconciles against the reserve report.
-
-### 1. Send the mint call
-
-Minting needs `issuance.execute`, which the Developer key holds:
-
-```javascript title="mint-tokens.js"
-const mintKey = idempotencyKey("mint");
-const minted = await sdp.post(
-  `/v1/issuance/tokens/${tokenId}/mint/execute`,
-  {
-    signingCustodyWalletId,
-    mint: {
-      destination: custodyAddress,
-      amount: "1000000",
-      memo: "Reserve mint Q2-2026, reference: ANB-RESV-2026-04-091",
-    },
-  },
-  { idempotencyKey: mintKey }
-);
-```
-
-Four field rules:
-
-- **`signingCustodyWalletId`** must hold the current mint authority. SDP never falls back to the deployment wallet.
-- **`destination`** is a Solana base58 address: your custody wallet for issuer-held supply, or a client's wallet for later mints.
-- **`amount`** is a decimal string in UI units, not a number or a BigInt. `"1000000"` mints one million TPUSD at 6 decimals. A mint past `maxSupply` fails with `400 MAX_SUPPLY_EXCEEDED`.
-- **`memo`** takes up to 100 characters and stays on the transaction record: the reference your compliance officer uses to reconcile the mint against the reserve custodian's monthly report.
-
-### 2. Read the response
-
-A successful mint returns the transaction record and the token account that received the tokens:
-
-```json title="response.json"
-{
-  "data": {
-    "transaction": {
-      "id": "ttx_88240bf5-...",
-      "type": "mint",
-      "status": "confirmed",
-      "signature": "51XZb4Tqm1G4LmSPUwnLrxENWmmhW9UE15LhxrwMrS6vKL4avFzKBBBcPNEQuiMEVgxWRgbdjJERo6K4taQEM9XG",
-      "params": {
-        "destination": "ASy986dzvVqHHV2Ftfe9ZKshKZhEEQwuAoPoKMc64A9X",
-        "amount": "1000000",
-        "memo": "Reserve mint Q2-2026, reference: ANB-RESV-2026-04-091",
-        "tokenAccount": "NLcEWVJ8oiHdbf6xuSLSAfKfJ1Gqcw4ksYHnkCyEy3t"
-      }
-    },
-    "tokenAccount": "NLcEWVJ8oiHdbf6xuSLSAfKfJ1Gqcw4ksYHnkCyEy3t"
-  }
-}
-```
-
-`tokenAccount` is the destination's associated token account. SDP creates it on the first mint to that destination and reuses it after.
-
-### 3. Tie mints to reserve attestations
-
-**info**
-
-The GENIUS Act requires a permitted payment stablecoin issuer to publish a monthly attestation of reserve composition, signed by a registered public accounting firm, with separate CEO/CFO certification. The mint memo closes the engineering side of that obligation.
-
-Every mint memo should carry at least a reserve reference that maps to one reserve event in the custodian's records. Two minimal patterns:
-
-- **Single-deposit mint**: `"ANB-RESV-2026-04-091"`, the deposit reference the custody bank assigned when the reserves arrived.
-- **Batched mint against a reserve commitment**: `"Q2-2026 commitment tranche 3 of 6"`, one scheduled release of a pre-arranged commitment.
-
-A memo that doesn't reconcile to a reserve record doesn't work. The compliance officer needs a one-to-one mapping, and the auditor signing the report depends on it.
-
-### 4. Confirm the supply
-
-```javascript title="confirm-supply.js"
-const { data } = await sdp.get(`/v1/issuance/tokens/${tokenId}`);
-console.log(`Total supply: ${data.token.totalSupply}`);
-```
-
-Prints:
-
-```text title="Output"
-Total supply: 1000000
-```
-
-## 7. Test a transfer and a compliance action
-
-Section 5's controls only matter if they enforce. Here you move tokens between two wallets, then freeze the destination and watch the next transfer fail. Token-2022 enforces the block onchain, not SDP's gateway.
-
-### 1. The clean transfer
-
-Transfers use `POST /v1/payments/transfers/execute`, which needs `transfers.execute` (the Developer key has it). Screen the destination first with Section 5's `screenDestination`:
-
-```javascript title="transfer-tokens.js"
-await screenDestination(destinationAddress);
-
-const transfer = await sdp.post(
-  "/v1/payments/transfers/execute",
-  {
-    sourceCustodyWalletId: signingCustodyWalletId,
-    destination: destinationAddress,
-    token: mintAddress,
-    amount: "100",
-    memo: "Treasury Pilot internal transfer #042",
-  },
-  { idempotencyKey: idempotencyKey("transfer") }
-);
-```
-
-Three field rules:
-
-- **`sourceCustodyWalletId`** is the SDP wallet `id` (`cwlt_…`) from `GET /v1/wallets`, not its public key or provider `walletId`.
-- **`token`** is the mint address from Section 4's deploy response, not the SDP token id (`tok_…`).
-- **`destination`** is any valid Solana address; SDP doesn't need to know it.
-
-A successful response includes the onchain signature once the transaction confirms:
-
-```json title="response.json"
-{
-  "data": {
-    "transfer": {
-      "id": "xfr_f570debc-...",
-      "type": "transfer",
-      "direction": "outbound",
-      "status": "confirmed",
-      "custodyWalletId": "cwlt_123",
-      "providerWalletId": "privy_jfxdbsq4bg6dxzsd7imgon3j",
-      "signature": "ekNe4HK67AXptsx6krYATZd5xYeq8wYQShmN9oHUdAipVJVFELGwiLhdJNCAbyN2TPv9SwzBTNz6igoAfWTdCYP",
-      "source": "ASy986dzvVqHHV2Ftfe9ZKshKZhEEQwuAoPoKMc64A9X",
-      "destination": "2H2w3hSxAPTybuTL7LkhPbyk6bWYi94x2J4aqBhhyJL2",
-      "token": "6V5bTuMsmXyhdY2Hj6VWQZsuacugACBmPqNtQgGtar8L",
-      "amount": "100",
-      "memo": "Treasury Pilot internal transfer #042"
-    }
-  }
-}
-```
-
-### 2. Freeze the destination
-
-Freeze the destination's TPUSD account with the Admin key; the Developer key lacks `issuance.enforce`:
-
-```javascript title="freeze-destination.js"
-const transferFreezeKey = idempotencyKey("freeze");
-await sdpAdmin.post(
-  `/v1/issuance/tokens/${tokenId}/freeze-account`,
-  {
-    signingCustodyWalletId,
-    accountAddress: destinationAddress,
-    reason: "Compliance hold pending OFAC review 2026-04-019",
-  },
-  { idempotencyKey: transferFreezeKey }
-);
-```
-
-SDP records the frozen account in its audit trail and applies the Token-2022 freeze to the destination's associated token account. You can verify it on Solana Explorer:
-
-![Freeze transaction on Solana Explorer in devnet, showing the Token-2022 FreezeAccount instruction applied to the destination's associated token account.](/issue-a-regulated-stablecoin/03-freeze-on-chain-explorer.png)
-
-### 3. Attempt the transfer again
-
-Run the same transfer. This time it fails:
-
-```javascript title="transfer-blocked.js"
-try {
-  await sdp.post(
-    "/v1/payments/transfers/execute",
-    {
-      sourceCustodyWalletId: signingCustodyWalletId,
-      destination: destinationAddress,
-      token: mintAddress,
-      amount: "100",
-      memo: "Compliance test, expecting block",
-    },
-    { idempotencyKey: idempotencyKey("blocked-transfer") }
-  );
-} catch (error) {
-  if (error.code === "ACCOUNT_FROZEN") {
-    // A compliance verdict: log it to the compliance system and don't retry.
-    await reportToCompliance(error);
-  } else {
-    // Anything else: apply your retry policy.
-    throw error;
-  }
-}
-```
-
-SDP answers `400 ACCOUNT_FROZEN`. Its message carries the program's own error, `custom program error: 0x11`: Token-2022's `AccountFrozen` (decimal 17). The program refused the transaction, not SDP's gateway. SDP records the transfer as failed, and a retry with the same `Idempotency-Key` returns the same error, so treat it as a verdict. After the account is unfrozen, send a new key.
-
-### 4. Clean up
-
-In production, unfreeze only after the compliance review resolves. In the sandbox you can unfreeze now:
-
-```javascript title="unfreeze-account.js"
-await sdpAdmin.post(
-  `/v1/issuance/tokens/${tokenId}/unfreeze-account`,
-  {
-    signingCustodyWalletId,
-    accountAddress: destinationAddress,
-  },
-  { idempotencyKey: idempotencyKey("unfreeze") }
-);
-```
-
-With the freeze cleared, the destination can receive transfers again.
-
-## 8. Production transition checklist
-
-Moving from sandbox to production keys is not a flag flip. It's the moment your compliance officer signs against the runbook your team has built: a few things change mechanically, and a longer list is what your institution attests to.
-
-### 1. What changes mechanically
-
-- **API keys**: create new Developer and Admin keys in your production project, as in Section 2.
-- **Custody**: production uses your custodian's wallets (Anchorage Digital Bank for most US institutional issuers). The sandbox Privy wallet doesn't carry over.
-- **Network**: production projects run on mainnet; the sandbox runs on devnet.
-- **Screening providers**: confirm the production provider mix matches your compliance policy. Screen a known address and check that each provider returns `status: "ok"` before live traffic.
-- **Idempotency keys**: derive them from the operation, for example `mint-${reserveDepositReference}`, rather than at random, so your runbook can resend without minting twice.
-
-### 2. What your compliance officer signs off on
-
-Before a production key sees real traffic, the compliance officer needs evidence that the posture from Section 1 is operational, not aspirational. The minimum sign-off list:
-
-- **GENIUS Section 4(a)(5) capabilities demonstrated**: screening, freeze, seize and force burn each exercised in the sandbox, with the response in the audit trail.
-- **BSA/AML program documented**: a written risk-based policy with internal controls, ongoing customer due diligence, independent testing, and a named US-located AML/CFT compliance officer (proposed 31 CFR § 1033.210 under the FinCEN/OFAC implementing rules).
-- **Sanctions program ready**: OFAC screening configured and tested, the technical capability to block transactions, and a secondary-market screening procedure.
-- **Reserve attestation cadence agreed**: a registered public accounting firm engaged, a monthly examination schedule signed, and the CEO/CFO certification process defined.
-- **Audit trail reviewed**: SDP's audit entries checked for completeness, and the Section 6 mint memos reconciled to reserve references in the custody bank's records.
-- **Incident response runbook**: the playbook for a freeze, seize or force-burn order. Who signs in with which credential when a court order arrives, how long the chain of custody runs, and where the documentation lands.
-
-### 3. The cutover
-
-Once the sign-off is in, the cutover is small. Create the production keys, store them with your other live secrets, and update your runtime environment. Run the Section 2 wallet check against production to confirm the wallets are bound. Your first production mint should match a real fiat reserve event at your custody bank.
-
-## 9. What's next
-
-You now have a deployed regulated stablecoin, its compliance controls, and a production checklist your compliance officer can sign against. From here:
-
-- [Allowlists](/docs/tokens/allowlists): the `tokenized-security` pattern, where only approved holders can receive the token.
-- [Tokenization Templates](/docs/reference/issuance-token-types): what each template sets, including the frozen-by-default accounts of `tokenized-security`.
-- [Payouts and disbursements](/docs/payments/send-payouts): pay many recipients in one batch.
-- [End-to-end payment flow](/docs/tutorials/end-to-end-payment-flow): follow one payment from wallet setup to settlement.
-- [SDP API reference](/docs/reference/api) and the [Postman collection](/docs/reference/postman-collection).
-- [Token-2022 extensions](https://solana.com/docs/tokens/extensions): the onchain program SDP drives.
-- [GENIUS Act analysis](https://www.gibsondunn.com/the-genius-act-a-new-era-of-stablecoin-regulation/) and the [FinCEN/OFAC implementing rules NPRM](https://www.federalregister.gov/documents/2026/04/10/2026-06963/permitted-payment-stablecoin-issuer-anti-money-launderingcountering-the-financing-of-terrorism), the current implementing-rule source for the BSA designation in GENIUS Section 4(a)(5).
-
----
 
 ### End-to-end Payment Flow
 Source: https://platform.solana.com/docs/tutorials/end-to-end-payment-flow
@@ -44492,7 +43393,7 @@ Each step links to its guide, with dashboard and API instructions:
 6. [Mint and burn](/docs/tokens/mint-and-burn)
 7. [Send a basic payment](/docs/payments/send-basic-payment): transfer tokens between wallets
 8. [Allowlists](/docs/tokens/allowlists): the access list, on by default for `tokenized-security`
-9. [Freeze and compliance](/docs/tokens/freeze-and-compliance): screen, freeze, pause and seize
+9. [Freeze and compliance](/docs/tokens/freeze-and-compliance): freeze, pause and seize
 10. [Manage token settings](/docs/tokens/manage-token-settings): move or revoke authorities and edit metadata
 
 ## Core API endpoints
@@ -45297,55 +44198,17 @@ For an onchain list, pass the signer as a query parameter: `?signingCustodyWalle
 ### Freeze and Compliance
 Source: https://platform.solana.com/docs/tokens/freeze-and-compliance
 
-> Screen addresses, freeze accounts, pause transfers, and seize tokens for compliance workflows.
+> Freeze accounts, pause transfers, and seize tokens for compliance workflows.
 
-SDP gives you two kinds of compliance tooling:
+SDP's token controls let you freeze one holder's account, pause every transfer, or seize tokens. Freeze needs a freezable token (`isFreezable`), pause needs the `pausable` extension, and seize needs the permanent delegate.
 
-- **Token controls**: freeze one holder's account, pause every transfer, or seize tokens. Freeze needs a freezable token (`isFreezable`), pause needs the `pausable` extension, and seize needs the permanent delegate.
-- **Address screening**: check a wallet against your compliance providers before you approve it as a destination or add it to the token's access list.
-
-Token controls need the `issuance.enforce` grant on the API key; screening needs `compliance.execute`.
+Token controls need the `issuance.enforce` grant on the API key.
 
 ## How it works
 
 <HowItWorks>
 
-<Step number={1} title="Screen an address">
-
-Check a Solana address against your configured compliance providers before you onboard a wallet or approve it as a transfer destination.
-
-<StepPanel>
-
-**UI**
-
-The token page has no screening action. When screening is enabled for your organization, the dashboard screens addresses in **Payments**: adding a Solana address to a counterparty checks it first (**Screen and add**).
-
-**API**
-
-```bash
-IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://sdp-api.solana.com/v1/compliance/address-screenings' \
-  -H "Authorization: Bearer $SDP_API_KEY" \
-  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "address": "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ",
-    "network": "solana",
-    "intent": "transfer_destination"
-  }'
-```
-
-Set `intent` to `transfer_destination`, `wallet_address_addition` or `unknown` (the default). `network` defaults to `solana`.
-
-`data.screening.providers[]` holds one result per provider (`range`, `elliptic`, `trm`, `chainalysis`): its `status` (`ok`, `pending`, `unavailable` or `error`), `riskScore` (which can be `null`), `riskLevel`, `message` and `evaluatedAt`.
-
-See the [Compliance API reference](/docs/reference/api/compliance) for the full schema.
-
-</StepPanel>
-
-</Step>
-
-<Step number={2} title="Freeze and unfreeze an account">
+<Step number={1} title="Freeze and unfreeze an account">
 
 Stop one holder from sending or receiving this token. The freeze applies to that holder's token account for this mint; other holders are unaffected.
 
@@ -45419,7 +44282,7 @@ curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts'
 
 </Step>
 
-<Step number={3} title="Pause and unpause the token">
+<Step number={2} title="Pause and unpause the token">
 
 Stop every transfer of the token at once. The token needs the `pausable` extension.
 
@@ -45479,7 +44342,7 @@ While paused, SDP refuses mint, burn, seize and force burn with `400 TOKEN_PAUSE
 
 </Step>
 
-<Step number={4} title="Seize tokens">
+<Step number={3} title="Seize tokens">
 
 Move tokens from a holder to a recovery address without the holder's signature, using the permanent delegate. Use it for court orders and regulatory enforcement.
 
@@ -45516,10 +44379,9 @@ An optional `signingCustodyWalletId` must control the current permanent delegate
 
 ## Compliance response workflow
 
-1. **Screen** the address with the Compliance API.
-2. **Freeze** the account while you investigate.
-3. Based on the findings, **unfreeze** it if cleared, **seize** its tokens to a recovery address, or **force-burn** them (see [Mint and Burn](/docs/tokens/mint-and-burn)).
-4. Record a reason or memo on every action for the audit trail.
+1. **Freeze** the account while you investigate.
+2. Based on the findings, **unfreeze** it if cleared, **seize** its tokens to a recovery address, or **force-burn** them (see [Mint and Burn](/docs/tokens/mint-and-burn)).
+3. Record a reason or memo on every action for the audit trail.
 
 ---
 
@@ -45657,490 +44519,6 @@ For an onchain edit, the optional `signingCustodyWalletId` picks the custody wal
 In the dashboard, edit on the **Details** or **Public information** tab and click **Save changes**. When several wallets hold the metadata authority, choose one in the save bar.
 
 If the authority moved outside SDP, look it up with `GET /v1/issuance/tokens/{tokenId}?includeMetadataAuthority=true`. For a minted token, `data.metadataAuthority` comes live from the chain; otherwise it's the stored metadata or mint authority, read without RPC. An RPC failure returns `502`, never the stored value. The lookup changes nothing.
-
----
-
-## Self-Hosting
-
-### Quickstart
-Source: https://platform.solana.com/docs/self-hosting/quickstart
-
-> Install the self-hosted stack, generate a .env, and bring it up with Docker Compose.
-
-Go from an empty host to a running Solana Developer Platform. You need Docker Engine and Docker Compose v2, with the Docker daemon running.
-
-## 1. Install
-
-Run the install script. It downloads the latest release's `compose.yml` and `.env.example` into `~/sdp` and checks them against the release's `SHA256SUMS`. When `cosign` is installed, it also verifies the signature on `SHA256SUMS`.
-
-```bash title="Terminal"
-curl -fsSL https://github.com/solana-foundation/solana-developer-platform/releases/latest/download/install.sh | bash
-```
-
-The script is open source: read it before you run it. Its header shows how to verify the checksums and signature yourself, and lists the variables you can override, such as `SDP_INSTALL_DIR` and `INSTALL_VERSION` (a release tag to install instead of the latest).
-
-To install by hand, download `compose.yml` and `default.env.example` from the [latest release](https://github.com/solana-foundation/solana-developer-platform/releases/latest) into a working directory, and save the second file as `.env.example`.
-
-## 2. Generate your `.env`
-
-The stack reads its configuration from a `.env` next to `compose.yml`. The [configurator](/docs/self-hosting/configurator) fills it in, generates the app secrets, and validates your answers.
-
-- **In your browser:** open the [configurator](/docs/self-hosting/configurator), answer the prompts, and save the `.env` into `~/sdp`.
-- **In your terminal:** run the configurator from the API image. Put the release tag you installed in place of `latest`, so the configurator matches your `compose.yml`. The install script prints this command with your tag filled in.
-
-  ```bash title="Terminal"
-  docker run --rm -it -v "$HOME/sdp:/out" \
-    ghcr.io/solana-foundation/sdp/sdp-api:latest \
-    node configure.js --out /out/.env
-  ```
-
-The [environment reference](/docs/self-hosting/env-reference) explains each variable.
-
-## 3. Bring up the stack
-
-```bash title="Terminal"
-cd ~/sdp
-docker compose up -d
-```
-
-`sdp-migrate` applies the database migrations first. The API starts next, and the dashboard and docs follow once it's healthy. The first run pulls the images, so it can take a few minutes.
-
-## 4. Verify
-
-```bash title="Terminal"
-docker compose ps
-docker compose logs -f sdp-api
-```
-
-Once the services report healthy, the dashboard is at `http://localhost:3000`, the API at `http://localhost:8787`, and these docs at `http://localhost:3001`. Point uptime checks at the API's [health endpoints](/docs/reference/api/health): `/health` says the API is up, and `/health/ready` also checks the database and Redis.
-
-If a service fails to start or a required variable is missing, see [Troubleshooting](/docs/self-hosting/troubleshooting).
-
-## Next steps
-
-- [First devnet deployment](/docs/self-hosting/first-devnet-deployment): sign in to the dashboard, create a local wallet, and call the API.
-- [Upgrade and backup](/docs/self-hosting/upgrade-and-backup): keep the stack current and protect your data.
-- [Environment reference](/docs/self-hosting/env-reference): tune ports, RPC, signing, and authentication.
-
----
-
-### First Devnet Deployment
-Source: https://platform.solana.com/docs/self-hosting/first-devnet-deployment
-
-> Run self-hosted SDP on devnet, sign in to the dashboard, create a local wallet, and verify API access.
-
-Take a fresh self-hosted install from healthy containers to a first devnet workflow: dashboard sign-in, a local custody wallet, a wallet-scoped API key, and an authenticated API call.
-
-Start after the [Quickstart](/docs/self-hosting/quickstart). This path runs on devnet with the local signer. Set up a provider's signing later, when you harden the deployment.
-
-**warn**
-
-The public devnet RPC endpoint is fine for smoke tests, but it can rate-limit you or miss data that balance-heavy wallet views need. Use a dedicated devnet endpoint from your RPC provider before you rely on this flow.
-
-<Steps>
-
-<Step>
-
-## Confirm the stack is healthy
-
-From the directory that holds `compose.yml` and `.env`:
-
-```bash title="Terminal"
-cd ~/sdp
-docker compose up -d
-docker compose ps
-curl http://localhost:8787/health
-```
-
-The health check returns JSON with `"status": "ok"`. The dashboard is at `http://localhost:3000`, the API at `http://localhost:8787`, and these docs at `http://localhost:3001`.
-
-</Step>
-
-<Step>
-
-## Configure Clerk for dashboard sign-in
-
-In your Clerk development application, follow the [Clerk setup guide](https://github.com/solana-foundation/solana-developer-platform/blob/main/apps/sdp-api/docs/self-hosting/clerk-setup.md):
-
-- Turn on **Organizations**.
-- Customize the session token (**Sessions** → **Customize session token**) with the guide's claims. Without `org_id`, the API refuses every dashboard request.
-- Copy the publishable key, secret key, and issuer for the configurator.
-- Give the API a public HTTPS URL, because Clerk can't reach `localhost`. To test locally, reserve a free static domain at [dashboard.ngrok.com/domains](https://dashboard.ngrok.com/domains) and run `ngrok http --url=<your-domain> 8787`.
-- Add a webhook endpoint at `https://<your-domain>/webhooks/clerk`, subscribed to the events the guide lists. Copy its signing secret for `CLERK_WEBHOOK_SECRET`.
-
-The API starts without `CLERK_WEBHOOK_SECRET`, but set it now. The webhook is how SDP learns the settings you add to the organization in Clerk, such as a provider you turn on or off for it.
-
-</Step>
-
-<Step>
-
-## Generate the devnet `.env`
-
-Open the [configurator](/docs/self-hosting/configurator), keep its defaults, and fill in:
-
-- `SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL`: your devnet RPC endpoint.
-- The Clerk publishable key, secret key, issuer, and webhook secret.
-
-The signing step keeps the local signer and generates its `CUSTODY_PRIVATE_KEY` in your browser. Every project's local wallet signs with that key, and SDP offers the local signer only while it is set. Save the file as `~/sdp/.env`, then restart the stack:
-
-```bash title="Terminal"
-cd ~/sdp
-docker compose up -d
-```
-
-</Step>
-
-<Step>
-
-## Sign in to the dashboard
-
-Open `http://localhost:3000`, sign in through Clerk, and create an organization when prompted. SDP creates it with you as its admin, along with a sandbox project and a production project.
-
-If requests fail after sign-in, read the failing request's `401` response. `Clerk token missing organization` means the session token lacks the `org_id` claim, and `Clerk token has no usable email claim` means its `email` claim is wrong: fix the session token customization.
-
-If Clerk's webhook deliveries fail, check the API logs:
-
-```bash title="Terminal"
-docker compose logs -f sdp-api
-```
-
-`webhooks: refused a Clerk webhook with an invalid signature` means `CLERK_WEBHOOK_SECRET` doesn't match the endpoint's signing secret. Clerk's delivery log shows the same refusal as `Invalid webhook signature`.
-
-</Step>
-
-<Step>
-
-## Create a local custody wallet
-
-In the dashboard, open **Wallets**, choose the local provider, and create a wallet named `Devnet local wallet`.
-
-The wallet's address is the address of your `CUSTODY_PRIVATE_KEY`, and it signs with that key. A project holds one local wallet: creating a second returns `409`. A key with `wallets.manage` can create it with `POST /v1/wallets` instead.
-
-</Step>
-
-<Step>
-
-## Create a wallet-scoped API key
-
-Open **API keys** and create a key in the sandbox project. Under **Permissions**, grant at least `wallets.read`. Under **Access**, choose **Selected wallets** and select `Devnet local wallet`: it's the only wallet the key can sign with.
-
-Copy the full key when the dashboard shows it. SDP shows it only once.
-
-</Step>
-
-<Step>
-
-## Verify the key can read wallets
-
-Call your self-hosted API with the new key:
-
-```bash title="Terminal"
-export SDP_API_KEY="sf_..."
-
-curl "http://localhost:8787/v1/wallets?view=summary" \
-  -H "Authorization: Bearer $SDP_API_KEY"
-```
-
-The response includes `Devnet local wallet`. You now have a self-hosted devnet stack with dashboard sign-in, local custody signing, and an API key bound to the wallet it may sign with.
-
-</Step>
-
-</Steps>
-
-## Next steps
-
-- Use the [Environment reference](/docs/self-hosting/env-reference) to move from localhost defaults to real domains, an external Postgres, or an external Redis.
-- Read [Upgrade and backup](/docs/self-hosting/upgrade-and-backup) before you keep data you care about in the stack.
-- Use [External co-signers](/docs/self-hosting/external-co-signers) when a provider needs a signing process outside the default stack.
-
----
-
-### Configurator
-Source: https://platform.solana.com/docs/self-hosting/configurator
-
-> Generate a complete .env for a self-hosted Solana Developer Platform, entirely in your browser.
-
-Answer the steps below to generate a ready-to-use `.env` for the default devnet path. Everything runs in your browser, and nothing you enter is sent anywhere. Save the file next to `compose.yml`, then run `docker compose up -d`.
-
-To continue after you download it, follow [First devnet deployment](/docs/self-hosting/first-devnet-deployment).
-
-<EnvConfigurator />
-
----
-
-### Environment Reference
-Source: https://platform.solana.com/docs/self-hosting/env-reference
-
-> The configuration variables a self-hosted Solana Developer Platform reads from .env.
-
-The stack reads one `.env` file next to `compose.yml`. The [configurator](/docs/self-hosting/configurator) writes it, with the defaults and validation of the release you installed. This page covers how the file is organized and the variables you're most likely to set by hand.
-
-The configurator groups the variables into sections:
-
-| Section | What it covers |
-|---|---|
-| Basic | `ENVIRONMENT`. The deployment mode is always `self_hosted`. |
-| Database | Bundled Postgres or an external database. |
-| Cache | Bundled Redis or an external one. |
-| Solana RPC | The devnet and mainnet RPC endpoints. |
-| Authentication (Clerk) | Clerk keys, issuer, dashboard URL, and webhook secret. |
-| Signing provider | Which signers to enable, the default one, and their credentials. |
-| Fee payment | The Kora that sponsors each cluster's transaction fees, if any. |
-| Secrets | App secrets, generated where you run the configurator. |
-| Advanced | Image source, ports, public URLs, proxy trust, and optional features. |
-
-## Required variables
-
-`compose.yml` refuses to start without these:
-
-| Variable | Description |
-|---|---|
-| `POSTGRES_PASSWORD` | Password for the bundled Postgres. Required even with an external `DATABASE_URL`, because the bundled `postgres` service still starts. |
-| `API_KEY_PEPPER` | Server-side pepper for API key hashes. Generate it with `openssl rand -hex 32`. |
-| `CUSTODY_ENCRYPTION_KEY` | Encrypts custody secrets at rest. Generate it with `openssl rand -base64 32`. |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk publishable key for the dashboard. |
-| `CLERK_SECRET_KEY` | Clerk secret key. |
-
-The configurator also requires these. The stack starts without them, but most leave a core flow broken:
-
-| Variable | Description |
-|---|---|
-| `CLERK_ISSUER` | Clerk issuer URL. Without it, dashboard sessions can't be verified, so sign-in fails. |
-| `FRONTEND_URL` | The dashboard URL the browser loads. With `ENVIRONMENT=production`, the compose default, the API accepts only Clerk sessions issued to this origin, and won't start if it isn't an `http(s)` URL. |
-| `SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL` | The devnet endpoint Sandbox projects read and send through. Without it, they get `503 RPC_UNAVAILABLE`. |
-| `SIGNING_PROVIDER` | The configurator writes `local` unless you pick another provider. The API reads it only at startup, where `local` (also its value when unset) requires `SDP_DEPLOYMENT_MODE=self_hosted`. |
-| `CUSTODY_PRIVATE_KEY` | With local signing selected: the key every project's local wallet signs with. SDP offers the local signer only while this is set. Every project on the deployment shares it, so keep it secret and use it for testing only. |
-| `CREDENTIAL_FINGERPRINT_PEPPER` | Without it, saving or rotating provider credentials in the dashboard fails. Keep it stable. |
-
-`SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL` is optional: without it, SDP refuses Production projects' chain reads and sends.
-
-The configurator generates `API_KEY_PEPPER`, `CREDENTIAL_FINGERPRINT_PEPPER`, and `CUSTODY_ENCRYPTION_KEY` for you, and can generate `POSTGRES_PASSWORD`.
-
-## Database
-
-The configurator's database choice (`DATABASE_MODE`) shapes the file, but isn't written to it.
-
-- **Bundled:** set `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. The API and `sdp-migrate` build their connection string from them.
-- **External:** set `DATABASE_URL` to your `postgresql://…` string, and the API and migrations connect there. The bundled `postgres` container still starts, unused, so it still needs `POSTGRES_PASSWORD`. The configurator hides that field and generates a value for it.
-
-## Cache
-
-The cache choice (`CACHE_MODE`) isn't written to the file either. For an external cache, set `REDIS_URL` to your `redis://…` or `rediss://…` endpoint. The bundled `redis` container still starts, unused.
-
-## Signing providers
-
-The configurator offers `local`, `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, and `utila`. Its list of providers to enable (`SIGNING_PROVIDERS`) only decides which credential fields it shows, and isn't written to the file. Each provider other than `local` needs its own credentials, such as an API key and secret for Fireblocks. Each project picks a provider when it creates a wallet; no per-project setup comes first.
-
-Every configured provider, `local` included, is open to every organization. An organization override of `false` in its Clerk private metadata turns one off for that organization.
-
-For provider co-signers that run outside the stack, see [External co-signers](/docs/self-hosting/external-co-signers).
-
-## Fee payment
-
-SDP pays transaction fees through a Kora on each project's cluster, and the stack doesn't bundle one. The configurator's choice of clusters (`FEE_SPONSOR_CLUSTERS`) isn't written to the file: it shows each chosen cluster's fields. Without a Kora, sends SDP sponsors, such as payment transfers, answer `503 PROVIDER_UNAVAILABLE`.
-
-| Variable | Description |
-|---|---|
-| `KORA_DEVNET_URL` | The Kora that pays fees for Sandbox projects. |
-| `KORA_DEVNET_RPC_URL` | The Solana RPC endpoint that Kora reads. SDP prices and settles sponsored fees through it. Set it with `KORA_DEVNET_URL`: the API won't start with only one of the two. |
-| `KORA_DEVNET_API_KEY` | Optional. The API key your Kora requires, if any. |
-| `KORA_DEVNET_CLOUD_RUN_AUDIENCE` | Optional. For a private Kora on Cloud Run: SDP sends it a Google identity token for this audience, which needs the API on Google Cloud and the Kora URL on the audience's `https` origin. |
-
-The `KORA_MAINNET_*` variables do the same for Production projects.
-
-## Advanced
-
-| Variable | Default | Description |
-|---|---|---|
-| `SDP_IMAGE_REGISTRY` | `ghcr.io/solana-foundation/sdp` | Registry the images come from. |
-| `SDP_VERSION` | `latest` | Image tag for every SDP service. Pin it to a release tag, such as `vX.Y.Z`, in production. |
-| `SDP_API_PORT` | `8787` | Host port for the API. |
-| `SDP_WEB_PORT` | `3000` | Host port for the dashboard. |
-| `SDP_DOCS_PORT` | `3001` | Host port for these docs. |
-| `TRUST_PROXY_HEADERS` | `false` | How to read `X-Forwarded-For`. `true` trusts the first address: use it only behind an ingress that replaces caller-supplied forwarding headers. `gclb` is for ingress restricted to a Google Cloud external Application Load Balancer, which appends the verified client address. With `false`, SDP can't see caller addresses: per-IP limits count every caller as one, and an IP allowlist refuses every request. |
-
-`SDP_API_BASE_URL` (default `http://sdp-api:8787`) is how the dashboard's server reaches the API inside the Docker network. The browser-facing `NEXT_PUBLIC_*` URLs default to `localhost`, such as `http://localhost:8787` for the API and `http://localhost:3000` for the dashboard. Change them, and `FRONTEND_URL`, when you put the services behind your own domains.
-
-`compose.yml` also reads `SDP_RELEASE_CHANNEL`, which the configurator doesn't set. It decides which modules and providers the API and dashboard run (`experimental`, `beta`, or `stable`), and defaults to `experimental`.
-
----
-
-### Upgrade & Backup
-Source: https://platform.solana.com/docs/self-hosting/upgrade-and-backup
-
-> Move a self-hosted Solana Developer Platform to a new release and protect its data.
-
-Upgrade to a new release, roll back, and back up the data that matters.
-
-## Upgrade
-
-A release ships new images and an updated `compose.yml`.
-
-1. **Refresh the install files.** Re-run the install script. It replaces `compose.yml` with the new release's, verified against its checksums. It never touches `.env`, keeps an existing `.env.example`, and prints a link to the new release's template so you can check for new variables.
-
-   ```bash title="Terminal"
-   curl -fsSL https://github.com/solana-foundation/solana-developer-platform/releases/latest/download/install.sh | bash
-   ```
-
-   To install a specific release instead of the latest, set `INSTALL_VERSION` to its tag:
-
-   ```bash title="Terminal"
-   curl -fsSL https://github.com/solana-foundation/solana-developer-platform/releases/latest/download/install.sh | INSTALL_VERSION=vX.Y.Z bash
-   ```
-
-2. **Pin the version.** Set `SDP_VERSION` in `.env` to the same release tag, not `latest`, so every service runs one known build.
-
-3. **Pull and restart.**
-
-   ```bash title="Terminal"
-   cd ~/sdp
-   docker compose pull
-   docker compose up -d
-   ```
-
-   `sdp-migrate` applies any new database migrations before the API starts.
-
-4. **Verify** that the services are healthy, as in the [Quickstart](/docs/self-hosting/quickstart#4-verify).
-
-### Roll back
-
-To run the previous release again, re-run the install script with its tag in `INSTALL_VERSION`, set `SDP_VERSION` to that tag, and run `docker compose up -d`.
-
-Migrations don't reverse. If the newer release applied any, restore a backup taken before the upgrade instead of only switching versions.
-
-## Backup
-
-Two things hold your state:
-
-- **The Postgres database:** all platform data. The bundled database lives in the `sdp-postgres-data` volume (`sdp_sdp-postgres-data` in `docker volume ls`). Back up an external `DATABASE_URL` with your database provider's tools.
-- **Your `.env`:** configuration and secrets you can't regenerate. Without the same `API_KEY_PEPPER`, no existing API key matches. Without the same `CUSTODY_ENCRYPTION_KEY`, SDP can't decrypt the custody secrets it stored, such as local wallet keys. Keep the file in a secret manager.
-
-Redis is a cache and doesn't need a backup.
-
-### Back up the database
-
-Take a logical dump with `pg_dump` inside the running container. Running it through `sh -c` lets it read `POSTGRES_USER` and `POSTGRES_DB` there, so custom values work:
-
-```bash title="Terminal"
-cd ~/sdp
-docker compose exec -T postgres \
-  sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > sdp-backup.sql
-```
-
-Keep dumps off the host, on a schedule that fits your recovery needs.
-
-### Restore the database
-
-A plain `pg_dump` holds the full schema and the migration history, so restore it into an **empty** database and let the stack start on top. Restoring over an already migrated database collides with the schema `sdp-migrate` created.
-
-```bash title="Terminal"
-cd ~/sdp
-docker compose down                       # stop every service
-docker volume rm sdp_sdp-postgres-data    # discard the current database (destructive)
-docker compose up -d postgres             # start a fresh, empty Postgres
-until docker compose exec -T postgres \
-  sh -c 'pg_isready -U "$POSTGRES_USER"' >/dev/null 2>&1; do sleep 1; done
-docker compose exec -T postgres \
-  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < sdp-backup.sql
-docker compose up -d                      # start the rest
-```
-
-On that final `up`, `sdp-migrate` skips every migration the dump already records, so an older dump gets only the newer migrations.
-
-Restore the matching `.env` too, so secrets such as `CUSTODY_ENCRYPTION_KEY` match the data they protect. Restore an external `DATABASE_URL` through your database provider instead of the bundled `postgres` service.
-
----
-
-### Troubleshooting
-Source: https://platform.solana.com/docs/self-hosting/troubleshooting
-
-> Diagnose common startup and configuration failures on a self-hosted stack.
-
-Most problems show up at startup. Start with the service state and the API logs:
-
-```bash title="Terminal"
-cd ~/sdp
-docker compose ps
-docker compose logs -f sdp-api
-```
-
-## Docker is not ready
-
-The install script checks Docker first. If it reports that Docker isn't installed, that Compose v2 is unavailable, or that the daemon isn't reachable, install or start Docker and retry. See the [Docker Engine](https://docs.docker.com/engine/install/) and [Compose](https://docs.docker.com/compose/install/) install guides.
-
-## A required variable is missing
-
-`compose.yml` stops with a message such as `set POSTGRES_PASSWORD in .env` when a required variable is unset. Make sure `.env` sits next to `compose.yml` and sets every required variable. The [configurator](/docs/self-hosting/configurator) writes a complete file, and the [environment reference](/docs/self-hosting/env-reference) lists what's required.
-
-## Images won't pull
-
-If `docker compose pull` reports access denied or a missing manifest:
-
-- Check that `SDP_IMAGE_REGISTRY` and `SDP_VERSION` name a registry and tag you can reach. Release tags look like `vX.Y.Z`.
-- Pull one image directly to see the underlying error, for example `docker pull ghcr.io/solana-foundation/sdp/sdp-api:latest`.
-- If the registry is private, run `docker login` for it first.
-
-## Port already in use
-
-The API, dashboard, and docs use ports `8787`, `3000`, and `3001` by default. If another process holds one, that service can't bind. Set `SDP_API_PORT`, `SDP_WEB_PORT`, or `SDP_DOCS_PORT` in `.env`, update the browser-facing URLs that name that port (the `NEXT_PUBLIC_*` URLs, and `FRONTEND_URL` for the dashboard), and run `docker compose up -d` again.
-
-## Migrations failed
-
-`sdp-migrate` runs before the API starts. If it fails, the API stays down. Read its logs:
-
-```bash title="Terminal"
-docker compose logs sdp-migrate
-```
-
-A failure here is usually a database connection problem. Check `POSTGRES_*` (or `DATABASE_URL`), and that `postgres` shows as healthy in `docker compose ps`.
-
-## Database connection refused
-
-The API and migrations wait for Postgres to report healthy before they start. If they still can't connect, check the credentials in `.env`. With an external database (`DATABASE_URL` set), check that it's reachable from inside the Docker network.
-
-## Dashboard sign-in fails
-
-Most sign-in failures are Clerk configuration. Check `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and `CLERK_ISSUER` against your Clerk application, and that the keys belong to the instance (development or production) you mean to use. Then look for these messages:
-
-- `Clerk token missing organization` or `Clerk token has no usable email claim`, in the failing request's `401` response: the session token lacks the claims in the [Clerk setup guide](https://github.com/solana-foundation/solana-developer-platform/blob/main/apps/sdp-api/docs/self-hosting/clerk-setup.md).
-- `Clerk session refused: not issued to the dashboard`, in the API logs: `FRONTEND_URL` isn't the origin the dashboard loads from. With `ENVIRONMENT=production`, the API accepts only sessions issued to that origin.
-
-## The local signer isn't offered
-
-If the local provider is missing from the dashboard, `CUSTODY_PRIVATE_KEY` isn't set. If choosing it returns `Local is turned off for this organization.`, the organization's private metadata in Clerk sets `providerOverrides.custody.local` to `false`: remove that override, and check that the Clerk webhook reaches the API.
-
-## Still stuck?
-
-Collect the failing service's logs and your `.env` settings with the secrets removed, then open an issue on the [project repository](https://github.com/solana-foundation/solana-developer-platform).
-
----
-
-### External Co-Signers
-Source: https://platform.solana.com/docs/self-hosting/external-co-signers
-
-> Host provider-specific signing services outside the default self-hosted SDP stack.
-
-Some signing providers need a co-signer or automation process that you run beside the SDP API. Run it outside `compose.yml`, which starts only SDP's own services: a co-signer has its own secrets, identity, ingress, and availability needs.
-
-## Production pattern
-
-Run each co-signer on a managed container service, such as Google Cloud Run or your cloud's equivalent.
-
-- Use the image and runtime the provider or your operator team supplies.
-- Store co-signer secrets in a cloud secret manager, never in the SDP `.env`.
-- Give the co-signer a dedicated service account that can read only the secrets it needs.
-- Set ingress and invoker IAM for the provider's flow. Keep ingress private or authenticated unless the provider needs a public callback.
-- Keep at least one instance running (`minScale: 1` on Cloud Run) when callback latency or availability matters. Scale to zero only when cold starts are acceptable.
-- Separate development, staging, and production co-signers by provider account, cloud project, service account, and secrets.
-- Alert on failed signing attempts, container restarts, authentication failures, and stale or expired key material.
-
-## Utila
-
-SDP signs with Utila directly: select `utila` in the configurator and fill in its `UTILA_*` credentials. SDP submits each transaction to Utila and polls until it's signed, up to `UTILA_MAX_POLL_ATTEMPTS` times every `UTILA_POLL_INTERVAL_MS` (60 tries, a second apart, by default).
-
-`UTILA_DESIGNATED_SIGNERS` lists the Utila users asked to sign each transaction. Left empty, it's the service account itself.
-
-If your Utila setup runs an automated co-signer, host it outside the stack. `infra/utila/cloud-run/` in the repository has Cloud Run scaffolding for one: a service template and a deploy script for an image you supply.
 
 ---
 
@@ -46322,6 +44700,7 @@ available for API user approval. If Fireblocks isn't available, ask the SDP team
 
 Choose an SDP **Sandbox project** for devnet (`SOL_TEST`) or **Production
 project** for mainnet (`SOL`, [mainnet access required](/docs/guides/go-to-mainnet)).
+The project's environment decides the Fireblocks asset; the connection doesn't store one.
 Each selected vault must already contain a Solana wallet on that network.
 The Fireblocks workspace type must match the project: a Sandbox project connects
 to a **Developer Sandbox** workspace, and a Production project to a **Mainnet**
@@ -46490,9 +44869,8 @@ Fireblocks too; cancellation can race execution.
 
 Credential storage
 
-API credentials default to GCP Secret Manager on hosted SDP and encrypted
-database storage when self-hosted. Pending CSR keys are encrypted and deleted
-after registration or expiry.
+API credentials are stored in GCP Secret Manager. Pending CSR keys are
+encrypted and deleted after registration or expiry.
 
 ## Transfer troubleshooting
 

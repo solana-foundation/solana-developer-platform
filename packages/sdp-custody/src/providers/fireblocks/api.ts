@@ -136,7 +136,10 @@ export const fireblocksCancelAnswerSchema = z.object({ success: z.boolean() });
 /** https://developers.fireblocks.com/reference/getsupportedassets */
 export const FIREBLOCKS_SUPPORTED_ASSETS_PATH = "/v1/supported_assets";
 
-/** The asset catalogue and address books are whole-workspace lists that Fireblocks does not page. */
+/**
+ * The asset catalogue and address books are whole-workspace lists that Fireblocks does not page,
+ * and a vault page carries every asset of each of its accounts.
+ */
 export const FIREBLOCKS_LIST_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 export const fireblocksSupportedAssetsSchema = z
@@ -219,11 +222,11 @@ export const fireblocksVaultSchema = z.object({
 type FireblocksVaultAnswer = z.output<typeof fireblocksVaultSchema>;
 
 /** One vault account as SDP shows it. */
-export function fireblocksVault(item: FireblocksVaultAnswer, assetId: string): CustodyVault {
+export function fireblocksVault(item: FireblocksVaultAnswer, nativeAsset: string): CustodyVault {
   return {
     id: item.id,
     name: item.name.trim().slice(0, 256) || `Vault ${item.id}`,
-    hasSolanaWallet: item.assets.some((asset) => asset.id === assetId),
+    hasSolanaWallet: item.assets.some((asset) => asset.id === nativeAsset),
   };
 }
 

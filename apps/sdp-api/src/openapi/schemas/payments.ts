@@ -225,22 +225,6 @@ const transferStatusSchema = withOpenApi(transferStatusSchemaBase, {
   example: "confirmed",
 });
 
-const transferRiskLevelSchema = z
-  .enum(["low", "medium", "high", "unknown"])
-  .openapi({ description: "Risk level classification.", example: "low" });
-
-const transferRiskSchema = z
-  .object({
-    provider: z.string().openapi({ description: "Risk scoring provider.", example: "trm" }),
-    score: z.string().openapi({ description: "Provider-specific risk score.", example: "0.12" }),
-    level: transferRiskLevelSchema,
-    evaluatedAt: isoDateTimeSchema.openapi({
-      description: "Timestamp when risk was evaluated.",
-      example: "2025-01-01T00:00:00.000Z",
-    }),
-  })
-  .openapi({ description: "Risk metadata for the transfer." });
-
 const transferInitiatorSchema = z
   .object({
     type: z
@@ -462,9 +446,6 @@ export const transferSchema = z
     }),
     fiatPayout: rampFiatPayoutSchema.optional().openapi({ [MODULE_GATE]: "ramps" }),
     deliveryMismatch: rampDeliveryMismatchSchema.optional().openapi({ [MODULE_GATE]: "ramps" }),
-    risk: transferRiskSchema
-      .optional()
-      .openapi({ description: "Optional risk evaluation for the transfer." }),
     createdAt: isoDateTimeSchema.openapi({
       description: "Creation timestamp.",
       example: "2025-01-01T00:00:00.000Z",

@@ -54,7 +54,6 @@ describe("custody setup page", () => {
         project: PRODUCTION_PROJECT,
         custody: [{ provider: "privy", modes: ["byok"] }],
         connected: ["privy"],
-        compliance: ["range"],
         ramps: ["moonpay"],
         earn: [],
         rpc: [],
