@@ -605,6 +605,29 @@ describe("Earn withdraw retries", () => {
     expect(mocks.withdraw.mock.calls[1]?.[0]).toEqual(mocks.withdraw.mock.calls[0]?.[0]);
     expect(mocks.withdraw.mock.calls[1]?.[1]).not.toBe(mocks.withdraw.mock.calls[0]?.[1]);
   });
+
+  it("keeps a submission's terms and key for a retry when its answer is lost and a read flips the unit", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    mocks.submit.mockRejectedValueOnce(new Error("Response outcome unknown"));
+    const { rerender } = renderWithdraw();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    // The next read stops valuing the position: the typed amount goes, the quoted terms stay.
+    rerender(withdraw({ initialPosition: position({ tokenValue: undefined }) }));
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("");
+    const retry = screen.getByRole("button", { name: "Withdraw 10 USDC" });
+    expect(retry.hasAttribute("disabled")).toBe(false);
+    mocks.submit.mockResolvedValue(
+      withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
+    );
+    await user.click(retry);
+    expect(mocks.submit).toHaveBeenCalledTimes(2);
+    // The same request under the same key, so SDP answers with the one it already took.
+    expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
+  });
 });
 
 describe("Earn withdraw review", () => {
@@ -957,6 +980,48 @@ describe("Earn withdraw outcome", () => {
     if (band === null) throw new Error("Expected the section's outcome");
     return band;
   }
+
+  it("keeps a submission's answer when a read during it stops valuing the position", async () => {
+    const user = userEvent.setup();
+    const submission = Promise.withResolvers<Operation>();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    mocks.submit.mockReturnValue(submission.promise);
+    const { rerender } = renderWithdraw();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    const unvalued = position({ tokenValue: undefined });
+    rerender(withdraw({ initialPosition: unvalued }));
+    await act(async () =>
+      submission.resolve(
+        withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
+      )
+    );
+    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
+    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+  });
+
+  it("keeps a submission's answer when the read during it drops the position it takes from", async () => {
+    const user = userEvent.setup();
+    const submission = Promise.withResolvers<Operation>();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    mocks.submit.mockReturnValue(submission.promise);
+    // A third wallet keeps From on screen once Reserve's position leaves the read.
+    const ops = position({ id: "position-ops", custodyWalletId: "ops", label: "Ops holding" });
+    const { rerender } = renderWithdraw({ positions: [position(), reservePosition(), ops] });
+    await choose(user, "From the position of", "Reserve");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    // The select then settles on Treasury by itself; nobody chose it.
+    rerender(withdraw({ positions: [position(), ops] }));
+    await act(async () =>
+      submission.resolve(
+        withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
+      )
+    );
+    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
+  });
 
   it("reads an instant withdrawal as Withdrawing, then Withdrawal confirmed with its transaction", async () => {
     const user = userEvent.setup();

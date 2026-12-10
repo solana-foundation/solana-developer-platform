@@ -217,7 +217,12 @@ Questions promises a swap.
   `earn-withdraw-request.ts`. While any of its requests runs (a preparation, a
   press, a renewal), its fields and Cancel wait, and `onPendingChange` holds
   the record's header verbs, Get shares back and the holdings exit toggles with
-  them. Once submitted, the outcome
+  them. While locked, `edit` and `switchPosition` ignore changes: Base UI's
+  Select calls `onValueChange`, even disabled, once a read drops its chosen
+  item, and that edit would drop the operation whose answer is on its way. The
+  read-driven resets below wait for the request too and clear fields only:
+  quoted terms name what Submit sends, and a submit whose answer was lost
+  retries under them. Once submitted, the outcome
   (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
   takes the form's place, never a toast. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current

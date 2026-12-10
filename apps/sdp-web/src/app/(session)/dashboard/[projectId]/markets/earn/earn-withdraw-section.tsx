@@ -408,11 +408,11 @@ function useEarnWithdrawForm({
   const { values } = form;
   // The amount counts in the unit the position read in when it was entered. A read that counts
   // in another (the value stopped or started reading) would send its digits as the other unit,
-  // so the amount, Max and any terms quoted for them go before Review can send them. A recovery
-  // asks for every share whatever the unit, so its terms stand.
-  if (recover === undefined && values.unit !== limit.unit) {
+  // so the amount and Max go before Review can send them. Quoted terms stay: they say what
+  // Submit sends, and a submission whose answer was lost retries under them. Locked fields wait
+  // for their request, and a recovery asks for every share whatever the unit.
+  if (!section.inputsLocked && recover === undefined && values.unit !== limit.unit) {
     form.setFields({ amount: "", unit: limit.unit, max: undefined, route: undefined });
-    section.edited();
   }
   const slippageBps = earnSlippageBps(values.slippage, EARN_SLIPPAGE_RANGE_BPS);
   // Max can never ask for more than is free; a typed amount can.
@@ -440,6 +440,9 @@ function useEarnWithdrawForm({
   });
 
   function edit(patch: Partial<WithdrawFormValues>) {
+    // Nobody edits a locked field: a change then is a select settling after a read took its
+    // choice away, and the request in flight keeps its terms.
+    if (section.inputsLocked) return;
     // A route taken after a refusal answered the old inputs; new ones let SDP pick again.
     form.setFields({ ...patch, route: undefined });
     section.edited();
@@ -481,6 +484,8 @@ function useEarnWithdrawForm({
     changeAmount: (value: string) => edit({ amount: value, max: undefined }),
     /** Takes another wallet's position; the amount asked of the last one goes with it. */
     switchPosition: (choose: () => void) => {
+      // As in edit: a locked From only moves when a read took its position away.
+      if (section.inputsLocked) return;
       choose();
       edit({ amount: "", max: undefined });
     },

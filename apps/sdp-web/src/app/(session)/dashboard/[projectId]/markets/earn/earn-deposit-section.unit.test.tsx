@@ -777,6 +777,49 @@ describe("Earn deposit review", () => {
     expect(screen.getByText(/runs this strategy/).getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("keeps a swap's submission when the wallet's next read no longer lists the token it spent", async () => {
+    const user = userEvent.setup();
+    const submission = Promise.withResolvers<Operation>();
+    mocks.submit.mockReturnValue(submission.promise);
+    const view = await reviewSwap(user);
+    await user.click(screen.getByRole("button", { name: "Deposit 10 PYUSD" }));
+    // The submission spends the PYUSD, so the wallet reads without it before SDP answers.
+    const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
+    stubFundingWallets(spent, reserve);
+    view.rerender(deposit(steakhouse));
+    await act(async () =>
+      submission.resolve({
+        ...swapDeposit(),
+        status: "submitted",
+        nextAction: { type: "wait", reason: "Confirming" },
+      })
+    );
+    const outcome = document.querySelector<HTMLElement>("[data-earn-section-outcome]");
+    expect(outcome?.dataset.earnSectionOutcome).toBe("pending");
+    expect(screen.queryByLabelText("Amount")).toBeNull();
+  });
+
+  it("keeps a swap's terms and key for a retry when its answer is lost and the read spent the token", async () => {
+    const user = userEvent.setup();
+    mocks.submit.mockRejectedValueOnce(new Error("Response outcome unknown"));
+    const view = await reviewSwap(user);
+    await user.click(screen.getByRole("button", { name: "Deposit 10 PYUSD" }));
+    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    // SDP took the submission after all, so the wallet reads without the PYUSD it spent.
+    const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
+    stubFundingWallets(spent, reserve);
+    view.rerender(deposit(steakhouse));
+    // The typed amount goes with the token; the quoted swap stays for the retry.
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("");
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
+    const retry = screen.getByRole("button", { name: "Deposit 10 PYUSD" });
+    expect(retry.hasAttribute("disabled")).toBe(false);
+    mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
+    await user.click(retry);
+    expect(mocks.submit).toHaveBeenCalledTimes(2);
+    expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
+  });
+
   it("prepares live terms, then submits them only on a press of their own", async () => {
     const user = userEvent.setup();
     mocks.deposit.mockResolvedValue(directDeposit());

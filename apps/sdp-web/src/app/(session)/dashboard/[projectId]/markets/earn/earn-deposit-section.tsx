@@ -256,11 +256,11 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const tokenMint = depositPayMint(values.mint, payableMints);
   // The amount counts in the token it was entered in. A read that changes what the deposit pays
   // with (a chosen stablecoin the wallet no longer holds) would send its digits as another token,
-  // so the amount and any terms quoted for it go before Review can send them.
-  if (values.amountMint !== null && values.amountMint !== tokenMint) {
+  // so the amount goes before Review can send it. Quoted terms stay: they say what Submit sends,
+  // and a submission whose answer was lost has spent the token yet retries under them. Locked
+  // fields wait for their request.
+  if (!section.inputsLocked && values.amountMint !== null && values.amountMint !== tokenMint) {
     form.setFields({ amount: "", amountMint: null });
-    // react-doctor-disable-next-line react-doctor/no-prop-callback-in-render -- edited() sets this component's own preparation state: the store-previous-value pattern
-    section.edited();
   }
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
@@ -272,6 +272,9 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const overBalance = exceedsSpendable(values.amount, spendable);
 
   function edit(patch: Partial<DepositFormValues>) {
+    // Nobody edits a locked field: a change then is a select settling after a read took its
+    // choice away, and the request in flight keeps its terms.
+    if (section.inputsLocked) return;
     form.setFields(patch);
     section.edited();
   }
@@ -324,7 +327,9 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       tolerance.invalid,
     chooseWallet: (id: string) => edit({ walletId: id }),
     chooseMint: (next: string | null) => {
-      if (next === null || !payableMints.includes(next)) return;
+      // The select settles on the token paid with once a read takes the chosen one away; that
+      // is no choice, so the amount keeps its own token.
+      if (next === null || next === tokenMint || !payableMints.includes(next)) return;
       // Picked by hand, the amount shown moves to the new token with it.
       edit({ mint: next, amountMint: next });
     },
