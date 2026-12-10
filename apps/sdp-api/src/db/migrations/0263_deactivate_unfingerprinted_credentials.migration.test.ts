@@ -112,6 +112,13 @@ async function setDisplayMetadata(
   ]);
 }
 
+async function setCredentialStatus(credentialId: string, status: ProviderCredentialStatus) {
+  await client.query("UPDATE provider_credentials SET status = $1 WHERE id = $2", [
+    status,
+    credentialId,
+  ]);
+}
+
 async function clearVault(connectionId: string) {
   await client.query(
     "UPDATE custody_connections SET fireblocks_vault_account_id = NULL WHERE id = $1",
@@ -193,13 +200,10 @@ describe("0263 deactivate unfingerprinted credentials", () => {
       "pending",
       null
     );
-    for (const status of ["failed_validation", "retired"] as const) {
-      await seedStored(`pcred_privy_${status}`, "privy", PRODUCTION);
-      await client.query("UPDATE provider_credentials SET status = $1 WHERE id = $2", [
-        status,
-        `pcred_privy_${status}`,
-      ]);
-    }
+    await seedStored("pcred_privy_failed_validation", "privy", PRODUCTION);
+    await setCredentialStatus("pcred_privy_failed_validation", "failed_validation");
+    await seedStored("pcred_privy_retired", "privy", PRODUCTION);
+    await setCredentialStatus("pcred_privy_retired", "retired");
     await seedStored("pcred_rings", "helius_rings", PRODUCTION);
   });
 
