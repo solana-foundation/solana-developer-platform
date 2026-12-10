@@ -1,8 +1,5 @@
 {
   "DashboardCustody": {
-    "approveBy": "Phê duyệt trước {deadline}.",
-    "approvalWindowClosed": "Đã hết thời hạn phê duyệt. SDP đang kiểm tra yêu cầu ban đầu.",
-    "lowFeeBalance": "Số dư SOL thấp. Ví này có {balance} SOL để trả phí mạng và tiền thuê tài khoản. Hãy nạp thêm SOL trước khi phê duyệt lệnh gọi chương trình.",
     "actions": "Thao tác",
     "rotateKey": "Xoay khóa ({hours}h gia hạn)",
     "deleteKey": "Xóa khóa",

@@ -27,13 +27,13 @@ Private Channels withdrawal signing is deferred and does not block launch.
 
 ## Responsibilities
 
-| Layer | Owns |
-| --- | --- |
-| Provider definition in `@sdp/custody` | Request format, status translation, cancellation and validation of permitted message transformations. |
-| Custody client | Admission hook, bounded individual HTTP requests, error attribution and call logging. It never waits through an approval window. |
-| `CustodyRuntimeTargets.asyncTransactionHandle` | Exact wallet, purpose, entitlement, fresh principal admission and immutable Managed/BYOK account binding. Credentials do not escape. |
-| Async repository/executor | Immutable execution identity, claim before create, compare-and-set progress, recovery reads and cancellation. |
-| Module operation worker | Economic intent, original principal, scheduling, domain admission/reservations and settlement projection. Earn's existing worker drives its requests. |
+| Layer                                          | Owns                                                                                                                                                  |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provider definition in `@sdp/custody`          | Request format, status translation, cancellation and validation of permitted message transformations.                                                 |
+| Custody client                                 | Admission hook, bounded individual HTTP requests, error attribution and call logging. It never waits through an approval window.                      |
+| `CustodyRuntimeTargets.asyncTransactionHandle` | Exact wallet, purpose, entitlement, fresh principal admission and immutable Managed/BYOK account binding. Credentials do not escape.                  |
+| Async repository/executor                      | Immutable execution identity, claim before create, compare-and-set progress, recovery reads and cancellation.                                         |
+| Module operation worker                        | Economic intent, original principal, scheduling, domain admission/reservations and settlement projection. Earn's existing worker drives its requests. |
 
 `reconcile-operations` wakes the existing operation dispatcher every two seconds per environment. Its fenced claims and recorded-principal recovery drive prepared, submitting and provider-pending requests. Outages leave the original execution available for recovery.
 
