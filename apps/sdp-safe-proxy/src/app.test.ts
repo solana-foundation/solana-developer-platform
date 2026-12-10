@@ -7,8 +7,8 @@ import {
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import { importSPKI, jwtVerify } from "jose";
-import type { ProviderCredentials } from "@/app";
 import { localCaller } from "@/middleware";
+import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
 import {
   createForwardApp,

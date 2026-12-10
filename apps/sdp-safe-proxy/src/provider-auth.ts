@@ -11,6 +11,11 @@ export interface PrivyCredential {
   appSecret: string;
 }
 
+export interface ProviderCredentials {
+  fireblocks: FireblocksCredential | null;
+  privy: PrivyCredential | null;
+}
+
 export type ProviderCredential =
   | { provider: "fireblocks"; fireblocks: FireblocksCredential }
   | { provider: "privy"; privy: PrivyCredential };
