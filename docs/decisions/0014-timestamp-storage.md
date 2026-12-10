@@ -88,9 +88,10 @@ columns when their readers are ready to move over.
    rollback target for the `0268` deployment. An older prepared wildcard
    query can fail when the new column appears, so keep rollback targets on
    versions with the explicit projections after applying `0268`.
-2. Deploy `0268` through the usual migration approval workflow. It adds
-   `expires_at_ts` and mirrors new or edited expiries. Record the full SHA
-   the API now serves in the environment you want to backfill.
+2. Deploy `0268` and `0269` through the usual migration approval workflow.
+   `0268` adds `expires_at_ts` and mirrors new or edited expiries. `0269`
+   indexes rows that still need backfilling. Record the full SHA the API now
+   serves in the environment you want to backfill.
 3. In **Back office operations** on `main`, run `payment-expiry-check` on
    `stage` with that `release_sha`. Reconcile malformed values or mismatches
    before continuing. Then run `payment-expiry-backfill`. The job commits up
@@ -104,7 +105,8 @@ columns when their readers are ready to move over.
    dispatch a fresh run for approval. Leave readers on `expires_at` until the
    backfill passes in each target and the typed indexes are ready.
 
-Set `release_sha` to the full serving commit before dispatching.
+Set `release_sha` to the full serving commit before dispatching. The target
+back-office job must have zero Cloud Run task retries.
 
 ```bash
 gh workflow run backoffice-mainnet-access.yml --ref main \

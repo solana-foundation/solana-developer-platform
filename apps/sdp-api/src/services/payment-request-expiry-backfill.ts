@@ -10,6 +10,7 @@ const statusSchema = z.strictObject({
   pending: z.number().int().nonnegative(),
   mismatched: z.number().int().nonnegative(),
 });
+const databaseErrorSchema = z.object({ code: z.string() });
 
 async function readStatus(db: DatabaseClient) {
   return statusSchema.parse(
@@ -77,7 +78,7 @@ export async function runPaymentRequestExpiryBackfill(
     return { operation, updated, ...(await readStatus(db)) };
   } catch (error) {
     // PostgreSQL format errors can contain the malformed value. Never log it.
-    const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+    const code = databaseErrorSchema.safeParse(error).data?.code;
     if (code === "22007" || code === "22008" || code === "22009") {
       throw new Error("Payment Request expiry maintenance found a malformed legacy timestamp");
     }

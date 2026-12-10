@@ -42,6 +42,9 @@ describe("parseBackofficeCommand", () => {
     ["a reset without a ticket", ["mainnet-access", "reset", "--organization-id", "org_1"]],
     ["no organization", ["mainnet-access", "status"]],
     ["an unknown expiry action", ["payment-request-expiry", "retype"]],
+    ["a mainnet action under the expiry tool", ["payment-request-expiry", "status"]],
+    ["an expiry action under the mainnet tool", ["mainnet-access", "backfill"]],
+    ["a stray expiry argument", ["payment-request-expiry", "check", "extra"]],
     ["an expiry argument override", ["payment-request-expiry", "backfill", "--limit", "2000"]],
   ])("refuses %s", (_, argv) => {
     expect(() => parseBackofficeCommand(argv)).toThrow();

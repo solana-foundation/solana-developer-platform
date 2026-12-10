@@ -22,7 +22,9 @@ fi
 applied_sha="$(gcloud run jobs describe "${MIGRATE_JOB}" "${scope[@]}" \
   --format 'value(metadata.labels.sdp_schema_sha)')"
 
+payment_expiry=false
 if [[ "${ARGS}" == 'payment-request-expiry|check' || "${ARGS}" == 'payment-request-expiry|backfill' ]]; then
+  payment_expiry=true
   : "${API_READY_URL:?}" "${RELEASE_SHA:?}"
   if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
     echo 'Payment expiry operations require the reviewed release SHA.' >&2
@@ -69,6 +71,16 @@ current="$(gcloud run jobs describe "${OPS_JOB}" "${scope[@]}" \
   --format 'value(spec.template.spec.template.spec.containers[0].image)')"
 if [[ "${current}" != "${image}" ]]; then
   gcloud run jobs update "${OPS_JOB}" "${scope[@]}" --image "${image}"
+fi
+
+if [[ "${payment_expiry}" == true ]]; then
+  # A task retry can commit another set of batches under the same approval.
+  # Cloud Run defaults an omitted maxRetries to 3, so require explicit zero.
+  if ! max_retries="$(gcloud run jobs describe "${OPS_JOB}" "${scope[@]}" \
+    --format 'value(spec.template.spec.template.spec.maxRetries)')" || [[ "${max_retries}" != 0 ]]; then
+    echo "Payment expiry operations require maxRetries=0 on ${OPS_JOB}." >&2
+    exit 1
+  fi
 fi
 
 echo "Executing ${OPS_JOB}: ${ARGS//|/ }"

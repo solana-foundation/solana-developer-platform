@@ -22,12 +22,32 @@ const USAGE =
   "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]\n" +
   "       backoffice-ops payment-request-expiry <check|backfill>";
 
-const commandSchema = z.discriminatedUnion("operation", [
-  z.object({ operation: z.literal("status"), organizationId: z.string().trim().min(1) }),
-  ...mainnetAccessCorrectionSchema.options,
-]);
+const mainnetAccessTool = z.literal("mainnet-access");
+const commandSchema = z
+  .discriminatedUnion("operation", [
+    z.object({
+      tool: mainnetAccessTool,
+      operation: z.literal("status"),
+      organizationId: z.string().trim().min(1),
+    }),
+    ...mainnetAccessCorrectionSchema.options.map((schema) =>
+      schema.extend({ tool: mainnetAccessTool })
+    ),
+    z.strictObject({
+      tool: z.literal("payment-request-expiry"),
+      operation: z.enum(["check", "backfill"]),
+    }),
+  ])
+  .transform(({ tool: _tool, ...command }) => command);
 
-export type BackofficeCommand = z.infer<typeof commandSchema> | { operation: "check" | "backfill" };
+/** An allowlisted command ready to run. */
+export type BackofficeCommand = z.infer<typeof commandSchema>;
+
+function parseCommand(input: unknown): BackofficeCommand {
+  const parsed = commandSchema.safeParse(input);
+  if (!parsed.success) throw new Error(`${USAGE}\n${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
 
 /**
  * The command from `argv` (tool, action, flags). Throws with the usage line on anything not
@@ -35,11 +55,8 @@ export type BackofficeCommand = z.infer<typeof commandSchema> | { operation: "ch
  */
 export function parseBackofficeCommand(argv: readonly string[]): BackofficeCommand {
   if (argv[0] === "payment-request-expiry") {
-    const operation = argv[1];
-    if (argv.length === 2 && (operation === "check" || operation === "backfill")) {
-      return { operation };
-    }
-    throw new Error(USAGE);
+    if (argv.length !== 2) throw new Error(USAGE);
+    return parseCommand({ tool: argv[0], operation: argv[1] });
   }
   const { positionals, values } = parseArgs({
     args: [...argv],
@@ -55,7 +72,8 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
   });
   const [tool, operation, ...rest] = positionals;
   if (tool !== "mainnet-access" || rest.length > 0) throw new Error(USAGE);
-  const parsed = commandSchema.safeParse({
+  return parseCommand({
+    tool,
     operation,
     organizationId: values["organization-id"],
     countryCode: values.country,
@@ -63,8 +81,6 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
     reason: values.reason,
     ticket: values.ticket,
   });
-  if (!parsed.success) throw new Error(`${USAGE}\n${z.prettifyError(parsed.error)}`);
-  return parsed.data;
 }
 
 /**

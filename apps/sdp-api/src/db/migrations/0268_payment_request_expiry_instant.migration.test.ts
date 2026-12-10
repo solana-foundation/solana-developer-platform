@@ -9,6 +9,7 @@ import { env } from "@/test/helpers/env";
 import { MIGRATIONS_DIR, openDatabaseBefore, seedOrgProject } from "@/test/helpers/migration-db";
 
 const migrationFile = "0268_payment_request_expiry_instant.sql";
+const indexMigrationFile = "0269_payment_request_expiry_backfill_index.sql";
 const BASE = "2026-03-08T10:30:00Z";
 const LOCKED = "request_0268_0001";
 let client: Client;
@@ -64,6 +65,18 @@ it("mirrors old writes, resumes after a locked batch, and verifies instants as t
 
   await client.query("SET TimeZone TO 'America/Los_Angeles'");
   await client.query(readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8"));
+  await seedRequests("completed_0268_", 7500, BASE);
+  await client.query(readFileSync(path.join(MIGRATIONS_DIR, indexMigrationFile), "utf8"));
+  await client.query("ANALYZE payment_requests");
+  const plan = await runWithSystemDatabaseIdentity("test:payment-expiry", () =>
+    runtime.queryMany(`EXPLAIN (COSTS OFF)
+      SELECT id FROM payment_requests
+      WHERE expires_at IS NOT NULL AND expires_at_ts IS NULL
+      ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED`)
+  );
+  expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toContain(
+    "idx_payment_requests_expiry_backfill_pending"
+  );
   expect((await readLegacy()).rows).toEqual(before.rows);
   await expect(run("backfill")).rejects.toThrow("found a malformed legacy timestamp");
   expect(

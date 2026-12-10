@@ -141,6 +141,10 @@ case "$*" in
   "run jobs describe $MIGRATE_JOB"*sdp_prod_hold*) printf '%s' "$PROD_HOLD" ;;
   "run jobs describe $MIGRATE_JOB"*) printf '%s' "$MIGRATE_IMAGE" ;;
   "artifacts docker images describe "*) printf '%s' "$PINNED_IMAGE" ;;
+  "run jobs describe $OPS_JOB"*'value(spec.template.spec.template.spec.maxRetries)'*)
+    printf '%s' "$MAX_RETRIES"
+    exit "$RETRY_LOOKUP_STATUS"
+    ;;
   "run jobs describe $OPS_JOB"*) ;;
   "run jobs update $OPS_JOB"*|"run jobs execute $OPS_JOB"*) ;;
   *) exit 88 ;;
@@ -171,6 +175,8 @@ printf '{"status":"ready","commit":"%s"}' "$SERVING_SHA"`,
       MIGRATE_IMAGE: `${imageBase}:${releaseSha}`,
       PINNED_IMAGE: pinnedImage,
       SERVING_SHA: releaseSha,
+      MAX_RETRIES: "0",
+      RETRY_LOOKUP_STATUS: "0",
       ...changes,
     },
   });
@@ -182,6 +188,10 @@ test("payment expiry executes the reviewed migrated image by immutable digest", 
   const result = runPaymentExpiryJob(t);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.calls.includes(`--image ${pinnedImage}`));
+  assert.match(
+    result.calls,
+    /run jobs update.*\nrun jobs describe .*maxRetries\)\nrun jobs execute/
+  );
   assert.match(result.calls, /--args \^\|\^payment-request-expiry\|backfill/);
 });
 
@@ -193,6 +203,38 @@ test("prod payment expiry accepts the applied reviewed release", (t) => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.calls, /run jobs execute sdp-prod-backoffice-ops/);
+});
+
+for (const [label, changes] of [
+  ["stage backfill has retries enabled", { MAX_RETRIES: "3" }],
+  ["stage backfill cannot read the configuration", { RETRY_LOOKUP_STATUS: "1" }],
+  [
+    "prod check omits the retry count",
+    {
+      OPS_JOB: "sdp-prod-backoffice-ops",
+      APPLIED_SHA: releaseSha,
+      MIGRATE_IMAGE: pinnedImage,
+      ARGS: "payment-request-expiry|check",
+      MAX_RETRIES: "",
+    },
+  ],
+]) {
+  test(`payment expiry refuses execution when ${label}`, (t) => {
+    const result = runPaymentExpiryJob(t, changes);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /require maxRetries=0/);
+    assert.doesNotMatch(result.calls, /run jobs execute/);
+  });
+}
+
+test("the retry check applies only to payment expiry operations", (t) => {
+  const result = runPaymentExpiryJob(t, {
+    ARGS: "mainnet-access|status|--organization-id|org_drill",
+    MAX_RETRIES: "3",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.calls, /maxRetries/);
+  assert.match(result.calls, /run jobs execute/);
 });
 
 for (const [label, changes] of [
