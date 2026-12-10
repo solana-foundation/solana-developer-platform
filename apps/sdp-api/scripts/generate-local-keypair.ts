@@ -15,13 +15,19 @@
  *   pnpm --filter @sdp/api keygen:local
  *   pnpm --filter @sdp/api keygen:local --quiet   # private key only, for piping
  */
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
 import { getBase58Decoder } from "@solana/kit";
+
+function jwkBytes(key: KeyObject, field: "d" | "x"): Buffer {
+  const value = key.export({ format: "jwk" })[field];
+  if (value === undefined) throw new Error(`Ed25519 JWK export has no "${field}"`);
+  return Buffer.from(value, "base64url");
+}
 
 const base58 = getBase58Decoder();
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-const seed = Buffer.from(privateKey.export({ format: "jwk" }).d ?? "", "base64url");
-const publicKeyBytes = Buffer.from(publicKey.export({ format: "jwk" }).x ?? "", "base64url");
+const seed = jwkBytes(privateKey, "d");
+const publicKeyBytes = jwkBytes(publicKey, "x");
 if (seed.length !== 32 || publicKeyBytes.length !== 32) {
   throw new Error(
     `Unexpected Ed25519 key sizes: seed=${seed.length} public=${publicKeyBytes.length}`
