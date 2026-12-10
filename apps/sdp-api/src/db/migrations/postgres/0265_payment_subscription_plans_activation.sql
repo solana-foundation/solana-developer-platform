@@ -7,7 +7,7 @@
 -- columns. `recurring_owned` marks a plan a recurring payment created, set in the insert itself, so
 -- the direct routes never see it in the moment before the recurring payment links it.
 -- The new columns are nullable or have a constant default, so the add rewrites nothing. The check
--- and the foreign key go on NOT VALID so the add takes no blocking scan; 0268 validates them.
+-- and the foreign key go on NOT VALID so the add takes no blocking scan; 0269 validates them.
 ALTER TABLE payment_subscription_plans
     ADD COLUMN destination_counterparty_account_id TEXT,
     ADD COLUMN destination_wallet_id TEXT,
