@@ -276,6 +276,7 @@ async function timeOutUnprovenAuthorization(
         organization_id: row.organization_id,
         project_id: row.project_id,
       },
+      buildId: row.id,
       reason: "send_unproven",
       now,
     });

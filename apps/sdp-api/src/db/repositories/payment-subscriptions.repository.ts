@@ -252,6 +252,12 @@ export interface UpdatePaymentSubscriptionInput {
   /** Direct subscriptions: why SDP paused it, and the current period's failed collections. */
   pausedReason?: PaymentSubscriptionPauseReason | null;
   failedCollectionAttempts?: number;
+  /**
+   * The authorize build this write answers for. When set, the write matches nothing once a newer
+   * authorize build for the subscription is submitting, submitted or confirmed: an older attempt
+   * never undoes the one the subscription is waiting on.
+   */
+  forAuthorizeBuildId?: string;
   updatedAt: string;
 }
 
