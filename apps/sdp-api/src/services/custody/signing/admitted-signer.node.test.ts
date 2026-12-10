@@ -45,7 +45,9 @@ describe("custody signing failures", () => {
   it("keeps the signing deadline when the provider call it cut off answers no_answer", () => {
     const batch = new AbortController();
     batch.abort(signingTimedOut(1000));
-    const cutOff = new ProviderCallError("no_answer", null, { cause: batch.signal.reason });
+    const cutOff = new ProviderCallError("fireblocks", "wallet.sign", { kind: "no_answer" }, null, {
+      cause: batch.signal.reason,
+    });
     const error = caught(() => throwApiError(cutOff, batch.signal));
     expect(error).toBe(batch.signal.reason);
     expect(isCustodySigningDeadline(error)).toBe(true);
@@ -54,7 +56,10 @@ describe("custody signing failures", () => {
 
   it("answers a provider that did not answer one request as a provider failure", () => {
     const error = caught(() =>
-      throwApiError(new ProviderCallError("no_answer", null), new AbortController().signal)
+      throwApiError(
+        new ProviderCallError("fireblocks", "wallet.sign", { kind: "no_answer" }, null),
+        new AbortController().signal
+      )
     );
     expect(error).toMatchObject({ name: "SigningError", code: "NETWORK_ERROR" });
     expect(isCustodySigningDeadline(error)).toBe(false);

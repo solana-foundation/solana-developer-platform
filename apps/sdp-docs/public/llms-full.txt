@@ -28695,7 +28695,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 

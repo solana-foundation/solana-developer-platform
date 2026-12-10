@@ -986,7 +986,7 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
         status: "processing",
         signature: null,
         error: null,
-        // Recurring-shaped, so 0274's direct key index stays out of it: only 0275 and 0276 apply.
+        // Recurring-shaped, so 0275's direct key index stays out of it: only 0276 and 0277 apply.
         metadata: { source: "manual", recurringPaymentId: "prp_live_sent", initiatedByKeyId: null },
         createdAt: DUE,
         updatedAt: DUE,
