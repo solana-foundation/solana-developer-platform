@@ -10,7 +10,7 @@ import {
   UNIQUE_VIOLATION,
 } from "@/test/helpers/migration-db";
 
-const migrationFile = "0263_fireblocks_csr_keys_in_safe_proxy.sql";
+const migrationFile = "0264_fireblocks_csr_keys_in_safe_proxy.sql";
 const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
 const KEY_CREDENTIAL = "pcred_6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10";
 let client: Client;
@@ -25,7 +25,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  await seedOrgProject(client, "0263");
+  await seedOrgProject(client, "0264");
 });
 
 afterEach(async () => {
@@ -37,7 +37,7 @@ async function seedLegacyCsr(id: string): Promise<void> {
     `INSERT INTO fireblocks_csr_requests
        (id, organization_id, project_id, idempotency_key, csr_pem, encrypted_private_key,
         created_by, expires_at)
-     VALUES ($1, 'org_0263', 'proj_0263', $1, 'csr-pem', 'v2.key', 'user_0263',
+     VALUES ($1, 'org_0264', 'proj_0264', $1, 'csr-pem', 'v2.key', 'user_0264',
              '2999-01-01T00:00:00.000Z')`,
     [id]
   );
@@ -48,13 +48,13 @@ function insertKeyedCsr(id: string, providerCredentialId: string) {
     `INSERT INTO fireblocks_csr_requests
        (id, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
         key_version_ref, created_by, expires_at)
-     VALUES ($1, 'org_0263', 'proj_0263', $1, 'csr-pem', $2, $3, 'user_0263',
+     VALUES ($1, 'org_0264', 'proj_0264', $1, 'csr-pem', $2, $3, 'user_0264',
              '2999-01-01T00:00:00.000Z')`,
     [id, providerCredentialId, `projects/sdp-test/secrets/sdp-${providerCredentialId}/versions/1`]
   );
 }
 
-describe("0263 Fireblocks CSR keys in Safe Proxy", () => {
+describe("0264 Fireblocks CSR keys in Safe Proxy", () => {
   it("keeps every earlier CSR row, naming no key, and lets one CSR name each key credential", async () => {
     await seedLegacyCsr("fbcsr_legacy_a");
     await seedLegacyCsr("fbcsr_legacy_b");
@@ -100,8 +100,8 @@ describe("0263 Fireblocks CSR keys in Safe Proxy", () => {
       `INSERT INTO fireblocks_csr_requests
          (id, status, organization_id, project_id, idempotency_key, provider_credential_id,
           created_by, expires_at)
-       VALUES ('fbcsr_generating', 'generating', 'org_0263', 'proj_0263', 'fbcsr_generating', $1,
-               'user_0263', '2999-01-01T00:00:00.000Z')`,
+       VALUES ('fbcsr_generating', 'generating', 'org_0264', 'proj_0264', 'fbcsr_generating', $1,
+               'user_0264', '2999-01-01T00:00:00.000Z')`,
       [KEY_CREDENTIAL]
     );
 
