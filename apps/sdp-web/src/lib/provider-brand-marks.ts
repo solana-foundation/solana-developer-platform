@@ -1,5 +1,5 @@
 import type { CustodyProvider } from "@sdp/types/custody";
-import type { ComplianceProviderId, RampProviderId } from "@sdp/types/provider-access";
+import type { RampProviderId } from "@sdp/types/provider-access";
 import type { ManagedRpcProvider } from "@sdp/types/rpc";
 
 export interface BrandMark {
@@ -38,13 +38,3 @@ export const RAMP_BRAND_MARKS = {
   moonpay: { logo: "/provider-logos/brand/moonpay.png", background: "#ffffff" },
   stripe: { logo: "/provider-logos/brand/stripe.svg", background: "#533afd" },
 } as const satisfies Record<RampProviderId, BrandMark>;
-
-export const COMPLIANCE_BRAND_MARKS = {
-  chainalysis: {
-    logo: "/provider-logos/brand/chainalysis.svg",
-    background: "#fffdfc",
-  },
-  elliptic: { logo: "/provider-logos/brand/elliptic.svg", background: "#0f0f13" },
-  range: { logo: "/provider-logos/brand/range.svg", background: "#22533e" },
-  trm: { logo: "/provider-logos/brand/trm.svg", background: "#0f0f13" },
-} as const satisfies Record<ComplianceProviderId, BrandMark>;

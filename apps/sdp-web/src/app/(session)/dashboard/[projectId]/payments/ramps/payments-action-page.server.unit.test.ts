@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   fetchCounterparties: vi.fn(),
   fetchProviderAvailability: vi.fn(),
   getEnabledRampProviders: vi.fn(),
-  isModuleInDeploymentReleaseChannel: vi.fn(),
   isRampsEnabled: vi.fn(),
   privateChannels: vi.fn(),
   loadInstance: vi.fn(),
@@ -38,9 +37,6 @@ vi.mock("@/flags/ramps", () => ({
   isRampsEnabled: mocks.isRampsEnabled,
 }));
 vi.mock("@/flags/modules", () => ({ privateChannels: mocks.privateChannels }));
-vi.mock("@/flags/release-channel", () => ({
-  isModuleInDeploymentReleaseChannel: mocks.isModuleInDeploymentReleaseChannel,
-}));
 vi.mock(
   "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-page.data",
   () => ({
@@ -66,8 +62,7 @@ function deferred<T>() {
 
 describe("loadPaymentsActionPageData", () => {
   beforeEach(() => {
-    // Ramps and Compliance run, as on experimental, unless a test says otherwise.
-    mocks.isModuleInDeploymentReleaseChannel.mockReturnValue(true);
+    // Ramps runs, as on experimental, unless a test says otherwise.
     mocks.isRampsEnabled.mockResolvedValue(true);
   });
 
@@ -78,7 +73,6 @@ describe("loadPaymentsActionPageData", () => {
     const apiRequest = vi.fn();
     const counterpartiesResult = { ok: true as const, data: [], total: 0 as const };
     const providerAvailability = {
-      enabledComplianceProviders: [],
       rampProviderAccess: {
         moonpay: { entitled: true, configured: true, enabled: true },
         stripe: { entitled: true, configured: true, enabled: true },
@@ -114,7 +108,6 @@ describe("loadPaymentsActionPageData", () => {
 
     await expect(resultPromise).resolves.toEqual({
       issuedTokenSymbolsByMint: { mint_usdc: "USDC" },
-      enabledComplianceProviders: [],
       enabledRampProviders: ["moonpay", "stripe"],
       rampProviderAccess: {
         moonpay: { entitled: true, configured: true, enabled: true },
@@ -148,10 +141,9 @@ describe("loadPaymentsActionPageData", () => {
     ).toBeNull();
   });
 
-  it("skips provider access where the channel runs neither Ramps nor Compliance", async () => {
-    // Stable: the access feeds only the fiat rails and screening, so both reads were wasted.
+  it("skips provider access where the channel does not run Ramps", async () => {
+    // Stable: the access feeds only the fiat rails, so both reads were wasted.
     const fetch = vi.fn();
-    mocks.isModuleInDeploymentReleaseChannel.mockReturnValue(false);
     mocks.isRampsEnabled.mockResolvedValue(false);
     mocks.createOrgSdpApiClient.mockResolvedValue({ request: vi.fn(), fetch });
     mocks.createSdpApiClient.mockResolvedValue({ request: vi.fn() });
@@ -165,6 +157,5 @@ describe("loadPaymentsActionPageData", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(mocks.fetchProviderAvailability).not.toHaveBeenCalled();
     expect(result.rampProviderAccess).toBeNull();
-    expect(result.enabledComplianceProviders).toEqual([]);
   });
 });

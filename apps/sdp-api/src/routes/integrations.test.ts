@@ -66,13 +66,9 @@ const SANDBOX_API_KEY = {
   raw: "sk_test_integrations_sandbox",
   prefix: "sk_test_int",
 } as const satisfies TestApiKeyMaterial;
-const FIXTURE_PROVIDER_OVERRIDES: OrganizationProviderOverrides = {
-  compliance: { range: true },
-};
 const DEPLOYMENT_CREDENTIALS = {
   PRIVY_APP_ID: "privy_integrations_app",
   PRIVY_APP_SECRET: "privy_integrations_secret",
-  RANGE_API_KEY: "range_integrations_key",
   MOONPAY_SANDBOX_API_KEY: "pk_test_integrations",
   MOONPAY_SANDBOX_SECRET_KEY: "sk_test_integrations",
   MOONPAY_SANDBOX_WEBHOOK_SECRET: "wk_test_integrations",
@@ -138,17 +134,6 @@ const PRODUCTION_UNOFFERED_CUSTODY_MODES: CustodyIntegration["unavailableModes"]
   { mode: "managed", reason: "custody_mode_not_allowed" },
   { mode: "byok", reason: "custody_provider_not_in_release_channel" },
 ];
-const COMPLIANCE_INTEGRATIONS: Integration[] = [
-  { family: "compliance", provider: "range", available: true },
-  { family: "compliance", provider: "elliptic", available: false, reason: "provider_not_entitled" },
-  { family: "compliance", provider: "trm", available: false, reason: "provider_not_entitled" },
-  {
-    family: "compliance",
-    provider: "chainalysis",
-    available: false,
-    reason: "provider_not_entitled",
-  },
-];
 // Only the Earn shelf's providers: SDP offers no other, so none is listed.
 const EARN_INTEGRATIONS: Integration[] = [
   { family: "earn", provider: "veda", available: true },
@@ -182,7 +167,6 @@ const SANDBOX_INTEGRATIONS: Integrations = {
     custody("dfns", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("ibm_haven", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("utila", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
-    ...COMPLIANCE_INTEGRATIONS,
     { family: "ramps", provider: "moonpay", available: true },
     { family: "ramps", provider: "stripe", available: true },
     ...EARN_INTEGRATIONS,
@@ -201,7 +185,6 @@ const PRODUCTION_INTEGRATIONS: Integrations = {
     custody("dfns", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("ibm_haven", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("utila", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
-    ...COMPLIANCE_INTEGRATIONS,
     { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_configured" },
     { family: "ramps", provider: "stripe", available: false, reason: "provider_not_configured" },
     ...EARN_INTEGRATIONS,
@@ -269,6 +252,7 @@ async function seedSandboxPrivyConnection(
     provider: "privy",
     label: "Privy",
     stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "not-read" },
+    credentialFingerprint: "sha256:integrations_sandbox",
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -284,6 +268,7 @@ async function seedSandboxPrivyConnection(
     projectId: PROJECT_IDS.sandbox,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status,
     setupMetadata: {},
     providerAccountFingerprint: "sha256:integrations_sandbox",
@@ -311,7 +296,6 @@ async function seedFixture(): Promise<void> {
     createdBy: MEMBER.userId,
     grants: ALL_API_KEY_GRANTS,
   });
-  await setProviderOverrides(FIXTURE_PROVIDER_OVERRIDES);
   memberToken = await signSeededClerkMember(env, db, MEMBER.userId, ORGANIZATION_ID);
 }
 
@@ -436,24 +420,6 @@ describe("GET /v1/integrations", () => {
       expect(providers.filter((entry) => entry.family === "custody")).toEqual([]);
     });
 
-    // Like ramps and Earn: the public document names no compliance provider on a
-    // channel without Compliance, so the response omits them there.
-    it.each(SDP_RELEASE_CHANNEL_NAMES)(
-      "lists compliance providers in %s only when the release channel runs Compliance",
-      async (channel) => {
-        providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "experimental" };
-
-        const { providers } = await readIntegrations(
-          "sandbox",
-          deploymentEnv({ SDP_RELEASE_CHANNEL: channel })
-        );
-
-        expect(providers.filter((entry) => entry.family === "compliance")).toEqual(
-          channel === "experimental" ? COMPLIANCE_INTEGRATIONS : []
-        );
-      }
-    );
-
     // Beta and experimental both run Fireblocks BYOK; stable runs neither mode.
     it.each([
       ["beta", ["byok"]],
@@ -511,7 +477,6 @@ describe("GET /v1/integrations", () => {
     it("reports providers the organization is not entitled to as unavailable", async () => {
       await setProviderOverrides({
         custody: { privy: false },
-        compliance: { range: false },
         ramps: { moonpay: false },
       });
 
@@ -529,12 +494,6 @@ describe("GET /v1/integrations", () => {
         )
       );
       expect(providers).toContainEqual({
-        family: "compliance",
-        provider: "range",
-        available: false,
-        reason: "provider_not_entitled",
-      });
-      expect(providers).toContainEqual({
         family: "ramps",
         provider: "moonpay",
         available: false,
@@ -544,7 +503,6 @@ describe("GET /v1/integrations", () => {
 
     it("reports below-stable providers the release channel offers the same in a Production project as in a Sandbox one, Managed custody aside", async () => {
       custodyReleaseChannel.stageOverride = { provider: "privy", mode: "byok", stage: "beta" };
-      providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "beta" };
 
       expect(await readIntegrations("production", deploymentEnv({}))).toEqual(
         PRODUCTION_INTEGRATIONS
@@ -557,7 +515,6 @@ describe("GET /v1/integrations", () => {
       const unconfigured = deploymentEnv({
         PRIVY_APP_ID: undefined,
         PRIVY_APP_SECRET: undefined,
-        RANGE_API_KEY: undefined,
         MOONPAY_SANDBOX_API_KEY: undefined,
         MOONPAY_SANDBOX_SECRET_KEY: undefined,
       });
@@ -576,12 +533,6 @@ describe("GET /v1/integrations", () => {
           NOT_CONNECTED
         )
       );
-      expect(providers).toContainEqual({
-        family: "compliance",
-        provider: "range",
-        available: false,
-        reason: "provider_not_configured",
-      });
       expect(providers).toContainEqual({
         family: "ramps",
         provider: "moonpay",

@@ -37,11 +37,11 @@ async function insertCredential(params: {
     .prepare(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, secret_version_ref, encrypted_secret_payload, status,
+         secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
          rotated_from_provider_credential_id, secret_retention_expires_at,
          deactivated_at, created_by, created_at, secret_next_scan_at
        ) VALUES (
-         ?, ?, ?, 'privy', 'Privy', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz
+         ?, ?, ?, 'privy', 'Privy', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz
        )`
     )
     .bind(
@@ -54,6 +54,7 @@ async function insertCredential(params: {
         ? `projects/p/secrets/sdp-provider-credentials-${params.id}/versions/7`
         : null,
       gcp ? null : "v2.ciphertext",
+      `sha256:${params.id}`,
       status,
       params.rotatedFromId ?? null,
       params.retentionExpiresAt ?? null,

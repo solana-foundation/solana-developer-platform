@@ -13,8 +13,7 @@
 //
 // Despite the router calling it `legacy`, SPC_CREDENTIAL_ENCRYPTION_KEY is required
 // rather than optional: KMS auth goes through the GCE metadata server
-// (lib/gcp/access-token.ts), so local dev, docker-compose, non-GCP self-hosting and
-// CI all run on the v1 path. The KMS key is the GCP-only upgrade.
+// (lib/gcp/access-token.ts), so local dev and CI run on the v1 path. The KMS key is the GCP-only upgrade.
 //
 // Decryption dispatches on the ciphertext prefix, so the two schemes coexist in
 // whichever environments end up using each.

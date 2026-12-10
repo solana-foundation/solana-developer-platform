@@ -13,7 +13,7 @@ import { getDb } from "@/db/client";
 import { getAuth } from "@/lib/auth";
 import { AppError, badRequest, internalError } from "@/lib/errors";
 import type { MoneyAdmissionSubject } from "@/lib/money-admission";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
 import { instrumentVendorPort } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
@@ -81,7 +81,7 @@ export interface SponsorshipFeePayment extends FeePaymentPort {
 }
 
 /**
- * Self-hosted sponsorship: checks money admission before each sponsor
+ * Local sponsorship: checks money admission before each sponsor
  * signature (one organization read; none for an exit).
  */
 function withOwnedSubmissionLifecycle(
@@ -202,7 +202,7 @@ function withRefusalEvents(
 
 /**
  * The only sponsor that can sign: binds the scope to its movement, then wraps the adapter in money
- * admission and the budget (managed) or the owned submission lifecycle (self-hosted).
+ * admission and the budget (managed) or the owned submission lifecycle (local).
  *
  * @param env - API environment for provider, database and Redis access.
  * @param scope - Who is sponsored.
@@ -225,9 +225,17 @@ export function createSponsorshipFeePayment<Module extends SdpModule = never>(
     custodyWalletId: subject.custodyWalletId,
   };
   const provider = withRefusalEvents(instrumentedAdapter(env, buildKoraUserId(admitted)), admitted);
-  return isSelfHostedDeployment(env)
-    ? withOwnedSubmissionLifecycle(provider, { env, scope: admitted })
-    : new BudgetedFeePayment(env, admitted, provider);
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "managed":
+      return new BudgetedFeePayment(env, admitted, provider);
+    case "local":
+      return withOwnedSubmissionLifecycle(provider, { env, scope: admitted });
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
+  }
 }
 
 /**

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import type { CounterpartyAccount } from "@sdp/types/counterparties";
 import type { PaymentsDashboardWallet, PaymentTransferSummary } from "@sdp/types/payments";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -13,6 +12,7 @@ import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { stubClerkSession } from "@/test/clerk";
+import { cryptoWalletAccount } from "@/test/counterparty-accounts";
 import { useOnchainSendWizard } from "./use-onchain-send-wizard";
 
 const mocks = vi.hoisted(() => ({
@@ -37,19 +37,12 @@ vi.mock("sonner", () => ({
 const DESTINATION = "11111111111111111111111111111111";
 const SECOND_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
-const cryptoAccount: CounterpartyAccount = {
+const cryptoAccount = cryptoWalletAccount({
   id: "account-crypto",
-  organizationId: "org-test",
-  projectId: "project-test",
   counterpartyId: "counterparty-test",
-  accountKind: "crypto_wallet",
   label: "Destination",
   details: { address: DESTINATION },
-  providerAccountData: {},
-  status: "active",
-  createdAt: "2026-09-15T00:00:00.000Z",
-  updatedAt: "2026-09-15T00:00:00.000Z",
-};
+});
 
 const wallets: PaymentsDashboardWallet[] = [
   {
@@ -94,7 +87,6 @@ function wrapper({ children }: { children: ReactNode }) {
         scopeRefreshFallback={null}
         dashboardAccess={resolveDashboardAccess("admin")}
         flags={{
-          compliance: false,
           custody: true,
           dvp: false,
           earn: false,

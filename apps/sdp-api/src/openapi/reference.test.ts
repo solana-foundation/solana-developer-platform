@@ -250,10 +250,8 @@ describe("buildApiReference", () => {
     expect(providers.items?.variantMode).toBe("oneOf");
     expect(providers.items?.variants[0]?.title).toBe('family: "custody"');
     // A family's entry is a oneOf of its own, which both its variants pin to that family.
-    const compliance = providers.items?.variants.find(
-      (variant) => variant.title === 'family: "compliance"'
-    );
-    expect(compliance?.schema.variants.map((variant) => variant.title)).toEqual([
+    const ramps = providers.items?.variants.find((variant) => variant.title === 'family: "ramps"');
+    expect(ramps?.schema.variants.map((variant) => variant.title)).toEqual([
       "available: true",
       "available: false",
     ]);

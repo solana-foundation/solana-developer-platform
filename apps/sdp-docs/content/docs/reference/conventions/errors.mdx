@@ -17,6 +17,7 @@ A failed request returns an error status and this body. The health checks are th
 
 - `code` is stable: branch on it, not on `message`, which is for people and can change.
 - `details`, when present, says more, such as which field failed validation.
+- A custody provider error names the provider in `message`. Its `details` carries `provider` and `operation`, the provider call that failed. A `409 CONFLICT` from a custody provider also carries `reason`: `other_request` (the answer is about a different request, wallet or asset), `broadcast` (the provider broadcast a request it was asked only to sign), `signature_count` (a signature without exactly one signed message) or `provider_reported` (the provider itself reported a conflict).
 - `meta.requestId` identifies the request. Quote it when you report a problem.
 
 ## Statuses

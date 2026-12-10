@@ -16,44 +16,33 @@ import {
   basicsSchema,
 } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-create-schemas";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
-import {
-  getHighRiskProviders,
-  runComplianceCheck,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data";
 import { useTranslations } from "@/i18n/provider";
-import { ComplianceNotEnabledError } from "@/lib/compliance";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { fetchResultAnswer } from "@/lib/idempotency";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { useZodForm, type ZodFormApi } from "@/lib/use-zod-form";
 import { defaultBasics } from "./counterparty-create-defaults";
-import { useAddressScreeningEnabled } from "./use-address-screening";
 
-/**
- * An address waiting on the person's call: one the screening flagged or could not screen
- * (`flagged`: add it anyway?), or one whose save failed after the contact was created
- * (`failed`: try again?).
- */
-export interface FlaggedAddress {
+/** An address whose save failed after the contact was created, waiting on the person's call. */
+export interface UnsavedAddress {
   counterparty: Counterparty;
   address: string;
   message: string;
-  reason: "flagged" | "failed";
 }
 
 interface CounterpartyCreateContextValue {
   basics: ZodFormApi<BasicsData, BasicsClean>;
 
-  /** Creates the contact, then screens and attaches its address, then hands the contact on. */
+  /** Creates the contact, then attaches its address, then hands the contact on. */
   submit: () => Promise<void>;
   submitting: boolean;
   submitError: string | null;
 
-  /** Set while the form waits on "Add anyway" / "Try again" or "Skip the address". */
-  flaggedAddress: FlaggedAddress | null;
-  attachFlaggedAddress: () => Promise<void>;
-  skipFlaggedAddress: () => void;
+  /** Set while the form waits on "Try again" or "Skip the address". */
+  unsavedAddress: UnsavedAddress | null;
+  retryUnsavedAddress: () => Promise<void>;
+  skipUnsavedAddress: () => void;
 }
 
 const CounterpartyCreateContext = createContext<CounterpartyCreateContextValue | null>(null);
@@ -85,8 +74,7 @@ export function CounterpartyCreateProvider({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [flaggedAddress, setFlaggedAddress] = useState<FlaggedAddress | null>(null);
-  const screeningEnabled = useAddressScreeningEnabled();
+  const [unsavedAddress, setUnsavedAddress] = useState<UnsavedAddress | null>(null);
 
   // Where the contact goes once it exists: the caller's hand-off (a dialog inside a flow), or
   // the directory.
@@ -117,10 +105,9 @@ export function CounterpartyCreateProvider({
       if (result.ok) return true;
       // The address may be on the contact already: open the contact to check.
       if (notice(fetchResultAnswer(result))) return true;
-      setFlaggedAddress({
+      setUnsavedAddress({
         counterparty: created,
         address,
-        reason: "failed",
         message: t("DashboardPayments.counterparty.addressNotAttached", {
           name: created.displayName,
           error: result.error,
@@ -129,29 +116,6 @@ export function CounterpartyCreateProvider({
       return false;
     },
     [notice, t]
-  );
-
-  /** Null when the address screens clean; otherwise why it needs the person's call. */
-  const screen = useCallback(
-    async (address: string): Promise<string | null> => {
-      try {
-        const result = await runComplianceCheck(address, "wallet_address_addition");
-        if (result.providers.length === 0) {
-          return t("DashboardPayments.counterparty.screeningUnavailable");
-        }
-        const flagged =
-          getHighRiskProviders(result).length > 0 ||
-          result.providers.some((provider) => provider.status !== "ok");
-        return flagged ? t("DashboardPayments.counterparty.screeningWarning") : null;
-      } catch (error) {
-        return t(
-          error instanceof ComplianceNotEnabledError
-            ? "DashboardPayments.workspace.complianceNotEnabled"
-            : "DashboardPayments.counterparty.screeningUnavailable"
-        );
-      }
-    },
-    [t]
   );
 
   const submit = useCallback(async () => {
@@ -189,11 +153,6 @@ export function CounterpartyCreateProvider({
         complete(created);
         return;
       }
-      const warning = screeningEnabled ? await screen(address) : null;
-      if (warning !== null) {
-        setFlaggedAddress({ counterparty: created, address, message: warning, reason: "flagged" });
-        return;
-      }
       if (await attachAddress(created, address)) complete(created);
     } catch (err) {
       setSubmitError(
@@ -202,27 +161,27 @@ export function CounterpartyCreateProvider({
     } finally {
       setSubmitting(false);
     }
-  }, [basics, notice, t, complete, screen, screeningEnabled, attachAddress]);
+  }, [basics, notice, t, complete, attachAddress]);
 
-  const attachFlaggedAddress = useCallback(async () => {
-    if (!flaggedAddress) return;
+  const retryUnsavedAddress = useCallback(async () => {
+    if (!unsavedAddress) return;
     setSubmitting(true);
     try {
-      if (await attachAddress(flaggedAddress.counterparty, flaggedAddress.address)) {
-        setFlaggedAddress(null);
-        complete(flaggedAddress.counterparty);
+      if (await attachAddress(unsavedAddress.counterparty, unsavedAddress.address)) {
+        setUnsavedAddress(null);
+        complete(unsavedAddress.counterparty);
       }
     } finally {
       setSubmitting(false);
     }
-  }, [flaggedAddress, attachAddress, complete]);
+  }, [unsavedAddress, attachAddress, complete]);
 
-  const skipFlaggedAddress = useCallback(() => {
-    if (!flaggedAddress) return;
-    const { counterparty } = flaggedAddress;
-    setFlaggedAddress(null);
+  const skipUnsavedAddress = useCallback(() => {
+    if (!unsavedAddress) return;
+    const { counterparty } = unsavedAddress;
+    setUnsavedAddress(null);
     complete(counterparty);
-  }, [flaggedAddress, complete]);
+  }, [unsavedAddress, complete]);
 
   const value = useMemo(
     () => ({
@@ -230,18 +189,18 @@ export function CounterpartyCreateProvider({
       submit,
       submitting,
       submitError,
-      flaggedAddress,
-      attachFlaggedAddress,
-      skipFlaggedAddress,
+      unsavedAddress,
+      retryUnsavedAddress,
+      skipUnsavedAddress,
     }),
     [
       basics,
       submit,
       submitting,
       submitError,
-      flaggedAddress,
-      attachFlaggedAddress,
-      skipFlaggedAddress,
+      unsavedAddress,
+      retryUnsavedAddress,
+      skipUnsavedAddress,
     ]
   );
 

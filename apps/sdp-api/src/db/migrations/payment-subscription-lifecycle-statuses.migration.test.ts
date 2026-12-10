@@ -32,7 +32,7 @@ import { env } from "@/test/helpers/env";
 
 /**
  * Each subscription lifecycle's status tuple, transition table and in-flight map in
- * `@sdp/types` against the status CHECK on its table (0269 and 0266): the three agree, terminal
+ * `@sdp/types` against the status CHECK on its table (0270 and 0267): the three agree, terminal
  * statuses allow no moves, an in-flight status always has a way out, and every other status is
  * named as one that rests until an API call or the chain moves it.
  */

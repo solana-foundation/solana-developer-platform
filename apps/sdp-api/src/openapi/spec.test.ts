@@ -583,7 +583,6 @@ describe("OpenAPI spec", () => {
       "Integrations",
       "Issuance",
       "Payments",
-      "Compliance",
       "Counterparties",
       "Asset Profiles",
       "Earn",
@@ -727,7 +726,7 @@ describe("OpenAPI spec", () => {
   });
 
   // A custody provider publishes where the channel offers it in either mode, and
-  // local signing (self-hosted only) never does. Pinned so a promotion is a visible change.
+  // local signing (local deployments only) never does. Pinned so a promotion is a visible change.
   it("names only Privy as a custody provider on stable, every one but local on experimental", () => {
     const stable = createPublicOpenApiDocument({ releaseChannel: "stable" });
     const serialized = JSON.stringify(stable);

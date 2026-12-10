@@ -7,8 +7,7 @@ The core Solana Developer Platform API, built as a Node.js service with Postgres
 The SDP API provides a unified interface for blockchain operations on Solana, including:
 - **Wallets & Custody** — create and manage wallets with the built-in local signer or a custodial integration (Privy, Coinbase CDP, Turnkey, Fireblocks, Para, DFNS, IBM Digital Asset Haven, Utila).
 - **Token Issuance** — mint, freeze, and manage SPL tokens
-- **Payments** — send SOL and SPL token transfers with compliance screening
-- **Compliance** — AML/KYC screening via TRM, Chainalysis, Elliptic, or Range
+- **Payments** — send SOL and SPL token transfers
 - **On/Off Ramps:** integrate fiat on/off-ramps via MoonPay or Stripe
 - **Earn:** discover yield strategies and build self-custodial deposit or withdrawal transactions
 - **Organizations & Projects** — multi-tenant project management with API key authentication
@@ -18,16 +17,15 @@ The SDP API provides a unified interface for blockchain operations on Solana, in
 The API exposes these public REST endpoints. Most require an API key or Clerk session
 token; every Earn route does.
 
-| Family         | Path                      | Use Case                                                              |
-| -------------- | ------------------------- | --------------------------------------------------------------------- |
-| **Health**     | `GET /health`             | Health check (no auth)                                                |
-| **Wallets**    | `POST/GET /v1/wallets/*`  | Create, list, manage wallets                                          |
-| **Issuance**   | `POST/GET /v1/issuance/*` | Mint and manage tokens                                                |
-| **Payments**   | `POST/GET /v1/payments/*` | Transfer funds                                                        |
-| **Compliance** | `POST /v1/compliance/*`   | Screen addresses/transactions                                         |
-| **Projects**   | `POST/GET /v1/projects/*` | Manage API projects                                                   |
-| **API Keys**   | `POST/GET /v1/api-keys/*` | Create and manage API keys                                            |
-| **Earn**       | `GET/POST /v1/earn/*`     | Discover strategies, build transactions, and manage tracked positions |
+| Family       | Path                      | Use Case                                                              |
+| ------------ | ------------------------- | --------------------------------------------------------------------- |
+| **Health**   | `GET /health`             | Health check (no auth)                                                |
+| **Wallets**  | `POST/GET /v1/wallets/*`  | Create, list, manage wallets                                          |
+| **Issuance** | `POST/GET /v1/issuance/*` | Mint and manage tokens                                                |
+| **Payments** | `POST/GET /v1/payments/*` | Transfer funds                                                        |
+| **Projects** | `POST/GET /v1/projects/*` | Manage API projects                                                   |
+| **API Keys** | `POST/GET /v1/api-keys/*` | Create and manage API keys                                            |
+| **Earn**     | `GET/POST /v1/earn/*`     | Discover strategies, build transactions, and manage tracked positions |
 
 ## Internal Routes (Maintainers Only)
 
@@ -66,7 +64,7 @@ token; every Earn route does.
    and set the [required variables](#required-environment-variables) in it. It inherits
    the shared Development Clerk instance, which cannot deliver webhooks to your machine,
    so new organizations never link. Point it at your own Clerk app instead
-   ([`clerk-setup.md`](docs/self-hosting/clerk-setup.md)): override `CLERK_ISSUER`,
+   ([`clerk-setup.md`](docs/clerk-setup.md)): override `CLERK_ISSUER`,
    `CLERK_JWKS_URL`, `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`,
    `CLERK_WEBHOOK_SECRET` and `WEBHOOK_INGEST_DOMAIN`.
 
@@ -115,11 +113,14 @@ token; every Earn route does.
 
 ### Required Environment Variables
 
-Create `apps/sdp-api/.env.local` with at least:
+The development scripts run the API in `local` deployment mode unless
+`SDP_DEPLOYMENT_MODE` is set: the mode for a developer machine or CI runner,
+where provider credentials default to the encrypted database and the local
+signer is allowed. Create `apps/sdp-api/.env.local` with at least:
 
 ```bash
 # Local development without hosted custody or fee-payment dependencies
-SDP_DEPLOYMENT_MODE=self_hosted
+SDP_DEPLOYMENT_MODE=local
 
 # Use an RPC endpoint that supports the methods exercised by the API
 SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL=https://devnet.helius-rpc.com/?api-key=<your-key>
@@ -177,8 +178,6 @@ beats Doppler. Check with `curl -s localhost:8787/health`, which reports
 - One run without editing the file, when the file does not set it:
   `DOPPLER_PRESERVE_ENV=SDP_RELEASE_CHANNEL SDP_RELEASE_CHANNEL=stable pnpm dev`.
   A plain shell value is ignored, because Doppler sets the key.
-- Docker Compose: `SDP_RELEASE_CHANNEL=stable docker compose up` (both compose
-  files default to `experimental`).
 - Modules outside the channel answer 403 "The <module> module is not available
   in this release channel." and are hidden in the dashboard.
 
@@ -201,14 +200,14 @@ PRIVY_APP_SECRET=your_app_secret
 
 See `.env.local.example` for all available options.
 
-### Self-Hosted Mode (no third-party providers)
+### Local Mode (no third-party providers)
 
 Run SDP with only the local signer + native fee-payment + a single RPC
 endpoint — no DFNS / Privy / Fireblocks / Coinbase / Para / etc. accounts
 required. In `apps/sdp-api/.env.local`:
 
 ```bash
-SDP_DEPLOYMENT_MODE=self_hosted
+SDP_DEPLOYMENT_MODE=local
 
 # Custody — generate values with the command below
 SIGNING_PROVIDER=local
@@ -249,23 +248,15 @@ organization. To turn one off for a single organization, set its override to
 Set it in the Clerk dashboard (Organizations → your org → Metadata → Private;
 the `organization.updated` webhook syncs it).
 Choosing that provider then returns `403 Local is turned off for this organization.`
-Compliance providers stay off until an override sets them to `true`.
 
-For the Clerk side of self-hosting (account creation, session token customization, webhook
-relay via an ngrok tunnel), follow [`docs/self-hosting/clerk-setup.md`](docs/self-hosting/clerk-setup.md).
+For the Clerk side of a local run (account creation, session token customization, webhook
+relay via an ngrok tunnel), follow [`docs/clerk-setup.md`](docs/clerk-setup.md).
 SDP creates organizations and their memberships (ADR 0012); the Clerk webhook only
 syncs the name, slug and entitlements of organizations SDP already knows.
 
-### Optional: Compliance & Ramp Integrations
+### Optional: Ramp Integrations
 
 ```bash
-# AML/KYC screening (pick one provider)
-TRM_API_KEY=your_key
-# OR
-CHAINALYSIS_API_KEY=your_key
-# OR
-ELLIPTIC_API_TOKEN=your_token
-
 # Fiat ramps: <PROVIDER>_<MODE>_<ROLE>; .env.local.example lists the PRODUCTION names
 MOONPAY_SANDBOX_API_KEY=pk_test_...
 MOONPAY_SANDBOX_SECRET_KEY=sk_test_...
@@ -405,7 +396,7 @@ See [`docs/ops/release-operations.md`](../../docs/ops/release-operations.md) for
 
 ### Reconciliation cron
 
-Background work is a set of **Cron Definitions** (`src/cron/*.ts`, each built with `defineCron`; ADR 0011) run by one process: the always-on cron service, which sets `DISABLE_CRON=false`. API replicas skip cron by default when `K_SERVICE` is set; self-hosted runtimes run it by default.
+Background work is a set of **Cron Definitions** (`src/cron/*.ts`, each built with `defineCron`; ADR 0011) run by one process: the always-on cron service, which sets `DISABLE_CRON=false`. API replicas skip cron by default when `K_SERVICE` is set; local runtimes run it by default.
 - Each definition declares its `schedule`, its `scope` (`cluster`: registered once per Environment, each run inside that Environment's cluster scope; `global`: registered once), its money `effect`, and an `enabled(env)` decision made once at registration. The full list is `CRON_DEFINITIONS` in `src/cron/runner.ts`.
 - Every slot logs one `sdp_cron_run` event (`cron`, `environment`, `status`, `duration_ms`) to Loki. The statuses (`ok`, `error`, `skipped_overlap`, `disabled`) are defined on `CRON_RUN_STATUSES` in `@sdp/types/cron-runs`. A disabled definition still logs `disabled` on its schedule, and a slot that fires while the same registration's previous run is in flight logs `skipped_overlap` instead of starting a second run.
 - Money Exits (`effect: "finishes"`: transfer settlement, sponsorship budgets, Earn vault movements, DvP, ramp replay) are always enabled; the private-channels withdrawal tracker is the one flagged exception, because it cannot run without the gateway configured.

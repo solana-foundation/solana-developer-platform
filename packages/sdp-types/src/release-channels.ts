@@ -28,7 +28,6 @@ export const SDP_MODULES = [
   "recurring_payments",
   "subscriptions",
   "ramps",
-  "compliance",
   "issuance",
   "markets",
   "earn",
@@ -62,7 +61,6 @@ export const SDP_MODULE_MATURITY = {
   payments: "stable",
   recurring_payments: "stable",
   subscriptions: "beta",
-  compliance: "experimental",
   issuance: "experimental",
   earn: "beta",
   dvp: "experimental",
@@ -175,7 +173,7 @@ export function isCustodyProviderInReleaseChannel(
 
 /**
  * Custody providers no public surface names. Local signing runs only in a
- * self-hosted deployment (the API refuses it in every managed one), and the
+ * local deployment (the API refuses it in every managed one), and the
  * public OpenAPI document, docs and playground describe the managed API.
  */
 const UNPUBLISHED_CUSTODY_PROVIDERS: ReadonlySet<CustodyProvider> = new Set(["local"]);

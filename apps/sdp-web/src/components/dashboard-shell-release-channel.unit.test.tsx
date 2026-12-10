@@ -138,7 +138,6 @@ const MODULE_LINKS: readonly (readonly [SdpModule, string])[] = [
 const INTEGRATION_FAMILY_TABS: readonly (readonly [SdpModule, string])[] = [
   ["custody", "Custody"],
   ["ramps", "Ramps"],
-  ["compliance", "Compliance"],
 ];
 
 // Each opens its own subnav, so the sidebar lists that section's children.

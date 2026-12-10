@@ -9,8 +9,6 @@ import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import type { CustodySetup, Integration, Integrations } from "@sdp/types/integrations";
 import type { Project } from "@sdp/types/projects";
 import {
-  COMPLIANCE_PROVIDERS,
-  type ComplianceProviderId,
   EARN_PROVIDERS,
   type EarnProviderId,
   // biome-ignore lint/style/noRestrictedImports: the fixture mirrors the API, which lists every ramp provider the deployment knows
@@ -34,7 +32,6 @@ import type { ManagedRpcProvider } from "@sdp/types/rpc";
  * @param input.project - The Project the integrations belong to.
  * @param input.custody - The custody providers with modes, each with its modes.
  * @param input.connected - The custody providers with an active Connection.
- * @param input.compliance - The available compliance providers.
  * @param input.ramps - The available ramp providers.
  * @param input.earn - The available earn providers.
  * @param input.rpc - The managed RPC pool, in failover order.
@@ -44,7 +41,6 @@ export function projectProviderAvailability(input: {
   project: Project;
   custody: readonly { provider: CustodyProvider; modes: CustodyMode[] }[];
   connected: readonly CustodyProvider[];
-  compliance: readonly ComplianceProviderId[];
   ramps: readonly RampProviderId[];
   earn: readonly EarnProviderId[];
   rpc: readonly Exclude<ManagedRpcProvider, "default">[];
@@ -67,12 +63,6 @@ export function projectProviderAvailability(input: {
         setup: custodySetup(custodySetupStatus(input.connected.includes(provider), modes)),
       };
     }),
-    ...COMPLIANCE_PROVIDERS.map(
-      (provider): Integration =>
-        input.compliance.includes(provider)
-          ? { family: "compliance", provider, available: true }
-          : { family: "compliance", provider, available: false, reason: "provider_not_entitled" }
-    ),
     ...RAMP_PROVIDERS.map(
       (provider): Integration =>
         input.ramps.includes(provider)

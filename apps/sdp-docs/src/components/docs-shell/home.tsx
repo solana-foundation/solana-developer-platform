@@ -1,14 +1,9 @@
 import type { CustodyProvider } from "@sdp/types/custody";
-import {
-  COMPLIANCE_PROVIDERS,
-  type ComplianceProviderId,
-  RAMP_PROVIDERS,
-  type RampProviderId,
-} from "@sdp/types/provider-access";
+import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import { MANAGED_RPC_PROVIDERS, type ManagedRpcProvider } from "@sdp/types/rpc";
 import Image from "next/image";
 import Link from "next/link";
-import { isModulePublished, publicSurface } from "@/lib/release-channel";
+import { publicSurface } from "@/lib/release-channel";
 
 type Partner = { name: string; logo: string };
 
@@ -23,13 +18,6 @@ const CUSTODY_PARTNERS = {
   ibm_haven: { name: "IBM Haven", logo: "ibm-haven" },
   utila: { name: "Utila", logo: "utila" },
 } as const satisfies Record<CustodyProvider, Partner | null>;
-
-const COMPLIANCE_PARTNERS = {
-  range: { name: "Range", logo: "range" },
-  elliptic: { name: "Elliptic", logo: "elliptic" },
-  trm: { name: "TRM Labs", logo: "trm" },
-  chainalysis: { name: "Chainalysis", logo: "chainalysis" },
-} as const satisfies Record<ComplianceProviderId, Partner>;
 
 const RAMP_PARTNERS = {
   moonpay: { name: "MoonPay", logo: "moonpay" },
@@ -112,11 +100,6 @@ const NEXT_PATHS = [
     description: "Authentication, environments, and conventions.",
     href: "/docs/developing-with-sdp",
   },
-  {
-    title: "Self-hosting",
-    description: "Run SDP in your own environment.",
-    href: "/docs/self-hosting",
-  },
 ] as const;
 
 /** A concise start page with one product model and one route to first success. */
@@ -126,9 +109,6 @@ export function DocsHome() {
     const partner = CUSTODY_PARTNERS[provider];
     return partner ? [partner] : [];
   });
-  const compliancePartners = isModulePublished("compliance")
-    ? COMPLIANCE_PROVIDERS.map((provider) => COMPLIANCE_PARTNERS[provider])
-    : [];
   const rampPartners = RAMP_PROVIDERS.filter((provider) =>
     PUBLISHED_RAMP_PROVIDERS.has(provider)
   ).map((provider) => RAMP_PARTNERS[provider]);
@@ -198,7 +178,6 @@ export function DocsHome() {
         <ul className="launch-home-partner-groups">
           <PartnerRow label="Custody" partners={custodyPartners} />
           <PartnerRow label="Ramps" partners={rampPartners} />
-          <PartnerRow label="Compliance" partners={compliancePartners} />
           <PartnerRow label="RPC" partners={rpcPartners} />
         </ul>
       </section>

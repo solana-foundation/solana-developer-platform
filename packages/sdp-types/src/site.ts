@@ -50,7 +50,7 @@ function isRootDiscoveryFile(file: string): file is RootDiscoveryFile {
 
 /**
  * A deployment's docs URL: its origin and the docs path. The docs app serves every page under
- * `/docs`, so an origin-only setting (a self-hosted `http://localhost:3001`) means `/docs` too.
+ * `/docs`, so an origin-only setting (a local `http://localhost:3001`) means `/docs` too.
  */
 function docsBaseOf(docsUrl: string): string | null {
   const origin = originOf(docsUrl);

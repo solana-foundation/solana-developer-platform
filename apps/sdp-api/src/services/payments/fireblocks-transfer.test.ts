@@ -67,7 +67,7 @@ let token: string;
 let app: Hono<{ Bindings: Env }>;
 const testEnv: Env = {
   ...env,
-  SDP_DEPLOYMENT_MODE: "self_hosted",
+  SDP_DEPLOYMENT_MODE: "local",
   CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
   CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
   FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
@@ -2171,7 +2171,9 @@ describe("manual native Fireblocks cancellation", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).error).toEqual({
       code: "CONFLICT",
-      message: "Fireblocks transaction does not match the payment intent",
+      message:
+        "Fireblocks reports a conflicting request. Check the request's status before trying again.",
+      details: { provider: "fireblocks", operation: "transfer.read", reason: "other_request" },
     });
     expect(mock.mock.calls.filter(([url]) => String(url).endsWith("/cancel"))).toHaveLength(0);
     expect(await recordedProposal(transfer.id)).toMatchObject({ status: "processing" });

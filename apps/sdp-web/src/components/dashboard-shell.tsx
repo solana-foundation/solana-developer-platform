@@ -402,7 +402,6 @@ export function DashboardShell({
   flags: DashboardFlags;
 }) {
   const {
-    compliance: complianceEnabled,
     custody: custodyEnabled,
     dvp: dvpEnabled,
     earn: earnEnabled,
@@ -482,7 +481,6 @@ export function DashboardShell({
     ),
   }));
   const navSections = getNavSections(t, {
-    complianceEnabled,
     custodyEnabled,
     dvpEnabled,
     earnEnabled,

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
+import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -23,9 +24,9 @@ async function insertCredential(params: {
     .prepare(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, secret_version_ref, encrypted_secret_payload, status, deactivated_at,
-         secret_retention_expires_at, rotated_from_provider_credential_id, created_by
-       ) VALUES (?, ?, ?, 'privy', 'Privy', 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
+         deactivated_at, secret_retention_expires_at, rotated_from_provider_credential_id, created_by
+       ) VALUES (?, ?, ?, 'privy', 'Privy', 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       params.id,
@@ -36,6 +37,7 @@ async function insertCredential(params: {
       gcp ? `projects/p/secrets/${params.id}` : null,
       gcp ? `projects/p/secrets/${params.id}/versions/7` : null,
       backend === "encrypted_db" ? (params.ciphertext ?? null) : null,
+      testCredentialFingerprint("privy", params.id),
       params.status,
       params.status === "deactivated" ? "2026-09-04T10:00:00.000Z" : null,
       params.retentionExpiresAt ?? null,

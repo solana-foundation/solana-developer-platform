@@ -24,7 +24,6 @@ export const ROUTE_OWNERS: readonly (readonly [RegExp, RouteOwner])[] = [
   [/^\/v1\/payments\/(subscription-plans|subscriptions)(\/|$)/, "subscriptions"],
   [/^\/(v1\/payments|v1\/counterparties|v1\/transactions|pay)(\/|$)/, "payments"],
   [/^\/(v1\/wallets|internal\/dashboard\/(custody|wallets|fireblocks))(\/|$)/, "custody"],
-  [/^\/v1\/compliance(\/|$)/, "compliance"],
   [
     /^\/(health|docs|openapi\.json|llms\.txt|admin|webhooks\/clerk|internal\/dashboard\/(network|changes))(\/|$)/,
     "core",

@@ -1618,35 +1618,6 @@
       ]
     },
     {
-      "name": "Compliance",
-      "item": [
-        {
-          "name": "Screen an address across configured compliance providers",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text"
-              }
-            ],
-            "url": "{{baseUrl}}/v1/compliance/address-screenings",
-            "description": "Runs address screening against configured compliance providers and returns provider-level risk scores.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"address\": \"8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ\",\n  \"network\": \"solana\",\n  \"intent\": \"transfer_destination\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    {
       "name": "Counterparties",
       "item": [
         {

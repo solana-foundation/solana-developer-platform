@@ -202,7 +202,6 @@ function getMarketsActions(
 export function getNavSections(
   t: ReturnType<typeof useTranslations>,
   options: {
-    complianceEnabled: boolean;
     custodyEnabled: boolean;
     dvpEnabled: boolean;
     earnEnabled: boolean;

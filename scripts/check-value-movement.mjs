@@ -186,6 +186,21 @@ export const CAPABILITIES = [
     allow: [`${API}/services/custody/signing/custody-sender.ts`],
   },
   {
+    id: "provider-check-sender",
+    why: "Builds a sender under a credential outside the custody client; only the credential checks, the policy read and the vault reads may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "providerCheckSender" },
+    ],
+    owners: [`${API}/services/custody/signing/admitted-signer.ts`],
+    allow: [
+      `${API}/services/custody/byok-credential.ts`,
+      `${API}/services/custody/fireblocks-registration.service.ts`,
+      `${API}/services/custody/privy-credential.ts`,
+      `${API}/services/custody/provider-policy.ts`,
+      `${API}/services/provider-credential-installation.service.ts`,
+    ],
+  },
+  {
     id: "custody-sender-choice",
     why: "Turns a resolved credential into a provider sender; only the custody client builder may.",
     symbols: [

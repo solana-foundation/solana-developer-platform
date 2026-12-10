@@ -32,7 +32,6 @@ import {
   MDXTableHeader,
   MDXUnorderedList,
 } from "@/components/docs-shell/mdx-elements";
-import { EnvConfigurator } from "@/components/EnvConfigurator";
 
 type MDXComponents = Record<string, unknown>;
 
@@ -73,7 +72,6 @@ function createMDXComponents(components?: MDXComponents): MDXComponents {
     HowItWorks,
     Step,
     StepPanel,
-    EnvConfigurator,
     ...components,
   };
 }

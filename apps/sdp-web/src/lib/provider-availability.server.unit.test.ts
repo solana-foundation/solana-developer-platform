@@ -13,7 +13,6 @@ const AVAILABILITY = projectProviderAvailability({
   project: SANDBOX_PROJECT,
   custody: [{ provider: "privy", modes: ["managed", "byok"] }],
   connected: ["privy"],
-  compliance: ["range"],
   ramps: ["moonpay"],
   earn: [],
   rpc: ["helius"],

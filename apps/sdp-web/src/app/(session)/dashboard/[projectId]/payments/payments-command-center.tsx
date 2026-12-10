@@ -101,7 +101,6 @@ async function MoveMoneyActions() {
   if (!resolveDashboardAccess(role).capabilities.canWrite) {
     return null;
   }
-  const complianceInChannel = isModuleInDeploymentReleaseChannel("compliance");
   return (
     <section
       className={dashboardOverviewTilesClassName}
@@ -112,7 +111,7 @@ async function MoveMoneyActions() {
         href={projectHref(projectId, PAYMENT_COMMAND_ACTION_DESTINATIONS.pay)}
         icon={ReceiptTextIcon}
         label={t("DashboardPayments.pay")}
-        description={t(payLineKey({ ramps: rampsOffered, compliance: complianceInChannel }))}
+        description={t(payLineKey(rampsOffered))}
       />
       <ActionTile
         href={projectHref(projectId, PAYMENT_COMMAND_ACTION_DESTINATIONS.deposit)}
