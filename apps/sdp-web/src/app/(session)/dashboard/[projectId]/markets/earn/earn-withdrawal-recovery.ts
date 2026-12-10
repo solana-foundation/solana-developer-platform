@@ -1,5 +1,5 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationWithdrawalRequest } from "@sdp/types/operations";
 
 /**
  * Where a withdrawal waiting on its provider request can reopen its position's exit. The parent
@@ -23,6 +23,23 @@ export function awaitsProviderRequest(operation: Operation): boolean {
     operation.status === "settling" &&
     operation.resourceRef?.kind === "earn.withdrawal_request"
   );
+}
+
+/**
+ * The provider request of a withdrawal whose payment window ended unpaid, as the API last
+ * recorded it (`expired_cancelable`), never a deadline compared with a clock: its shares can come
+ * back. Needs action and the record's Withdrawal requests read this one rule.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The expired request, or undefined for any other operation.
+ */
+export function expiredWithdrawalRequest(
+  operation: Operation
+): OperationWithdrawalRequest | undefined {
+  const request = operation.result?.withdrawalRequest;
+  return awaitsProviderRequest(operation) && request?.status === "expired_cancelable"
+    ? request
+    : undefined;
 }
 
 /**

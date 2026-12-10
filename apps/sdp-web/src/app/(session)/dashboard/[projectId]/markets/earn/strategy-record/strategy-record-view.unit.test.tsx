@@ -599,7 +599,8 @@ describe("EarnStrategyRecord", () => {
 
     await user.click(within(request("ready")).getByRole("button", { name: "Get shares back" }));
     expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();
-    // The section takes up the choice Needs action names rather than preparing another.
+    // The section takes up the choice waiting on the position rather than preparing another,
+    // though Needs action lists the unpaid request in its place.
     expect([...mocks.observed]).toEqual(["route-choice"]);
     expect(earnDashboardClient.withdraw).not.toHaveBeenCalled();
     expect(earnDashboardClient.refresh).not.toHaveBeenCalled();

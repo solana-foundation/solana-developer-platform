@@ -182,9 +182,9 @@ ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
 (from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
 promises neither payment nor return), Returning shares (`cancelling`), then
 Shares returned. A ready request offers a member who can write Get shares back,
-which opens the withdraw section in place: it adopts the route choice Needs
-action already names for its position, else prepares All as it opens
-(`earnWithdrawalRecoveryRequest`). A recovery is never requested up front, so
+which opens the withdraw section in place: it adopts the route choice already
+waiting on its position (`earnRouteChoicesByPosition`), else prepares All as it
+opens (`earnWithdrawalRecoveryRequest`). A recovery is never requested up front, so
 SDP answers `select_option` with the recovery beside any open exit, even for a
 position still holding shares; a lone recovery is prepared for review, since the
 member asked for it, and nothing moves until they submit it. Only a row with the
@@ -367,28 +367,42 @@ refusal. It stays a dialog because the position can be off the shelf, with no
 record page, and a hidden provider never traps an exit. A viewer gets none. Active
 positions on Strategies, which no longer lists the position, links to that
 movement's Activity row by the same rule (`firstRecoverableWithdrawal`), unless
-Needs action already lists a recovery its owner opened for that position.
+Needs action already shows a row for that position: its unpaid request, or a
+recovery its owner opened.
 
 Needs action (`earn-needs-you.ts`, read through `useEarnNeedsYouItems`, which
 lists nothing for a member who cannot write, and drawn by `EarnNeedsYouBlock`
-under the Strategies summary and on the Markets overview)
-lists what waits on a person,
-derived from the operations feed with no store of its own, where only the latest
-attempt counts: the latest deposit from a wallet into a strategy failed (one its
-owner cancelled does not count), or the latest withdrawal from a position waits
-on a recovery route (`select_option`). An item leaves on the read that resolves
-it or brings a newer attempt. A preparation closed unsigned is not listed:
-closing its section or review leaves it `prepared`, and nothing moved. A failed deposit
-links to its strategy's record, where Deposit is, while a shelf lists the
-strategy, else to its Activity row; a route to choose links to Activity, which
-opens its review. The Strategies tab label counts the items (`useHeaderTabCount`) while the holdings workspace
-is mounted, so on Strategies and Activity;
-Customers and Integration never read the feed and show none. The feed holds the
-newest page of history and any older page a reader loaded, so an older failure
-appears only once Activity loads its page. PRO-2711 adds one row per expired
-`resourceRef.id` from `result.withdrawalRequest`, with the wait measured from
-`sharesRecoverableAfter`. Only the label says Needs action. Files, components
-and message keys keep `needsYou`.
+under the Strategies summary and on the Markets overview) lists what waits on a
+person, derived from the operations feed with no store of its own:
+
+- Each custody withdrawal whose provider request ended unpaid
+  (`expiredWithdrawalRequest`, the rule behind the record's Shares ready), one
+  row per request whatever came after it on its position, waiting since
+  `sharesRecoverableAfter`. It leaves once its shares are returning or back; an
+  owner wallet's request is its owner's.
+- The latest deposit from a wallet into a strategy failed, or expired
+  unconfirmed (one its owner cancelled does not count).
+- The latest withdrawal from a position waits on a recovery route
+  (`select_option`), unless an unpaid request lists the position: that row
+  stands for it, and Get shares back takes the choice up
+  (`earnRouteChoicesByPosition`).
+
+An item leaves on the read that resolves it or brings a newer attempt. A
+preparation closed unsigned is not listed: closing its section or review leaves
+it `prepared`, and nothing moved. A row opens its strategy's record, where
+Deposit and Get shares back are, while a shelf lists the strategy, else its
+Activity row; a route to choose opens Activity, which opens its review.
+Strategies heads the block with its count ("2 actions required") and names each
+row's kind (Withdrawal not paid, Deposit failed, Deposit expired, Route needed)
+beside a chevron; the Markets overview keeps "Needs action" and its count over
+plain rows. Amounts carry their ticker (`formatMovementTickerAmount`), and lines
+name their wallet (`earnMovementWallet`), so the block waits for the wallet
+list. Waits round to the minute or hour (90 minutes reads 2h). The Strategies
+tab label counts the items (`useHeaderTabCount`) while the holdings workspace
+is mounted, so on Strategies and Activity; Customers and Integration never read
+the feed and show none. The feed holds the newest page of history and any older
+page a reader loaded, so an older failure appears only once Activity loads its
+page. Files, components and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh

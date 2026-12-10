@@ -1,6 +1,6 @@
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationWithdrawalRequest } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
-import { earnNeedsYouItems } from "./earn-needs-you";
+import { earnNeedsYouItems, earnRouteChoicesByPosition } from "./earn-needs-you";
 
 function operation(overrides: Partial<Operation>): Operation {
   return {
@@ -34,7 +34,7 @@ const failedDeposit = (overrides: Partial<Operation> = {}) =>
   operation({
     id: "failed",
     status: "failed",
-    error: { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" },
+    error: { code: "FEE_BALANCE", message: "The wallet was short of SOL for the fee." },
     ...overrides,
   });
 
@@ -48,11 +48,122 @@ const withdrawal = (id: string, positionId: string, overrides: Partial<Operation
     ...overrides,
   });
 
+/** A custody withdrawal whose provider request SDP last recorded in `status`. */
+const queued = (
+  id: string,
+  status: OperationWithdrawalRequest["status"],
+  overrides: Partial<Operation> = {},
+  request: Partial<OperationWithdrawalRequest> = {}
+) =>
+  withdrawal(id, "position", {
+    status: "settling",
+    nextAction: { type: "wait", reason: "Waiting for the provider" },
+    resourceRef: { kind: "earn.withdrawal_request", id: `request-${id}` },
+    result: {
+      positionId: "position",
+      source: { walletId: "wallet" },
+      signature: "signature",
+      settledAmount: null,
+      withdrawalRequest: {
+        status,
+        paymentCanStartAt: "2026-09-05T10:12:00Z",
+        sharesRecoverableAfter: "2026-09-12T10:12:00Z",
+        ...request,
+      },
+      settlementOutcome: null,
+    },
+    createdAt: "2026-09-05T10:12:00Z",
+    updatedAt: "2026-09-12T10:13:00Z",
+    ...overrides,
+  });
+
 describe("earnNeedsYouItems", () => {
   it("lists a failed deposit from the time it failed", () => {
     expect(earnNeedsYouItems([failedDeposit()])).toEqual([
       { operation: failedDeposit(), reason: "deposit_failed", since: "2026-11-12T00:05:00Z" },
     ]);
+  });
+
+  it("lists a deposit whose transaction expired unconfirmed as expired, not failed", () => {
+    const expired = failedDeposit({
+      error: { code: "TRANSACTION_EXPIRED", message: "The signed transaction expired" },
+    });
+    expect(earnNeedsYouItems([expired])).toEqual([
+      { operation: expired, reason: "deposit_expired", since: "2026-11-12T00:05:00Z" },
+    ]);
+  });
+
+  it("lists an unpaid request from the end of its payment window, beside a newer waiting one", () => {
+    // The design's case: a request on the position that ended unpaid, then a newer one still
+    // waiting on payment. Only the first waits on someone, and it lists though it isn't latest.
+    const unpaid = queued("unpaid", "expired_cancelable");
+    const waiting = queued(
+      "waiting",
+      "pending",
+      { createdAt: "2026-09-19T09:00:00Z", updatedAt: "2026-09-19T09:01:00Z" },
+      { paymentCanStartAt: "2026-09-19T09:00:00Z", sharesRecoverableAfter: null }
+    );
+    expect(earnNeedsYouItems([waiting, unpaid])).toEqual([
+      { operation: unpaid, reason: "withdrawal_not_paid", since: "2026-09-12T10:12:00Z" },
+    ]);
+  });
+
+  it("lists each unpaid request on a position, and dates one SDP has not observed by its update", () => {
+    const first = queued("first", "expired_cancelable");
+    const second = queued(
+      "second",
+      "expired_cancelable",
+      { createdAt: "2026-09-06T00:00:00Z", updatedAt: "2026-09-14T00:00:00Z" },
+      { sharesRecoverableAfter: null }
+    );
+    expect(earnNeedsYouItems([second, first])).toEqual([
+      { operation: first, reason: "withdrawal_not_paid", since: "2026-09-12T10:12:00Z" },
+      { operation: second, reason: "withdrawal_not_paid", since: "2026-09-14T00:00:00Z" },
+    ]);
+  });
+
+  it.each<[string, Operation]>([
+    ["still waits on payment", queued("pending", "pending")],
+    ["is in its payment window", queued("fulfillable", "fulfillable")],
+    ["is returning its shares", queued("cancelling", "cancelling")],
+    ["closed with an outcome SDP is checking", queued("closed", "closed_or_unknown")],
+    [
+      "had its shares returned",
+      queued("returned", "cancelled", { status: "cancelled", nextAction: null }),
+    ],
+    [
+      "belongs to an owner wallet",
+      queued("owner", "expired_cancelable", {
+        result: {
+          positionId: "position",
+          source: { ownerAddress: "owner" },
+          signature: "signature",
+          settledAmount: null,
+          withdrawalRequest: {
+            status: "expired_cancelable",
+            paymentCanStartAt: null,
+            sharesRecoverableAfter: "2026-09-12T10:12:00Z",
+          },
+          settlementOutcome: null,
+        },
+      }),
+    ],
+  ])("lists no request that %s", (_, request) => {
+    expect(earnNeedsYouItems([request])).toEqual([]);
+  });
+
+  it("lists a route choice on a position an unpaid request lists once, as that request", () => {
+    const unpaid = queued("unpaid", "expired_cancelable");
+    const choice = withdrawal("choice", "position", { createdAt: "2026-12-01T00:00:00Z" });
+    const elsewhere = withdrawal("elsewhere", "other", { createdAt: "2026-12-02T00:00:00Z" });
+    expect(earnNeedsYouItems([elsewhere, choice, unpaid])).toEqual([
+      { operation: unpaid, reason: "withdrawal_not_paid", since: "2026-09-12T10:12:00Z" },
+      { operation: elsewhere, reason: "choose_route", since: "2026-12-02T00:00:00Z" },
+    ]);
+    // Get shares back still answers the choice its row stands for.
+    const choices = earnRouteChoicesByPosition([elsewhere, choice, unpaid]);
+    expect(choices.get("position")).toBe(choice);
+    expect(choices.get("other")).toBe(elsewhere);
   });
 
   it.each<[string, Operation["status"]]>([

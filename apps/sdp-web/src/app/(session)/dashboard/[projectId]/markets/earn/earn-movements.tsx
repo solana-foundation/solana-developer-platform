@@ -33,13 +33,8 @@ import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/l
 import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
-import {
-  formatIntentAmount,
-  formatOperationAmount,
-  formatTokenValue,
-  shortenMarketAddress,
-} from "./earn-format";
-import { type EarnFundingWallet, walletDisplayName } from "./earn-funding-wallets";
+import { formatIntentAmount, formatOperationAmount, formatTokenValue } from "./earn-format";
+import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
 import {
   EARN_MOVEMENTS_PAGE_SIZE,
   type EarnMovementQuery,
@@ -101,29 +96,6 @@ interface EarnActivityRow {
 }
 
 /**
- * The wallet a movement moves: a deposit's source, or the source SDP recorded for a withdrawal,
- * else its position's custody wallet. A custody wallet reads by its label, else its address; an
- * owner wallet by its address. Only Solana addresses render, never an SDP id.
- */
-function movementWallet(
-  operation: Operation,
-  position: Pick<EarnVaultPosition, "custodyWalletId"> | undefined,
-  walletById: ReadonlyMap<string, EarnFundingWallet>
-): string {
-  const source =
-    operation.intent.kind === "earn.deposit"
-      ? operation.intent.source
-      : (operation.result?.source ??
-        (position === undefined ? undefined : { walletId: position.custodyWalletId }));
-  if (source === undefined) return "—";
-  if ("ownerAddress" in source) return shortenMarketAddress(source.ownerAddress);
-  const wallet = walletById.get(source.walletId);
-  return wallet === undefined
-    ? "—"
-    : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
-}
-
-/**
  * Why a movement stands where it does: where work in flight is, why it failed, or what a recovery
  * or cancellation gave back. A delivery needs none: Amount shows what arrived.
  */
@@ -170,7 +142,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     : formatIntentAmount(operation.intent, locale, t);
   const mint = token?.mint ?? holding.position?.tokenMint;
   const direction = t(DIRECTION_LABELS[operation.kind]);
-  const wallet = movementWallet(operation, holding.position, walletById);
+  const wallet = earnMovementWallet(operation, holding.position, walletById, "—");
   return {
     operation,
     asset: mint === undefined ? strategy && earnStrategyAsset(strategy) : earnMintAsset(mint),
