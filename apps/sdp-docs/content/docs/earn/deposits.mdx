@@ -20,6 +20,10 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
 | `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
 
+If a deposit funded in the strategy's deposit token can't fit in one Solana
+transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
+to `transaction_too_large`. If you set `feePayer`, retry without it.
+
 On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
 USDT. Set `amount.mint` to the token you fund with. If it differs from the
 strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
