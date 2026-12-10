@@ -259,6 +259,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   // so the amount and any terms quoted for it go before Review can send them.
   if (values.amountMint !== null && values.amountMint !== tokenMint) {
     form.setFields({ amount: "", amountMint: null });
+    // react-doctor-disable-next-line react-doctor/no-prop-callback-in-render -- edited() sets this component's own preparation state: the store-previous-value pattern
     section.edited();
   }
   const swapOutputMint =
