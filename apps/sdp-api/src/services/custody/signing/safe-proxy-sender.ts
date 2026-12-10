@@ -61,7 +61,9 @@ function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
   if (env.K_SERVICE === undefined) {
     const port = localPortSchema.safeParse(env.SDP_SAFE_PROXY_PORT);
     if (!port.success) {
-      throw new Error("SDP_SAFE_PROXY_PORT is required off Cloud Run (a TCP port)");
+      throw new Error(
+        "SDP_SAFE_PROXY_PORT is required off Cloud Run (a TCP port); `pnpm dev` and `pnpm dev:api` start Safe Proxy and set it"
+      );
     }
     const caller: SafeProxyCaller = isCronDisabled(env) ? "api" : "cron";
     return {
