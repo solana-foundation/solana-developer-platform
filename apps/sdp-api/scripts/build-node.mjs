@@ -72,8 +72,6 @@ const banner =
 const entryPoints = {
   server: "src/server.ts",
   migrate: "scripts/migrate-postgres.mjs",
-  // configure.js generates a self-hosted .env in the terminal from the prebuilt image.
-  configure: "scripts/configure.ts",
   // ephemeral-db.js creates/drops per-PR databases from the prebuilt image (PRO-1767).
   "ephemeral-db": "scripts/ephemeral-db.mjs",
   // incident-ops.js runs the allowlisted incident scripts (sponsorship kill switch,

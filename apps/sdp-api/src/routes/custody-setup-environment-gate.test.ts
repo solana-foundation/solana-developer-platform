@@ -362,24 +362,26 @@ describe("Custody setup by project environment", () => {
         id: "wallet_setup_gate_managed",
         address: TEST_SOLANA_ADDRESSES.wallet2,
       }),
+      () => ({ status: 200, body: { data: [] } }),
+      () => ({ status: 200, body: { data: [], next_cursor: null } }),
       privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS })
     );
 
     const managed = await createManagedWallet("sandbox", "privy", "gate-privy-first");
 
     expect(managed.status).toBe(201);
-    vi.mocked(fetch)
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValueOnce(Response.json({ data: [], next_cursor: null }))
-      .mockResolvedValueOnce(Response.json({ error: "wallet not found" }, { status: 404 }));
     const connectionId = await submittedConnectionId(await submit("sandbox", "gate-sandbox-byok"));
     const completed = await complete("sandbox", connectionId);
 
     expect(completed.status).toBe(200);
+    const byok = { provider: "privy", appId: APP_ID, appSecret: SUBMISSION_BODY.fields.appSecret };
     expect(sent.map(({ credential }) => credential)).toEqual([
       { provider: "privy", appId: "managed-privy-app-id", appSecret: "managed-privy-app-secret" },
-      { provider: "privy", appId: APP_ID, appSecret: SUBMISSION_BODY.fields.appSecret },
+      byok,
+      byok,
+      byok,
     ]);
+    expect(fetch).not.toHaveBeenCalled();
     expect(await completed.json()).toEqual(completionBody("sandbox", connectionId));
     expect(
       await getDb(env).queryMany(
@@ -505,7 +507,7 @@ describe("Custody setup by project environment", () => {
 
   it("creates the project's one local wallet at the deployment key's address, and answers a second create with 409", async () => {
     const key = await generateTestLocalCustodyKey();
-    env.SDP_DEPLOYMENT_MODE = "self_hosted";
+    env.SDP_DEPLOYMENT_MODE = "local";
     env.CUSTODY_PRIVATE_KEY = key.privateKeyBase58;
 
     const created = await createManagedWallet("sandbox", "local", "gate-local-first");
@@ -539,7 +541,7 @@ describe("Custody setup by project environment", () => {
     ]);
   });
 
-  it("refuses a local wallet outside a self-hosted deployment, even with a key set", async () => {
+  it("refuses a local wallet in a managed deployment, even with a key set", async () => {
     env.CUSTODY_PRIVATE_KEY = (await generateTestLocalCustodyKey()).privateKeyBase58;
 
     const response = await createManagedWallet("sandbox", "local", "gate-local-managed-deployment");

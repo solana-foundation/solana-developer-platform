@@ -155,6 +155,7 @@ describe("pollRingsIndexing", () => {
       scope: "project",
       source: "stored",
       stored,
+      credentialFingerprint: null,
       displayMetadata: {},
       version: 1,
       rotatedFromId: null,

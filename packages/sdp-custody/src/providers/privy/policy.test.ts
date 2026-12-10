@@ -1,9 +1,10 @@
 import { aroundEach, describe, expect, it } from "vitest";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
+import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 import { readPrivyWalletPolicy } from "./policy";
 
-const CREDENTIAL = { appId: "app", appSecret: "secret" };
+const CREDENTIAL = wireSender("privy");
 
 function readAgainst(answer: Response) {
   stubProviderFetch().mockResolvedValueOnce(answer);
@@ -23,7 +24,7 @@ describe("Privy wallet policy inspection", () => {
 
     expect(await readPrivyWalletPolicy(CREDENTIAL, "privy_wallet-1")).toEqual(expected);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      "https://api.privy.io/v1/wallets/wallet-1",
+      `${TEST_PROVIDER_ORIGIN}/v1/wallets/wallet-1`,
       expect.objectContaining({ redirect: "error" })
     );
   });

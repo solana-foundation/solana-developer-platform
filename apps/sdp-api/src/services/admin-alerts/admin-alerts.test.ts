@@ -15,6 +15,7 @@ import { createSystemAuditService, type SystemAuditLogEntry } from "@/services/a
 import { ALL_API_KEY_GRANTS, TEST_API_KEY, TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -347,7 +348,7 @@ describe("admin alert emails (HOO-2299)", () => {
           headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
           body: JSON.stringify({
             name: "ci-deployer",
-            grants: ["projects.read"],
+            grants: ["integrations.read"],
             walletScope: "all",
           }),
         },
@@ -378,7 +379,11 @@ describe("admin alert emails (HOO-2299)", () => {
         {
           method: "POST",
           headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "leaked", grants: ["projects.read"], walletScope: "all" }),
+          body: JSON.stringify({
+            name: "leaked",
+            grants: ["integrations.read"],
+            walletScope: "all",
+          }),
         },
         env
       );
@@ -418,7 +423,11 @@ describe("admin alert emails (HOO-2299)", () => {
         {
           method: "POST",
           headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "dev-key", grants: ["projects.read"], walletScope: "all" }),
+          body: JSON.stringify({
+            name: "dev-key",
+            grants: ["integrations.read"],
+            walletScope: "all",
+          }),
         },
         env
       );
@@ -932,16 +941,23 @@ describe("admin alert emails (HOO-2299)", () => {
         const db = getDb(env);
         await db.execute(
           `INSERT INTO provider_credentials (id, organization_id, project_id, provider, label,
-             scope, source, storage_backend, encrypted_secret_payload, status,
-             credential_version, created_by)
+             scope, source, storage_backend, encrypted_secret_payload, credential_fingerprint,
+             status, credential_version, created_by)
            VALUES ('pcred_policy', ?, ?, 'fireblocks', 'Fireblocks', 'project', 'stored',
-             'encrypted_db', 'not-read', 'active', 1, ?)`,
-          [ORGANIZATION_ID, PRODUCTION_PROJECT, TEST_USER.id]
+             'encrypted_db', 'not-read', ?, 'active', 1, ?)`,
+          [
+            ORGANIZATION_ID,
+            PRODUCTION_PROJECT,
+            testCredentialFingerprint("fireblocks", "pcred_policy"),
+            TEST_USER.id,
+          ]
         );
         await db.execute(
           `INSERT INTO custody_connections (id, organization_id, project_id, provider, scope,
-             provider_credential_id, provider_credential_scope_key, status, created_by)
-           VALUES ('cconn_policy', ?, ?, 'fireblocks', 'project', 'pcred_policy', ?, 'pending', ?)`,
+             provider_credential_id, provider_credential_scope_key, fireblocks_vault_account_id,
+             status, created_by)
+           VALUES ('cconn_policy', ?, ?, 'fireblocks', 'project', 'pcred_policy', ?, '1',
+             'pending', ?)`,
           [ORGANIZATION_ID, PRODUCTION_PROJECT, PRODUCTION_PROJECT, TEST_USER.id]
         );
         await db.execute(

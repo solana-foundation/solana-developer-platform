@@ -199,6 +199,7 @@ export async function createRingsConnection(
         source: "stored",
         stored,
         displayMetadata: compactMetadata(displayMetadata),
+        credentialFingerprint: null,
         version: 1,
         rotatedFromId: null,
         idempotencyKey: connectionId,

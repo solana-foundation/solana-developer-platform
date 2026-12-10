@@ -15,10 +15,10 @@
 
 `src/app/layout.tsx` loads the design's faces from `packages/sdp-design-tokens/src/assets/fonts` with `next/font/local`, as sdp-web does, under the variable names `tokens.css` reads:
 
-| Variable      | Font                                           | Usage                                        |
-| ------------- | ---------------------------------------------- | -------------------------------------------- |
-| `--font-sans` | Season Sans 400 and 500 (`--font-season-sans`) | All text: body, headings, nav, labels        |
-| `--font-mono` | Geist Mono, variable (`--font-geist-mono`)     | Inline code, code blocks, the `.env` preview |
+| Variable      | Font                                           | Usage                                 |
+| ------------- | ---------------------------------------------- | ------------------------------------- |
+| `--font-sans` | Season Sans 400 and 500 (`--font-season-sans`) | All text: body, headings, nav, labels |
+| `--font-mono` | Geist Mono, variable (`--font-geist-mono`)     | Inline code, code blocks              |
 
 Season Sans ships 400 and 500 only, so cap `font-weight` at 500. `html` sets `font-synthesis-weight: none` so the browser never fakes a bold, and `strong`, `b` and `th` are 500 inside `.sdp-docs-shell`.
 

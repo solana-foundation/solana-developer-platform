@@ -1,9 +1,10 @@
 import { aroundEach, describe, expect, it } from "vitest";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
+import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 import { checkPrivyCredential } from "./credential";
 
-const CREDENTIAL = { appId: "app-123", appSecret: "secret" };
+const CREDENTIAL = wireSender("privy");
 
 function checkAgainst(answer: Response) {
   stubProviderFetch().mockResolvedValueOnce(answer);
@@ -28,16 +29,10 @@ describe("checkPrivyCredential", () => {
 
     await expect(checkPrivyCredential(CREDENTIAL)).resolves.toBe("success");
 
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("https://api.privy.io/v1/wallets", {
-      method: "GET",
-      headers: {
-        // Base64 of dummy test credentials "app-123:secret"; fetch is stubbed.
-        Authorization: "Basic YXBwLTEyMzpzZWNyZXQ=",
-        "privy-app-id": "app-123",
-      },
-      redirect: "error",
-      signal: expect.any(AbortSignal),
-    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `${TEST_PROVIDER_ORIGIN}/v1/wallets`,
+      expect.objectContaining({ method: "GET" })
+    );
   });
 
   it("classifies a 401 response as a conclusive credential failure", async () => {

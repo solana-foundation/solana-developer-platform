@@ -295,7 +295,7 @@
     "missingApiKeyIdForRotation": "Missing API key id for rotation.",
     "apiKeyRotated": "API key rotated. Previous key remains valid until {deadline}.",
     "apiKeyRotateFailed": "Rotate failed: {error}",
-    "providerLocalDescription": "Self-hosted signer: each project gets its own Ed25519 keypair.",
+    "providerLocalDescription": "Local signer: each project gets its own Ed25519 keypair.",
     "providerPrivyDescription": "Hosted wallet infrastructure for API signing.",
     "providerFireblocksDescription": "MPC custody with vault-based wallet controls.",
     "providerCoinbaseCdpDescription": "Programmatic wallet provisioning through Coinbase CDP.",
@@ -729,7 +729,11 @@
       },
       "projects": {
         "label": "Projects",
-        "description": "Projects and provider availability."
+        "description": "Projects."
+      },
+      "integrations": {
+        "label": "Integrations",
+        "description": "The integrations catalog and its providers."
       },
       "members": {
         "label": "Members",

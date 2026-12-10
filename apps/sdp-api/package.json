@@ -60,7 +60,6 @@
     "@sdp/custody": "workspace:*",
     "@sdp/dvp": "workspace:*",
     "@sdp/earn": "workspace:*",
-    "@sdp/env-config": "workspace:*",
     "@sdp/fee-payment": "workspace:*",
     "@sdp/hastra": "workspace:*",
     "@sdp/helius-rings": "workspace:*",

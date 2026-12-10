@@ -1,7 +1,7 @@
 import { type Address, isAddress } from "@solana/kit";
 import type { z } from "zod";
-import { ProviderCallError, parseAnswer } from "#/outcome";
-import type { CreateWalletRequest, ProviderRequest, Send } from "#/provider";
+import { parseAnswer, UnattributedCallError } from "#/outcome";
+import type { CreateWalletRequest, ProviderRequest, Send, Sender } from "#/provider";
 import { SigningError, type SigningErrorCode } from "#/signing";
 import {
   PRIVY_WALLETS_PATH,
@@ -9,7 +9,6 @@ import {
   privyExternalWalletPath,
   privyWalletRecordSchema,
 } from "./api";
-import { createPrivySender, type PrivyCredential } from "./sender";
 
 const PRIVY_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -69,13 +68,12 @@ export async function createPrivyWallet(
 
 /** The wallet Privy holds under SDP's external id, or null when it holds none. */
 export async function findPrivyWalletByExternalId(
-  credential: PrivyCredential,
+  sender: Sender,
   externalId: string
 ): Promise<ProvisionPrivyResult | null> {
   if (!PRIVY_EXTERNAL_ID_PATTERN.test(externalId)) {
     throw new SigningError("Privy external wallet ID is invalid", "INVALID_REQUEST");
   }
-  const sender = createPrivySender(credential);
   return findPrivyWallet(
     (request) => sender(request, AbortSignal.timeout(PRIVY_REQUEST_TIMEOUT_MS)),
     externalId
@@ -131,7 +129,7 @@ async function privyRequest<T>(request: () => Promise<T>): Promise<T> {
 }
 
 function privyCallError(cause: unknown): SigningError {
-  const status = cause instanceof ProviderCallError ? cause.httpStatus : null;
+  const status = cause instanceof UnattributedCallError ? cause.httpStatus : null;
   if (status !== null && (status < 200 || status >= 300)) {
     return new SigningError(`Privy API error: ${status}`, privyErrorStatusCode(status));
   }

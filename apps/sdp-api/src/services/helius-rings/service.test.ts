@@ -275,6 +275,7 @@ describe("HeliusRingsService", () => {
       scope: "project",
       source: "stored",
       stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "test-only" },
+      credentialFingerprint: null,
       displayMetadata: {},
       version: 1,
       rotatedFromId: null,

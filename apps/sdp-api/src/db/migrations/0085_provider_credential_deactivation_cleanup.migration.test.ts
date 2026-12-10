@@ -7,6 +7,7 @@ import {
   runPostgresMigrations,
   splitSqlStatements,
 } from "@/scripts/lib/run-postgres-migrations.mjs";
+import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { adminDatabaseUrl as databaseUrl, env } from "@/test/helpers/env";
 import { seedOrgProject } from "@/test/helpers/migration-db";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -34,11 +35,11 @@ async function insertCredential(params: {
   await client.query(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source, storage_backend,
-       secret_ref, secret_version_ref, encrypted_secret_payload, status,
+       secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
        deactivated_at, secret_retention_expires_at, rotated_from_provider_credential_id,
        last_failure_code, created_by
      ) VALUES ($1, 'org_cleanup_0085', 'proj_cleanup_0085', 'privy', 'Privy', 'project', $2, $3,
-       $4, $5, $6, $7, $8, $9, $10, $11, 'user_cleanup_0085')`,
+       $4, $5, $6, $7, $8, $9, $10, $11, $12, 'user_cleanup_0085')`,
     [
       params.id,
       backend === "runtime_env" ? "runtime" : "stored",
@@ -48,6 +49,7 @@ async function insertCredential(params: {
         ? `projects/p/secrets/${params.id}/versions/7`
         : null,
       backend === "encrypted_db" ? "v2.ciphertext" : null,
+      testCredentialFingerprint("privy", params.id),
       params.status,
       params.status === "deactivated" ? retentionExpiresAt : null,
       params.retained ? retentionExpiresAt : null,

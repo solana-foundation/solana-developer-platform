@@ -1,8 +1,7 @@
 import { assertValidAddress } from "@sdp/solana/address";
 import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
-import { AppError, badRequest } from "@/lib/errors";
+import { badRequest, forbidden } from "@/lib/errors";
 import { success } from "@/lib/response";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { createComplianceService } from "@/services/compliance/service";
 import {
@@ -45,12 +44,7 @@ export async function screenAddress(c: ValidatedBodyContext<typeof screenAddress
   );
 
   if (enabledComplianceProviders.length === 0) {
-    throw new AppError(
-      "FORBIDDEN",
-      isSelfHostedDeployment(c.env)
-        ? "Compliance screening requires at least one configured compliance provider (set RANGE_API_KEY, ELLIPTIC_API_TOKEN, TRM_API_KEY, or CHAINALYSIS_API_KEY)."
-        : "Compliance screening requires manual provider activation for this organization."
-    );
+    throw forbidden("No compliance provider is enabled for this project.");
   }
 
   for (const provider of enabledComplianceProviders) {

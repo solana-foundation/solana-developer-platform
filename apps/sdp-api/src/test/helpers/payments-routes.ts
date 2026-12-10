@@ -23,6 +23,7 @@ import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budge
 import * as tokenAccounts from "@/routes/payments/token-accounts";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { clerkAdminHeaders } from "@/test/helpers/clerk-member";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
@@ -223,6 +224,14 @@ export async function updateSeededWalletPublicKey(publicKey: string): Promise<vo
     .prepare("UPDATE custody_wallets SET public_key = ? WHERE wallet_id = ?")
     .bind(publicKey, TEST_WALLET_ID)
     .run();
+}
+
+export function testAdminSessionHeaders(): Promise<Record<string, string>> {
+  return clerkAdminHeaders(env, getDb(env), {
+    userId: TEST_USER.id,
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+  });
 }
 
 export async function seedCachedKey(override: Partial<SeededApiKey>): Promise<void> {

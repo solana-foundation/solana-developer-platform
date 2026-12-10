@@ -2,7 +2,7 @@ import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type ProposalAnswer, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
+import { type ProposalAnswer, parseAnswer, type Transfer, UnattributedCallError } from "#/outcome";
 import type {
   CustodyProviderDefinition,
   CustodyVault,
@@ -136,7 +136,10 @@ export const fireblocksProvider = {
       if (response.status === 404) return null;
       const transaction = parseAnswer(fireblocksTransactionSchema, response);
       if (!isRequestOf(transaction, ref, FIREBLOCKS_TRANSFER_OPERATION, assetId, wallet)) {
-        throw new ProviderCallError("conflict", response.status);
+        throw new UnattributedCallError(
+          { kind: "conflict", reason: "other_request" },
+          response.status
+        );
       }
       return fireblocksTransfer(transaction);
     },
@@ -176,13 +179,13 @@ export const fireblocksProvider = {
   },
   createWallet: (send, request) => createFireblocksVaultWallet(send, request, delay),
   vaults: {
-    async read(send, vaultId, assetId): Promise<CustodyVault> {
+    async read(send, vaultId, nativeAsset): Promise<CustodyVault> {
       const response = await send({ method: "GET", path: fireblocksVaultPath(vaultId) });
       if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
       const parsed = fireblocksVaultSchema.safeParse(response.body);
       if (!parsed.success)
         throw new SigningError("Invalid Fireblocks vault response", "PROVIDER_NOT_CONFIGURED");
-      const vault = fireblocksVault(parsed.data, assetId);
+      const vault = fireblocksVault(parsed.data, nativeAsset);
       if (vault.id !== vaultId)
         throw new SigningError("Fireblocks vault identity mismatch", "CONFLICT");
       return vault;
@@ -199,9 +202,9 @@ async function signingRequest(
   const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
   if (response.status === 404) return null;
   const transaction = parseAnswer(fireblocksTransactionSchema, response);
-  const assetId = custodyClusterConfig().fireblocks.nativeAsset;
-  if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, assetId, wallet)) {
-    throw new ProviderCallError("conflict", response.status);
+  const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
+  if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, nativeAsset, wallet)) {
+    throw new UnattributedCallError({ kind: "conflict", reason: "other_request" }, response.status);
   }
   return transaction;
 }

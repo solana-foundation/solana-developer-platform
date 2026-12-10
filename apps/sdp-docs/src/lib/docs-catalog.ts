@@ -106,8 +106,7 @@ export type CustodyProviderEntry = {
 
 /**
  * The custody providers `<CustodyProviderTable />` lists, in display order.
- * Local signing is left out: it runs only in a self-hosted deployment, which
- * the self-hosting pages cover. Names repeat `CUSTODY_PROVIDER_CATALOG_BY_ID`
+ * Local signing is left out: it runs only in a local deployment. Names repeat `CUSTODY_PROVIDER_CATALOG_BY_ID`
  * labels because this file stays free of runtime workspace imports.
  */
 export const DOCS_CUSTODY_PROVIDERS = {
@@ -193,7 +192,8 @@ export const DOCS_ACTION_MODULES = {
   wallets: "Custody wallets and their balances",
   compliance: "Address screening",
   api_keys: "API keys",
-  projects: "Projects and provider availability",
+  projects: "Projects",
+  integrations: "The integrations catalog and its providers",
   members: "Organization and project members",
   organizations: "Organization settings and provider access",
   feedback: "Dashboard feedback to the SDP team",
