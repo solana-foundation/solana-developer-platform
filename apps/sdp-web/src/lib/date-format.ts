@@ -2,9 +2,10 @@
  * Locale-aware date formatting for display, in the viewer's zone (`useTimeZone` or
  * `getRequestTimeZone`), so the server render and hydration agree. Missing or unparseable input
  * is null, so the caller shows its own translated placeholder. Formatters are cached per locale,
- * zone and style.
+ * zone and style. Known legacy SDP timestamp values are read as UTC.
  */
 
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 
 type Timestamp = number | string | null | undefined;
@@ -26,7 +27,6 @@ const STYLE_OPTIONS = {
 type DateFormatStyle = keyof typeof STYLE_OPTIONS;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
-const instantSchema = z.iso.datetime({ offset: true });
 
 function formatter(locale: string, timeZone: string, style: DateFormatStyle): Intl.DateTimeFormat {
   const key = `${locale}|${timeZone}|${style}`;
@@ -40,14 +40,7 @@ function formatter(locale: string, timeZone: string, style: DateFormatStyle): In
 
 function timestampMilliseconds(timestamp: Timestamp): number | null {
   if (timestamp === null || timestamp === undefined) return null;
-  let time: number;
-  if (typeof timestamp === "number") {
-    time = timestamp;
-  } else {
-    const instant = instantSchema.safeParse(timestamp);
-    if (!instant.success) return null;
-    time = Date.parse(instant.data);
-  }
+  const time = typeof timestamp === "number" ? timestamp : parseStoredTimestamp(timestamp);
   return Number.isNaN(new Date(time).getTime()) ? null : time;
 }
 

@@ -3,6 +3,7 @@
 import { addDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
 import type { Counterparty, CounterpartyAccount } from "@sdp/types/counterparties";
 import type { PaymentTransferSummary } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
@@ -81,18 +82,25 @@ function summarizePayouts(transfers: PaymentTransferSummary[]) {
     (transfer) => SETTLED_STATUSES.has(transfer.status) && !isInbound(transfer)
   );
   const totals = new Map<string, string>();
+  let lastPaidAtMs: number | undefined;
   for (const transfer of payouts) {
+    if (transfer.createdAt !== undefined) {
+      const createdAtMs = parseStoredTimestamp(transfer.createdAt);
+      if (
+        Number.isFinite(createdAtMs) &&
+        (lastPaidAtMs === undefined || createdAtMs > lastPaidAtMs)
+      ) {
+        lastPaidAtMs = createdAtMs;
+      }
+    }
+
     const token = resolveTransferTokenLabel(transfer.token);
     const amount = transfer.amount?.trim();
     if (token === undefined || amount === undefined || !isDecimalString(amount)) continue;
     const total = totals.get(token);
     totals.set(token, total === undefined ? amount : addDecimalAmounts(total, amount));
   }
-  const lastPaidAt = payouts
-    .flatMap((transfer) => (transfer.createdAt ? [transfer.createdAt] : []))
-    .sort()
-    .at(-1);
-  return { count: payouts.length, totals, lastPaidAt };
+  return { count: payouts.length, totals, lastPaidAtMs };
 }
 
 const DAY_MS = 86_400_000;
@@ -101,9 +109,9 @@ const DAY_MS = 86_400_000;
  * When the latest payment went out, in days as the design reads it ("2 days ago", "yesterday");
  * past a month the date says it better.
  */
-function lastPaidLabel(iso: string, locale: string, timeZone: string): string {
-  const days = Math.round((new Date(iso).getTime() - Date.now()) / DAY_MS);
-  if (Math.abs(days) > 30) return formatDate(locale, timeZone, iso) ?? iso;
+function lastPaidLabel(timestampMs: number, locale: string, timeZone: string): string | null {
+  const days = Math.round((timestampMs - Date.now()) / DAY_MS);
+  if (Math.abs(days) > 30) return formatDate(locale, timeZone, timestampMs);
   return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(days, "day");
 }
 
@@ -220,11 +228,17 @@ function ContactRecord({
           )}
         </DetailRow>
         <DetailRow label={t("DashboardPayments.counterparty.detail.lastPaid")}>
-          {summary.lastPaidAt === undefined ? (
-            notPaid(t("DashboardPayments.counterparty.detail.neverPaid"))
+          {summary.lastPaidAtMs === undefined ? (
+            notPaid(
+              t(
+                summary.count === 0
+                  ? "DashboardPayments.counterparty.detail.neverPaid"
+                  : "DashboardPayments.counterparty.detail.paymentsNotLoaded"
+              )
+            )
           ) : (
-            <span title={formatDateTime(locale, timeZone, summary.lastPaidAt) ?? undefined}>
-              {lastPaidLabel(summary.lastPaidAt, locale, timeZone)}
+            <span title={formatDateTime(locale, timeZone, summary.lastPaidAtMs) ?? undefined}>
+              {lastPaidLabel(summary.lastPaidAtMs, locale, timeZone)}
             </span>
           )}
         </DetailRow>

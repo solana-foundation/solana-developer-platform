@@ -73,6 +73,25 @@ describe("0267 timestamp helpers", () => {
     ]);
   });
 
+  it("leaves bad stored dates out of tolerant reads while the strict parser still rejects them", async () => {
+    await client.query(migrationSql);
+
+    const { rows } = await client.query(`
+      SELECT sdp_format_timestamp(sdp_try_parse_timestamp('2026-03-08T03:30:00-07:00')) AS valid,
+             sdp_try_parse_timestamp('bad') AS invalid_shape,
+             sdp_try_parse_timestamp('2026-02-31T12:00:00Z') AS invalid_date,
+             sdp_try_parse_timestamp(NULL) AS absent
+    `);
+    expect(rows).toEqual([
+      { valid: "2026-03-08T10:30:00.000Z", invalid_shape: null, invalid_date: null, absent: null },
+    ]);
+    await expectSqlstate(
+      client,
+      () => client.query("SELECT sdp_parse_timestamp('2026-02-31T12:00:00Z')"),
+      "22008"
+    );
+  });
+
   it("keeps the previous revision's prepared results compatible with canonical defaults", async () => {
     await client.query(`
       ALTER TABLE schema_migrations ALTER COLUMN applied_at SET DEFAULT timezone('UTC', now())::text

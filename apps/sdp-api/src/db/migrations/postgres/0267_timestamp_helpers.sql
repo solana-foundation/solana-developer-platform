@@ -31,6 +31,21 @@ BEGIN
 END;
 $$;
 
+-- Report and sweep past unreadable legacy values without accepting them as
+-- valid instants. Keep the strict parser for data repair and write validation.
+-- PostgreSQL 16 cannot open the exception handler's subtransaction in parallel.
+CREATE FUNCTION sdp_try_parse_timestamp(value TEXT)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql IMMUTABLE STRICT
+AS $$
+BEGIN
+  RETURN sdp_parse_timestamp(value);
+EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow
+               OR invalid_time_zone_displacement_value THEN
+  RETURN NULL;
+END;
+$$;
+
 -- Serialize a typed instant with the same precision and zone as Date.toISOString.
 CREATE FUNCTION sdp_format_timestamp(value TIMESTAMPTZ)
 RETURNS TEXT

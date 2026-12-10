@@ -27,6 +27,9 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   conversion after the column is migrated. Check query plans as the runtime
   role before adding a conversion to an indexed predicate. Use
   `sdp_format_timestamp` when SQL needs to emit UTC text with milliseconds.
+  For reports and worker scans, `sdp_try_parse_timestamp` lets valid rows
+  proceed when a stored value is unreadable. Check the original column for
+  `NULL` when it means no deadline.
 - **API.** Emit RFC 3339 UTC such as `2026-01-02T03:04:05.000Z`. Use
   `timestampInputSchema` to require an explicit offset and normalize the value.
   Where an operation already fingerprints the caller's spelling, validate it
@@ -34,7 +37,8 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   `normalizeStoredTimestamp` for known historical SDP values.
   See [`@sdp/types/timestamps`](../../packages/sdp-types/src/timestamps.ts).
 - **Dashboard.** Format instants with the viewer's locale and IANA time zone
-  using `apps/sdp-web/src/lib/date-format.ts`. Keep date-only values in
+  using `apps/sdp-web/src/lib/date-format.ts`. The formatter reads known legacy
+  SDP timestamps as UTC during the rollout. Keep date-only values in
   `YYYY-MM-DD`. Resolve a user's wall-clock input in their time zone before
   submitting an instant, and test daylight-saving transition behavior.
 - **Caches and protocols.** Name Unix-millisecond fields `storedAtMs`,

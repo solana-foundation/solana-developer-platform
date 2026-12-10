@@ -16,6 +16,9 @@ such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
 `2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
 never expires.
 
+If SDP cannot read a request's stored expiry, the request list shows the expiry
+as `null`. A request that was awaiting payment appears as expired in the list.
+
 ## Share a wallet address
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.

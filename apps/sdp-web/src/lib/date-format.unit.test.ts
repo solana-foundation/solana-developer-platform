@@ -47,11 +47,19 @@ describe("date-format", () => {
 });
 
 describe("dashboard date formatting", () => {
-  it.each(["2026-09-08 02:13:36", "2026-09-08T02:13:36"])(
-    "rejects an instant without an explicit offset (%s)",
+  it.each(["2026-09-08 02:13:36", "2026-09-08T02:13:36.123"])(
+    "displays a stored legacy timestamp as UTC (%s)",
     (timestamp) => {
-      expect(formatDate("en-US", "America/Toronto", timestamp)).toBeNull();
-      expect(dateTimePickerValue(timestamp, "America/Toronto")).toBe("");
+      vi.stubEnv("TZ", "Asia/Tokyo");
+      const zone = "America/Toronto";
+      expect(formatDate("en-US", zone, timestamp)).toBe("Sep 7, 2026");
+      expect(formatDateTime("en-US", zone, timestamp)).toMatch(/^Sep 7, 2026, 10:13\sPM$/);
+      expect(formatDateTimeParts("en-US", zone, timestamp)).toEqual({
+        day: "Sep 7, 2026",
+        time: expect.stringMatching(/^10:13\sPM$/),
+      });
+      expect(dateTimePickerValue(timestamp, zone)).toBe("2026-09-07T22:13");
+      expect(parseBrowserDateTimePickerValue(timestamp)).toBeNull();
     }
   );
 

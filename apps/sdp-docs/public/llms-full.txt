@@ -23640,7 +23640,7 @@ Create payment request payload.
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -23941,7 +23941,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
       - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Expiry, if any.
+        Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
       - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -24197,7 +24197,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -24594,7 +24594,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -41597,6 +41597,9 @@ When creating a link through the API, give `expiresAt` an explicit time zone,
 such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
 `2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
 never expires.
+
+If SDP cannot read a request's stored expiry, the request list shows the expiry
+as `null`. A request that was awaiting payment appears as expired in the list.
 
 ## Share a wallet address
 

@@ -729,7 +729,10 @@ export const paymentRequestSchema = z
       description: "Solana Pay reference account that identifies the payment on chain.",
     }),
     status: paymentRequestStatusSchema,
-    expiresAt: isoDateTimeSchema.nullable().openapi({ description: "Expiry, if any." }),
+    expiresAt: isoDateTimeSchema.nullable().openapi({
+      description:
+        "Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.",
+    }),
     fulfilledByTransferId: z
       .string()
       .nullable()

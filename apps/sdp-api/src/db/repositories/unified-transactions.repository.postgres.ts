@@ -5,7 +5,7 @@ import {
 } from "@sdp/types/unified-transactions";
 import { tokenFilterAliases } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import { buildInClause, escapeLikePattern } from "@/db/postgres-utils";
+import { appendStoredTimestampRange, buildInClause, escapeLikePattern } from "@/db/postgres-utils";
 import { badRequest } from "@/lib/errors";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
@@ -116,14 +116,12 @@ export function createPostgresUnifiedTransactionsRepository(
         );
         values.push(pattern, pattern, pattern);
       }
-      if (input.createdAtFrom !== undefined) {
-        clauses.push("created_at >= ?");
-        values.push(input.createdAtFrom);
-      }
-      if (input.createdAtTo !== undefined) {
-        clauses.push("created_at <= ?");
-        values.push(input.createdAtTo);
-      }
+      appendStoredTimestampRange(
+        "created_at",
+        { from: input.createdAtFrom, to: input.createdAtTo },
+        clauses,
+        values
+      );
       if (input.cursor !== undefined) {
         const cursor = parseCursor(input.cursor);
         clauses.push("(created_at, module, id) < (?, ?, ?)");
