@@ -290,6 +290,8 @@ async function readClerkOrganizationId(
  * deleted Clerk account: the caller's Clerk user was linked after SDP admitted
  * them, so it never held the membership, and a person who signs in again
  * under a new Clerk user would otherwise never see the organization they hold.
+ * Each Clerk user is restored once (`clerk_membership_restored_to`): if it
+ * lacks the membership again, an operator removed it.
  * A Clerk user SDP admitted that Clerk no longer lists was removed in Clerk by
  * an operator, so that removal is mirrored instead (ADR 0012) and the request
  * refused; restoring it would undo the operator.
@@ -343,10 +345,20 @@ async function restoreCreatorClerkMembership(
                JOIN organization_members m
                  ON m.organization_id = ? AND m.user_id = aui.user_id AND m.status = 'active'
               WHERE aui.provider = 'clerk' AND aui.provider_user_id = ? AND aui.user_id = ?
-                AND sdp_parse_timestamp(aui.created_at) > sdp_parse_timestamp(m.created_at)`
+                AND sdp_parse_timestamp(aui.created_at) > sdp_parse_timestamp(m.created_at)
+                AND m.clerk_membership_restored_to IS DISTINCT FROM aui.provider_user_id`
           )
           .bind(params.organizationId, params.clerkUserId, params.creatorUserId)
           .first<{ linked_since: number }>()) !== null,
+      onAdded: async (tx) => {
+        await tx
+          .prepare(
+            `UPDATE organization_members SET clerk_membership_restored_to = ?
+              WHERE organization_id = ? AND user_id = ?`
+          )
+          .bind(params.clerkUserId, params.organizationId, params.creatorUserId)
+          .run();
+      },
     }
   );
   if (!held) {
@@ -373,6 +385,7 @@ async function restoreCreatorClerkMembership(
  * @param membership - The Clerk organization and user.
  * @param guard.assertAdmitted - Refuses the request; runs under the lock before Clerk is asked.
  * @param guard.mayAdd - Whether a membership Clerk lacks may be added; runs under the lock.
+ * @param guard.onAdded - Records the addition, in the same transaction.
  * @returns Whether Clerk holds the membership once this returns.
  */
 async function ensureClerkMembership(
@@ -382,6 +395,7 @@ async function ensureClerkMembership(
   guard: {
     assertAdmitted?: (tx: DatabaseExecutor) => Promise<void>;
     mayAdd?: (tx: DatabaseExecutor) => Promise<boolean>;
+    onAdded?: (tx: DatabaseExecutor) => Promise<void>;
   } = {}
 ): Promise<boolean> {
   const clerk = new ClerkOrganizationsService(c.env);
@@ -398,6 +412,7 @@ async function ensureClerkMembership(
       return false;
     }
     await clerk.createOrganizationMembership(membership);
+    await guard.onAdded?.(tx);
     return true;
   });
 }

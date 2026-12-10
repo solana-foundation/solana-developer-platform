@@ -339,6 +339,29 @@ describe("POST /v1/organizations", () => {
     expect(await storedState(created.id)).toEqual(before);
   });
 
+  it("restores a Clerk user once, and mirrors a later loss of that membership as an operator removal", async () => {
+    const { created } = await createActiveOrganization();
+    await getDb(env)
+      .prepare(
+        "UPDATE organization_members SET created_at = '2000-01-01T00:00:00.000Z' WHERE organization_id = ?"
+      )
+      .bind(created.id)
+      .run();
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), MEMBERSHIP_CREATED);
+    expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(201);
+
+    clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), membershipsPage(0));
+    const refused = await postOrganization(await signupHeaders(), NAME);
+
+    expect(refused.status).toBe(409);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT status, clerk_membership_restored_to FROM organization_members WHERE organization_id = ?",
+        [created.id]
+      )
+    ).toEqual([{ status: "removed", clerk_membership_restored_to: CLERK_USER_ID }]);
+  });
+
   it("mirrors an operator's Clerk removal of the Clerk user SDP admitted instead of restoring it", async () => {
     const { created } = await createActiveOrganization();
     const requestsBefore = clerk.requests.length;
