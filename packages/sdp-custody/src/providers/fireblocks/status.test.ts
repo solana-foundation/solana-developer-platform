@@ -6,7 +6,7 @@ import {
 } from "@sdp/types/fireblocks";
 import { getBase58Decoder, signature } from "@solana/kit";
 import { assert, describe, expect, it } from "vitest";
-import { type ProposalAnswer, ProviderCallError, type Transfer } from "#/outcome";
+import { type ProposalAnswer, type Transfer, UnattributedCallError } from "#/outcome";
 import { fireblocksTransactionSchema } from "./api";
 import { fireblocksProposal, fireblocksTransfer } from "./status";
 
@@ -28,11 +28,11 @@ function transferOn(answer: Record<string, unknown>): Transfer {
   return fireblocksTransfer(fireblocksTransactionSchema.parse({ id: "tx-1", ...answer }));
 }
 
-function failureOf(read: () => Transfer): ProviderCallError {
+function failureOf(read: () => Transfer): UnattributedCallError {
   try {
     read();
   } catch (error) {
-    assert.instanceOf(error, ProviderCallError);
+    assert.instanceOf(error, UnattributedCallError);
     return error;
   }
   throw new Error("Fireblocks' answer was read as a verdict");
@@ -283,6 +283,6 @@ describe("fireblocksTransfer", () => {
   it("returns no verdict on a transaction hash that is not a signature", () => {
     expect(
       failureOf(() => transferOn({ status: "COMPLETED", txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz" }))
-    ).toMatchObject({ kind: "unreadable_answer", httpStatus: null });
+    ).toMatchObject({ fault: { kind: "unreadable_answer" }, httpStatus: null });
   });
 });

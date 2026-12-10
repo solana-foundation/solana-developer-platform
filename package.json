@@ -90,7 +90,6 @@
     "test:integration": "scripts/doppler/run-with-config.sh node scripts/run-workspace-tests.mjs integration",
     "test:private-channels": "SDP_PRIVATE_CHANNELS_SMOKE=1 pnpm --filter @sdp/private-channels test",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "secrets:print:docker": "node scripts/project-secrets.mjs docker",
     "check": "biome check --write . && turbo run typecheck",
     "db:postgres:up": "docker compose -f infra/postgres/docker-compose.yml up -d",
     "db:redis:up": "docker compose -f infra/postgres/docker-compose.yml up -d redis",

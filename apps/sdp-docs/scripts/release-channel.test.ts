@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { isCustodyProviderPublished, SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
+import {
+  isCustodyProviderPublished,
+  SDP_MODULES,
+  SDP_RELEASE_CHANNELS,
+} from "@sdp/types/release-channels";
 import { structure } from "fumadocs-core/mdx-plugins/remark-structure";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
@@ -18,7 +22,7 @@ import {
 } from "@/lib/release-channel";
 
 const ALL: Pick<PublicSurface, "allModules" | "allRampProviders" | "rateLimits"> = {
-  allModules: ["custody", "payments", "ramps", "issuance", "compliance", "earn"],
+  allModules: SDP_MODULES,
   allRampProviders: ["moonpay", "stripe"],
   rateLimits: {
     windowSeconds: 60,
@@ -29,7 +33,7 @@ const ALL: Pick<PublicSurface, "allModules" | "allRampProviders" | "rateLimits">
 
 const STABLE: PublicSurface = {
   releaseChannel: "stable",
-  modules: ["custody", "payments", "compliance"],
+  modules: ["custody", "payments"],
   rampProviders: [],
   custodyProviders: ["privy"],
   byokCustodyProviders: ["privy"],
@@ -43,7 +47,7 @@ const STABLE: PublicSurface = {
 
 const EXPERIMENTAL: PublicSurface = {
   releaseChannel: "experimental",
-  modules: ["custody", "payments", "ramps", "issuance", "compliance"],
+  modules: SDP_RELEASE_CHANNELS.experimental,
   rampProviders: ["stripe"],
   custodyProviders: ["fireblocks", "privy", "turnkey"],
   byokCustodyProviders: ["fireblocks", "privy"],
@@ -206,19 +210,15 @@ describe("docs follow the release channel", () => {
     assert.match(experimental, /After$/);
   });
 
-  it("keeps the tutorial landing page within the published modules", () => {
+  it("lists the published tutorials on the tutorial landing page", () => {
     const page = readFileSync(
       path.resolve(import.meta.dirname, "../content/docs/tutorials/index.mdx"),
       "utf8"
     );
     const stable = expandDocsBlocks(page, "tutorials/index.mdx", { surface: STABLE });
-    const experimental = expandDocsBlocks(page, "tutorials/index.mdx", {
-      surface: EXPERIMENTAL,
-    });
 
     assert.match(stable, /end-to-end-payment-flow/);
-    assert.doesNotMatch(stable, /issue-a-regulated-stablecoin|TutorialLinks/);
-    assert.match(experimental, /issue-a-regulated-stablecoin/);
+    assert.doesNotMatch(stable, /TutorialLinks/);
   });
 
   it("tables only the custody providers the build publishes", () => {

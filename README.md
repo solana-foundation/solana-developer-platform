@@ -1,6 +1,6 @@
 # Solana Developer Platform
 
-Solana Developer Platform (SDP) is an enterprise development platform for building Solana applications with wallets, token issuance, payments, compliance checks, and a hosted dashboard.
+Solana Developer Platform (SDP) is an enterprise development platform for building Solana applications with wallets, token issuance, payments, and a hosted dashboard.
 
 ## Status
 
@@ -8,7 +8,7 @@ SDP is pre-mainnet software. The public repository and APIs are intended for ent
 
 This codebase has not been audited. Do not use it to custody production funds, run mainnet financial workflows, or protect regulated production activity without your own review, testing, and security assessment.
 
-Full self-hosting is a work in progress. The repository includes local development and infrastructure helpers, but the primary supported path today is the hosted platform and devnet-oriented development.
+SDP runs only as the hosted platform; self-hosting is not supported. Local development exists for contributing to the platform.
 
 The hosted platform is available at https://platform.solana.com for mainnet, and the hosted sandbox (devnet) at https://platform-devnet.solana.com. The public docs are at https://platform.solana.com/docs.
 
@@ -67,7 +67,7 @@ Useful local URLs:
 
 Local runs every module (`SDP_RELEASE_CHANNEL=experimental` in `apps/sdp-api/.env.local`). To see what production runs, set it to `stable` and restart; see [Release Channel](apps/sdp-api/README.md#release-channel-which-modules-run).
 
-Some provider-backed features require separate vendor credentials, such as custody providers, compliance providers, fiat ramps, dashboard auth, and integration tests.
+Some provider-backed features require separate vendor credentials, such as custody providers, fiat ramps, dashboard auth, and integration tests.
 
 ## Checks
 

@@ -41,7 +41,6 @@ export async function getProjectIntegrations(
           ...entry,
           setup: custodySetup(entry.modes, connectedProviders.has(entry.provider)),
         };
-      case "compliance":
       case "ramps":
       case "earn":
         return entry;

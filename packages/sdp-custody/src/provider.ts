@@ -175,7 +175,7 @@ export interface CustodyProviderDefinition {
   /** Vault accounts, each holding one wallet per asset. */
   vaults?: {
     /** Throws when the answer is about another vault. */
-    read(send: Send, vaultId: string, assetId: string): Promise<CustodyVault>;
+    read(send: Send, vaultId: string, nativeAsset: string): Promise<CustodyVault>;
   };
   /** Checks the credential the sender authenticates with, with one read that moves nothing. */
   credential?: {

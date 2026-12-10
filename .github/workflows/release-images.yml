@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: ${{ github.ref == 'refs/heads/main' && fromJson('["sdp-api"]') || fromJson('["sdp-api", "sdp-web", "sdp-docs"]') }}
+        service: [sdp-api]
     env:
       GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/sdp/${{ matrix.service }}
       VERSION: ${{ github.ref == 'refs/heads/main' && github.sha || github.ref_name }}

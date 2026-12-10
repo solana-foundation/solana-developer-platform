@@ -21,7 +21,6 @@
   "dependencies": {
     "@sdp/api-catalog": "workspace:*",
     "@sdp/design-tokens": "workspace:*",
-    "@sdp/env-config": "workspace:*",
     "@sdp/types": "workspace:*",
     "fumadocs-core": "16.17.8",
     "fumadocs-mdx": "15.4.10",

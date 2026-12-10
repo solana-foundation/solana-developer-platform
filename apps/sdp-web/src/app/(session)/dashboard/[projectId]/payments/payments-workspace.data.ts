@@ -40,11 +40,6 @@ import { z } from "zod";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import {
-  type ComplianceIntent,
-  type ComplianceProviderResult,
-  screenAddressCompliance,
-} from "@/lib/compliance";
-import {
   type CallerIdempotencyKey,
   dashboardRequest,
   dashboardRequestUnderOwnKey,
@@ -56,116 +51,8 @@ import {
   getPaymentApiError as getApiError,
   paymentApiErrorBodySchema,
 } from "./payment-api-errors";
-import type { ComplianceSnapshot } from "./payments-workspace.types";
 
-export type RiskTone = "green" | "yellow" | "red" | "neutral";
 export type Translate = (key: MessageKey, values?: TranslationValues) => string;
-
-export function toProviderLabel(value: string): string {
-  const labels: Record<string, string> = {
-    range: "Range",
-    elliptic: "Elliptic",
-    trm: "TRM",
-    chainalysis: "Chainalysis",
-  };
-  return labels[value] ?? value.toUpperCase();
-}
-
-export function formatRiskScore(result: ComplianceProviderResult, t: Translate): string {
-  if (
-    typeof result.riskScore === "number" &&
-    typeof result.riskLevel === "string" &&
-    result.riskLevel
-  ) {
-    return `${result.riskScore} - ${result.riskLevel}`;
-  }
-  if (typeof result.riskScore === "number") {
-    return String(result.riskScore);
-  }
-  if (
-    result.provider === "trm" &&
-    result.status === "ok" &&
-    result.riskScore === null &&
-    !result.riskLevel?.trim()
-  ) {
-    return t("DashboardPayments.providerRisk.noTrmAttribution");
-  }
-  if (result.status === "error" && typeof result.message === "string" && result.message) {
-    return result.message;
-  }
-  if (result.status === "unavailable") {
-    return t("DashboardPayments.providerRisk.unavailable");
-  }
-  if (result.status === "ok" && typeof result.riskLevel === "string" && result.riskLevel) {
-    return result.riskLevel;
-  }
-  if (result.status === "error") {
-    return t("DashboardPayments.providerRisk.error");
-  }
-  return t("DashboardPayments.providerRisk.notAvailable");
-}
-
-export function resolveRiskTone(result: ComplianceProviderResult): RiskTone {
-  if (result.status !== "ok") {
-    return "neutral";
-  }
-
-  if (result.provider === "elliptic" && result.riskLevel?.toLowerCase() === "check passed") {
-    return "green";
-  }
-
-  if (result.provider === "trm" && result.riskScore === null && !result.riskLevel?.trim()) {
-    return "green";
-  }
-
-  if (typeof result.riskScore === "number") {
-    if (result.riskScore >= 7) {
-      return "red";
-    }
-    if (result.riskScore >= 3) {
-      return "yellow";
-    }
-    return "green";
-  }
-
-  const riskLevel = result.riskLevel?.toLowerCase() ?? "";
-  if (!riskLevel) {
-    return "neutral";
-  }
-
-  if (
-    riskLevel.includes("severe") ||
-    riskLevel.includes("high") ||
-    riskLevel.includes("critical") ||
-    riskLevel.includes("elevated")
-  ) {
-    return "red";
-  }
-
-  if (
-    riskLevel.includes("medium") ||
-    riskLevel.includes("moderate") ||
-    riskLevel.includes("watch")
-  ) {
-    return "yellow";
-  }
-
-  if (
-    riskLevel.includes("low") ||
-    riskLevel.includes("very low") ||
-    riskLevel.includes("none") ||
-    riskLevel.includes("minimal")
-  ) {
-    return "green";
-  }
-
-  return "neutral";
-}
-
-/** Providers that flagged the address as high risk (red tone). */
-export function getHighRiskProviders(snapshot: ComplianceSnapshot): ComplianceProviderResult[] {
-  return snapshot.providers.filter((result) => resolveRiskTone(result) === "red");
-}
 
 export async function fetchWallets(
   options: { signal?: AbortSignal; includeBalances?: boolean },
@@ -756,23 +643,6 @@ export async function fetchCounterpartyAccounts(
     );
   }
   return body.data?.accounts ?? [];
-}
-
-export async function runComplianceCheck(
-  address: string,
-  intent: ComplianceIntent
-): Promise<ComplianceSnapshot> {
-  const result = await screenAddressCompliance({
-    address,
-    network: "solana",
-    intent,
-  });
-
-  return {
-    address,
-    checkedAt: result.checkedAt,
-    providers: result.providers.filter((provider) => provider.provider !== "chainalysis"),
-  };
 }
 
 const COUNTERPARTY_PAGE_SIZE = 100;

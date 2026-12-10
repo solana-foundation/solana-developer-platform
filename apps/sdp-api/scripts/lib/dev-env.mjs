@@ -194,8 +194,7 @@ export function watchServer({ port, disableCron }) {
   return run(process.execPath, [tsxCli, "watch", "--clear-screen=false", "src/server.ts"], {
     ENVIRONMENT: localEnv.ENVIRONMENT ?? process.env.ENVIRONMENT ?? "development",
     API_VERSION: localEnv.API_VERSION ?? process.env.API_VERSION ?? "local",
-    SDP_DEPLOYMENT_MODE:
-      localEnv.SDP_DEPLOYMENT_MODE ?? process.env.SDP_DEPLOYMENT_MODE ?? "self_hosted",
+    SDP_DEPLOYMENT_MODE: localEnv.SDP_DEPLOYMENT_MODE ?? process.env.SDP_DEPLOYMENT_MODE ?? "local",
     // Local tooling runs every module unless told otherwise, like the compose files;
     // deployed services must set SDP_RELEASE_CHANNEL (the boot check refuses one without it).
     SDP_RELEASE_CHANNEL:

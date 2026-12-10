@@ -1,6 +1,6 @@
 import { GcpMetadataTokenProvider } from "@/lib/gcp/access-token";
 import { KmsClient } from "@/lib/gcp/kms-client";
-import { isSelfHostedDeployment } from "@/lib/runtime-env";
+import { getDeploymentMode } from "@/lib/runtime-env";
 import { createEncryptionService } from "@/services/encryption.service";
 import type { Env } from "@/types/env";
 import { KmsEnvelopeCipher } from "./envelope-cipher";
@@ -111,13 +111,20 @@ export function assertCustodyEncryptionScheme(env: Env): void {
   if (env.CUSTODY_KMS_KEY_NAME?.trim()) {
     return;
   }
-  if (isSelfHostedDeployment(env)) {
-    return;
+  const mode = getDeploymentMode(env);
+  switch (mode) {
+    case "local":
+      return;
+    case "managed":
+      throw new CustodyCipherError(
+        "CUSTODY_KMS_KEY_NAME is required unless SDP_DEPLOYMENT_MODE is local; " +
+          "refusing to write custody secrets with the legacy environment key"
+      );
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`Unhandled deployment mode: ${String(unhandled)}`);
+    }
   }
-  throw new CustodyCipherError(
-    "CUSTODY_KMS_KEY_NAME is required unless SDP_DEPLOYMENT_MODE=self_hosted; " +
-      "refusing to write custody secrets with the legacy environment key"
-  );
 }
 
 export function createCustodyCipher(env: Env): CustodyCipher {

@@ -5,6 +5,7 @@ import type { CreateWalletRequest, ProviderResponse, Sender } from "#/provider";
 import { findPrivyWalletByExternalId } from "#/providers/privy/provisioning";
 import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
+import { wireSender } from "#/test/wire-sender";
 
 const { address: CREATED_ADDRESS } = await generateKeyPairSigner();
 const { address: EXISTING_ADDRESS } = await generateKeyPairSigner();
@@ -73,7 +74,7 @@ describe("privy wallet creation", () => {
 
   describe("finding a wallet by its external id", () => {
     aroundEach((runTest) => inClusterScope("devnet", runTest));
-    const PRIVY_APP = { appId: "app-id", appSecret: "app-secret" };
+    const PRIVY_APP = wireSender("privy");
 
     it.each([
       [

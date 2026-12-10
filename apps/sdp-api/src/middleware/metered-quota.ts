@@ -1,6 +1,6 @@
 /**
  * Metered quotas for endpoints that spend money or fan out to paid upstreams
- * (Google Places, compliance vendors, ramp providers, Helius RPC).
+ * (Google Places, ramp providers, Helius RPC).
  *
  * Layers on top of the general per-key/per-IP limiter with two differences:
  * counters are tenant- and actor-scoped (so one org — or one actor inside an

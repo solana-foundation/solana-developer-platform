@@ -52,7 +52,7 @@ INSERT INTO api_keys (
       'counterparties.manage', 'counterparties.execute', 'transactions.read', 'recurring.read',
       'recurring.manage', 'recurring.execute', 'subscriptions.read',
       'subscriptions.execute', 'wallets.read', 'wallets.manage', 'wallets.execute',
-      'compliance.execute', 'integrations.read'
+      'integrations.read'
     ])),
     'standard',
     'active'

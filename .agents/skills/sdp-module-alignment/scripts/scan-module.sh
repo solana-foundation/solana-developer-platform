@@ -16,7 +16,7 @@
 #   MAX_HITS=200 <skill-dir>/scripts/scan-module.sh dvp > /tmp/dvp-scan.txt
 #
 # <module> is the kebab-case slug the module's directories use: dvp, issuance,
-# private-channels, helius-rings, compliance, earn. Extra paths add files the
+# private-channels, helius-rings, earn. Extra paths add files the
 # naming convention misses (a shared job, a provider package, a shared page).
 set -uo pipefail
 
@@ -103,7 +103,7 @@ dedupe web_paths
 
 if [ "${#api_paths[@]}" -eq 0 ] && [ "${#pkg_paths[@]}" -eq 0 ] && [ "${#web_paths[@]}" -eq 0 ]; then
   echo "No files found for '$MODULE'. Use the slug its directories use (dvp, issuance," >&2
-  echo "private-channels, helius-rings, compliance, earn) or pass the module's paths." >&2
+  echo "private-channels, helius-rings, earn) or pass the module's paths." >&2
   exit 2
 fi
 

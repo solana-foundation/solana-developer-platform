@@ -127,10 +127,10 @@ export const errorSchema = z
   .object({
     code: errorCodeSchema,
     message: z.string().openapi({ description: "Human-readable error message." }),
-    details: z
-      .record(z.string(), z.unknown())
-      .optional()
-      .openapi({ description: "Optional error details for debugging." }),
+    details: z.record(z.string(), z.unknown()).optional().openapi({
+      description:
+        "Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.",
+    }),
   })
   .openapi({ description: "Standard error payload." });
 

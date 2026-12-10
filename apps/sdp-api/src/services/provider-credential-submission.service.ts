@@ -20,8 +20,9 @@ import {
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
 import {
-  type ByokCredentialFields,
+  type ByokRegistration,
   credentialDisplayMetadata,
+  credentialFingerprint,
 } from "@/services/custody/byok-credential";
 import {
   resolveRegistrationPayload,
@@ -41,6 +42,7 @@ import {
   type InstallationConflictReason,
   installationFactsFromConnection,
 } from "@/services/provider-credential-installation";
+import type { CustodyCredentialSetup } from "@/services/provider-setup-registry";
 import {
   type ProjectConnectionState,
   type ProviderCredentialRow,
@@ -53,13 +55,7 @@ const UNFINISHED_INSTALLATION_MESSAGE =
   "A custody installation is already in progress for this project";
 const REPLACEMENT_CONFLICT_MESSAGE = "Custody Connection cannot accept replacement credentials";
 
-interface SubmitByokCredentialInput {
-  provider: ByokCustodyProvider;
-  requestDelayMs?: number;
-  walletLabel?: string;
-  fireblocksVaultAccountIds?: string[];
-  fields: ByokCredentialFields & { credentialLabel: string; scope: "project" };
-}
+type SubmitByokCredentialInput = CustodyCredentialSetup;
 
 export interface SafeProviderCredential {
   id: string;
@@ -668,17 +664,18 @@ async function insertSubmissionCredential(
   plan: SetupPlan,
   creating: boolean
 ): Promise<ProviderCredentialRow> {
-  const fields = submission.input.fields;
+  const registration: ByokRegistration = submission.input;
   return store.insertCredential({
     id: submission.providerCredentialId,
     organizationId: submission.organizationId,
     projectId: submission.projectId,
     provider: submission.input.provider,
-    label: fields.credentialLabel,
+    label: submission.input.fields.credentialLabel,
     scope: "project",
     source: "stored",
     stored: submission.stored,
-    displayMetadata: credentialDisplayMetadata(submission.input.provider, fields),
+    displayMetadata: credentialDisplayMetadata(registration),
+    credentialFingerprint: await credentialFingerprint(registration),
     version:
       plan.kind === "replacement"
         ? await store.nextCredentialVersion(submission.organizationId, plan.currentCredential.id)
@@ -706,9 +703,10 @@ async function persistConnection(
       provider: submission.input.provider,
       providerCredentialId: submission.providerCredentialId,
       providerCredentialScopeKey: providerCredential.scope_key,
+      fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
       requestDelayMs: submission.input.requestDelayMs,
       pendingWalletLabel: submission.input.walletLabel,
-      pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
+      pendingFireblocksVaultIds: selectedVaultIds(submission.input),
       createdBy: submission.userId,
     });
     return;
@@ -719,12 +717,41 @@ async function persistConnection(
     expectedProviderCredentialId: lockedPlan.currentCredential.id,
     providerCredentialId: submission.providerCredentialId,
     providerCredentialScopeKey: providerCredential.scope_key,
+    fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
     requestDelayMs: submission.input.requestDelayMs,
     pendingWalletLabel: submission.input.walletLabel,
-    pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
+    pendingFireblocksVaultIds: selectedVaultIds(submission.input),
   });
   if (!updated) {
     throw new SetupConflict(undefined, lockedPlan.connection.id);
+  }
+}
+
+/** The vault a Fireblocks Connection's credential is checked against; Privy names none. */
+function connectionVaultAccountId(input: SubmitByokCredentialInput): string | null {
+  switch (input.provider) {
+    case "privy":
+      return null;
+    case "fireblocks":
+      return input.fields.vaultAccountId;
+    default: {
+      const unhandled: never = input;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
+
+/** The vaults a Fireblocks setup asked to bring in; Privy selects none. */
+function selectedVaultIds(input: SubmitByokCredentialInput): string[] | undefined {
+  switch (input.provider) {
+    case "privy":
+      return undefined;
+    case "fireblocks":
+      return input.fireblocksVaultAccountIds;
+    default: {
+      const unhandled: never = input;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
   }
 }
 
@@ -863,7 +890,7 @@ async function buildProviderCredentialSubmissionFingerprint(params: {
       provider: params.input.provider,
       requestDelayMs: params.input.requestDelayMs,
       walletLabel: params.input.walletLabel,
-      fireblocksVaultAccountIds: params.input.fireblocksVaultAccountIds,
+      fireblocksVaultAccountIds: selectedVaultIds(params.input),
       fields: params.input.fields,
     })
   );

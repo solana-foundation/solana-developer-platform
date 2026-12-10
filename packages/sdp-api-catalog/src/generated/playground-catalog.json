@@ -8,7 +8,6 @@
       "Integrations": 1,
       "Issuance": 37,
       "Payments": 41,
-      "Compliance": 1,
       "Counterparties": 12,
       "Asset Profiles": 7,
       "Earn": 10
@@ -526,12 +525,6 @@
                 "reportedAmount": "20",
                 "observedAmount": "0.5"
               },
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -815,12 +808,6 @@
                 "reportedAmount": "20",
                 "observedAmount": "0.5"
               },
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -918,12 +905,6 @@
                 "checkedAt": "2025-01-02T00:00:00.000Z",
                 "reportedAmount": "20",
                 "observedAmount": "0.5"
-              },
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
               },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -1103,12 +1084,6 @@
                   "reportedAmount": "20",
                   "observedAmount": "0.5"
                 },
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -1237,12 +1212,6 @@
                   "checkedAt": "2025-01-02T00:00:00.000Z",
                   "reportedAmount": "20",
                   "observedAmount": "0.5"
-                },
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
                 },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -1483,12 +1452,6 @@
                   "checkedAt": "2025-01-02T00:00:00.000Z",
                   "reportedAmount": "20",
                   "observedAmount": "0.5"
-                },
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
                 },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -2415,12 +2378,6 @@
                 "checkedAt": "2025-01-02T00:00:00.000Z",
                 "reportedAmount": "20",
                 "observedAmount": "0.5"
-              },
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
               },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
@@ -8663,9 +8620,6 @@
     "wallets.configure": {
       "module": "custody"
     },
-    "compliance.execute": {
-      "module": "compliance"
-    },
     "onramp.read": {
       "module": "ramps"
     },
@@ -8798,9 +8752,6 @@
     "custody": {
       "module": "custody"
     },
-    "compliance": {
-      "module": "compliance"
-    },
     "ramps": {
       "module": "ramps"
     },
@@ -8921,12 +8872,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -9144,12 +9089,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -9212,12 +9151,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -9312,12 +9245,6 @@
                 "amount": "100.00",
                 "counterpartyId": "cpty_example",
                 "counterpartyDisplayName": "Acme Studio",
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -9411,12 +9338,6 @@
                 "amount": "100.00",
                 "counterpartyId": "cpty_example",
                 "counterpartyDisplayName": "Acme Studio",
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -9510,12 +9431,6 @@
                 "amount": "100.00",
                 "counterpartyId": "cpty_example",
                 "counterpartyDisplayName": "Acme Studio",
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -9628,12 +9543,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -9937,12 +9846,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -10155,12 +10058,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -10218,12 +10115,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }
@@ -10313,12 +10204,6 @@
                 "amount": "100.00",
                 "counterpartyId": "cpty_example",
                 "counterpartyDisplayName": "Acme Studio",
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -10407,12 +10292,6 @@
                 "amount": "100.00",
                 "counterpartyId": "cpty_example",
                 "counterpartyDisplayName": "Acme Studio",
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -10501,12 +10380,6 @@
                 "amount": "100.00",
                 "counterpartyId": "cpty_example",
                 "counterpartyDisplayName": "Acme Studio",
-                "risk": {
-                  "provider": "trm",
-                  "score": "0.12",
-                  "level": "low",
-                  "evaluatedAt": "2025-01-01T00:00:00.000Z"
-                },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-02T00:00:00.000Z"
               }
@@ -10614,12 +10487,6 @@
               "amount": "100.00",
               "counterpartyId": "cpty_example",
               "counterpartyDisplayName": "Acme Studio",
-              "risk": {
-                "provider": "trm",
-                "score": "0.12",
-                "level": "low",
-                "evaluatedAt": "2025-01-01T00:00:00.000Z"
-              },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-02T00:00:00.000Z"
             }

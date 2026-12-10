@@ -19,7 +19,6 @@ const PROPS: ComponentProps<typeof PaymentsActionPage> = {
   wallets: [],
   walletsError: null,
   issuedTokenSymbolsByMint: {},
-  enabledComplianceProviders: [],
   enabledRampProviders: [],
   rampProviderAccess: null,
   counterpartiesResult: { ok: true, data: [] },

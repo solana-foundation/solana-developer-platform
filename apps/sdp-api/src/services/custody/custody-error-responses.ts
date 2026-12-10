@@ -1,6 +1,12 @@
-import type { ProviderCallError, ProviderCallFailure } from "@sdp/custody/outcome";
+import type { CustodyOperation } from "@sdp/custody/client";
+import type {
+  ProviderCallConflictReason,
+  ProviderCallError,
+  ProviderCallFailure,
+} from "@sdp/custody/outcome";
 import type { SigningError, SigningErrorCode } from "@sdp/custody/signing";
 import { redactCredentialString } from "@sdp/redaction/credentials";
+import { CUSTODY_PROVIDER_CATALOG_BY_ID, type CustodyProvider } from "@sdp/types/custody";
 import { AppError, type ErrorCode } from "@/lib/errors";
 
 /**
@@ -38,48 +44,77 @@ export function signingErrorResponse(err: SigningError): AppError {
 
 /**
  * What the API answers when a custody provider call that failed without a verdict reaches the
- * error handler: one code and one fixed message per failure kind. A provider that is limiting or
- * rejecting SDP's own request is the provider's side of the exchange, never the caller's request.
+ * error handler: one code and one message per failure kind, naming the provider. A provider that
+ * is limiting or rejecting SDP's own request is the provider's side of the exchange, never the
+ * caller's request.
  */
 const PROVIDER_CALL_ERROR_RESPONSES = {
   no_answer: {
     code: "CUSTODY_ERROR",
-    message: "The custody provider did not answer. Check provider status and try again.",
+    message: (label) => `${label} did not answer. Check provider status and try again.`,
   },
   provider_fault: {
     code: "CUSTODY_ERROR",
-    message:
-      "The custody provider could not complete the request. Check provider status and try again.",
+    message: (label) =>
+      `${label} could not complete the request. Check provider status and try again.`,
   },
   unreadable_answer: {
     code: "CUSTODY_ERROR",
-    message: "The custody provider returned an answer SDP could not read.",
+    message: (label) => `${label} returned an answer SDP could not read.`,
   },
   invalid_signature: {
     code: "CUSTODY_ERROR",
-    message: "The custody provider returned a signature SDP could not accept.",
+    message: (label) => `${label} returned a signature SDP could not accept.`,
   },
   conflict: {
     code: "CONFLICT",
-    message:
-      "The custody provider reports a conflicting request. Check the request's status before trying again.",
+    message: (label) =>
+      `${label} reports a conflicting request. Check the request's status before trying again.`,
   },
   credential: {
     code: "BAD_REQUEST",
-    message:
-      "The custody provider refused this credential. Check the provider API user and try again.",
+    message: (label) =>
+      `${label} refused this credential. Check the provider API user and try again.`,
   },
   rate_limited: {
     code: "PROVIDER_UNAVAILABLE",
-    message: "The custody provider is limiting requests. Try again shortly.",
+    message: (label) => `${label} is limiting requests. Try again shortly.`,
   },
   rejected: {
     code: "CUSTODY_ERROR",
-    message: "The custody provider rejected the request.",
+    message: (label) => `${label} rejected the request.`,
   },
-} as const satisfies Record<ProviderCallFailure, { code: ErrorCode; message: string }>;
+} as const satisfies Record<
+  ProviderCallFailure,
+  { code: ErrorCode; message: (providerLabel: string) => string }
+>;
+
+type ProviderCallNames = {
+  provider: CustodyProvider;
+  operation: CustodyOperation;
+};
+
+/** Only a conflict carries a reason. */
+type ProviderCallErrorDetails =
+  | (ProviderCallNames & { reason: ProviderCallConflictReason })
+  | ProviderCallNames;
+
+function providerCallErrorDetails({
+  provider,
+  operation,
+  fault,
+}: ProviderCallError): ProviderCallErrorDetails {
+  return fault.kind === "conflict"
+    ? { provider, operation, reason: fault.reason }
+    : { provider, operation };
+}
 
 export function providerCallErrorResponse(err: ProviderCallError): AppError {
   const { code, message } = PROVIDER_CALL_ERROR_RESPONSES[err.kind];
-  return new AppError(code, message, undefined, { cause: err });
+  return new AppError(
+    code,
+    message(CUSTODY_PROVIDER_CATALOG_BY_ID[err.provider].label),
+    providerCallErrorDetails(err),
+    { cause: err }
+  );
 }

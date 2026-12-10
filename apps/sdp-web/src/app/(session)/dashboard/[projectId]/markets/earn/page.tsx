@@ -50,8 +50,7 @@ export default async function EarnPage() {
     custodyConnectionPageOpens("fireblocks"),
   ]);
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
-  // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours (e.g.
-  // `http://sdp-api:8787` in the self-hosted compose).
+  // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours.
   const apiBaseUrl = findPublicSdpApiBaseUrl({
     NEXT_PUBLIC_SDP_API_BASE_URL: process.env.NEXT_PUBLIC_SDP_API_BASE_URL,
     NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,

@@ -32,6 +32,7 @@ import {
   type ByokRegistration,
   checkByokCredential,
   credentialDisplayMetadata,
+  credentialFingerprint,
   parseByokCredential,
 } from "@/services/custody/byok-credential";
 import {
@@ -65,6 +66,8 @@ const CREDENTIAL_DEACTIVATION_UNAVAILABLE =
 const CREDENTIAL_IN_USE = "Credential cannot be deactivated while it is in use";
 
 type RotationFailureCode = "invalid_credentials" | "provider_account_mismatch";
+const ROTATION_VAULT_MISMATCH =
+  "These credentials name a different Fireblocks vault than the Connections they replace.";
 
 export interface ProviderCredentialLifecycle {
   providerCredential: LifecycleProviderCredential;
@@ -188,6 +191,7 @@ export async function rotateProviderCredential(
     throw conflict(ROTATION_UNAVAILABLE);
   }
 
+  assertRotationKeepsAccount(registration, current.references);
   if ("appId" in fields) {
     await assertPrivyCredentialAccepted(fields);
   }
@@ -195,7 +199,7 @@ export async function rotateProviderCredential(
   const result = await submitRotationCandidate(
     context,
     current,
-    fields,
+    registration,
     idempotencyKey,
     fingerprint
   );
@@ -206,11 +210,12 @@ export async function rotateProviderCredential(
 async function submitRotationCandidate(
   context: LifecycleContext,
   current: AuthorizedCredential,
-  fields: ByokCredentialFields,
+  registration: ByokRegistration,
   idempotencyKey: string,
   fingerprint: string
 ): Promise<ProviderCredentialRotationResult> {
   const c = context.c;
+  const { fields } = registration;
   const candidateId = `pcred_${crypto.randomUUID()}`;
   const auditIntent = await context.audit.beginCritical(c, {
     organizationId: context.organizationId,
@@ -290,7 +295,8 @@ async function submitRotationCandidate(
         scope: current.credential.scope,
         source: "stored",
         stored,
-        displayMetadata: credentialDisplayMetadata(current.credential.provider, fields),
+        displayMetadata: credentialDisplayMetadata(registration),
+        credentialFingerprint: await credentialFingerprint(registration),
         version: await store.nextCredentialVersion(context.organizationId, current.credential.id),
         rotatedFromId: current.credential.id,
         idempotencyKey,
@@ -517,6 +523,37 @@ export async function completeRotationCandidate(
   } catch (error) {
     return reconcileCandidateSecretReadFailure(c, context, loaded.candidate.id, error, auditIntent);
   }
+  switch (candidateSecret.status) {
+    case "pending":
+      break;
+    case "creating":
+    case "active":
+    case "failed_validation":
+    case "retired":
+    case "deactivated": {
+      // Another request settled this candidate first: answer with its outcome.
+      let replay: ProviderCredentialRotationResult;
+      try {
+        replay = await replayRotationCandidate(
+          c,
+          await loadAuthorizedCandidate(context, loaded.candidate.id, true)
+        );
+      } catch (error) {
+        await closeRejectedIntent(
+          context,
+          auditIntent,
+          "provider_credential_rotation_not_committed"
+        );
+        throw error;
+      }
+      await closeRejectedIntent(context, auditIntent, "provider_credential_rotation_replayed");
+      return replay;
+    }
+    default: {
+      const unhandled: never = candidateSecret.status;
+      throw new Error(`Unhandled provider credential status: ${String(unhandled)}`);
+    }
+  }
   const wallets =
     authentication.provider === "fireblocks"
       ? await context.store.listCredentialWalletReferences(
@@ -651,9 +688,10 @@ export async function rollbackProviderCredential(
   let failureCode = "credential_storage_unavailable";
   let wallets: CredentialWalletReferenceRow[] = [];
   try {
+    let predecessorSecret: LifecycleCredentialWithSecretRow;
     let authentication: ByokCredentialAuthentication;
     try {
-      const predecessorSecret = await requireLifecycleCredentialSecret(context, predecessor.id);
+      predecessorSecret = await requireLifecycleCredentialSecret(context, predecessor.id);
       const secretStore = createPersistedSecretStore(
         c,
         predecessorSecret.storage_backend,
@@ -674,6 +712,31 @@ export async function rollbackProviderCredential(
         throw conflict(ROLLBACK_UNAVAILABLE);
       }
       throw error;
+    }
+    switch (predecessorSecret.status) {
+      case "retired":
+        break;
+      case "active":
+        // Another request may have committed this same rollback first: answer with its outcome.
+        if ((await rollbackCommitIsVisible(context, current, predecessor)) === true) {
+          await loadAuthorizedCurrent(context, predecessor.id, ROLLBACK_UNAVAILABLE);
+          await closeRejectedIntent(context, auditIntent, "provider_credential_rollback_replayed");
+          return {
+            providerCredential: mapProviderCredential({ ...predecessor, status: "active" }),
+          };
+        }
+        failureCode = "rollback_target_changed";
+        throw conflict(ROLLBACK_UNAVAILABLE);
+      case "creating":
+      case "pending":
+      case "failed_validation":
+      case "deactivated":
+        failureCode = "rollback_target_changed";
+        throw conflict(ROLLBACK_UNAVAILABLE);
+      default: {
+        const unhandled: never = predecessorSecret.status;
+        throw new Error(`Unhandled provider credential status: ${String(unhandled)}`);
+      }
     }
     failureCode = "provider_response_unknown";
     if (authentication.provider === "fireblocks") {
@@ -1572,6 +1635,35 @@ async function deactivationCommitIsVisible(
   } catch (error) {
     logLifecycleFailure(context.c, "deactivation_outcome_read", expected.credential.id, error);
     return null;
+  }
+}
+
+/** The one vault a credential's Fireblocks Connections hold; null when they name no single one. */
+function connectionsVaultAccountId(references: readonly CredentialReferenceRow[]): string | null {
+  const vaults = new Set(references.map((reference) => reference.fireblocks_vault_account_id));
+  return vaults.size === 1 ? [...vaults][0] : null;
+}
+
+/**
+ * A rotation replaces the credential, never the provider account: a Fireblocks rotation must name
+ * the vault its Connections hold. Refused before any candidate row or secret is written.
+ */
+function assertRotationKeepsAccount(
+  registration: ByokRegistration,
+  references: readonly CredentialReferenceRow[]
+): void {
+  switch (registration.provider) {
+    case "privy":
+      return;
+    case "fireblocks":
+      if (registration.fields.vaultAccountId !== connectionsVaultAccountId(references)) {
+        throw badRequest(ROTATION_VAULT_MISMATCH, { reason: "provider_account_mismatch" });
+      }
+      return;
+    default: {
+      const unhandled: never = registration;
+      throw new Error(`Unhandled BYOK custody provider: ${JSON.stringify(unhandled)}`);
+    }
   }
 }
 

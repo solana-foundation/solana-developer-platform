@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
+import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -26,12 +27,13 @@ describe("0082 Provider Credential creation", () => {
     await getDb(env).execute(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, status
+         secret_ref, credential_fingerprint, status
        ) VALUES (
          'pcred_creation', 'org_creation', 'prj_creation', 'privy', 'Privy', 'project', 'stored',
-         'gcp_secret_manager', 'projects/p/secrets/sdp-provider-credentials-pcred_creation',
+         'gcp_secret_manager', 'projects/p/secrets/sdp-provider-credentials-pcred_creation', ?,
          'creating'
-       )`
+       )`,
+      [testCredentialFingerprint("privy", "pcred_creation")]
     );
     await expect(
       getDb(env).execute(
@@ -67,9 +69,10 @@ describe("0082 Provider Credential creation", () => {
     await getDb(env).execute(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, status
+         secret_ref, credential_fingerprint, status
        ) VALUES ('pcred_creating_constraint', 'org_creation', 'prj_creation', 'privy', 'Privy',
-         'project', 'stored', 'gcp_secret_manager', 'projects/p/secrets/creation', 'creating')`
+         'project', 'stored', 'gcp_secret_manager', 'projects/p/secrets/creation', ?, 'creating')`,
+      [testCredentialFingerprint("privy", "pcred_creating_constraint")]
     );
     await expect(
       getDb(env).execute(

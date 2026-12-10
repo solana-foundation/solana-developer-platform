@@ -42,7 +42,7 @@ type Translate = Awaited<ReturnType<typeof getTranslations>>;
 const CUSTODY_USE_CASE_MODULES = {
   issuance: "issuance",
   transfers: "custody",
-  compliance: "compliance",
+  compliance: "issuance",
 } as const satisfies Record<CustodyProviderUseCase, SdpModule>;
 
 /**

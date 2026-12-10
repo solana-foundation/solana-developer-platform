@@ -6,7 +6,6 @@ import type {
   TransferAsset,
   WalletRef,
 } from "@sdp/custody/provider";
-import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { CustodyProvider } from "@sdp/types/custody";
@@ -16,6 +15,7 @@ import { type Address, address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, internalError, serviceUnavailable } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
+import { providerCallErrorResponse } from "@/services/custody/custody-error-responses";
 import {
   type CustodyProposals,
   type CustodyTransfers,
@@ -47,8 +47,6 @@ export interface ProposalAccess extends ConnectionCredentialRef {
   wallet: WalletRef;
   /** The provider account the wallet acts from, as the provider's definition names it. */
   account: unknown;
-  /** The network asset the Connection was registered for. */
-  assetId: string;
   publicKey: string;
   accountFingerprint: string;
 }
@@ -203,8 +201,7 @@ function assertBoundTo(access: ProposalAccess, intent: TransferProposalIntent, s
     access.connectionId !== intent.connectionId ||
     access.accountFingerprint !== intent.accountFingerprint ||
     !isV1BoundAccount(access.credential.provider, intent.vaultAccountId, access.wallet.walletId) ||
-    access.publicKey !== source ||
-    !isFireblocksNativeAsset(access.assetId)
+    access.publicKey !== source
   )
     throw conflict("Fireblocks connection does not match the payment intent");
 }
@@ -246,17 +243,15 @@ function connectionDestinationState(
 }
 
 /**
- * The one rule for which provider asset a payment uses: the Connection must serve the current
- * network, the token must be SOL or the network's canonical USDC, and the asset is found by its
- * exact mint, never by symbol. Shared by preparing a payment and by Pay's destination advisory.
+ * The one rule for which provider asset a payment uses: the token must be SOL or the network's
+ * canonical USDC, and the asset is found by its exact mint, never by symbol. Shared by preparing a
+ * payment and by Pay's destination advisory.
  */
 async function resolvePaymentAsset(
   access: ProposalAccess,
   operation: { token: string; native: boolean }
 ): Promise<TransferAsset> {
   const network = currentClusterScope().cluster;
-  if (!isFireblocksNativeAsset(access.assetId))
-    throw badRequest("Fireblocks connection does not match the Solana network");
   if (!operation.native && !isFireblocksPaymentMint(operation.token, network))
     throw badRequest("Fireblocks payments currently support SOL and USDC only");
   const asset = await connectionTransferAsset(
@@ -384,17 +379,20 @@ function proposalClient(
   return custodyClient({ credential, custodyMode: "byok", admit });
 }
 
-/** A provider answer about a request other than the recorded one is a conflict. */
+/**
+ * A provider answer that does not fit the recorded request becomes the API error a provider call
+ * answers with, keeping its provider, operation and reason. Callers branch on that `AppError`:
+ * a reconciler cancels nothing on a `CONFLICT` record in doubt.
+ */
 export async function refuseMismatchedAnswer<T>(
   call: Promise<T>,
-  mismatch: readonly ProviderCallFailure[],
-  message: string
+  mismatch: readonly ProviderCallFailure[]
 ): Promise<T> {
   try {
     return await call;
   } catch (error) {
     if (error instanceof ProviderCallError && mismatch.includes(error.kind))
-      throw conflict(message);
+      throw providerCallErrorResponse(error);
     throw error;
   }
 }
@@ -412,8 +410,7 @@ async function readRecorded(
       { by: "external_id", id: externalId },
       { wallet: access.wallet, assetId: recorded.assetId }
     ),
-    ["conflict"],
-    "Fireblocks transaction does not match the payment intent"
+    ["conflict"]
   );
 }
 
