@@ -125,19 +125,22 @@ describe("canonical sign-only proposals", () => {
     });
   });
 
-  it("expires an ambiguous submission before accepting a late signature", async () => {
-    const id = await create();
-    await db().execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
-      new Date(Date.now() - 1).toISOString(),
-      id,
-    ]);
-    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
-    expect((await repo().require(id)).state).toMatchObject({
-      providerPhase: "signed",
-      authorizationState: "refused",
-      refusal: { reason: "deadline_elapsed" },
-    });
-  });
+  it.each(["2026-01-02T03:04:05.000Z", "2026-01-02 03:04:05", "malformed"])(
+    "refuses a late signature with stored signing deadline %s",
+    async (deadline) => {
+      const id = await create();
+      await db().execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
+        deadline,
+        id,
+      ]);
+      expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
+      expect((await repo().require(id)).state).toMatchObject({
+        providerPhase: "signed",
+        authorizationState: "refused",
+        refusal: { reason: "deadline_elapsed" },
+      });
+    }
+  );
 
   it("retries ambiguous cancellation after cooldown and ignores the previous attempt result", async () => {
     const id = await pending();

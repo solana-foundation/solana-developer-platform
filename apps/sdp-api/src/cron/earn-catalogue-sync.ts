@@ -822,8 +822,8 @@ function slotExpiresAtMs(value: string): number {
   if (separator === -1) {
     return 0;
   }
-  const expiresAt = Number(value.slice(0, separator));
-  return Number.isFinite(expiresAt) ? expiresAt : 0;
+  const expiresAtMs = Number(value.slice(0, separator));
+  return Number.isFinite(expiresAtMs) ? expiresAtMs : 0;
 }
 
 /**

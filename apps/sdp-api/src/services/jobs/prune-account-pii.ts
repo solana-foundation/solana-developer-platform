@@ -12,6 +12,7 @@ import type { Env } from "@/types/env";
 const UNSENT_ALERT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'${status}'`).join(
   ", "
 );
+const DAY_MS = 86_400_000;
 const RETENTION_BATCH_SIZE = 1000;
 const RETENTION_MAX_BATCHES = 20;
 const RETENTION_MAX_ROWS = RETENTION_BATCH_SIZE * RETENTION_MAX_BATCHES;
@@ -24,11 +25,11 @@ const countsSchema = z.object({
 /** Report proposed retention candidates; enforce only after policy approval. */
 export async function pruneAccountPii(env: Env, now: Date = new Date()) {
   const db = getDb(env);
-  const cutoff = new Date(now.getTime() - ACCOUNT_PII_RETENTION_DAYS * 86_400_000).toISOString();
-  // Legacy invitations use both SQL and ISO UTC timestamps. This coarse,
-  // indexed expiry bound includes the cutoff day; the timestamp check below
-  // still decides eligibility using creation, expiry, and acceptance together.
-  const invitationBefore = new Date(Date.parse(cutoff) + 86_400_000).toISOString().slice(0, 10);
+  const cutoffMs = now.getTime() - ACCOUNT_PII_RETENTION_DAYS * DAY_MS;
+  const cutoff = new Date(cutoffMs).toISOString();
+  // Keep the text index usable while allowing an explicit offset to put the
+  // stored date one day ahead of the actual UTC deadline.
+  const invitationBefore = new Date(cutoffMs + 2 * DAY_MS).toISOString().slice(0, 10);
   if (!ACCOUNT_PII_RETENTION_ENFORCED) {
     const counts = countsSchema.parse(
       await db.queryOne(

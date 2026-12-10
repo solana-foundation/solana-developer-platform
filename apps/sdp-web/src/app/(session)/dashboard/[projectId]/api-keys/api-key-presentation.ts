@@ -1,6 +1,7 @@
 import { type Action, actionVerbOf } from "@sdp/types/actions";
 import type { ApiKeyStatus } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDate, formatDateTime } from "@/lib/date-format";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
@@ -17,7 +18,7 @@ const EXPIRES_SOON_MS = 7 * DAY_MS;
 
 export type ApiKeyExpiry =
   | { kind: "none" }
-  | { kind: "expired"; at: string }
+  | { kind: "expired"; at: string | null }
   | { kind: "soon"; at: string; remainingMs: number }
   | { kind: "later"; at: string };
 
@@ -32,8 +33,9 @@ export const API_KEY_EXPIRY_KINDS = [
 
 export function apiKeyExpiry(expiresAt: string | null, now: number): ApiKeyExpiry {
   if (expiresAt === null) return { kind: "none" };
-  const remainingMs = new Date(expiresAt).getTime() - now;
-  if (remainingMs < 0) return { kind: "expired", at: expiresAt };
+  const remainingMs = parseStoredTimestamp(expiresAt) - now;
+  if (!Number.isFinite(remainingMs)) return { kind: "expired", at: null };
+  if (remainingMs <= 0) return { kind: "expired", at: expiresAt };
   if (remainingMs <= EXPIRES_SOON_MS) return { kind: "soon", at: expiresAt, remainingMs };
   return { kind: "later", at: expiresAt };
 }

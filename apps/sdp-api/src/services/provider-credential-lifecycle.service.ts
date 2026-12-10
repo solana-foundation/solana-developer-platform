@@ -1,6 +1,7 @@
 import { denormalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import { hashString } from "@sdp/payments/hash";
 import { isProviderCredentialCreationInProgress } from "@sdp/types/custody";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
@@ -153,7 +154,7 @@ export async function getProviderCredentialLifecycle(
     rollback: rollback
       ? {
           providerCredential: mapLifecycleCredential(rollback),
-          expiresAt: rollback.secret_retention_expires_at as string,
+          expiresAt: rollback.secret_retention_expires_at,
         }
       : null,
   };
@@ -1406,7 +1407,7 @@ async function assertLockedAuthorization(
 async function loadRollbackTarget(
   context: LifecycleContext,
   current: LifecycleCredentialRow
-): Promise<LifecycleCredentialRow | null> {
+): Promise<(LifecycleCredentialRow & { secret_retention_expires_at: string }) | null> {
   if (current.status !== "active" || !current.rotated_from_provider_credential_id) return null;
   const predecessor = await context.store.findLifecycleCredential(
     context.organizationId,
@@ -1415,12 +1416,13 @@ async function loadRollbackTarget(
   if (
     predecessor?.status !== "retired" ||
     predecessor.source !== "stored" ||
-    !predecessor.secret_retention_expires_at ||
-    Date.parse(predecessor.secret_retention_expires_at) <= (await context.store.getDatabaseNowMs())
+    predecessor.secret_retention_expires_at === null
   ) {
     return null;
   }
-  return predecessor;
+  const expiryMs = parseStoredTimestamp(predecessor.secret_retention_expires_at);
+  if (!(expiryMs > (await context.store.getDatabaseNowMs()))) return null;
+  return { ...predecessor, secret_retention_expires_at: new Date(expiryMs).toISOString() };
 }
 
 async function settleCandidateOutcome(

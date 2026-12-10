@@ -6,6 +6,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
 } from "@sdp/types/operations";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -19,6 +20,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
+import { useClientNow } from "@/lib/use-client-now";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import {
   EARN_OPERATION_STATUS_TONE,
@@ -300,10 +302,9 @@ export function useEarnOperationReview(
     refresh
   );
   const review = useEarnReviewRefresh(operation, reviewVisible, busy, act);
+  const nowMs = useClientNow(1_000);
   const expired =
-    operation !== undefined &&
-    operation.terms.expiresAt !== null &&
-    Date.parse(operation.terms.expiresAt) <= Date.now();
+    nowMs !== null && isStoredDeadlineReached(operation?.terms.expiresAt ?? null, nowMs);
   return {
     operation,
     readError: Boolean(readError),

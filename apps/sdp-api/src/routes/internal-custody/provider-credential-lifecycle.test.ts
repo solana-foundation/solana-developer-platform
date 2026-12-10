@@ -3123,6 +3123,11 @@ describe("provider credential lifecycle", () => {
 
     expect(response.status).toBe(409);
     expect(privy).toHaveBeenCalledTimes(4);
+    const rollbackExpiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+    await getDb(env).execute(
+      "UPDATE provider_credentials SET secret_retention_expires_at = ? WHERE id = ?",
+      [rollbackExpiresAt.replace("T", " ").slice(0, -1), CREDENTIAL_ID]
+    );
     const state = await readConnectionCredential();
     expect(state.status).toBe(200);
     expect(await state.json()).toMatchObject({
@@ -3131,7 +3136,7 @@ describe("provider credential lifecycle", () => {
         rotationCandidate: { id: candidateId, status: "pending" },
         rollback: {
           providerCredential: { id: CREDENTIAL_ID, status: "retired" },
-          expiresAt: expect.any(String),
+          expiresAt: rollbackExpiresAt,
         },
       },
     });

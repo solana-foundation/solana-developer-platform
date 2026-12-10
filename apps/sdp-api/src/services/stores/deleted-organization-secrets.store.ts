@@ -32,7 +32,7 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
-  AND csr.provider_credential_id IS NOT NULL AND csr.expires_at > sdp_iso_now()`;
+  AND csr.provider_credential_id IS NOT NULL AND sdp_parse_timestamp(csr.expires_at) > clock_timestamp()`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -49,7 +49,7 @@ const HOLDS_SECRETS = `(
       (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND (pc.status IN ${UNENDED}
-          OR (pc.status = 'retired' AND pc.secret_retention_expires_at::timestamptz > clock_timestamp())))
+          OR (pc.status = 'retired' AND sdp_parse_timestamp(pc.secret_retention_expires_at) > clock_timestamp())))
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND pc.secret_version_ref IS NOT NULL)))
   OR EXISTS (SELECT 1 FROM custody_connections c
@@ -263,7 +263,7 @@ async function retireWithin(
        updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
        AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status = 'retired'
-       AND secret_retention_expires_at::timestamptz > clock_timestamp()`,
+       AND sdp_parse_timestamp(secret_retention_expires_at) > clock_timestamp()`,
     [organizationId]
   );
   // Scan the organization's containers on the next tick rather than at their

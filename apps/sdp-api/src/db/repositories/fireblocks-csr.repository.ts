@@ -43,8 +43,9 @@ const ACTIVATES_FROM = `status IN (${sqlLiteralList(FIREBLOCKS_CSR_TRANSITIONS.a
 const ARCHIVES_FROM = `status IN (${sqlLiteralList(FIREBLOCKS_CSR_TRANSITIONS.archived)})`;
 const NAMED = "provider_credential_id IS NOT NULL";
 const NAMED_CSR = "csr.provider_credential_id IS NOT NULL";
-const ATTEMPT_COLUMNS =
-  "id, status, csr_pem, expires_at, provider_credential_id, expires_at <= sdp_iso_now() AS expired";
+const UNEXPIRED = "sdp_try_parse_timestamp(expires_at) > clock_timestamp()";
+const ATTEMPT_COLUMNS = `id, status, csr_pem, expires_at, provider_credential_id,
+  (${UNEXPIRED}) IS NOT TRUE AS expired`;
 
 /** Tenant/project-scoped CSR staging; callers retain the surrounding transaction. */
 export class FireblocksCsrRepository {
@@ -54,7 +55,7 @@ export class FireblocksCsrRepository {
     return this.db.queryOne<FireblocksCsrPublicRow>(
       `SELECT id, csr_pem, expires_at, provider_credential_id FROM fireblocks_csr_requests
        WHERE organization_id = ? AND project_id = ? AND status = 'active' AND ${NAMED}
-         AND claim_fingerprint IS NULL AND expires_at > sdp_iso_now()
+         AND claim_fingerprint IS NULL AND ${UNEXPIRED}
        ORDER BY created_at DESC LIMIT 1`,
       [scope.organizationId, scope.projectId]
     );
@@ -72,7 +73,7 @@ export class FireblocksCsrRepository {
     const row = await this.db.queryOne<{ count: string }>(
       `SELECT count(*)::text AS count FROM fireblocks_csr_requests
        WHERE organization_id = ? AND project_id = ? AND ${OPEN} AND ${NAMED}
-         AND expires_at > sdp_iso_now()`,
+         AND ${UNEXPIRED}`,
       [scope.organizationId, scope.projectId]
     );
     if (!row) throw internalError("Could not count pending Fireblocks registrations");
@@ -87,7 +88,7 @@ export class FireblocksCsrRepository {
       `INSERT INTO fireblocks_csr_requests
        (id, status, organization_id, project_id, idempotency_key, provider_credential_id,
         created_by, expires_at)
-       VALUES (?, 'generating', ?, ?, ?, ?, ?, to_char(timezone('UTC', now()) + interval '7 days', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+       VALUES (?, 'generating', ?, ?, ?, ?, ?, sdp_format_timestamp(now() + interval '168 hours'))
        RETURNING ${ATTEMPT_COLUMNS}`,
       [
         input.id,
@@ -108,7 +109,7 @@ export class FireblocksCsrRepository {
     return this.db.queryOne<FireblocksCsrPublicRow>(
       `UPDATE fireblocks_csr_requests SET status = 'active', csr_pem = ?, key_version_ref = ?
        WHERE id = ? AND organization_id = ? AND project_id = ? AND ${ACTIVATES_FROM}
-         AND expires_at > sdp_iso_now()
+         AND ${UNEXPIRED}
        RETURNING id, csr_pem, expires_at, provider_credential_id`,
       [generated.csrPem, generated.keyVersionRef, id, scope.organizationId, scope.projectId]
     );
@@ -130,7 +131,7 @@ export class FireblocksCsrRepository {
     return this.db.queryOne<FireblocksCsrKeyRow>(
       `UPDATE fireblocks_csr_requests SET claim_fingerprint = ?
        WHERE id = ? AND organization_id = ? AND project_id = ?
-         AND status = 'active' AND ${NAMED} AND expires_at > sdp_iso_now()
+         AND status = 'active' AND ${NAMED} AND ${UNEXPIRED}
          AND (claim_fingerprint IS NULL OR claim_fingerprint = ?)
        RETURNING id, provider_credential_id, key_version_ref`,
       [fingerprint, id, scope.organizationId, scope.projectId, fingerprint]
@@ -142,7 +143,7 @@ export class FireblocksCsrRepository {
       `SELECT id, provider_credential_id, key_version_ref FROM fireblocks_csr_requests
        WHERE id = ? AND organization_id = ? AND project_id = ?
          AND status = 'active' AND ${NAMED} AND claim_fingerprint IS NULL
-         AND expires_at > sdp_iso_now()`,
+         AND ${UNEXPIRED}`,
       [id, scope.organizationId, scope.projectId]
     );
   }
@@ -160,14 +161,17 @@ export class FireblocksCsrRepository {
 
   /** System worker only: bounded expiration cleanup across tenants. */
   listExpired(limit: number): Promise<ExpiredFireblocksCsrRow[]> {
+    // Widen the indexed date bound for stored offsets. The parsed instant
+    // controls when cleanup may destroy a key.
     return this.db.queryMany<ExpiredFireblocksCsrRow>(
       `SELECT csr.id, csr.organization_id, csr.provider_credential_id,
               EXISTS (SELECT 1 FROM provider_credentials pc
                 WHERE pc.id = csr.provider_credential_id) AS registered
        FROM fireblocks_csr_requests csr
        WHERE ${OPEN_CSR} AND ${NAMED_CSR}
-         AND csr.expires_at <= to_char(timezone('UTC', now()) - interval '1 hour', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-       ORDER BY csr.expires_at LIMIT ?`,
+         AND csr.expires_at < to_char(timezone('UTC', now()) - interval '1 hour' + interval '2 days', 'YYYY-MM-DD')
+         AND sdp_try_parse_timestamp(csr.expires_at) <= now() - interval '1 hour'
+       ORDER BY csr.expires_at, csr.id LIMIT ?`,
       [limit]
     );
   }
@@ -175,7 +179,7 @@ export class FireblocksCsrRepository {
   async archiveExpired(id: string): Promise<void> {
     await this.db.execute(
       `UPDATE fireblocks_csr_requests SET status = 'archived'
-       WHERE id = ? AND ${ARCHIVES_FROM} AND expires_at <= sdp_iso_now()`,
+       WHERE id = ? AND ${ARCHIVES_FROM} AND sdp_try_parse_timestamp(expires_at) <= clock_timestamp()`,
       [id]
     );
   }
