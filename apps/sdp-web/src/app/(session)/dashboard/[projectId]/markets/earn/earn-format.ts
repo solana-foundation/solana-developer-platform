@@ -268,7 +268,8 @@ export function formatReviewTokenQuantity(
 
 /**
  * A deposit-token amount for display: a position's `tokenValue`, a wallet's
- * balance in the deposit token, a withdrawal ceiling or quote. Every Earn
+ * balance in the deposit token, a withdrawal ceiling. A review states its
+ * quotes as token quantities instead (`formatReviewAmount`). Every Earn
  * deposit token is a USD stablecoin (`EARN_DEPOSIT_TOKEN_SYMBOLS`), so a
  * USD-stable mint renders as dollars at par, to the cent. The `isUsdStable`
  * guard is what keeps that honest: any other mint renders as a token quantity
@@ -343,7 +344,7 @@ export function formatAskedWithdrawal(
  * @param shareMint - The strategy's share mint, when the caller knows it.
  * @param locale - The viewer's locale.
  * @param t - The translator.
- * @returns The amount as the review and the activity list show it.
+ * @returns The amount as the activity list shows it, a USD stablecoin in dollars.
  */
 export function formatOperationAmount(
   amount: { mint: string; value: string },
@@ -354,6 +355,28 @@ export function formatOperationAmount(
   return amount.mint === shareMint
     ? formatShareAmount(amount.value, locale, t)
     : formatTokenValue(amount.value, amount.mint, locale);
+}
+
+/**
+ * An amount in an operation's terms as a review states it, in the units of the button that sends
+ * it: shares as shares, every other mint as a token quantity with its symbol. Never dollars to the
+ * cent, which would hide a tolerance on a small amount (0.994999 USDC is not $0.99).
+ *
+ * @param amount - The quoted mint and decimal value.
+ * @param shareMint - The strategy's share mint, when the caller knows it.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount as a review row or a route card shows it.
+ */
+export function formatReviewAmount(
+  amount: { mint: string; value: string },
+  shareMint: string | undefined,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  return amount.mint === shareMint
+    ? formatShareAmount(amount.value, locale, t)
+    : formatReviewTokenQuantity(amount, locale);
 }
 
 /**

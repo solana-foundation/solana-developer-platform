@@ -25,8 +25,8 @@ import {
   earnProviderLabel,
   formatBasisPoints,
   formatIntentAmount,
-  formatOperationAmount,
   formatProviderAmount,
+  formatReviewAmount,
   formatReviewTokenQuantity,
   formatTokenValue,
   tokenSymbol,
@@ -640,7 +640,7 @@ function EarnOperationTerms({
             )
           }
         >
-          {formatOperationAmount(operation.terms.estimate, shareMint, locale, t)}
+          {formatReviewAmount(operation.terms.estimate, shareMint, locale, t)}
         </DetailRow>
       ) : null}
       {tolerance === undefined ? null : (
@@ -665,7 +665,7 @@ function EarnOperationTerms({
             )
           }
         >
-          {formatOperationAmount(operation.terms.minimum, shareMint, locale, t)}
+          {formatReviewAmount(operation.terms.minimum, shareMint, locale, t)}
         </DetailRow>
       ) : null}
       <EarnOperationCosts operation={operation} />
@@ -825,13 +825,11 @@ function requestedOperationAmount(
   locale: string,
   t: ReturnType<typeof useTranslations>
 ): string {
+  // A swap's input is the token it pays with, never the share mint, so one rule reads both.
   const input = operation.terms.inputAmount;
-  if (input) {
-    return operation.terms.swap
-      ? formatReviewTokenQuantity(input, locale)
-      : formatOperationAmount(input, shareMint, locale, t);
-  }
-  return formatIntentAmount(operation.intent, locale, t);
+  return input
+    ? formatReviewAmount(input, shareMint, locale, t)
+    : formatIntentAmount(operation.intent, locale, t);
 }
 
 function networkFeePayerLabel(kind?: string): MessageKey | undefined {

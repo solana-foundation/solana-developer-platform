@@ -22,8 +22,7 @@ import {
   earnUnbrokenDetailLine,
   formatBasisPoints,
   formatDurationSeconds,
-  formatShareAmount,
-  formatTokenValue,
+  formatReviewAmount,
 } from "./earn-format";
 import { EARN_WITHDRAWAL_ROUTE_COPY, earnWithdrawalRouteCopy } from "./earn-withdrawal-route-copy";
 
@@ -235,9 +234,7 @@ function EarnWithdrawalRouteOptions({
                     <span className="text-body font-medium text-primary">{copy.title}</span>
                     {option.amount ? (
                       <span className="shrink-0 text-body text-primary tabular-nums">
-                        {option.amount.mint === shareMint
-                          ? formatShareAmount(option.amount.value, locale, t)
-                          : formatTokenValue(option.amount.value, option.amount.mint, locale)}
+                        {formatReviewAmount(option.amount, shareMint, locale, t)}
                       </span>
                     ) : null}
                   </span>

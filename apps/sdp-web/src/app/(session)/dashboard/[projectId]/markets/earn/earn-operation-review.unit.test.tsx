@@ -468,7 +468,7 @@ describe("Earn operation review", () => {
     step.terms.description = "Review the atomic swap and deposit.";
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("stepInput")).toBeDefined();
-    expect(screen.getByText("$24.80")).toBeDefined();
+    expect(screen.getByText("24.8 USDC")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
     expect(screen.queryByText("swapRemainder")).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();

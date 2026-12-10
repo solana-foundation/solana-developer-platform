@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
-import { formatBasisPoints, formatOperationAmount } from "./earn-format";
+import { formatBasisPoints, formatReviewAmount } from "./earn-format";
 import { EarnOperationCosts } from "./earn-operation-review";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import type { EarnSectionStep } from "./earn-transaction-section";
@@ -138,7 +138,7 @@ function ExpectedProceedsRows({ operation, slippage, strategy }: SummaryProps) {
     <>
       {estimate ? (
         <DetailRow fit="figure" label={t("DashboardEarn.core.expectedProceeds")}>
-          {formatOperationAmount(estimate, strategy.shareMint, locale, t)}
+          {formatReviewAmount(estimate, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
       {slippage}
@@ -156,7 +156,7 @@ function ExpectedProceedsRows({ operation, slippage, strategy }: SummaryProps) {
             />
           }
         >
-          {formatOperationAmount(minimum, strategy.shareMint, locale, t)}
+          {formatReviewAmount(minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
     </>
@@ -200,7 +200,7 @@ function DelayedSummary(props: SummaryProps) {
     <>
       {receive ? (
         <DetailRow fit="figure" label={t("DashboardEarn.core.youReceive")}>
-          {formatOperationAmount(receive, strategy.shareMint, locale, t)}
+          {formatReviewAmount(receive, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
       {option.discountBps === undefined ? null : (
@@ -218,7 +218,7 @@ function DelayedSummary(props: SummaryProps) {
       )}
       {operation.terms.minimum ? (
         <DetailRow fit="figure" label={t("DashboardEarn.core.minimumReceived")}>
-          {formatOperationAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
+          {formatReviewAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
       <DetailRow fit="wrap" label={t("DashboardEarn.core.paymentCanStartAfter")}>
@@ -244,7 +244,7 @@ function RecoverySummary({ operation, position, strategy, walletName }: SummaryP
     <>
       {back ? (
         <DetailRow fit="figure" label={t("DashboardEarn.core.youGetBack")}>
-          {formatOperationAmount(back, strategy.shareMint, locale, t)}
+          {formatReviewAmount(back, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
       <DetailRow fit="wrap" label={t("DashboardEarn.core.returnedTo")}>

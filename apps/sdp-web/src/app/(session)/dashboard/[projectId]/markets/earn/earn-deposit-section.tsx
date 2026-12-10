@@ -39,7 +39,7 @@ import {
   earnProviderLabel,
   earnStrategyLiquidityLabel,
   formatBasisPoints,
-  formatOperationAmount,
+  formatReviewAmount,
   formatReviewTokenQuantity,
   formatTokenQuantity,
   tokenSymbol,
@@ -587,7 +587,7 @@ function EarnDepositSummary({
             />
           }
         >
-          {formatOperationAmount(operation.terms.estimate, strategy.shareMint, locale, t)}
+          {formatReviewAmount(operation.terms.estimate, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
       <EarnDepositSlippageRow form={form} section={section} strategy={strategy} />
@@ -605,7 +605,7 @@ function EarnDepositSummary({
             />
           }
         >
-          {formatOperationAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
+          {formatReviewAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
       {operation ? (

@@ -504,6 +504,10 @@ report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
+A review (its rows, a section's summary and the route cards) states amounts
+in the units of the button that sends them (`formatReviewAmount`): a token
+quantity to six places, never dollars to the cent, which would read 0.994999
+USDC as $0.99 and hide the tolerance. Lists and totals keep dollars.
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
 pulse; provider settlement can take days and stays still.
 

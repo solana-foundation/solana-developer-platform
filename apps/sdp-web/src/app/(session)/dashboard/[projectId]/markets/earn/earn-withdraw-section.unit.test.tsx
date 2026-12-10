@@ -671,7 +671,7 @@ describe("Earn withdraw review", () => {
     await user.click(review());
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
     const section = screen.getByRole("region", { name: "Redeem wYLDS from Prime USDC" });
-    expect(within(section).getByText("$5.00")).toBeDefined();
+    expect(within(section).getByText("5 USDC")).toBeDefined();
     // The mint is one the token list doesn't know: nothing names it by a shortened address.
     expect(section.textContent).not.toContain("wyld");
   });
@@ -698,9 +698,9 @@ describe("Earn withdraw review", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("Expected proceeds")).toBe("$9.99");
+    expect(row("Expected proceeds")).toBe("9.99 USDC");
     expect(tolerance().textContent).toBe("0.5%");
-    expect(row("Minimum received")).toBe("$9.94");
+    expect(row("Minimum received")).toBe("9.94 USDC");
     expect(row("Paid to")).toBe("Treasury");
     expect(row("Paid out")).toBe("In the same transaction");
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
@@ -716,6 +716,35 @@ describe("Earn withdraw review", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(mocks.onClose).toHaveBeenCalledOnce();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("states a small withdrawal's proceeds and minimum in the button's units, to the last digit", async () => {
+    const user = userEvent.setup();
+    const { terms } = withdrawal();
+    await reviewTen(
+      user,
+      withdrawal({
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position",
+          amount: { kind: "token", mint: USDC, value: "0.999999" },
+          slippageBps: 50,
+        },
+        terms: {
+          ...terms,
+          estimate: { mint: USDC, value: "0.999999" },
+          minimum: { mint: USDC, value: "0.994999" },
+          options: [directRoute, { ...queueRoute, amount: { mint: USDC, value: "0.997499" } }],
+        },
+      })
+    );
+    expect(await screen.findByRole("button", { name: "Withdraw 0.999999 USDC" })).toBeDefined();
+    // To the cent, both would read $0.99 and hide the 0.5% the minimum gives up.
+    expect(row("Expected proceeds")).toBe("0.999999 USDC");
+    expect(row("Minimum received")).toBe("0.994999 USDC");
+    await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
+    const queue = screen.getByRole("button", { name: /^Request withdrawal/ });
+    expect(within(queue).getByText("0.997499 USDC")).toBeDefined();
   });
 
   it("lists every open exit under Other ways to withdraw, each in its own words", async () => {
@@ -798,7 +827,7 @@ describe("Earn withdraw review", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("You receive")).toBe("$9.97");
+    expect(row("You receive")).toBe("9.97 USDC");
     expect(row("You accept less")).toBe("0.25%");
     // Under review, the dates count from now: 3 days, then the 5-day window to fill.
     expect(row("Payment can start after")).toBe(utc("2026-12-13T12:00:00.000Z"));
