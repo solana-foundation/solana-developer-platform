@@ -300,10 +300,10 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
     expect(await usdcBalance(subscriber.address)).toBe(99_000_000n);
 
     // The next period: the collection job pulls it on schedule, as the subscription's mandate.
-    await surfnetCheat("surfnet_timeTravel", [
-      { absoluteTimestamp: (await chainTimeMs()) + (PERIOD_HOURS * 60 + 5) * 60_000 },
-    ]);
-    const chainNow = await chainTimeMs();
+    // The travel target, not a block time read back: Surfpool 1.7+ moves the Clock without
+    // confirming a block, so the confirmed slot's block time is still the old one.
+    const chainNow = (await chainTimeMs()) + (PERIOD_HOURS * 60 + 5) * 60_000;
+    await surfnetCheat("surfnet_timeTravel", [{ absoluteTimestamp: chainNow }]);
     vi.useFakeTimers({ now: chainNow, toFake: ["Date"] });
     try {
       const [run] = (await collectDueDirectSubscriptions(env, new Date(chainNow))).filter(
@@ -345,7 +345,8 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
       )
     );
     await signAndSubmit(subscriber, pending.id, finalCancel);
-    const travelTo = (await chainTimeMs()) + (PERIOD_HOURS * 60 + 10) * 60_000;
+    // From the later of the last travel and the last confirmed block, for the same reason.
+    const travelTo = Math.max(await chainTimeMs(), chainNow) + (PERIOD_HOURS * 60 + 10) * 60_000;
     await surfnetCheat("surfnet_timeTravel", [{ absoluteTimestamp: travelTo }]);
     // The reconciler compares the delegation's end with the API's clock; Surfpool moved only the
     // chain's, so the API's clock follows it for this one run. It takes the travel target, not a
