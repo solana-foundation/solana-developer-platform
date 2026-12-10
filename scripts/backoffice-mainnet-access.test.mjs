@@ -219,6 +219,7 @@ test("changes use production approval and the back-office job, never the inciden
   const { validate, approve, "run-prod": prod, "run-stage": stage } = workflow.jobs;
   assert.match(validate.if, /github\.ref == 'refs\/heads\/main'/);
   assert.match(validate.if, /github\.repository == 'solana-foundation\/solana-developer-platform'/);
+  assert.equal(validate.permissions.statuses, "read");
   assert.equal(approve.environment, "release-production");
   assert.equal(approve.if, "needs.validate.outputs.gated == 'true'");
   assert.deepEqual(prod.needs, ["validate", "approve"]);
@@ -231,4 +232,14 @@ test("changes use production approval and the back-office job, never the inciden
   assert.equal(prod.concurrency.group, `sdp-backoffice-ops-run-\${{ inputs.target }}`);
   assert.equal(prod.env.OPS_JOB, "sdp-prod-backoffice-ops");
   assert.equal(stage.env.OPS_JOB, "sdp-stage-backoffice-ops");
+});
+
+test("a production payment expiry rerun fails before authenticating to GCP", () => {
+  const [guard] = workflow.jobs["run-prod"].steps;
+  assert.equal(guard.name, "Require fresh payment expiry approval");
+  assert.equal(guard.if, "needs.validate.outputs.release_sha != '' && github.run_attempt != 1");
+  assert.equal(guard["continue-on-error"], undefined);
+  const result = spawnSync("bash", ["-c", guard.run], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Dispatch a fresh payment expiry run/);
 });

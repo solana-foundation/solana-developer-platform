@@ -146,6 +146,14 @@ jobs:
       MIGRATE_JOB: sdp-prod-api-public-migrate
       API_READY_URL: https://sdp-api.solana.com/health/ready
     steps:
+      # A failed job can have committed batches before exiting. Re-running it
+      # can reuse the approval from the successful dependency in the last attempt.
+      - name: Require fresh payment expiry approval
+        if: needs.validate.outputs.release_sha != '' && github.run_attempt != 1
+        run: |
+          echo 'Dispatch a fresh payment expiry run from main for production approval.' >&2
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 

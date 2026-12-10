@@ -84,10 +84,10 @@ columns when their readers are ready to move over.
 ### Backfill Payment Request expiry
 
 1. Deploy the explicit Payment Request projections from `0267`'s release to
-   the API and cron before merging `0268`. Confirm the rollback image also
-   uses those projections. An older prepared wildcard query can fail when
-   the new column appears. Wait for this deployment to finish separately
-   from the `0268` release.
+   the API and cron before merging `0268`. The serving release becomes the
+   rollback target for the `0268` deployment. An older prepared wildcard
+   query can fail when the new column appears, so keep rollback targets on
+   versions with the explicit projections after applying `0268`.
 2. Deploy `0268` through the usual migration approval workflow. It adds
    `expires_at_ts` and mirrors new or edited expiries. Record the full SHA
    the API now serves in the environment you want to backfill.
@@ -100,7 +100,8 @@ columns when their readers are ready to move over.
    omits the counts, check the back-office job's execution logs.
 4. Once stage reports `pending: 0` and `mismatched: 0`, repeat using the
    production release SHA and `target=prod`. Both production actions require
-   **release-production** approval. Leave readers on `expires_at` until the
+   **release-production** approval. To continue a partial production backfill,
+   dispatch a fresh run for approval. Leave readers on `expires_at` until the
    backfill passes in each target and the typed indexes are ready.
 
 Set `release_sha` to the full serving commit before dispatching.

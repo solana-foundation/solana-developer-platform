@@ -229,10 +229,13 @@ test("every production API deploy caller grants the gate status, only that workf
     );
   }
 
-  const gatePosters = workflowFiles.filter((fileName) =>
-    readWorkflow(fileName).includes(webGateContext)
+  // Release checks may read the context with a token that cannot publish it.
+  const gatePosters = workflowFiles.flatMap((fileName) =>
+    [...jobBlocks(readWorkflow(fileName))]
+      .filter(([, block]) => block.includes(webGateContext) && !/^ {6}statuses: read$/m.test(block))
+      .map(([jobName]) => `${fileName}#${jobName}`)
   );
-  assert.deepEqual(gatePosters, [prodDeployFile]);
+  assert.deepEqual(gatePosters, [`${prodDeployFile}#release-web`]);
 
   const deployWorkflow = readWorkflow("deploy.yml");
   assert.match(
