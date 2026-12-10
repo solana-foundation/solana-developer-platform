@@ -8,8 +8,6 @@ import type { Operation } from "@sdp/types/operations";
 export interface EarnWithdrawalRecovery<Position extends Pick<EarnVaultPosition, "id">> {
   /** Positions the holdings list no longer offers an exit for. */
   positions: readonly Position[];
-  /** Opens a withdrawal of All, where the API offers any recovery route that applies. */
-  onOpen: (position: Position) => void;
 }
 
 /**

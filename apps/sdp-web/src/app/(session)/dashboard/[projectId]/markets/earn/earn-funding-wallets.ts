@@ -83,7 +83,7 @@ export type EarnFundingWallet = z.infer<typeof earnFundingWalletSchema>;
 
 /**
  * Balances come from live RPC reads, so they are opt-in per request and served
- * from short-TTL caches on both sides. The deposit dialog's Max and its
+ * from short-TTL caches on both sides. The deposit section's Max and its
  * over-balance block read them; a wallet whose balances did not read blocks
  * nothing, since the API checks the transaction it builds.
  */

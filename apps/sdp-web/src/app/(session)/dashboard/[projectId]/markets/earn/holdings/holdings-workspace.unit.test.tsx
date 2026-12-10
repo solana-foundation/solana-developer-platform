@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import type { EarnCorePositionSummary } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
@@ -13,11 +14,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
-import { EarnTransactionModalLoading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
+import { SplitSectionMount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import {
+  splitSection,
+  type WithdrawSectionProps,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
   type DashboardHeaderTabCount,
@@ -83,25 +88,25 @@ const mocks = vi.hoisted(() => ({
   positionsAfterMovementIds: [] as string[],
   refreshWalletBalances: vi.fn(),
   refreshWallets: vi.fn(),
-  coreAction: undefined as
-    | {
-        kind: "deposit" | "withdraw";
-        intermediate?: boolean;
-        defaultWithdrawAll?: boolean;
-        onClose: () => void;
-        onUpdated?: (operation: Operation) => void;
-      }
-    | undefined,
   // The review dialog a pending Activity row opens.
   review: undefined as
     | {
         operation: Operation;
         name: string | undefined;
         shareMint: string | undefined;
-        reviewVisible: boolean;
+        canAct: boolean;
         onClose: () => void;
         onRecover?: () => void;
         onUpdated?: (operation: Operation) => void;
+      }
+    | undefined,
+  // The recovery dialog a review's Recovery options opens in its place.
+  recovery: undefined as
+    | {
+        position: { id: string };
+        fromOperationId: string;
+        name: string | undefined;
+        onClose: () => void;
       }
     | undefined,
   walletBalances: undefined as
@@ -487,30 +492,24 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   },
 }));
 
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-transaction-modal", () => ({
-  EarnTransactionModal: (props: {
-    kind: "deposit" | "withdraw";
-    intermediate?: boolean;
-    defaultWithdrawAll?: boolean;
-    strategy?: { name: string };
-    position?: { label: string };
-    onClose: () => void;
-    onUpdated?: (operation: Operation) => void;
-  }) => {
-    mocks.coreAction = props;
-    return (
-      <div role="dialog">
-        {props.kind === "deposit"
-          ? `Deposit into ${props.strategy?.name}`
-          : `Withdraw from ${props.position?.label}`}
-      </div>
-    );
-  },
-  EarnOperationReviewModal: (props: NonNullable<typeof mocks.review>) => {
-    mocks.review = props;
-    return <div role="dialog">{`Review ${props.operation.id}`}</div>;
-  },
-}));
+// Activity's dialogs stand in for themselves; the action sections they share code with keep the
+// real module.
+vi.mock(
+  "@/app/(session)/dashboard/[projectId]/markets/earn/earn-operation-review",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-operation-review")
+    >()),
+    EarnOperationReviewModal: (props: NonNullable<typeof mocks.review>) => {
+      mocks.review = props;
+      return <div role="dialog">{`Review ${props.operation.id}`}</div>;
+    },
+    EarnWithdrawalRecoveryModal: (props: NonNullable<typeof mocks.recovery>) => {
+      mocks.recovery = props;
+      return <div role="dialog">{`Recover ${props.name}`}</div>;
+    },
+  })
+);
 
 function coreOperation(status: Operation["status"]): Operation {
   return {
@@ -696,7 +695,6 @@ const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactN
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
           <EarnHoldingsWorkspace
-            canImportFireblocks={false}
             providerAccess={{
               kamino: { entitled: true, configured: true, enabled: true },
             }}
@@ -805,17 +803,22 @@ function section(name: string): HTMLElement {
   return block;
 }
 
-/** The Active positions row for the recorded live position. */
+/** The Active positions row for the recorded live position: the one whose exit is Withdraw. */
 function livePositionRow(): HTMLTableRowElement {
   const row = screen
     .getAllByText("Steakhouse USDC")
     .map((element) => element.closest("tr"))
-    .find(
-      (candidate) => candidate && within(candidate).queryByRole("button", { name: "Withdraw" })
-    );
+    .find((candidate) => candidate && within(candidate).queryByRole("link", { name: "Withdraw" }));
   if (!row) throw new Error("Expected position row");
   return row;
 }
+
+/** The live position's record page, opened on its withdrawal. */
+const LIVE_WITHDRAW_HREF =
+  "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live?withdraw=earn_vault_position_live";
+
+/** The live strategy's record page, opened on its deposit. */
+const LIVE_DEPOSIT_HREF = "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live?deposit=1";
 
 /** Each body row's first cell, as its text reads: the name with its detail line. */
 function firstColumn(table: HTMLTableElement): (string | null | undefined)[] {
@@ -866,8 +869,8 @@ beforeEach(() => {
   mocks.positionsAfterMovementIds = [];
   mocks.environment = "sandbox";
   mocks.strategiesClusterRequests = [];
-  mocks.coreAction = undefined;
   mocks.review = undefined;
+  mocks.recovery = undefined;
   mocks.walletBalances = [
     { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
     // The vault receipt token the custody wallet actually holds on chain, for
@@ -910,6 +913,12 @@ afterEach(() => {
   cleanup();
   tabRow.remove();
   window.history.replaceState(null, "", "/");
+});
+
+beforeAll(async () => {
+  // Transform the withdraw section once, so the first exit a test opens waits on no build and
+  // findByRole's timeout covers only the open.
+  await import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section");
 });
 
 describe("EarnHoldingsWorkspace", () => {
@@ -1062,20 +1071,62 @@ describe("EarnHoldingsWorkspace", () => {
     }
   });
 
-  it("shows immediate feedback while a deferred transaction modal loads", () => {
+  it("holds an exit opened in place at its footprint while the section's code loads", async () => {
+    // The section's code loads once per page and stays loaded (module scope), so a split of its
+    // own stands for a page that has opened none yet, whichever test ran first.
+    const notLoaded = splitSection<WithdrawSectionProps>(() =>
+      import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section").then(
+        (module) => module.EarnWithdrawSection
+      )
+    );
+    const position: EarnVaultPosition = {
+      id: "earn_vault_position_retired",
+      provider: "kamino",
+      providerReference: "KvaultRetired111111111111111111111111111111",
+      label: "Retired provider vault",
+      custodyWalletId: "cwlt_live",
+      tokenMint: USDC_MINT,
+      shareMint: "ShareRetired1111111111111111111111111111111",
+      createdAt: "2026-08-17T00:00:00.000Z",
+      closedAt: null,
+      feeSponsored: false,
+      shares: "5",
+      tokenValue: "5.25",
+    };
     render(
       <EnglishTestI18n>
-        <EarnTransactionModalLoading />
+        <SplitSectionMount
+          section={notLoaded}
+          sectionProps={{
+            initialPosition: position,
+            onClose: () => undefined,
+            operations: [],
+            positions: [position],
+            source: "shares",
+            strategy: {
+              name: "Retired provider vault",
+              provider: "kamino",
+              shareMint: position.shareMint,
+            },
+            walletName: () => "Operating treasury",
+          }}
+        />
       </EnglishTestI18n>
     );
 
-    expect(screen.getByRole("dialog", { name: "Loading…" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe("Loading…");
+    // Mounted before its code arrives, it holds the section's footprint, never an empty gap.
+    expect(document.querySelector("[data-earn-action-section-skeleton]")).not.toBeNull();
+    expect(screen.queryByRole("region")).toBeNull();
+
+    // The form takes its place once the code arrives.
+    expect(
+      await screen.findByRole("region", { name: "Withdraw from Retired provider vault" })
+    ).toBeTruthy();
+    expect(document.querySelector("[data-earn-action-section-skeleton]")).toBeNull();
   });
 
-  it("renders live wallets, positions and the strategy catalogue", async () => {
-    const user = userEvent.setup();
-    const view = renderWorkspace();
+  it("renders live wallets, positions and the strategy catalogue", () => {
+    renderWorkspace();
 
     expect(screen.getAllByText("Operating treasury").length).toBeGreaterThan(0);
     expect(screen.getAllByText("$2,500.00").length).toBeGreaterThan(0);
@@ -1088,7 +1139,7 @@ describe("EarnHoldingsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .filter((row): row is HTMLTableRowElement => row !== null);
     const vaultPositionRow = vaultRows.find((row) =>
-      within(row).queryByRole("button", { name: "Withdraw" })
+      within(row).queryByRole("link", { name: "Withdraw" })
     );
     const vaultStrategyRow = vaultRows.find((row) => row.textContent?.includes("6.2%"));
     if (!vaultPositionRow || !vaultStrategyRow) {
@@ -1126,17 +1177,14 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("Exited provider vault")).toBeNull();
 
     // The exit verb is LIVE (PRO-1702) and takes no availability gate: money
-    // out beats money off, so it stays enabled even where deposits are not.
-    const vaultWithdraw = within(vaultPositionRow).getByRole("button", { name: "Withdraw" });
-    expect((vaultWithdraw as HTMLButtonElement).disabled).toBe(false);
-
-    await user.click(within(vaultStrategyRow).getByRole("button", { name: "Deposit" }));
-    expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
-
-    // The open dialog survives a switch to Activity.
-    view.rerender(workspaceElement("movements"));
-    expect(screen.queryByRole("heading", { name: "Active positions" })).toBeNull();
-    expect(screen.getByRole("dialog").textContent).toBe("Deposit into Steakhouse USDC");
+    // out beats money off. A strategy the shelf lists takes its exit and its
+    // deposit on its record page, where both open in place.
+    expect(
+      within(vaultPositionRow).getByRole("link", { name: "Withdraw" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
+    expect(
+      within(vaultStrategyRow).getByRole("link", { name: "Deposit" }).getAttribute("href")
+    ).toBe(LIVE_DEPOSIT_HREF);
   });
 
   it("shows a read-only member every holding and no money action", async () => {
@@ -1147,13 +1195,15 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getAllByText("Steakhouse USDC").length).toBeGreaterThan(0);
     expect(screen.getByText("Retired provider vault")).toBeTruthy();
     expect(summaryFigure()).toBe("$125.25");
-    expect(screen.queryByRole("button", { name: "Deposit" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
-    // A review opened from Activity neither renews its terms nor offers a recovery.
+    for (const name of ["Deposit", "Withdraw"]) {
+      expect(screen.queryByRole("link", { name })).toBeNull();
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    // A review opened from Activity can be read and closed, never acted on or recovered from.
     view.rerender(workspaceElement("movements"));
     act(() => coreFeed?.onReview(escrowedExit()));
     await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
-    expect(mocks.review?.reviewVisible).toBe(false);
+    expect(mocks.review?.canAct).toBe(false);
     expect(mocks.review?.onRecover).toBeUndefined();
   });
 
@@ -1163,9 +1213,11 @@ describe("EarnHoldingsWorkspace", () => {
 
     await publishFeed([liveExit()]);
     expect(liveStatus()).toBe("WithdrawingWaiting for provider settlement");
-    // A second exit while the first is under way withdraws more.
-    expect(within(liveRow()).getByRole("button", { name: "Withdraw more" })).toBeTruthy();
-    expect(within(liveRow()).queryByRole("button", { name: "Withdraw" })).toBeNull();
+    // A second exit while the first is under way withdraws more, on the same record page.
+    expect(
+      within(liveRow()).getByRole("link", { name: "Withdraw more" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
+    expect(within(liveRow()).queryByRole("link", { name: "Withdraw" })).toBeNull();
   });
 
   it("reads a top-up on the position it adds to before SDP records it", async () => {
@@ -1184,7 +1236,7 @@ describe("EarnHoldingsWorkspace", () => {
     // An exit started after it is the newer movement, so the row reads that one.
     await publishFeed([topUp, liveExit({ createdAt: "2026-11-19T00:00:00Z" })]);
     expect(liveStatus()).toBe("WithdrawingWaiting for provider settlement");
-    expect(within(liveRow()).getByRole("button", { name: "Withdraw more" })).toBeTruthy();
+    expect(within(liveRow()).getByRole("link", { name: "Withdraw more" })).toBeTruthy();
   });
 
   it("keeps a position its par intermediate still funds and offers only its par redemption", async () => {
@@ -1209,14 +1261,20 @@ describe("EarnHoldingsWorkspace", () => {
     );
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
     // Its vault is off the shelf: listed under No longer offered, out of In strategies.
-    expect(residualRow.closest("section")).toBe(section("No longer offered"));
+    const retired = section("No longer offered");
+    expect(residualRow.closest("section")).toBe(retired);
     expect(summaryFigure()).toBe("$125.25");
 
-    await userEvent
-      .setup()
-      .click(within(residualRow).getByRole("button", { name: "Redeem wYLDS" }));
-    expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Exited provider vault");
-    expect(mocks.coreAction?.intermediate).toBe(true);
+    // No shelf lists its strategy, so no record page takes the redemption: it opens in place,
+    // under the table, as a redemption of the intermediate rather than of shares.
+    const redeem = within(residualRow).getByRole("button", { name: "Redeem wYLDS" });
+    await userEvent.setup().click(redeem);
+    const exit = await within(retired).findByRole("region", {
+      name: /^Redeem .+ from Exited provider vault$/,
+    });
+    expect(redeem.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(within(exit).getByRole("heading"));
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     // The row still offers its own exit, so a review of an exit from it offers no recovery.
     view.rerender(workspaceElement("movements"));
@@ -1827,18 +1885,59 @@ describe("EarnHoldingsWorkspace", () => {
     );
   });
 
-  it("opens the vault exit modal from a position row", async () => {
+  it("opens an exit in place on a row no record page takes, and closes it from either end", async () => {
     const user = userEvent.setup();
     renderWorkspace();
 
-    const vaultPositionRow = screen
-      .getAllByText("Steakhouse USDC")
-      .map((element) => element.closest("tr"))
-      .find((row) => row && within(row).queryByRole("button", { name: "Withdraw" }));
-    if (!vaultPositionRow) throw new Error("Expected vault position row");
+    // A strategy the shelf lists takes its exit on its record page.
+    expect(
+      within(livePositionRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
 
-    await user.click(within(vaultPositionRow).getByRole("button", { name: "Withdraw" }));
-    expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Steakhouse USDC");
+    // No shelf lists the retired vault's strategy, so its exit opens under its own table.
+    const retired = section("No longer offered");
+    const toggle = within(retired).getByRole("button", { name: "Withdraw" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(toggle);
+    const name = "Withdraw from Retired provider vault";
+    const exit = await within(retired).findByRole("region", { name });
+    const frame = exit.closest("[data-earn-section-frame]");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(frame?.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(within(exit).getByRole("heading", { name }));
+    expect(section("Active positions").querySelector("[data-earn-action-section]")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Its toggle closes it: the section goes inert as it leaves.
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(frame?.hasAttribute("inert")).toBe(true);
+
+    // So does its Cancel, which hands focus back to the toggle.
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const reopened = await within(retired).findByRole("region", { name });
+    const reopenedFrame = reopened.closest("[data-earn-section-frame]");
+    expect(reopenedFrame?.hasAttribute("inert")).toBe(false);
+    await user.click(within(reopened).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(reopenedFrame?.hasAttribute("inert")).toBe(true);
+  });
+
+  // Without Web Animations (jsdom, or reduced motion) the exit ends at once, and the section
+  // still leaves the page.
+  it("takes a closed exit off the page", async () => {
+    const user = userEvent.setup();
+    renderWorkspace();
+    const toggle = within(section("No longer offered")).getByRole("button", { name: "Withdraw" });
+
+    await user.click(toggle);
+    const exit = await screen.findByRole("region", {
+      name: "Withdraw from Retired provider vault",
+    });
+    await user.click(toggle);
+    await waitFor(() => expect(exit.isConnected).toBe(false));
   });
 
   it("lists a failed deposit under Needs action until a newer attempt replaces it", async () => {
@@ -1994,14 +2093,20 @@ describe("EarnHoldingsWorkspace", () => {
   });
 
   it("opens a pending movement's review as its one dialog, named by its holding", async () => {
-    renderWorkspace("movements");
+    const view = renderWorkspace("movements");
     await publishFeed([liveExit()]);
     act(() => coreFeed?.onReview(liveExit()));
     await waitFor(() => expect(screen.getByRole("dialog").textContent).toBe("Review live-exit"));
     expect(mocks.review?.name).toBe("Steakhouse USDC");
     expect(mocks.review?.shareMint).toBe(SHARE_MINT);
+    expect(mocks.review?.canAct).toBe(true);
     // The live position keeps its own exit, so its review offers no recovery.
     expect(mocks.review?.onRecover).toBeUndefined();
+
+    // The workspace stays mounted across its tabs, so the open review survives a switch.
+    view.rerender(workspaceElement("strategies"));
+    expect(screen.getByRole("heading", { name: "Active positions" })).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).toBe("Review live-exit");
 
     // The review follows the feed's newest read of its movement.
     await publishFeed([
@@ -2050,21 +2155,22 @@ describe("EarnHoldingsWorkspace", () => {
       expect(screen.getByRole("dialog").textContent).toBe("Review escrowed-exit")
     );
     expect(mocks.review?.name).toBe("Exited provider vault");
-    expect(mocks.review?.reviewVisible).toBe(true);
+    expect(mocks.review?.canAct).toBe(true);
     const recover = mocks.review?.onRecover;
     if (!recover) throw new Error("Expected Recovery options");
 
-    // Recovery options replaces the review with the exit, All selected.
+    // Recovery options replaces the review with the recovery of that position, back to the
+    // movement it was pressed in.
     act(() => recover());
     await waitFor(() =>
-      expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Exited provider vault")
+      expect(screen.getByRole("dialog").textContent).toBe("Recover Exited provider vault")
     );
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(mocks.coreAction?.defaultWithdrawAll).toBe(true);
-    expect(mocks.coreAction?.intermediate).toBe(false);
+    expect(mocks.recovery?.position.id).toBe("earn_vault_position_exited");
+    expect(mocks.recovery?.fromOperationId).toBe("escrowed-exit");
 
     // Closing the dialog leaves the review's recovery in place.
-    act(() => mocks.coreAction?.onClose());
+    act(() => mocks.recovery?.onClose());
     expect(screen.queryByRole("dialog")).toBeNull();
     mocks.review = undefined;
     act(() => coreFeed?.onReview(escrowedExit()));
@@ -2072,13 +2178,12 @@ describe("EarnHoldingsWorkspace", () => {
     act(() => mocks.review?.onClose());
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // A holding row's exit afterwards starts from an amount, not the recovery's All.
+    // A holding row's exit afterwards opens that position's own withdrawal, not the recovery.
     view.rerender(workspaceElement("strategies"));
-    await userEvent
-      .setup()
-      .click(within(livePositionRow()).getByRole("button", { name: "Withdraw" }));
-    expect(screen.getByRole("dialog").textContent).toBe("Withdraw from Steakhouse USDC");
-    expect(mocks.coreAction?.defaultWithdrawAll).toBe(false);
+    expect(
+      within(livePositionRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps the vault exit verb live in production, where deposits are closed", () => {
@@ -2087,15 +2192,9 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.environment = "production";
     renderWorkspace();
 
-    const vaultPositionRow = screen
-      .getAllByText("Steakhouse USDC")
-      .map((element) => element.closest("tr"))
-      .find((row) => row && within(row).queryByRole("button", { name: "Withdraw" }));
-    if (!vaultPositionRow) throw new Error("Expected vault position row");
     expect(
-      (within(vaultPositionRow).getByRole("button", { name: "Withdraw" }) as HTMLButtonElement)
-        .disabled
-    ).toBe(false);
+      within(livePositionRow()).getByRole("link", { name: "Withdraw" }).getAttribute("href")
+    ).toBe(LIVE_WITHDRAW_HREF);
   });
 
   it("opens Veda vault deposits in production once its mainnet vault is live", () => {
@@ -2106,7 +2205,6 @@ describe("EarnHoldingsWorkspace", () => {
     render(
       <EnglishTestI18n>
         <EarnHoldingsWorkspace
-          canImportFireblocks={false}
           providerAccess={{
             kamino: { entitled: true, configured: true, enabled: true },
             veda: { entitled: true, configured: true, enabled: true },
@@ -2119,9 +2217,9 @@ describe("EarnHoldingsWorkspace", () => {
     const row = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!row) throw new Error("Expected vault strategy row");
     expect(within(row).queryByText("Sandbox only")).toBeNull();
-    expect(
-      (within(row).getByRole("button", { name: "Deposit" }) as HTMLButtonElement).disabled
-    ).toBe(false);
+    expect(within(row).getByRole("link", { name: "Deposit" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_delayed_fund?deposit=1"
+    );
     expect(screen.getByLabelText(/Rates are provider-reported and can change/)).toBeTruthy();
   });
 });
@@ -2147,13 +2245,14 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     expect(mainnetCells.getByText("$32M")).toBeTruthy();
     expect(mainnetCells.queryByText(/Devnet/)).toBeNull();
     expect(within(devnetRow as HTMLTableRowElement).getByText("Kamino · Devnet")).toBeTruthy();
+    expect(mainnetCells.queryByRole("link", { name: "Deposit" })).toBeNull();
     expect(mainnetCells.queryByRole("button", { name: "Deposit" })).toBeNull();
     expect(mainnetCells.getByText("Mainnet only")).toBeTruthy();
     expect(
       within(devnetRow as HTMLTableRowElement)
-        .getByRole("button", { name: "Deposit" })
-        .hasAttribute("disabled")
-    ).toBe(false);
+        .getByRole("link", { name: "Deposit" })
+        .getAttribute("href")
+    ).toBe(LIVE_DEPOSIT_HREF);
 
     const reason = "Mainnet vaults are view-only in Sandbox.";
     const reasonHint = mainnetCells.getByRole("button", { name: reason });
@@ -2245,9 +2344,9 @@ describe("EarnHoldingsWorkspace — combined strategy catalogue (PRO-1742)", () 
     const catalogue = within(section);
     const devnetRow = catalogue.getByText("Steakhouse USDC").closest("tr");
     if (!devnetRow) throw new Error("Expected the devnet strategy row");
-    expect(
-      within(devnetRow).getByRole("button", { name: "Deposit" }).hasAttribute("disabled")
-    ).toBe(false);
+    expect(within(devnetRow).getByRole("link", { name: "Deposit" }).getAttribute("href")).toBe(
+      LIVE_DEPOSIT_HREF
+    );
     expect(catalogue.queryByText("Kamino JLP Vault")).toBeNull();
     expect(catalogue.getByText("Mainnet strategies could not be loaded.")).toBeTruthy();
     expect(catalogue.queryByText("Strategies could not be loaded")).toBeNull();
@@ -2333,11 +2432,7 @@ describe("EarnHoldingsWorkspace: provider access", () => {
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
       <EnglishTestI18n>
-        <EarnHoldingsWorkspace
-          canImportFireblocks={false}
-          providerAccess={providerAccess}
-          view="strategies"
-        />
+        <EarnHoldingsWorkspace providerAccess={providerAccess} view="strategies" />
       </EnglishTestI18n>
     );
   }
@@ -2347,8 +2442,8 @@ describe("EarnHoldingsWorkspace: provider access", () => {
 
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
-    expect(within(row).getByRole("button", { name: "Deposit" }).hasAttribute("disabled")).toBe(
-      false
+    expect(within(row).getByRole("link", { name: "Deposit" }).getAttribute("href")).toBe(
+      LIVE_DEPOSIT_HREF
     );
   });
 

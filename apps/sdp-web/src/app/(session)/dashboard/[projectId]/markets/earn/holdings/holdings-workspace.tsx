@@ -4,8 +4,8 @@ import { type ReactNode, useMemo, useState } from "react";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   EarnHoldingsDialogs,
-  useEarnDialogUpdates,
   useEarnHoldingsDialogState,
+  useEarnOperationUpdates,
   useEarnWithdrawalRecovery,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import { EarnMovements } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
@@ -37,10 +37,9 @@ import { useHoldingsSummary } from "./use-holdings-summary";
 export type EarnHoldingsView = Extract<EarnTabId, "strategies" | "movements">;
 
 /**
- * The workspace's one dialog: an exit opened from a holding row never inherits a recovery's All,
- * and Recovery options replaces the review it was pressed in. A "View in Earn" link to work still
- * under way opens its review, once per link: a preparation, which Activity never lists, is
- * reached only that way.
+ * The workspace's one dialog, Activity's: a movement's review, which Recovery options replaces
+ * with the recovery's withdrawal. A "View in Earn" link to work still under way opens its review,
+ * once per link: a preparation, which Activity never lists, is reached only that way.
  *
  * @param link - The link Activity is open on.
  * @returns The open dialog and what opens or closes it.
@@ -64,22 +63,19 @@ function useEarnHoldingsDialog(link: EarnActivityLink) {
 /**
  * Earn's custody-wallet tabs over one set of reads. Switching between Strategies and Activity
  * keeps this workspace mounted, so its reads, an open dialog and the completion watch carry
- * across the switch; only the blocks drawn change.
+ * across the switch; only the blocks drawn change. Deposit and withdraw live on each strategy's
+ * record page, which Strategies' rows link to.
  *
  * @param props - The workspace props.
- * @param props.canImportFireblocks - Whether the deposit dialog offers Import wallets from
- *   Fireblocks, which shows only where that connection page opens.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
  * @param props.view - The tab to draw.
- * @returns The tab's blocks and any open deposit, withdrawal or review dialog.
+ * @returns The tab's blocks and any open review dialog.
  */
 export function EarnHoldingsWorkspace({
-  canImportFireblocks,
   providerAccess,
   view,
 }: {
-  canImportFireblocks: boolean;
   providerAccess: EarnProviderAccess | null;
   view: EarnHoldingsView;
 }) {
@@ -111,8 +107,7 @@ export function EarnHoldingsWorkspace({
   // Strategies links to, and the operation behind a "View in Earn" link.
   const { operations, refresh: refreshOperations } = useEarnOperations();
   const link = useEarnActivityLink(view === "movements", operations);
-  const { dialog, closeDialog, openDeposit, openVaultExit, openWithdrawalRecovery, openReview } =
-    useEarnHoldingsDialog(link);
+  const { dialog, closeDialog, openRecovery, openReview } = useEarnHoldingsDialog(link);
   const {
     positions,
     positionsError,
@@ -123,8 +118,8 @@ export function EarnHoldingsWorkspace({
     balanceOf,
     refresh: refreshHoldingsBalances,
   } = balances;
-  const onDialogUpdated = useEarnDialogUpdates(refreshSettledHoldings);
-  const withdrawalRecovery = useEarnWithdrawalRecovery(positions, openWithdrawalRecovery);
+  const onOperationUpdated = useEarnOperationUpdates(refreshSettledHoldings);
+  const withdrawalRecovery = useEarnWithdrawalRecovery(positions);
   const needsYou = useEarnNeedsYouItems(operations);
   // The Strategies tab counts what Needs action lists, on Strategies and Activity alike: the
   // other tabs never read the feed, so they show no count.
@@ -185,8 +180,7 @@ export function EarnHoldingsWorkspace({
               strategies={catalogueStrategies}
             />
           }
-          onDeposit={openDeposit}
-          onWithdrawPosition={openVaultExit}
+          onOperationUpdated={onOperationUpdated}
           operations={operations}
           portfolioApy={portfolioApy}
           positions={positions}
@@ -229,11 +223,10 @@ export function EarnHoldingsWorkspace({
       {panel}
 
       <EarnHoldingsDialogs
-        canImportFireblocks={canImportFireblocks}
         dialog={dialog}
         onClose={closeDialog}
-        onRecover={openWithdrawalRecovery}
-        onUpdated={onDialogUpdated}
+        onRecover={openRecovery}
+        onUpdated={onOperationUpdated}
         operations={operations}
         positions={positions}
         strategies={catalogueStrategies}

@@ -24,6 +24,16 @@ export const EARN_MOVEMENT_PARAM = "transaction";
 export const EARN_STRATEGY_PARAM = "strategy";
 
 /**
+ * The query parameters that open a strategy record's action section, spent once read: withdraw
+ * from a position (its id), redeem a position's par intermediate (its id), or deposit (`1`).
+ */
+export const EARN_ACTION_PARAMS = {
+  withdraw: "withdraw",
+  redeem: "redeem",
+  deposit: "deposit",
+} as const;
+
+/**
  * The href of one Earn tab, project-less like every dashboard href (`useProjectHref` scopes it).
  *
  * @param tab - The tab to open. The default tab adds no `?tab=`.
@@ -49,16 +59,23 @@ export function earnTabHref(tab: EarnTabId, params?: Readonly<Record<string, str
  * The href of one strategy's record page, project-less like every dashboard href.
  *
  * @param strategyId - The strategy's id, as discovery returns it.
+ * @param params - Query parameters for the record, such as the action to open
+ *   (`EARN_ACTION_PARAMS`).
  * @returns The record page's href.
  *
  * @example
  * ```ts
- * earnStrategyHref("earn_strategy_1");
- * // "/dashboard/markets/earn/earn_strategy_1"
+ * earnStrategyHref("earn_strategy_1", { [EARN_ACTION_PARAMS.withdraw]: "pos_1" });
+ * // "/dashboard/markets/earn/earn_strategy_1?withdraw=pos_1"
  * ```
  */
-export function earnStrategyHref(strategyId: string): string {
-  return `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/${encodeURIComponent(strategyId)}`;
+export function earnStrategyHref(
+  strategyId: string,
+  params?: Readonly<Record<string, string>>
+): string {
+  const path = `${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/${encodeURIComponent(strategyId)}`;
+  const search = new URLSearchParams(params).toString();
+  return search === "" ? path : `${path}?${search}`;
 }
 
 /**

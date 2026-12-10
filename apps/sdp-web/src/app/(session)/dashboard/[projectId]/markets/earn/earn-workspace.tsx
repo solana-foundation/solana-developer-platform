@@ -16,8 +16,6 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
  *
  * @param props - The workspace props.
  * @param props.apiBaseUrl - The public API address the Embed tab's snippets name.
- * @param props.canImportFireblocks - Whether the deposit dialog offers Import wallets from
- *   Fireblocks, which shows only where that connection page opens.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
  * @param props.hasEarnApiKey - Whether this project has an active key with Earn Execute access, or null when unread.
@@ -25,12 +23,10 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
  */
 export function EarnWorkspace({
   apiBaseUrl,
-  canImportFireblocks,
   hasEarnApiKey,
   providerAccess,
 }: {
   apiBaseUrl: string | null;
-  canImportFireblocks: boolean;
   hasEarnApiKey: boolean | null;
   providerAccess: EarnProviderAccess | null;
 }) {
@@ -39,13 +35,7 @@ export function EarnWorkspace({
   switch (activeTab.id) {
     case "strategies":
     case "movements":
-      return (
-        <EarnHoldingsWorkspace
-          canImportFireblocks={canImportFireblocks}
-          providerAccess={providerAccess}
-          view={activeTab.id}
-        />
-      );
+      return <EarnHoldingsWorkspace providerAccess={providerAccess} view={activeTab.id} />;
     case "customers":
       return <EmbeddedYieldDashboard integrationHref={earnTabHref("integration")} />;
     case "integration":
