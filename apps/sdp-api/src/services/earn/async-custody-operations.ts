@@ -1,6 +1,8 @@
+import { createClusterRpc } from "@sdp/rpc/factory";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import type { Operation } from "@sdp/types/operations";
 import { getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import {
   type CustodyAsyncTransactionRow,
@@ -13,14 +15,44 @@ import {
   advanceAsyncCustodyTransaction,
   type CustodyAsyncTransactionHandle,
 } from "@/services/custody/signing/async-transaction-execution";
-import { verifiedAsyncTransactionReceipt } from "@/services/custody/signing/async-transaction-receipt";
+import {
+  resolveRequestedLookupTables,
+  verifiedAsyncTransactionReceipt,
+} from "@/services/custody/signing/async-transaction-receipt";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
-import { reserveAsyncEarnDeposit } from "./async-custody";
+import {
+  holdQueuedWithdrawalPdaLease,
+  releaseQueuedWithdrawalPdaLease,
+  reserveAsyncEarnDeposit,
+} from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
-type AsyncAdmission = { allowed: true } | { allowed: false; error: Operation["error"] };
+/** Whether an async execution may start now, and the operation error to show when it may not. */
+export const asyncAdmissionSchema = z.discriminatedUnion("allowed", [
+  z.object({ allowed: z.literal(true) }),
+  z.object({
+    allowed: z.literal(false),
+    error: z.strictObject({ code: z.string(), message: z.string() }).nullable(),
+  }),
+]);
+
+export type AsyncAdmission = z.infer<typeof asyncAdmissionSchema>;
+
+/**
+ * The async lane's ownership fence: a dispatch mark over an attempt with neither signed bytes nor
+ * a proposal binding. Only {@link advanceAsyncEarnOperation} marks that state — a legacy signing
+ * pass always persists a binding before its own dispatch mark — so a claim in this state belongs
+ * to the custody ledger, and a signing pass that reaches it must stall, never sign or propose.
+ */
+export function isAsyncOwnedAttempt(attempt: OperationClaim["attempt"]): boolean {
+  return (
+    attempt.dispatchStartedAt !== null &&
+    attempt.proposalBinding === null &&
+    attempt.signedTransaction === null
+  );
+}
 
 const EARN_APPROVAL_WINDOW_MS = 24 * 60 * 60_000;
 const SWAP_APPROVAL_WINDOW_MS = 5 * 60_000;
@@ -64,7 +96,9 @@ function pendingAction(
     provider: row.binding.provider,
     providerTransactionId: row.provider_transaction_id,
     handoffUrl: null,
-    expiresAt: row.approval_deadline.toISOString(),
+    // The approval deadline stays internal for now: previous releases read `sign_in_provider`
+    // with a strict schema that rejects `expiresAt`, so a later release starts returning it once
+    // every reader accepts it. Expiry is enforced server-side in the meantime.
     instructions: "Approve this transaction with your custody provider",
   };
 }
@@ -96,6 +130,7 @@ export async function advanceAsyncEarnOperation(input: {
     ? { allowed: false, error: claim.attempt.observationOnly ? claim.operation.error : null }
     : await input.admit();
   const refusal = admission.allowed ? null : admission.error;
+  let resolvedLookupAccounts: Record<string, string[]> | null = null;
   if (existing === null && (!admission.allowed || expired()))
     return update({
       status: "failed",
@@ -103,6 +138,19 @@ export async function advanceAsyncEarnOperation(input: {
       nextAction: null,
       error: refusal ?? (expired() ? APPROVAL_EXPIRED : null),
     });
+  if (existing === null && admission.allowed) {
+    // The async lane's ownership fence, taken before the first provider call: from here a legacy
+    // signing pass sees a dispatch mark over an unbound, unsigned attempt and stalls instead of
+    // preparing its own proposal or signature over the same build.
+    if (!(await service.markAsyncDispatchStarted(scope, claim)))
+      throw conflict("This operation's execution was already claimed");
+    // The requested half of a completed receipt verifies from these contents even after its
+    // lookup tables close, so they persist beside the prepared build.
+    resolvedLookupAccounts = await resolveRequestedLookupTables(
+      built.unsigned_transaction,
+      createClusterRpc()
+    );
+  }
   const row = await advanceAsyncCustodyTransaction({
     repository,
     handle,
@@ -111,9 +159,22 @@ export async function advanceAsyncEarnOperation(input: {
     approvalDeadline,
     allowCreate: admission.allowed,
     cancelRequested: claim.operation.cancelRequestedAt !== null || !admission.allowed,
+    resolvedLookupAccounts,
     reserve:
-      built.movement === "earn.deposit" ? reserveAsyncEarnDeposit(env, scope, built.id) : null,
+      built.movement === "earn.deposit"
+        ? reserveAsyncEarnDeposit(env, scope, built.id)
+        : built.movement === "earn.queued_withdraw_request"
+          ? holdQueuedWithdrawalPdaLease(built.id, approvalDeadline)
+          : null,
   });
+  // A queued withdrawal's PDA lease is held only while its execution can still land: when the
+  // execution ends without settling, the nonce is free for the next build immediately, not at
+  // the approval deadline.
+  const releasePdaLease =
+    built.movement === "earn.queued_withdraw_request" &&
+    (row.status === "failed" || row.status === "cancelled")
+      ? () => releaseQueuedWithdrawalPdaLease(env, built.id)
+      : null;
   const approvalClosed = Date.now() >= row.approval_deadline.getTime();
   const waitingError = refusal ?? (approvalClosed ? APPROVAL_EXPIRED : null);
   switch (row.status) {
@@ -127,61 +188,91 @@ export async function advanceAsyncEarnOperation(input: {
         error: waitingError,
         nextAction: pendingAction(row, admission.allowed && !approvalClosed),
       });
-    case "cancelled":
-      return update({
+    case "cancelled": {
+      const operation = await update({
         status: "cancelled",
         resourceRef: { kind: "custody.async_transaction", id: row.id },
         nextAction: null,
         error: waitingError,
       });
-    case "failed":
-      return update({
+      await releasePdaLease?.();
+      return operation;
+    }
+    case "failed": {
+      const operation = await update({
         status: "failed",
         resourceRef: { kind: "custody.async_transaction", id: row.id },
         nextAction: null,
         error: refusal ?? custodyFailure(row),
       });
-    case "completed": {
-      try {
-        const receipt = await verifiedAsyncTransactionReceipt(env, row);
-        if (input.currentRelease) {
-          const decoded = getTransactionDecoder().decode(
-            Buffer.from(receipt.transaction, "base64")
-          );
-          await service.recordSignedAttempt(scope, claim, {
-            signedTransaction: receipt.transaction,
-            signature: getSignatureFromTransaction(decoded),
-            lastValidBlockHeight: receipt.blockHeight,
-          });
-        }
-        const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
-        if (refusal !== null && claim.operation.cancelRequestedAt === null)
-          getLogger().fatal({
-            event: "sdp_api_custody_async_committed_after_refusal",
-            provider: handle.provider,
-            execution_id: row.id,
-            operation_id: claim.operation.id,
-          });
-        return update({
-          status: "submitted",
-          resourceRef,
-          error: refusal,
-          nextAction: { type: "wait", reason: "Reconciling custody transaction settlement" },
-        });
-      } catch (error) {
-        if (!(error instanceof AppError && error.code === "TRANSACTION_FAILED")) throw error;
-        return update({
-          status: "failed",
-          resourceRef: { kind: "custody.async_transaction", id: row.id },
-          error: { code: error.code, message: error.message },
-          nextAction: null,
-        });
-      }
+      await releasePdaLease?.();
+      return operation;
     }
+    case "completed":
+      return completedOutcome(input, handle, row, refusal, update);
     default: {
       const exhaustive: never = row.status;
       throw new Error(`Unhandled custody execution status: ${exhaustive}`);
     }
+  }
+}
+
+/**
+ * The provider's receipt is Earn's own submission: its exact bytes are recorded as the attempt's
+ * signed transaction, then observed into the operation's settlement like any submitted build.
+ */
+async function completedOutcome(
+  input: {
+    env: Env;
+    scope: OperationScope;
+    claim: OperationClaim;
+    currentRelease: boolean;
+    submitObserved: (
+      transaction: string,
+      externalId: string
+    ) => Promise<NonNullable<Operation["resourceRef"]>>;
+  },
+  handle: CustodyAsyncTransactionHandle,
+  row: CustodyAsyncTransactionRow,
+  refusal: Operation["error"],
+  update: (
+    change: Parameters<ReturnType<typeof createOperationsService>["transition"]>[2]
+  ) => Promise<Operation>
+): Promise<Operation> {
+  const { env, scope, claim } = input;
+  const service = createOperationsService(env);
+  try {
+    const receipt = await verifiedAsyncTransactionReceipt(env, row);
+    if (input.currentRelease) {
+      const decoded = getTransactionDecoder().decode(Buffer.from(receipt.transaction, "base64"));
+      await service.recordSignedAttempt(scope, claim, {
+        signedTransaction: receipt.transaction,
+        signature: getSignatureFromTransaction(decoded),
+        lastValidBlockHeight: receipt.blockHeight,
+      });
+    }
+    const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
+    if (refusal !== null && claim.operation.cancelRequestedAt === null)
+      getLogger().fatal({
+        event: "sdp_api_custody_async_committed_after_refusal",
+        provider: handle.provider,
+        execution_id: row.id,
+        operation_id: claim.operation.id,
+      });
+    return update({
+      status: "submitted",
+      resourceRef,
+      error: refusal,
+      nextAction: { type: "wait", reason: "Reconciling custody transaction settlement" },
+    });
+  } catch (error) {
+    if (!(error instanceof AppError && error.code === "TRANSACTION_FAILED")) throw error;
+    return update({
+      status: "failed",
+      resourceRef: { kind: "custody.async_transaction", id: row.id },
+      error: { code: error.code, message: error.message },
+      nextAction: null,
+    });
   }
 }
 
@@ -216,44 +307,63 @@ export async function routeAsyncEarnOperation(input: {
   };
   const handle = await custody.asyncTransactionHandle<"earn">(wallet, built.movement);
   if (handle === null) return { kind: "continue", observeOnly: input.observeOnly };
-  if (input.signedTransaction !== null) return { kind: "continue", observeOnly: true };
-  if (claim.attempt.proposalBinding === null)
+  if (claim.attempt.proposalBinding !== null) {
+    // A legacy sign-only attempt keeps its own lane: stored signed bytes are the wallet's own
+    // signature over the prepared build, which the legacy observation verifies. One that never
+    // dispatched has no provider request to observe or cancel, so it ends instead of waiting.
+    if (input.signedTransaction !== null) return { kind: "continue", observeOnly: true };
+    if (claim.attempt.dispatchStartedAt === null)
+      return {
+        kind: "handled",
+        operation: await input.update({
+          status: "failed",
+          resourceRef: null,
+          error: {
+            code: "SIGNING_REJECTED",
+            message: "This sign-only request was never sent; submit the action again",
+          },
+          nextAction: null,
+        }),
+      };
+    const legacy = await custody.transactionHandle(wallet, built.movement);
+    if (legacy.kind !== "transaction_proposer") throw conflict("Legacy signing account changed");
+    const request = {
+      binding: claim.attempt.proposalBinding,
+      unsignedTransaction: built.unsigned_transaction,
+    };
+    const observed = await legacy.proposer.read(request);
+    if (observed?.phase === "pending") await legacy.proposer.cancel(request);
+    const ended = observed !== null && isTerminalCustodyProposalPhase(observed.phase);
     return {
       kind: "handled",
-      operation: await advanceAsyncEarnOperation({
-        env,
-        scope,
-        claim,
-        built,
-        currentRelease: input.currentRelease,
-        handle,
-        admit: input.admit,
-        submitObserved: input.submitObserved,
+      operation: await input.update({
+        status: ended ? "failed" : "awaiting_signature",
+        resourceRef: null,
+        error: ended
+          ? {
+              code: "SIGNING_REJECTED",
+              message: "This legacy sign-only request ended; create a new async operation",
+            }
+          : null,
+        nextAction: ended
+          ? null
+          : { type: "wait", reason: "Stopping the original sign-only request" },
       }),
     };
-  const legacy = await custody.transactionHandle(wallet, built.movement);
-  if (legacy.kind !== "transaction_proposer") throw conflict("Legacy signing account changed");
-  const request = {
-    binding: claim.attempt.proposalBinding,
-    unsignedTransaction: built.unsigned_transaction,
-  };
-  const observed = await legacy.proposer.read(request);
-  if (observed?.phase === "pending") await legacy.proposer.cancel(request);
-  const ended = observed !== null && isTerminalCustodyProposalPhase(observed.phase);
+  }
+  // An async execution's stored bytes are the provider's own receipt, never the wallet's signature
+  // over the prepared build, so its recovery always observes the custody ledger's row.
   return {
     kind: "handled",
-    operation: await input.update({
-      status: ended ? "failed" : "awaiting_signature",
-      resourceRef: null,
-      error: ended
-        ? {
-            code: "SIGNING_REJECTED",
-            message: "This legacy sign-only request ended; create a new async operation",
-          }
-        : null,
-      nextAction: ended
-        ? null
-        : { type: "wait", reason: "Stopping the original sign-only request" },
+    operation: await advanceAsyncEarnOperation({
+      env,
+      scope,
+      claim,
+      built,
+      currentRelease: input.currentRelease,
+      handle,
+      admit: input.admit,
+      submitObserved: input.submitObserved,
     }),
   };
 }

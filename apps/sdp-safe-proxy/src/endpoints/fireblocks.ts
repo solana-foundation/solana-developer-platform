@@ -109,10 +109,22 @@ const signProgramCall: AllowedEndpoint = {
   query: [],
   callers: ["api", "cron"],
   requestHeaders: ["idempotency-key"],
-  body: z.looseObject({
-    operation: z.literal("PROGRAM_CALL"),
-    extraParameters: z.looseObject({ signOnly: z.literal(true) }),
-  }),
+  // Sign-only (SDP signs) and durable-nonce (the provider signs and broadcasts) program calls.
+  // Sign-only (the provider signs and returns the signature) and the durable-nonce variant (the
+  // provider signs and broadcasts itself) are the two program-call forms SDP sends.
+  body: z.union([
+    z.looseObject({
+      operation: z.literal("PROGRAM_CALL"),
+      extraParameters: z.looseObject({ signOnly: z.literal(true) }),
+    }),
+    z.looseObject({
+      operation: z.literal("PROGRAM_CALL"),
+      extraParameters: z.looseObject({
+        signOnly: z.literal(false),
+        useDurableNonce: z.literal(true),
+      }),
+    }),
+  ]),
 };
 
 const createTransfer: AllowedEndpoint = {

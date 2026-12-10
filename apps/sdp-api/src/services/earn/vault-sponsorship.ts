@@ -103,6 +103,7 @@ export async function resolveVaultSponsorship(
       organizationId: input.organizationId,
       projectId: input.projectId,
       custodyWalletId: input.walletId,
+      movement: input.movement,
     })) === "async"
   )
     return { kind: "wallet-pays" };

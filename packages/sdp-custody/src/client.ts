@@ -9,6 +9,7 @@ import {
   verifySignature,
 } from "@solana/kit";
 import {
+  AsyncCreateNotSentError,
   type AsyncTransaction,
   attributeCallError,
   CustodyApprovalExpiredError,
@@ -16,6 +17,7 @@ import {
   type CustodyTransferPhase,
   type Proposal,
   type ProposalAnswer,
+  ProviderCallError,
   type SignResult,
   type Transfer,
   UnattributedCallError,
@@ -467,7 +469,7 @@ export function createCustodyClient(
             call(
               "async_transaction.create",
               signal,
-              (send) => {
+              async (send) => {
                 // A vault preflight may cross the cutoff. Only classify expiry as a
                 // definite refusal before the first mutation has left this client.
                 let mutationStarted = false;
@@ -477,7 +479,20 @@ export function createCustodyClient(
                   if (outgoing.method === "POST") mutationStarted = true;
                   return send(outgoing);
                 };
-                return asyncTransaction.create(sendBeforeDeadline, forProvider(request));
+                try {
+                  return await asyncTransaction.create(sendBeforeDeadline, forProvider(request));
+                } catch (cause) {
+                  // A failure before the POST left nothing at the provider for the permanent
+                  // external identity to find, so the executor may end the unsent attempt. Once
+                  // the POST may have left, only observation answers the request.
+                  if (
+                    !mutationStarted &&
+                    !(cause instanceof CustodyApprovalExpiredError) &&
+                    !(cause instanceof ProviderCallError && cause.outcome === "refused")
+                  )
+                    throw new AsyncCreateNotSentError(cause);
+                  throw cause;
+                }
               },
               verdictOf
             ),

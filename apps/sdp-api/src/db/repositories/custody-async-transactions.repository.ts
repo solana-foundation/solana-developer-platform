@@ -10,6 +10,7 @@ import {
   custodyAsyncVerificationSchema,
 } from "@sdp/types/custody-async-transactions";
 import { isMovementId, type MovementId } from "@sdp/types/movements";
+import type { AddressesByLookupTableAddress } from "@solana/kit";
 import { z } from "zod";
 import { asTransactionalClient, type DatabaseClient, type DatabaseExecutor } from "@/db/client";
 import { conflict, internalError } from "@/lib/errors";
@@ -34,6 +35,11 @@ const rowSchema = z
     unsigned_transaction: z.string(),
     fingerprint: z.string(),
     principal: moneyPrincipalSchema.nullable(),
+    /** Lookup-table contents persisted at prepare time, for verifying the requested message after its tables close. */
+    resolved_lookup_accounts: z
+      .record(z.string(), z.array(z.string()))
+      .transform((value) => value as AddressesByLookupTableAddress)
+      .nullable(),
     status: z.enum(CUSTODY_ASYNC_TRANSACTION_STATUSES),
     provider_transaction_id: z.string().nullable(),
     provider_status: z.string().nullable(),
@@ -85,16 +91,31 @@ export class CustodyAsyncTransactionsRepository {
     fingerprint: string;
     approvalDeadline: Date;
     principal: MoneyPrincipal | null;
+    resolvedLookupAccounts: Record<string, string[]> | null;
     reserve: ((transaction: DatabaseExecutor, executionId: string) => Promise<void>) | null;
   }): Promise<CustodyAsyncTransactionRow> {
     await this.db.transaction(async (transaction) => {
       const db = asTransactionalClient(transaction);
+      // A BYOK execution sends its requests through a Connection: share-lock
+      // that row before the ledger row is written, so a deleted organization's
+      // secret retirement cannot deactivate the connection under this create.
+      // Managed executions use the deployment credential, which no
+      // organization's retirement moves.
+      if (input.binding.account.mode === "byok") {
+        const locked = await db.queryOne<{ one: number }>(
+          `SELECT 1 AS one FROM custody_connections
+           WHERE id = ? AND organization_id = ? AND project_id = ? FOR SHARE`,
+          [input.binding.account.connectionId, this.scope.organizationId, this.scope.projectId]
+        );
+        if (locked === null) throw conflict("Custody Connection is unavailable");
+      }
       const executionId = `catx_${crypto.randomUUID()}`;
       const inserted = await db.queryOne<{ id: string }>(
         `INSERT INTO custody_async_transactions
        (id, organization_id, project_id, environment, external_id, custody_wallet_id,
-        movement, binding, unsigned_transaction, fingerprint, approval_deadline, principal, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::timestamptz, ?::jsonb, 'prepared')
+        movement, binding, unsigned_transaction, fingerprint, approval_deadline, principal,
+        resolved_lookup_accounts, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::timestamptz, ?::jsonb, ?::jsonb, 'prepared')
        ON CONFLICT (organization_id, project_id, environment, external_id) DO NOTHING RETURNING id`,
         [
           executionId,
@@ -107,6 +128,9 @@ export class CustodyAsyncTransactionsRepository {
           input.fingerprint,
           input.approvalDeadline.toISOString(),
           JSON.stringify(input.principal),
+          input.resolvedLookupAccounts === null
+            ? null
+            : JSON.stringify(input.resolvedLookupAccounts),
         ]
       );
       if (inserted !== null && input.reserve !== null)

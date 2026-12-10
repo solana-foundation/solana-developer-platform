@@ -20,6 +20,7 @@ import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } f
 import { asTransactionalClient, getDb } from "@/db/client";
 import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
+import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import {
   advanceAsyncCustodyTransaction,
   asyncTransactionFingerprint,
@@ -149,12 +150,9 @@ function answer(status: string) {
   });
 }
 async function setup(walletId: string) {
-  const handle = await new CustodyRuntimeTargets(
-    getDb(env),
-    env
-  ).asyncTransactionHandle<"recurring_payments">(
+  const handle = await new CustodyRuntimeTargets(getDb(env), env).asyncTransactionHandle<"earn">(
     { ...scope, custodyWalletId: walletId },
-    "recurring.cancel"
+    "earn.withdraw"
   );
   assert.isNotNull(handle);
   return {
@@ -166,6 +164,7 @@ async function setup(walletId: string) {
     approvalDeadline: new Date(Date.now() + 60_000),
     allowCreate: true,
     cancelRequested: false,
+    resolvedLookupAccounts: null,
     reserve: null,
   };
 }
@@ -175,9 +174,9 @@ describe("Fireblocks executes asynchronously", () => {
     "bans sync signing for %s before any provider call",
     async (custodyWalletId) => {
       await expect(
-        new CustodyRuntimeTargets(getDb(env), env).signer<"recurring_payments">(
+        new CustodyRuntimeTargets(getDb(env), env).signer<"earn">(
           { ...scope, custodyWalletId },
-          "recurring.cancel"
+          "earn.withdraw"
         )
       ).rejects.toMatchObject({
         code: "BAD_REQUEST",
@@ -273,6 +272,7 @@ describe("Fireblocks executes asynchronously", () => {
       fingerprint: asyncTransactionFingerprint(input.transaction),
       approvalDeadline: input.approvalDeadline,
       principal: { kind: "member", userId: "a-different-principal" },
+      resolvedLookupAccounts: null,
       reserve: null,
     });
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toMatchObject({ code: "CONFLICT" });
@@ -367,24 +367,23 @@ describe("Fireblocks executes asynchronously", () => {
 
   it("records a last-moment admission refusal without sending a provider request", async () => {
     const input = await setup(BYOK_WALLET);
-    const handle = await new CustodyRuntimeTargets(
-      getDb(env),
-      env
-    ).asyncTransactionHandle<"payments">(
+    const handle = await new CustodyRuntimeTargets(getDb(env), env).asyncTransactionHandle<"earn">(
       { ...scope, custodyWalletId: BYOK_WALLET },
-      "payments.transfer"
+      "earn.deposit"
     );
     assert.isNotNull(handle);
-    const stopped = await advanceAsyncCustodyTransaction({
-      ...input,
-      handle,
-      reserve: async (transaction) => {
-        await asTransactionalClient(transaction).execute(
-          "UPDATE organizations SET status = 'suspended' WHERE id = ?",
-          [ORGANIZATION_ID]
-        );
-      },
-    });
+    const stopped = await runAsMoneyPrincipal({ kind: "member", userId: "usr_async" }, () =>
+      advanceAsyncCustodyTransaction({
+        ...input,
+        handle,
+        reserve: async (transaction) => {
+          await asTransactionalClient(transaction).execute(
+            "UPDATE organizations SET status = 'suspended' WHERE id = ?",
+            [ORGANIZATION_ID]
+          );
+        },
+      })
+    );
     expect(stopped).toMatchObject({ status: "failed", error: "not_sent" });
     expect(providerFetch).not.toHaveBeenCalled();
   });
@@ -399,10 +398,10 @@ describe("Fireblocks executes asynchronously", () => {
   });
 
   it("refuses Kora reads and signing for an async-only wallet", async () => {
-    const sponsor = createSponsorshipFeePayment<"recurring_payments">(
+    const sponsor = createSponsorshipFeePayment<"earn">(
       env,
       { ...scope, actor: { type: "wallet", id: BYOK_WALLET } },
-      "recurring.cancel",
+      "earn.withdraw",
       { custodyWalletId: BYOK_WALLET }
     );
     await expect(sponsor.getFeePayer()).rejects.toMatchObject({

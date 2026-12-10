@@ -25,7 +25,7 @@ describe("signing.service ibm_haven (IBM Digital Asset Haven)", () => {
       Response.json({ id: "wa_haven_1", address, signingKey: { id: "key-haven-1" } })
     );
 
-    const makeSigner = await createManagedSigner(env, "ibm_haven");
+    const makeSigner = await createManagedSigner(env, "ibm_haven", "earn.deposit");
     const signer = await makeSigner({
       wallet: { walletId: "wa_haven_1", address },
       admit: async () => {},

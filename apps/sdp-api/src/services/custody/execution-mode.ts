@@ -1,7 +1,36 @@
 import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
+import type { MovementId } from "@sdp/types/movements";
 import { getDb } from "@/db/client";
 import { badRequest, walletNotFound } from "@/lib/errors";
 import type { Env } from "@/types/env";
+
+/**
+ * The movements a provider that cannot sign synchronously may execute itself. Everything else —
+ * sponsored fee payments, drains and one-off exits — keeps the synchronous lane, where the
+ * provider refuses to sign at its definition.
+ */
+const ASYNC_EXECUTION_MOVEMENTS: ReadonlySet<MovementId> = new Set<MovementId>([
+  "earn.deposit",
+  "earn.withdraw",
+  "earn.queued_withdraw_request",
+  "earn.queued_withdraw_cancel",
+]);
+
+/**
+ * Which lane a movement runs in for a provider: "async" only when the provider cannot sign
+ * synchronously and the movement is one the provider may execute itself. A provider that signs
+ * synchronously always runs the sync lane — even when it also offers async execution — so a
+ * sponsored build never crosses into provider-owned execution.
+ */
+export function custodyExecutionMode(
+  provider: CustodyProvider,
+  movement: MovementId
+): "sync" | "async" {
+  return !CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning &&
+    ASYNC_EXECUTION_MOVEMENTS.has(movement)
+    ? "async"
+    : "sync";
+}
 
 export async function custodyWalletExecutionMode(
   env: Env,
@@ -9,6 +38,7 @@ export async function custodyWalletExecutionMode(
     organizationId: string;
     projectId: string;
     custodyWalletId: string;
+    movement: MovementId;
   }
 ): Promise<"sync" | "async"> {
   const wallet = await getDb(env).queryOne<{ provider: CustodyProvider }>(
@@ -16,9 +46,7 @@ export async function custodyWalletExecutionMode(
     [scope.custodyWalletId, scope.organizationId, scope.projectId]
   );
   if (wallet === null) throw walletNotFound();
-  return CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning
-    ? "sync"
-    : "async";
+  return custodyExecutionMode(wallet.provider, scope.movement);
 }
 
 export async function assertSynchronousCustodyWallet(
@@ -27,6 +55,7 @@ export async function assertSynchronousCustodyWallet(
     organizationId: string;
     projectId: string;
     custodyWalletId: string;
+    movement: MovementId;
   }
 ): Promise<void> {
   if ((await custodyWalletExecutionMode(env, scope)) === "async")

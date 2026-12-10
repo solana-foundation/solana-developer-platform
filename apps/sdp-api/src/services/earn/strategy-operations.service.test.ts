@@ -457,6 +457,7 @@ describe("asynchronous operation execution", () => {
       verification_status: "unverified",
       verified_transaction: null,
       executed_block_height: null,
+      resolved_lookup_accounts: null,
       error: null,
       version: 1,
       approval_deadline: new Date(Date.now() + 60_000),
@@ -555,15 +556,19 @@ describe("asynchronous operation execution", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("keeps an open approval's durable deadline visible until the cutoff", async () => {
+  it("keeps an open approval's durable deadline internal until every reader accepts it", async () => {
     const row = pendingAsyncRow();
     const handle = asyncProvider(row);
     vi.mocked(handle.read).mockResolvedValue(null);
-    expect(await advance()).toMatchObject({
+    const operation = await advance();
+    expect(operation).toMatchObject({
       status: "awaiting_signature",
       error: null,
-      nextAction: { type: "sign_in_provider", expiresAt: row.approval_deadline.toISOString() },
+      nextAction: { type: "sign_in_provider" },
     });
+    // Previous releases read `sign_in_provider` with a strict schema that rejects `expiresAt`,
+    // so returning the deadline waits for a release whose readers all accept it.
+    expect(operation.nextAction).not.toHaveProperty("expiresAt");
     expect(handle.cancel).not.toHaveBeenCalled();
   });
 

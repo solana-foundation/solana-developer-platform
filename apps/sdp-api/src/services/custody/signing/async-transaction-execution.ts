@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  AsyncCreateNotSentError,
   type AsyncTransaction,
   CustodyApprovalExpiredError,
   ProviderCallError,
@@ -23,9 +24,10 @@ import { conflict, internalError } from "@/lib/errors";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
 
 /** The custody waist refused before the create could reach a provider. */
-export class AsyncTransactionNotSentError extends Error {
+export class AsyncTransactionNotSentError extends AsyncCreateNotSentError {
   constructor(cause: unknown) {
-    super("Custody execution was refused before submission", { cause });
+    super(cause);
+    this.name = "AsyncTransactionNotSentError";
   }
 }
 
@@ -73,6 +75,8 @@ export async function advanceAsyncCustodyTransaction(input: {
   approvalDeadline: Date;
   allowCreate: boolean;
   cancelRequested: boolean;
+  /** Lookup-table contents kept beside the row, for verifying the requested message after its tables close. */
+  resolvedLookupAccounts: Record<string, string[]> | null;
   reserve: ((transaction: DatabaseExecutor, executionId: string) => Promise<void>) | null;
 }): Promise<CustodyAsyncTransactionRow> {
   const repo = input.repository;
@@ -89,6 +93,7 @@ export async function advanceAsyncCustodyTransaction(input: {
       fingerprint: asyncTransactionFingerprint(input.transaction),
       approvalDeadline: input.approvalDeadline,
       principal: currentMoneyPrincipal(),
+      resolvedLookupAccounts: input.resolvedLookupAccounts,
       reserve: input.reserve,
     });
   }
@@ -143,8 +148,9 @@ async function submitClaimedTransaction(
   } catch (error) {
     if (error instanceof CustodyApprovalExpiredError)
       await repository.refused(row, "approval_expired");
-    else if (error instanceof AsyncTransactionNotSentError)
-      await repository.refused(row, "not_sent");
+    // Both layers classify a create that provably sent nothing, so the attempt ends and a new
+    // operation may start; once the request may have left, only observation answers it.
+    else if (error instanceof AsyncCreateNotSentError) await repository.refused(row, "not_sent");
     else if (error instanceof ProviderCallError && error.outcome === "refused")
       await repository.refused(row, error.kind);
     else throw error;

@@ -1926,6 +1926,22 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
               USING earn_wallet_withdrawal_request_transactions b
               WHERE r.id = b.id AND b.environment = ?
                 AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
+                -- An execution the custody provider owns still works from its
+                -- build: no block height protects the nonce while the provider
+                -- holds it, so its approval window does, and the build (and
+                -- the PDA lease it holds) survives until the execution ends.
+                AND NOT EXISTS (
+                  SELECT 1
+                    FROM custody_async_transactions execution
+                    JOIN operation_attempts attempt
+                          ON attempt.id = execution.external_id
+                        AND attempt.organization_id = execution.organization_id
+                        AND attempt.project_id = execution.project_id
+                        AND attempt.environment = execution.environment
+                    WHERE attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
+                      AND attempt.build_ref ->> 'id' = b.id
+                      AND execution.status IN ('prepared', 'submitting', 'pending', 'executing')
+                )
               RETURNING r.id`
           )
           .bind(params.environment, params.currentBlockHeight)

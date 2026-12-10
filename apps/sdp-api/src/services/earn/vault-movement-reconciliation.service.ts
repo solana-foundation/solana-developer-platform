@@ -586,7 +586,8 @@ async function reconcileMovement(
     return reconcileExpiredMovement(env, ledger, movement, chain);
   }
   if (
-    await mustObserveCustodySignature(env, movement.organization_id, movement.signature as string)
+    movement.signature !== null &&
+    (await mustObserveCustodySignature(env, movement.organization_id, movement.signature))
   )
     return "unchanged";
   await broadcastVaultTransaction({

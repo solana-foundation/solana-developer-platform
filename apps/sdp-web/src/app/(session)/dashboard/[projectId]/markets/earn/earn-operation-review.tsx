@@ -740,17 +740,10 @@ function CustodyApprovalPrompt({
   const t = useTranslations();
   const locale = useLocale();
   const zone = useTimeZone();
+  const now = useClientNow(1_000);
   const { expiresAt } = action;
-  const [closedAt, setClosedAt] = useState<string | null>(null);
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    const timer = setTimeout(
-      () => setClosedAt(expiresAt),
-      Math.max(0, Date.parse(expiresAt) - Date.now())
-    );
-    return () => clearTimeout(timer);
-  }, [expiresAt]);
-  if (expiresAt !== undefined && (closedAt === expiresAt || Date.now() >= Date.parse(expiresAt)))
+  // Null until the browser reads the clock, so the server render and the first client render agree.
+  if (expiresAt !== undefined && now !== null && now >= Date.parse(expiresAt))
     return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
   const deadline = formatDateTime(locale, zone, expiresAt);
   return (

@@ -48,7 +48,7 @@ import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
-import { routeAsyncEarnOperation } from "./async-custody-operations";
+import { isAsyncOwnedAttempt, routeAsyncEarnOperation } from "./async-custody-operations";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveEarnExecutionClient } from "./execution-registry";
 import {
@@ -795,6 +795,11 @@ async function advanceActiveEarnOperation(
     let binding = attempt.proposalBinding;
     let observation: TransactionProposalObservation | null;
     if (binding === null) {
+      if (isAsyncOwnedAttempt(attempt))
+        // The provider-owned execution claimed this attempt: a signing pass must not prepare
+        // its own proposal over the same build. Stalling leaves the pass to be retried after
+        // the custody ledger decides the execution.
+        throw conflict("This operation's execution belongs to its custody provider");
       if (stopping) throw conflict("Operation cancellation was requested");
       await admitDeposit(env, scope, claim.operation);
       if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
@@ -975,6 +980,11 @@ async function advanceActiveEarnOperation(
     );
     switch (handle.kind) {
       case "signer": {
+        if (isAsyncOwnedAttempt(attempt))
+          // The provider-owned execution claimed this attempt: signing over the same build
+          // here could double-spend it. Stalling leaves the pass to be retried after the
+          // custody ledger decides the execution.
+          throw conflict("This operation's execution belongs to its custody provider");
         if (stopping) throw conflict("Operation cancellation was requested");
         await admitDeposit(env, scope, claim.operation);
         if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {

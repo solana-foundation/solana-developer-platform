@@ -147,6 +147,15 @@ export const CAPABILITIES = [
     ],
   },
   {
+    id: "custody-async-execution",
+    why: "Starts provider-owned execution of an already-signed transaction; only the custody runtime waist may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "asyncTransactionsFor" },
+    ],
+    owners: [`${API}/services/custody/signing/admitted-signer.ts`],
+    allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
+  },
+  {
     id: "custody-client",
     why: "Binds a provider definition to a sender; only the custody signer, which admits every signature, may.",
     symbols: [{ file: "packages/sdp-custody/src/client.ts", name: "createCustodyClient" }],
