@@ -729,7 +729,7 @@ export async function returnTimedOutAuthorization(input: {
     projectId: subscription.project_id,
     status: AUTHORIZE_UNDONE.to,
     expectedStatus: AUTHORIZE_UNDONE.from,
-    ...(input.buildId === null ? {} : { forAuthorizeBuildId: input.buildId }),
+    forAuthorizeBuildId: input.buildId ?? undefined,
     lastReconciledAt: now.toISOString(),
     updatedAt: now.toISOString(),
   });
