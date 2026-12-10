@@ -51,7 +51,11 @@ describe("getChannelTokenBalance", () => {
     const a = await getChannelTokenBalance(fakeRpc({ accountInfo: null }), OWNER, USDC);
     const b = await getChannelTokenBalance(fakeRpc({ accountInfo: null }), OWNER, USDC);
     expect(a.tokenAccount).toBe(b.tokenAccount);
-    expect(a.tokenAccount).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+    // Pinned literal, cross-checked against @solana/spl-token's
+    // getAssociatedTokenAddressSync (a second implementation of the on-chain ATA
+    // spec). A wrong-but-stable derivation — seeded off the wrong program, say —
+    // would satisfy the determinism check above; this is what fails it.
+    expect(a.tokenAccount).toBe(address("6e8BLvSWSTkRaYKKH3jEsGWnnRcQGLjcnKzsHVKJ5rVT"));
   });
 
   it("returns balance null when the channel token account does not exist", async () => {

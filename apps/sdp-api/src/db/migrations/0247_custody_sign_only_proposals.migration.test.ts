@@ -210,6 +210,7 @@ async function expectRejectedWith(
 
 describe("0247 custody sign-only proposals", () => {
   it("accepts every state product each kind's transition table can hold", async () => {
+    const inserted: string[] = [];
     for (const [kind, transitions] of Object.entries(
       CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND
     )) {
@@ -221,13 +222,20 @@ describe("0247 custody sign-only proposals", () => {
         for (const authorization of CUSTODY_PROPOSAL_VALID_AUTHORIZATION_STATES_BY_PHASE[
           providerPhase
         ]) {
+          const id = `${kind}_${phase}_${authorization}`;
+          inserted.push(id);
           await insertProposal(proposalKind, {
             ...productOverrides(providerPhase, authorization),
-            id: `${kind}_${phase}_${authorization}`,
+            id,
           });
         }
       }
     }
+    // The inserts above only prove nothing threw. Read the rows back so a
+    // silently-dropped row (a stray ON CONFLICT DO NOTHING, a trigger that
+    // deletes one) fails here instead of hiding behind a green transaction.
+    const { rows } = await client.query<{ id: string }>("SELECT id FROM custody_proposals");
+    expect(rows.map((row) => row.id).sort()).toEqual([...inserted].sort());
   });
 
   it("rejects a stored outcome the proposal kind does not own", async () => {
