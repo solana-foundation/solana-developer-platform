@@ -57,6 +57,6 @@ const endpoints: readonly AllowedEndpoint[] = [
 ];
 
 export const PRIVY = {
-  hosts: { devnet: "api.privy.io", "mainnet-beta": null },
+  hosts: { devnet: "api.privy.io", "mainnet-beta": "api.privy.io" },
   endpoints,
 } as const satisfies ProviderDeclaration;

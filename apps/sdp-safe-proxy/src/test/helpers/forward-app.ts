@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import type { TestContext } from "node:test";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
+import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { createLocalJWKSet, importPKCS8, type JWTVerifyGetKey, SignJWT } from "jose";
 import { z } from "zod";
 import { type AppDependencies, createApp, type ProviderCredentials } from "@/app";
-import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@/endpoints/callers";
+import type { CredentialStore } from "@/credentials/store";
 import { providerSchema } from "@/endpoints/match";
-import { logger, type RequestLogLine } from "@/logger";
+import { logger, type RequestLogEntry } from "@/logger";
 import { googleCaller } from "@/middleware";
 import { EVERY_PROVIDER_CHANNEL } from "./release-channels";
 
@@ -56,9 +57,10 @@ const LogLine = z.strictObject({
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),
   endpoint: z.string().nullable(),
   error: z.string().nullable(),
+  store_cause: z.string().nullable(),
   status: z.number(),
   duration_ms: z.number(),
-}) satisfies z.ZodType<RequestLogLine>;
+}) satisfies z.ZodType<RequestLogEntry>;
 
 const LOG_LEVELS = ["info", "warn", "error"] as const;
 
@@ -88,7 +90,18 @@ export interface ForwardAppOptions {
   keys?: JWTVerifyGetKey;
   releaseChannel?: SdpReleaseChannel;
   credentials?: ProviderCredentials;
+  credentialStore?: CredentialStore;
 }
+
+const unusedStore = (): never => assert.fail("this test app was given no credential store");
+const NO_CREDENTIAL_STORE: CredentialStore = {
+  create: unusedStore,
+  addVersion: unusedStore,
+  listVersions: unusedStore,
+  read: unusedStore,
+  readFirst: unusedStore,
+  changeVersionState: unusedStore,
+};
 
 async function identityToken(token: IdentityToken): Promise<string> {
   const issuedAt = Math.floor(Date.now() / 1000) - 42;
@@ -142,6 +155,7 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
         callerEmails: CALLER_EMAILS,
       }),
     credentials: options.credentials ?? PLATFORM_CREDENTIALS,
+    credentialStore: options.credentialStore ?? NO_CREDENTIAL_STORE,
     providerTimeoutMs: 10_000,
     build: {
       revision: "sdp-safe-proxy-00042-q7z",

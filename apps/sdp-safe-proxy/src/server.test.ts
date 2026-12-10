@@ -4,8 +4,8 @@ import { on, once } from "node:events";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { exportJWK, generateKeyPair } from "jose";
-import type { SafeProxyProvider } from "@/endpoints/providers";
 import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/release-channels";
 
 const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -17,17 +17,22 @@ const SETTINGS = {
   PORT: "48791",
   SAFE_PROXY_PROVIDER_TIMEOUT_MS: "30000",
   SDP_RELEASE_CHANNEL: EVERY_PROVIDER_CHANNEL,
-  SDP_SAFE_PROXY_PORT: "48792",
   SAFE_PROXY_AUDIENCE: "https://safe-proxy-k4w.a.run.app",
   SAFE_PROXY_API_CALLER: API_CALLER,
   SAFE_PROXY_CRON_CALLER: "cron-k4w@sdp-test.iam.gserviceaccount.com",
+  SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
+  GCP_SECRET_MANAGER_PROJECT_ID: "sdp-k4w-project",
+  GCP_SECRET_MANAGER_SECRET_PREFIX: "sdp-k4w-credentials",
 };
 
+type Settings = typeof SETTINGS & { SDP_SAFE_PROXY_PORT: string };
+
 async function startupFailure(
-  settings: Partial<typeof SETTINGS & { SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: string }>
+  entry: "src/server.ts" | "src/local.ts",
+  settings: Partial<Settings>
 ) {
-  const child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
-    cwd: APP_DIR,
+  const child = spawn(process.execPath, ["--import", "tsx", entry], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: { PATH: process.env.PATH, ...SETTINGS, ...settings },
     stdio: ["ignore", "ignore", "pipe"],
     signal: AbortSignal.timeout(15_000),
@@ -47,7 +52,7 @@ async function startupFailure(
 it("on Cloud Run, does not start on a token age outside its bounds, naming only that setting", async () => {
   for (const seconds of [IDENTITY_TOKEN_REFETCH_AFTER_SECONDS, 3601]) {
     assert.equal(
-      await startupFailure({ SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(seconds) }),
+      await startupFailure("src/server.ts", { SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(seconds) }),
       "invalid settings: SAFE_PROXY_MAX_TOKEN_AGE_SECONDS"
     );
   }
@@ -56,7 +61,7 @@ it("on Cloud Run, does not start on a token age outside its bounds, naming only 
 it("on Cloud Run, does not start with one account for both callers at either token age bound, naming only that setting", async () => {
   for (const seconds of [IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1, 3600]) {
     assert.equal(
-      await startupFailure({
+      await startupFailure("src/server.ts", {
         SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(seconds),
         SAFE_PROXY_CRON_CALLER: API_CALLER,
       }),
@@ -67,7 +72,7 @@ it("on Cloud Run, does not start with one account for both callers at either tok
 
 it("does not start without a release channel, naming that setting", async () => {
   assert.equal(
-    await startupFailure({ SDP_RELEASE_CHANNEL: undefined }),
+    await startupFailure("src/server.ts", { SDP_RELEASE_CHANNEL: undefined }),
     "invalid settings: SDP_RELEASE_CHANNEL"
   );
 });
@@ -77,10 +82,15 @@ const CREDENTIAL_SETTINGS = {
   privy: "invalid settings: PRIVY_APP_ID, PRIVY_APP_SECRET",
 } as const satisfies Record<SafeProxyProvider, string>;
 
+// Through the local entry: the deployed one loads Google's identity keys before it reads these.
 it("requires the credential settings of the providers in its release channel, and only theirs", async () => {
   const { releaseChannel, offered } = channelOfferingOne();
   assert.equal(
-    await startupFailure({ K_SERVICE: undefined, SDP_RELEASE_CHANNEL: releaseChannel }),
+    await startupFailure("src/local.ts", {
+      K_SERVICE: undefined,
+      SDP_SAFE_PROXY_PORT: "48792",
+      SDP_RELEASE_CHANNEL: releaseChannel,
+    }),
     CREDENTIAL_SETTINGS[offered]
   );
 });
@@ -146,4 +156,17 @@ it("backs off between key fetches and exits after five failures", {
   const [code] = await once(child, "close", { signal: t.signal });
   assert.equal(code, 1);
   assert.deepEqual(fetchTimes, [0, 2_000, 6_000, 14_000, 30_000]);
+});
+
+it("the deployed entry does not start off Cloud Run, and the local entry does not start on it", async () => {
+  assert.deepEqual(
+    [
+      await startupFailure("src/server.ts", { K_SERVICE: undefined }),
+      await startupFailure("src/local.ts", { SDP_SAFE_PROXY_PORT: "48792" }),
+    ],
+    [
+      "invalid settings: K_SERVICE",
+      "invalid settings: K_SERVICE (the local entry does not run on Cloud Run)",
+    ]
+  );
 });
