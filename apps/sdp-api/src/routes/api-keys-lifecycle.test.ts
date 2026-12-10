@@ -171,7 +171,7 @@ async function createKey(): Promise<{ id: string; key: string }> {
       headers,
       body: JSON.stringify({
         name: "Lifecycle key",
-        grants: ["organizations.read"],
+        grants: ["integrations.read"],
         walletScope: "all",
       }),
     },
@@ -429,11 +429,7 @@ describe("API key lifecycle", () => {
     it("refuses the old key on its next request and authenticates the replacement", async () => {
       const original = await createKey();
       const asKey = (key: string) =>
-        app.request(
-          `/v1/organizations/${ORGANIZATION_ID}`,
-          { headers: { Authorization: `Bearer ${key}` } },
-          env
-        );
+        app.request("/v1/integrations", { headers: { Authorization: `Bearer ${key}` } }, env);
       expect((await asKey(original.key)).status).toBe(200);
 
       const rotation = await rotated(original.id);
