@@ -373,7 +373,49 @@ describe("POST /v1/organizations", () => {
     ).toEqual([{ status: "removed", clerk_membership_restored_to: CLERK_USER_ID }]);
   });
 
-  it("records a restoration before Clerk is asked, so a failed Clerk call never lets it repeat", async () => {
+  it("finishes a restoration another request claimed and has not confirmed, rather than reading it as a removal", async () => {
+    const { created } = await createActiveOrganization();
+    // Another request committed its claim and has not added the membership yet.
+    await getDb(env)
+      .prepare(
+        `UPDATE organization_members
+            SET created_at = '2000-01-01T00:00:00.000Z',
+                clerk_membership_restored_to = ?, clerk_membership_restore_started_at = now()
+          WHERE organization_id = ?`
+      )
+      .bind(CLERK_USER_ID, created.id)
+      .run();
+    clerk.answer(
+      CLERK_ORGANIZATION_READ,
+      membershipsPage(0),
+      membershipsPage(0),
+      MEMBERSHIP_CREATED
+    );
+
+    const again = await postOrganization(await signupHeaders(), NAME);
+
+    expect(again.status).toBe(201);
+    expect(clerk.requests.at(-1)).toEqual({
+      method: "POST",
+      path: MEMBERSHIPS_PATH,
+      body: { user_id: CLERK_USER_ID, role: "org:member" },
+    });
+    expect(
+      await getDb(env).queryMany(
+        `SELECT status, clerk_membership_restored_to, clerk_membership_restore_started_at
+           FROM organization_members WHERE organization_id = ?`,
+        [created.id]
+      )
+    ).toEqual([
+      {
+        status: "active",
+        clerk_membership_restored_to: CLERK_USER_ID,
+        clerk_membership_restore_started_at: null,
+      },
+    ]);
+  });
+
+  it("records a restoration before Clerk is asked, and reads a gap left past the window as a removal", async () => {
     const { created } = await createActiveOrganization();
     await getDb(env)
       .prepare(
@@ -388,11 +430,23 @@ describe("POST /v1/organizations", () => {
     expect((await postOrganization(await signupHeaders(), NAME)).status).toBe(500);
     expect(
       await getDb(env).queryMany(
-        "SELECT status, clerk_membership_restored_to FROM organization_members WHERE organization_id = ?",
+        `SELECT status, clerk_membership_restored_to,
+                clerk_membership_restore_started_at IS NOT NULL AS unfinished
+           FROM organization_members WHERE organization_id = ?`,
         [created.id]
       )
-    ).toEqual([{ status: "active", clerk_membership_restored_to: CLERK_USER_ID }]);
+    ).toEqual([
+      { status: "active", clerk_membership_restored_to: CLERK_USER_ID, unfinished: true },
+    ]);
 
+    await getDb(env)
+      .prepare(
+        `UPDATE organization_members
+            SET clerk_membership_restore_started_at = now() - interval '10 minutes'
+          WHERE organization_id = ?`
+      )
+      .bind(created.id)
+      .run();
     clerk.answer(CLERK_ORGANIZATION_READ, membershipsPage(0), membershipsPage(0));
     const refused = await postOrganization(await signupHeaders(), NAME);
 

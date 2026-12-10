@@ -285,14 +285,20 @@ async function readClerkOrganizationId(
 }
 
 /**
+ * How long a restoration claimed but not yet confirmed counts as unfinished: a
+ * request in the same window finishes it; after, the gap reads as a removal.
+ */
+const UNFINISHED_RESTORATION_WINDOW = "5 minutes";
+
+/**
  * Restores the caller's `org:member` Clerk membership of their active
  * organization when Clerk lists none, only when the loss is explained by a
  * deleted Clerk account: the caller's Clerk user was linked after SDP admitted
  * them, so it never held the membership, and a person who signs in again
  * under a new Clerk user would otherwise never see the organization they hold.
  * Each Clerk user is restored once (`clerk_membership_restored_to`, committed
- * before Clerk is asked): if it lacks the membership again, an operator
- * removed it.
+ * before Clerk is asked): once confirmed, if it lacks the membership again, an
+ * operator removed it.
  * A Clerk user SDP admitted that Clerk no longer lists was removed in Clerk by
  * an operator, so that removal is mirrored instead (ADR 0012) and the request
  * refused; restoring it would undo the operator.
@@ -338,10 +344,11 @@ async function restoreCreatorClerkMembership(
           throw conflict("You have already created an organization");
         }
       },
-      claimAddition: async (tx) =>
-        (await tx
+      claimAddition: async (tx) => {
+        const claimed = await tx
           .prepare(
-            `UPDATE organization_members m SET clerk_membership_restored_to = ?
+            `UPDATE organization_members m
+                SET clerk_membership_restored_to = ?, clerk_membership_restore_started_at = now()
               WHERE m.organization_id = ? AND m.user_id = ? AND m.status = 'active'
                 AND m.clerk_membership_restored_to IS DISTINCT FROM ?
                 AND EXISTS (
@@ -358,7 +365,32 @@ async function restoreCreatorClerkMembership(
             params.clerkUserId,
             params.clerkUserId
           )
-          .first<{ id: string }>()) !== null,
+          .first<{ id: string }>();
+        if (claimed !== null) {
+          return true;
+        }
+        // A restoration of this Clerk user another request started and has
+        // not confirmed is unfinished, not an operator's removal: finish it.
+        const unfinished = await tx
+          .prepare(
+            `SELECT id FROM organization_members
+              WHERE organization_id = ? AND user_id = ? AND status = 'active'
+                AND clerk_membership_restored_to = ?
+                AND clerk_membership_restore_started_at > now() - interval '${UNFINISHED_RESTORATION_WINDOW}'`
+          )
+          .bind(params.organizationId, params.creatorUserId, params.clerkUserId)
+          .first<{ id: string }>();
+        return unfinished !== null;
+      },
+      confirmAddition: async (tx) => {
+        await tx
+          .prepare(
+            `UPDATE organization_members SET clerk_membership_restore_started_at = NULL
+              WHERE organization_id = ? AND user_id = ? AND clerk_membership_restored_to = ?`
+          )
+          .bind(params.organizationId, params.creatorUserId, params.clerkUserId)
+          .run();
+      },
     }
   );
   if (!held) {
@@ -381,16 +413,17 @@ async function restoreCreatorClerkMembership(
  * row lock across each read and write.
  *
  * A guarded addition is claimed first, in a transaction committed before Clerk
- * is asked to add it: a lost Clerk answer or a failed transaction afterwards
- * still leaves the claim recorded, so the addition is never repeated. A claim
- * whose addition then fails outright leaves the membership out of Clerk, and
- * the next attempt mirrors it as removed; that fails closed.
+ * is asked to add it, so a lost Clerk answer or a failed transaction afterwards
+ * still leaves the claim recorded. The claim is confirmed once Clerk holds the
+ * membership; until then (for a bounded time) a concurrent or repeated request
+ * finishes the addition instead of reading the gap as a removal.
  *
  * @param c - The request context.
  * @param organizationId - The SDP organization whose row is locked.
  * @param membership - The Clerk organization and user.
  * @param guard.assertAdmitted - Refuses the request; runs under the lock before Clerk is asked, in each transaction.
  * @param guard.claimAddition - Records that a membership Clerk lacks will be added, or returns false when it may not be.
+ * @param guard.confirmAddition - Records that Clerk holds the claimed membership, in the transaction that added it.
  * @returns Whether Clerk holds the membership once this returns.
  */
 async function ensureClerkMembership(
@@ -400,6 +433,7 @@ async function ensureClerkMembership(
   guard: {
     assertAdmitted?: (tx: DatabaseExecutor) => Promise<void>;
     claimAddition?: (tx: DatabaseExecutor) => Promise<boolean>;
+    confirmAddition?: (tx: DatabaseExecutor) => Promise<void>;
   } = {}
 ): Promise<boolean> {
   const clerk = new ClerkOrganizationsService(c.env);
@@ -424,10 +458,11 @@ async function ensureClerkMembership(
       return claim === "held";
     }
   }
-  return underLock(async () => {
+  return underLock(async (tx) => {
     if (!(await clerk.hasOrganizationMembership(membership))) {
       await clerk.createOrganizationMembership(membership);
     }
+    await guard.confirmAddition?.(tx);
     return true;
   });
 }
