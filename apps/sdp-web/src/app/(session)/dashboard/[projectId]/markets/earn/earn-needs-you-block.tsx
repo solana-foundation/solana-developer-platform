@@ -114,15 +114,17 @@ export function useEarnNeedsYouItems(
 /**
  * Where a waiting item opens: its strategy's record, where Deposit sends a deposit again and Get
  * shares back answers an unpaid request, and a route to choose its review, the one place that
- * offers the choice. A strategy no shelf lists has no record, so its item opens its Activity row.
+ * offers the choice. A strategy no shelf lists has no record, so its item opens its Activity row,
+ * and an unpaid request's opens the route choice waiting on its position (`routeChoice`) instead,
+ * since that review offers the recovery.
  */
 function itemHref(
-  { operation, reason }: EarnNeedsYouItem,
+  { operation, reason, routeChoice }: EarnNeedsYouItem,
   strategy: Pick<EarnStrategy, "id"> | undefined
 ): string {
   return strategy && reason !== "choose_route"
     ? earnStrategyHref(strategy.id)
-    : earnMovementHref(operation.id);
+    : earnMovementHref((routeChoice ?? operation).id);
 }
 
 /**

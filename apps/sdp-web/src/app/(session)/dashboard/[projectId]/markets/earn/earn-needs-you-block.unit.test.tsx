@@ -244,6 +244,31 @@ describe("EarnNeedsYouBlock", () => {
     expect(unlistedRow?.getByText("12m")).toBeTruthy();
   });
 
+  it("opens an unpaid request's route choice only where no record answers the request", () => {
+    const request = unpaid("unpaid", "2026-09-12T10:12:00Z");
+    const routeChoice = operation("choice", {
+      kind: "earn.withdraw",
+      status: "prepared",
+      intent: { kind: "earn.withdraw", positionId: "position_steakhouse", amount: { kind: "all" } },
+      nextAction: { type: "select_option" },
+      error: null,
+    });
+    const rowHref = () => within(block("1 action required")).getByRole("link").getAttribute("href");
+
+    // A shelf lists the strategy, so its record answers: Get shares back takes the choice up.
+    renderBlock([{ ...request, routeChoice }]);
+    expect(rowHref()).toBe(`${EARN}/strategy_steakhouse`);
+    cleanup();
+
+    // No record: the row opens the choice's review, which offers the recovery, else the
+    // request's own review, which offers Recovery options.
+    renderBlock([{ ...request, routeChoice }], { strategies: [] });
+    expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=choice`);
+    cleanup();
+    renderBlock([request], { strategies: [] });
+    expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=unpaid`);
+  });
+
   it("reads one action in the singular, and a request SDP has not dated without a date", () => {
     renderBlock([unpaid("unpaid", null)]);
     const row = within(block("1 action required")).getByRole("link");

@@ -156,14 +156,26 @@ describe("earnNeedsYouItems", () => {
     const unpaid = queued("unpaid", "expired_cancelable");
     const choice = withdrawal("choice", "position", { createdAt: "2026-12-01T00:00:00Z" });
     const elsewhere = withdrawal("elsewhere", "other", { createdAt: "2026-12-02T00:00:00Z" });
+    // The request's row carries the choice, which it opens where no record answers it.
     expect(earnNeedsYouItems([elsewhere, choice, unpaid])).toEqual([
-      { operation: unpaid, reason: "withdrawal_not_paid", since: "2026-09-12T10:12:00Z" },
+      {
+        operation: unpaid,
+        reason: "withdrawal_not_paid",
+        since: "2026-09-12T10:12:00Z",
+        routeChoice: choice,
+      },
       { operation: elsewhere, reason: "choose_route", since: "2026-12-02T00:00:00Z" },
     ]);
     // Get shares back still answers the choice its row stands for.
     const choices = earnRouteChoicesByPosition([elsewhere, choice, unpaid]);
     expect(choices.get("position")).toBe(choice);
     expect(choices.get("other")).toBe(elsewhere);
+    // A choice the request came after no longer waits, so the row carries none.
+    const older = withdrawal("older", "position", { createdAt: "2026-09-01T00:00:00Z" });
+    expect(earnNeedsYouItems([older, unpaid])).toEqual([
+      { operation: unpaid, reason: "withdrawal_not_paid", since: "2026-09-12T10:12:00Z" },
+    ]);
+    expect(earnNeedsYouItems([older, unpaid])[0]?.routeChoice).toBeUndefined();
   });
 
   it.each<[string, Operation["status"]]>([

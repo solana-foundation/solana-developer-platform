@@ -74,8 +74,8 @@ export function isWithdrawalPosition(
 
 /**
  * The position a withdrawal waiting on its provider request reopens, where the parent offers
- * recovery for it: the rule behind a review's Recovery options and the Strategies tab's link to
- * that movement's Activity row.
+ * recovery for it: the rule behind the Strategies tab's link to that movement's Activity row, and
+ * the first half of a review's Recovery options (`reviewRecoveryPosition`).
  *
  * @param operation - An operation from the shared feed.
  * @param recovery - The parent's recovery offer; without one nothing is recoverable.
@@ -87,6 +87,31 @@ export function recoverableWithdrawalPosition<Position extends Pick<EarnVaultPos
 ): Position | undefined {
   if (recovery === undefined || !awaitsProviderRequest(operation)) return undefined;
   return recovery.positions.find(({ id }) => isWithdrawalPosition(operation, id));
+}
+
+/**
+ * The position a movement's review offers Recovery options for: one the parent offers recovery
+ * for (`recoverableWithdrawalPosition`), or the position, still open, of a withdrawal whose
+ * provider request ended unpaid (`expiredWithdrawalRequest`). Such a position keeps its own exit,
+ * but a strategy no shelf lists has no record to offer Get shares back, and Needs action's row
+ * for the request opens this review.
+ *
+ * @param operation - The movement under review.
+ * @param recovery - The parent's recovery offer; without one nothing is recoverable.
+ * @param positions - The custody positions read, undefined while it loads.
+ * @returns The position to reopen, or undefined when the review offers no recovery.
+ */
+export function reviewRecoveryPosition<Position extends Pick<EarnVaultPosition, "closedAt" | "id">>(
+  operation: Operation,
+  recovery: EarnWithdrawalRecovery<Position> | undefined,
+  positions: readonly Position[] | undefined
+): Position | undefined {
+  const escrowed = recoverableWithdrawalPosition(operation, recovery);
+  if (escrowed !== undefined || recovery === undefined) return escrowed;
+  if (expiredWithdrawalRequest(operation) === undefined) return undefined;
+  return positions?.find(
+    ({ closedAt, id }) => closedAt === null && isWithdrawalPosition(operation, id)
+  );
 }
 
 /**

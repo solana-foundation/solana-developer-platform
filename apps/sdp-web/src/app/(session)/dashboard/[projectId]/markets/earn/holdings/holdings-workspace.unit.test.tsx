@@ -1285,7 +1285,8 @@ describe("EarnHoldingsWorkspace", () => {
     expect(document.activeElement).toBe(within(exit).getByRole("heading"));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // The row still offers its own exit, so a review of an exit from it offers no recovery.
+    // The row still offers its own exit, so a review of an open request from it offers no
+    // recovery.
     view.rerender(workspaceElement("movements"));
     act(() => coreFeed?.onReview(escrowedExit()));
     await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
@@ -2065,9 +2066,9 @@ describe("EarnHoldingsWorkspace", () => {
     if (!block) throw new Error("Expected the Needs action block");
     const row = within(block).getByRole("link");
     // No shelf lists the exited position's strategy, so there is no record: the row opens the
-    // request's Activity row, whose review offers Recovery options.
+    // route choice waiting on its position, whose review offers the recovery.
     expect(row.getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
     );
     expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
     expect(
@@ -2075,6 +2076,70 @@ describe("EarnHoldingsWorkspace", () => {
     ).toBeTruthy();
     expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  });
+
+  it("answers an unpaid request off the shelf while its position still holds shares", async () => {
+    const view = renderWorkspace();
+    // The retired position keeps 5 shares under No longer offered, which has no record. A request
+    // for the rest ended unpaid, and no route choice waits on the position yet.
+    const unpaid = liveExit({
+      id: "retired-unpaid",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "earn_vault_position_retired",
+        amount: { kind: "all" },
+      },
+      result: {
+        positionId: "earn_vault_position_retired",
+        signature: "signature",
+        source: { walletId: "cwlt_live" },
+        settledAmount: null,
+        settlementOutcome: null,
+        withdrawalRequest: {
+          status: "expired_cancelable",
+          paymentCanStartAt: "2026-11-18T00:00:00Z",
+          sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+        },
+      },
+    });
+    await publishFeed([unpaid]);
+    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid"
+    );
+
+    // The request's review offers Recovery options, though the position keeps its own exit.
+    view.rerender(workspaceElement("movements"));
+    act(() => coreFeed?.onReview(unpaid));
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("Review retired-unpaid")
+    );
+    const recover = mocks.review?.onRecover;
+    if (!recover) throw new Error("Expected Recovery options");
+    act(() => recover());
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("Recover Retired provider vault")
+    );
+    expect(mocks.recovery?.position.id).toBe("earn_vault_position_retired");
+    expect(mocks.recovery?.fromOperationId).toBe("retired-unpaid");
+    act(() => mocks.recovery?.onClose());
+
+    // Once a route choice waits on the position, the row opens that choice instead.
+    view.rerender(workspaceElement("strategies"));
+    await publishFeed([
+      liveExit({
+        id: "retired-choice",
+        intent: unpaid.intent,
+        status: "prepared",
+        nextAction: { type: "select_option" },
+        resourceRef: null,
+        result: null,
+        createdAt: "2026-11-26T00:00:00Z",
+      }),
+      unpaid,
+    ]);
+    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice"
+    );
   });
 
   it("keeps the escrowed exit's link when its recovery sits past the rows Needs action shows", async () => {
@@ -2146,7 +2211,8 @@ describe("EarnHoldingsWorkspace", () => {
     expect(mocks.review?.name).toBe("Steakhouse USDC");
     expect(mocks.review?.shareMint).toBe(SHARE_MINT);
     expect(mocks.review?.canAct).toBe(true);
-    // The live position keeps its own exit, so its review offers no recovery.
+    // The live position keeps its own exit, so its review offers no recovery while the request
+    // is open.
     expect(mocks.review?.onRecover).toBeUndefined();
 
     // The workspace stays mounted across its tabs, so the open review survives a switch.

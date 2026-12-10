@@ -22,6 +22,11 @@ export interface EarnNeedsYouItem {
    * or the recovery's preparation.
    */
   since: string;
+  /**
+   * The route choice waiting on an unpaid request's position, which the request's row answers:
+   * Get shares back takes it up on the record, and with no record the row opens its review.
+   */
+  routeChoice?: Operation;
 }
 
 /**
@@ -81,12 +86,42 @@ function awaitsRouteChoice(operation: Operation): boolean {
 export function earnRouteChoicesByPosition(
   operations: readonly Operation[]
 ): ReadonlyMap<string, Operation> {
+  return routeChoicesByPosition(latestAttempts(operations));
+}
+
+/** `earnRouteChoicesByPosition` over attempts already narrowed to the latest of each. */
+function routeChoicesByPosition(latest: readonly Operation[]): ReadonlyMap<string, Operation> {
   const byPosition = new Map<string, Operation>();
-  for (const operation of latestAttempts(operations)) {
+  for (const operation of latest) {
     if (!awaitsRouteChoice(operation)) continue;
     for (const id of earnWithdrawalPositionIds(operation)) byPosition.set(id, operation);
   }
   return byPosition;
+}
+
+/**
+ * One item per custody withdrawal whose provider request ended unpaid, waiting since its payment
+ * window ended, with the route choice waiting on its position.
+ */
+function unpaidRequestItems(
+  operations: readonly Operation[],
+  routeChoices: ReadonlyMap<string, Operation>
+): EarnNeedsYouItem[] {
+  const items: EarnNeedsYouItem[] = [];
+  for (const operation of operations) {
+    const request = expiredWithdrawalRequest(operation);
+    const source = operation.result?.source;
+    if (request === undefined || source === undefined || !("walletId" in source)) continue;
+    items.push({
+      operation,
+      reason: "withdrawal_not_paid",
+      since: request.sharesRecoverableAfter ?? operation.updatedAt,
+      routeChoice: earnWithdrawalPositionIds(operation)
+        .map((id) => routeChoices.get(id))
+        .find((choice) => choice !== undefined),
+    });
+  }
+  return items;
 }
 
 /**
@@ -99,8 +134,8 @@ export function earnRouteChoicesByPosition(
  * - **A failed or expired deposit**: the latest deposit from a wallet into a strategy failed, or
  *   expired unconfirmed, though not one its owner cancelled. A newer attempt replaces it.
  * - **A route to choose**: the latest withdrawal from a position waits for its owner to pick a
- *   recovery route (`select_option`). On a position an unpaid request lists, that row answers it,
- *   so it lists once.
+ *   recovery route (`select_option`). On a position an unpaid request lists, that row answers it
+ *   (`routeChoice`), so it lists once.
  *
  * A preparation closed unsigned is not listed: nothing moved, and the dialog leaves it
  * `prepared`. The feed holds active work, the newest page of history and any older page a
@@ -110,20 +145,12 @@ export function earnRouteChoicesByPosition(
  * @returns The waiting items, oldest first.
  */
 export function earnNeedsYouItems(operations: readonly Operation[]): EarnNeedsYouItem[] {
-  const items: EarnNeedsYouItem[] = [];
-  const unpaidPositions = new Set<string>();
-  for (const operation of operations) {
-    const request = expiredWithdrawalRequest(operation);
-    const source = operation.result?.source;
-    if (request === undefined || source === undefined || !("walletId" in source)) continue;
-    items.push({
-      operation,
-      reason: "withdrawal_not_paid",
-      since: request.sharesRecoverableAfter ?? operation.updatedAt,
-    });
-    for (const id of earnWithdrawalPositionIds(operation)) unpaidPositions.add(id);
-  }
-  for (const operation of latestAttempts(operations)) {
+  const latest = latestAttempts(operations);
+  const items = unpaidRequestItems(operations, routeChoicesByPosition(latest));
+  const unpaidPositions = new Set(
+    items.flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
+  );
+  for (const operation of latest) {
     const { intent } = operation;
     switch (intent.kind) {
       case "earn.deposit":

@@ -363,8 +363,10 @@ table while the request stays open, expired included, and its operation stays
 so the settling movement's review offers Recovery options beside Close, which
 replaces the review with the recovery dialog (`EarnWithdrawalRecoveryModal`): it
 prepares All as it opens, and its answer offers any recovery route or the API's
-refusal. It stays a dialog because the position can be off the shelf, with no
-record page, and a hidden provider never traps an exit. A viewer gets none. Active
+refusal. A request that ended unpaid offers it too while its position still
+holds shares (`reviewRecoveryPosition`): off the shelf, no record offers Get
+shares back. It stays a dialog because the position can be off the shelf, with
+no record page, and a hidden provider never traps an exit. A viewer gets none. Active
 positions on Strategies, which no longer lists the position, links to that
 movement's Activity row by the same rule (`firstRecoverableWithdrawal`), unless
 Needs action already shows a row for that position: its unpaid request, or a
@@ -384,14 +386,15 @@ person, derived from the operations feed with no store of its own:
   unconfirmed (one its owner cancelled does not count).
 - The latest withdrawal from a position waits on a recovery route
   (`select_option`), unless an unpaid request lists the position: that row
-  stands for it, and Get shares back takes the choice up
-  (`earnRouteChoicesByPosition`).
+  stands for it and carries the choice (`routeChoice`), which Get shares back
+  takes up (`earnRouteChoicesByPosition`).
 
 An item leaves on the read that resolves it or brings a newer attempt. A
 preparation closed unsigned is not listed: closing its section or review leaves
 it `prepared`, and nothing moved. A row opens its strategy's record, where
 Deposit and Get shares back are, while a shelf lists the strategy, else its
-Activity row; a route to choose opens Activity, which opens its review.
+Activity row, or for an unpaid request the route choice it carries; a route to
+choose opens Activity, which opens its review.
 Strategies heads the block with its count ("2 actions required") and names each
 row's kind (Withdrawal not paid, Deposit failed, Deposit expired, Route needed)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
